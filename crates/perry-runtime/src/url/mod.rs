@@ -14,6 +14,7 @@ pub mod node_compat;
 pub mod parse;
 pub(crate) mod prototype;
 pub mod search_params;
+pub(crate) mod search_params_iter;
 pub mod url_class;
 pub mod url_pattern;
 
@@ -71,7 +72,7 @@ pub use self::url_pattern::{
 /// and symbols silently produced the wrong result instead of throwing. This
 /// mirrors `text::text_encoder_string_ptr`, the analogous coercion used by
 /// `TextEncoder.encode`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_coerce_string(value: f64) -> *mut StringHeader {
     if unsafe { crate::symbol::js_is_symbol(value) != 0 } {
         let msg = b"Cannot convert a Symbol value to a string";
@@ -84,7 +85,7 @@ pub extern "C" fn js_url_coerce_string(value: f64) -> *mut StringHeader {
 /// The optional `base` argument of `new URL`, `URL.canParse` and `URL.parse`:
 /// `undefined` is an omitted argument (Web-IDL `optional`), which reads as a
 /// null pointer (no base); any other value is `String(value)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_coerce_base(value: f64) -> *mut StringHeader {
     if value.to_bits() == crate::value::TAG_UNDEFINED {
         return std::ptr::null_mut();

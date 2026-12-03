@@ -711,7 +711,7 @@ fn terminal_options_i32(options: f64, key: &[u8], default: i32) -> i32 {
 
 /// `new Bun.Terminal(options)` — a reusable POSIX terminal configuration and
 /// callback owner. The underlying PTY is attached lazily by `Bun.spawn`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_terminal_new(options: f64) -> f64 {
     #[cfg(not(unix))]
     {
@@ -1112,7 +1112,7 @@ fn parse_command(command_or_options: f64, options: f64) -> (String, Vec<String>,
 }
 
 /// `Bun.spawn(cmd, options?)` / `Bun.spawn({ cmd, ...options })`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_spawn(command_or_options: f64, options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let command_or_options = scope.root_nanbox_f64(command_or_options);

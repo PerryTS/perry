@@ -42,7 +42,7 @@ use std::os::raw::c_void;
 // perry-ffi` — which links no runtime and therefore calls none of these — does
 // not carry three dead declarations.
 #[cfg(any(not(test), feature = "runtime-link"))]
-extern "C" {
+unsafe extern "C" {
     fn js_perry_agent_post_available() -> i32;
     fn js_perry_agent_post(run: Option<extern "C" fn(*mut c_void)>, ctx: *mut c_void) -> i32;
     fn js_perry_agent_post_dispatched() -> u64;

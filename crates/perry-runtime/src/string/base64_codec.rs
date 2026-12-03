@@ -27,7 +27,7 @@ fn is_base64_alphabet(byte: u8) -> bool {
 
 /// atob(base64) — decode a base64-encoded string to a binary string.
 /// Output is a raw *const StringHeader (codegen NaN-boxes).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atob(value: f64) -> *const StringHeader {
     use perry_base64::Engine as _;
 
@@ -69,7 +69,7 @@ pub extern "C" fn js_atob(value: f64) -> *const StringHeader {
 }
 
 /// btoa(string) — base64-encode a binary string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_btoa(value: f64) -> *const StringHeader {
     use perry_base64::Engine as _;
 

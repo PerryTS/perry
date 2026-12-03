@@ -152,7 +152,7 @@ unsafe fn define_property_on_handle(
 }
 
 /// Object validates and coerces the key before decoding the descriptor once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_define_property(obj: f64, key: f64, bag: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj, "Object.defineProperty");
@@ -225,6 +225,14 @@ pub(crate) unsafe fn define_own_property_decoded(
     key: &crate::gc::RuntimeHandle<'_>,
     descriptor: &DescView<'_>,
 ) -> bool {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(accepted) = super::super::host_objects::define_decoded(
+        receiver.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+        descriptor,
+    ) {
+        return accepted;
+    }
     if let Some(result) = super::super::deferred_namespace::with_key_target(
         receiver.get_nanbox_f64(),
         key.get_nanbox_f64(),
@@ -250,11 +258,7 @@ unsafe fn define_own_property_decoded_ordinary(
     // data definition with exactly the attributes the layout carries the key
     // with fills the slot (a constructor's `Object.defineProperty(this, k,
     // {...})`), and is then complete.
-    if crate::object::layout_desc::prepare_hole_define(
-        receiver.get_nanbox_u64(),
-        key.get_nanbox_u64(),
-        descriptor,
-    ) {
+    if crate::object::layout_desc::prepare_hole_define(receiver, key.get_nanbox_u64(), descriptor) {
         return true;
     }
     let current = f64::from_bits(receiver.get_nanbox_u64());
@@ -1040,7 +1044,7 @@ pub(crate) unsafe fn apply_property_descriptor(
         // receiver and key above — then rebind all five from their roots. Never bind
         // the pre-call address to anything that outlives the call.
         macro_rules! across {
-            ($call:expr) => {{
+            ($call:expr_2021) => {{
                 let ((result, refreshed_obj), refreshed_key) = key_str_handle
                     .across_mut::<crate::StringHeader, _>(|| {
                         obj_handle.across_mut::<ObjectHeader, _>(|| $call)

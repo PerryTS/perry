@@ -16,7 +16,7 @@ static PROP_FETCH: Hook<PropertyArm> = Hook::empty();
 static PROP_CRYPTO: Hook<PropertyArm> = Hook::empty();
 
 /// Dispatch a property access on a handle-based object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_handle_property_dispatch(
     handle: i64,
     property_name_ptr: *const u8,

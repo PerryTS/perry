@@ -220,7 +220,7 @@ pub unsafe extern "C" fn js_tls_secure_context_constructor(options_bits: i64) ->
     perry_runtime::tls::js_tls_secure_context_new(f64_from_raw_bits(options_bits))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_convert_alpn_protocols(protocols: f64, out: f64) -> f64 {
     let mut encoded = Vec::new();
     if is_array_value(protocols) {
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn identity_ip_literals_match_canonical_sans() {
         perry_runtime::gc::gc_init();
-        extern "C" {
+        unsafe extern "C" {
             fn js_shape_run_static_seed();
         }
         unsafe { js_shape_run_static_seed() };

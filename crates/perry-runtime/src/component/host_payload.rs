@@ -52,7 +52,7 @@ pub(super) fn record(owner: f64, id: f64) -> f64 {
     record
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_host_resource_create(
     owner: f64,
     ty: f64,

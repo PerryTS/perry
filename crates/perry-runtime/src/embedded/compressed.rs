@@ -42,7 +42,7 @@ pub(super) fn decode(packed: &[u8], original_len: usize) -> Option<Box<[u8]>> {
 /// Non-null pointers must name readable ranges of the supplied lengths for
 /// this call. Compressed input need not outlive the call. `text_module` must be
 /// 0 (ordinary file) or 1 (explicit text loader); other values are rejected.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_embedded_zstd_asset(
     name_ptr: *const u8,
     name_len: usize,
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn js_register_embedded_zstd_asset(
 /// Non-null pointers must name readable ranges of the supplied lengths; the
 /// compressed range must stay valid for the life of the process (the compiler
 /// emits it into `.rodata`). `text_module` must be 0 or 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_embedded_zstd_asset_lazy(
     name_ptr: *const u8,
     name_len: usize,

@@ -108,7 +108,7 @@ impl perry_http_server::Host for WsHost {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_object_get_field_by_name(
         object: *const perry_ffi::ObjectHeader,
         key: *const StringHeader,
@@ -120,10 +120,12 @@ extern "C" {
 /// # Safety
 /// `key` must be a Perry-runtime `StringHeader`.
 pub(super) unsafe fn object_field_by_name(object: JsValue, key: *const StringHeader) -> JsValue {
-    if !object.is_pointer() {
-        return JsValue::from_bits(0x7FFC_0000_0000_0001);
+    unsafe {
+        if !object.is_pointer() {
+            return JsValue::from_bits(0x7FFC_0000_0000_0001);
+        }
+        js_object_get_field_by_name(object.as_pointer::<perry_ffi::ObjectHeader>(), key)
     }
-    js_object_get_field_by_name(object.as_pointer::<perry_ffi::ObjectHeader>(), key)
 }
 
 pub(super) fn value_string(value: JsValue) -> Option<String> {
@@ -146,7 +148,7 @@ pub(super) fn value_string(value: JsValue) -> Option<String> {
 /// return early; `WS_ACTIVE_SERVERS` is left untouched so a noServer
 /// wss doesn't keep the event loop alive on its own (the host server's
 /// has-active gate — `js_fastify_has_active` — does that).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_server_new(opts_f64: f64) -> Handle {
     ensure_runtime_hooks_registered();
     let scope = perry_ffi::TransientRootScope::enter();
@@ -260,7 +262,7 @@ pub extern "C" fn js_ws_server_new(opts_f64: f64) -> Handle {
 ///
 /// The Set is allocated with the server, updated before connection/close
 /// callbacks run, and rooted through the server handle for its full lifetime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_server_clients(handle: i64) -> f64 {
     get_handle_mut::<WsServerHandle>(handle)
         .map(|server| f64::from_bits(server.clients_bits))
@@ -352,20 +354,22 @@ fn emit_server_event(handle: Handle, event: &str, first: f64, second: f64, argc:
 
 /// # Safety
 /// `event` must point to a live runtime string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_server_emit(
     handle: i64,
     event: *const StringHeader,
     first: f64,
     second: f64,
 ) -> i32 {
-    let Some(event) = read_str(event) else {
-        return 0;
-    };
-    emit_server_event(handle, &event, first, second, 2)
+    unsafe {
+        let Some(event) = read_str(event) else {
+            return 0;
+        };
+        emit_server_event(handle, &event, first, second, 2)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_server_address(handle: i64) -> f64 {
     let Some((attached, no_server, listening, host, port)) =
         get_handle_mut::<WsServerHandle>(handle).map(|s| {

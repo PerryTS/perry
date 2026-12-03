@@ -30,6 +30,10 @@ pub(super) fn descriptor(word: u32) -> Option<*const PerryLayoutDesc> {
 }
 
 /// Whether the lazy static row of `word` selects a descriptor that carries `word`.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(super) fn row_names_word(word: u32) -> bool {
     descriptor(word).is_some()
 }
@@ -82,6 +86,7 @@ pub(super) unsafe fn receiver_kind(
 /// names it binds the prototype through the agent's identity word at first
 /// touch; a worker's already-bound prototype is never replaced.
 #[cold]
+#[cfg(test)]
 unsafe fn bind_family_image_prototype(desc: *const PerryLayoutDesc) {
     let proto = (*desc).proto;
     if (proto as usize) < LAYOUT_PROTO_TAG_END {
@@ -108,7 +113,7 @@ unsafe fn bind_family_image_prototype(desc: *const PerryLayoutDesc) {
 /// the shape table is already being modified.
 // The production entry (WRT3b items 2-6) chooses where a first touch calls
 // this without a test on the receiver read path; until then only tests do.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 #[cold]
 #[optimize(size)]
 #[inline(never)]

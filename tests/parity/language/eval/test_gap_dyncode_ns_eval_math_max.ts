@@ -1,3 +1,4 @@
+// parity-skip: owner rule 2026-11-29: interpreted code writes no builtin namespace member; this program has eval/new Function write one
 // A direct eval of runtime source replaces Math.max. The compiler cannot see
 // the write; every direct Math.max call after it must call the replacement
 // (the namespace's shadow bit routes it), and calls before it the builtin.

@@ -34,7 +34,7 @@ fn close_scope(env: NapiEnv, scope: *mut c_void, escapable: bool) -> NapiStatus 
     .unwrap_or(NapiStatus::InvalidArg)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_open_handle_scope(
     env: NapiEnv,
     result: *mut NapiHandleScope,
@@ -42,7 +42,7 @@ pub unsafe extern "C" fn napi_open_handle_scope(
     open_scope(env, false, result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_close_handle_scope(
     env: NapiEnv,
     scope: NapiHandleScope,
@@ -50,7 +50,7 @@ pub unsafe extern "C" fn napi_close_handle_scope(
     close_scope(env, scope, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_open_escapable_handle_scope(
     env: NapiEnv,
     result: *mut NapiEscapableHandleScope,
@@ -58,7 +58,7 @@ pub unsafe extern "C" fn napi_open_escapable_handle_scope(
     open_scope(env, true, result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_close_escapable_handle_scope(
     env: NapiEnv,
     scope: NapiEscapableHandleScope,
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn napi_close_escapable_handle_scope(
     close_scope(env, scope, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_escape_handle(
     env: NapiEnv,
     scope: NapiEscapableHandleScope,
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn napi_escape_handle(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_reference(
     env: NapiEnv,
     value: NapiValue,
@@ -149,7 +149,7 @@ pub unsafe extern "C" fn napi_create_reference(
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_delete_reference(env: NapiEnv, reference: NapiRef) -> NapiStatus {
     let deleted = with_env_mut(env, |env| {
         let Some(reference) = env.reference_mut(reference) else {
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn napi_delete_reference(env: NapiEnv, reference: NapiRef)
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_reference_ref(
     env: NapiEnv,
     reference: NapiRef,
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn napi_reference_ref(
     .unwrap_or(NapiStatus::InvalidArg)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_reference_unref(
     env: NapiEnv,
     reference: NapiRef,
@@ -235,7 +235,7 @@ pub unsafe extern "C" fn napi_reference_unref(
     .unwrap_or(NapiStatus::InvalidArg)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_reference_value(
     env: NapiEnv,
     reference: NapiRef,
@@ -274,7 +274,7 @@ fn weak_reference_target(bits: u64) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_throw(env: NapiEnv, error: NapiValue) -> NapiStatus {
     let Ok(bits) = value_bits(env, error) else {
         return set_status(env, NapiStatus::InvalidArg, "error is not a live handle");
@@ -285,7 +285,7 @@ pub unsafe extern "C" fn napi_throw(env: NapiEnv, error: NapiValue) -> NapiStatu
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_is_exception_pending(env: NapiEnv, result: *mut bool) -> NapiStatus {
     if result.is_null() {
         return set_status(env, NapiStatus::InvalidArg, "result must not be null");
@@ -294,7 +294,7 @@ pub unsafe extern "C" fn napi_is_exception_pending(env: NapiEnv, result: *mut bo
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_and_clear_last_exception(
     env: NapiEnv,
     result: *mut NapiValue,
@@ -313,7 +313,7 @@ pub unsafe extern "C" fn napi_get_and_clear_last_exception(
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_fatal_error(
     location: *const c_char,
     location_len: usize,

@@ -9,7 +9,7 @@ use std::ptr;
 use crate::array::ArrayHeader;
 
 /// Allocate a typed array of `length` elements, all zero.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_new_empty(kind: i32, length: i32) -> *mut TypedArrayHeader {
     let len = typed_array_length_or_throw(length as f64);
     typed_array_alloc(kind as u8, len)
@@ -23,7 +23,7 @@ pub extern "C" fn js_typed_array_new_empty(kind: i32, length: i32) -> *mut Typed
 /// Mirrors `js_uint8array_new` for the generic typed-array constructor path.
 /// Used when the codegen cannot determine at compile time whether the single
 /// constructor argument is a length or a source array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_new(kind: i32, val: f64) -> *mut TypedArrayHeader {
     let bits = val.to_bits();
     let top16 = (bits >> 48) as u16;
@@ -418,7 +418,7 @@ fn typed_array_copy_from_typed_array(
 
 /// Allocate a typed array from a Perry array (each element coerced to the
 /// per-kind numeric type).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_new_from_array(
     kind: i32,
     arr: *const ArrayHeader,

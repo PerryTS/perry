@@ -106,7 +106,10 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
         if let Some(keys) = m.accessor_keys.get(&t) {
             names.extend(keys.iter().map(|&a| atom(a)));
         }
-        if m.hard.contains_key(&t) && !m.hard_unseeded.contains(&t) {
+        // An unseeded HARD object (rule D1, deletes) may still have lost
+        // any own key to a delete (`enum_lost`): a prototype that may lose
+        // its member stops holding it.
+        if m.hard.contains_key(&t) && (!m.hard_unseeded.contains(&t) || m.enum_lost.contains(&t)) {
             let (k, r) = m.hard[&t];
             ShadowWrites::any(any, || format!("hard {} ({})", k.code(), m.reasons[r as usize]));
         }

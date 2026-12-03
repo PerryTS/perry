@@ -170,9 +170,9 @@ fn a_compressed_archive_in_a_package_links_the_cache_slot_and_keeps_the_sidecar_
             .collect();
     assert_eq!(candidates, [pkg.join("lib").join(LIB)]);
     // Run with RUST_TEST_THREADS=1 like the rest of the env-touching tests.
-    std::env::set_var("PERRY_LIB_CACHE_DIR", &cache);
+    unsafe { std::env::set_var("PERRY_LIB_CACHE_DIR", &cache) };
     let located = locate_among(candidates, LIB, Some("ios"));
-    std::env::remove_var("PERRY_LIB_CACHE_DIR");
+    unsafe { std::env::remove_var("PERRY_LIB_CACHE_DIR") };
     let located = located.expect("the package's runtime is found");
 
     assert_eq!(located.candidate, pkg.join("lib").join(LIB));

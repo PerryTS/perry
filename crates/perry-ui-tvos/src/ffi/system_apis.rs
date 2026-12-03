@@ -12,7 +12,7 @@ use crate::*;
 /// expose UIActivityViewController; the typical tvOS share flow uses
 /// AirDrop only and isn't programmatically invokable. Stub + first-
 /// call warning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_text(_text_ptr: i64, _title_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_share_text",
@@ -22,7 +22,7 @@ pub extern "C" fn perry_system_share_text(_text_ptr: i64, _title_ptr: i64) {
 }
 
 /// #917 — system share sheet stub on tvOS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_url(_url_ptr: i64, _title_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_share_url",
@@ -35,7 +35,7 @@ pub extern "C" fn perry_system_share_url(_url_ptr: i64, _title_ptr: i64) {
 // tvOS; tvOS user apps don't typically share data cross-process,
 // and the matching real impl (UserDefaults(suiteName:)) isn't
 // commonly used here. Stub + first-call warning so callers know.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_set(_key_ptr: i64, _value_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_app_group_set",
@@ -43,19 +43,19 @@ pub extern "C" fn perry_system_app_group_set(_key_ptr: i64, _value_ptr: i64) {
         Some("#675"),
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_get(_key_ptr: i64) -> i64 {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_app_group_get",
         "tvOS App Group not implemented (#675 follow-up)",
         Some("#675"),
     );
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_delete(_key_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_app_group_delete",
@@ -65,7 +65,7 @@ pub extern "C" fn perry_system_app_group_delete(_key_ptr: i64) {
 }
 
 /// Open a URL in the default browser/app.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_open_url(url_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let url_str = unsafe { str_from_header(url_ptr as *const u8) };
@@ -93,7 +93,7 @@ pub extern "C" fn perry_system_open_url(url_ptr: i64) {
 }
 
 /// Request one-shot location. Callback receives (lat, lon) or (NaN, NaN) on error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_request_location(callback: f64) {
     location::request_location(callback);
 }
@@ -102,61 +102,61 @@ pub extern "C" fn perry_system_request_location(callback: f64) {
 // Audio (perry/system) — AVAudioEngine-based microphone capture
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start() -> i64 {
     audio::start()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop() {
     audio::stop()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_level() -> f64 {
     audio::get_level()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_peak() -> f64 {
     audio::get_peak()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
     audio::get_waveform(count)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
 }
 /// Bug-report-flow utility: stable OS-version string. tvOS stub —
 /// native impl can mirror iOS's `[[UIDevice currentDevice] systemVersion]`
 /// (UIDevice is available on tvOS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_os_version() -> i64 {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_get_os_version",
         "tvOS getOSVersion not yet implemented",
         None,
     );
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let filename = unsafe { str_from_header(filename_ptr as *const u8) };
     audio::set_output_filename(&filename);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start_recording() {
     audio::start_recording();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop_recording() {
     audio::stop_recording();
 }

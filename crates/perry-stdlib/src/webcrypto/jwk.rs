@@ -10,7 +10,7 @@ use super::*;
 ///
 /// `extractable` and `keyUsages` are stored on the returned key and
 /// enforced by later WebCrypto operations.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_import_key(
     format_bits: f64,
     key_bits: f64,
@@ -424,7 +424,7 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
 /// The exported representation is the key byte buffer Perry uses
 /// internally: raw secret bytes / SEC1 public points, SPKI public DER,
 /// or PKCS#8 private DER.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
     let format = match string_from_jsvalue(format_bits.to_bits()) {
         Some(s) => s,
@@ -912,7 +912,7 @@ pub(super) unsafe fn jwk_import_key_bytes(
         let d = jwk_uint_field(obj_bits, b"d")?;
         let p = jwk_uint_field(obj_bits, b"p")?;
         let q = jwk_uint_field(obj_bits, b"q")?;
-        let private_key = RsaPrivateKey::from_components(n, e, d, vec![p, q]).ok()?;
+        let private_key = rsa_private_key_from_components(&n, &e, &d, &[&p, &q])?;
         let der = private_key.to_pkcs8_der().ok()?;
         Some(der.as_bytes().to_vec())
     } else {
@@ -934,42 +934,27 @@ pub(super) unsafe fn rsa_jwk_export_object(
         }
         set_object_string_field(obj, b"kty", "RSA");
         set_object_string_field(obj, b"alg", rsa_jwk_alg(mat.algo, mat.hash));
-        set_object_string_field(obj, b"n", &b64u_uint(public_key.n()));
-        set_object_string_field(obj, b"e", &b64u_uint(public_key.e()));
+        set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(&public_key)));
+        set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(&public_key)));
         return Some(obj);
     }
 
     let private_key = RsaPrivateKey::from_pkcs8_der(key_bytes).ok()?;
-    let primes = private_key.primes();
-    if primes.len() < 2 {
-        return None;
-    }
-    let p = &primes[0];
-    let q = &primes[1];
-    let one = RsaBigUint::from(1u8);
-    let dp = private_key
-        .dp()
-        .cloned()
-        .unwrap_or_else(|| private_key.d() % (p - &one));
-    let dq = private_key
-        .dq()
-        .cloned()
-        .unwrap_or_else(|| private_key.d() % (q - &one));
-    let qi = private_key.qinv()?.to_biguint()?;
+    let parts = crate::crypto::util::rsa_private_jwk_parts(&private_key)?;
     let obj = js_object_alloc(0, 10);
     if obj.is_null() {
         return None;
     }
     set_object_string_field(obj, b"kty", "RSA");
     set_object_string_field(obj, b"alg", rsa_jwk_alg(mat.algo, mat.hash));
-    set_object_string_field(obj, b"n", &b64u_uint(private_key.n()));
-    set_object_string_field(obj, b"e", &b64u_uint(private_key.e()));
-    set_object_string_field(obj, b"d", &b64u_uint(private_key.d()));
-    set_object_string_field(obj, b"p", &b64u_uint(p));
-    set_object_string_field(obj, b"q", &b64u_uint(q));
-    set_object_string_field(obj, b"dp", &b64u_uint(&dp));
-    set_object_string_field(obj, b"dq", &b64u_uint(&dq));
-    set_object_string_field(obj, b"qi", &b64u_uint(&qi));
+    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(&private_key)));
+    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(&private_key)));
+    set_object_string_field(obj, b"d", &b64u_uint(&parts.d));
+    set_object_string_field(obj, b"p", &b64u_uint(&parts.p));
+    set_object_string_field(obj, b"q", &b64u_uint(&parts.q));
+    set_object_string_field(obj, b"dp", &b64u_uint(&parts.dp));
+    set_object_string_field(obj, b"dq", &b64u_uint(&parts.dq));
+    set_object_string_field(obj, b"qi", &b64u_uint(&parts.qi));
     Some(obj)
 }
 
@@ -993,30 +978,7 @@ pub(super) unsafe fn okp_jwk_export_object(
         _ => return None,
     };
     let public_bytes = if mat.kind == KeyKind::Private {
-        match mat.algo {
-            KeyAlgo::Ed25519 => {
-                let secret: [u8; 32] = key_bytes.try_into().ok()?;
-                ed25519_dalek::SigningKey::from_bytes(&secret)
-                    .verifying_key()
-                    .to_bytes()
-                    .to_vec()
-            }
-            KeyAlgo::Ed448 => {
-                let signing_key = ed448_goldilocks::SigningKey::try_from(key_bytes).ok()?;
-                signing_key.verifying_key().to_bytes().to_vec()
-            }
-            KeyAlgo::X25519 => {
-                let secret: [u8; 32] = key_bytes.try_into().ok()?;
-                let secret = x25519_dalek::StaticSecret::from(secret);
-                x25519_dalek::PublicKey::from(&secret).to_bytes().to_vec()
-            }
-            KeyAlgo::X448 => {
-                let secret: [u8; 56] = key_bytes.try_into().ok()?;
-                let secret = x448::StaticSecret::from(secret);
-                x448::PublicKey::from(&secret).as_bytes().to_vec()
-            }
-            _ => return None,
-        }
+        super::public_key::okp_public_bytes(mat.algo, key_bytes)?
     } else {
         key_bytes.to_vec()
     };
@@ -1082,28 +1044,17 @@ pub(super) unsafe fn ec_jwk_export_object(
 ) -> Option<*mut perry_runtime::ObjectHeader> {
     let curve = ec_curve_for_key_algo(mat.algo)?;
     let (public_bytes, private_d) = match (curve, mat.kind) {
-        (EcNamedCurve::P256, KeyKind::Private) => {
-            let secret = P256SecretKey::from_slice(key_bytes).ok()?;
-            let public = secret.public_key().to_sec1_point(false).as_bytes().to_vec();
-            (public, Some(key_bytes.to_vec()))
-        }
+        (_, KeyKind::Private) => (
+            super::public_key::ec_public_point(curve, key_bytes)?,
+            Some(key_bytes.to_vec()),
+        ),
         (EcNamedCurve::P256, _) => {
             let public = P256PublicKey::from_sec1_bytes(key_bytes).ok()?;
             (public.to_sec1_point(false).as_bytes().to_vec(), None)
         }
-        (EcNamedCurve::P384, KeyKind::Private) => {
-            let secret = P384SecretKey::from_slice(key_bytes).ok()?;
-            let public = secret.public_key().to_sec1_point(false).as_bytes().to_vec();
-            (public, Some(key_bytes.to_vec()))
-        }
         (EcNamedCurve::P384, _) => {
             let public = P384PublicKey::from_sec1_bytes(key_bytes).ok()?;
             (public.to_sec1_point(false).as_bytes().to_vec(), None)
-        }
-        (EcNamedCurve::P521, KeyKind::Private) => {
-            let secret = P521SecretKey::from_slice(key_bytes).ok()?;
-            let public = secret.public_key().to_sec1_point(false).as_bytes().to_vec();
-            (public, Some(key_bytes.to_vec()))
         }
         (EcNamedCurve::P521, _) => {
             let public = P521PublicKey::from_sec1_bytes(key_bytes).ok()?;

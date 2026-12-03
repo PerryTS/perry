@@ -243,7 +243,7 @@ pub fn tui_input_handler_for_test() -> i64 {
 
 /// Register the user's `useInput` handler. Replaces any prior handler
 /// — v1 supports a single handler.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_input(handler: i64) -> f64 {
     // #11541: registered here, before the slot can hold an address, rather
     // than named in `arena::thread_exit`'s dispatcher (which linked it into
@@ -259,7 +259,7 @@ pub extern "C" fn js_perry_tui_use_input(handler: i64) -> f64 {
     f64::from_bits(JSValue::undefined().bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_input_bytes(handler: i64) -> f64 {
     let result = js_perry_tui_use_input(handler);
     INPUT_BYTES_MODE.store(true, Ordering::Release);
@@ -295,7 +295,7 @@ fn dispatch_input_bytes(handler: i64, bytes: &[u8]) {
 }
 
 /// User-facing `exit()` — sets the flag the render loop polls.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_exit() -> f64 {
     EXIT_FLAG.store(true, Ordering::Release);
     f64::from_bits(JSValue::undefined().bits())

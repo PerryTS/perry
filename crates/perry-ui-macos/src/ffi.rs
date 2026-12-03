@@ -15,7 +15,7 @@ use perry_ffi::StringHeader;
 // perry-runtime symbols
 // ---------------------------------------------------------------------------
 
-extern "C" {
+unsafe extern "C" {
     /// Canonical: perry-runtime `js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader`.
     pub fn js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader;
 
@@ -38,7 +38,7 @@ extern "C" {
 // Objective-C runtime symbols (system ABI)
 // ---------------------------------------------------------------------------
 
-extern "C" {
+unsafe extern "C" {
     /// objc `sel_registerName(const char *) -> SEL`. SEL is an opaque pointer.
     pub fn sel_registerName(name: *const i8) -> *const c_void;
 
@@ -61,7 +61,7 @@ extern "C" {
 // arcs) stay local to their single caller.
 // ---------------------------------------------------------------------------
 
-extern "C" {
+unsafe extern "C" {
     pub fn CGContextSetLineWidth(c: *mut c_void, width: f64);
     pub fn CGContextFillRect(c: *mut c_void, rect: objc2_core_foundation::CGRect);
     pub fn CGContextStrokeRect(c: *mut c_void, rect: objc2_core_foundation::CGRect);

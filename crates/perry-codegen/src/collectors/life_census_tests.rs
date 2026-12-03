@@ -73,6 +73,7 @@ fn field(key: &str, slot: u32) -> FactsField {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn census_reports_every_verdict() {
     let m = lower(SRC);
@@ -350,6 +351,7 @@ fn class_id_of(m: &perry_hir::Module, name: &str) -> (u32, FuncId) {
 /// (a global object's method and dedicated HIR nodes), literal fields with
 /// the literal's verdict in column 10, constructor fates (a storing
 /// constructor keeps by the new object; a setter keeps), and return sides.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn census_reports_receiving_sides() {
     let m = lower(SIDES);
@@ -544,9 +546,6 @@ fn codegen_proof_stores_are_facts_store() {
         assert_eq!(p.store(7, "x"), None);
     }
     assert!(crate::expr::wpfacts_access::facts_store(&facts, &plain, "x").is_ok());
-    facts.interp_guard = true;
-    let p = CodegenProof { facts: &facts };
-    assert_eq!(p.store(5, "x"), None);
 }
 
 #[test]

@@ -26,7 +26,6 @@ use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 #[path = "../../perry-runtime-manifest/src/realm_effect.rs"]
-#[allow(dead_code)] // The schema also carries the compiler-table emitter.
 pub mod realm_effect;
 use realm_effect::{RealmEffect, RealmOperand};
 
@@ -159,8 +158,11 @@ fn species(o: &RealmOperand) -> bool {
 
 fn fresh(o: &RealmOperand) -> bool {
     match o {
-        // A promise is an object the call makes.
-        RealmOperand::Fresh { .. } | RealmOperand::Promise { .. } => true,
+        // A promise is an object the call makes, as is a host object
+        // whose interface a tag relation picks.
+        RealmOperand::Fresh { .. }
+        | RealmOperand::Promise { .. }
+        | RealmOperand::FreshByTag { .. } => true,
         RealmOperand::Union(members) => members.iter().any(fresh),
         _ => false,
     }
@@ -169,6 +171,7 @@ fn fresh(o: &RealmOperand) -> bool {
 fn runs_code(e: &RealmEffect) -> bool {
     match e {
         RealmEffect::Calls { .. }
+        | RealmEffect::UtilFormat(_)
         | RealmEffect::Coerce { .. }
         | RealmEffect::Reads(_)
         | RealmEffect::Stores { .. }
@@ -192,6 +195,7 @@ fn keeps(e: &RealmEffect) -> bool {
         RealmEffect::Returns(o) => fresh(o) || species(o),
         RealmEffect::Calls { args, this, .. } => species(this) || args.iter().any(species),
         RealmEffect::Reads(_)
+        | RealmEffect::UtilFormat(_)
         | RealmEffect::Coerce { .. }
         | RealmEffect::Identity(_)
         | RealmEffect::StoresBytes(_) => false,

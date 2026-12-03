@@ -37,6 +37,7 @@ use crate::array::ArrayHeader;
 ///   * buffer: `buffer/iter.rs` (fields 0..2)
 ///   * regexp-string: `regex/match_all.rs` (fields 0..4)
 ///   * iterator helpers: `iterator_helpers.rs` (`FIELD_COUNT` fields)
+///   * URLSearchParams: `url/search_params_iter.rs` (`FIELD_COUNT` fields)
 #[inline(always)]
 pub(crate) fn reserved_slot_floor_for_class_id(class_id: u32) -> u32 {
     match class_id {
@@ -47,6 +48,9 @@ pub(crate) fn reserved_slot_floor_for_class_id(class_id: u32) -> u32 {
         crate::buffer::BUFFER_ITERATOR_CLASS_ID => 3,
         crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => 5,
         crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => crate::iterator_helpers::FIELD_COUNT,
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
+            crate::url::search_params_iter::FIELD_COUNT
+        }
         _ => 0,
     }
 }
@@ -83,6 +87,7 @@ const _: () = {
     assert!(crate::string::STRING_ITERATOR_CLASS_ID >= LOWEST_RESERVED_FLOOR_CLASS_ID);
     assert!(crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID >= LOWEST_RESERVED_FLOOR_CLASS_ID);
     assert!(crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID >= LOWEST_RESERVED_FLOOR_CLASS_ID);
+    assert!(crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID >= LOWEST_RESERVED_FLOOR_CLASS_ID);
 };
 
 /// A shape-proven key add declines this receiver: a native-module namespace,

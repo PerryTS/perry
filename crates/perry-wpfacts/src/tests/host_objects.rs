@@ -270,10 +270,16 @@ fn a_write_stored_on_a_stream_or_its_prototype_is_called_by_console() {
             "console.warn(\"x\");",
             true,
         ),
+        // Rule OPROTO: perry's `process.stdout` is born with
+        // %Object.prototype% (runtime probe, OPROTO4), whose [[Prototype]]
+        // is null (ECMA-262 20.1.3): the store throws a TypeError before
+        // `w` is stored anywhere, so `console.debug` calls the stream's own
+        // `write`. Node's chain (`tty.WriteStream`) differs; the solver
+        // models perry's runtime.
         (
             "Object.getPrototypeOf(Object.getPrototypeOf(process.stdout)).write = w;",
             "console.debug(\"x\");",
-            true,
+            false,
         ),
     ] {
         let src = format!(
@@ -308,11 +314,12 @@ fn a_host_stream_write_after_a_store_on_its_prototype_stays_open() {
     );
 }
 
-/// Interpreted code holds `console` and `process.stdout` (globals) and may
-/// replace their members: with the interpreter linked and reachable, no
-/// host member is the runtime's.
+/// Interpreted code holds `console` and `process.stdout` (globals) but
+/// writes no builtin prototype or namespace member (owner rule 2026-11-29):
+/// with the interpreter linked and reachable, each host member stays the
+/// runtime's. (Was: interpreted code may replace them, every call open.)
 #[test]
-fn interpreted_code_opens_a_host_member() {
+fn interpreted_code_leaves_a_host_member_the_runtimes() {
     for d in [
         "new Function(process.argv[2])();",
         "(0, eval)(process.argv[2]);",
@@ -327,7 +334,7 @@ fn interpreted_code_opens_a_host_member() {
         );
         for key in ["log", "write"] {
             assert!(
-                open(&pf, key),
+                !open(&pf, key),
                 "{d} {key}: {:?}\n{}",
                 calls(&pf, key),
                 pf.dump_text()

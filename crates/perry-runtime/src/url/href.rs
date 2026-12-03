@@ -291,20 +291,37 @@ fn offset_value(offset: Option<u32>) -> f64 {
     offset.map_or(-1.0, f64::from)
 }
 
+/// The private URL layout slots are inline REP_ANY words throughout the
+/// object's life. Only href and searchParams can contain heap references.
+#[inline]
+fn url_slots(url: *mut ObjectHeader) -> *mut f64 {
+    debug_assert!(crate::object::url_layout::is_url_object_shape(url));
+    unsafe { crate::meta_slots_of!(crate::meta_obj_runtime_born!(url)).cast() }
+}
+
 /// Write `parsed` into the URL held by `url_h`: a new href string and its
 /// boundaries. The searchParams slot is left alone.
 fn store(url_h: &crate::gc::RuntimeHandle<'_>, parsed: &Parsed) {
     let href = create_string_f64(&parsed.href);
     let url = crate::value::js_nanbox_get_pointer(url_h.get_nanbox_f64()) as *mut ObjectHeader;
     let o = &parsed.offsets;
-    js_object_set_field_f64(url, URL_HREF, href);
-    js_object_set_field_f64(url, SCHEME_END, f64::from(o.scheme_end));
-    js_object_set_field_f64(url, USERNAME_END, f64::from(o.username_end));
-    js_object_set_field_f64(url, HOST_START, f64::from(o.host_start));
-    js_object_set_field_f64(url, HOST_END, f64::from(o.host_end));
-    js_object_set_field_f64(url, PATH_START, f64::from(o.path_start));
-    js_object_set_field_f64(url, QUERY_START, offset_value(o.query_start));
-    js_object_set_field_f64(url, FRAGMENT_START, offset_value(o.fragment_start));
+    let slots = url_slots(url);
+    crate::gc::runtime_store_object_jsvalue_slot(
+        url as usize,
+        unsafe { slots.add(URL_HREF as usize) } as usize,
+        URL_HREF as usize,
+        href.to_bits(),
+    );
+    unsafe {
+        // GC_STORE_AUDIT(POINTER_FREE): parsed byte offsets, including -1 for absence.
+        *slots.add(SCHEME_END as usize) = f64::from(o.scheme_end);
+        *slots.add(USERNAME_END as usize) = f64::from(o.username_end);
+        *slots.add(HOST_START as usize) = f64::from(o.host_start);
+        *slots.add(HOST_END as usize) = f64::from(o.host_end);
+        *slots.add(PATH_START as usize) = f64::from(o.path_start);
+        *slots.add(QUERY_START as usize) = offset_value(o.query_start);
+        *slots.add(FRAGMENT_START as usize) = offset_value(o.fragment_start);
+    }
 }
 
 /// A new URL object (layout `URL_COMPONENTS`, born final) holding `parsed`.
@@ -324,7 +341,8 @@ pub(crate) fn new_url_object(parsed: &Parsed) -> *mut ObjectHeader {
     };
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     for slot in [URL_PORT, URL_ORIGIN, URL_SEARCH_PARAMS, URL_PASSWORD] {
-        js_object_set_field_f64(obj, slot, undefined);
+        // GC_STORE_AUDIT(POINTER_FREE): each unpublished private slot starts undefined.
+        unsafe { *url_slots(obj).add(slot as usize) = undefined };
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
@@ -332,17 +350,31 @@ pub(crate) fn new_url_object(parsed: &Parsed) -> *mut ObjectHeader {
     crate::value::js_nanbox_get_pointer(obj_h.get_nanbox_f64()) as *mut ObjectHeader
 }
 
+/// The word in slot `slot` of the URL object `url`. A URL is born on
+/// `URL_COMPONENTS` (`new_url_object`), whose keys are private: no program
+/// operation names, deletes or redefines one, so each of its slots stays the
+/// inline storage of that key for the object's life, and no slot is an I32
+/// lane. The layout is the proof; the read is the slot.
+///
+/// `url` must be a URL object (`is_url_object_shape`): every caller holds
+/// one (the URL.prototype accessors check their receiver's brand).
+#[inline(always)]
+pub(crate) fn url_slot(url: *mut ObjectHeader, slot: u32) -> f64 {
+    debug_assert!(slot <= URL_PASSWORD);
+    unsafe { *url_slots(url).add(slot as usize) }
+}
+
 /// The href string of a URL object (its href slot).
 pub(crate) fn href_value(url: *mut ObjectHeader) -> f64 {
-    crate::object::js_object_get_field_f64(url, URL_HREF)
+    url_slot(url, URL_HREF)
 }
 
 fn slot_u32(url: *mut ObjectHeader, slot: u32) -> u32 {
-    crate::object::js_object_get_field_f64(url, slot) as u32
+    url_slot(url, slot) as u32
 }
 
 fn slot_offset(url: *mut ObjectHeader, slot: u32) -> Option<u32> {
-    let v = crate::object::js_object_get_field_f64(url, slot);
+    let v = url_slot(url, slot);
     (v >= 0.0).then_some(v as u32)
 }
 
@@ -385,6 +417,11 @@ pub(crate) fn component_value(url: *mut ObjectHeader, component: Component) -> f
     if start == 0 && end == href_len {
         return href_value(url);
     }
+    href_slice(url, start, end)
+}
+
+/// `href[start..end]` of the URL object `url` as a new JS string.
+fn href_slice(url: *mut ObjectHeader, start: usize, end: usize) -> f64 {
     let len = (end - start) as u32;
     // `store` creates href with `create_string_f64`: a heap string.
     let s = crate::value::js_nanbox_get_pointer(href_value(url)) as *const crate::StringHeader;
@@ -410,6 +447,22 @@ pub(crate) fn component_string(url: *mut ObjectHeader, component: Component) -> 
 /// `url.origin` as a JS string.
 pub(crate) fn origin_value(url: *mut ObjectHeader) -> f64 {
     let o = offsets(url);
+    // A special scheme other than `blob:` whose href has no credentials: the
+    // origin `scheme://host[:port]` is the href up to the end of its host
+    // (the serializer already omits a default port), one slice.
+    let prefix = with_href(url, |href| {
+        if !matches!(
+            &href[..o.scheme_end as usize],
+            "http" | "https" | "ws" | "wss" | "ftp"
+        ) {
+            return None;
+        }
+        let (start, end) = o.range(href, Component::Host);
+        (start == o.scheme_end as usize + 3).then_some(end)
+    });
+    if let Some(end) = prefix {
+        return href_slice(url, 0, end);
+    }
     let text = with_href(url, |href| origin(href, &o));
     create_string_f64(&text)
 }

@@ -6,7 +6,7 @@ use perry_runtime::gc::RuntimeHandleScope;
 ///
 /// # Safety
 /// Both arguments must be valid NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[input, init]);
     let scope = RuntimeHandleScope::new();

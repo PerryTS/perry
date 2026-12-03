@@ -174,7 +174,7 @@ fn cached_u8_index_set(addr: usize, index: f64, value: f64) -> bool {
 /// numeric keys (`obj[0]` is `obj["0"]`), while arrays/buffers keep numeric
 /// element reads. LAZY_ARRAY / FORWARDED arrays route through
 /// `js_array_get_f64` to chase the materialized chain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     let bits = value.to_bits();
     // RequireObjectCoercible(base): `null[i]` / `undefined[i]` throw a
@@ -420,6 +420,19 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     if receiver_tag.is_some_and(|(obj_type, _, _)| is_registered_collection(raw_ptr, obj_type)) {
         return collection_keyed_get(raw_ptr, index);
     }
+    // A host-heap Map/Set has the tag but not the arena registry proof above.
+    // (A host byte cell fails the byte-cell ownership proofs the same way and
+    // reaches the by-name Get below, whose host arm answers it.)
+    #[cfg(feature = "native-host-objects")]
+    if receiver_tag.is_some_and(|(obj_type, _, _)| {
+        matches!(obj_type, crate::gc::GC_TYPE_SET | crate::gc::GC_TYPE_MAP)
+    }) {
+        if let Some(result) = crate::object::global_this::host_collection_intrinsics::get_property(
+            value, index, value,
+        ) {
+            return result;
+        }
+    }
     // Issue #63 / #321 (Effect.runSync→fork SIGBUS): the raw-I64 fallback
     // above accepts arbitrary in-range bits — including denormal f64
     // payloads from non-pointer dataflow (e.g. effect's fiberRefs.ts loop
@@ -648,7 +661,7 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
 /// Strings are immutable — no-op (matches
 /// strict-mode `s[i] = x` semantics, close enough for the `++result[key]`
 /// pattern this is added for).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
     js_dyn_index_set_strict(obj, index, value, 0)
 }
@@ -656,8 +669,12 @@ pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
 /// Strictness-aware entry point for generated computed assignments. Keep the
 /// three-argument export above for runtime callers that intentionally retain
 /// the historical sloppy-assignment behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, strict: i32) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) = crate::object::host_mutation::assign(obj, index, value, obj, strict != 0) {
+        return result;
+    }
     let bits = obj.to_bits();
     let jsval = JSValue::from_bits(bits);
     // Proxies use small tagged handles rather than heap addresses. They must
@@ -788,11 +805,27 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         } else {
             raw_ptr as u64
         };
-        let is_lazy = crate::value::addr_class::tracked_header_of_bits(receiver_bits)
-            .is_some_and(|h| unsafe { h.as_ref() }.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY);
-        if is_lazy {
+        let obj_type = crate::value::addr_class::tracked_header_of_bits(receiver_bits)
+            .map(|h| unsafe { h.as_ref() }.obj_type);
+        if obj_type == Some(crate::gc::GC_TYPE_LAZY_ARRAY) {
             return unsafe {
                 crate::json_hooks::set_lazy_index(raw_ptr as *mut _, index, value, strict)
+            };
+        }
+        // An ordinary object (object model §3.3) takes the same-receiver
+        // computed-key store a typed receiver's `t[k] = v` site calls: the key
+        // resolved to its atom once, an own key stored in place, an absent one
+        // the receiver's layouts prove addable appended to its overflow, and
+        // everything else the complete `[[Set]]` below it.
+        if jsval.is_pointer() && obj_type == Some(crate::gc::GC_TYPE_OBJECT) {
+            return unsafe {
+                crate::object::property_ops::put_value::js_put_value_set_dynamic(
+                    crate::object::shapes::ordinary_dir_addr(),
+                    obj,
+                    index,
+                    value,
+                    strict,
+                )
             };
         }
         let target = if jsval.is_pointer() {
@@ -955,7 +988,7 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
 /// out-of-bounds array read), 0 otherwise. All other NaN-boxed values
 /// (strings, pointers, booleans, etc.) return 0 because their NaN payload
 /// does not match NaN or TAG_UNDEFINED exactly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_undefined_or_bare_nan(value: f64) -> i32 {
     let bits = value.to_bits();
     // TAG_UNDEFINED = 0x7FFC_0000_0000_0001
@@ -974,7 +1007,7 @@ pub extern "C" fn js_is_undefined_or_bare_nan(value: f64) -> i32 {
 //
 // `js_dyn_index_get` / `js_dyn_index_set` / `js_dyn_index_set_strict` /
 // `js_is_undefined_or_bare_nan`
-// are `#[no_mangle] pub extern "C"`, but they have **zero internal Rust
+// are `#[unsafe(no_mangle)] pub extern "C"`, but they have **zero internal Rust
 // callers** — they are only ever invoked from generated LLVM IR (codegen
 // emits the calls in `perry-codegen/src/expr/index_get.rs` and
 // `expr/instance_misc1.rs`). The default `.a` staticlib keeps them via
@@ -982,7 +1015,7 @@ pub extern "C" fn js_is_undefined_or_bare_nan(value: f64) -> i32 {
 // runtime through whole-program LLVM bitcode — the `PERRY_LLVM_BITCODE_LINK`
 // path in `optimized_libs.rs`, cross-compile `-Zbuild-std` builds, or a
 // future switch to fat LTO — is free to *internalize* an unreferenced
-// `#[no_mangle]` symbol and dead-strip it, leaving the codegen-emitted call
+// `#[unsafe(no_mangle)]` symbol and dead-strip it, leaving the codegen-emitted call
 // dangling: `Undefined symbols: _js_dyn_index_get` at final link.
 //
 // The feature-gated (`keepalive-anchors`) `#[used]` statics below take the

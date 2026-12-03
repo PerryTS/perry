@@ -416,7 +416,7 @@ pub(super) fn scan_mock_timers_step(
 ) -> bool {
     let mut guard = MOCK_TIMERS.lock().unwrap();
     macro_rules! scan_mock_list {
-        ($list:expr) => {{
+        ($list:expr_2021) => {{
             while state.index < $list.len() {
                 let timer = &mut $list[state.index];
                 if state.slot == 0 {

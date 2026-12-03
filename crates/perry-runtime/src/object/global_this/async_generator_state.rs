@@ -203,7 +203,7 @@ pub(crate) fn is_async_generator_instance_value(value: f64) -> bool {
 /// The birth of an `async function*` call: `step` is the compiled step body
 /// (`__val`, `__gen_op`), `owner` the generator function (null for a direct
 /// class-method body, as for sync births).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_generator_create(step: f64, owner: *const ClosureHeader) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let step = scope.root_nanbox_f64(step);

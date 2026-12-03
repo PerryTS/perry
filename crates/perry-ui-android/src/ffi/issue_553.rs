@@ -24,25 +24,25 @@ use crate::{catch_panic, catch_panic_void, widgets};
 // AndroidX, same constraint that limits the existing scrollview impl.
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_create(on_select: f64) -> i64 {
     catch_panic("perry_ui_bottom_nav_create", || {
         widgets::bottom_nav::create(on_select)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_add_item(handle: i64, icon_ptr: i64, label_ptr: i64) {
     catch_panic_void("perry_ui_bottom_nav_add_item", || {
         widgets::bottom_nav::add_item(handle, icon_ptr as *const u8, label_ptr as *const u8)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_badge(handle: i64, index: i64, badge_ptr: i64) {
     catch_panic_void("perry_ui_bottom_nav_set_badge", || {
         widgets::bottom_nav::set_badge(handle, index, badge_ptr as *const u8)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_selected(handle: i64, index: i64) {
     catch_panic_void("perry_ui_bottom_nav_set_selected", || {
         widgets::bottom_nav::set_selected(handle, index)
@@ -51,14 +51,14 @@ pub extern "C" fn perry_ui_bottom_nav_set_selected(handle: i64, index: i64) {
 /// Issue #706 — Android bottom-nav active-tab tint. Stored on
 /// BottomNavState; applied via setColorFilter + setTextColor in
 /// apply_styling.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     catch_panic_void("perry_ui_bottom_nav_set_tint_color", || {
         widgets::bottom_nav::set_tint_color(handle, r, g, b, a)
     })
 }
 /// Issue #706 — Android bottom-nav inactive-tabs tint.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
     handle: i64,
     r: f64,
@@ -71,18 +71,18 @@ pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
 // Matches the iOS stub (perry-ui-ios/src/lib.rs). Without this export, the
 // Android UI lib is missing a symbol that the TS `lazyvstackSetRowHeight`
 // API lowers to, and `dlopen(libperry_app.so)` fails at launch with an
 // UnsatisfiedLinkError. No-op is fine: LinearLayout sizes children by their
 // own measurement; per-row height isn't applied on Android today.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(_handle: i64, _height: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
     _handle: i64,
     _callback: f64,
@@ -90,7 +90,7 @@ pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
     handle: i64,
     callback: f64,
@@ -101,19 +101,19 @@ pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_create(on_index_change: f64) -> i64 {
     catch_panic("perry_ui_image_gallery_create", || {
         widgets::image_gallery::create(on_index_change)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_add_image(handle: i64, url_ptr: i64, alt_ptr: i64) {
     catch_panic_void("perry_ui_image_gallery_add_image", || {
         widgets::image_gallery::add_image(handle, url_ptr as *const u8, alt_ptr as *const u8)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_set_index(handle: i64, index: i64) {
     catch_panic_void("perry_ui_image_gallery_set_index", || {
         widgets::image_gallery::set_index(handle, index)
@@ -125,7 +125,7 @@ pub extern "C" fn perry_ui_image_gallery_set_index(handle: i64, index: i64) {
 //     and the imperative ops are no-ops; user code that imports WebView
 //     still compiles and runs but the widget is invisible. Real backend
 //     deferred to a later phase per #658's roadmap.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_create(
     url_ptr: i64,
     width: f64,
@@ -138,7 +138,7 @@ pub extern "C" fn perry_ui_webview_create(
 }
 
 /// Create a BloomView render-surface host (issue #2395).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
     catch_panic("perry_ui_bloomview_create", || {
         widgets::bloomview::create(width, height)
@@ -146,85 +146,85 @@ pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
 }
 
 /// Return the BloomView's native handle token (issue #2395).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
     catch_panic("perry_ui_bloomview_get_hwnd", || {
         widgets::bloomview::get_native_handle(handle)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_user_agent(handle: i64, ua_ptr: i64) {
     catch_panic_void("perry_ui_webview_set_user_agent", || {
         widgets::webview::set_user_agent(handle, ua_ptr as *const u8)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_allowed_domains(handle: i64, arr_handle: i64) {
     catch_panic_void("perry_ui_webview_set_allowed_domains", || {
         widgets::webview::set_allowed_domains(handle, arr_handle)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_ephemeral(handle: i64, ephemeral: i64) {
     catch_panic_void("perry_ui_webview_set_ephemeral", || {
         widgets::webview::set_ephemeral(handle, ephemeral)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_on_should_navigate(handle: i64, closure: f64) {
     catch_panic_void("perry_ui_webview_set_on_should_navigate", || {
         widgets::webview::set_on_should_navigate(handle, closure)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_on_loaded(handle: i64, closure: f64) {
     catch_panic_void("perry_ui_webview_set_on_loaded", || {
         widgets::webview::set_on_loaded(handle, closure)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_on_error(handle: i64, closure: f64) {
     catch_panic_void("perry_ui_webview_set_on_error", || {
         widgets::webview::set_on_error(handle, closure)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_load_url(handle: i64, url_ptr: i64) {
     catch_panic_void("perry_ui_webview_load_url", || {
         widgets::webview::load_url(handle, url_ptr as *const u8)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_reload(handle: i64) {
     catch_panic_void("perry_ui_webview_reload", || {
         widgets::webview::reload(handle)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_go_back(handle: i64) {
     catch_panic_void("perry_ui_webview_go_back", || {
         widgets::webview::go_back(handle)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_go_forward(handle: i64) {
     catch_panic_void("perry_ui_webview_go_forward", || {
         widgets::webview::go_forward(handle)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_can_go_back(handle: i64) -> i64 {
     catch_panic("perry_ui_webview_can_go_back", || {
         widgets::webview::can_go_back(handle)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_evaluate_js(handle: i64, js_ptr: i64, callback: f64) {
     catch_panic_void("perry_ui_webview_evaluate_js", || {
         widgets::webview::evaluate_js(handle, js_ptr as *const u8, callback)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_clear_cookies(handle: i64) {
     catch_panic_void("perry_ui_webview_clear_cookies", || {
         widgets::webview::clear_cookies(handle)
@@ -232,13 +232,13 @@ pub extern "C" fn perry_ui_webview_clear_cookies(handle: i64) {
 }
 
 // AttributedText (Issue #710) — Android SpannableStringBuilder-backed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
     catch_panic("perry_ui_attributed_text_create", || {
         widgets::attributed_text::create()
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_append(
     h: i64,
     t: i64,
@@ -266,7 +266,7 @@ pub extern "C" fn perry_ui_attributed_text_append(
         )
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
     catch_panic_void("perry_ui_attributed_text_clear", || {
         widgets::attributed_text::clear(h)
@@ -278,9 +278,9 @@ pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
 /// Returns an empty string if capture is unavailable (e.g. the geisterhand
 /// feature is OFF, the Activity is not attached, or the JNI call fails).
 #[cfg(feature = "geisterhand")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     }
     use perry_base64::Engine as _;
@@ -302,9 +302,9 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 // documented contract and return an empty string instead of referencing
 // the absent `crate::screenshot` (which broke the default Android build).
 #[cfg(not(feature = "geisterhand"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
@@ -315,9 +315,9 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 /// over JNI (top status bar, bottom navigation/gesture bar) and converts px→dp;
 /// tracked as a follow-up so the host-tested iOS path can land first. The
 /// symbol is defined here so `getSafeAreaInsets()` links on Android.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
     }
     unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }

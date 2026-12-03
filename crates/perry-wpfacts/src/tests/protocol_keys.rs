@@ -17,7 +17,7 @@ fn classes(pf: &ProgramFacts, key: &str) -> Vec<String> {
     let mut v: Vec<String> = s
         .receivers
         .iter()
-        .filter(|r| r.contains(':') && !r.starts_with("fn:"))
+        .filter(|r| r.contains(':') && !r.starts_with("fn:") && !r.starts_with("primitive:"))
         .map(|r| r.rsplit(':').next().unwrap().to_string())
         .collect();
     v.sort();

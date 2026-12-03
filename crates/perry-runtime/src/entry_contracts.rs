@@ -148,7 +148,7 @@ pub(crate) fn require_check_build_if_requested() {
 macro_rules! kind_entry {
     ($name:ident, $kind:ident, fn($receiver:ident: $ty:ty $(, $arg:ident: $arg_ty:ty)*) -> $ret:ty $body:block) => {
         #[allow(non_snake_case)]
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name($receiver: $ty $(, $arg: $arg_ty)*) -> $ret {
             $crate::entry_contracts::Kind::$kind.assert_raw($receiver as usize, stringify!($name));
             $body

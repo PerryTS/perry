@@ -13,7 +13,7 @@ use super::*;
 // not this one, so the runtime ABI symbol is declared here — same shape as
 // `timer.rs`'s `js_stdlib_has_active_handles` and as the declaration codegen
 // emits into every generated module that calls it.
-extern "C" {
+unsafe extern "C" {
     fn js_nm_install_stream();
 }
 
@@ -958,7 +958,7 @@ pub(crate) extern "C" fn thunk_test_expect_failure(
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_register(name: f64, options: f64, callback: f64) -> f64 {
     thunk_test(
         std::ptr::null(),
@@ -969,7 +969,7 @@ pub extern "C" fn js_node_test_register(name: f64, options: f64, callback: f64) 
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_skip(name: f64, options: f64, callback: f64) -> f64 {
     thunk_test_skip(
         std::ptr::null(),
@@ -980,7 +980,7 @@ pub extern "C" fn js_node_test_skip(name: f64, options: f64, callback: f64) -> f
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_todo(name: f64, options: f64, callback: f64) -> f64 {
     thunk_test_todo(
         std::ptr::null(),
@@ -991,7 +991,7 @@ pub extern "C" fn js_node_test_todo(name: f64, options: f64, callback: f64) -> f
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_only(name: f64, options: f64, callback: f64) -> f64 {
     thunk_test_only(
         std::ptr::null(),
@@ -1002,7 +1002,7 @@ pub extern "C" fn js_node_test_only(name: f64, options: f64, callback: f64) -> f
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_suite(name: f64, options: f64, callback: f64) -> f64 {
     thunk_test_suite(
         std::ptr::null(),
@@ -1013,7 +1013,7 @@ pub extern "C" fn js_node_test_suite(name: f64, options: f64, callback: f64) -> 
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_before(callback: f64) -> f64 {
     thunk_test_before(
         std::ptr::null(),
@@ -1022,7 +1022,7 @@ pub extern "C" fn js_node_test_before(callback: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_after(callback: f64) -> f64 {
     thunk_test_after(
         std::ptr::null(),
@@ -1031,7 +1031,7 @@ pub extern "C" fn js_node_test_after(callback: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_before_each(callback: f64) -> f64 {
     thunk_test_before_each(
         std::ptr::null(),
@@ -1040,7 +1040,7 @@ pub extern "C" fn js_node_test_before_each(callback: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_after_each(callback: f64) -> f64 {
     thunk_test_after_each(
         std::ptr::null(),
@@ -1049,7 +1049,7 @@ pub extern "C" fn js_node_test_after_each(callback: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_run(options: f64) -> f64 {
     thunk_test_run(
         std::ptr::null(),

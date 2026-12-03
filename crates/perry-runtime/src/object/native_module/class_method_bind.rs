@@ -17,7 +17,7 @@ use super::*;
 ///
 /// Method-name pointer is expected to be stable for the closure's lifetime;
 /// codegen emits it from the per-module `.str.N.bytes` rodata global.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_method_bind(
     instance: f64,
     method_name_ptr: *const u8,
@@ -188,7 +188,7 @@ unsafe fn own_property_shadow(instance: f64, name: &[u8]) -> Option<f64> {
 /// An own value that already exists wins at read time. This keeps constructor
 /// arrow overrides (`this.m = () => ...; const f = this.m`) on the ordinary
 /// property path instead of replacing them with a prototype-method snapshot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_method_snapshot_bind(
     instance: f64,
     method_name_ptr: *const u8,
@@ -216,7 +216,7 @@ pub extern "C" fn js_class_method_snapshot_bind(
 ///
 /// Current codegen passes an immutable AOT descriptor. Legacy heap/short-string
 /// ids remain accepted for ABI compatibility.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_method_bind_by_id(instance: f64, method_id: i64) -> f64 {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let Some(name_ref) = crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)
@@ -266,9 +266,24 @@ pub(super) fn build_bound_method_closure_with_private_brand(
     let scope = crate::gc::RuntimeHandleScope::new();
     let instance_handle = scope.root_nanbox_f64(instance);
     let private_brand_handle = private_brand.map(|brand| scope.root_nanbox_f64(brand));
+    let info = &crate::closure::BOUND_METHOD_INFO;
+    let fourth = private_brand_handle;
+    #[cfg(feature = "native-host-objects")]
+    let (info, fourth) = if fourth.is_none() && !method_name_ptr.is_null() && method_name_len != 0 {
+        let name = unsafe { std::slice::from_raw_parts(method_name_ptr, method_name_len) };
+        match host_method::captured_method(instance_handle.get_nanbox_f64(), name) {
+            Some(target) => (
+                &host_method::HOST_CLASS_METHOD_INFO,
+                Some(scope.root_nanbox_u64(target)),
+            ),
+            None => (info, fourth),
+        }
+    } else {
+        (info, fourth)
+    };
     let closure_handle = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-        &crate::closure::BOUND_METHOD_INFO,
-        if private_brand_handle.is_some() { 4 } else { 3 },
+        info,
+        if fourth.is_some() { 4 } else { 3 },
     ));
     // Capture-slot writes are scoped arguments to non-allocating stores, so
     // the address cannot go stale inside the call. Each value is read from its
@@ -278,8 +293,8 @@ pub(super) fn build_bound_method_closure_with_private_brand(
         crate::closure::js_closure_set_capture_f64(closure, 0, instance_value);
         crate::closure::closure_set_capture_word(closure, 1, method_name_ptr as i64);
         crate::closure::closure_set_capture_word(closure, 2, method_name_len as i64);
-        if let Some(brand) = &private_brand_handle {
-            crate::closure::js_closure_set_capture_f64(closure, 3, brand.get_nanbox_f64());
+        if let Some(value) = &fourth {
+            crate::closure::js_closure_set_capture_f64(closure, 3, value.get_nanbox_f64());
         }
     });
     #[cfg(test)]

@@ -209,7 +209,7 @@ fn payload_bytes(value: f64) -> Result<Vec<u8>, crate::error::CoreError> {
 
 /// `Bun.stringWidth(input, options?)`. Non-string inputs are string-coerced
 /// (Bun does the same: `Bun.stringWidth(123) === 3`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_string_width(input: f64, options: f64) -> f64 {
     let text = value_to_string(input);
     let count_ansi = object_field(options, b"countAnsiEscapeCodes")
@@ -228,7 +228,7 @@ pub extern "C" fn js_bun_string_width(input: f64, options: f64) -> f64 {
 
 /// `Bun.hash(input, seed?)` — Wyhash64, returns a BigInt. `seed` may be a
 /// number or a bigint (Bun accepts both; they hash identically).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_hash(input: f64, seed: f64) -> f64 {
     let seed = hash_seed(seed);
     let bytes = match payload_bytes(input) {
@@ -375,7 +375,7 @@ fn uint8_array_from_bytes(bytes: &[u8]) -> f64 {
 }
 
 /// `Bun.file(path)` — BunFile-like lazy handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_file(path: f64) -> f64 {
     let path_string = match bun_path_from_value(path) {
         Ok(path) => path,
@@ -452,7 +452,7 @@ pub extern "C" fn js_bun_file(path: f64) -> f64 {
 /// `dest`: path string, BunFile, or `Bun.stdout` / `Bun.stderr`.
 /// `data`: string, TypedArray/DataView, ArrayBuffer, or BunFile.
 /// Parent directories of a path destination are created (Bun parity).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_write(dest: f64, data: f64) -> f64 {
     let bytes = match payload_bytes(data) {
         Ok(bytes) => bytes,
@@ -533,7 +533,7 @@ extern "C" fn bun_stdin_array_buffer(
 }
 
 /// `Bun.stdin` — minimal BunFile-like read handle over process stdin.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_stdin() -> f64 {
     let obj = js_object_alloc(0, 8);
     set_field(obj, BUN_STD_FD_KEY, 0.0);
@@ -574,13 +574,13 @@ fn bun_std_out_like(fd: f64) -> f64 {
 }
 
 /// `Bun.stdout` — write target for `Bun.write(Bun.stdout, ...)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_stdout() -> f64 {
     bun_std_out_like(1.0)
 }
 
 /// `Bun.stderr` — write target for `Bun.write(Bun.stderr, ...)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_stderr() -> f64 {
     bun_std_out_like(2.0)
 }
@@ -588,7 +588,7 @@ pub extern "C" fn js_bun_stderr() -> f64 {
 /// Explicit failure for Bun surfaces outside Perry's maintained compatibility
 /// target. Direct `Bun.<member>(...)` calls lower here instead of degrading to
 /// an opaque "value is not a function" error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_bun_unsupported(member: f64) -> f64 {
     let member = value_to_string(member);
     let message = format!("Bun.{member} is not supported by Perry");

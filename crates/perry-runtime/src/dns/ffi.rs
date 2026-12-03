@@ -2,12 +2,12 @@ use super::*;
 
 use crate::value::{js_nanbox_pointer, JSValue};
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_noop(_args: i64) -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_lookup(args: i64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let hostname_value = arg(args, 0);
@@ -43,7 +43,7 @@ pub extern "C" fn js_dns_lookup(args: i64) -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_lookup_service(args: i64) -> f64 {
     if args_len(args) < 3 || JSValue::from_bits(arg(args, 2).to_bits()).is_undefined() {
         throw_error_value(lookup_service_missing_args_error());
@@ -70,203 +70,203 @@ pub extern "C" fn js_dns_lookup_service(args: i64) -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve(args: i64) -> f64 {
     dns_callback_resolve(args, None)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve4(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::A))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve6(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Aaaa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_any(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Any))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_caa(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Caa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_cname(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Cname))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_mx(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Mx))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_naptr(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Naptr))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_ns(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Ns))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_ptr(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Ptr))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_soa(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Soa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_srv(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Srv))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_tlsa(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Tlsa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolve_txt(args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Txt))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_reverse(args: i64) -> f64 {
     dns_callback_reverse(args)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_noop(_args: i64) -> f64 {
     let promise = crate::promise::js_promise_resolved(undefined_value());
     js_nanbox_pointer(promise as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve(args: i64) -> f64 {
     dns_promise_resolve(args, None)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve4(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::A))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve6(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Aaaa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_any(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Any))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_caa(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Caa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_cname(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Cname))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_mx(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Mx))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_naptr(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Naptr))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_ns(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Ns))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_ptr(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Ptr))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_soa(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Soa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_srv(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Srv))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_tlsa(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Tlsa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolve_txt(args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Txt))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_reverse(args: i64) -> f64 {
     dns_promise_reverse(args)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_get_servers(_args: i64) -> f64 {
     dns_get_servers_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_set_servers(args: i64) -> f64 {
     dns_set_servers_value(first_arg(args))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_get_servers(_args: i64) -> f64 {
     dns_promises_get_servers_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_set_servers(args: i64) -> f64 {
     dns_promises_set_servers_value(first_arg(args))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_set_default_result_order(args: i64) -> f64 {
     dns_set_default_result_order_value(first_arg(args))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_get_default_result_order(_args: i64) -> f64 {
     dns_get_default_result_order_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_new(args: i64) -> f64 {
     boxed_pointer(resolver_object(stored_servers(), first_arg(args)) as *const u8)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_new(args: i64) -> f64 {
     boxed_pointer(resolver_object(stored_promise_servers(), first_arg(args)) as *const u8)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_get_servers(_handle: i64, _args: i64) -> f64 {
     let Some(obj) = resolver_object_from_handle(_handle) else {
         return empty_array_value();
@@ -274,7 +274,7 @@ pub extern "C" fn js_dns_resolver_get_servers(_handle: i64, _args: i64) -> f64 {
     resolver_get_servers_from_obj(obj)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_set_servers(handle: i64, args: i64) -> f64 {
     let servers_value = first_arg(args);
     let Some(obj) = resolver_object_from_handle(handle) else {
@@ -283,162 +283,162 @@ pub extern "C" fn js_dns_resolver_set_servers(handle: i64, args: i64) -> f64 {
     resolver_set_servers_for_obj(obj, servers_value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_noop(_handle: i64, _args: i64) -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, None)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve4(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::A))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve6(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Aaaa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_any(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Any))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_caa(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Caa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_cname(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Cname))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_mx(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Mx))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_naptr(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Naptr))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_ns(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Ns))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_ptr(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Ptr))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_soa(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Soa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_srv(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Srv))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_tlsa(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Tlsa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_resolve_txt(_handle: i64, args: i64) -> f64 {
     dns_callback_resolve(args, Some(RecordKind::Txt))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_reverse(_handle: i64, args: i64) -> f64 {
     dns_callback_reverse(args)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, None)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve4(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::A))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve6(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Aaaa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_any(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Any))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_caa(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Caa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_cname(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Cname))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_mx(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Mx))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_naptr(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Naptr))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_ns(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Ns))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_ptr(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Ptr))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_soa(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Soa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_srv(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Srv))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_tlsa(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Tlsa))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_resolve_txt(_handle: i64, args: i64) -> f64 {
     dns_promise_resolve(args, Some(RecordKind::Txt))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_reverse(_handle: i64, args: i64) -> f64 {
     dns_promise_reverse(args)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_lookup(args: i64) -> f64 {
     let hostname_value = arg(args, 0);
     let hostname_js = JSValue::from_bits(hostname_value.to_bits());
@@ -462,7 +462,7 @@ pub extern "C" fn js_dns_promises_lookup(args: i64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_lookup_service(args: i64) -> f64 {
     if args_len(args) < 2 {
         throw_error_value(lookup_service_missing_args_error());
@@ -538,7 +538,7 @@ type ExportRouter = fn(bool, &str, i64) -> Option<f64>;
 static EXPORT_ROUTER: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dns_install_exports() {
     // `black_box` keeps the store opaque: with a single stored value the
     // optimizer would devirtualize the load in `dispatch_export` into a direct

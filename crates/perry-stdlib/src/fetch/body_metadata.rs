@@ -378,19 +378,19 @@ fn response_string_field(handle: f64, f: impl FnOnce(&FetchResponse) -> &str) ->
     js_string_from_bytes(value.as_ptr(), value.len() as u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_response_type(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     response_string_field(handle, |resp| &resp.type_name)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_response_url(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     response_string_field(handle, |resp| &resp.url)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_response_redirected(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -398,7 +398,7 @@ pub extern "C" fn js_fetch_response_redirected(handle: f64) -> f64 {
     tagged_bool(guard.get(&id).map(|resp| resp.redirected).unwrap_or(false))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_static_error() -> f64 {
     let id = alloc_fetch_handle_id();
     FETCH_RESPONSES.lock().unwrap().insert(
@@ -427,12 +427,12 @@ unsafe fn resolve_bytes_promise(promise: *mut perry_runtime::Promise, body: Vec<
     perry_runtime::js_promise_resolve(promise, value);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_response_bytes(handle: f64) -> *mut perry_runtime::Promise {
     super::body_read::read(handle, super::body_read::Kind::Bytes)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_response_form_data(handle: f64) -> *mut perry_runtime::Promise {
     super::body_read::read(handle, super::body_read::Kind::FormData)
 }
@@ -452,61 +452,61 @@ fn request_string_field(handle: f64, f: impl FnOnce(&RequestRecord) -> &str) -> 
     js_string_from_bytes(value.as_ptr(), value.len() as u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_destination(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.destination)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_referrer(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.referrer)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_referrer_policy(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.referrer_policy)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_mode(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.mode)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_credentials(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.credentials)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_cache(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.cache)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_redirect(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.redirect)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_integrity(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.integrity)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_duplex(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     request_string_field(handle, |req| &req.duplex)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_keepalive(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -514,7 +514,7 @@ pub extern "C" fn js_request_get_keepalive(handle: f64) -> f64 {
     tagged_bool(guard.get(&id).map(|req| req.keepalive).unwrap_or(false))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_signal(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -525,7 +525,7 @@ pub extern "C" fn js_request_get_signal(handle: f64) -> f64 {
         .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_blob(handle: f64) -> *mut perry_runtime::Promise {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let promise = perry_runtime::js_promise_new();
@@ -540,7 +540,7 @@ pub unsafe extern "C" fn js_request_blob(handle: f64) -> *mut perry_runtime::Pro
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_bytes(handle: f64) -> *mut perry_runtime::Promise {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let promise = perry_runtime::js_promise_new();
@@ -551,7 +551,7 @@ pub unsafe extern "C" fn js_request_bytes(handle: f64) -> *mut perry_runtime::Pr
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_form_data(handle: f64) -> *mut perry_runtime::Promise {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let promise = perry_runtime::js_promise_new();
@@ -569,12 +569,12 @@ pub unsafe extern "C" fn js_request_form_data(handle: f64) -> *mut perry_runtime
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_form_data_new() -> f64 {
     handle_to_f64(alloc_form_data(FormDataStore::default()))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_form_data_append(
     handle: f64,
     name: f64,
@@ -595,7 +595,7 @@ pub unsafe extern "C" fn js_form_data_append(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_form_data_set(
     handle: f64,
     name: f64,
@@ -616,7 +616,7 @@ pub unsafe extern "C" fn js_form_data_set(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_form_data_delete(handle: f64, name_ptr: *const StringHeader) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -627,7 +627,7 @@ pub unsafe extern "C" fn js_form_data_delete(handle: f64, name_ptr: *const Strin
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_form_data_has(handle: f64, name_ptr: *const StringHeader) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -643,7 +643,7 @@ pub unsafe extern "C" fn js_form_data_has(handle: f64, name_ptr: *const StringHe
     tagged_bool(has)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_form_data_get(handle: f64, name_ptr: *const StringHeader) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -666,7 +666,7 @@ fn nanbox_array_pointer(arr: *mut perry_runtime::ArrayHeader) -> f64 {
     f64::from_bits(JSValue::object_ptr(arr as *mut u8).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_form_data_get_all(handle: f64, name_ptr: *const StringHeader) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -680,7 +680,7 @@ pub unsafe extern "C" fn js_form_data_get_all(handle: f64, name_ptr: *const Stri
     form_data_value_array(values)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_form_data_entries(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -719,7 +719,7 @@ pub extern "C" fn js_form_data_entries(handle: f64) -> f64 {
     nanbox_array_pointer(arr_handle.get_raw_mut_ptr())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_form_data_keys(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -732,7 +732,7 @@ pub extern "C" fn js_form_data_keys(handle: f64) -> f64 {
     form_data_string_array(values)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_form_data_values(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -745,7 +745,7 @@ pub extern "C" fn js_form_data_values(handle: f64) -> f64 {
     form_data_value_array(values)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_form_data_for_each(handle: f64, callback: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle, callback]);
     let id = handle_id(handle);

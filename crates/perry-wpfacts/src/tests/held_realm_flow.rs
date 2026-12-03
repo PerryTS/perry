@@ -19,7 +19,7 @@ const OBJ: &str = "const o = { m() { return 1; } };\n";
 fn one(src: &str) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", &path).expect("lowers"));
     crate::compute(&[(path, &hir)], &FactsConfig::default())
 }
 
@@ -309,7 +309,7 @@ fn generator_next_through_held_prototype() {
 }
 
 // SKINEFF1: skin c2820, `Array.prototype.toLocaleString`s element call
-// (collections.rs recv_call) runs `ArrayBuffer.prototype.resize` with
+// (collections/calls.rs recv_call) runs `ArrayBuffer.prototype.resize` with
 // `this` a value that is no ArrayBuffer (`Object.prototype.valueOf`, a
 // program object). resize starts with RequireInternalSlot(this,
 // [[ArrayBufferMaxByteLength]]) (ECMA-262 25.1.6.6 step 2), before ToIndex

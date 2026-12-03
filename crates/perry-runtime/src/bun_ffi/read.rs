@@ -101,7 +101,7 @@ unsafe fn read_value(kind: u8, pointer: f64, offset: f64) -> f64 {
 }
 
 macro_rules! reader {
-    ($name:ident, $kind:expr) => {
+    ($name:ident, $kind:expr_2021) => {
         extern "C" fn $name(
             _closure: *const ClosureHeader,
             _this: crate::closure::JsThis,

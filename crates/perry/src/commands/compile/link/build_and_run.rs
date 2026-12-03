@@ -422,6 +422,20 @@ pub(crate) fn build_and_run_link(
             || is_watchos
             || is_tvos
             || is_windows);
+    // Install hooks of the linked wrappers, named from the SOURCE archives:
+    // `prepare_well_known` below rewrites them into cache files whose names
+    // no longer map to a hook (#Windows: no /INCLUDE was emitted, the weak
+    // stdlib defaults won, and the first call through a routed wrapper
+    // aborted with "wrapper archive is not linked").
+    let wrapper_install_hooks: Vec<&'static str> = source_well_known_libs
+        .iter()
+        .filter_map(|wk| {
+            wk.file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(|stem| stem.trim_start_matches("lib"))
+                .and_then(perry_codegen::ext_registry::wrapper_install_hook)
+        })
+        .collect();
     let prepare_well_known = || {
         let cacheable = std::cell::Cell::new(true);
         let paths = source_well_known_libs
@@ -549,7 +563,7 @@ pub(crate) fn build_and_run_link(
             // On Windows/MSVC, always try to link stdlib because codegen unconditionally
             // declares all stdlib extern functions, creating import references that MSVC
             // won't dead-strip. On macOS/Linux, the linker ignores unreferenced archives.
-            if let Some(ref stdlib) = stdlib_lib {
+            if let Some(stdlib) = stdlib_lib {
                 // COFF archives must have one authoritative Rust dependency
                 // graph. Put selected wrappers first, then let stdlib fill the
                 // unresolved surface. The stdlib staticlib already bundles
@@ -566,15 +580,8 @@ pub(crate) fn build_and_run_link(
                 // object in through its install hook, so its definitions
                 // always replace the defaults whatever else references it.
                 if is_windows {
-                    for wk in &well_known_libs {
-                        let hook = wk
-                            .file_stem()
-                            .and_then(|stem| stem.to_str())
-                            .map(|stem| stem.trim_start_matches("lib"))
-                            .and_then(perry_codegen::ext_registry::wrapper_install_hook);
-                        if let Some(hook) = hook {
-                            cmd.arg(format!("/INCLUDE:{hook}"));
-                        }
+                    for hook in &wrapper_install_hooks {
+                        cmd.arg(format!("/INCLUDE:{hook}"));
                     }
                 }
                 // Tier-3 (tvOS/watchOS) std-duplication dedup; no-op elsewhere.
@@ -651,7 +658,7 @@ pub(crate) fn build_and_run_link(
     } else if ctx.needs_stdlib {
         // Android + UI: runtime is provided by UI lib, but stdlib must still be linked
         // separately (UI lib does not bundle perry-stdlib).
-        if let Some(ref stdlib) = stdlib_lib {
+        if let Some(stdlib) = stdlib_lib {
             if wrappers_precede_stdlib {
                 for wk in &well_known_libs {
                     cmd.arg(wk);
@@ -696,7 +703,7 @@ pub(crate) fn build_and_run_link(
     // Append after stdlib so the linker can resolve `perry_wasm_host_*`
     // symbols referenced by the always-present `js_webassembly_*` FFIs in
     // perry-runtime.
-    if let Some(ref wasm_host) = wasm_host_lib {
+    if let Some(wasm_host) = wasm_host_lib {
         cmd.arg(wasm_host);
     }
 
@@ -752,7 +759,7 @@ pub(crate) fn build_and_run_link(
                 // guarantees the full surface; it costs ~5000 .def lines and
                 // a few hundred ms of `nm` time per link.
                 let mut libs: Vec<std::path::PathBuf> = vec![runtime_lib.to_path_buf()];
-                if let Some(ref s) = stdlib_lib {
+                if let Some(s) = stdlib_lib {
                     libs.push(s.clone());
                 }
                 if let Some(nm_path) = find_llvm_tool("llvm-nm") {
@@ -842,162 +849,15 @@ pub(crate) fn build_and_run_link(
     if is_watchos {
         watchos_frameworks::append_watchos_frameworks(&mut cmd, compiled_features);
     } else if is_ios {
-        // iOS frameworks
-        cmd.arg("-framework")
-            .arg("UIKit")
-            .arg("-framework")
-            .arg("Foundation")
-            .arg("-framework")
-            .arg("WebKit") // perry/ui WebView (#658) — WKWebView.
-            .arg("-framework")
-            .arg("CoreGraphics")
-            .arg("-framework")
-            .arg("Security")
-            .arg("-framework")
-            .arg("CoreFoundation")
-            .arg("-framework")
-            .arg("SystemConfiguration")
-            .arg("-framework")
-            .arg("QuartzCore")
-            .arg("-framework")
-            .arg("AVFAudio") // AVAudioEngine for audio capture
-            .arg("-framework")
-            .arg("AVFoundation") // Camera capture (AVCaptureSession)
-            .arg("-framework")
-            .arg("CoreMedia") // CMSampleBuffer
-            .arg("-framework")
-            .arg("CoreVideo") // CVPixelBuffer
-            .arg("-framework")
-            .arg("UserNotifications") // UNUserNotificationCenter (perry/system notificationSend)
-            .arg("-framework")
-            .arg("CoreLocation") // CLCircularRegion for UNLocationNotificationTrigger (#96)
-            .arg("-framework")
-            .arg("MediaPlayer") // perry/media — Now Playing + Remote Command Center
-            .arg("-framework")
-            .arg("MapKit") // perry/ui MapView (#517) — MKMapView
-            .arg("-framework")
-            .arg("PDFKit") // perry/ui PdfView (#516) — PDFView
-            .arg("-framework")
-            .arg("BackgroundTasks") // perry/background BGTaskScheduler (#538)
-            .arg("-framework")
-            .arg("Network") // perry/system network reachability (#582)
-            .arg("-liconv")
-            .arg("-lresolv")
-            .arg("-lobjc")
-            .arg("-lSystem");
-        if ctx.native_module_imports.contains("perry/ios") {
-            // FoundationModels is Swift-only. The bridge object is compiled
-            // in platform_cmd; weak-link so the app's iOS 17 deployment
-            // target still launches and reports `unsupported` before iOS 26.
-            cmd.arg("-weak_framework").arg("FoundationModels");
-        }
+        mobile_system_libs::ios(&mut cmd, ctx);
     } else if is_visionos {
-        cmd.arg("-framework")
-            .arg("SwiftUI")
-            .arg("-framework")
-            .arg("UIKit")
-            .arg("-framework")
-            .arg("Foundation")
-            .arg("-framework")
-            .arg("CoreGraphics")
-            .arg("-framework")
-            .arg("Security")
-            .arg("-framework")
-            .arg("CoreFoundation")
-            .arg("-framework")
-            .arg("SystemConfiguration")
-            .arg("-framework")
-            .arg("QuartzCore")
-            .arg("-framework")
-            .arg("AVFAudio")
-            .arg("-framework")
-            .arg("AVFoundation")
-            .arg("-framework")
-            .arg("CoreMedia")
-            .arg("-framework")
-            .arg("CoreVideo")
-            .arg("-framework")
-            .arg("MediaPlayer") // perry/media — Now Playing + Remote Command Center
-            .arg("-framework")
-            .arg("MapKit") // perry/ui MapView (#517) — MKMapView (visionOS)
-            .arg("-framework")
-            .arg("PDFKit") // perry/ui PdfView (#516) — PDFView (visionOS)
-            .arg("-framework")
-            .arg("BackgroundTasks") // perry/background BGTaskScheduler (#538)
-            .arg("-liconv")
-            .arg("-lresolv")
-            .arg("-lobjc")
-            .arg("-lSystem");
+        mobile_system_libs::visionos(&mut cmd);
     } else if is_tvos {
-        // tvOS frameworks (UIKit-based, like iOS)
-        cmd.arg("-framework")
-            .arg("UIKit")
-            .arg("-framework")
-            .arg("Foundation")
-            .arg("-framework")
-            .arg("CoreGraphics")
-            .arg("-framework")
-            .arg("Security")
-            .arg("-framework")
-            .arg("CoreFoundation")
-            .arg("-framework")
-            .arg("SystemConfiguration")
-            .arg("-framework")
-            .arg("QuartzCore")
-            .arg("-framework")
-            .arg("AVFoundation")
-            .arg("-framework")
-            .arg("GameController")
-            .arg("-framework")
-            .arg("Metal")
-            .arg("-framework")
-            .arg("MapKit") // perry/ui MapView (#517) — MKMapView (tvOS)
-            .arg("-framework")
-            .arg("MediaPlayer") // perry/media — Now Playing + Siri Remote
-            .arg("-framework")
-            .arg("BackgroundTasks") // perry/background BGTaskScheduler (#538)
-            .arg("-liconv")
-            .arg("-lresolv")
-            .arg("-lobjc")
-            .arg("-lSystem");
+        mobile_system_libs::tvos(&mut cmd);
     } else if is_harmonyos {
-        // OpenHarmony system libraries. musl folds m/pthread/dl into libc.a so
-        // the -l flags are no-ops on the toolchain side; we emit them anyway
-        // because cargo's static archives reference them and the OHOS dynamic
-        // linker resolves them at load time.
-        cmd.arg("-Wl,--allow-multiple-definition")
-            .arg("-lm")
-            .arg("-lpthread")
-            .arg("-ldl");
-        // `libace_napi.z.so` provides napi_module_register + napi_create_*
-        // (consumed by perry-runtime/src/ohos_napi.rs). OHOS naming convention
-        // is `<name>.z.so` — the `-l` flag strips `lib` and `.so` but NOT the
-        // middle `.z`, so `-lace_napi.z` is the deliberate spelling.
-        cmd.arg("-lace_napi.z");
-        // `libhilog_ndk.z.so` provides OH_LOG_Print, used by Perry's
-        // `js_console_log_*` family on harmonyos to route compiled-TS
-        // console output to hilog (so Perry-emitted log lines surface
-        // in DevEco/hdc the same way ArkTS console.log does), and by the
-        // arkts_callbacks bridge for diagnostic register/invoke traces.
-        cmd.arg("-lhilog_ndk.z");
-        // `libtime_service_ndk.so` provides OH_TimeService_GetTimeZone,
-        // referenced by the `iana-time-zone` crate (pulled in transitively
-        // by `chrono` etc.) when it detects an OHOS target. The OHOS
-        // dynamic loader rejects libentry.so at app launch if this isn't
-        // listed in DT_NEEDED. Note: no `.z.` in the soname, unlike the
-        // ace_napi / hilog_ndk libs above.
-        cmd.arg("-ltime_service_ndk");
+        mobile_system_libs::harmonyos(&mut cmd);
     } else if is_android {
-        // Android system libraries
-        // libandroid provides ANativeWindow_fromSurface etc. used by perry-ui-android
-        // (camera / surface paths). Without -landroid the .so links clean but
-        // dlopen fails at runtime: cannot locate symbol "ANativeWindow_fromSurface".
-        cmd.arg("-Wl,--allow-multiple-definition")
-            .arg("-lm")
-            .arg("-ldl")
-            .arg("-llog")
-            .arg("-landroid");
-
+        mobile_system_libs::android(&mut cmd);
         // Stub for JNI_GetCreatedJavaVMs: the jni-sys crate declares this extern
         // symbol, but Android has no libjvm.so and libnativehelper.so is only
         // available at API 31+. Perry gets the JavaVM from JNI_OnLoad and never

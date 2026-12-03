@@ -69,7 +69,7 @@ fn throw_finalized() -> ! {
 
 /// `crypto.createHash(alg, options)` into the frame slot `slot`. Returns the
 /// opaque state value the chain's `update`/`digest` calls take.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_chain_hash_init(
     slot: *mut u8,
     alg_ptr: i64,
@@ -89,7 +89,7 @@ pub unsafe extern "C" fn js_crypto_chain_hash_init(
 }
 
 /// `crypto.createHmac(alg, key)` into the frame slot `slot`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_chain_hmac_init(
     slot: *mut u8,
     alg_ptr: i64,
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn js_crypto_chain_hmac_init(
 
 /// `.update(data, inputEncoding)`; `inputEncoding` is `undefined` when the
 /// call site passed none. Returns `state`, like `update` returns `this`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_chain_update(state: f64, data: f64, encoding: f64) -> f64 {
     match chain_state(state) {
         ChainState::Hash { state: s, .. } => {
@@ -128,7 +128,7 @@ pub unsafe extern "C" fn js_crypto_chain_update(state: f64, data: f64, encoding:
 
 /// `.digest(outputEncoding)`; `outputEncoding` is `undefined` when the call
 /// site passed none (a Buffer result).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_chain_digest(state: f64, encoding: f64) -> f64 {
     match chain_state(state) {
         ChainState::Hash {

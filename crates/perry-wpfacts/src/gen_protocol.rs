@@ -4,8 +4,8 @@
 //! and GetIterator contribute to the model. Split from `gen_expr.rs` (file
 //! size cap); the methods stay on `Gen`.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 
 impl<'a> Gen<'a> {
     /// `await v` / promise adoption: the value itself (non-thenables), the
@@ -270,6 +270,31 @@ impl<'a> Gen<'a> {
             let t = self.m.tok(TokKind::Func(f, NO_CTX));
             self.m.add_tok(out, t);
         }
+        out
+    }
+
+    /// GetIterator(v, async) (ECMA-262 7.4.3; the runtime's
+    /// `js_get_async_iterator`, what `for await` iterates): `v[@@asyncIterator]()`,
+    /// a protocol call whose result is the iterator; where `v` has none,
+    /// CreateAsyncFromSyncIterator(GetIterator(v, sync)) (27.1.6.1): a fresh
+    /// wrapper whose `next()` settles to a result whose value is the awaited
+    /// sync value (AsyncFromSyncIteratorContinue, 27.1.6.4: a rejection
+    /// rejects the step, which the loop's `await` throws, and closes the sync
+    /// iterator, the `return` call `iterate_closed` makes). The loop's
+    /// `await it.next()` and `.value` read are the program's own nodes.
+    pub(crate) fn async_iterator_of(&mut self, mi: u32, v: NodeId) -> NodeId {
+        let out = self.tmp("async-iterator");
+        let (pc, it) = self.new_call(ThisArg::Node(v), vec![], vec![]);
+        let wk = Key::Named(self.m.atom(crate::builtins::WK_ASYNC_ITERATOR));
+        self.m.protocol_calls.insert(pc);
+        self.m.rel(|| format!("protocolcall {pc}"));
+        self.m.cons(v, Cons::MCall { key: wk, call: pc });
+        self.m.edge(it, out);
+        let vals = self.iterate_closed(v);
+        let settled = self.awaited(vals);
+        let wrapper =
+            self.new_iter_from(mi, crate::builtins::ASYNC_FROM_SYNC_ITERATOR_KIND, &[settled]);
+        self.m.edge(wrapper, out);
         out
     }
 

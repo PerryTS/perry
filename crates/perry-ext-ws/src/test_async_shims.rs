@@ -23,12 +23,12 @@ use std::ffi::c_void;
 // The unit-test binary does not link perry-stdlib's async bridge. These
 // synchronous shims match the ext-net/ext-http test setup; the GC regression
 // itself does not create or settle promises.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_new() -> *mut Promise {
     perry_runtime::promise::js_promise_new() as *mut Promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut Promise, bits: u64) {
     perry_runtime::promise::js_promise_resolve(
         promise as *mut perry_runtime::Promise,
@@ -36,7 +36,7 @@ pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut Promise, bits: u6
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_reject_bits(promise: *mut Promise, bits: u64) {
     perry_runtime::promise::js_promise_reject(
         promise as *mut perry_runtime::Promise,
@@ -44,7 +44,7 @@ pub extern "C" fn perry_ffi_promise_reject_bits(promise: *mut Promise, bits: u64
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_resolve_deferred(
     promise: *mut Promise,
     ctx: *mut c_void,
@@ -53,7 +53,7 @@ pub extern "C" fn perry_ffi_promise_resolve_deferred(
     perry_ffi_promise_resolve_bits(promise, invoke(ctx));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_reject_deferred(
     promise: *mut Promise,
     ctx: *mut c_void,
@@ -62,22 +62,22 @@ pub extern "C" fn perry_ffi_promise_reject_deferred(
     perry_ffi_promise_reject_bits(promise, invoke(ctx));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_new(_flags: u32) -> *mut c_void {
     std::ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_promise(_token: *mut c_void) -> *mut c_void {
     std::ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_resolve_bits(_token: *mut c_void, _bits: u64) -> i32 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_reject_string(
     _token: *mut c_void,
     _message: *const u8,

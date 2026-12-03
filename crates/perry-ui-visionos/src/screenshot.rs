@@ -4,7 +4,7 @@ use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::{CGRect, CGSize};
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
     unsafe {
         *out_len = 0;
@@ -28,7 +28,7 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
         let size: CGSize = bounds.size;
 
         // UIGraphicsBeginImageContextWithOptions(bounds.size, NO, 0.0)
-        extern "C" {
+        unsafe extern "C" {
             fn UIGraphicsBeginImageContextWithOptions(size: CGSize, opaque: bool, scale: f64);
             fn UIGraphicsGetImageFromCurrentImageContext() -> *const AnyObject;
             fn UIGraphicsEndImageContext();

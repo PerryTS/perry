@@ -48,7 +48,7 @@ fn this_value(closure: *const ClosureHeader, this: crate::closure::JsThis) -> f6
 /// `Array.prototype` and are not stamped as enumerable own properties. The
 /// legacy shape-carried kill switch retains its old compatibility closure.
 /// The codegen `super()` lowering calls this entry point.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_subclass_init(this: f64, n: f64) -> f64 {
     let raw = raw_ptr_from_value(this);
     if raw == 0 {
@@ -105,7 +105,7 @@ pub extern "C" fn js_array_subclass_init(this: f64, n: f64) -> f64 {
 /// Array's overloaded constructor semantics for a source-compiled subclass.
 /// One numeric argument is a length; every other argument list becomes the
 /// initial indexed elements.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_array_subclass_init_args(
     this: f64,
     args_ptr: *const f64,

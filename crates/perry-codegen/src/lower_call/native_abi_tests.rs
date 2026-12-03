@@ -129,8 +129,8 @@ fn native_abi_agent_accessors_and_websocket_on_use_the_runtime_return_type() {
         };
         call_line(&ir, &format!("double @js_http_agent_{symbol}"));
     }
-    let ir = native_call("__websocket__", None, "on", true);
-    call_line(&ir, "i64 @js_ws_on");
+    let ir = native_call("__websocket__", Some("Client"), "on", true);
+    call_line(&ir, "i64 @js_ws_on_client_i64");
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn native_abi_dynamic_array_assignment_passes_its_own_strictness() {
         let ir = crate::temp_root_coverage::main_ir_for(
             "dynamic_array_abi",
             vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "array".into(),
@@ -147,7 +147,7 @@ fn native_abi_dynamic_array_assignment_passes_its_own_strictness() {
                     mutable: false,
                     init: Some(Expr::Array(vec![Expr::Number(0.0)], None)),
                 },
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "key".into(),

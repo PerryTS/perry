@@ -276,7 +276,7 @@ fn class_field_fast_contract(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_class_field_get_guard(
     site_id: u64,
     receiver: f64,
@@ -342,7 +342,7 @@ fn receiver_has_numeric_proof_shape(obj: *const ObjectHeader) -> bool {
 /// the full NaN-box tag (the by-name setter inspects it for proxy/exotic
 /// dispatch before masking to the heap address); `key_raw` is the
 /// POINTER_MASK-stripped key handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_field_set_fallback(
     site_id: u64,
     obj_bits: u64,
@@ -357,7 +357,7 @@ pub extern "C" fn js_class_field_set_fallback(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method(
     site_id: u64,
     object: f64,
@@ -419,7 +419,7 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id(
     site_id: u64,
     object: f64,
@@ -442,7 +442,7 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_apply(
     site_id: u64,
     object: f64,
@@ -494,7 +494,7 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_apply(
     crate::object::js_native_call_method_apply(object, method_name_ptr, method_name_len, args_array)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_apply_by_id(
     site_id: u64,
     object: f64,
@@ -515,7 +515,7 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_apply_by_id
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_typed_feedback_method_direct_call_guard(
     site_id: u64,
     receiver: f64,
@@ -583,7 +583,7 @@ pub unsafe extern "C" fn js_typed_feedback_method_direct_call_guard(
 /// method-name slot checked below. A descriptor on an unrelated object or for
 /// an unrelated key can affect neither this method's resolution nor this exact
 /// ShapeId proof and must not poison every direct-method site in the process.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_method_direct_shape_class(
     receiver: f64,
     out_shape_id: *mut u32,
@@ -628,7 +628,7 @@ pub unsafe extern "C" fn js_method_direct_shape_class(
     class_id
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_method_direct_shape_guard(
     receiver: f64,
     expected_class_id: u32,
@@ -642,7 +642,7 @@ pub unsafe extern "C" fn js_method_direct_shape_guard(
     (class_id == expected_class_id && shape_id == expected_shape_id) as i32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_closure_direct_call_guard(
     site_id: u64,
     closure_value: f64,
@@ -718,7 +718,7 @@ fn closure_ptr_from_value_bits(bits: u64) -> *const crate::closure::ClosureHeade
     addr as *const crate::closure::ClosureHeader
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_exact_func_guard(
     closure_value: f64,
     expected_info: *const crate::closure::JsFunctionInfo,
@@ -736,7 +736,7 @@ pub extern "C" fn js_closure_exact_func_guard(
 }
 
 // #1764 (follow-up): the guard helpers in this submodule are codegen-emitted
-// `#[no_mangle]` exports with no Rust-side caller, so the auto-optimize
+// `#[unsafe(no_mangle)]` exports with no Rust-side caller, so the auto-optimize
 // whole-program thin-LTO + `strip=true` build internalizes + dead-strips them
 // — dangling the codegen call at final link (`Undefined symbols:
 // _js_typed_feedback_class_field_get_guard` for a typed method clone).

@@ -391,17 +391,17 @@ fn fetch_kind_with(
     triple: &str,
 ) -> Option<PackageFetch> {
     match mirror {
-        Some(m) => std::env::set_var(RELEASE_MIRROR_ENV, m),
-        None => std::env::remove_var(RELEASE_MIRROR_ENV),
+        Some(m) => unsafe { std::env::set_var(RELEASE_MIRROR_ENV, m) },
+        None => unsafe { std::env::remove_var(RELEASE_MIRROR_ENV) },
     }
     if no_fetch {
-        std::env::set_var(NO_AUTO_FETCH_ENV, "1");
+        unsafe { std::env::set_var(NO_AUTO_FETCH_ENV, "1") };
     } else {
-        std::env::remove_var(NO_AUTO_FETCH_ENV);
+        unsafe { std::env::remove_var(NO_AUTO_FETCH_ENV) };
     }
     let out = fetch_package(kind, triple, "", ME, exe, home, test_keys);
-    std::env::remove_var(RELEASE_MIRROR_ENV);
-    std::env::remove_var(NO_AUTO_FETCH_ENV);
+    unsafe { std::env::remove_var(RELEASE_MIRROR_ENV) };
+    unsafe { std::env::remove_var(NO_AUTO_FETCH_ENV) };
     out
 }
 
@@ -727,16 +727,16 @@ fn an_unreachable_release_host_is_named_and_the_npm_command_leads() {
 fn only_a_missing_status_is_unreachable() {
     let (_t, root) = tree();
     let dir = tempfile::tempdir_in(&root).unwrap();
-    std::env::set_var(RELEASE_MIRROR_ENV, "https://127.0.0.1:1");
+    unsafe { std::env::set_var(RELEASE_MIRROR_ENV, "https://127.0.0.1:1") };
     let err =
         download_release_asset(PackageKind::Ext, EXT_TRIPLE, ME.version, dir.path()).unwrap_err();
-    std::env::remove_var(RELEASE_MIRROR_ENV);
+    unsafe { std::env::remove_var(RELEASE_MIRROR_ENV) };
     assert!(err.downcast_ref::<Unreachable>().is_some(), "{err:#}");
     // A mirror directory without the asset is a different failure.
-    std::env::set_var(RELEASE_MIRROR_ENV, &root);
+    unsafe { std::env::set_var(RELEASE_MIRROR_ENV, &root) };
     let err =
         download_release_asset(PackageKind::Ext, EXT_TRIPLE, ME.version, dir.path()).unwrap_err();
-    std::env::remove_var(RELEASE_MIRROR_ENV);
+    unsafe { std::env::remove_var(RELEASE_MIRROR_ENV) };
     assert!(err.downcast_ref::<Unreachable>().is_none(), "{err:#}");
 }
 
@@ -906,9 +906,9 @@ fn keyless_refusal(no_fetch: bool, exe: Option<&Path>) -> String {
     let (_t, root) = tree();
     let home = root.join("home");
     if no_fetch {
-        std::env::set_var(NO_AUTO_FETCH_ENV, "1");
+        unsafe { std::env::set_var(NO_AUTO_FETCH_ENV, "1") };
     } else {
-        std::env::remove_var(NO_AUTO_FETCH_ENV);
+        unsafe { std::env::remove_var(NO_AUTO_FETCH_ENV) };
     }
     let out = fetch_package(
         PackageKind::Ui,
@@ -919,7 +919,7 @@ fn keyless_refusal(no_fetch: bool, exe: Option<&Path>) -> String {
         Some(&home),
         || bail!("no trusted keys"),
     );
-    std::env::remove_var(NO_AUTO_FETCH_ENV);
+    unsafe { std::env::remove_var(NO_AUTO_FETCH_ENV) };
     let Some(PackageFetch::Refused(message)) = out else {
         panic!("a perry without keys refuses")
     };

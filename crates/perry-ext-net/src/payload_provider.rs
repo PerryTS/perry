@@ -3,7 +3,7 @@
 use super::payload_transport as p;
 use perry_ffi::{JsValue, TransientRootScope};
 
-extern "C" {
+unsafe extern "C" {
     fn js_async_hooks_owned_provider_new(name: *const u8, len: usize, trigger: u64) -> f64;
     fn js_async_hooks_owned_provider_emit_init(resource: f64);
     fn js_async_resource_runtime_async_id(owner: i64) -> u64;

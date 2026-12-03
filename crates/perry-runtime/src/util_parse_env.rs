@@ -154,7 +154,7 @@ fn expand_double_newlines(s: &str) -> String {
 }
 
 /// `util.parseEnv(content)` → null-prototype object of parsed key/value strings.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_parse_env(value: f64) -> f64 {
     let jsval = crate::value::JSValue::from_bits(value.to_bits());
     if !jsval.is_any_string() {

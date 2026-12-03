@@ -75,9 +75,13 @@ extern "C" fn dataview_byte_length_getter_thunk(
 ) -> f64 {
     let addr = require_dataview_receiver(this);
     let buf = addr as *const crate::buffer::BufferHeader;
-    f64::from_bits(
-        crate::value::JSValue::number(crate::buffer::js_buffer_length(buf) as f64).bits(),
-    )
+    let len = crate::buffer::js_buffer_length(buf);
+    if len == 0 && crate::buffer::is_out_of_bounds_data_view(addr) {
+        crate::collection_iter::throw_type_error(
+            "Cannot perform DataView.prototype.byteLength on an out-of-bounds view",
+        );
+    }
+    len as f64
 }
 
 extern "C" fn dataview_byte_offset_getter_thunk(
@@ -221,14 +225,14 @@ pub(crate) fn install_dataview_proto_methods(proto_obj: *mut ObjectHeader) {
                 crate::value::js_nanbox_pointer(c as i64).to_bits()
             }
         };
-        let bf = mk(crate::fn_info!(#[realm("DataView.prototype.buffer.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(islot(this, ViewedArrayBuffer)) })] export crate::object::dataview_proto_thunks::dataview_buffer_getter_thunk, 0; with_name("get buffer"), with_declared(0)));
+        let bf = mk(crate::fn_info!(#[realm("DataView.prototype.buffer.<get>", provider = intrinsic_closure, effects = { returns(islot(this, ViewedArrayBuffer)) })] export crate::object::dataview_proto_thunks::dataview_buffer_getter_thunk, 0; with_name("get buffer"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
         if bf != 0 {
             super::object_ops::install_builtin_getter(proto_obj, "buffer", bf);
-            let bl = mk(crate::fn_info!(#[realm("DataView.prototype.byteLength.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(num)) })] export crate::object::dataview_proto_thunks::dataview_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0)));
+            let bl = mk(crate::fn_info!(#[realm("DataView.prototype.byteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::dataview_proto_thunks::dataview_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
             if bl != 0 {
                 super::object_ops::install_builtin_getter(proto_obj, "byteLength", bl);
             }
-            let bo = mk(crate::fn_info!(#[realm("DataView.prototype.byteOffset.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(num)) })] export crate::object::dataview_proto_thunks::dataview_byte_offset_getter_thunk, 0; with_name("get byteOffset"), with_declared(0)));
+            let bo = mk(crate::fn_info!(#[realm("DataView.prototype.byteOffset.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::dataview_proto_thunks::dataview_byte_offset_getter_thunk, 0; with_name("get byteOffset"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
             if bo != 0 {
                 super::object_ops::install_builtin_getter(proto_obj, "byteOffset", bo);
             }

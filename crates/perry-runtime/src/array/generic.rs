@@ -65,7 +65,7 @@ fn top16(bits: u64) -> u64 {
 /// `Array.prototype.map.call(false, fn)` must read length/indices inherited
 /// from `Boolean.prototype` and pass a `Boolean` wrapper to `fn`. Strings,
 /// symbols and bigints also receive their corresponding wrapper objects.
-pub(super) fn to_object(recv: f64) -> f64 {
+pub(crate) fn to_object(recv: f64) -> f64 {
     let b = recv.to_bits();
     if b == TAG_UNDEFINED || b == TAG_NULL {
         let msg = b"Cannot convert undefined or null to object";
@@ -475,12 +475,17 @@ fn object_get_property_chain(obj_ptr: usize, k: i64) -> f64 {
 /// dedicated trap path is not invoked twice.
 #[inline]
 fn real_array_uses_recorded_spec_path(arr: *const ArrayHeader) -> bool {
-    crate::object::prototype_chain::array_static_proto_recorded()
-        && unsafe { crate::array::array_custom_prototype(arr).is_some() }
+    #[cfg(feature = "native-host-objects")]
+    let recorded = unsafe { crate::array::array_object_flags_resolved(arr) }
+        & crate::gc::GC_ARRAY_CUSTOM_PROTO
+        != 0;
+    #[cfg(not(feature = "native-host-objects"))]
+    let recorded = crate::object::prototype_chain::array_static_proto_recorded();
+    recorded && unsafe { crate::array::array_custom_prototype(arr).is_some() }
 }
 
 /// `HasProperty(ToObject(recv), k)`.
-pub(super) fn al_has(recv: f64, k: i64) -> bool {
+pub(crate) fn al_has(recv: f64, k: i64) -> bool {
     if k < 0 {
         return false;
     }
@@ -608,7 +613,7 @@ fn object_has_property_chain(obj_ptr: usize, key_val: f64) -> bool {
 // a local across an iteration.
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_forEach(recv: f64, cb: f64, this_arg: f64) -> f64 {
     // #5989: a Set/Map reaching this array-like fallback (a member-access
     // `<expr>.forEach(cb, thisArg)` receiver codegen couldn't prove a
@@ -642,7 +647,7 @@ pub extern "C" fn js_arraylike_forEach(recv: f64, cb: f64, this_arg: f64) -> f64
     undef()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_map(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -685,7 +690,7 @@ pub extern "C" fn js_arraylike_map(recv: f64, cb: f64, this_arg: f64) -> f64 {
     sink.finish()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_filter(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -729,7 +734,7 @@ pub extern "C" fn js_arraylike_filter(recv: f64, cb: f64, this_arg: f64) -> f64 
 /// what a method call reaches when the receiver is not a plain array, e.g. a
 /// Proxy over one (Solid's store drafts); it used to be a noop thunk that
 /// returned a non-array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(non_snake_case)] // mirrors the JS API surface
 pub extern "C" fn js_arraylike_flatMap(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -803,7 +808,7 @@ pub(super) fn flat_with_species(receiver: f64, depth: u32) -> f64 {
     sink.finish()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_some(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -833,7 +838,7 @@ pub extern "C" fn js_arraylike_some(recv: f64, cb: f64, this_arg: f64) -> f64 {
     boxed_bool(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_every(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -866,7 +871,7 @@ pub extern "C" fn js_arraylike_every(recv: f64, cb: f64, this_arg: f64) -> f64 {
 // find / findIndex / findLast / findLastIndex do NOT skip holes (spec uses
 // Get, treating absent as undefined).
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_find(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -895,7 +900,7 @@ pub extern "C" fn js_arraylike_find(recv: f64, cb: f64, this_arg: f64) -> f64 {
     undef()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_findIndex(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -922,7 +927,7 @@ pub extern "C" fn js_arraylike_findIndex(recv: f64, cb: f64, this_arg: f64) -> f
     -1.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_findLast(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -953,7 +958,7 @@ pub extern "C" fn js_arraylike_findLast(recv: f64, cb: f64, this_arg: f64) -> f6
     undef()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_findLastIndex(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -986,7 +991,7 @@ pub extern "C" fn js_arraylike_findLastIndex(recv: f64, cb: f64, this_arg: f64) 
 // reduce / reduceRight — accumulator, optional initial value.
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_reduce(recv: f64, cb: f64, has_init: i32, init: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cb_h = scope.root_nanbox_f64(cb);
@@ -1030,7 +1035,7 @@ pub extern "C" fn js_arraylike_reduce(recv: f64, cb: f64, has_init: i32, init: f
     acc_h.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_reduceRight(recv: f64, cb: f64, has_init: i32, init: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cb_h = scope.root_nanbox_f64(cb);
@@ -1077,7 +1082,7 @@ pub extern "C" fn js_arraylike_reduceRight(recv: f64, cb: f64, has_init: i32, in
 // Search methods.
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_indexOf(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
     let recv = to_object(recv);
     let len = al_length(recv);
@@ -1114,7 +1119,7 @@ pub extern "C" fn js_arraylike_indexOf(recv: f64, value: f64, from: f64, has_fro
     -1.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_lastIndexOf(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
     let recv = to_object(recv);
     let len = al_length(recv);
@@ -1145,7 +1150,7 @@ pub extern "C" fn js_arraylike_lastIndexOf(recv: f64, value: f64, from: f64, has
     -1.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_includes(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
     let recv = to_object(recv);
     let len = al_length(recv);
@@ -1185,7 +1190,7 @@ pub extern "C" fn js_arraylike_includes(recv: f64, value: f64, from: f64, has_fr
 // lengths can be validated before allocation or indexed reads.
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_at(recv: f64, index: f64) -> f64 {
     let recv = to_object(recv);
     let len = al_length(recv);
@@ -1220,7 +1225,7 @@ fn materialize(recv: f64) -> *mut ArrayHeader {
     arr
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_join(recv: f64, sep: f64) -> f64 {
     let recv = to_object(recv);
     let arr = materialize(recv);
@@ -1233,7 +1238,7 @@ pub extern "C" fn js_arraylike_join(recv: f64, sep: f64) -> f64 {
     f64::from_bits(JSValue::string_ptr(s).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_slice(
     recv: f64,
     start: f64,
@@ -1344,7 +1349,7 @@ fn clamp_index(v: f64, len: i64) -> i64 {
 // Keep the generic entry points anchored against dead-strip in the default
 // (codegen-only reference) compile path.
 // Keep the generic entry points anchored against dead-strip in the default
-// (codegen-only reference) compile path (see #3320 — `#[no_mangle]` alone is
+// (codegen-only reference) compile path (see #3320 — `#[unsafe(no_mangle)]` alone is
 // not enough once the bitcode is re-linked).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]

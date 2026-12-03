@@ -52,7 +52,7 @@ pub(super) unsafe fn object_literal_key_to_string(key_value: f64) -> *mut crate:
     crate::value::js_jsvalue_to_string(key_handle.get_nanbox_f64())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_literal_to_property_key(key_value: f64) -> f64 {
     if crate::symbol::js_is_symbol(key_value) != 0 {
         return key_value;
@@ -71,7 +71,7 @@ pub unsafe extern "C" fn js_object_literal_to_property_key(key_value: f64) -> f6
 /// the non-computed `__proto__: v` form sets the [[Prototype]]). The key is
 /// coerced here, then stored through [`js_object_literal_define`], the
 /// definition path of static keys.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_literal_set_computed(
     obj_value: f64,
     key_value: f64,
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn js_object_literal_set_computed(
 /// intercept a write, `[[Set]]` performs exactly this definition and is the
 /// path that teaches the lattice the key-add edge; anything else takes the
 /// general definition.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_literal_define(
     obj_value: f64,
     key_value: f64,
@@ -157,7 +157,7 @@ pub unsafe extern "C" fn js_object_literal_define(
     value_handle.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_literal_set_prototype(obj_value: f64, proto_value: f64) -> f64 {
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     let obj = extract_obj_ptr(obj_value);
@@ -184,7 +184,7 @@ pub unsafe extern "C" fn js_object_literal_set_prototype(obj_value: f64, proto_v
 /// Installs or merges the accessor descriptor for `(obj, key)`. Literal
 /// accessors are enumerable/configurable, and separate getter/setter entries
 /// for the same key combine into one descriptor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_define_accessor(
     obj_value: f64,
     key_value: f64,

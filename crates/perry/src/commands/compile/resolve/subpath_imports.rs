@@ -19,7 +19,7 @@
 //!   order** of [`default_conditions`]
 //!   (`perry`/`node`/`import`/`module`/`default`/`require`) — the same model
 //!   (and the same `node`-above-`default` ranking) as perry's package-`exports`
-//!   resolver `resolve_exports`; the two resolvers must agree (a `{ node,
+//!   resolver `resolve_exports_candidates`; the two resolvers must agree (a `{ node,
 //!   default: browser }` pair must pick the node build for native
 //!   compilation). Node itself matches in object-key order, but serde_json
 //!   maps are sorted, so declaration order is not observable here; perry
@@ -50,7 +50,7 @@ use super::{normalize_path_lexically, resolve_with_extensions};
 
 /// Conditions accepted when matching conditional `"imports"` targets, in
 /// priority order. Mirrors perry's package-`exports` resolver
-/// (`resolve_exports` / `resolve_exports_candidates`) exactly — including
+/// (`resolve_exports_candidates`) exactly — including
 /// ranking `node` above `default`, so a `{ node, default: browser }`
 /// conditional pair picks the node build for native compilation.
 const NODE_CONDITIONS: &[&str] = &["perry", "node", "import", "module", "default", "require"];
@@ -78,8 +78,8 @@ pub(crate) fn set_bun_platform(on: bool) {
 }
 
 /// Conditions accepted when matching conditional targets, in priority order.
-/// `resolve_exports`, `resolve_exports_candidates` and `resolve_subpath_import`
-/// must all use this one source so the three resolvers cannot disagree.
+/// `resolve_exports_candidates` and `resolve_subpath_import` must both use
+/// this one source so the two resolvers cannot disagree.
 pub(crate) fn default_conditions() -> &'static [&'static str] {
     if BUN_PLATFORM.load(std::sync::atomic::Ordering::Relaxed) {
         BUN_CONDITIONS

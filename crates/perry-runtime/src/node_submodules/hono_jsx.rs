@@ -19,7 +19,7 @@
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::closure::ClosureHeader;
-use crate::value::{JSValue, TAG_UNDEFINED};
+use crate::value::JSValue;
 
 #[inline]
 fn fragment_marker_f64() -> f64 {
@@ -90,7 +90,7 @@ static JSX_RENDER_STREAM_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut()
 type RenderStreamFn = unsafe extern "C" fn(f64) -> f64;
 
 /// Called from perry-stdlib at dispatch init to wire up stream creation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_jsx_render_stream(f: RenderStreamFn) {
     JSX_RENDER_STREAM_FN.store(f as *mut (), Ordering::Release);
 }
@@ -123,14 +123,4 @@ pub(crate) extern "C" fn thunk_hono_render_to_readable_stream(
     // NOT-A-JS-BODY: a native Rust helper registered by another crate.
     let f: RenderStreamFn = unsafe { std::mem::transmute(raw) };
     unsafe { f(html_value) }
-}
-
-/// `undefined` helper for any export we deliberately don't back.
-#[allow(dead_code)]
-pub(crate) extern "C" fn thunk_hono_undefined(
-    _closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    _arg: f64,
-) -> f64 {
-    f64::from_bits(TAG_UNDEFINED)
 }

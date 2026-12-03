@@ -23,6 +23,21 @@ pub enum JavaScriptPlatform {
     Bun,
 }
 
+/// Browser parser/evaluation goal, explicit and independent of path syntax.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum NativeBrowserCodeType {
+    Script,
+    Module,
+}
+impl NativeBrowserCodeType {
+    pub fn hir(self) -> perry_hir::BrowserCodeType {
+        match self {
+            Self::Script => perry_hir::BrowserCodeType::Script,
+            Self::Module => perry_hir::BrowserCodeType::Module,
+        }
+    }
+}
+
 /// Result of a successful compilation
 pub struct CompileResult {
     pub output_path: PathBuf,
@@ -36,15 +51,6 @@ pub struct CompileResult {
     /// `None` when disabled (`--no-cache`, `PERRY_NO_CACHE=1`, or bitcode-link mode).
     /// Tuple is `(hits, misses, stores, store_errors)`.
     pub codegen_cache_stats: Option<(usize, usize, usize, usize)>,
-    /// Native executable link-cache status for this build. `None` for
-    /// non-executable outputs and non-native targets that do not use the
-    /// executable linker path.
-    #[allow(dead_code)]
-    pub link_cache_stats: Option<LinkCacheStats>,
-    /// Native executable build-level no-op status. `Some` for native executable
-    /// compile attempts; `None` for targets that bypass the native linker path.
-    #[allow(dead_code)]
-    pub build_cache_stats: Option<BuildCacheStats>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +192,34 @@ pub struct CompileArgs {
     /// and expose `perry_module_init`.
     #[arg(long, default_value = "executable")]
     pub output_type: String,
+
+    /// A staticlib that its host may unload while the process runs (for
+    /// example, linked into a plugin the host `dlclose`s). Function names and
+    /// sources are then copied out of the image at startup. Without it a
+    /// staticlib is a permanent image, read in place like an executable. A
+    /// dylib is always unloadable.
+    #[arg(long)]
+    pub unloadable_image: bool,
+
+    /// First class identity owned by this native image (paired with exclusive limit).
+    #[arg(long)]
+    pub native_class_id_start: Option<u32>,
+    /// Explicit browser goal; emits typed eval/facts ABI V2 (native host libraries only).
+    #[arg(long, value_enum)]
+    pub native_browser_code_type: Option<NativeBrowserCodeType>,
+    /// A host-surface-v1 manifest of a provider the link includes outside
+    /// any native library (the target runtime's own, such as a browser
+    /// renderer's DOM); repeatable. Whole-program facts read it (HOSTSURF
+    /// 2.1) beside the `hostSurface` manifests of the linked native
+    /// libraries.
+    #[arg(long = "host-surface", value_name = "PATH")]
+    pub host_surface: Vec<PathBuf>,
+    /// Exclusive upper bound, below runtime-reserved identity bands.
+    #[arg(long)]
+    pub native_class_id_limit: Option<u32>,
+    /// Publish successful allocation and emitted-artifact SHA-256 receipt.
+    #[arg(long)]
+    pub native_class_id_receipt: Option<PathBuf>,
 
     /// Bundle TypeScript extensions from directory.
     /// Scans subdirectories for package.json with openclaw.extensions entries
@@ -741,6 +775,7 @@ pub struct CompilationContext {
     /// Whether this build exposes Perry's Bun compatibility namespace as the
     /// real `Bun` / `globalThis.Bun` global. Off by default.
     pub bun_platform: bool,
+    pub native_browser_code_type: Option<perry_hir::BrowserCodeType>,
     /// Whether perry/ui module is imported (needs UI library linking).
     /// On the harmonyos target this is forced back to false after the
     /// destructive Phase-2 ArkUI harvest (see `harmonyos_index_ets`) — UI
@@ -819,7 +854,6 @@ pub struct CompilationContext {
     /// expanding globs/directories. The embed-relative name (e.g.
     /// `dist/index.html`) is the runtime registry key and `$perryfs/` virtual
     /// path suffix.
-    #[allow(dead_code)]
     // #5731 embed-assets context contract; pub field populated on the embed path, not read here
     pub embedded_assets: Vec<(String, PathBuf)>,
     /// Canonical extracted root mounted at Bun's `/$bunfs/root/` virtual path.
@@ -1480,6 +1514,7 @@ impl CompilationContext {
             import_map: BTreeMap::new(),
             needs_wasm_runtime: false,
             bun_platform: false,
+            native_browser_code_type: None,
             needs_ui: false,
             harmonyos_index_ets: None,
             needs_plugins: false,
@@ -1660,11 +1695,6 @@ pub struct NativeAddonModule {
 pub struct NativeLibraryManifest {
     /// Package module name (e.g., "@honeide/editor")
     pub module: String,
-    /// Resolved package directory path
-    // #854: set when parsing a native-library manifest; not read back yet
-    // but part of the NativeLibraryManifest record.
-    #[allow(dead_code)]
-    pub package_dir: PathBuf,
     /// `perry.nativeLibrary.abiVersion` — semver range the wrapper
     /// declares it was built against. Validated against the bundled
     /// `perry-ffi`'s version (#466 Phase 2). `None` is permitted
@@ -1813,4 +1843,8 @@ pub struct TargetNativeConfig {
     /// `ShaderLibrary.default` / Metal's dynamic loader — not linked. iOS /
     /// tvOS / watchOS only.
     pub metal_sources: Vec<PathBuf>,
+    /// `hostSurface`: the provider's host-surface-v1 manifest for this
+    /// target (HOSTSURF §6), the declaration of the globals and DOM objects
+    /// its host code gives the program. Whole-program facts read it.
+    pub host_surface: Option<PathBuf>,
 }

@@ -35,18 +35,18 @@ pub fn cstring_from_header(ptr: *const u8) -> Option<CString> {
 // Core app lifecycle
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_create(title_ptr: i64, width: f64, height: f64) -> i64 {
     gc::ensure_registered();
     app::app_create(title_ptr as *const u8, width, height)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_body(app_handle: i64, root_handle: i64) {
     app::app_set_body(app_handle, root_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_run(app_handle: i64) {
     app::app_run(app_handle);
 }
@@ -55,7 +55,7 @@ pub extern "C" fn perry_ui_app_run(app_handle: i64) {
 // Widget creation — supported on watchOS
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_create(text_ptr: i64) -> i64 {
     let mut node = NodeData::new(NodeKind::Text);
     node.text = cstring_from_header(text_ptr as *const u8);
@@ -63,21 +63,21 @@ pub extern "C" fn perry_ui_text_create(text_ptr: i64) -> i64 {
 }
 
 /// A caption that also names `field` for a screen reader.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
     perry_ui_widget_set_accessibility_label(field, text_ptr);
     perry_ui_text_create(text_ptr)
 }
 
 /// Set the name VoiceOver announces.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr: i64) {
     tree::with_node_mut(handle, |node| {
         node.accessibility_label = cstring_from_header(text_ptr as *const u8);
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Button);
     node.text = cstring_from_header(label_ptr as *const u8);
@@ -86,51 +86,51 @@ pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
 }
 
 /// A Link is its text: `perry_system_open_url` does nothing on watchOS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, _href_ptr: i64) -> i64 {
     perry_ui_text_create(text_ptr)
 }
 /// The router follows the browser's location and history, which exist on the web target
 /// only: here navigation does nothing, no change is ever reported, and the path is "".
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_router_navigate(_path_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_router_on_change(_callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_router_current_path() -> i64 {
     perry_ffi::alloc_string("").as_raw() as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::VStack);
     node.spacing = spacing;
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::HStack);
     node.spacing = spacing;
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_zstack_create() -> i64 {
     tree::register_node(NodeData::new(NodeKind::ZStack))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_spacer_create() -> i64 {
     tree::register_node(NodeData::new(NodeKind::Spacer))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_divider_create() -> i64 {
     tree::register_node(NodeData::new(NodeKind::Divider))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toggle_create(label_ptr: i64, on_change: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Toggle);
     node.text = cstring_from_header(label_ptr as *const u8);
@@ -138,7 +138,7 @@ pub extern "C" fn perry_ui_toggle_create(label_ptr: i64, on_change: f64) -> i64 
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Slider);
     node.slider_min = min;
@@ -148,17 +148,17 @@ pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, initial: f64, on_ch
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_create() -> i64 {
     tree::register_node(NodeData::new(NodeKind::ScrollView))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_progressview_create() -> i64 {
     tree::register_node(NodeData::new(NodeKind::ProgressView))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_create_symbol(name_ptr: i64) -> i64 {
     let mut node = NodeData::new(NodeKind::Image);
     node.image_system_name = cstring_from_header(name_ptr as *const u8);
@@ -166,7 +166,7 @@ pub extern "C" fn perry_ui_image_create_symbol(name_ptr: i64) -> i64 {
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_create_file(_path_ptr: i64) -> i64 {
     // File-based images: limited support on watchOS, create placeholder
     let mut node = NodeData::new(NodeKind::Image);
@@ -176,14 +176,14 @@ pub extern "C" fn perry_ui_image_create_file(_path_ptr: i64) -> i64 {
 
 /// #635 stub: remote URL images aren't fetched on watchOS yet —
 /// register an empty Image node so layout still works.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_create_url(_url_ptr: i64, _alt_ptr: i64) -> i64 {
     let mut node = NodeData::new(NodeKind::Image);
     node.text = CString::new("photo").ok();
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_picker_create(on_change: f64) -> i64 {
     // Single `Closure` arg to match the dispatch-table ABI; a 3-arg
     // signature mis-binds `on_change` on the Windows x64 ABI (issue #5491).
@@ -193,20 +193,20 @@ pub extern "C" fn perry_ui_picker_create(on_change: f64) -> i64 {
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_navstack_create() -> i64 {
     // Matches the 0-arg dispatch in perry-dispatch::PERRY_UI_TABLE.
     let node = NodeData::new(NodeKind::NavigationStack);
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_form_create() -> i64 {
     // Form maps to List on watchOS
     tree::register_node(NodeData::new(NodeKind::List))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_section_create(title_ptr: i64) -> i64 {
     // Section → VStack with a title text
     let mut node = NodeData::new(NodeKind::VStack);
@@ -216,7 +216,7 @@ pub extern "C" fn perry_ui_section_create(title_ptr: i64) -> i64 {
 
 /// The collapsible `<details>` exists on the web target only; here a Disclosure is a
 /// Section, always expanded.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_disclosure_create(title_ptr: i64) -> i64 {
     perry_ui_section_create(title_ptr)
 }
@@ -225,17 +225,17 @@ pub extern "C" fn perry_ui_disclosure_create(title_ptr: i64) -> i64 {
 // TextArea
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textarea_create(placeholder: i64, on_change: f64) -> i64 {
     widgets::textarea::create(placeholder as *const u8, on_change)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textarea_set_string(handle: i64, text: i64) {
     widgets::textarea::set_string(handle, text as *const u8);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
     widgets::textarea::get_string(handle) as i64
 }
@@ -244,12 +244,12 @@ pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
 // Widget manipulation
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
     tree::add_child(parent_handle, child_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle: i64, index: f64) {
     tree::with_node_mut(parent_handle, |parent| {
         let idx = (index as usize).min(parent.children.len());
@@ -257,17 +257,17 @@ pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle:
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
     tree::remove_child(parent_handle, child_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
     tree::clear_children(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_reorder_child(
     parent_handle: i64,
     from_index: f64,
@@ -283,7 +283,7 @@ pub extern "C" fn perry_ui_widget_reorder_child(
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_child(scroll_handle: i64, child_handle: i64) {
     tree::with_node_mut(scroll_handle, |node| {
         node.children.clear();
@@ -291,7 +291,7 @@ pub extern "C" fn perry_ui_scrollview_set_child(scroll_handle: i64, child_handle
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_picker_add_item(handle: i64, title_ptr: i64) {
     if let Some(title) = cstring_from_header(title_ptr as *const u8) {
         tree::with_node_mut(handle, |node| {
@@ -300,68 +300,68 @@ pub extern "C" fn perry_ui_picker_add_item(handle: i64, title_ptr: i64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_picker_set_selected(handle: i64, index: i64) {
     tree::with_node_mut(handle, |node| {
         node.picker_selected = index;
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_picker_get_selected(handle: i64) -> i64 {
     tree::with_node(handle, |n| n.picker_selected).unwrap_or(0)
 }
 
 // SwiftUI's Picker renders as the native watchOS wheel-style selector.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_create(on_change: f64) -> i64 {
     perry_ui_picker_create(on_change)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_add_item(handle: i64, title_ptr: i64) {
     perry_ui_picker_add_item(handle, title_ptr);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_set_selected(handle: i64, index: i64) {
     perry_ui_picker_set_selected(handle, index);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_get_selected(handle: i64) -> i64 {
     perry_ui_picker_get_selected(handle)
 }
 
 /// RadioGroup shares Picker's API and index callback; the radio buttons exist on the
 /// web target only, so this backend shows a picker.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_radio_group_create(on_change: f64) -> i64 {
     perry_ui_picker_create(on_change)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_radio_group_add_item(handle: i64, title_ptr: i64) {
     perry_ui_picker_add_item(handle, title_ptr);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_radio_group_set_selected(handle: i64, index: i64) {
     perry_ui_picker_set_selected(handle, index);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_radio_group_get_selected(handle: i64) -> i64 {
     perry_ui_picker_get_selected(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_progressview_set_value(handle: i64, value: f64) {
     tree::with_node_mut(handle, |node| {
         node.progress_value = value;
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_navstack_push(handle: i64, _title_ptr: i64, body_handle: i64) {
     tree::add_child(handle, body_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_navstack_pop(handle: i64) {
     tree::with_node_mut(handle, |node| {
         if node.children.len() > 1 {
@@ -374,28 +374,28 @@ pub extern "C" fn perry_ui_navstack_pop(handle: i64) {
 // Text styling
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_string(handle: i64, text_ptr: i64) {
     tree::with_node_mut(handle, |node| {
         node.text = cstring_from_header(text_ptr as *const u8);
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     tree::with_node_mut(handle, |node| {
         node.color = Some((r, g, b, a));
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_font_size(handle: i64, size: f64) {
     tree::with_node_mut(handle, |node| {
         node.font_size = Some(size);
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_font_weight(handle: i64, size: f64, weight: f64) {
     tree::with_node_mut(handle, |node| {
         node.font_size = Some(size);
@@ -403,7 +403,7 @@ pub extern "C" fn perry_ui_text_set_font_weight(handle: i64, size: f64, weight: 
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_wraps(handle: i64, _max_width: f64) {
     tree::with_node_mut(handle, |node| {
         node.text_wraps = true;
@@ -413,20 +413,20 @@ pub extern "C" fn perry_ui_text_set_wraps(handle: i64, _max_width: f64) {
 /// Text decoration (issue #185 Phase B). 0=none, 1=underline, 2=strikethrough.
 /// Stored on `NodeData`; the SwiftUI host applies `.underline()` /
 /// `.strikethrough()` modifiers at render time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_decoration(handle: i64, decoration: i64) {
     tree::with_node_mut(handle, |node| {
         node.text_decoration = decoration;
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_selectable(_handle: i64, _selectable: f64) {}
 
 /// Issue #707 — watchOS Text line cap. Persists on the tree NodeData;
 /// SwiftUI host reads it via `perry_watchos_node_text_number_of_lines`
 /// and applies `.lineLimit(n)` when > 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_number_of_lines(handle: i64, lines: i64) {
     tree::with_node_mut(handle, |node| {
         node.text_number_of_lines = lines.max(0);
@@ -435,7 +435,7 @@ pub extern "C" fn perry_ui_text_set_number_of_lines(handle: i64, lines: i64) {
 /// Issue #707 — watchOS Text truncation mode (0=word-wrap, 1=head,
 /// 2=middle, 3=tail). SwiftUI host reads via
 /// `perry_watchos_node_text_truncation_mode`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_truncation_mode(handle: i64, mode: i64) {
     tree::with_node_mut(handle, |node| {
         node.text_truncation_mode = mode;
@@ -445,14 +445,14 @@ pub extern "C" fn perry_ui_text_set_truncation_mode(handle: i64, mode: i64) {
 /// Issue #3621 — watchOS Text horizontal alignment (0=left, 1=right,
 /// 2=center, 3=justified, 4=natural). SwiftUI host reads via
 /// `perry_watchos_node_text_alignment`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_text_alignment(handle: i64, alignment: i64) {
     tree::with_node_mut(handle, |node| {
         node.text_alignment = alignment;
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {
     tree::with_node_mut(handle, |node| {
         node.font_family = cstring_from_header(family_ptr as *const u8);
@@ -463,33 +463,33 @@ pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {
 // Button styling
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_bordered(_handle: i64, _bordered: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_title(handle: i64, title_ptr: i64) {
     tree::with_node_mut(handle, |node| {
         node.text = cstring_from_header(title_ptr as *const u8);
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_font_family(_handle: i64, _family_ptr: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     tree::with_node_mut(handle, |node| {
         node.color = Some((r, g, b, a));
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_image(_handle: i64, _name_ptr: i64, _point_size: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_image_position(_handle: i64, _position: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_content_tint_color(
     handle: i64,
     r: f64,
@@ -506,21 +506,21 @@ pub extern "C" fn perry_ui_button_set_content_tint_color(
 // Widget common styling
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
     tree::with_node_mut(handle, |node| {
         node.frame_width = Some(width);
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_height(handle: i64, height: f64) {
     tree::with_node_mut(handle, |node| {
         node.frame_height = Some(height);
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_background_color(
     handle: i64,
     r: f64,
@@ -533,7 +533,7 @@ pub extern "C" fn perry_ui_widget_set_background_color(
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_background_gradient(
     _handle: i64,
     _r1: f64,
@@ -546,33 +546,33 @@ pub extern "C" fn perry_ui_widget_set_background_gradient(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_corner_radius(handle: i64, radius: f64) {
     tree::with_node_mut(handle, |node| {
         node.corner_radius = Some(radius);
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_opacity(handle: i64, alpha: f64) {
     tree::with_node_mut(handle, |node| {
         node.opacity = alpha;
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_set_widget_hidden(handle: i64, hidden: i64) {
     tree::set_hidden(handle, hidden != 0);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_enabled(handle: i64, enabled: i64) {
     tree::with_node_mut(handle, |node| {
         node.enabled = enabled != 0;
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     tree::with_node_mut(handle, |node| {
         node.border_color = Some((r, g, b, a));
@@ -582,7 +582,7 @@ pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, 
 /// Set drop shadow on a widget node (issue #185 Phase B).
 /// watchOS stores shadow in the introspection tree; the SwiftUI host
 /// applies `.shadow(color:radius:x:y:)` modifier when rendering.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_shadow(
     handle: i64,
     r: f64,
@@ -598,14 +598,14 @@ pub extern "C" fn perry_ui_widget_set_shadow(
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_border_width(handle: i64, width: f64) {
     tree::with_node_mut(handle, |node| {
         node.border_width = Some(width);
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_edge_insets(
     handle: i64,
     top: f64,
@@ -622,7 +622,7 @@ pub extern "C" fn perry_ui_widget_set_edge_insets(
 // Image
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_set_size(handle: i64, width: f64, height: f64) {
     tree::with_node_mut(handle, |node| {
         node.image_width = Some(width);
@@ -630,7 +630,7 @@ pub extern "C" fn perry_ui_image_set_size(handle: i64, width: f64, height: f64) 
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     tree::with_node_mut(handle, |node| {
         node.image_tint = Some((r, g, b, a));
@@ -641,22 +641,22 @@ pub extern "C" fn perry_ui_image_set_tint(handle: i64, r: f64, g: f64, b: f64, a
 // State management
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_create(initial: f64) -> i64 {
     state::state_create(initial)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_get(state_handle: i64) -> f64 {
     state::state_get(state_handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_set(state_handle: i64, value: f64) {
     state::state_set(state_handle, value);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_text_numeric(
     state_handle: i64,
     text_handle: i64,
@@ -671,12 +671,12 @@ pub extern "C" fn perry_ui_state_bind_text_numeric(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_slider(state_handle: i64, slider_handle: i64) {
     state::bind_slider(state_handle, slider_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_toggle(state_handle: i64, toggle_handle: i64) {
     state::bind_toggle(state_handle, toggle_handle);
 }
@@ -684,14 +684,14 @@ pub extern "C" fn perry_ui_state_bind_toggle(state_handle: i64, toggle_handle: i
 /// Set an existing Toggle's on/off state (issue #5076). `on` is 0 for
 /// off, non-zero for on. Updates the node's `toggle_on` flag so the
 /// next host render reflects the new state.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
     tree::with_node_mut(handle, |node| {
         node.toggle_on = on != 0;
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_text_template(
     text_handle: i64,
     num_parts: i32,
@@ -706,7 +706,7 @@ pub extern "C" fn perry_ui_state_bind_text_template(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_visibility(
     state_handle: i64,
     show_handle: i64,
@@ -715,7 +715,7 @@ pub extern "C" fn perry_ui_state_bind_visibility(
     state::bind_visibility(state_handle, show_handle, hide_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_for_each_init(
     container_handle: i64,
     state_handle: i64,
@@ -724,19 +724,19 @@ pub extern "C" fn perry_ui_for_each_init(
     state::for_each_init(container_handle, state_handle, render_closure);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_on_change(state_handle: i64, callback: f64) {
     state::state_on_change(state_handle, callback);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_textfield(_state_handle: i64, _textfield_handle: i64) {}
 
 // =============================================================================
 // VStack/HStack with insets
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create_with_insets(
     spacing: f64,
     top: f64,
@@ -750,7 +750,7 @@ pub extern "C" fn perry_ui_vstack_create_with_insets(
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_hstack_create_with_insets(
     spacing: f64,
     top: f64,
@@ -768,126 +768,126 @@ pub extern "C" fn perry_ui_hstack_create_with_insets(
 // Stubs — functions that exist in perry-ui-ios but are no-ops on watchOS
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_embed_nsview(_ptr: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_splitview_create(_left_width: f64) -> i64 {
     perry_ui_hstack_create(0.0)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_splitview_add_child(p: i64, c: i64, _idx: f64) {
     tree::add_child(p, c);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vbox_create() -> i64 {
     perry_ui_vstack_create(0.0)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vbox_add_child(p: i64, c: i64, _slot: f64) {
     tree::add_child(p, c);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vbox_finalize(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_frame_split_create(_left_width: f64) -> i64 {
     perry_ui_hstack_create(0.0)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_frame_split_add_child(p: i64, c: i64) {
     tree::add_child(p, c);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_create(_placeholder: i64, _on_change: f64) -> i64 {
     perry_ui_text_create(0)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_securefield_create(_placeholder: i64, _on_change: f64) -> i64 {
     perry_ui_text_create(0)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_clipboard_read() -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_clipboard_write(_text: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_add_keyboard_shortcut(_key: i64, _mods: f64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_register_global_hotkey(_key: i64, _mods: f64, _cb: f64) {}
 // Keyboard event stubs (issue #1864) — watchOS has no hardware keyboard surface.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_key_down(_handle: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_key_up(_handle: i64, _cb: f64) {}
 /// Android-only (system Back); no-op here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_on_back(_callback: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_on_key_down(_cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_on_key_up(_cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_focus_widget(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_blur_widget(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_is_key_down(_code: f64) -> i32 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_current_modifiers() -> i32 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_hugging(_handle: i64, _priority: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_match_parent_width(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_match_parent_height(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_stack_set_detaches_hidden(_handle: i64, _flag: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_stack_set_distribution(_handle: i64, _dist: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_stack_set_alignment(_handle: i64, _align: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_focus(_handle: i64) {}
 // The input type selects a browser keyboard (web only); a native field keeps its own.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_input_type(_handle: i64, _input_type: i64) {}
 // Selection control is currently macOS-specific; retain the shared UI ABI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_selection_range(_handle: i64, _start: f64, _end: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_get_selection_start(_handle: i64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_get_selection_end(_handle: i64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_string(_handle: i64, _text: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_get_string(_handle: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_on_submit(_handle: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_on_focus(_handle: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_blur_all() {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_borderless(_handle: i64, _b: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_background_color(
     _h: i64,
     _r: f64,
@@ -896,88 +896,88 @@ pub extern "C" fn perry_ui_textfield_set_background_color(
     _a: f64,
 ) {
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_font_size(_h: i64, _s: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_text_color(_h: i64, _r: f64, _g: f64, _b: f64, _a: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_scroll_to(_scroll: i64, _child: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_get_offset(_handle: i64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_offset(_handle: i64, _offset: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_refresh_control(_handle: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_end_refreshing(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_create() -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_add_item(_menu: i64, _title: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_context_menu(_widget: i64, _menu: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_add_item_with_shortcut(_m: i64, _t: i64, _s: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_add_separator(_menu: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_add_submenu(_menu: i64, _title: i64, _sub: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menubar_create() -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menubar_add_menu(_bar: i64, _title: i64, _menu: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menubar_attach(_bar: i64) {}
 
 // Tray icon (issue #490) — no-op on watchOS (no system tray concept).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tray_create(_icon_path_ptr: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tray_set_icon(_tray_handle: i64, _icon_path_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tray_set_tooltip(_tray_handle: i64, _tooltip_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tray_attach_menu(_tray_handle: i64, _menu_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tray_on_click(_tray_handle: i64, _callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tray_destroy(_tray_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_clear(_menu: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_add_standard_action(_m: i64, _t: i64, _sel: i64, _s: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_file_dialog(_cb: f64) {}
 
 /// A file's contents as a `data:` URL is what a browser page needs to upload it; a
 /// native program reads the path from `openFileDialog` instead. This backend opens no
 /// dialog and reports a cancelled one: `callback("", "")`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_file_dialog_data(_accept_ptr: i64, callback: f64) {
     // The inline empty string: nothing allocates between here and the call.
     let empty = f64::from_bits(0x7FF9_0000_0000_0000);
     unsafe { perry_ffi::call_value(callback, perry_ffi::JsThis::UNDEFINED, &[empty, empty]) };
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_min_size(_app: i64, _w: f64, _h: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_max_size(_app: i64, _w: f64, _h: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_timer(_app_handle: i64, _interval_ms: f64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_create(_w: f64, _h: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_clear(_h: i64) {}
 
 // Stateful Canvas API (setFillColor / fillRect / fill / stroke() / arc ...).
@@ -986,39 +986,39 @@ pub extern "C" fn perry_ui_canvas_clear(_h: i64) {}
 // program that uses the current Canvas API fails to link for watchOS with
 // undefined `_perry_ui_canvas_*` symbols, even if it never shows a canvas
 // on the watch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_set_fill_color(_h: i64, _r: f64, _g: f64, _b: f64, _a: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_set_stroke_color(_h: i64, _r: f64, _g: f64, _b: f64, _a: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_set_line_width(_h: i64, _w: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_fill_rect(_h: i64, _x: f64, _y: f64, _w: f64, _ht: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_stroke_rect(_h: i64, _x: f64, _y: f64, _w: f64, _ht: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_clear_rect(_h: i64, _x: f64, _y: f64, _w: f64, _ht: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_arc(_h: i64, _x: f64, _y: f64, _r: f64, _sa: f64, _ea: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_close_path(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_fill(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_stroke_path(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_fill_text(_h: i64, _ptr: i64, _x: f64, _y: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_set_font(_h: i64, _ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_begin_path(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_move_to(_h: i64, _x: f64, _y: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_line_to(_h: i64, _x: f64, _y: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_stroke(_h: i64, _r: f64, _g: f64, _b: f64, _a: f64, _w: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_fill_gradient(
     _h: i64,
     _r1: f64,
@@ -1034,76 +1034,76 @@ pub extern "C" fn perry_ui_canvas_fill_gradient(
     _close: i64,
 ) {
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_tooltip(_h: i64, _t: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_rich_tooltip(_h: i64, _content: i64, _delay_ms: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_combobox_create(initial: i64, on_change: f64) -> i64 {
     perry_ui_textfield_create(initial, on_change)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_combobox_add_item(_h: i64, _v: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_combobox_set_value(_h: i64, _v: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_combobox_get_value(_h: i64) -> f64 {
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
 // Issue #478 — Rich text editor stubs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_create(_w: f64, _h: f64, _cb: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_set_string(_h: i64, _t: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_get_string(_h: i64) -> f64 {
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_set_html(_h: i64, _html: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_get_html(_h: i64) -> f64 {
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_toggle_bold(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_toggle_italic(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_toggle_underline(_h: i64) {}
 
 // Issue #516 — PdfView stubs (watchOS not a realistic PDF target).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_create(_w: f64, _h: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_load_file(_h: i64, _p: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_get_page_count(_h: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_go_to_page(_h: i64, _i: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_get_current_page(_h: i64) -> i64 {
     -1
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_set_scale(_h: i64, _s: f64) {}
 
 // Issue #517 — MapView via SwiftUI Map(coordinateRegion:annotationItems:)
 // in PerryWatchApp.swift's NodeView. Backed by the data-driven tree model
 // (NodeKind::MapView + map_lat/lon/lat_span/lon_span/type/pins fields).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_create(_w: f64, _h: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::MapView);
     // Sensible defaults: zoomed all the way out until set_region is called.
@@ -1112,7 +1112,7 @@ pub extern "C" fn perry_ui_map_view_create(_w: f64, _h: f64) -> i64 {
     tree::register_node(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_set_region(
     handle: i64,
     lat: f64,
@@ -1128,7 +1128,7 @@ pub extern "C" fn perry_ui_map_view_set_region(
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_add_pin(handle: i64, lat: f64, lon: f64, title_ptr: i64) {
     let title = cstring_from_header(title_ptr as *const u8)
         .unwrap_or_else(|| std::ffi::CString::new("").unwrap());
@@ -1137,14 +1137,14 @@ pub extern "C" fn perry_ui_map_view_add_pin(handle: i64, lat: f64, lon: f64, tit
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_clear_pins(handle: i64) {
     tree::with_node_mut(handle, |node| {
         node.map_pins.clear();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_set_map_type(handle: i64, style: i64) {
     tree::with_node_mut(handle, |node| {
         node.map_type = style;
@@ -1152,229 +1152,229 @@ pub extern "C" fn perry_ui_map_view_set_map_type(handle: i64, style: i64) {
 }
 
 // Issue #477 — Command palette stubs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_register(_id: i64, _l: i64, _s: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_unregister(_id: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_clear() {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_show() {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_hide() {}
 
 // Issue #474 — Chart widget stubs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_create(_kind: i64, _w: f64, _h: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_add_data_point(_h: i64, _l: i64, _v: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_clear_data(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_set_title(_h: i64, _t: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_reload(_h: i64) {}
 
 // Issue #481 — Calendar widget stubs (watchOS screen real estate
 // makes a month grid impractical).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_calendar_create(_y: i64, _m: i64, _cb: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_calendar_set_date(_h: i64, _y: i64, _m: i64, _d: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_calendar_get_selected_date(_h: i64) -> f64 {
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
 // Issue #4772 — DatePicker widget stubs (watchOS screen real estate
 // makes an inline date field impractical).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_date_picker_create(_y: i64, _m: i64, _cb: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_date_picker_set_date(_h: i64, _y: i64, _m: i64, _d: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_date_picker_get_selected_date(_h: i64) -> f64 {
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
 // Issue #473 — table sort/filter/multi-select stubs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_set_on_sort_change(_h: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_set_allows_multiple_selection(_h: i64, _a: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_get_selected_rows_count(_h: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_get_selected_row_at(_h: i64, _n: i64) -> i64 {
     -1
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_set_filter_text(_h: i64, _t: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_get_filter_text(_h: i64) -> f64 {
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
 // TreeView (#480) — watchOS screen real estate makes hierarchical
 // outline impractical; stubs only.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_node_create(_id: i64, _label: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_node_add_child(_p: i64, _c: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_view_create(_root: i64, _on_select: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_view_expand_all(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_view_collapse_all(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_view_get_selected_id(_h: i64) -> f64 {
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_control_size(_h: i64, _s: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_hover(_h: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_click(_h: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_double_click(_h: i64, _cb: f64) {}
 // Continuous pointer events (issue #1868). watchOS doesn't expose raw
 // touch coordinates through WKInterfaceObject — only WKTapGestureRecognizer
 // fires, with no x/y. Symbols exported as no-op so cross-platform code
 // links; the matrix entry stays Wired (symbol present) until the watchOS
 // gesture-with-location API surfaces in a future watchOS release.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_mouse_down(_h: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_mouse_up(_h: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_mouse_move(_h: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_animate_opacity(_h: i64, _t: f64, _d: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_animate_position(_h: i64, _dx: f64, _dy: f64, _d: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_create(_on_change: f64) -> i64 {
     perry_ui_vstack_create(0.0)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_add_tab(h: i64, _label: i64) {
     let _ = h;
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_set_selected(_h: i64, _idx: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_qrcode_create(_data: i64, _size: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_qrcode_set_data(_h: i64, _data: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_folder_dialog(_cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_save_file_dialog(_cb: f64, _name: i64, _types: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_overlay(_parent: i64, _child: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_overlay_frame(_h: i64, _x: f64, _y: f64, _w: f64, _h2: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_alert(_title: i64, _msg: i64, _btns: f64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_alert_simple(_title: i64, _msg: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 // #1033: signature aligned with the perry-dispatch row
 // `[Widget, F64, F64]` and the TS surface `sheetCreate(body, w, h)`.
 pub extern "C" fn perry_ui_sheet_create(_body: i64, _w: f64, _h: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_sheet_present(_sheet: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_sheet_dismiss(_sheet: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_on_terminate(_cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_on_activate(_cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_icon(_path: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_size(_app: i64, _w: f64, _h: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_frameless(_app: i64, _val: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_level(_app: i64, _ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_transparent(_app: i64, _val: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_vibrancy(_app: i64, _ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_activation_policy(_app: i64, _ptr: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_quit_on_last_window_close(_app_handle: i64, _value: f64) {}
 /// Issue #1280 — watchOS apps don't have user-resizable windows. Stub.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_window_state(_app: i64, _ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toolbar_create() -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toolbar_add_item(_tb: i64, _label: i64, _icon: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toolbar_attach(_tb: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_create(_title: i64, _w: f64, _h: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_set_body(_window: i64, _widget: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_show(_window: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_close(_window: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_hide(_window: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_set_size(_window: i64, _w: f64, _h: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_on_focus_lost(_window: i64, _callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_create(_count: i64, _render: f64) -> i64 {
     perry_ui_vstack_create(0.0)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_update(_handle: i64, _count: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_create(_rows: f64, _cols: f64, _render: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_set_column_header(_h: i64, _col: i64, _title: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_set_column_width(_h: i64, _col: i64, _w: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_update_row_count(_h: i64, _count: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_set_on_row_select(_h: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_get_selected_row(_h: i64) -> i64 {
     -1
 }
@@ -1383,12 +1383,12 @@ pub extern "C" fn perry_ui_table_get_selected_row(_h: i64) -> i64 {
 // System functions — stubs for watchOS
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_open_url(_url: i64) {}
 /// #917 — system share sheet stub on watchOS. WatchKit doesn't
 /// expose a public share API; AirDrop / Messages share flows are
 /// system-driven. Stub + first-call warning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_text(_text_ptr: i64, _title_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_share_text",
@@ -1396,7 +1396,7 @@ pub extern "C" fn perry_system_share_text(_text_ptr: i64, _title_ptr: i64) {
         Some("#917"),
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_url(_url_ptr: i64, _title_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_share_url",
@@ -1427,7 +1427,7 @@ pub extern "C" fn perry_system_share_url(_url_ptr: i64, _title_ptr: i64) {
 // and 8 bytes on the 64-bit sim; the message-send arg/return types use
 // `usize` so the ABI stays correct on both.
 unsafe fn app_group_defaults_watchos() -> *mut objc2::runtime::AnyObject {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_app_group_suite_name(out_len: *mut i32) -> *const u8;
     }
     let mut len: i32 = 0;
@@ -1457,7 +1457,7 @@ fn warn_app_group_not_configured_watchos(symbol: &'static str) {
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_set(key_ptr: i64, value_ptr: i64) {
     let key = unsafe { str_from_header(key_ptr as *const u8) };
     let value = unsafe { str_from_header(value_ptr as *const u8) };
@@ -1476,9 +1476,9 @@ pub extern "C" fn perry_system_app_group_set(key_ptr: i64, value_ptr: i64) {
         let _: () = objc2::msg_send![defaults, synchronize];
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_get(key_ptr: i64) -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     let empty = || unsafe { js_string_from_bytes(std::ptr::null(), 0) };
@@ -1511,7 +1511,7 @@ pub extern "C" fn perry_system_app_group_get(key_ptr: i64) -> i64 {
         js_string_from_bytes(utf8_ptr, utf8_len as i32)
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
     let key = unsafe { str_from_header(key_ptr as *const u8) };
     if key.is_empty() {
@@ -1528,79 +1528,79 @@ pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
         let _: () = objc2::msg_send![defaults, synchronize];
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_request_location(_cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start() -> i64 {
     audio::start()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop() {
     audio::stop()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_level() -> f64 {
     audio::get_level()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_peak() -> f64 {
     audio::get_peak()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_waveform(_count: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
 }
 /// Bug-report-flow utility: stable OS-version string. watchOS stub.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_os_version() -> i64 {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_get_os_version",
         "watchOS getOSVersion not yet implemented",
         None,
     );
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
     let filename = unsafe { str_from_header(filename_ptr as *const u8) };
     audio::set_output_filename(&filename);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start_recording() {
     audio::start_recording();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop_recording() {
     audio::stop_recording();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_is_dark_mode() -> i64 {
     0
 }
 // perry_system_preferences_* / perry_system_keychain_* /
 // perry_system_get_locale live in `system.rs` (real NSUserDefaults /
 // SecItem / NSLocale implementations, ported from iOS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_send(title: i64, body: i64) {
     notifications::send(title as *const u8, body as *const u8);
 }
 // Remote push (register/receive/background-receive) has no watchOS equivalent —
 // there is no `UIApplication registerForRemoteNotifications` on watchOS — so
 // these stay no-op stubs. Local notifications below are fully implemented.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_register_remote(_callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_receive(_callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_background_receive(_callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_interval(
     id_ptr: i64,
     title_ptr: i64,
@@ -1616,7 +1616,7 @@ pub extern "C" fn perry_system_notification_schedule_interval(
         repeats,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_calendar(
     id_ptr: i64,
     title_ptr: i64,
@@ -1633,7 +1633,7 @@ pub extern "C" fn perry_system_notification_schedule_calendar(
 // `UNLocationNotificationTrigger` (geofencing) is iOS-only — no CoreLocation
 // region monitoring on watchOS — so location-triggered notifications stay a
 // no-op stub.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_location(
     _id_ptr: i64,
     _title_ptr: i64,
@@ -1643,106 +1643,106 @@ pub extern "C" fn perry_system_notification_schedule_location(
     _radius: f64,
 ) {
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_cancel(id_ptr: i64) {
     notifications::cancel(id_ptr as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_tap(callback: f64) {
     notifications::set_on_tap(callback);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_get_screen_width() -> f64 {
     198.0
 } // Apple Watch Ultra width
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_get_screen_height() -> f64 {
     242.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_get_scale_factor() -> f64 {
     2.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_get_orientation() -> f64 {
     0.0
 }
 /// perry_get_device_idiom() → "watch" (raw `*mut StringHeader`, NaN-boxed
 /// by the `ReturnKind::Str` dispatch row). Was the bare numeric code 4.0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_get_device_idiom() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(b"watch".as_ptr(), 5) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_create() -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_start(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_stop(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_freeze(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_unfreeze(_h: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_sample_color(_x: f64, _y: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_set_on_tap(_h: i64, _cb: f64) {}
 
 // WebSocket stubs (hone legacy API)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_get_documents_dir() -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_get_documents_dir() -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_connect(_url: i64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_connect(_url: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_is_open(_h: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_is_open(_h: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_send(_h: f64, _msg: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_send(_h: f64, _msg: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_receive(_h: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_receive(_h: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_message_count(_h: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_message_count(_h: f64) -> f64 {
     0.0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_close(_h: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_close(_h: f64) {}
 
 // =============================================================================
@@ -1752,72 +1752,72 @@ pub extern "C" fn __wrapper_hone_ws_close(_h: f64) {}
 // resolve to at link time.
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_create_player(url_ptr: i64) -> i64 {
     media_playback::create_player(url_ptr as *const u8)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_play(handle: f64) {
     media_playback::play(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_pause(handle: f64) {
     media_playback::pause(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_stop(handle: f64) {
     media_playback::stop(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_seek(handle: f64, seconds: f64) {
     media_playback::seek(handle, seconds);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_volume(handle: f64, volume: f64) {
     media_playback::set_volume(handle, volume);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_rate(handle: f64, rate: f64) {
     media_playback::set_rate(handle, rate);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_current_time(handle: f64) -> f64 {
     media_playback::get_current_time(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_duration(handle: f64) -> f64 {
     media_playback::get_duration(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_state(handle: f64) -> i64 {
     media_playback::get_state(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_is_playing(handle: f64) -> f64 {
     media_playback::is_playing(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_on_state_change(handle: f64, closure: f64) {
     media_playback::on_state_change(handle, closure);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_on_time_update(handle: f64, closure: f64) {
     media_playback::on_time_update(handle, closure);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_now_playing(
     handle: f64,
     title_ptr: i64,
@@ -1834,7 +1834,7 @@ pub extern "C" fn perry_media_set_now_playing(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_destroy(handle: f64) {
     media_playback::destroy(handle);
 }
@@ -1853,19 +1853,19 @@ pub mod network_stub;
 // GTK4, custom XAML-style strip on Windows, UIPageViewController flavors
 // for tvOS/watchOS/visionOS) is tracked in the same issue.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_create(_on_select: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_add_item(_handle: i64, _icon_ptr: i64, _label_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_badge(_handle: i64, _index: i64, _badge_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_selected(_handle: i64, _index: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_tint_color(_h: i64, _r: f64, _g: f64, _b: f64, _a: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
     _h: i64,
     _r: f64,
@@ -1875,18 +1875,18 @@ pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
     _handle: i64,
     _callback: f64,
     _threshold_items: i64,
 ) {
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
     _handle: i64,
     _callback: f64,
@@ -1894,21 +1894,21 @@ pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_create(_on_index_change: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_add_image(_handle: i64, _url_ptr: i64, _alt_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_set_index(_handle: i64, _index: i64) {}
 
 // ---- perry/background (issue #538) — WKApplication.scheduleBackgroundRefresh ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {
     background::register_task(identifier_ptr as *const u8, handler);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_schedule(
     identifier_ptr: i64,
     kind_ptr: i64,
@@ -1924,7 +1924,7 @@ pub extern "C" fn perry_background_schedule(
         requires_charging,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
     background::cancel(identifier_ptr as *const u8);
 }
@@ -1934,7 +1934,7 @@ pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
 //     and the imperative ops are no-ops; user code that imports WebView
 //     still compiles and runs but the widget is invisible. Real backend
 //     deferred to a later phase per #658's roadmap.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_create(
     _url_ptr: i64,
     _width: f64,
@@ -1946,53 +1946,53 @@ pub extern "C" fn perry_ui_webview_create(
 
 // BloomView (issue #2395) — stub on this platform, matching the WebView shape
 // above; returns a 0 handle so apps that import BloomView still link and run.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bloomview_create(_width: f64, _height: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bloomview_get_hwnd(_handle: i64) -> i64 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_user_agent(_handle: i64, _ua_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_allowed_domains(_handle: i64, _arr_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_ephemeral(_handle: i64, _ephemeral: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_on_should_navigate(_handle: i64, _closure: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_on_loaded(_handle: i64, _closure: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_set_on_error(_handle: i64, _closure: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_load_url(_handle: i64, _url_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_reload(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_go_back(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_go_forward(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_can_go_back(_handle: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_evaluate_js(_handle: i64, _js_ptr: i64, _callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_webview_clear_cookies(_handle: i64) {}
 
 // AttributedText (Issue #710) — watchOS tree node + run buffer.
 // SwiftUI host iterates `perry_watchos_node_attr_run_*` and emits a
 // concatenated `Text(run).bold().italic().underline().foregroundColor(...)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
     let node = tree::NodeData::new(tree::NodeKind::AttributedText);
     tree::register_node(node)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_append(
     h: i64,
     t: i64,
@@ -2023,7 +2023,7 @@ pub extern "C" fn perry_ui_attributed_text_append(
         ));
     });
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
     tree::with_node_mut(h, |node| {
         node.attributed_runs.clear();
@@ -2033,9 +2033,9 @@ pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
 // ---- In-app screen capture (issue #918) ----
 /// watchOS has no screenshot-capable runtime today (no `screenshot.rs` in
 /// this crate). Returns an empty string so callers can branch on length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
@@ -2044,9 +2044,9 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 /// #1475 — safe-area insets. watchOS layout uses the system-provided safe
 /// area implicitly; no explicit inset query is exposed here, so report
 /// all-zero. Keeps the symbol present so `getSafeAreaInsets()` links.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
     }
     unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }
@@ -2054,9 +2054,9 @@ pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
 
 /// Load an image asset for Canvas.drawImage. watchOS currently has no real
 /// Canvas backend, so expose a proper rejected Promise rather than a bare 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_load_image(_url_ptr: i64) -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut std::ffi::c_void;
         fn js_nanbox_string(ptr: i64) -> f64;
         fn js_promise_rejected(reason: f64) -> *mut std::ffi::c_void;
@@ -2068,7 +2068,7 @@ pub extern "C" fn perry_ui_load_image(_url_ptr: i64) -> i64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_draw_image(
     _h: i64,
     _image: i64,
@@ -2084,17 +2084,17 @@ pub extern "C" fn perry_ui_canvas_draw_image(
 }
 
 /// Frame persistence only applies to repositionable desktop windows.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_frame_autosave_name(_app_handle: i64, _value_ptr: i64) {}
 
 /// Responsive max-width is not implemented on this backend yet.
 /// Export the shared ABI so portable perry/ui code continues to compile.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_max_width(_handle: i64, _max_width: f64) {}
 
 // macOS Text spacing setters are harmless on this platform.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_letter_spacing(_handle: i64, _points: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_line_height(_handle: i64, _multiple: f64) {}

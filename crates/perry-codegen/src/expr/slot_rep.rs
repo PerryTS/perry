@@ -64,7 +64,7 @@
 //!   proven inside i32 (`collectors/integer_locals.rs` exactness invariant):
 //!   `Add/Sub/Mul` only by interval arithmetic over known operand ranges, a
 //!   `for` step only by the loop guard that bounds it — statically, or through
-//!   the overflow-exit lowering (`stmt/loops.rs::lower_overflow_exit_for`),
+//!   the overflow-exit lowering (`stmt/loops/overflow_exit/lower.rs::lower_overflow_exit_for`),
 //!   which leaves the loop where the exact value would fail the guard. This
 //!   bullet used to
 //!   accept unproven `Add/Sub/Mul` chains on the argument that the pre-phase

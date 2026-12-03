@@ -311,10 +311,18 @@ fn every_generic_mint_site_is_classified() {
     // one to `family_reach::GENERIC_MINTS` once that holds for it.
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = vec![src.join("builtins.rs")];
-    let Ok(dir) = std::fs::read_dir(src.join("builtins")) else {
-        return;
-    };
-    files.extend(dir.flatten().map(|e| e.path()));
+    let mut dirs = vec![src.join("builtins")];
+    while let Some(dir) = dirs.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: cannot scan: {e}", dir.display()));
+        for path in entries.map(|e| e.expect("directory entry").path()) {
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
     let mut seen = 0;
     for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else {

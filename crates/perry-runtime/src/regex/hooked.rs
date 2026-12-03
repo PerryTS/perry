@@ -76,7 +76,7 @@ pub extern "C" fn js_string_match_all_js(receiver: f64, pattern: f64) -> f64 {
 pub extern "C" fn js_string_search_js(receiver: f64, pattern: f64) -> f64 {
     SEARCH.get().map_or(-1.0, |f| f(receiver, pattern))
 }
-#[cfg_attr(feature = "regex-engine", no_mangle)]
+#[cfg_attr(feature = "regex-engine", unsafe(no_mangle))]
 pub extern "C" fn js_string_replace_js(receiver: f64, search: f64, replacement: f64) -> f64 {
     if let Some(f) = REPLACE.get() {
         return f(receiver, search, replacement);
@@ -95,7 +95,7 @@ pub extern "C" fn js_string_replace_js(receiver: f64, search: f64, replacement: 
         replacement.get_nanbox_f64(),
     )
 }
-#[cfg_attr(feature = "regex-engine", no_mangle)]
+#[cfg_attr(feature = "regex-engine", unsafe(no_mangle))]
 pub extern "C" fn js_string_replace_all_js(receiver: f64, search: f64, replacement: f64) -> f64 {
     if let Some(f) = REPLACE_ALL.get() {
         return f(receiver, search, replacement);
@@ -141,7 +141,7 @@ pub extern "C" fn js_string_replace_all_js(receiver: f64, search: f64, replaceme
         replacement.get_nanbox_f64(),
     )
 }
-#[cfg_attr(feature = "regex-engine", no_mangle)]
+#[cfg_attr(feature = "regex-engine", unsafe(no_mangle))]
 pub extern "C" fn js_string_split_js(receiver: f64, separator: f64, limit: f64) -> f64 {
     if let Some(f) = SPLIT.get() {
         return f(receiver, separator, limit);
@@ -159,7 +159,7 @@ pub extern "C" fn js_string_split_js(receiver: f64, separator: f64, limit: f64) 
         limit.get_nanbox_f64(),
     )
 }
-#[cfg_attr(feature = "regex-engine", no_mangle)]
+#[cfg_attr(feature = "regex-engine", unsafe(no_mangle))]
 pub extern "C" fn js_string_split_n(
     s: *const StringHeader,
     delimiter: *const StringHeader,

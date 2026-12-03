@@ -110,7 +110,7 @@ static PENDING_SET_TEXTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static PENDING_REGISTER_IDS: Mutex<Vec<(i64, String)>> = Mutex::new(Vec::new());
 
 #[cfg(not(feature = "ohos-napi"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_show_toast_handler(f: ShowToastHandler) {
     SHOW_TOAST_HANDLER.store(f as *mut (), Ordering::Release);
     // Drain any toasts queued before the UI lib finished initialising.
@@ -125,7 +125,7 @@ pub extern "C" fn js_register_show_toast_handler(f: ShowToastHandler) {
 }
 
 #[cfg(not(feature = "ohos-napi"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_set_text_handler(f: SetTextHandler) {
     SET_TEXT_HANDLER.store(f as *mut (), Ordering::Release);
     let drained: Vec<(String, String)> = match PENDING_SET_TEXTS.lock() {
@@ -140,7 +140,7 @@ pub extern "C" fn js_register_set_text_handler(f: SetTextHandler) {
 }
 
 #[cfg(not(feature = "ohos-napi"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_text_id_handler(f: RegisterTextIdHandler) {
     REGISTER_TEXT_ID_HANDLER.store(f as *mut (), Ordering::Release);
     let drained: Vec<(i64, String)> = match PENDING_REGISTER_IDS.lock() {
@@ -160,17 +160,17 @@ pub extern "C" fn js_register_text_id_handler(f: RegisterTextIdHandler) {
 // on harmonyos builds (the ArkUI path doesn't need them — but leaving
 // them undefined would break the link if a UI crate tried to register).
 #[cfg(feature = "ohos-napi")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_show_toast_handler(_f: ShowToastHandler) {
     // No-op on harmonyos — drain-queue path in arkts_callbacks owns it.
 }
 
 #[cfg(feature = "ohos-napi")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_set_text_handler(_f: SetTextHandler) {}
 
 #[cfg(feature = "ohos-napi")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_text_id_handler(_f: RegisterTextIdHandler) {}
 
 /// Cross-platform `perry_arkts_show_toast` stub. Only compiled when the
@@ -183,7 +183,7 @@ pub extern "C" fn js_register_text_id_handler(_f: RegisterTextIdHandler) {}
 /// crate's `js_register_show_toast_handler` call) are buffered into
 /// `PENDING_TOASTS`. The handler-registration FFI drains the buffer.
 #[cfg(not(feature = "ohos-napi"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_show_toast(msg_handle: f64) {
     let s = decode_jsvalue_string(msg_handle);
     let raw = SHOW_TOAST_HANDLER.load(Ordering::Acquire);
@@ -203,7 +203,7 @@ pub extern "C" fn perry_arkts_show_toast(msg_handle: f64) {
 /// Cross-platform `perry_arkts_set_text` stub. Same `ohos-napi` gating
 /// + buffering shape as `perry_arkts_show_toast`.
 #[cfg(not(feature = "ohos-napi"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_set_text(id_handle: f64, val_handle: f64) {
     let id = decode_jsvalue_string(id_handle);
     let val = decode_jsvalue_string(val_handle);
@@ -260,7 +260,7 @@ fn register_thread_exit_release() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_state_init(id_handle: f64, initial: f64) {
     let id = decode_jsvalue_string(id_handle);
     with_state_values(|m| {
@@ -268,14 +268,14 @@ pub extern "C" fn js_state_init(id_handle: f64, initial: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_state_get(id_handle: f64) -> f64 {
     let id = decode_jsvalue_string(id_handle);
     let undefined_bits: u64 = 0x7FFC_0000_0000_0001;
     with_state_values(|m| m.get(&id).copied()).unwrap_or_else(|| f64::from_bits(undefined_bits))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_state_set(id_handle: f64, value: f64) {
     let id = decode_jsvalue_string(id_handle);
     with_state_values(|m| {
@@ -321,7 +321,7 @@ pub type SetWidgetHiddenHandler = extern "C" fn(widget_handle: i64, hidden: i32)
 static SET_WIDGET_HIDDEN_HANDLER: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
 #[cfg(not(feature = "ohos-napi"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_widget_hidden_handler(f: SetWidgetHiddenHandler) {
     SET_WIDGET_HIDDEN_HANDLER.store(f as *mut (), Ordering::Release);
     // Drain any NavStack routes that registered before the platform UI
@@ -358,7 +358,7 @@ pub extern "C" fn js_register_widget_hidden_handler(f: SetWidgetHiddenHandler) {
 }
 
 #[cfg(feature = "ohos-napi")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_widget_hidden_handler(_f: SetWidgetHiddenHandler) {
     // No-op on harmonyos — ArkUI's `@State` decorator owns visibility
     // through the harvest's `setVisibility` NAPI bridge instead.
@@ -371,7 +371,7 @@ pub extern "C" fn js_register_widget_hidden_handler(_f: SetWidgetHiddenHandler) 
 /// the route's initial visibility (hides the widget if its name doesn't
 /// match the current value of `state(synth_id)`) so only the active
 /// route is visible at first paint.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_navstack_register_route(
     synth_id_handle: f64,
     route_name_handle: f64,
@@ -506,13 +506,13 @@ pub type ForEachRenderHandler =
 static FOREACH_RENDER_HANDLER: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
 #[cfg(not(feature = "ohos-napi"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_foreach_render_handler(f: ForEachRenderHandler) {
     FOREACH_RENDER_HANDLER.store(f as *mut (), Ordering::Release);
 }
 
 #[cfg(feature = "ohos-napi")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_foreach_render_handler(_f: ForEachRenderHandler) {
     // No-op on harmonyos — ArkUI's `ForEach` directive uses the state
     // value through the `@State` decorator's automatic re-render path.
@@ -523,7 +523,7 @@ pub extern "C" fn js_register_foreach_render_handler(_f: ForEachRenderHandler) {
 /// state_desugar pass rewrites `ForEach(stateBinding, render)` to its
 /// register-and-paint IIFE form. Also paints the initial children
 /// (matching the current count value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_foreach_register(
     synth_id_handle: f64,
     container_handle: i64,
@@ -597,7 +597,7 @@ fn foreach_dispatch_state_change(_synth_id: &str, _new_value: f64) {}
 ///
 /// Buffers calls before handler registration — see
 /// `perry_arkts_show_toast` for the rationale.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_register_text_id(widget_handle: i64, id_handle: f64) {
     let id = decode_jsvalue_string(id_handle);
     #[cfg(feature = "ohos-napi")]

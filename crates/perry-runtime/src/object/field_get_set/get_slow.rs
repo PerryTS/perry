@@ -30,6 +30,18 @@ pub(crate) unsafe fn call_getter(
     if acc.get == 0 {
         return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() && crate::closure::is_closure_bits(acc.get) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(this);
+        let getter = scope.root_nanbox_u64(acc.get);
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        return Some(crate::object::host_global::call_function(
+            getter.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+            &[],
+        ));
+    }
     // A getter that takes `this` from the call (not a capture) is called with
     // the receiver directly, as a site accessor entry calls it
     // (`accessor_pair::holder_closure_getter`).
@@ -56,7 +68,7 @@ pub(crate) unsafe fn call_getter(
 /// walk reads what the probe reads (layout facts, the holder's accessor
 /// slot: one load where the key index names it, `ACCESSOR_ENTRY`). Every
 /// other key takes the complete read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_object_get_field_slow(
     obj_handle: i64,
     key: *const crate::StringHeader,
@@ -124,7 +136,7 @@ pub extern "C-unwind" fn js_object_get_field_slow(
 /// The complete read of `key` on any receiver value `obj_bits`: the
 /// non-pointer tag ladder, else [`js_object_get_field_slow`]. Outlined sites
 /// call it after their probe declined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_object_get_field_value(
     obj_bits: i64,
     key: *const crate::StringHeader,
@@ -145,7 +157,7 @@ pub extern "C-unwind" fn js_object_get_field_value(
 /// The read of `key` on a receiver that is not a heap object pointer: a heap
 /// or short string, an INT32 class reference, `null`/`undefined` (which
 /// throw), a small native handle, any other primitive.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_object_get_field_nonptr(
     obj_bits: i64,
     key: *const crate::StringHeader,
@@ -226,7 +238,7 @@ pub(crate) fn get_field_by_name_of_value(receiver: f64, key: *const crate::Strin
 ///
 /// # Safety
 /// `obj_box` and `key` are NaN-boxed values of the running agent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_object_get_keyed_slow(
     obj_box: f64,
     key: f64,
@@ -261,7 +273,7 @@ pub unsafe extern "C-unwind" fn js_object_get_keyed_slow(
 /// load and call the holder's CURRENT accessor; no callable is remembered.
 /// # Safety
 /// memo is the shared atomic five-pair storage belonging to this fixed key.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_object_get_field_site_slow(
     obj_handle: i64,
     key: *const crate::StringHeader,
@@ -308,7 +320,7 @@ pub unsafe extern "C-unwind" fn js_object_get_field_site_slow(
 /// original representation migration and non-pointer dispatch unchanged.
 /// # Safety
 /// memo belongs to this fixed key (shared across agents), as for the raw entrance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_object_get_field_value_site(
     obj_bits: i64,
     key: *const crate::StringHeader,

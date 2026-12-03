@@ -23,7 +23,7 @@ unsafe impl objc2::encode::RefEncode for CGColor {
 type CGColorRef = *mut CGColor;
 type CGColorSpaceRef = *mut c_void;
 
-extern "C" {
+unsafe extern "C" {
     static kCGColorSpaceSRGB: *const c_void;
     fn CGColorSpaceCreateWithName(name: *const c_void) -> CGColorSpaceRef;
     fn CGColorCreate(space: CGColorSpaceRef, components: *const f64) -> CGColorRef;
@@ -90,7 +90,7 @@ mod tests {
     use crate::ffi::CGContextFillRect;
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
-    extern "C" {
+    unsafe extern "C" {
         static kCGColorSpaceDisplayP3: *const c_void;
         fn CGColorGetColorSpace(color: CGColorRef) -> CGColorSpaceRef;
         fn CGColorSpaceCopyName(space: CGColorSpaceRef) -> *const c_void;

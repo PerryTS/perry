@@ -20,15 +20,17 @@ unsafe extern "C" fn before(
     args_len: usize,
     out: *mut Buffer,
 ) -> i32 {
-    assert_eq!(std::slice::from_raw_parts(name, len), b"before");
-    let args: serde_json::Value =
-        serde_json::from_slice(std::slice::from_raw_parts(args, args_len)).unwrap();
-    *REQUEST.lock().unwrap() = Some((
-        args["$asyncRequest"].as_str().unwrap().parse().unwrap(),
-        context,
-    ));
-    *out = Buffer::default();
-    ASYNC_PENDING
+    unsafe {
+        assert_eq!(std::slice::from_raw_parts(name, len), b"before");
+        let args: serde_json::Value =
+            serde_json::from_slice(std::slice::from_raw_parts(args, args_len)).unwrap();
+        *REQUEST.lock().unwrap() = Some((
+            args["$asyncRequest"].as_str().unwrap().parse().unwrap(),
+            context,
+        ));
+        *out = Buffer::default();
+        ASYNC_PENDING
+    }
 }
 fn component(source: &str) -> Component {
     *REQUEST.lock().unwrap() = None;

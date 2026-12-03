@@ -653,7 +653,7 @@ unsafe fn sort_needs_spec_path(arr: *const ArrayHeader, objproto_keys: &[u32]) -
 /// lexicographically; undefined elements trail every defined value and holes
 /// trail those (neither is ever compared). Sorts in place and returns the
 /// same array pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_sort_default(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     unsafe {
         // Runtime plain-object receiver behind a statically-Array variable
@@ -698,7 +698,7 @@ pub extern "C" fn js_array_sort_default(arr: *mut ArrayHeader) -> *mut ArrayHead
 ///
 /// Returns the resolved `ClosureHeader*` (as `i64`) for the comparator path,
 /// or `0` when the argument is `undefined` (use the default sort path).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_validate_array_comparator(cmp_boxed: f64) -> i64 {
     use crate::value::JSValue;
     let jv = JSValue::from_bits(cmp_boxed.to_bits());
@@ -770,7 +770,7 @@ fn throw_invalid_comparator(cmp_boxed: f64) -> ! {
 /// sort - sort array in-place using a comparator closure
 /// The comparator takes (a, b) and returns negative if a < b, positive if a > b, 0 if equal
 /// Returns the same array pointer (sorts in-place)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_sort_with_comparator(
     arr: *mut ArrayHeader,
     comparator: *const ClosureHeader,

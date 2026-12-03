@@ -210,19 +210,22 @@ impl<'a> Gen<'a> {
                 self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
                 v
             }
+            // `new URL(...)` / `new URLSearchParams(...)`: a `new` of the
+            // builtin by name (`Cons::NewNamed`), which the solver resolves
+            // for the template run and for every summary instance's copy of
+            // the call alike. Applying the constructor's summary here, once
+            // at generation, put the birth on the template call's result
+            // only: an instance's copy of the call returned nothing, so a
+            // function returning `new URL(...)` returned no URL to its
+            // callers.
             Expr::UrlNew { .. } | Expr::UrlSearchParamsNew(..) => {
                 let args = kids(e).iter().map(|k| self.expr(fx, k)).collect();
-                let (call, ret) = self.new_call(ThisArg::Undef, args, vec![]);
-                crate::builtins::construct_named(
-                    &mut self.m,
-                    if matches!(e, Expr::UrlNew { .. }) {
-                        "URL"
-                    } else {
-                        "URLSearchParams"
-                    },
-                    call,
-                );
-                ret
+                let name = if matches!(e, Expr::UrlNew { .. }) {
+                    "URL"
+                } else {
+                    "URLSearchParams"
+                };
+                self.new_builtin(fx, name, args, vec![])
             }
             Expr::UrlPatternNew { .. } => {
                 let _ = self.prim_kids(

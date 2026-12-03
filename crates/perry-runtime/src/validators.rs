@@ -337,7 +337,7 @@ pub fn validate_port(value: f64, name: &str) -> u16 {
 }
 
 // ============================================================================
-// Codegen-callable `#[no_mangle]` entry points.
+// Codegen-callable `#[unsafe(no_mangle)]` entry points.
 //
 // Some stdlib entry points (notably `crypto.createHash` / `createHmac` /
 // `pbkdf2*`) are dispatched by codegen, which NaN-*unboxes* the argument to a
@@ -348,7 +348,7 @@ pub fn validate_port(value: f64, name: &str) -> u16 {
 // can emit a `call void` validation BEFORE the unbox, throwing node's typed
 // error instead of crashing. The `#[used]` anchors below keep them alive
 // through the auto-optimize whole-program rebuild (the bitcode internalizer
-// drops `#[no_mangle]` symbols only referenced from generated `.o`).
+// drops `#[unsafe(no_mangle)]` symbols only referenced from generated `.o`).
 // ============================================================================
 
 unsafe fn read_arg_name(name_ptr: *const u8, name_len: u32, fallback: &str) -> String {
@@ -366,7 +366,7 @@ unsafe fn read_arg_name(name_ptr: *const u8, name_len: u32, fallback: &str) -> S
 ///
 /// # Safety
 /// `name_ptr`/`name_len` must describe a valid UTF-8 byte range.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_runtime_validate_string_arg(
     value: f64,
     name_ptr: *const u8,
@@ -388,7 +388,7 @@ pub unsafe extern "C" fn js_runtime_validate_string_arg(
 ///
 /// # Safety
 /// `name_ptr`/`name_len` must describe a valid UTF-8 byte range.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
     value: f64,
     name_ptr: *const u8,
@@ -419,7 +419,7 @@ pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
 ///
 /// # Safety
 /// `name_ptr`/`name_len` must describe a valid UTF-8 byte range.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_runtime_validate_integer_arg(
     value: f64,
     name_ptr: *const u8,
@@ -445,7 +445,7 @@ static KEEP_VALIDATE_INTEGER_ARG: unsafe extern "C" fn(f64, *const u8, u32, f64,
     js_runtime_validate_integer_arg;
 
 /// Shared received-value rendering for extension crates; no validation policy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_describe_received(value: f64) -> f64 {
     crate::value::js_nanbox_string(crate::fs::validate::describe_received_js(value) as i64)
 }

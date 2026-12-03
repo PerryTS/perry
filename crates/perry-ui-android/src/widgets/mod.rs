@@ -48,7 +48,7 @@ use std::sync::Mutex;
 
 use crate::jni_bridge;
 
-extern "C" {
+unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
 }
 

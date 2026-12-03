@@ -281,6 +281,11 @@ pub fn on_error(conn_id: i64, message: &str) -> bool {
 
 /// `ws.send(...)` on a turnloop-carried client.
 pub(crate) fn send(conn_id: i64, outgoing: crate::WsOutgoing) -> bool {
+    let payload = match &outgoing {
+        crate::WsOutgoing::Text(text) => text.len(),
+        crate::WsOutgoing::Binary(bytes) => bytes.len(),
+        crate::WsOutgoing::Ping(_) | crate::WsOutgoing::Pong(_) => 0,
+    };
     let Some(result) = with_link(conn_id, |link| {
         let sent = link.codec.send(outgoing.into_message());
         (link.ws_id, sent, link.codec.take_output())
@@ -290,10 +295,13 @@ pub(crate) fn send(conn_id: i64, outgoing: crate::WsOutgoing) -> bool {
     let (ws_id, sent, out) = result;
     match sent {
         Ok(()) => {
+            crate::turnloop_io::expect_payload(conn_id, payload);
             write(conn_id, &out);
             true
         }
         Err(e) => {
+            // Never written, so never retired by a write completion.
+            crate::account_buffered(ws_id, payload, false);
             crate::connection_error(ws_id, &crate::codec_error_message(&e));
             false
         }

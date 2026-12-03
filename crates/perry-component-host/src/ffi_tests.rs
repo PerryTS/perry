@@ -14,8 +14,10 @@ struct State {
 }
 
 unsafe extern "C" fn free_reply(buffer: Buffer) {
-    FREED.fetch_add(1, Ordering::Relaxed);
-    perry_component_host_buffer_drop(buffer);
+    unsafe {
+        FREED.fetch_add(1, Ordering::Relaxed);
+        perry_component_host_buffer_drop(buffer);
+    }
 }
 
 unsafe extern "C" fn callback(
@@ -28,59 +30,64 @@ unsafe extern "C" fn callback(
     args_len: usize,
     reply: *mut Buffer,
 ) -> i32 {
-    let state = &mut *(context as usize as *mut State);
-    assert_eq!(
-        bytes(interface, interface_len).unwrap(),
-        b"perry:test/logging@1.0.0"
-    );
-    assert_eq!(bytes(function, function_len).unwrap(), b"log");
-    assert_eq!(
-        serde_json::from_slice::<Value>(bytes(args, args_len).unwrap()).unwrap(),
-        json!(["hello"])
-    );
-    state.calls += 1;
-    let mut error = Buffer::default();
-    let status = perry_component_host_dispose(state.host, context, &mut error);
-    state.reentry_rejected = status == ERROR
-        && String::from_utf8_lossy(bytes(error.data, error.len).unwrap()).contains("re-entered");
-    perry_component_host_buffer_drop(error);
-    let request = br#"{"kind":"guest","token":"not-live"}"#;
-    let mut cleanup = Buffer::default();
-    state.cleanup_deferred = perry_component_host_resource_collect(
-        state.host,
-        request.as_ptr(),
-        request.len(),
-        context,
-        &mut cleanup,
-    ) == perry_abi::component_host::DEFERRED;
-    assert!(cleanup.data.is_null());
-    if state.reject {
-        output(reply, b"expected import failure".to_vec());
-        ERROR
-    } else {
-        output(reply, b"null".to_vec());
-        OK
+    unsafe {
+        let state = &mut *(context as usize as *mut State);
+        assert_eq!(
+            bytes(interface, interface_len).unwrap(),
+            b"perry:test/logging@1.0.0"
+        );
+        assert_eq!(bytes(function, function_len).unwrap(), b"log");
+        assert_eq!(
+            serde_json::from_slice::<Value>(bytes(args, args_len).unwrap()).unwrap(),
+            json!(["hello"])
+        );
+        state.calls += 1;
+        let mut error = Buffer::default();
+        let status = perry_component_host_dispose(state.host, context, &mut error);
+        state.reentry_rejected = status == ERROR
+            && String::from_utf8_lossy(bytes(error.data, error.len).unwrap())
+                .contains("re-entered");
+        perry_component_host_buffer_drop(error);
+        let request = br#"{"kind":"guest","token":"not-live"}"#;
+        let mut cleanup = Buffer::default();
+        state.cleanup_deferred = perry_component_host_resource_collect(
+            state.host,
+            request.as_ptr(),
+            request.len(),
+            context,
+            &mut cleanup,
+        ) == perry_abi::component_host::DEFERRED;
+        assert!(cleanup.data.is_null());
+        if state.reject {
+            output(reply, b"expected import failure".to_vec());
+            ERROR
+        } else {
+            output(reply, b"null".to_vec());
+            OK
+        }
     }
 }
 
 unsafe fn call(state: &mut State, name: &str, args: Value) -> (i32, Vec<u8>) {
-    let interface = "perry:test/transform@1.0.0";
-    let args = serde_json::to_vec(&args).unwrap();
-    let mut reply = Buffer::default();
-    let status = perry_component_host_call(
-        state.host,
-        interface.as_ptr(),
-        interface.len(),
-        name.as_ptr(),
-        name.len(),
-        args.as_ptr(),
-        args.len(),
-        state as *mut State as usize as u64,
-        &mut reply,
-    );
-    let value = bytes(reply.data, reply.len).unwrap().to_vec();
-    perry_component_host_buffer_drop(reply);
-    (status, value)
+    unsafe {
+        let interface = "perry:test/transform@1.0.0";
+        let args = serde_json::to_vec(&args).unwrap();
+        let mut reply = Buffer::default();
+        let status = perry_component_host_call(
+            state.host,
+            interface.as_ptr(),
+            interface.len(),
+            name.as_ptr(),
+            name.len(),
+            args.as_ptr(),
+            args.len(),
+            state as *mut State as usize as u64,
+            &mut reply,
+        );
+        let value = bytes(reply.data, reply.len).unwrap().to_vec();
+        perry_component_host_buffer_drop(reply);
+        (status, value)
+    }
 }
 
 #[test]

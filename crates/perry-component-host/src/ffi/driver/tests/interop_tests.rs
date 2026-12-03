@@ -34,7 +34,9 @@ fn ffi_driver_future_resource_payloads_keep_identity_through_private_disposal() 
 }
 const WORLD:&str="package test:borrowed; interface items { resource item; } world plugin { import items; use items.{item}; import loan: async func(value: borrow<item>, ticket: u64); import ping: func(value: borrow<item>) -> u32; export run: async func(owner: own<item>, value: u64) -> u64; export inspect: func(value: borrow<item>) -> u32; }";
 unsafe fn borrowed_imports(state: &mut State) {
-    new(state, WORLD, &borrowed_text());
+    unsafe {
+        new(state, WORLD, &borrowed_text());
+    }
 }
 fn borrowed_text() -> String {
     let prefix = r#"(component

@@ -100,7 +100,7 @@ pub(crate) fn check_native_stack() {
 /// (`Error.prepareStackTrace`), whose own prologues would re-enter here. So
 /// the limit is relaxed to half the reserve while the error is built and
 /// restored before the throw; an overflow inside that window is fatal.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[cold]
 #[optimize(size)]
 #[inline(never)]

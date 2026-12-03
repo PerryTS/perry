@@ -179,7 +179,7 @@ fn diff_to_array(actual: &[DiffToken], expected: &[DiffToken]) -> f64 {
     crate::value::js_nanbox_pointer(out as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_diff(actual: f64, expected: f64) -> f64 {
     let actual_input = collect_input(actual, "actual");
     let expected_input = collect_input(expected, "expected");

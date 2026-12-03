@@ -36,7 +36,7 @@ use std::sync::Arc;
 /// (`@PERRY_LOOP_INTERRUPT_ARMED`, `external global i32`) and loads it at every
 /// loop back-edge, so the name, type and width are part of the
 /// compiler/runtime contract.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_LOOP_INTERRUPT_ARMED: AtomicU32 = AtomicU32::new(0);
 
 const RUNNING: u8 = 0;
@@ -127,7 +127,7 @@ pub fn current_termination_requested() -> bool {
 /// End this thread's JS if it was asked to stop; otherwise return. Called by
 /// the back-edge poll when [`PERRY_LOOP_INTERRUPT_ARMED`] is non-zero, and by
 /// runtime loops that run JS callbacks back to back (microtask drains).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_loop_interrupt() {
     if !current_termination_requested() {
         return;

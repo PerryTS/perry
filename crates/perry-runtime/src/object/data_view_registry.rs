@@ -11,7 +11,7 @@ static EXTENDS_TYPED_ARRAY_REGISTRY: ImageTable<RwLock<Option<PtrHashSet<u32>>>>
     ImageTable::new(|image| &image.extends_typed_array);
 
 /// Mark a user-defined class as extending the built-in DataView class.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_extends_data_view(class_id: u32) {
     let mut registry = EXTENDS_DATA_VIEW_REGISTRY.write().unwrap();
     if registry.is_none() {
@@ -29,7 +29,7 @@ pub(crate) fn extends_builtin_data_view(class_id: u32) -> bool {
     reg.contains(&class_id) || any_registered_ancestor(class_id, 32, |p| reg.contains(&p))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_extends_typed_array(class_id: u32) {
     let mut registry = EXTENDS_TYPED_ARRAY_REGISTRY.write().unwrap();
     registry

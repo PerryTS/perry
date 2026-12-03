@@ -138,7 +138,7 @@ fn exec_raw_timeout_behavior() {
         }
 
         // Phase 1: timeout fires when command hangs.
-        std::env::set_var("PERRY_CONTAINER_OP_TIMEOUT_SECS", "1");
+        unsafe { std::env::set_var("PERRY_CONTAINER_OP_TIMEOUT_SECS", "1") };
         let proto = PassthroughProtocol {
             args: vec!["30".into()],
         };
@@ -162,7 +162,7 @@ fn exec_raw_timeout_behavior() {
         );
 
         // Phase 2: timeout does NOT fire for fast commands.
-        std::env::set_var("PERRY_CONTAINER_OP_TIMEOUT_SECS", "10");
+        unsafe { std::env::set_var("PERRY_CONTAINER_OP_TIMEOUT_SECS", "10") };
         let proto = PassthroughProtocol {
             args: vec!["0".into()],
         };
@@ -174,7 +174,7 @@ fn exec_raw_timeout_behavior() {
             result
         );
 
-        std::env::remove_var("PERRY_CONTAINER_OP_TIMEOUT_SECS");
+        unsafe { std::env::remove_var("PERRY_CONTAINER_OP_TIMEOUT_SECS") };
     })
 }
 

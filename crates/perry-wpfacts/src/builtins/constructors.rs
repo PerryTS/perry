@@ -28,13 +28,16 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
         let vals = all_arg_values(m, call);
         let c2 = m.calls.len() as CallId;
         m.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args: vec![vals; c.args.len().max(3)],
             spread: vec![],
             ret: c.ret,
             site: c.site,
             region: c.region,
+            fwd_of: None,
         });
         m.why_mint(c2, None, u32::MAX);
         return new_builtin_ns(m, ns, c2);
@@ -95,13 +98,16 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                     0,
                     ex,
                     CallSite {
+                        ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
+                        spread_pos: None,
                         this: ThisArg::Undef,
                         args: vec![rn, jn],
                         spread: vec![],
                         ret,
                         site: call2,
                         region: pr,
+                        fwd_of: None,
                     },
                     move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
                 );
@@ -109,7 +115,26 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             ret_tok(m, call, p);
         }
         BuiltinNs::Error | BuiltinNs::NativeError(_) | BuiltinNs::AggregateError => {
-            implicit_args(m, call, "Error message", Protocol::Any);
+            // Rule NPARG (as the Error-family native parent, native_protocol.rs
+            // `error_parent_args`): the message is ToString'd (Protocol::ToPrimitive,
+            // nothing else of it is read or called), `options` gets one [[Get]]
+            // of `cause` stored below, later operands are never read. The
+            // AggregateError message is operand 1 (operand 0 is iterated).
+            let msg_at = usize::from(ns == BuiltinNs::AggregateError);
+            // (A spread was widened to every position above.)
+            let message: Vec<NodeId> = arg(m, call, msg_at).into_iter().collect();
+            let why = m.reason("Error message ToString");
+            for &a in &message {
+                m.why_implicit(a, why, call);
+                m.cons(
+                    a,
+                    Cons::Implicit {
+                        reason: why,
+                        proto: Protocol::ToPrimitive,
+                        region: m.thrown,
+                    },
+                );
+            }
             let e = error_tok(m, call);
             let options = if ns == BuiltinNs::AggregateError {
                 if let Some(src) = arg(m, call, 0) {
@@ -325,8 +350,36 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
     }
 }
 
+/// The realm constructor `new AsyncLocalStorage()` runs.
+const ALS: &str = "node:async_hooks.AsyncLocalStorage";
+
 /// `new Name(...)` where `Name` is not a program class: a builtin by name.
 pub fn construct_named(m: &mut Model, name: &str, call: CallId) {
+    construct_realm(m, name, call, true);
+}
+
+/// Is `identity` the value of the realm's own global constructor (the
+/// `%Global%` property of that name: `TextEncoder`, `URL`), not a node
+/// module's or a host's member?
+pub(crate) fn realm_global_constructor(identity: &str) -> bool {
+    use perry_hir::realm_manifest::RealmKind;
+    !identity.contains(['.', ':', '%', '['])
+        && super::members::realm_entry(identity)
+            .is_some_and(|e| e.kind == RealmKind::Constructor && e.module.is_none())
+}
+
+/// `new` of the realm's constructor `name`: `by_name`, `new Name(...)` of
+/// the global binding while it holds the intrinsic (the program stored over
+/// it: the unknown constructor); else `new` of a value that is the
+/// intrinsic itself (`new util.TextEncoder()`: node:util's export is the
+/// global's value, perry-runtime native_module/constants.rs
+/// `builtin_constructor_value`), whose [[Construct]] is the intrinsic's
+/// whatever the binding holds now (perry-runtime class_registry/construct/
+/// builtin.rs `web_text_construct`, builtin_alias_construct.rs: the same
+/// `js_text_encoder_new` the by-name lowering calls). Every realm
+/// constructor alike: one without a model here is the unknown constructor
+/// either way.
+pub(crate) fn construct_realm(m: &mut Model, name: &str, call: CallId, by_name: bool) {
     if matches!(name, "TextEncoderStream" | "TextDecoderStream") {
         super::native_protocol::global_any_disable(m);
     }
@@ -392,12 +445,24 @@ pub fn construct_named(m: &mut Model, name: &str, call: CallId) {
             }
             unknown_method(m, call, "E9 Proxy");
         }
+        // Perry lowers `new AsyncLocalStorage()`, and the HIR's fold of
+        // `new async_hooks.AsyncLocalStorage()` (`Expr::New` by class name),
+        // to the body of node:async_hooks' constructor (perry-codegen
+        // lower_call/builtin.rs: `js_async_local_storage_new`): what its
+        // declaration says.
+        "AsyncLocalStorage"
+            if !m.unit_mode && super::effects::declared_construct(ALS).is_some() =>
+        {
+            let e = super::effects::declared_construct(ALS).expect("guarded");
+            super::effects::run_construct(m, e, call);
+        }
         _ => match super::effects::declared_ctor(name) {
             // The realm's constructor, while the global holds it: what its
             // declaration says. A write of a value under the name (now, or
             // later in the solve: the replay) is the unknown constructor
             // again; a delete only makes the binding absent, whose `new`
             // throws the realm's ReferenceError (`native_value_written`).
+            Some(e) if !m.unit_mode && !by_name => super::effects::run_construct(m, e, call),
             Some(e) if !m.unit_mode => {
                 let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let a = m.atom(name);

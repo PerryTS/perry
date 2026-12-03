@@ -156,9 +156,9 @@ pub(crate) fn arm_fs(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
             arg_group.release(ctx);
             Ok(result)
         }
-        "openAsBlob" => {
+        name @ ("openAsBlob" | "openAsBlobSync") => {
             let (arg_values, arg_group) =
-                crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                crate::lower_call::lower_call_args_rooted(ctx, args)?;
             let p = arg_values
                 .first()
                 .cloned()
@@ -170,7 +170,11 @@ pub(crate) fn arm_fs(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
             };
             let result = ctx.block().call(
                 DOUBLE,
-                "js_fs_open_as_blob",
+                if name == "openAsBlob" {
+                    "js_fs_open_as_blob"
+                } else {
+                    "js_fs_open_as_blob_sync"
+                },
                 &[(DOUBLE, &p), (DOUBLE, &options)],
             );
             arg_group.release(ctx);

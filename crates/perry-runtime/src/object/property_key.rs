@@ -10,7 +10,7 @@ use super::*;
 /// first takes the string-hint ToPrimitive path, then stringifies with Perry's
 /// JS string conversion so numeric keys use JS spelling rather than Rust's
 /// default formatting.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_to_property_key(value: f64) -> f64 {
     // An integral Number names the key spelled by its decimal text. That key
     // is the text's property atom, the word every key list compares by
@@ -29,6 +29,10 @@ pub unsafe extern "C" fn js_to_property_key(value: f64) -> f64 {
         if !key.is_null() {
             return crate::value::js_nanbox_string(key as i64);
         }
+    }
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return host_heap_to_property_key(value);
     }
     if crate::symbol::js_is_symbol(value) != 0 {
         return value;
@@ -122,6 +126,10 @@ pub(crate) unsafe fn to_property_key_rooted<'scope>(
 /// notably plain objects whose only `toString` is the native
 /// `Object.prototype.toString`, which is not stored as a closure field here).
 unsafe fn ordinary_to_primitive_string_key(value: f64) -> Option<f64> {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::host_global::ordinary_to_primitive_string(value);
+    }
     if extract_obj_ptr(value).is_null() {
         return None;
     }
@@ -169,7 +177,7 @@ unsafe fn ordinary_to_primitive_string_key(value: f64) -> Option<f64> {
 /// a stale `value` planted a dangling pointer inside a live object, so the
 /// corruption outlived the call. Root both before the coercion and read them
 /// back through their handles afterwards.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_set_property_key(
     obj_value: f64,
     key_value: f64,
@@ -235,7 +243,7 @@ unsafe fn set_property_key_resolved(obj_value: f64, key: f64, value: f64) -> f64
 ///
 /// #6935: the receiver is rooted across the GC-capable key coercion — see
 /// [`js_object_set_property_key`] for the full reasoning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_get_property_key(obj_value: f64, key_value: f64) -> f64 {
     if property_key_coercion_is_inert(key_value) {
         return get_property_key_resolved(obj_value, key_value);
@@ -293,7 +301,7 @@ unsafe fn get_property_key_resolved(obj_value: f64, key: f64) -> f64 {
 /// #6935: the home object AND the closure being installed are both rooted
 /// across the GC-capable key coercion — the closure is the "stored value" here,
 /// so a stale one would be written into the object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_set_property_key_method(
     obj_value: f64,
     key_value: f64,
@@ -348,7 +356,7 @@ unsafe fn object_super_prototype_value(home: f64) -> Option<f64> {
 /// home object and original receiver. The actual prototype is read at call
 /// time so `Object.setPrototypeOf(home, proto)` after literal creation is
 /// observed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_super_get(home: f64, key_value: f64, receiver: f64) -> f64 {
     // ToPropertyKey can call user code and collect. Keep the lexical home
     // object and dynamic receiver live while it runs, then look up the home
@@ -395,7 +403,7 @@ pub unsafe extern "C" fn js_object_super_get(home: f64, key_value: f64, receiver
 /// Instance reads follow the home prototype's actual parent edge with the
 /// original receiver, for both compiled and native parents. Static reads use
 /// the parent's constructor properties, including any relinked static chain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_super_accessor_get(home_class_id: u32, key: f64, receiver: f64) -> f64 {
     // ToPropertyKey can call user code and allocate. Resolve the home edge
     // afterward and keep the key and original receiver live through both.
@@ -431,7 +439,7 @@ pub unsafe extern "C" fn js_super_accessor_get(home_class_id: u32, key: f64, rec
 /// `super[key] = value` for object-literal methods using the captured home
 /// object. The prototype is resolved before the RHS has already been evaluated
 /// by codegen; this helper performs the final ordinary [[Set]].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_super_put_value_set(
     home: f64,
     key_value: f64,
@@ -460,7 +468,7 @@ pub unsafe extern "C" fn js_object_super_put_value_set(
 }
 
 /// Resolve and call `super[key](...)` for object-literal methods.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_super_call(
     home: f64,
     key_value: f64,
@@ -944,4 +952,38 @@ mod property_key_tests {
             crate::object::class_registry::test_clear_class_side_table_roots();
         }
     }
+}
+
+/// [`js_to_property_key`] on a host heap, from its Symbol test on. Rust frames
+/// are not roots there, so the operand and the ToPrimitive result live in a
+/// handle scope across every call that can run user code or allocate.
+#[cfg(feature = "external-gc")]
+unsafe fn host_heap_to_property_key(value: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    if crate::symbol::js_is_symbol(value.get_nanbox_f64()) != 0 {
+        return value.get_nanbox_f64();
+    }
+    let primitive =
+        scope.root_nanbox_f64(crate::symbol::js_to_primitive(value.get_nanbox_f64(), 2));
+    if crate::symbol::js_is_symbol(primitive.get_nanbox_f64()) != 0 {
+        return primitive.get_nanbox_f64();
+    }
+    if primitive.get_nanbox_u64() == value.get_nanbox_u64() {
+        if let Some(p) = ordinary_to_primitive_string_key(primitive.get_nanbox_f64()) {
+            if crate::symbol::js_is_symbol(p) != 0 {
+                return p;
+            }
+            let key = crate::value::js_jsvalue_to_string(p);
+            if key.is_null() {
+                return f64::from_bits(crate::value::TAG_UNDEFINED);
+            }
+            return crate::value::js_nanbox_string(key as i64);
+        }
+    }
+    let key = crate::value::js_jsvalue_to_string(primitive.get_nanbox_f64());
+    if key.is_null() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    crate::value::js_nanbox_string(key as i64)
 }

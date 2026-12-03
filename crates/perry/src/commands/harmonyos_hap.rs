@@ -824,7 +824,7 @@ mod build_hap_tests {
             "PERRY_HARMONYOS_SIGN_ALG",
             "PERRY_HARMONYOS_BUNDLE_NAME",
         ] {
-            std::env::remove_var(var);
+            unsafe { std::env::remove_var(var) };
         }
 
         let so = tmp.join("libhi.so");
@@ -976,7 +976,7 @@ mod build_hap_tests {
             "PERRY_HARMONYOS_KEY_PASSWORD",
             "PERRY_HARMONYOS_BUNDLE_NAME",
         ] {
-            std::env::remove_var(var);
+            unsafe { std::env::remove_var(var) };
         }
         let so = tmp.join("libhi.so");
         fs::write(&so, b"\x7fELFfake").unwrap();

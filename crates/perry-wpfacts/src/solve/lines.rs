@@ -7,7 +7,7 @@ impl Model {
         match c {
             Cons::Identity { route } => format!("identity {n} {}", route.name()),
             Cons::Detached => format!("detached {n}"),
-            Cons::HasProp { key, idx } => format!("hasprop {n} {key:?} {idx}"),
+            Cons::HasProp { key, idx, dst } => format!("hasprop {n} {key:?} {idx} {dst}"),
             Cons::OwnProp { key, idx } => format!("ownprop {n} {key:?} {idx}"),
             Cons::DeleteIdx { idx, .. } => format!("deleteidx {n} {idx}"),
             Cons::Meta { op, .. } => format!("meta {n} {op:?}"),
@@ -16,14 +16,17 @@ impl Model {
                 format!("protokey {n} {} {dst}", self.key_name(Key::Named(*key)))
             }
             Cons::OwnValues { dst } => format!("ownvalues {n} {dst}"),
+            Cons::MapEntryAt { value, dst } => format!("mapentryat {n} {value} {dst}"),
             Cons::OwnKeys { dst } => format!("ownkeys {n} {dst}"),
             Cons::OwnNames { dst } => format!("ownnames {n} {dst}"),
-            Cons::OwnDescValues { dst, key } => format!("owndescvalues {n} {dst} {key}"),
+            Cons::OwnDescriptor { key, fields } => format!("owndescriptor {n} {key:?} {fields:?}"),
             Cons::IndexHole => format!("indexhole {n}"),
             Cons::IndexHoleIn { key } => format!("indexholein {n} {key}"),
             Cons::IndexKept => format!("indexkept {n}"),
             Cons::LenIndex { lo, hi } => format!("lenindex {n} {lo} {hi}"),
             Cons::LenPermuted { t } => format!("lenpermuted {n} {t}"),
+            Cons::ClassBindingGet { dst } => format!("classbindingget {n} {dst}"),
+            Cons::ClassBindingSet { src } => format!("classbindingset {n} {src}"),
             Cons::CjsPublish { dst } => format!("cjspublish {n} {dst}"),
             Cons::Store { key, src, site, .. } => {
                 format!("store {n} {} {src} {site}", self.key_name(*key))
@@ -93,9 +96,13 @@ impl Model {
             Cons::NotNull { dst } => format!("notnull {n} {dst}"),
             Cons::RecordEntry { dst } => format!("recordentry {n} {dst}"),
             Cons::ArrayRecordEntry { dst } => format!("arrayrecordentry {n} {dst}"),
+            Cons::SpreadOther { dst } => format!("spreadother {n} {dst}"),
+            Cons::SpreadPosSrc { dst } => format!("spreadpossrc {n} {dst}"),
+            Cons::SpreadForeign { tm, dst } => format!("spreadforeign {n} {dst} tm={tm}"),
             Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),
+            Cons::StackOverride { dst } => format!("stackoverride {n} {dst}"),
             Cons::NotObjectProto { dst } => format!("notobjectproto {n} {dst}"),
             Cons::NotError { hook, dst } => format!("noterror {n} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
@@ -105,6 +112,7 @@ impl Model {
                 reason.map_or(-1, |r| r as i64)
             ),
             Cons::RequireSpec { call } => format!("requirespec {n} {call}"),
+            Cons::ImportSpec { call, loaders } => format!("importspec {n} {call} {}", *loaders as u8),
             Cons::TopIfTop { dst, reason } => format!("topiftop {n} {dst} {reason}"),
             Cons::Hard { kind, reason } => format!("hard {n} {} {reason}", kind.code()),
             Cons::DeleteKey { key, reason } => {
@@ -216,6 +224,7 @@ impl Model {
                     *setter as u8
                 )
             }
+            Cons::CaptureStack { call } => format!("capturestack {n} {call}"),
             Cons::AnnexBDefine { call, setter } => format!("annexbdefine {n} {call} {setter}"),
             Cons::AnnexBLookup { call, setter } => format!("annexblookup {n} {call} {setter}"),
             Cons::AccessorInstall { key, f, setter, .. } => {
@@ -271,7 +280,7 @@ impl Model {
             Cons::EnumChain { dst, of, .. } => format!("enumchain {n} {of} {dst}"),
             Cons::EnumLoad { dst, .. } => format!("enumload {n} {dst}"),
             Cons::ForInAcc { probe, .. } => format!("forinacc {n} {probe}"),
-            Cons::OwnDescAcc { dst, .. } => format!("owndescacc {n} {dst}"),
+            Cons::DescriptorKey { object, fields } => format!("descriptorkey {n} {object} {fields:?}"),
             Cons::ForInMeet { other, gate, .. } => format!("forinmeet {n} {other} {gate}"),
             Cons::IdxKey { obj, dst, .. } => format!("idxkey {n} {obj} {dst}"),
             Cons::ElemUndef { obj, key, dst } => format!("elemundef {n} {obj} {key} {dst}"),
@@ -292,6 +301,13 @@ impl Model {
                 reason,
                 accessor,
             } => format!("definekeyed {n} {o} {reason} {}", *accessor as u8),
+            Cons::DeleteKeyed {
+                o,
+                reason,
+                enum_subject,
+            } => format!("deletekeyed {n} {o} {reason} {}", *enum_subject as u8),
+            Cons::DeleteEnum { reason } => format!("deleteenum {n} {reason}"),
+            Cons::DeleteEnumWhen { t, key, reason } => format!("deleteenumwhen {n} {t} {key:?} {reason}"),
             Cons::StoreKeyed {
                 o, src, site, subj, ..
             } => {

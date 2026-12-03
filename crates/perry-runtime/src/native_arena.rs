@@ -114,7 +114,7 @@ pub(crate) unsafe fn release_disposed_bytes(owner: *mut NativeArenaOwnerHeader) 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_arena_alloc(byte_length: i64) -> *mut NativeArenaOwnerHeader {
     if byte_length < 0 || byte_length > crate::object::shape_rule3::MAX_PLUS_FOUR_WORD as i64 {
         throw_range_error(b"NativeArena byteLength is out of range");
@@ -127,7 +127,7 @@ pub extern "C" fn js_native_arena_alloc(byte_length: i64) -> *mut NativeArenaOwn
     owner
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_arena_view(
     owner_raw: u64,
     kind: i32,
@@ -169,7 +169,7 @@ pub extern "C" fn js_native_arena_view(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_pod_view(
     owner_raw: u64,
     byte_offset: i64,
@@ -241,13 +241,13 @@ fn strict_pod_view_from_value(value: f64, expected_layout_id: u64) -> *const Nat
     view
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_pod_view_length(value: f64) -> f64 {
     let view = strict_pod_view_from_value(value, 0);
     unsafe { (*view).record_count as f64 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_pod_view_data_ptr(
     value: f64,
     expected_layout_id: i64,
@@ -259,7 +259,7 @@ pub extern "C" fn js_native_abi_check_pod_view_data_ptr(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_pod_view_record_count(
     value: f64,
     expected_layout_id: i64,
@@ -268,7 +268,7 @@ pub extern "C" fn js_native_abi_check_pod_view_record_count(
     unsafe { (*view).record_count as usize }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_arena_dispose(owner_raw: u64) {
     let owner = unsafe { clean_owner_ptr(owner_raw) };
     if owner.is_null() {

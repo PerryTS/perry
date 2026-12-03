@@ -75,7 +75,7 @@ fn promise_from_result_value(call: impl FnOnce() -> Result<f64, f64>) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_promises_read_file(path: f64, options: f64) -> f64 {
     thunk_fs_promises_readFile(
         std::ptr::null(),
@@ -85,7 +85,7 @@ pub extern "C" fn js_fs_promises_read_file(path: f64, options: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_promises_write_file(path: f64, data: f64, options: f64) -> f64 {
     thunk_fs_promises_writeFile(
         std::ptr::null(),
@@ -96,7 +96,7 @@ pub extern "C" fn js_fs_promises_write_file(path: f64, data: f64, options: f64) 
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_promises_append_file(path: f64, data: f64, options: f64) -> f64 {
     thunk_fs_promises_appendFile(
         std::ptr::null(),
@@ -107,7 +107,7 @@ pub extern "C" fn js_fs_promises_append_file(path: f64, data: f64, options: f64)
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_promises_mkdir(path: f64, options: f64) -> f64 {
     thunk_fs_promises_mkdir(
         std::ptr::null(),
@@ -117,7 +117,7 @@ pub extern "C" fn js_fs_promises_mkdir(path: f64, options: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_promises_rmdir(path: f64, options: f64) -> f64 {
     thunk_fs_promises_rmdir(
         std::ptr::null(),
@@ -1073,7 +1073,7 @@ extern "C" fn readline_action_rollback(
     value
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_promises_readline_new(output: f64, options: f64) -> f64 {
     let obj = js_object_alloc(0, 8);
     let obj_value = f64::from_bits(JSValue::pointer(obj as *const u8).bits());

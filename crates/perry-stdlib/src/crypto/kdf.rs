@@ -83,7 +83,7 @@ unsafe fn pbkdf2_digest_name(digest_ptr: i64) -> String {
     .to_string()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_pbkdf2_bytes(
     password_ptr: i64,
     salt_ptr: i64,
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_bytes(
     alloc_buffer_from_slice(&out)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
     password_ptr: i64,
     salt_ptr: i64,
@@ -190,7 +190,7 @@ unsafe fn deliver_kdf_callback(
 /// Node-compatible `crypto.hkdfSync(digest, ikm, salt, info, keylen)`.
 /// Returns bytes as a Buffer. Supports the digest family Perry already
 /// exposes through hash/HMAC.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
     alg_ptr: i64,
     ikm_ptr: i64,
@@ -234,7 +234,7 @@ pub unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hkdf_async_alg(
     alg_ptr: i64,
     ikm_ptr: i64,
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn js_crypto_hkdf_async_alg(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_scrypt_async(
     password_ptr: i64,
     salt_ptr: i64,
@@ -528,7 +528,7 @@ unsafe fn node_argon2_key(
     alloc_buffer_from_slice(&node_argon2_derive(algorithm, argon_params, &params))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_argon2_sync(
     algorithm_ptr: i64,
     params_bits: f64,
@@ -536,7 +536,7 @@ pub unsafe extern "C" fn js_crypto_argon2_sync(
     node_argon2_key(algorithm_ptr, params_bits)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_argon2_async(
     algorithm_ptr: i64,
     params_bits: f64,
@@ -561,7 +561,7 @@ pub unsafe extern "C" fn js_crypto_argon2_async(
 }
 
 /// Constant-time equality for equal-length byte inputs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_timing_safe_equal(a_bits: f64, b_bits: f64) -> f64 {
     let a = validate_timing_safe_equal_buffer_source(a_bits, "buf1");
     let b = validate_timing_safe_equal_buffer_source(b_bits, "buf2");
@@ -602,7 +602,7 @@ unsafe fn validate_timing_safe_equal_buffer_source(value: f64, arg_name: &str) -
     perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::ArrayHeader {
     string_array(&[
         "RSA-MD5",
@@ -625,7 +625,7 @@ pub unsafe extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::Ar
     ])
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_ciphers() -> *mut perry_runtime::array::ArrayHeader {
     string_array(&[
         "aes-128-cbc",
@@ -786,7 +786,7 @@ pub(super) fn cipher_info_for_nid(nid: i32) -> Option<CipherInfo> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: f64) -> f64 {
     let info = if let Some(name) = string_from_jsvalue(alg_bits.to_bits()) {
         cipher_info_for_name(&name)
@@ -831,7 +831,7 @@ pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: 
     f64::from_bits(JSValue::pointer(obj as *const u8).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_curves() -> *mut perry_runtime::array::ArrayHeader {
     string_array(&[
         "prime256v1",
@@ -845,7 +845,7 @@ pub unsafe extern "C" fn js_crypto_get_curves() -> *mut perry_runtime::array::Ar
 
 /// `crypto.secureHeapUsed()` — Perry does not use OpenSSL's secure heap,
 /// so mirror Node's default process state without `--secure-heap`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_secure_heap_used() -> *mut ObjectHeader {
     let obj = js_object_alloc(0, 4);
     if obj.is_null() {
@@ -859,15 +859,15 @@ pub unsafe extern "C" fn js_crypto_secure_heap_used() -> *mut ObjectHeader {
 }
 
 // Type aliases for AES-256-CBC
-pub(super) type Aes256CbcEnc = Encryptor<Aes256CbcCipher>;
-pub(super) type Aes256CbcDec = Decryptor<Aes256CbcCipher>;
+pub(super) type Aes256CbcEnc = Encryptor<Aes256>;
+pub(super) type Aes256CbcDec = Decryptor<Aes256>;
 
 /// AES-256-CBC encryption
 /// crypto.createCipheriv('aes-256-cbc', key, iv) -> string (base64)
 ///
 /// # Safety
 /// All pointers must be valid StringHeader pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_aes256_encrypt(
     data_ptr: *const StringHeader,
     key_ptr: *const StringHeader,
@@ -926,7 +926,7 @@ pub unsafe extern "C" fn js_crypto_aes256_encrypt(
 ///
 /// # Safety
 /// All pointers must be valid StringHeader pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_aes256_decrypt(
     data_ptr: *const StringHeader, // base64 encoded ciphertext
     key_ptr: *const StringHeader,
@@ -986,7 +986,7 @@ pub unsafe extern "C" fn js_crypto_aes256_decrypt(
 ///
 /// # Safety
 /// Pointers must be valid StringHeader pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_pbkdf2(
     password_ptr: *const StringHeader,
     salt_ptr: *const StringHeader,
@@ -1023,7 +1023,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2(
 ///
 /// # Safety
 /// Pointers must be valid StringHeader pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_scrypt(
     password_ptr: *const StringHeader,
     salt_ptr: *const StringHeader,
@@ -1046,8 +1046,7 @@ pub unsafe extern "C" fn js_crypto_scrypt(
     }
 
     // Use recommended scrypt parameters (N=16384, r=8, p=1)
-    let params = scrypt::Params::new(14, 8, 1, key_length)
-        .unwrap_or_else(|_| scrypt::Params::new(14, 8, 1, 32).unwrap());
+    let params = scrypt::Params::new(14, 8, 1).unwrap();
 
     let mut output = vec![0u8; key_length];
     if scrypt::scrypt(&password, &salt, &params, &mut output).is_err() {
@@ -1063,7 +1062,7 @@ pub unsafe extern "C" fn js_crypto_scrypt(
 ///
 /// # Safety
 /// Pointers must be valid StringHeader pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_scrypt_custom(
     password_ptr: *const StringHeader,
     salt_ptr: *const StringHeader,
@@ -1091,7 +1090,14 @@ pub unsafe extern "C" fn js_crypto_scrypt_custom(
         return std::ptr::null_mut();
     }
 
-    let params = match scrypt::Params::new(log_n, r, p, key_length) {
+    // Output lengths outside 10..=64 have always been rejected here.
+    if !(10..=64).contains(&key_length) {
+        return std::ptr::null_mut();
+    }
+    if u32::from(log_n) >= r.saturating_mul(16) {
+        return std::ptr::null_mut();
+    }
+    let params = match scrypt::Params::new(log_n, r, p) {
         Ok(p) => p,
         Err(_) => return std::ptr::null_mut(),
     };
@@ -1248,10 +1254,12 @@ fn checked_scrypt_params(
         return Err(ScryptParamError::Invalid);
     }
     let log_n = n.trailing_zeros() as u8;
-    // Params::len belongs to the crate's PHC-string facade, not its low-level
-    // `scrypt` function. Keep it valid independently of Node's requested
-    // output length, which may be any int32-sized byte count.
-    let params = scrypt::Params::new(log_n, r, p, 32).map_err(|_| ScryptParamError::Invalid)?;
+    // OpenSSL rejects N >= 2^(16r) as a memory-limit error; scrypt 0.12 no
+    // longer checks it.
+    if u32::from(log_n) >= r.saturating_mul(16) {
+        return Err(ScryptParamError::MemoryLimit);
+    }
+    let params = scrypt::Params::new(log_n, r, p).map_err(|_| ScryptParamError::Invalid)?;
 
     // OpenSSL's SCRYPT_MAX_MEM check includes B, V, and XY:
     // 128 * r * (N + p + 2). This is stricter than the dominant 128*N*r
@@ -1284,7 +1292,7 @@ fn throw_scrypt_param_error(error: ScryptParamError) -> ! {
 /// The same helper backs the callback form. It receives the full NaN-boxed
 /// options value, validates Node's primary/alias names, and never substitutes
 /// defaults for an invalid or unsupported parameter combination.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_scrypt_bytes(
     password_ptr: i64,
     salt_ptr: i64,
@@ -1315,7 +1323,7 @@ pub unsafe extern "C" fn js_crypto_scrypt_bytes(
 /// plus sha1/sha224/sha384/sha512). Returns the derived key in a real
 /// ArrayBuffer to match Node, so `Buffer.from(result)` / `new
 /// Uint8Array(result)` work. An empty salt means "no salt" per the spec.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hkdf_sync(
     digest_ptr: i64,
     ikm_ptr: i64,
@@ -1434,6 +1442,16 @@ mod scrypt_tests {
              1399c1db6db41b7c49fcc677fbe03319ec8e9c37a73734dd9eec71bd1d9ed212"
                 .replace(' ', "")
         );
+    }
+
+    #[test]
+    fn scrypt_rejects_n_at_or_above_two_to_sixteen_r_as_memory_limit() {
+        // Node: scryptSync(.., { N: 65536, r: 1 }) -> "memory limit exceeded".
+        assert_eq!(
+            checked_scrypt_params(1 << 16, 1, 1, u64::MAX).unwrap_err(),
+            ScryptParamError::MemoryLimit
+        );
+        assert!(checked_scrypt_params(1 << 15, 1, 1, TEST_MAXMEM).is_ok());
     }
 
     #[test]

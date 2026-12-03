@@ -35,9 +35,10 @@ use crate::StringHeader;
 /// [`ITERATOR_HELPER_CLASS_ID`]: crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID
 pub const STRING_ITERATOR_CLASS_ID: u32 = 0xFFFF_0009;
 
-unsafe fn alloc_iterator(cp_array: *mut ArrayHeader) -> f64 {
+unsafe fn alloc_iterator(cp_array: *mut ArrayHeader, prototype: Option<f64>) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cp_h = scope.root_raw_mut_ptr(cp_array);
+    let prototype = prototype.map(|value| scope.root_nanbox_f64(value));
     let obj_h = scope.root_raw_mut_ptr(js_object_alloc(STRING_ITERATOR_CLASS_ID, 2));
     // Field 0: backing codepoint array (NaN-boxed pointer for the GC scanner).
     obj_h.with_mut_ptr(|obj| {
@@ -51,9 +52,16 @@ unsafe fn alloc_iterator(cp_array: *mut ArrayHeader) -> f64 {
     });
     // Field 1: cursor index, starts at 0.
     obj_h.with_mut_ptr(|obj| js_object_set_field(obj, 1, JSValue::number(0.0)));
-    obj_h.with_mut_ptr(|obj| {
-        crate::object::attach_iterator_prototype(obj, STRING_ITERATOR_CLASS_ID)
-    });
+    if let Some(prototype) = prototype {
+        crate::object::prototype_chain::object_set_static_prototype(
+            obj_h.get_raw_mut_ptr::<ObjectHeader>() as usize,
+            prototype.get_nanbox_u64(),
+        );
+    } else {
+        obj_h.with_mut_ptr(|obj| {
+            crate::object::attach_iterator_prototype(obj, STRING_ITERATOR_CLASS_ID)
+        });
+    }
     obj_h.with_mut_ptr::<ObjectHeader, _>(|obj| js_nanbox_pointer(obj as i64))
 }
 
@@ -69,8 +77,21 @@ pub fn string_values_iter(s: *const StringHeader) -> f64 {
         // materialization would reject the entire payload and produce an
         // empty iterator.
         let cp_array = crate::string::js_string_to_char_array(s as i64) as *mut ArrayHeader;
-        alloc_iterator(cp_array)
+        alloc_iterator(cp_array, None)
     }
+}
+
+/// Native method creation realm selects the actual prototype before allocation.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn string_values_iter_with_prototype(s: *const StringHeader, prototype: f64) -> f64 {
+    assert!(!s.is_null());
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let source = scope.root_string_ptr(s);
+    let prototype = scope.root_nanbox_f64(prototype);
+    let array =
+        crate::string::js_string_to_char_array(source.get_raw_const_ptr::<StringHeader>() as i64)
+            as *mut ArrayHeader;
+    unsafe { alloc_iterator(array, Some(prototype.get_nanbox_f64())) }
 }
 
 /// Build the `{ value, done }` iterator-result object. Mirrors
@@ -128,12 +149,14 @@ unsafe fn dispatch_string_iterator_method_inner(
             let arr_h = scope.root_nanbox_f64(backing);
             let arr = || js_nanbox_get_pointer(arr_h.get_nanbox_f64()) as *const ArrayHeader;
             let idx = f64::from_bits(js_object_get_field(iter_obj(), 1).bits()) as u32;
-            let len = if arr().is_null() {
+            let len = if arr_h.get_nanbox_u64() == TAG_UNDEFINED || arr().is_null() {
                 0
             } else {
                 crate::array::js_array_length(arr())
             };
             if idx >= len {
+                // Completed iterators keep their brand/cursor, not the backing.
+                js_object_set_field(iter_obj(), 0, JSValue::undefined());
                 return crate::iter_result::emit_iter_result(
                     target,
                     crate::iter_result::IterResultOrder::ValueDone,

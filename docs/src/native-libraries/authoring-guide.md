@@ -33,7 +33,7 @@ This creates:
 my-bindings/
 ├── Cargo.toml                           # perry-ffi dep + your upstream
 ├── src/
-│   ├── lib.rs                           # one example #[no_mangle] fn
+│   ├── lib.rs                           # one example #[unsafe(no_mangle)] fn
 │   └── index.ts                         # TS surface user code imports
 ├── package.json                         # perry.nativeLibrary block
 ├── README.md
@@ -49,7 +49,7 @@ Each TypeScript-visible function should forward to one `extern "C"` Rust export.
 ### `src/lib.rs`
 
 The example template starts with one `js_<name>_hello` function.
-Replace it with your bindings — one `#[no_mangle] pub extern "C" fn`
+Replace it with your bindings — one `#[unsafe(no_mangle)] pub extern "C" fn`
 per TypeScript-visible call, using **only** types from `perry_ffi`:
 
 ```rust
@@ -61,12 +61,12 @@ use perry_ffi::{alloc_string, StringHeader};
 ///
 /// `buf_ptr` must be null or valid for `buf_len` bytes. Perry passes
 /// this pair from a `buffer+len` manifest parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_parse(buf_ptr: *const u8, buf_len: usize) -> *mut StringHeader {
     let bytes = if buf_ptr.is_null() {
         &[]
     } else {
-        std::slice::from_raw_parts(buf_ptr, buf_len)
+        unsafe { std::slice::from_raw_parts(buf_ptr, buf_len) }
     };
     match pdfium_render::Pdfium::default().load_pdf_from_byte_slice(bytes, None) {
         Ok(doc) => {
@@ -183,7 +183,7 @@ walks `nm -gP` over its symbols, and diffs against the manifest's
 
 - **❌ declared function has NO matching symbol** — your manifest
   lists a function the staticlib doesn't export. Either you typo'd
-  the name, or you forgot `#[no_mangle]`.
+  the name, or you forgot `#[unsafe(no_mangle)]`.
 - **⚠ `js_*` symbol NOT in the manifest** — your staticlib exports
   a function user code can't reach. Either add it to `functions[]`,
   rename it (drop the `js_` prefix), or remove it.
@@ -356,7 +356,7 @@ fn my_digest(input: &str) -> Result<String, String> {
 
 /// # Safety
 /// `input_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_my_digest(input_ptr: *mut StringHeader) -> *mut Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -402,12 +402,12 @@ use perry_ffi::{get_handle, register_handle, Handle};
 
 pub struct MyThing { val: u64 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_my_thing_new() -> Handle {
     register_handle(MyThing { val: 0 })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_my_thing_get(h: Handle) -> f64 {
     get_handle::<MyThing>(h).map(|t| t.val as f64).unwrap_or(0.0)
 }
@@ -442,7 +442,7 @@ fn ensure_scanner() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_emitter_on(h: Handle, cb: i64) -> Handle {
     ensure_scanner();
     if let Some(e) = get_handle_mut::<EventEmitter>(h) {
@@ -451,7 +451,7 @@ pub extern "C" fn js_emitter_on(h: Handle, cb: i64) -> Handle {
     h
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_emitter_emit(h: Handle, arg: f64) -> bool {
     if let Some(e) = get_handle_mut::<EventEmitter>(h) {
         for &cb in e.listeners.clone().iter() {

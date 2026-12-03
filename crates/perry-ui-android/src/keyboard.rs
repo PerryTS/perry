@@ -33,7 +33,7 @@ pub fn current_modifiers() -> u32 {
 /// `ACTION_UP` (1); other actions (`ACTION_MULTIPLE` = 2) are ignored.
 /// `meta_state` is the raw `KeyEvent.metaState` bitfield.
 /// `repeat_count` ≥ 1 marks the OS auto-repeat case.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeDispatchKey(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,

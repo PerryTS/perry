@@ -745,7 +745,7 @@ pub(crate) fn prune_dead_element_shape_owners(is_dead_owner: &dyn Fn(usize) -> b
 
 /// Establish-or-confirm, returning the proven `class_id` or `0`. The
 /// preheader entry point: O(n) on first visit, O(1) afterwards.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_ensure_element_shape(arr: *mut ArrayHeader) -> i32 {
     unsafe { ensure_element_shape(arr).map_or(0, |p| p.class_id as i32) }
 }
@@ -762,7 +762,7 @@ pub extern "C" fn js_array_ensure_element_shape(arr: *mut ArrayHeader) -> i32 {
 /// its `ordinary_shape_id` is the shape of the first element and not a
 /// per-element guarantee), and handing one out would licence a shape-keyed
 /// clone on a proof that never checked shapes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_ensure_element_shape_ordinary(arr: *mut ArrayHeader) -> i32 {
     unsafe {
         match ensure_element_shape(arr) {
@@ -773,26 +773,26 @@ pub extern "C" fn js_array_ensure_element_shape_ordinary(arr: *mut ArrayHeader) 
 }
 
 /// The O(1) query with no scan: the proven `class_id`, or `0`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_element_shape_class(arr: *const ArrayHeader) -> i32 {
     unsafe { element_shape_proof(arr).map_or(0, |p| p.class_id as i32) }
 }
 
 /// The per-array proof identity a consumer pins alongside the class id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_element_shape_version(arr: *const ArrayHeader) -> i64 {
     unsafe { element_shape_proof(arr).map_or(-1, |p| p.epoch as i64) }
 }
 
 /// The global "nothing was retired" word. One relaxed load; see module docs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_element_shape_epoch() -> i64 {
     element_shape_epoch() as i64
 }
 
 /// Re-validate a hoisted guard without rescanning: the array still proves
 /// `class_id`, and it is still the same proof (`epoch`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_element_shape_check(
     arr: *const ArrayHeader,
     class_id: i32,

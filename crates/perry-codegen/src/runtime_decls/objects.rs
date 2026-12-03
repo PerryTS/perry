@@ -46,9 +46,6 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // construction site can skip `js_gc_forget_object_layout` outright.
     // perry-runtime: `gc::layout_tables::PERRY_PER_OBJECT_LAYOUTS_ANY`.
     module.add_external_global("PERRY_PER_OBJECT_LAYOUTS_ANY", I32);
-    // perry-runtime: `dyn_eval::PERRY_INTERP_PROTO_WRITTEN` (decision 150:
-    // interpreted code wrote a prototype; guarded wpfacts proofs test it).
-    module.add_external_global("PERRY_INTERP_PROTO_WRITTEN", I32);
     // Process-global 4,096-bit address sketch of every per-object layout
     // record ever installed (`gc::layout_tables::PERRY_LAYOUT_ADDR_FILTER`).
     // An armed count only says SOME thread holds records; a clear sketch bit
@@ -705,11 +702,17 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         &[I64, DOUBLE, I64, I64, PTR, I64],
     );
     module.declare_function("js_method_lookup", DOUBLE, &[PTR, DOUBLE, I64, I64, I64]);
+    module.declare_function(
+        "js_function_member_lookup",
+        DOUBLE,
+        &[PTR, DOUBLE, I64, I64, I64, I32, I32],
+    );
     module.declare_function("js_bm_lookup", DOUBLE, &[PTR, DOUBLE, I64, I64, I64, I64]);
     // A class method site's own-override check by the site's key atom
     // (`object/layout_probe.rs`).
     module.declare_function("perry_probe_own_method", DOUBLE, &[PTR, DOUBLE, I64, I64]);
     module.declare_function("js_method_prepare", DOUBLE, &[DOUBLE, I64]);
+    module.declare_function("js_method_key", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function(
         "js_array_slice_method",
         DOUBLE,
@@ -755,6 +758,15 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.declare_function("js_reflect_delete", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_reflect_own_keys", DOUBLE, &[DOUBLE]);
     module.declare_function("js_reflect_apply", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
+    #[cfg(feature = "native-frontend-host")]
+    module.declare_function(
+        "js_native_language_call",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR, I64],
+    );
+    #[cfg(feature = "native-frontend-host")]
+    module.declare_function("js_native_import_meta", DOUBLE, &[PTR]);
+    #[cfg(feature = "native-frontend-host")]
     module.declare_function(
         "js_reflect_define_property",
         DOUBLE,

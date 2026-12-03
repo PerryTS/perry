@@ -24,7 +24,7 @@ fn facts(src: &str) -> ProgramFacts {
 
 fn model(src: &str) -> Model {
     let hir = parse(src);
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();

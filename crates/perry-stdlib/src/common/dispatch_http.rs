@@ -202,7 +202,7 @@ pub(super) unsafe fn dispatch_client_incoming_property(
         return None;
     }
 
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,

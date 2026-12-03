@@ -114,7 +114,7 @@ fn recursive_module(lhs: Expr, rhs: Expr) -> Module {
 fn guarded_recursive_module(lhs: Expr, rhs: Expr) -> Module {
     let mut module = recursive_module(lhs, rhs);
     module.init.clear();
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 20,
         name: "k".to_string(),
@@ -219,6 +219,7 @@ fn compile_ir(module: &Module) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(module, opts).expect("module compiles"))

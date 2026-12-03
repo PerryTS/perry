@@ -328,6 +328,19 @@ fn store_alloc_cell(brand: u8, len: u32, init: Init<'_>) -> *mut BufferHeader {
             crate::typedarray_hook_slots::throw_range_error(b"Array buffer allocation failed")
         });
     let placement = crate::gc::byte_store_placement(brand, &init, byte_len);
+    // DOM import must replace storage without moving the actual owner or its
+    // views. Reserve the in-cell native owner footer from birth, even for tiny
+    // byte arrays whose ArrayBuffer alias is materialized only later.
+    #[cfg(feature = "native-host-objects")]
+    let placement = if crate::gc::host_active()
+        && matches!(
+            brand,
+            crate::gc::GC_TYPE_BUFFER_UINT8ARRAY | crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER
+        ) {
+        ByteStorePlacement::Native
+    } else {
+        placement
+    };
     #[cfg(test)]
     let placement = if super::bytes::native_copy_fixture() {
         ByteStorePlacement::Native

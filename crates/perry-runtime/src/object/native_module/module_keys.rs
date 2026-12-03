@@ -1090,6 +1090,7 @@ const FS_NAMESPACE_EXPORT_KEYS: &[&[u8]] = &[
     b"mkdtempSync",
     b"open",
     b"openAsBlob",
+    b"openAsBlobSync",
     b"openSync",
     b"readdir",
     b"readdirSync",

@@ -173,7 +173,7 @@ The smallest in-tree wrapper demonstrates string input and output:
 ```rust
 use perry_ffi::{alloc_string, read_string, JsString, StringHeader};
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dotenv_config_path(
     path_ptr: *const StringHeader,
 ) -> f64 {
@@ -182,7 +182,7 @@ pub unsafe extern "C" fn js_dotenv_config_path(
     // … read file, set env vars, return 1.0 / 0.0 …
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dotenv_parse(
     content_ptr: *const StringHeader,
 ) -> *mut StringHeader {

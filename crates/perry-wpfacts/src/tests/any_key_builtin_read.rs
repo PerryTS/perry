@@ -32,7 +32,7 @@ fn escapes(body: &str) -> bool {
 }
 
 macro_rules! case {
-    ($name:ident, $escapes:expr, $body:expr) => {
+    ($name:ident, $escapes:expr_2021, $body:expr_2021) => {
         #[test]
         fn $name() {
             assert_eq!(escapes($body), $escapes, "{}", $body);
@@ -68,7 +68,7 @@ fn holds_top(body: &str) -> bool {
 }
 
 macro_rules! top_case {
-    ($name:ident, $top:expr, $body:expr) => {
+    ($name:ident, $top:expr_2021, $body:expr_2021) => {
         #[test]
         fn $name() {
             assert_eq!(holds_top($body), $top, "{}", $body);

@@ -32,7 +32,7 @@ use super::*;
 /// (`JsThis::UNDEFINED` for a plain call) and `args_len` arguments at
 /// `args_ptr`: what `func.call(this, ...args)` does.
 #[cfg(panic = "abort")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_native_call_value(
     func_value: f64,
     this: crate::closure::JsThis,
@@ -46,7 +46,7 @@ pub unsafe extern "C" fn js_native_call_value(
 // so this outer value-call boundary must permit them to reach an interpreted
 // caller's catch handler. Production keeps the plain-C wrapper above (#8479).
 #[cfg(not(panic = "abort"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_value(
     func_value: f64,
     this: crate::closure::JsThis,
@@ -346,7 +346,7 @@ unsafe fn dispatch_body_args(
 /// call) and `args_len` arguments at `args_ptr` — any count, including more
 /// than the 16 `js_closure_callN` covers. Takes the closure pointer already
 /// unboxed (an integer register), unlike [`js_native_call_value`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_closure_call_array(
     closure_env: i64,
     this: crate::closure::JsThis,
@@ -369,7 +369,7 @@ pub unsafe extern "C" fn js_closure_call_array(
 /// `Expr::JsCreateCallback` (issue #248 Phase 2B) passes THIS function as
 /// `func_ptr` and the raw `*const ClosureHeader` (NaN-boxing stripped) as
 /// `closure_env`; it calls the closure as a plain call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_closure_v8_callback(
     closure_env: i64,
     args_ptr: *const f64,
@@ -418,7 +418,7 @@ unsafe fn call_array_this(
 /// `closure_box` is a NaN-boxed closure value (the same shape that
 /// `lower_expr` produces for a closure-typed expression). A null/undefined
 /// box returns TAG_UNDEFINED.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_closure_call_apply_with_spread(
     closure_box: f64,
     this: crate::closure::JsThis,
@@ -443,7 +443,7 @@ pub unsafe extern "C" fn js_closure_call_apply_with_spread(
     // #6518: resolve a push-grown array's forwarding stub (#233, the #6486
     // family) before reading length. In-tree codegen callsites pre-resolve
     // the spread source through `js_array_like_to_array` (whose real-Array
-    // arm runs `clean_arr_ptr`), but this helper is `#[no_mangle]` and
+    // arm runs `clean_arr_ptr`), but this helper is `#[unsafe(no_mangle)]` and
     // declared to stdlib FFI — a caller passing a raw handle to a grown
     // array would read the forwarding pointer's bytes as the spread length.
     // Don't lean on upstream cleaning for memory safety here; the re-clean

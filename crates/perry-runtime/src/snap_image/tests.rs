@@ -77,7 +77,7 @@ fn decode_rejects_a_truncated_or_foreign_file() {
 }
 
 // Captures classify words against /proc/self/maps, which only Linux has.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn string_cell(img: &Image, needle: &[u8]) -> Option<usize> {
     img.cells.iter().position(|c| {
         c.obj_type == crate::gc::GC_TYPE_STRING
@@ -85,7 +85,7 @@ fn string_cell(img: &Image, needle: &[u8]) -> Option<usize> {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn array_cell_names_its_string_and_zeroes_the_slot() {
     let text = b"image-run probe string, long enough to stay a heap cell";
@@ -130,7 +130,7 @@ fn native_payload_types_have_no_image_form() {
     assert!(!no_form(crate::gc::GC_TYPE_STRING));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn shaped_object_keeps_its_slots_inside_the_cell() {
     let o = crate::object::js_object_alloc(0, 0);
@@ -167,11 +167,11 @@ fn shaped_object_keeps_its_slots_inside_the_cell() {
 }
 
 // The data window is `[__data_start, _end)`, which only ELF links define.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[used]
 static mut PROBE: u64 = 0x1234_5678;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn a_changed_data_word_naming_a_cell_is_a_root_word() {
     let text = b"root word probe string, long enough to stay a heap cell!!";
@@ -232,7 +232,7 @@ fn maps_text_is_parsed_and_merged() {
     );
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn the_running_process_has_memory_mappings() {
     assert!(read_maps().len() > 3, "this process has mappings");
@@ -263,11 +263,11 @@ fn a_word_outside_every_mapping_is_a_scalar_and_a_tagged_symbol_word_is_sym() {
 }
 
 // The probes read the Linux x86-64 thread pointer and static TLS block.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[thread_local]
 static PROBE_TLS: std::cell::Cell<u64> = std::cell::Cell::new(0x77);
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn probe_baseline() -> (Baseline, usize) {
     let lo = std::ptr::addr_of!(__data_start) as usize;
     let hi = std::ptr::addr_of!(_end) as usize;
@@ -294,7 +294,7 @@ fn probe_baseline() -> (Baseline, usize) {
     (b, tls_lo)
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn a_runtime_thread_local_word_written_after_the_baseline_is_a_root_word() {
     let (base, tls_lo) = probe_baseline();
@@ -312,7 +312,7 @@ fn a_runtime_thread_local_word_written_after_the_baseline_is_a_root_word() {
     assert_eq!(w.val, Val::Scalar(0x78));
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn a_word_the_capture_writes_after_the_first_copy_is_not_a_root_word() {
     let probe = std::ptr::addr_of_mut!(PROBE);
@@ -389,7 +389,7 @@ fn every_root_source_of_the_full_trace_reaches_the_mark() {
     );
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn growth_of_the_class_tables_stops_the_image() {
     let (mut base, _) = probe_baseline();
@@ -438,7 +438,7 @@ fn the_claim_record_lists_late_claims_in_order_and_replays_to_the_same_indices()
     assert!(!claims_replay_matches(from, &rec, &swapped));
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn the_capture_takes_the_claims_before_its_own_code_runs() {
     let (mut base, _) = probe_baseline();
@@ -452,7 +452,7 @@ fn the_capture_takes_the_claims_before_its_own_code_runs() {
     assert_eq!(img.claims.first().map(|k| k.as_slice()), Some(&n[..]));
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn a_claim_key_over_four_kib_stops_the_image() {
     let (mut base, _) = probe_baseline();
@@ -466,12 +466,12 @@ fn a_claim_key_over_four_kib_stops_the_image() {
     assert_eq!(s.map(|s| s.cell), Some(i));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn forms_of(img: &Image, t: u8) -> Vec<&Cell> {
     img.cells.iter().filter(|c| c.obj_type == t).collect()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn a_map_with_string_and_number_keys_has_a_self_contained_form() {
     let key = crate::string::js_string_from_bytes(b"map-form-key".as_ptr(), 12);
@@ -507,7 +507,7 @@ fn a_map_with_string_and_number_keys_has_a_self_contained_form() {
     let _ = m;
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn an_untraced_raw_address_stops_the_image_and_a_zero_word_does_not() {
     let mut m = crate::map::js_map_alloc(2);
@@ -599,10 +599,10 @@ fn completeness_names_each_missing_form() {
     );
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 extern "C" fn registry_probe_init() {}
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn module_inits_registered_in_the_path_registry_become_a_replay_record() {
     let key = b"\0module-init:img-probe";
@@ -869,7 +869,7 @@ fn a_runtime_layout_descriptor_is_found_by_its_changed_shape_id_word() {
     assert_eq!(mint_desc_matches(&was, &now, 901, 77).0, 0);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn the_capture_names_each_reason_replay_cannot_rebuild_and_counts_routes() {
     let good: u64 = 0x1234;

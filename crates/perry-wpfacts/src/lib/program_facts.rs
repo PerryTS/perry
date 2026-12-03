@@ -41,7 +41,7 @@ impl ProgramFacts {
     /// object to another analyzed unit is not itself a mutation; every actual
     /// mutation or exposure to unmodeled code withholds this proof.
     pub fn indexed_metadata_pristine(&self) -> bool {
-        !self.stats.aborted && self.interp_guard.is_none() && self.indexed_metadata_unwritten
+        !self.stats.aborted && self.indexed_metadata_unwritten
     }
 
     fn module_index(&self, path: &str) -> Option<usize> {
@@ -289,7 +289,7 @@ pub(super) fn big_nodes(m: &model::Model) -> Vec<(String, usize, String)> {
             let mut owner = m
                 .fields
                 .iter()
-                .find(|(_, &n)| n as usize == i)
+                .find(|&(_, &n)| n as usize == i)
                 .map(|(&(t, a), _)| format!("({}.{})", m.tok_name(t), m.atoms[a as usize]))
                 .unwrap_or_default();
             if let Some(&f) = m.node_fn.get(i).filter(|&&f| f != model::NO_FN) {
@@ -352,6 +352,14 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         slots,
         m.index_slot_merges
     )];
+    // NATIVE-SITE: nodes the widened builtin runs share, and those of a run.
+    let shared = m.nodes.iter().filter(|n| n.native_shared);
+    let framed = shared.clone().filter(|n| n.frame != 0).count();
+    v.push(format!(
+        "# native-site shared={} framed={}",
+        shared.count(),
+        framed
+    ));
     let mut by: HashMap<model::FnIdx, (u64, u64)> = HashMap::new();
     for i in &m.sum.insts {
         let e = by.entry(i.f).or_default();

@@ -65,7 +65,7 @@ fn is_array(value: f64) -> bool {
 /// the previous `fptosi` lowering). Returns the validated size as `i32` so the
 /// codegen call site can feed it straight to the allocator; diverges via
 /// `js_throw` on bad input.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_validate_size(value: f64) -> i32 {
     let jv = JSValue::from_bits(value.to_bits());
     if !crate::fs::validate::is_numeric(jv) {
@@ -106,7 +106,7 @@ pub extern "C" fn js_buffer_validate_size(value: f64) -> i32 {
 /// (`ERR_INVALID_ARG_TYPE`). Returns the raw (still NaN-boxed) value bits so
 /// the caller can hand them straight to `js_buffer_concat[_with_length]`,
 /// which strips the tag itself; diverges via `js_throw` on a non-array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_validate_concat_list(value: f64) -> i64 {
     if !is_array(value) {
         let msg = format!(

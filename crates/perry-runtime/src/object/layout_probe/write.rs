@@ -1,15 +1,31 @@
 use super::*;
 
+/// The store probe's add verdicts, as [`super::perry_probe_set`] returns
+/// them: declined (the complete `[[Set]]` decides), admitted, or
+/// intercepted: the desc of the receiver's [[Prototype]] names the key's
+/// nearest holder as an accessor or as non-writable data, so the `[[Set]]`
+/// is that holder's (a setter call or a rejection), not an add.
+pub(super) const ADD_DECLINED: i32 = 0;
+pub(super) const ADD_ADMITTED: i32 = 1;
+pub(super) const ADD_INTERCEPTED: i32 = 2;
+/// The add is admitted and its canonical key-add edge is published, but the
+/// edge's slot lies past the receiver's inline slots: nothing changed, and
+/// the spill growth (an allocation, so not the leaf's) makes the same
+/// transition (`perry_store_or_put`). A caller that only tells a store (1)
+/// from everything else reads it as a decline.
+pub(super) const ADD_GROW: i32 = 3;
+
 /// May the store probe fill hole slot `pos` (an absent key, the key view) of
 /// `obj` (record `r`, key list `keys`) in place? That fill is the key's add
 /// (`layout_desc::family_add`'s in-order case): the object takes new keys
 /// (extensible, no overflow or stable-tombstone record ordering it, no
 /// object inherits from it), no key after `pos` in the list is present (the
 /// key position is then the insertion order), and nothing on the prototype
-/// chain intercepts the add ([`chain_admits_add`]). Any other fill is
-/// `[[Set]]`'s (`layout_desc::family_store`). GC leaf.
+/// chain intercepts the add ([`chain_add_verdict`]). Any other fill is
+/// `[[Set]]`'s (`layout_desc::family_store`). The verdict is an
+/// [`ADD_ADMITTED`]-family code. GC leaf.
 #[inline(never)]
-pub(super) unsafe fn hole_fill_admitted(
+pub(super) unsafe fn hole_fill_verdict(
     dir: *const u8,
     obj: *mut ObjectHeader,
     r: *const ShapeRecord,
@@ -17,7 +33,7 @@ pub(super) unsafe fn hole_fill_admitted(
     pos: u32,
     key_bits: u64,
     hash: u64,
-) -> bool {
+) -> i32 {
     let gc = crate::gc::header_from_trusted_user_ptr(obj as *const u8);
     if (*gc)._reserved
         & (crate::gc::OBJ_FLAG_SEALED
@@ -29,12 +45,12 @@ pub(super) unsafe fn hole_fill_admitted(
         != 0
         || (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT != 0
     {
-        return false;
+        return ADD_DECLINED;
     }
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     if !meta.is_null() && (*meta).flags & crate::object::OBJECT_META_FLAG_IS_PROTOTYPE != 0 {
-        return false;
+        return ADD_DECLINED;
     }
     // `[[Set]]` adds a plain data property. A layout whose shape summary
     // names any attributed key leaves the add to `[[Set]]`
@@ -43,20 +59,37 @@ pub(super) unsafe fn hole_fill_admitted(
     use crate::object::key_attrs::{
         SUMMARY_ACCESSOR, SUMMARY_NON_CONFIGURABLE, SUMMARY_NON_ENUMERABLE, SUMMARY_NON_WRITABLE,
     };
-    (*r).summary()
+    if (*r).summary()
         & (SUMMARY_ACCESSOR
             | SUMMARY_NON_WRITABLE
             | SUMMARY_NON_ENUMERABLE
             | SUMMARY_NON_CONFIGURABLE)
-        == 0
-        && !crate::object::layout_desc::later_late_key_present(
+        != 0
+        || crate::object::layout_desc::later_late_key_present(
             obj,
             keys,
             (*r).logical_key_count,
             pos,
             crate::object::object_physical_capacity(obj),
         )
-        && chain_admits_add(dir, obj, r, key_bits, hash)
+    {
+        return ADD_DECLINED;
+    }
+    chain_add_verdict(dir, obj, r, key_bits, hash)
+}
+
+/// [`hole_fill_verdict`] admits the fill.
+#[inline(always)]
+pub(super) unsafe fn hole_fill_admitted(
+    dir: *const u8,
+    obj: *mut ObjectHeader,
+    r: *const ShapeRecord,
+    keys: *const crate::array::ArrayHeader,
+    pos: u32,
+    key_bits: u64,
+    hash: u64,
+) -> bool {
+    hole_fill_verdict(dir, obj, r, keys, pos, key_bits, hash) == ADD_ADMITTED
 }
 
 /// The store probe's key add: `obj` (record `r`, an ordinary layout that
@@ -64,8 +97,10 @@ pub(super) unsafe fn hole_fill_admitted(
 /// property when its flags let it grow, nothing on its prototype chain
 /// intercepts the add ([`chain_admits_add`], from the layout words alone),
 /// and the canonical key-add edge from its layout is published with an
-/// inline slot for the key (`field_set_by_name::leaf_key_add`). `false`,
-/// having changed nothing, for everything else: `[[Set]]` adds it.
+/// inline slot for the key (`field_set_by_name::leaf_key_add`): 1. Else,
+/// having changed nothing, the add verdict ([`ADD_DECLINED`]: `[[Set]]`
+/// adds it; [`ADD_INTERCEPTED`]: the chain's holder takes the store;
+/// [`ADD_GROW`]: the edge's slot needs the spill grown).
 ///
 /// GC leaf, like the probe that calls it.
 #[inline(never)]
@@ -76,27 +111,40 @@ pub(super) unsafe fn probe_add(
     key_bits: u64,
     hash: u64,
     bits: u64,
-) -> bool {
-    if key_bits & TAG_MASK != STRING_TAG || !add_admitted(dir, obj, r, key_bits, hash) {
-        return false;
+) -> i32 {
+    if key_bits & TAG_MASK != STRING_TAG {
+        return ADD_DECLINED;
     }
-    crate::object::leaf_key_add(
+    let verdict = add_verdict(dir, obj, r, key_bits, hash);
+    if verdict != ADD_ADMITTED {
+        return verdict;
+    }
+    // The step on `r`'s own edge; without one, the key-add path as before.
+    if crate::object::key_add_edge::step(obj, r, key_bits, hash, bits) {
+        return ADD_ADMITTED;
+    }
+    match crate::object::leaf_key_add_verdict(
         obj,
         (key_bits & POINTER_MASK) as *const crate::StringHeader,
         bits,
-    )
+    ) {
+        crate::object::LeafKeyAdd::Added => ADD_ADMITTED,
+        crate::object::LeafKeyAdd::Declined => ADD_DECLINED,
+        crate::object::LeafKeyAdd::Capacity => ADD_GROW,
+    }
 }
 
 /// [`probe_add`]'s proof, for any key word (an atom or a symbol): `obj` may
 /// take the key as a new own data property by its flags, its meta and the
-/// layouts of its prototype chain. GC leaf; changes nothing.
-pub(super) unsafe fn add_admitted(
+/// layouts of its prototype chain, as an add verdict ([`ADD_ADMITTED`]).
+/// GC leaf; changes nothing.
+pub(super) unsafe fn add_verdict(
     dir: *const u8,
     obj: *mut ObjectHeader,
     r: *const ShapeRecord,
     key_bits: u64,
     hash: u64,
-) -> bool {
+) -> i32 {
     let gc = crate::gc::header_from_trusted_user_ptr(obj as *const u8);
     if (*gc)._reserved
         & (crate::gc::OBJ_FLAG_SEALED
@@ -109,7 +157,7 @@ pub(super) unsafe fn add_admitted(
         // does not name joins its overflow (`layout_desc::family_store`).
         || crate::object::layout_desc::is_family_object(obj)
     {
-        return false;
+        return ADD_DECLINED;
     }
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
@@ -121,7 +169,7 @@ pub(super) unsafe fn add_admitted(
                     | crate::object::OBJECT_META_FLAG_NATIVE_ALIAS)
                 != 0)
     {
-        return false;
+        return ADD_DECLINED;
     }
     // The shadow bit (`shadow.rs`) does not refuse the add. The caller
     // proved the object has no overflow (the bit's other meaning), so its
@@ -142,10 +190,24 @@ pub(super) unsafe fn add_admitted(
         && ((*gc)._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0
             || !crate::object::key_attrs::attrs_live_in_keys_of_bits(POINTER_TAG | obj as u64))
     {
-        return false;
+        return ADD_DECLINED;
     }
-    object_prototype(dir) != Some(obj as *const ObjectHeader)
-        && chain_admits_add(dir, obj, r, key_bits, hash)
+    if object_prototype(dir) == Some(obj as *const ObjectHeader) {
+        return ADD_DECLINED;
+    }
+    chain_add_verdict(dir, obj, r, key_bits, hash)
+}
+
+/// [`add_verdict`] admits the add.
+#[inline(always)]
+pub(super) unsafe fn add_admitted(
+    dir: *const u8,
+    obj: *mut ObjectHeader,
+    r: *const ShapeRecord,
+    key_bits: u64,
+    hash: u64,
+) -> bool {
+    add_verdict(dir, obj, r, key_bits, hash) == ADD_ADMITTED
 }
 
 /// [`probe_add`]'s question for the generic store's own key-add lane
@@ -186,7 +248,7 @@ pub(crate) unsafe fn layouts_admit_add(
 }
 
 /// The property-atom hash of `__proto__` (FNV-1a, `key_bytes_hash`).
-pub(super) const PROTO_KEY_HASH: u64 = {
+pub(crate) const PROTO_KEY_HASH: u64 = {
     let bytes = b"__proto__";
     let mut h: u64 = 0xcbf29ce484222325;
     let mut i = 0;
@@ -221,6 +283,14 @@ unsafe fn hop_admits_add(
     }
     let rn = record_of(dir, LayoutWord(w));
     if rn.is_null() {
+        return Err(false);
+    }
+    // A host object's own properties are its host's answer: [[Set]] through
+    // a NativeHost prototype is the host's internal method, so neither its
+    // list nor its overflow decides the add (the read walks decline it by its
+    // probe word, `positional_layout`).
+    #[cfg(feature = "native-host-objects")]
+    if (*rn).kind_is(super::super::ShapeObjectKind::NativeHost) {
         return Err(false);
     }
     // A layout that holds no accessor, no non-writable and no private
@@ -267,15 +337,17 @@ unsafe fn hop_admits_add(
 /// Does `obj`'s prototype chain let `[[Set]]` add `key` as an own data
 /// property of `obj` (record `r`)? No accessor and no non-writable property
 /// of that name on any prototype before one that holds it as plain writable
-/// data (which the add shadows), proved from the layouts. `false` whenever
-/// the layouts cannot prove it. GC leaf.
-pub(super) unsafe fn chain_admits_add(
+/// data (which the add shadows), proved from the layouts: [`ADD_ADMITTED`].
+/// [`ADD_INTERCEPTED`] when the desc names the nearest holder as an accessor
+/// or non-writable data; [`ADD_DECLINED`] whenever the layouts cannot prove
+/// it. GC leaf.
+pub(super) unsafe fn chain_add_verdict(
     dir: *const u8,
     obj: *const ObjectHeader,
     r: *const ShapeRecord,
     key_bits: u64,
     hash: u64,
-) -> bool {
+) -> i32 {
     // A receiver on the realm-default link: its chain is `%Object.prototype%`
     // alone, and that link's authority answers every key but `__proto__`
     // (as in the `Next::Unknown` arm below and `table_add_admitted`): a
@@ -285,32 +357,84 @@ pub(super) unsafe fn chain_admits_add(
         && realm_default_link(obj, r)
         && !crate::object::descriptor_state::object_proto_may_intercept_any()
     {
-        return true;
+        return ADD_ADMITTED;
     }
-    let (mut cur, mut rc) = (obj, r);
+    if !walks_from(obj, r) {
+        return ADD_DECLINED;
+    }
+    let next = match prototype_of(dir, obj, r) {
+        Next::Object(p) => p,
+        Next::End => return ADD_ADMITTED,
+        // The realm-default link before `%Object.prototype%`'s address is
+        // memoized (the probe's cell): the generic store's authority for
+        // that link answers (`descriptor_state::layout_store_may_intercept`
+        // on a realm-default record), without its per-key read.
+        Next::Unknown => {
+            return i32::from(
+                hash != PROTO_KEY_HASH
+                    && realm_default_link(obj, r)
+                    && !crate::object::descriptor_state::object_proto_may_intercept_any(),
+            );
+        }
+    };
+    // ChainDesc: one exact lookup in the first prototype's descriptor; what
+    // it does not settle continues in the hop loop at the hop it names.
+    let d = super::chain_glue::desc_of(next);
+    if !d.is_null() {
+        use super::chain_glue::StoreAnswer;
+        // Nothing on this chain intercepts a key other than `__proto__`
+        // (`ChainDesc::store_clear`): the add is admitted without a lookup.
+        if hash != PROTO_KEY_HASH && (*d).store_clear {
+            return ADD_ADMITTED;
+        }
+        return match super::chain_glue::store_answer(dir, next, d, key_bits, hash) {
+            StoreAnswer::Add => ADD_ADMITTED,
+            StoreAnswer::Reject | StoreAnswer::Setter(_) => ADD_INTERCEPTED,
+            StoreAnswer::Walk(h) => i32::from(chain_admits_from(dir, h, key_bits, hash)),
+        };
+    }
+    i32::from(chain_admits_from(dir, next, key_bits, hash))
+}
+
+/// [`chain_add_verdict`] admits the add.
+#[inline(always)]
+pub(super) unsafe fn chain_admits_add(
+    dir: *const u8,
+    obj: *const ObjectHeader,
+    r: *const ShapeRecord,
+    key_bits: u64,
+    hash: u64,
+) -> bool {
+    chain_add_verdict(dir, obj, r, key_bits, hash) == ADD_ADMITTED
+}
+
+/// [`chain_add_verdict`]'s hop loop from prototype hop `next`: each hop's own
+/// layout ([`hop_admits_add`]), then its link. GC leaf.
+#[inline(never)]
+unsafe fn chain_admits_from(
+    dir: *const u8,
+    mut next: *const ObjectHeader,
+    key_bits: u64,
+    hash: u64,
+) -> bool {
     for _ in 0..MAX_HOPS {
+        let rc = match hop_admits_add(dir, next, key_bits, hash) {
+            Ok(rn) => rn,
+            Err(answer) => return answer,
+        };
+        let cur = next;
         if !walks_from(cur, rc) {
             return false;
         }
-        let next = match prototype_of(dir, cur, rc) {
+        next = match prototype_of(dir, cur, rc) {
             Next::Object(p) => p,
             Next::End => return true,
-            // The realm-default link before `%Object.prototype%`'s address is
-            // memoized (the probe's cell): the generic store's authority for
-            // that link answers (`descriptor_state::layout_store_may_intercept`
-            // on a realm-default record), without its per-key read.
             Next::Unknown => {
                 return hash != PROTO_KEY_HASH
                     && realm_default_link(cur, rc)
                     && !crate::object::descriptor_state::object_proto_may_intercept_any();
             }
         };
-        let rn = match hop_admits_add(dir, next, key_bits, hash) {
-            Ok(rn) => rn,
-            Err(answer) => return answer,
-        };
-        cur = next;
-        rc = rn;
     }
     false
 }

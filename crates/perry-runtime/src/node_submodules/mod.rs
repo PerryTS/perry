@@ -71,7 +71,7 @@ pub(super) struct SubmoduleSpec {
 // mismatch on the receiving side (the value is just ignored).
 
 macro_rules! thunk {
-    ($name:ident, $msg:expr) => {
+    ($name:ident, $msg:expr_2021) => {
         #[allow(non_snake_case)] // thunk name mirrors JS API surface
         pub(crate) extern "C" fn $name(
             _closure: *const crate::closure::ClosureHeader,
@@ -271,14 +271,14 @@ pub(super) const ALL_SUBMODULE_SPECS: &[&SubmoduleSpec] = &[
     &SUBMOD_TEST,
     &SUBMOD_TEST_REPORTERS,
 ];
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_vm() {
     SUBMOD_REGISTRY[SubmodBucket::Vm as usize].store(
         &SUBMOD_VM as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_timers() {
     SUBMOD_REGISTRY[SubmodBucket::Timers as usize].store(
         &SUBMOD_TIMERS as *const SubmoduleSpec as *mut SubmoduleSpec,
@@ -287,14 +287,14 @@ pub extern "C" fn js_node_submod_install_timers() {
     // `timers.promises` is the `timers/promises` module (both objects).
     js_node_submod_install_timers_promises();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_timers_promises() {
     SUBMOD_REGISTRY[SubmodBucket::TimersPromises as usize].store(
         &SUBMOD_TIMERS_PROMISES as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_fs_promises() {
     crate::object::native_module::constant_getters::fs();
     SUBMOD_REGISTRY[SubmodBucket::FsPromises as usize].store(
@@ -302,7 +302,7 @@ pub extern "C" fn js_node_submod_install_fs_promises() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_readline_promises() {
     crate::object::install_readline_constructor_metadata();
     arm_readline_promises();
@@ -315,42 +315,42 @@ pub(crate) fn arm_readline_promises() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_stream_promises() {
     SUBMOD_REGISTRY[SubmodBucket::StreamPromises as usize].store(
         &SUBMOD_STREAM_PROMISES as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_stream_consumers() {
     SUBMOD_REGISTRY[SubmodBucket::StreamConsumers as usize].store(
         &SUBMOD_STREAM_CONSUMERS as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_stream_web() {
     SUBMOD_REGISTRY[SubmodBucket::StreamWeb as usize].store(
         &SUBMOD_STREAM_WEB as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_hono_jsx_server() {
     SUBMOD_REGISTRY[SubmodBucket::HonoJsxServer as usize].store(
         &SUBMOD_HONO_JSX_SERVER as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_hono_jsx_streaming() {
     SUBMOD_REGISTRY[SubmodBucket::HonoJsxStreaming as usize].store(
         &SUBMOD_HONO_JSX_STREAMING as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_sys() {
     // `node:sys` is a deprecated alias that delegates to the native `util` module.
     crate::object::js_nm_install_util();
@@ -359,35 +359,35 @@ pub extern "C" fn js_node_submod_install_sys() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_diagnostics_channel() {
     SUBMOD_REGISTRY[SubmodBucket::DiagnosticsChannel as usize].store(
         &SUBMOD_DIAGNOSTICS_CHANNEL as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_trace_events() {
     SUBMOD_REGISTRY[SubmodBucket::TraceEvents as usize].store(
         &SUBMOD_TRACE_EVENTS as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_test() {
     SUBMOD_REGISTRY[SubmodBucket::Test as usize].store(
         &SUBMOD_TEST as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_test_reporters() {
     SUBMOD_REGISTRY[SubmodBucket::TestReporters as usize].store(
         &SUBMOD_TEST_REPORTERS as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_all() {
     js_node_submod_install_vm();
     js_node_submod_install_timers();
@@ -408,7 +408,7 @@ pub extern "C" fn js_node_submod_install_all() {
     }
 }
 static SUBMOD_INSTALL_ALL_HOOK: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_enable_install_all() {
     let f = std::hint::black_box(js_node_submod_install_all as extern "C" fn());
     SUBMOD_INSTALL_ALL_HOOK.store(f as *mut (), Ordering::Relaxed);
@@ -1185,7 +1185,7 @@ pub(crate) fn test_node_submodule_roots() -> (usize, usize, usize, u64) {
 /// The `submod_key_ptr` / `name_ptr` arguments must point to valid UTF-8
 /// byte sequences of the indicated length, and remain alive for the
 /// duration of this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_submodule_export_as_function(
     submod_key_ptr: *const u8,
     submod_key_len: u32,
@@ -1262,7 +1262,7 @@ pub unsafe extern "C" fn js_node_submodule_export_as_function(
 /// fallback behavior still uses the historical `TAG_TRUE` sentinel for
 /// unlisted exports, but namespace property reads must behave like ordinary JS
 /// objects and return `undefined` for absent properties.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_submodule_namespace_member(
     submod_key_ptr: *const u8,
     submod_key_len: u32,
@@ -1352,7 +1352,7 @@ crate::realm_decl! { module_provider /// Returns a NaN-boxed namespace stub obje
 /// # Safety
 ///
 /// Same constraints as `js_node_submodule_export_as_function`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_submodule_namespace(
     submod_key_ptr: *const u8,
     submod_key_len: u32,

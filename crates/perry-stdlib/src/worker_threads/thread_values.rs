@@ -6,18 +6,18 @@
 use super::*;
 
 /// `threadId`: 0 on the main thread, the Worker id inside a worker.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_thread_id() -> f64 {
     CURRENT_WORKER_ID.with(|id| id.get()) as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_is_main_thread() -> f64 {
     js_bool(CURRENT_WORKER_ID.with(|id| id.get()) == 0)
 }
 
 /// Get parentPort handle (returns NaN-boxed POINTER_TAG handle)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_parent_port() -> f64 {
     if CURRENT_WORKER_ID.with(|id| id.get()) != 0 {
         return object_value(parent_port::worker_parent_port_object());
@@ -29,12 +29,12 @@ pub extern "C" fn js_worker_threads_parent_port() -> f64 {
     js_null()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_thread_name() -> f64 {
     CURRENT_THREAD_NAME.with(|slot| string_value(&slot.borrow()))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_resource_limits() -> f64 {
     if CURRENT_WORKER_ID.with(|id| id.get()) == 0 {
         return object_value(empty_object());

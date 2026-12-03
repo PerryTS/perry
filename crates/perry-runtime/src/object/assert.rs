@@ -885,7 +885,7 @@ fn assert_same_value(actual: f64, expected: f64) -> bool {
 }
 
 crate::fn_info!(#[realm(throws = passes(1))] declare
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_ok(value: f64, message: f64) -> f64 {
     if crate::value::js_is_truthy(value) != 0 {
         return undefined_f64();
@@ -905,7 +905,7 @@ pub extern "C" fn js_assert_ok(value: f64, message: f64) -> f64 {
 );
 
 crate::fn_info!(#[realm(throws = passes(0))] declare
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_fail(message: f64) -> f64 {
     if is_error_value(message) {
         // The program's own error passed as the message is thrown as is.
@@ -921,7 +921,7 @@ pub extern "C" fn js_assert_fail(message: f64) -> f64 {
 }
 );
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
     if assert_same_value(actual, expected) {
         return undefined_f64();
@@ -935,7 +935,7 @@ pub extern "C" fn js_assert_strict_equal(actual: f64, expected: f64, message: f6
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
     if !assert_same_value(actual, expected) {
         return undefined_f64();
@@ -967,7 +967,7 @@ fn assert_loose_eq(actual: f64, expected: f64) -> bool {
     .as_bool()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_equal(actual: f64, expected: f64, message: f64) -> f64 {
     if assert_loose_eq(actual, expected) {
         return undefined_f64();
@@ -981,7 +981,7 @@ pub extern "C" fn js_assert_equal(actual: f64, expected: f64, message: f64) -> f
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_equal(actual: f64, expected: f64, message: f64) -> f64 {
     if !assert_loose_eq(actual, expected) {
         return undefined_f64();
@@ -995,7 +995,7 @@ pub extern "C" fn js_assert_not_equal(actual: f64, expected: f64, message: f64) 
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_deep_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
     if deep_equal_bool(actual, expected) {
         return undefined_f64();
@@ -1009,7 +1009,7 @@ pub extern "C" fn js_assert_deep_strict_equal(actual: f64, expected: f64, messag
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_deep_strict_equal_skip_prototype(
     actual: f64,
     expected: f64,
@@ -1027,7 +1027,7 @@ pub extern "C" fn js_assert_deep_strict_equal_skip_prototype(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_partial_deep_strict_equal(
     actual: f64,
     expected: f64,
@@ -1048,7 +1048,7 @@ pub extern "C" fn js_assert_partial_deep_strict_equal(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_deep_equal(actual: f64, expected: f64, message: f64) -> f64 {
     if deep_equal_bool(actual, expected) {
         return undefined_f64();
@@ -1062,7 +1062,7 @@ pub extern "C" fn js_assert_deep_equal(actual: f64, expected: f64, message: f64)
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_deep_equal_skip_prototype(
     actual: f64,
     expected: f64,
@@ -1080,7 +1080,7 @@ pub extern "C" fn js_assert_deep_equal_skip_prototype(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
     if !deep_equal_bool(actual, expected) {
         return undefined_f64();
@@ -1097,7 +1097,7 @@ pub extern "C" fn js_assert_not_deep_strict_equal(actual: f64, expected: f64, me
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_strict_equal_skip_prototype(
     actual: f64,
     expected: f64,
@@ -1118,7 +1118,7 @@ pub extern "C" fn js_assert_not_deep_strict_equal_skip_prototype(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_equal(actual: f64, expected: f64, message: f64) -> f64 {
     if !deep_equal_bool(actual, expected) {
         return undefined_f64();
@@ -1135,7 +1135,7 @@ pub extern "C" fn js_assert_not_deep_equal(actual: f64, expected: f64, message: 
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_equal_skip_prototype(
     actual: f64,
     expected: f64,
@@ -1156,7 +1156,7 @@ pub extern "C" fn js_assert_not_deep_equal_skip_prototype(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_match(actual: f64, expected: f64, message: f64) -> f64 {
     let re = validate_regexp_argument(expected);
     validate_assert_match_string(actual, expected, message, "match");
@@ -1172,7 +1172,7 @@ pub extern "C" fn js_assert_match(actual: f64, expected: f64, message: f64) -> f
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_does_not_match(actual: f64, expected: f64, message: f64) -> f64 {
     let re = validate_regexp_argument(expected);
     validate_assert_match_string(actual, expected, message, "doesNotMatch");
@@ -1191,7 +1191,7 @@ pub extern "C" fn js_assert_does_not_match(actual: f64, expected: f64, message: 
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_throws(block: f64, expected: f64, message: f64) -> f64 {
     if !is_function_value(block) {
         invalid_function_argument("fn", block);
@@ -1218,7 +1218,7 @@ pub extern "C" fn js_assert_throws(block: f64, expected: f64, message: f64) -> f
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_does_not_throw(block: f64, expected: f64, message: f64) -> f64 {
     if !is_function_value(block) {
         invalid_function_argument("fn", block);
@@ -1244,7 +1244,7 @@ pub extern "C" fn js_assert_does_not_throw(block: f64, expected: f64, message: f
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_rejects(input: f64, expected: f64, message: f64) -> f64 {
     let source = promise_from_assert_async_input(input);
     if source.validation_error {
@@ -1267,7 +1267,7 @@ pub extern "C" fn js_assert_rejects(input: f64, expected: f64, message: f64) -> 
     promise_value_from_ptr(result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_does_not_reject(input: f64, expected: f64, message: f64) -> f64 {
     let source = promise_from_assert_async_input(input);
     if source.validation_error {
@@ -1301,7 +1301,7 @@ pub extern "C" fn js_assert_does_not_reject(input: f64, expected: f64, message: 
 /// the issue's surface exercises); the elaborate per-operator diff messages
 /// for `strictEqual`/`deepStrictEqual`/… are produced by the assert.* helpers
 /// themselves, not by this direct-construction path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_assertion_error_ctor(options: f64) -> f64 {
     assertion_error_from_options(None, options)
 }
@@ -1394,7 +1394,7 @@ fn assert_option_bool(options: f64, key: &str) -> Option<bool> {
 /// `new assert.Assert(options)` constructor. Instances are represented as
 /// native-module namespace objects with private module names that encode the
 /// option-sensitive dispatch mode.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_assert_ctor(options: f64) -> f64 {
     let strict = assert_option_bool(options, "strict").unwrap_or(true);
     let skip_prototype = assert_option_bool(options, "skipPrototype").unwrap_or(false);
@@ -1426,7 +1426,7 @@ pub extern "C" fn js_assert_assert_ctor(options: f64) -> f64 {
     instance
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assert_if_error(value: f64) -> f64 {
     if is_null_or_undefined(value) {
         return undefined_f64();

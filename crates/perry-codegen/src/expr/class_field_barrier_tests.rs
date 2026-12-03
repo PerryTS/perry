@@ -96,7 +96,6 @@ pub(crate) fn ir_opts() -> CompileOptions {
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
         imported_enums: Vec::new(),
-        imported_async_funcs: std::collections::HashSet::new(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -105,6 +104,7 @@ pub(crate) fn ir_opts() -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -251,7 +251,7 @@ fn probe_module() -> Module {
         // proven class-field store whose barrier tier this file pins. Every
         // other class-field store is the static-key store site (#12483).
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: BOXED_ID,
                 name: "b".to_string(),

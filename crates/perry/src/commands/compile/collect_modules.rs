@@ -8,7 +8,7 @@ use anyhow::{anyhow, Result};
 use perry_hir::ModuleKind;
 use perry_transform::{
     gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
-    gather_cross_module_methods_with_extern_imports, inline_finally_into_returns, inline_functions,
+    gather_cross_module_methods_with_extern_imports, inline_finally_into_returns,
     transform_async_to_generator, transform_generators, FunctionCandidate, MethodCandidate,
 };
 use std::collections::HashSet;
@@ -820,7 +820,7 @@ fn collect_module_one(
     let guarded_before = ctx
         .patched_builtins
         .dynamic_code_reach
-        .disables_builtin_constants();
+        .rebinds_global_functions();
     perry_hir::dynamic_code::scan(
         dynamic_ast,
         &source_file_path,
@@ -852,11 +852,11 @@ fn collect_module_one(
         }
     }
     // Global reach first seen here: modules lowered before it bound their
-    // namespace calls unguarded (`patched_builtins::namespace_call_guarded`).
+    // global function calls directly (`patched_builtins::global_function_patched`).
     let guarded_now = ctx
         .patched_builtins
         .dynamic_code_reach
-        .disables_builtin_constants();
+        .rebinds_global_functions();
     if (ctx.patched_builtins.len() != patched_before || guarded_now != guarded_before)
         && ctx.patched_builtins_lowered_modules > 0
     {
@@ -875,7 +875,7 @@ fn collect_module_one(
     }
     ctx.patched_builtins.namespace_pairs = super::program_facts::namespace_pairs_on();
     perry_hir::set_patched_builtins(std::sync::Arc::new(ctx.patched_builtins.clone()));
-    let lower_result = perry_hir::lower_module_full_with_platform_globals(
+    let lower_result = perry_hir::lower_module_full_with_browser_context(
         solid_module.as_ref().unwrap_or(ast_module),
         &module_name,
         &source_file_path,
@@ -887,6 +887,7 @@ fn collect_module_one(
         is_external_module,
         if ctx.bun_platform { &["Bun"] } else { &[] },
         assign_class_fields,
+        ctx.native_browser_code_type,
     );
     progress.heartbeat(ProgressSnapshot {
         stage: "lower",

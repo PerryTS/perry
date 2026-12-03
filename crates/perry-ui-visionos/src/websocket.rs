@@ -10,7 +10,7 @@ use objc2_foundation::{NSObject, NSString};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_nanbox_string(ptr: i64) -> f64;
 }
@@ -35,7 +35,7 @@ thread_local! {
     static NEXT_ID: RefCell<u32> = RefCell::new(1);
 }
 
-extern "C" {
+unsafe extern "C" {
     fn CFRetain(cf: *const std::ffi::c_void) -> *const std::ffi::c_void;
     fn CFRelease(cf: *const std::ffi::c_void);
 }
@@ -327,32 +327,32 @@ pub fn send(handle: f64, msg_ptr: *const u8) {
 // perry_native_ws_* exports — called by perry-stdlib/ws.rs on iOS via extern "C"
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_native_ws_connect(url_ptr: *const u8) -> f64 {
     connect(url_ptr)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_native_ws_is_open(handle: f64) -> f64 {
     is_open(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_native_ws_send(handle: f64, msg_ptr: *const u8) {
     send(handle, msg_ptr)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_native_ws_receive(handle: f64) -> f64 {
     receive(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_native_ws_message_count(handle: f64) -> f64 {
     message_count(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_native_ws_close(handle: f64) {
     close(handle)
 }

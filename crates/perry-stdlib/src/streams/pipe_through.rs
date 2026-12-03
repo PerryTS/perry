@@ -13,7 +13,7 @@ pub(super) fn pipe_through_validation_error(
     writable_id: usize,
     output_id: usize,
 ) -> Option<&'static str> {
-    match with_rs(RsRef(readable_id), |s| s.reader_handle.is_some()) {
+    match with_rs(RsRef(readable_id), |s| s.reader_handle().is_some()) {
         Some(true) => return Some("ReadableStream is locked"),
         Some(false) => {}
         None => return Some("Invalid ReadableStream"),
@@ -39,7 +39,7 @@ pub(super) fn pipe_through_signal_error(signal: f64) -> Option<&'static str> {
     .then_some("The options.signal property must be an AbortSignal")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_pipe_through_validate(
     readable_handle: f64,
     transform_writable_handle: f64,
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn js_readable_stream_pipe_through_validate(
 }
 
 /// Legacy three-argument ABI shared with the external streams library.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_pipe_through(
     readable_handle: f64,
     transform_writable_handle: f64,
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn js_readable_stream_pipe_through(
 /// Resolve a WHATWG transform pair and start piping, keeping object-backed
 /// transforms and options live across arbitrary getter callbacks. Numeric
 /// TransformStream handles without options take no runtime handle slots.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_pipe_through_pair(
     readable_handle: f64,
     pair: f64,
@@ -118,6 +118,16 @@ pub(super) unsafe fn pipe_through_rooted_pair(
     // options. The scope always exists here; individual numeric values need
     // no handle slots.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    // The source and the endpoints are GC objects too (streams P2a): the
+    // endpoint getters may move them.
+    let source_root =
+        is_object_value(readable_handle).then(|| scope.root_nanbox_f64(readable_handle));
+    let source_value = || {
+        source_root
+            .as_ref()
+            .map(|root| root.get_nanbox_f64())
+            .unwrap_or(readable_handle)
+    };
     let pair_root = pair_is_object.then(|| scope.root_nanbox_f64(pair));
     let options_root = options_is_object.then(|| scope.root_nanbox_f64(options));
     let transform = match pair_root {
@@ -151,26 +161,30 @@ pub(super) unsafe fn pipe_through_rooted_pair(
         let object = js_nanbox_get_pointer(transform_value()) as *const ObjectHeader;
         f64::from_bits(js_object_get_field_by_name(object, key).bits())
     };
+    // The output readable is a GC object: rooted across the writable getter
+    // and the option getters the validation and pipeTo run, read back last.
     let (readable, writable) = if is_object_value(transform) {
         // Keep object-specific property dispatch out of the numeric endpoint
         // getters, so merely reading TransformStream endpoints does not link
         // the generic object-property machinery into an otherwise lean binary.
-        let readable = subclass::unwrap_pair_stream_handle(transform_field(b"readable"));
+        let readable = scope.root_nanbox_f64(subclass::unwrap_pair_stream_handle(transform_field(
+            b"readable",
+        )));
         let writable = subclass::unwrap_pair_stream_handle(transform_field(b"writable"));
         (readable, writable)
     } else {
         (
-            js_transform_stream_readable(transform),
+            scope.root_nanbox_f64(js_transform_stream_readable(transform)),
             js_transform_stream_writable(transform),
         )
     };
-    let output = js_readable_stream_pipe_through_validate(
-        readable_handle,
+    js_readable_stream_pipe_through_validate(
+        source_value(),
         writable,
-        readable,
+        readable.get_nanbox_f64(),
         options_value(),
     );
-    let pipe = js_readable_stream_pipe_to(readable_handle, writable, options_value());
+    let pipe = js_readable_stream_pipe_to(source_value(), writable, options_value());
     js_promise_mark_internally_handled(pipe);
-    output
+    readable.get_nanbox_f64()
 }

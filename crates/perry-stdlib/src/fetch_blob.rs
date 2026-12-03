@@ -202,7 +202,7 @@ unsafe fn blob_string_option(value: f64) -> String {
 /// subsequent `blob.size` / `blob.type` / `blob.text()` /
 /// `blob.arrayBuffer()` / `blob.slice()` dispatch flows through the
 /// existing `module == "blob"` arm in codegen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_blob_new(parts: f64, content_type: f64) -> f64 {
     let mut body: Vec<u8> = Vec::new();
     append_blob_parts(parts, &mut body);
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn js_blob_new(parts: f64, content_type: f64) -> f64 {
 /// Build a Blob handle from raw bytes supplied by the SEA asset registry.
 /// This keeps SEA blobs in the same registry as `new Blob()` and
 /// `URL.createObjectURL()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_blob_from_raw_bytes_v1(
     bytes: *const u8,
     bytes_len: usize,
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn js_blob_from_raw_bytes_v1(
 /// returned handle is both `instanceof File` and `instanceof Blob` (same
 /// registry, distinguished by file metadata); dispatch routes File-specific
 /// property reads via `module == "blob", class_name == "File"` in codegen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_file_new(
     parts: f64,
     name: f64,
@@ -287,7 +287,7 @@ pub unsafe extern "C" fn js_file_new(
 }
 
 /// `file.name` — empty string for plain Blob handles.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_file_name(handle: f64) -> *mut StringHeader {
     let id = handle_id(handle);
     let name = BLOB_REGISTRY
@@ -300,7 +300,7 @@ pub unsafe extern "C" fn js_file_name(handle: f64) -> *mut StringHeader {
 }
 
 /// `file.lastModified` — Date-now-style timestamp; 0 for plain Blobs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_file_last_modified(handle: f64) -> f64 {
     let id = handle_id(handle);
     BLOB_REGISTRY
@@ -313,7 +313,7 @@ pub extern "C" fn js_file_last_modified(handle: f64) -> f64 {
 
 /// `URL.createObjectURL(blob)` — register the Blob handle under a
 /// fresh `blob:nodedata:<uuid-shaped-id>` URL and return the URL string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut StringHeader {
     let id = handle_id(blob_handle);
     if id == 0 || !BLOB_REGISTRY.lock().unwrap().contains_key(&id) {
@@ -332,7 +332,7 @@ pub unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut Stri
 }
 
 /// `URL.revokeObjectURL(url)` — drop the registry entry, if any.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_url_revoke_object_url(url: f64) {
     let bits = url.to_bits();
     if (bits >> 48) != 0x7FFF {
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn js_url_revoke_object_url(url: f64) {
 /// gives a NEW Blob of the registered bytes and type each call; anything else
 /// (a revoked or unknown id, another scheme) gives `undefined`. The new Blob
 /// shares no identity and no own properties with the registered one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_buffer_resolve_object_url(url: f64) -> f64 {
     let str_ptr = perry_runtime::value::js_jsvalue_to_string(url) as *const StringHeader;
     let undefined = f64::from_bits(TAG_UNDEFINED);

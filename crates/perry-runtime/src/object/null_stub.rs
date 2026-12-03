@@ -94,7 +94,7 @@ pub(crate) fn null_stub_value() -> f64 {
 /// stable empty-object stub makes `typeof === "object"` (matches
 /// Node's module-namespace shape) and property access cleanly returns
 /// undefined via the existing object-field path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_unresolved_namespace_stub() -> f64 {
     if crate::hot_diag::receiver_repr_on() {
         crate::hot_diag::receiver_repr_note_constructed(
@@ -114,7 +114,7 @@ pub extern "C" fn js_unresolved_namespace_stub() -> f64 {
 /// here so the binary links; the runtime stub prints a one-shot
 /// diagnostic and returns NaN-boxed undefined. The user gets a clear
 /// signal at first call rather than a cryptic link error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_unresolved_default_call() -> f64 {
     use std::sync::atomic::{AtomicBool, Ordering};
     static WARNED: AtomicBool = AtomicBool::new(false);

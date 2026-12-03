@@ -135,7 +135,7 @@ pub(super) unsafe fn wrap_algo_name(algo_bits: u64) -> Option<String> {
 /// Returns a Uint8Array of the wrapped key bytes. Errors (unsupported
 /// format, missing IV for AES-GCM, key-length mismatch) resolve to
 /// undefined so the caller's `await` rejects with a TypeError.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_wrap_key(
     format_bits: f64,
     key_bits: f64,
@@ -368,7 +368,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
 /// Buffer + registered with `unwrappedKeyAlgorithm` (currently
 /// AES-GCM) so subsequent `encrypt`/`decrypt` calls find the right
 /// `CryptoKeyMaterial`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_unwrap_key(
     format_bits: f64,
     wrapped_key_bits: f64,

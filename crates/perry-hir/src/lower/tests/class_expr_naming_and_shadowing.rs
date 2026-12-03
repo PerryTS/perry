@@ -42,6 +42,86 @@ fn test_named_class_expression_var_decl_reports_explicit_name() {
     );
 }
 
+#[test]
+fn class_static_block_in_lazy_chunk_is_lowered_at_its_evaluation_site() {
+    let source = r#"
+        var o82, ba7;
+        var init_chunk = __esm({
+            "chunk.js"() {
+                o82 = (value, name) => value;
+                ba7 = class {
+                    static { o82(this, "BaseRegExpVisitor"); }
+                };
+                return ba7;
+            }
+        });
+    "#;
+    let parsed = perry_parser::parse_typescript(source, "lazy-chunk.ts")
+        .expect("lazy chunk parses");
+    let hir = super::lower_module(&parsed, "lazy-chunk", "lazy-chunk.ts")
+        .expect("lazy chunk lowers");
+    let class = hir
+        .classes
+        .iter()
+        .find(|class| {
+            class
+                .static_methods
+                .iter()
+                .any(|method| method.name == "__perry_static_init_0")
+        })
+        .expect("class has a synthetic static-block method");
+    let fresh_class_at_lazy_site = hir.functions.iter().any(|function| {
+        let body = format!("{:?}", function.body);
+        body.contains(&format!("ClassExprFresh {{ template: {:?}", class.name))
+            && body.contains("static_init_order: [Block(0)]")
+    });
+    assert!(
+        fresh_class_at_lazy_site,
+        "the lazy callback must evaluate this class with its static-block plan"
+    );
+}
+
+#[test]
+fn new_class_expression_static_block_stays_at_lazy_evaluation_site() {
+    let source = r#"
+        var o82, ba7, Ca7;
+        var init_chunk = __esm({
+            "chunk.js"() {
+                o82 = (value, name) => value;
+                ba7 = class {};
+                Ca7 = new class extends ba7 {
+                    static { o82(this, "TerminalRegExpVisitor"); }
+                };
+                return Ca7;
+            }
+        });
+    "#;
+    let parsed = perry_parser::parse_typescript(source, "lazy-new-class.ts")
+        .expect("lazy class parses");
+    let hir = super::lower_module(&parsed, "lazy-new-class", "lazy-new-class.ts")
+        .expect("lazy class lowers");
+    let target = hir
+        .classes
+        .iter()
+        .find(|class| {
+            class.static_methods.iter().any(|method| {
+                method.name == "__perry_static_init_0"
+                    && format!("{:?}", method.body).contains("TerminalRegExpVisitor")
+            })
+        })
+        .expect("inline class has its static-block method");
+    let evaluated_and_constructed_in_callback = hir.functions.iter().any(|function| {
+        let body = format!("{:?}", function.body);
+        body.contains(&format!("ClassExprFresh {{ template: {:?}", target.name))
+            && body.contains("NewDynamic")
+            && body.contains("static_init_order: [Block(0)]")
+    });
+    assert!(
+        evaluated_and_constructed_in_callback,
+        "`new class` must evaluate its fresh class and static block in the lazy callback"
+    );
+}
+
 /// #12007: module lexical class-expression bindings share the pre-registered
 /// local with their initializer, allowing the module TDZ pass to guard earlier
 /// reads. `var` remains outside lexical TDZ rewriting.

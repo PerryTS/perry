@@ -259,10 +259,12 @@ pub(crate) fn adopt_connection(server_handle: i64, socket: tl::AdoptedSocket) {
 /// The listener's connection handler captures the logical application server,
 /// not a transport identity. Accepted sockets already own their link cell.
 unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, socket: f64) -> f64 {
-    let server_handle =
-        (perry_ffi::closure_capture_f64(closure, 0).to_bits() & 0xFFFF_FFFF_FFFF) as i64;
-    conn::start_connection(socket, server_handle);
-    f64::from_bits(JsValue::UNDEFINED.bits())
+    unsafe {
+        let server_handle =
+            (perry_ffi::closure_capture_f64(closure, 0).to_bits() & 0xFFFF_FFFF_FFFF) as i64;
+        conn::start_connection(socket, server_handle);
+        f64::from_bits(JsValue::UNDEFINED.bits())
+    }
 }
 
 /// A transport callback capturing its server as a handle word, so the server
@@ -330,13 +332,15 @@ pub(crate) fn listen(
 
 /// The transport listener and its last connection have closed.
 unsafe extern "C" fn drained(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let server_handle =
-        (perry_ffi::closure_capture_f64(closure, 0).to_bits() & 0xFFFF_FFFF_FFFF) as i64;
-    let _ = crate::server::server::with_base_server_mut(
-        server_handle,
-        crate::server::server::queue_deferred_close_emit,
-    );
-    f64::from_bits(JsValue::UNDEFINED.bits())
+    unsafe {
+        let server_handle =
+            (perry_ffi::closure_capture_f64(closure, 0).to_bits() & 0xFFFF_FFFF_FFFF) as i64;
+        let _ = crate::server::server::with_base_server_mut(
+            server_handle,
+            crate::server::server::queue_deferred_close_emit,
+        );
+        f64::from_bits(JsValue::UNDEFINED.bits())
+    }
 }
 
 /// `server.close()` — stop accepting. In-flight connections finish, which is

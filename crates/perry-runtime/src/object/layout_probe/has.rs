@@ -95,6 +95,49 @@ pub(crate) unsafe fn probe_has_walk(
     }
 }
 
+/// [`probe_has_walk_in`] at `cur`, a receiver on an own family word: a
+/// compiled body's or a bound function's record lists every own key, its
+/// identity is the next hop (the chain continues there); else (a builtin
+/// body, a record that cannot say) the complete operation answers.
+#[cold]
+#[inline(never)]
+unsafe fn family_walk<const OWN_ONLY: bool>(
+    dir: *const u8,
+    cur: *const ObjectHeader,
+    key: u64,
+    hash: u64,
+    exact: bool,
+) -> i32 {
+    let absent = if exact { 0 } else { -1 };
+    let Some(c) = super::own_store::own_family_closure(cur) else {
+        return -1;
+    };
+    match super::own_store::family_has_own(dir, c, key, hash) {
+        Ok(true) => return 1,
+        Ok(false) => {}
+        Err(()) => return -1,
+    }
+    if OWN_ONLY {
+        return absent;
+    }
+    let proto = match super::own_store::family_prototype(dir, c) {
+        Some(proto) => proto,
+        // Not born yet: past it by its declared layout, or decline.
+        None => match super::own_store::family_past_unborn(dir, c, key, hash) {
+            Some(super::own_store::Past::At(p)) => p,
+            Some(super::own_store::Past::End) => return absent,
+            None => return -1,
+        },
+    };
+    if exact && key & TAG_MASK == STRING_TAG {
+        let desc = super::chain_glue::desc_of(proto);
+        if !desc.is_null() {
+            return super::chain_glue::has(dir, proto, desc, key, hash, absent);
+        }
+    }
+    probe_has_walk_in::<false>(dir, proto as usize, key, hash, exact)
+}
+
 /// [`probe_has_walk`] for one `OWN_ONLY`: the own-only instance answers at
 /// the receiver and has no prototype hop, so none of the chain arms (the
 /// link, the descriptor lookup) lives in its code.
@@ -115,6 +158,12 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
         let w = (*cur).parent_class_id;
         let r = record_of(dir, LayoutWord(w));
         if r.is_null() {
+            // A compiled body's or a bound function object on its family
+            // word: its own walk, out of line so the ordinary walk keeps its
+            // registers.
+            if crate::closure::shape::is_own_family_word(w) {
+                return family_walk::<OWN_ONLY>(dir, cur, key, hash, exact);
+            }
             return -1;
         }
         match own_position(r, key, hash) {
@@ -153,16 +202,10 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
                 // overflow.
             }
             Err(false) => return -1,
-            // A class declaration's prototype holds its symbol-named
-            // declared methods as virtual own keys its list does not name:
-            // its list proves no symbol absent.
-            Err(true)
-                if key & TAG_MASK != STRING_TAG
-                    && (*cur).class_id != 0
-                    && class_prototype_object(cur) =>
-            {
-                return -1
-            }
+            // A class prototype's symbol-keyed members are shaped keys of its
+            // list (`install_prototype_symbol_member` defines each one on the
+            // prototype as its ClassBody evaluation names it), so its list
+            // proves a symbol absent like any other key.
             Err(true) => {}
         }
         if w & crate::object::overflow::SHADOW_BIT != 0 {
@@ -203,8 +246,7 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
             Next::Unknown => return -1,
         };
         // ChainDesc: an exact string key's presence at and above a marked
-        // prototype is one lookup in its descriptor. A symbol keeps the walk
-        // (a class prototype's declared symbol methods are not in its list).
+        // prototype is one lookup in its descriptor. A symbol keeps the walk.
         if exact && key & TAG_MASK == STRING_TAG {
             let desc = super::chain_glue::desc_of(cur);
             if !desc.is_null() {
@@ -225,14 +267,4 @@ pub(super) unsafe fn probe_has_walk_from(
     hash: u64,
 ) -> i32 {
     probe_has_walk_in::<false>(dir, from as usize, key, hash, true)
-}
-
-/// Is `obj` (class id nonzero) a class declaration's or a class
-/// evaluation's prototype object?
-#[cold]
-#[optimize(size)]
-#[inline(never)]
-unsafe fn class_prototype_object(obj: *const ObjectHeader) -> bool {
-    crate::object::class_value::class_decl_prototype_link((*obj).class_id) as usize == obj as usize
-        || crate::object::field_get_set::class_evaluation_prototype_class_id(obj as usize).is_some()
 }

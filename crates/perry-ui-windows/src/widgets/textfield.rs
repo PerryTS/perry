@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;
@@ -43,6 +43,14 @@ thread_local! {
     /// Foreground COLORREF per textfield handle.
     #[cfg(target_os = "windows")]
     static TEXTFIELD_FG: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
+    /// Translucent backgrounds ((r, g, b, a), a < 1): blended over the
+    /// container's colour when the field is drawn, since an EDIT can't be
+    /// transparent (alpha 0, "clear", painted black before).
+    #[cfg(target_os = "windows")]
+    static TEXTFIELD_BG_ALPHA: RefCell<HashMap<i64, (f64, f64, f64, f64)>> = RefCell::new(HashMap::new());
+    /// Solid brushes for blended backgrounds, by COLORREF.
+    #[cfg(target_os = "windows")]
+    static BLEND_BRUSHES: RefCell<HashMap<u32, HBRUSH>> = RefCell::new(HashMap::new());
 }
 
 /// Create a TextField. Returns widget handle.
@@ -92,12 +100,17 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
             }
 
             let handle = register_widget(hwnd, WidgetKind::TextField, control_id);
+            // Same face as Text instead of the dialog font (textfieldSetFontSize replaces it).
+            let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
+            if !font.is_invalid() {
+                SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
+            }
             TEXTFIELD_CALLBACKS.with(|cb| {
                 cb.borrow_mut().insert(handle, callback_ptr);
             });
             #[cfg(feature = "geisterhand")]
             {
-                extern "C" {
+                unsafe extern "C" {
                     fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
                     fn perry_geisterhand_store_hwnd(handle: i64, hwnd: usize);
                 }
@@ -119,7 +132,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         });
         #[cfg(feature = "geisterhand")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
             }
             unsafe {
@@ -211,7 +224,13 @@ pub fn set_borderless(handle: i64, borderless: f64) {
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     #[cfg(target_os = "windows")]
     {
-        let _ = a;
+        TEXTFIELD_BG_ALPHA.with(|m| {
+            if a < 0.999 {
+                m.borrow_mut().insert(handle, (r, g, b, a.max(0.0)));
+            } else {
+                m.borrow_mut().remove(&handle);
+            }
+        });
         let ri = (r * 255.0).round().min(255.0).max(0.0) as u32;
         let gi = (g * 255.0).round().min(255.0).max(0.0) as u32;
         let bi = (b * 255.0).round().min(255.0).max(0.0) as u32;
@@ -251,6 +270,25 @@ pub fn handle_ctlcoloredit(hdc: HDC, child_hwnd: HWND) -> Option<isize> {
         return None;
     }
 
+    let translucent = TEXTFIELD_BG_ALPHA.with(|m| m.borrow().get(&handle).copied());
+    let background = match translucent {
+        Some((r, g, b, a)) => {
+            let under = super::find_ancestor_hwnd_bg_color(child_hwnd)
+                .unwrap_or(crate::theme::control_background_color().0);
+            let mix = |c: f64, shift: u32| {
+                let base = ((under >> shift) & 0xFF) as f64 / 255.0;
+                ((c * a + base * (1.0 - a)) * 255.0).round().clamp(0.0, 255.0) as u32
+            };
+            let color = mix(r, 0) | (mix(g, 8) << 8) | (mix(b, 16) << 16);
+            let brush = BLEND_BRUSHES.with(|m| {
+                *m.borrow_mut()
+                    .entry(color)
+                    .or_insert_with(|| unsafe { CreateSolidBrush(COLORREF(color)) })
+            });
+            Some((color, brush))
+        }
+        None => background,
+    };
     let (background_color, brush) = background
         .map(|(color, brush)| (COLORREF(color), brush))
         .unwrap_or_else(|| {

@@ -39,7 +39,7 @@ struct VmRegionExtendedInfo {
     pages_reusable: libc::c_uint,
 }
 
-extern "C" {
+unsafe extern "C" {
     /// The calling task's port. `libc::mach_task_self()` wraps this but is
     /// deprecated in favour of the `mach2` crate, which the runtime does not
     /// depend on; the underlying global is stable ABI.

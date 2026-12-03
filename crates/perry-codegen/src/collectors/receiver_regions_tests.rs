@@ -1052,7 +1052,8 @@ fn inventory() -> Vec<TableRow> {
             claim: ReceiverClaim::Representation,
             boundary: FactBoundary::ScopeId,
             excludes_try: true,
-            unwind_safe_by: "matcher rejects Stmt::Try outright (stmt/loops.rs); Throw admitted \
+            unwind_safe_by: "matcher rejects Stmt::Try outright \
+                             (stmt/loops/packed_numeric/body_safety.rs); Throw admitted \
                              only with the #9185 accumulator flush at the throw site",
         },
         TableRow {

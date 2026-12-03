@@ -67,9 +67,7 @@ fn take_lowered_fn_artifacts(ctx: &mut FnCtx<'_>) -> LoweredFnArtifacts {
 fn publish_lowered_fn_artifacts(llmod: &mut LlModule, artifacts: LoweredFnArtifacts) {
     llmod.ic_counter = artifacts.ic_end;
     llmod.commit_buffer_alias_scopes(artifacts.buffer_alias_scopes);
-    llmod
-        .native_rep_records
-        .extend(artifacts.native_rep_records);
+    llmod.publish_native_rep_records(artifacts.native_rep_records);
     for helper in artifacts.pending_helpers {
         llmod.add_outlined_helper(helper);
     }
@@ -688,7 +686,7 @@ pub(super) fn compile_method(
         for_in_facts: Default::default(),
         for_in_snapshots: Default::default(),
         for_in_keys_locals: Default::default(),
-        for_in_lens: Default::default(),
+        for_in: Default::default(),
         numeric_order_functions: cross_module.numeric_order_functions,
         numeric_order_closures: cross_module.numeric_order_closures,
         numeric_order_ready: Default::default(),
@@ -828,7 +826,6 @@ pub(super) fn compile_method(
         namespace_member_nested: &cross_module.namespace_member_nested,
         cjs_interop_namespaces: &cross_module.cjs_interop_namespaces,
         namespace_member_origin_names: &cross_module.namespace_member_origin_names,
-        imported_async_funcs: &cross_module.imported_async_funcs,
         local_async_funcs: &cross_module.local_async_funcs,
         local_generator_funcs: &cross_module.local_generator_funcs,
         fixed_generator_funcs: &cross_module.fixed_generator_funcs,

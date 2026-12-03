@@ -327,14 +327,14 @@ unsafe fn to_primitive_default_for_add(value: f64) -> f64 {
 
 /// The N-way `+` concat fold needs the same default-hint conversion as the
 /// pairwise dynamic-add path, before it hands each part to the string builder.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_to_primitive_default_for_add(value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64(value);
     to_primitive_default_for_add(rooted.get_nanbox_f64())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_add_throw_if_symbol(value: f64) {
     if is_symbol_value(value) {
         throw_add_type_error(b"Cannot convert a Symbol value to a string");
@@ -437,7 +437,7 @@ unsafe fn to_numeric_pair<'scope>(
 }
 
 /// Dynamic multiply: BigInt * BigInt if either operand is BigInt, else f64 * f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_mul(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return a * b;
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn js_dynamic_mul(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic add: BigInt + BigInt if either operand is BigInt, else f64 + f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_add(a: f64, b: f64) -> f64 {
     if both_bigint_or_throw(a, b) {
         return dynamic_bigint_binary_op(a, b, crate::bigint_hooks::js_bigint_add);
@@ -470,7 +470,7 @@ pub unsafe extern "C" fn js_dynamic_add(a: f64, b: f64) -> f64 {
 /// ToPrimitive returns for an object, passes through; every other value takes
 /// ToNumber. The postfix return value and the stepping base therefore keep
 /// their BigInt type (`let i = 10n; i++` stays a BigInt).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_to_numeric(value: f64) -> f64 {
     to_numeric(value)
 }
@@ -479,7 +479,7 @@ pub unsafe extern "C" fn js_to_numeric(value: f64) -> f64 {
 /// `numeric` is already the result of [`js_to_numeric`]: a BigInt steps by
 /// `1n` (staying a BigInt), any Number steps by `1.0`. `is_increment` is
 /// nonzero for `++`, zero for `--`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_numeric_step(numeric: f64, is_increment: i32) -> f64 {
     if JSValue::from_bits(numeric.to_bits()).is_bigint() {
         // `js_bigint_from_i64` ALLOCATES, so it can trigger a GC that evacuates
@@ -515,7 +515,7 @@ pub unsafe extern "C" fn js_numeric_step(numeric: f64, is_increment: i32) -> f64
 /// inferred type Any, the static-string-concat fast path doesn't fire, and
 /// the previous fallback called `js_number_coerce` on each side and `fadd`d
 /// the results — turning `"c" + ""` into `NaN + 0 = NaN`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_string_or_number_add(a: f64, b: f64) -> f64 {
     // #5525 hot fast path: both operands are plain IEEE-754 doubles (not a
     // NaN-boxed string / pointer / bigint / int32 / singleton — i.e. top 16 bits
@@ -651,7 +651,7 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic subtract: BigInt - BigInt if either operand is BigInt, else f64 - f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_sub(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return a - b;
@@ -672,7 +672,7 @@ pub unsafe extern "C" fn js_dynamic_sub(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic divide: BigInt / BigInt if either operand is BigInt, else f64 / f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_div(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return a / b;
@@ -711,7 +711,7 @@ pub unsafe extern "C" fn js_dynamic_div(a: f64, b: f64) -> f64 {
 /// divisor, a 32-bit divide; this is where index arithmetic lives and what
 /// `js_dynamic_mod` already did before this helper existed), then exact i53,
 /// then `fmod`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_mod(a: f64, b: f64) -> f64 {
     const EXACT_INT_LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53
                                                           // u32 tier. Rejects negative zero, so every signed, fractional or
@@ -741,7 +741,7 @@ pub extern "C" fn js_number_mod(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic modulo: BigInt % BigInt if either operand is BigInt, else f64 % f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_mod(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return js_number_mod(a, b);
@@ -768,7 +768,7 @@ pub unsafe extern "C" fn js_dynamic_mod(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic negate: -BigInt if operand is BigInt, else -f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_neg(a: f64) -> f64 {
     // Unary minus performs ToNumeric on its operand, exactly as `js_dynamic_pos`
     // below does. Negating the raw NaN-boxed bits skipped that entirely, so an
@@ -792,7 +792,7 @@ pub unsafe extern "C" fn js_dynamic_neg(a: f64) -> f64 {
 /// Unary plus performs ToNumber, not the explicit `Number()` conversion:
 /// after ToPrimitive an Object-wrapped BigInt must therefore throw instead of
 /// being lossily converted to f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_pos(a: f64) -> f64 {
     let numeric = to_numeric(a);
     if JSValue::from_bits(numeric.to_bits()).is_bigint() {
@@ -802,7 +802,7 @@ pub unsafe extern "C" fn js_dynamic_pos(a: f64) -> f64 {
 }
 
 /// Dynamic bitwise NOT: `~BigInt` stays BigInt, otherwise use JS ToInt32.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_bitnot(a: f64) -> f64 {
     let a_val = JSValue::from_bits(a.to_bits());
     if a_val.is_bigint() {
@@ -888,7 +888,7 @@ fn dyn_to_uint32(v: f64) -> u32 {
 }
 
 /// Dynamic right shift: BigInt >> if either operand is BigInt, else i32 >> for numbers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_shr(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return (dyn_to_int32(a) >> (dyn_to_uint32(b) & 0x1f)) as f64;
@@ -912,7 +912,7 @@ pub unsafe extern "C" fn js_dynamic_shr(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic left shift: BigInt << if either operand is BigInt, else i32 << for numbers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_shl(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return (dyn_to_int32(a) << (dyn_to_uint32(b) & 0x1f)) as f64;
@@ -936,7 +936,7 @@ pub unsafe extern "C" fn js_dynamic_shl(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic bitwise AND: BigInt & if either operand is BigInt, else i32 & for numbers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_bitand(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return (dyn_to_int32(a) & dyn_to_int32(b)) as f64;
@@ -960,7 +960,7 @@ pub unsafe extern "C" fn js_dynamic_bitand(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic bitwise OR: BigInt | if either operand is BigInt, else i32 | for numbers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_bitor(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return (dyn_to_int32(a) | dyn_to_int32(b)) as f64;
@@ -982,7 +982,7 @@ pub unsafe extern "C" fn js_dynamic_bitor(a: f64, b: f64) -> f64 {
 }
 
 /// Dynamic bitwise XOR: BigInt ^ if either operand is BigInt, else i32 ^ for numbers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_bitxor(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return (dyn_to_int32(a) ^ dyn_to_int32(b)) as f64;
@@ -1007,7 +1007,7 @@ pub unsafe extern "C" fn js_dynamic_bitxor(a: f64, b: f64) -> f64 {
 /// (#2908), else numeric `Math.pow`. A mixed BigInt/Number `**` throws
 /// TypeError; a negative BigInt exponent throws RangeError (handled inside
 /// `js_bigint_pow`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_pow(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return crate::math::js_math_pow(a, b);
@@ -1034,7 +1034,7 @@ pub unsafe extern "C" fn js_dynamic_pow(a: f64, b: f64) -> f64 {
 /// both-BigInt type check precedes the operator lookup; #6649 parity
 /// fixture bigint/arithmetic/mixed-operand-errors.ts). Otherwise numeric
 /// ToUint32 `>>>`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_ushr(a: f64, b: f64) -> f64 {
     if is_plain_double(a) && is_plain_double(b) {
         return (dyn_to_uint32(a) >> (dyn_to_uint32(b) & 0x1f)) as f64;

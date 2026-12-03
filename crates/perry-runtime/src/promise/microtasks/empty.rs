@@ -80,7 +80,7 @@ mod tests {
             assert_eq!(js_promise_run_promise_jobs(), 0);
             // The full runner's push allocates this Vec. Verify the branch
             // actually runs, independently of testing the guard itself.
-            ASYNC_BOX_EXECUTION_REF_BASES.with(|bases| assert_eq!(bases.borrow().capacity(), 0));
+            RUNNER_BASES.with(|bases| assert_eq!(bases.borrow().capacity(), 0));
             assert!(!microtask_drain_active());
             assert!(!microtask_job_drain_active());
         });

@@ -37,6 +37,7 @@ fn opts(output: &str) -> CompileOptions {
         emit_ir_only: true,
         output_type: output.into(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     }
 }
@@ -52,6 +53,7 @@ fn default_and_explicit_constfn_modes_discover_and_emit_only_executable_final_sh
         let setting = disabled;
         let opts = |output: &str| CompileOptions {
             disable_constfn_shapes: disabled,
+            unloadable_image: false,
             ..opts(output)
         };
         for output in ["executable", "dylib"] {
@@ -152,6 +154,7 @@ fn final_literal_seed_and_birth_share_symbols_and_patch_after_publication() {
     );
     let off = CompileOptions {
         disable_constfn_shapes: true,
+        unloadable_image: false,
         ..opts("executable")
     };
     let off = String::from_utf8(crate::compile_module(&m, off).unwrap()).unwrap();
@@ -849,7 +852,7 @@ fn completed_builder_publishes_the_spill_layout_and_declared_callee() {
     function.name = "f".into();
     function.return_type = Type::Number;
     module.functions.push(function);
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "N".into(),
@@ -873,7 +876,7 @@ fn completed_builder_publishes_the_spill_layout_and_declared_callee() {
         byte_offset: 0,
         byte_end: 0,
     }));
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 51,
         name: "original".into(),
@@ -984,7 +987,7 @@ fn fused_private_method_probe_never_matches_a_zero_word() {
     c.methods.push(method);
     let mut module = Module::new("private_probe.ts");
     module.classes = vec![c];
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "o".into(),

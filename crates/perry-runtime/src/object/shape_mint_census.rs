@@ -251,6 +251,7 @@ fn register_exit_dump() {
 /// `TRANSITION_CACHE_SIZE = 16384` entries, one edge per slot, so a working
 /// set wider than that evicts live edges and every eviction costs a fresh
 /// keys array and a fresh ShapeId.
+// built only by the shape-mint-diag census
 #[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum TcMiss {
@@ -277,6 +278,7 @@ per_test_global! {
     static TC_REP_REFUSED: AtomicU64 = AtomicU64::new(0);
 }
 
+#[cfg(feature = "shape-mint-diag")]
 pub(crate) fn note_transition_rep_refused() {
     if armed() {
         TC_REP_REFUSED.fetch_add(1, Ordering::Relaxed);
@@ -287,7 +289,6 @@ per_test_global! {
     static TC_EVICTIONS: AtomicU64 = AtomicU64::new(0);
 }
 
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
 #[inline]
 pub(crate) fn note_transition_hit() {
     if armed() {
@@ -295,7 +296,6 @@ pub(crate) fn note_transition_hit() {
     }
 }
 
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
 #[inline]
 pub(crate) fn note_transition_miss(kind: TcMiss) {
     if !armed() {
@@ -313,7 +313,6 @@ pub(crate) fn note_transition_miss(kind: TcMiss) {
 }
 
 /// `evicted` means the slot already held a DIFFERENT live edge.
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
 #[inline]
 pub(crate) fn note_transition_insert(evicted: bool) {
     if !armed() {
@@ -330,7 +329,7 @@ pub(crate) fn note_transition_insert(evicted: bool) {
 /// LOOKUPS and never an INSERT on `acc`/`accd`, so every object forks. Which
 /// predicate refuses is the question, and guessing it from the source is how
 /// #10287's lane got the wrong fix; this counts it instead.
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
+#[cfg(feature = "shape-mint-diag")]
 #[inline]
 pub(crate) fn note_define_outcome(what: &'static str) {
     if !armed() {
@@ -342,7 +341,7 @@ pub(crate) fn note_define_outcome(what: &'static str) {
 }
 
 /// Lever (iv): one prototype divergence, recorded with its predecessor.
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
+#[cfg(feature = "shape-mint-diag")]
 #[inline]
 pub(crate) fn note_proto_divergence(predecessor: u32, proto_bits: u64) {
     if !armed() {
@@ -359,7 +358,7 @@ pub(crate) fn note_proto_divergence(predecessor: u32, proto_bits: u64) {
 }
 
 /// A free-form event tally.
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
+#[cfg(feature = "shape-mint-diag")]
 #[inline]
 pub(crate) fn note_event(what: &'static str) {
     if !armed() {
@@ -462,7 +461,7 @@ pub(crate) fn classify_mint(
         let mut diffs = 0;
         let mut only = MintCause::Mixed;
         macro_rules! compare {
-            ($field:ident, $cause:expr) => {
+            ($field:ident, $cause:expr_2021) => {
                 if sibling.$field != facts.$field {
                     diffs += 1;
                     only = $cause;
@@ -807,11 +806,11 @@ mod tests {
     const DET: u64 = 1 << 63;
 
     /// A fixture with default prototype, representation and receiver facts.
-    fn sib(lkc: u32, lisc: u32, gen: u64, class: bool, holes: u32) -> MintFacts {
+    fn sib(lkc: u32, lisc: u32, r#gen: u64, class: bool, holes: u32) -> MintFacts {
         MintFacts {
             logical_key_count: lkc,
             live_inline_slot_count: lisc,
-            semantic_generation: gen,
+            semantic_generation: r#gen,
             kind: if class {
                 super::super::shapes::ShapeObjectKind::Class
             } else {

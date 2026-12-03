@@ -4,7 +4,7 @@
 
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_new(
     start_bits: f64,
     write_bits: f64,
@@ -22,7 +22,7 @@ pub unsafe extern "C" fn js_writable_stream_new(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
     start_bits: f64,
     write_bits: f64,
@@ -39,19 +39,18 @@ pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
     }
 
     ensure_gc_registered();
-    // `hwm` may be a plain number or a whole strategy object (#4915).
+    // `hwm` may be a plain number or a whole strategy object (#4915). Its
+    // getters are JS: the callbacks are rooted across them.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let callbacks =
+        [start_bits, write_bits, close_bits, abort_bits].map(|bits| scope.root_nanbox_f64(bits));
     let (hwm, size_cb) = parse_strategy_value(hwm);
-    let id = alloc_writable_with_strategy(
-        closure_from_bits(write_bits.to_bits()),
-        closure_from_bits(close_bits.to_bits()),
-        closure_from_bits(abort_bits.to_bits()),
-        hwm,
-        size_cb,
-    );
+    let [start_cb, write_cb, close_cb, abort_cb] =
+        callbacks.map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
+    let id = alloc_writable_with_strategy(write_cb, close_cb, abort_cb, hwm, size_cb);
     // #1545: WritableStream `start(controller)` fires synchronously at
     // construction (before any write), matching the WHATWG order
     // start → write → close. The controller arg is the stream handle.
-    let start_cb = closure_from_bits(start_bits.to_bits());
     if start_cb != 0 {
         js_closure_call1(
             start_cb as *const ClosureHeader,
@@ -62,10 +61,16 @@ pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
     stream_value(id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm: f64) -> f64 {
     ensure_gc_registered();
-    let sink_type = stream_object_field(sink, b"type");
+    // Every field read may run a getter (JS): the sink and each value already
+    // read are rooted across the later reads.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let sink = scope.root_nanbox_f64(sink);
+    let field =
+        |name: &[u8]| scope.root_nanbox_f64(stream_object_field(sink.get_nanbox_f64(), name));
+    let sink_type = stream_object_field(sink.get_nanbox_f64(), b"type");
     if sink_type.to_bits() != TAG_UNDEFINED {
         throw_range_error_with_code(
             "The argument 'type' is invalid. Received a non-undefined value",
@@ -74,14 +79,24 @@ pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm:
     }
 
     let (hwm, size_cb) = parse_strategy_value(hwm);
-    let id = alloc_writable_with_strategy(
-        stream_object_closure(sink, b"write"),
-        stream_object_closure(sink, b"close"),
-        stream_object_closure(sink, b"abort"),
-        hwm,
-        size_cb,
+    let size = scope.root_raw_mut_ptr(size_cb as *mut ClosureHeader);
+    let (write, close, abort, start) = (
+        field(b"write"),
+        field(b"close"),
+        field(b"abort"),
+        field(b"start"),
     );
-    let start_cb = stream_object_closure(sink, b"start");
+    let closure = |value: &perry_runtime::gc::RuntimeHandle<'_>| {
+        closure_from_bits(value.get_nanbox_f64().to_bits())
+    };
+    let id = alloc_writable_with_strategy(
+        closure(&write),
+        closure(&close),
+        closure(&abort),
+        hwm,
+        size.get_raw_mut_ptr::<ClosureHeader>() as i64,
+    );
+    let start_cb = closure(&start);
     if start_cb != 0 {
         js_closure_call1(
             start_cb as *const ClosureHeader,
@@ -92,12 +107,12 @@ pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm:
     stream_value(id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_throw_invalid_sink() -> f64 {
     throw_invalid_arg_type("The \"sink\" argument must be of type object")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_get_writer(stream_handle: f64) -> f64 {
     ensure_gc_registered();
     let id = stream_id(stream_handle);
@@ -127,14 +142,14 @@ pub(super) fn acquire_writer(w: WsRef) -> Result<WriterRef, AcquireError> {
     Ok(writer)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_locked(stream_handle: f64) -> f64 {
     let id = stream_id(stream_handle);
     let locked = with_ws(WsRef(id), |s| s.writer_handle.is_some()).unwrap_or(false);
     f64::from_bits(if locked { TAG_TRUE } else { TAG_FALSE })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_close(stream_handle: f64) -> *mut Promise {
     let promise = js_promise_new();
     let id = stream_id(stream_handle);
@@ -178,7 +193,7 @@ pub unsafe extern "C" fn js_writable_stream_close(stream_handle: f64) -> *mut Pr
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_abort(stream_handle: f64, reason: f64) -> *mut Promise {
     js_writable_stream_abort_inner(stream_handle, reason, false)
 }
@@ -781,7 +796,7 @@ unsafe fn finish_writable_write_error(stream_id: usize, promise: *mut Promise, r
     super::idalloc::retire_writable_terminal(stream_id);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -795,7 +810,7 @@ pub unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut
     writable_stream_write(stream_id, writer_id, chunk)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_desired_size(writer_handle: f64) -> f64 {
     let writer_id = stream_id(writer_handle);
     let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -809,7 +824,7 @@ pub unsafe extern "C" fn js_writer_desired_size(writer_handle: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -826,7 +841,7 @@ pub unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
     js_writable_stream_close(stream_value(stream_id))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_abort(writer_handle: f64, reason: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -840,7 +855,7 @@ pub unsafe extern "C" fn js_writer_abort(writer_handle: f64, reason: f64) -> *mu
     js_writable_stream_abort_inner(stream_value(stream_id), reason, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
     let writer_id = stream_id(writer_handle);
     let stream_id = {
@@ -862,7 +877,7 @@ pub unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_closed(writer_handle: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -875,7 +890,7 @@ pub unsafe extern "C" fn js_writer_closed(writer_handle: f64) -> *mut Promise {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_ready(writer_handle: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     match writer_rec(WriterRef(writer_id)).as_deref() {

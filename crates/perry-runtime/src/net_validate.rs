@@ -13,7 +13,7 @@
 //!
 //! The port/timeout validators are plain Rust fns called from the `perry-ext-net`
 //! socket entry points (which already link `perry-runtime`); the
-//! `createServer` validator is `#[no_mangle]` so the `Expr::NetCreateServer`
+//! `createServer` validator is `#[unsafe(no_mangle)]` so the `Expr::NetCreateServer`
 //! codegen can call it by symbol, mirroring the Buffer factory validators.
 
 use crate::fs::validate::{
@@ -75,14 +75,14 @@ fn validate_net_port(value: f64, listen: bool) {
 /// C-ABI entry for `server.listen(port)` port validation. `perry-ext-net`
 /// declares and calls this by symbol (it has no Cargo dependency on
 /// `perry-runtime` — the #2041 C-ABI pattern).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_listen_port(value: f64) {
     validate_net_port(value, true);
 }
 
 /// C-ABI entry for `socket.connect(port)` / `net.connect({ port })` port
 /// validation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_connect_port(value: f64) {
     validate_net_port(value, false);
 }
@@ -90,7 +90,7 @@ pub extern "C" fn js_net_validate_connect_port(value: f64) {
 /// `socket.setTimeout(msecs)` — Node `validateNumber` + non-negative-finite
 /// range check: a non-number throws `ERR_INVALID_ARG_TYPE`; `NaN`, `Infinity`,
 /// or a negative value throws `ERR_OUT_OF_RANGE`. No-op on a valid value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_socket_timeout(value: f64) {
     let jv = JSValue::from_bits(value.to_bits());
     if !is_numeric(jv) {
@@ -110,7 +110,7 @@ pub extern "C" fn js_net_validate_socket_timeout(value: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_tos(value: f64) -> i32 {
     let jv = JSValue::from_bits(value.to_bits());
     if !is_numeric(jv) {
@@ -145,7 +145,7 @@ pub extern "C" fn js_net_validate_tos(value: f64) -> i32 {
     n as i32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_block_list_prefix(prefix: f64, max: f64) -> i32 {
     let jv = JSValue::from_bits(prefix.to_bits());
     if !is_numeric(jv) {
@@ -174,13 +174,13 @@ pub extern "C" fn js_net_validate_block_list_prefix(prefix: f64, max: f64) -> i3
     n as i32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_throw_invalid_address() -> ! {
     throw_error_with_code("Invalid socket address", "ERR_INVALID_ADDRESS")
 }
 
 /// `net.setDefaultAutoSelectFamily(value)` accepts only booleans.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_default_auto_select_family(value: f64) -> i32 {
     let jv = JSValue::from_bits(value.to_bits());
     if !jv.is_bool() {
@@ -199,14 +199,14 @@ pub extern "C" fn js_net_validate_default_auto_select_family(value: f64) -> i32 
 
 /// `net.setDefaultAutoSelectFamilyAttemptTimeout(value)` accepts an integer
 /// in `[1, 2147483647]`, then applies Node's effective 10ms minimum.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_default_auto_select_family_attempt_timeout(value: f64) -> i32 {
     validate_attempt_timeout(value, "\"value\" argument", "value")
 }
 
 /// `options.autoSelectFamilyAttemptTimeout` of `socket.connect()`: Node's
 /// `validateInt32(value, name, 1)`, then the same 10ms minimum.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_connect_attempt_timeout(value: f64) -> i32 {
     let name = "options.autoSelectFamilyAttemptTimeout";
     validate_attempt_timeout(value, &format!("\"{name}\" property"), name)
@@ -264,7 +264,7 @@ fn validate_attempt_timeout(value: f64, subject: &str, name: &str) -> i32 {
 /// matching Node's `Server` constructor. Closures and objects (incl. arrays)
 /// are both `POINTER_TAG`, so a single `is_pointer` check covers the accepted
 /// reference kinds. Diverges via `js_throw` on a bad value; no-op otherwise.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_create_server_options(value: f64) {
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_undefined() || jv.is_null() || jv.is_pointer() {
@@ -310,7 +310,7 @@ fn is_function_value(value: f64) -> bool {
         .unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_callback_ptr(value: f64) -> i64 {
     if is_function_value(value) {
         pointer_addr(value).unwrap_or(0) as i64
@@ -342,7 +342,7 @@ unsafe fn object_from_shape(
 
 /// Node's legacy `net._normalizeArgs(args)` helper. It accepts the raw
 /// overload argument array and returns `[options, callback]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_normalize_args(args_value: f64) -> f64 {
     let args = array_from_value(args_value);
     let len = if args.is_null() {
@@ -399,7 +399,7 @@ pub unsafe extern "C" fn js_net_normalize_args(args_value: f64) -> f64 {
 
 /// Function-shaped placeholder for Node's internal helper. Full handle
 /// creation is covered by the public `createServer`/`Server` paths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_create_server_handle_stub(
     _address: f64,
     _port: f64,
@@ -411,7 +411,7 @@ pub extern "C" fn js_net_create_server_handle_stub(
 }
 
 /// Admit only object options bags (not arrays), while allowing the default.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_socket_address_options(value: f64) {
     use crate::builtins::arithmetic::{classify_value_typeof, ValueTypeofTag};
 
@@ -436,7 +436,7 @@ pub extern "C" fn js_net_validate_socket_address_options(value: f64) {
 }
 
 /// Validate the original family value before address or numeric coercion.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_socket_address_family(value: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
@@ -467,7 +467,7 @@ pub extern "C" fn js_net_validate_socket_address_family(value: f64) -> i32 {
 }
 
 /// Default only undefined, then reuse the shared unsigned-integer validator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_socket_address_flowlabel(value: f64) -> u32 {
     if JSValue::from_bits(value.to_bits()).is_undefined() {
         0
@@ -477,7 +477,7 @@ pub extern "C" fn js_net_validate_socket_address_flowlabel(value: f64) -> u32 {
 }
 
 /// Preserve the original JS argument through validation before the parser FFI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_socket_address_parse_input(value: f64) -> i64 {
     if !JSValue::from_bits(value.to_bits()).is_any_string() {
         crate::fs::validate::throw_received_type_error(

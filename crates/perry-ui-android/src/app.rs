@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use crate::jni_bridge;
 use crate::widgets;
 
-extern "C" {
+unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
     fn js_stdlib_process_pending();
 }
@@ -148,7 +148,7 @@ fn attach_root_to_activity() {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_set_event_loop_host_driven(v: i32);
     fn js_callback_timer_tick() -> i32;
     fn js_interval_timer_tick() -> i32;
@@ -200,7 +200,7 @@ static PUMP_TICK_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 /// Called from JNI on every pump tick (8ms). Drives the Perry runtime timers.
 /// Timer state is global (Mutex-protected), so this works from the UI thread
 /// even though timers were registered on the perry-native thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -223,7 +223,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
         // owns the UI thread instead, so without this no network I/O ever
         // finishes and `await fetch(...)` hangs (same fix as iOS / macOS).
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn js_loop_settle_once();
             }
             js_loop_settle_once();
@@ -232,7 +232,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
         crate::ws::js_ws_process_pending();
         // Turn this thread's turnloop: fetch / node:http progress only on a turn.
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn js_loop_turn_nonblocking();
             }
             js_loop_turn_nonblocking();
@@ -261,7 +261,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
     crate::media_playback::pump_tick();
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_pump();
         }
         unsafe {
@@ -310,7 +310,7 @@ pub fn app_run(_app_handle: i64) {
     // Register UI function pointers for geisterhand dispatch
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
             fn perry_geisterhand_register_screenshot_capture(
                 f: extern "C" fn(*mut usize) -> *mut u8,
@@ -337,7 +337,7 @@ pub fn app_run(_app_handle: i64) {
 // Phase 2 v3.3: cross-platform showToast / setText wiring.
 // ============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
     fn js_register_set_text_handler(
         f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),
@@ -387,7 +387,7 @@ pub fn add_keyboard_shortcut(_key_ptr: *const u8, _modifiers: f64, _callback: f6
     // Could be implemented via onKeyDown in PerryActivity if needed.
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }

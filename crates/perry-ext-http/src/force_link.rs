@@ -1,8 +1,8 @@
-//! Linker-retention anchors for perry-ext-http server module's `#[no_mangle]` FFI
+//! Linker-retention anchors for perry-ext-http server module's `#[unsafe(no_mangle)]` FFI
 //! symbols. Split out of lib.rs (#4975) to stay under the 2000-line CI cap;
 //! see the `#[used] FORCE_LINK_HTTP_SERVER` table below for the mechanism.
 
-// #1652: force the linker to retain perry-ext-http server module's `#[no_mangle]`
+// #1652: force the linker to retain perry-ext-http server module's `#[unsafe(no_mangle)]`
 // FFI symbols. The server functions are referenced only by codegen-generated callsites
 // in the *user* program — never by this crate's Rust. Under LTO / staticlib
 // emission they can therefore be dead-stripped, and the final link then
@@ -14,7 +14,7 @@
 //
 // Resolution is by symbol name (C ABI): the `()` signatures below are only
 // ever used to take the function's address, never to call it, so they need
-// not match the real definitions — the linker keys off the `#[no_mangle]`
+// not match the real definitions — the linker keys off the `#[unsafe(no_mangle)]`
 // symbol name alone.
 //
 // `cfg(not(test))`: the anchor must NOT fire in `cargo test -p perry-ext-http`.
@@ -26,9 +26,9 @@
 // so retention there is unaffected. Nothing cargo-depends on this crate, so
 // gating on `test` is sufficient.
 #[cfg(not(test))]
-#[allow(dead_code, clashing_extern_declarations)]
+#[allow(clashing_extern_declarations)]
 mod force_link_http_server {
-    extern "C" {
+    unsafe extern "C" {
         // http server + IncomingMessage + ServerResponse entry points.
         pub fn js_node_http_create_server();
         pub fn js_node_http_create_server_with_options();

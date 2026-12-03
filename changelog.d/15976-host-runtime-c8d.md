@@ -1,0 +1,1 @@
+- perry-runtime: the host installs browser construction at realm setup (no link-time binding externs); host program atoms, own symbols, module objects and remaining host leaves.

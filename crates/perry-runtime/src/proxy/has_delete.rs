@@ -10,7 +10,7 @@ use super::{
 
 /// `key in proxy` — if `handler.has` exists, call it; else forward to the
 /// target's `[[HasProperty]]` (recursing through a proxy target).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_has(proxy_boxed: f64, key: f64) -> f64 {
     let _proxy_pin = pin_proxy_for_native_call(proxy_boxed);
     let id = match lookup(proxy_boxed) {
@@ -62,7 +62,7 @@ pub extern "C" fn js_proxy_has(proxy_boxed: f64, key: f64) -> f64 {
 
 /// `delete proxy[key]` — if handler.deleteProperty exists, call it; else
 /// delegate to `js_object_delete_field` on the target.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_delete(proxy_boxed: f64, key: f64) -> f64 {
     // `delete proxy[0]` lowers with the raw index value. Proxy [[Delete]]
     // receives a property key (ToPropertyKey), as [[Get]]/[[Set]] do: the

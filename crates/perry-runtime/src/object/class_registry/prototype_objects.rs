@@ -5,6 +5,10 @@ pub(crate) fn ensure_function_prototype_object(func_value: f64) -> *mut ObjectHe
     if !is_callable_function_value(func_value) {
         return std::ptr::null_mut();
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::super::host_ordinary_prototype::ensure(func_value);
+    }
     let func_ptr = (func_value.to_bits() & crate::value::POINTER_MASK) as usize;
     let own_prototype = |func_ptr: usize| {
         let value = crate::closure::closure_get_own_dynamic_prop(func_ptr, "prototype")?;
@@ -245,7 +249,7 @@ fn declared_parent_class_object(
 
 /// Perform ordinary `.prototype` assignment, then synchronize the synthetic
 /// class metadata used when a class extends a function (#711, #9365).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_prototype_property(receiver: f64, value: f64, strict: i32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
@@ -269,7 +273,7 @@ pub extern "C" fn js_set_prototype_property(receiver: f64, value: f64, strict: i
 
 /// Legacy ABI: store the function's prototype in its owned property bag.
 /// There is no synthetic function class identity; the unused result is zero.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_function_prototype(func: f64, proto: f64) -> u32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let func = scope.root_nanbox_f64(func);

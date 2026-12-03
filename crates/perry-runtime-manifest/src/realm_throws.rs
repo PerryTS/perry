@@ -205,7 +205,7 @@ mod tests {
     }
     #[test]
     fn declaration_only_carrier_has_a_real_function_and_provenance() {
-        let src="crate::fn_info!(#[realm(throws=passes(1))] declare #[no_mangle] pub extern \"C\" fn f(a:f64,b:f64)->f64 { b });";
+        let src="crate::fn_info!(#[realm(throws=passes(1))] declare #[unsafe(no_mangle)] pub extern \"C\" fn f(a:f64,b:f64)->f64 { b });";
         let ds = declarations(src, "src/test.rs", |name| {
             Ok((name.into(), format!("source:{name}")))
         })

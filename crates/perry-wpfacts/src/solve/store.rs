@@ -236,6 +236,220 @@ impl Model {
         Some(self.key_nodes.get(&n).copied())
     }
 
+    /// DEF-KEY (`Cons::DefineKeyed`, `Cons::AccessorKeyed` on key node `n`,
+    /// operand `x`): `Object.defineProperty(o, k, d)` with `k` the key of the
+    /// for-in body being walked defines the one own property
+    /// ToPropertyKey(k) names (ECMA-262 20.1.2.4 steps 2-4 -> 7.3.8 ->
+    /// 10.1.6.3; 7.1.19: ToPropertyKey of a String is that String), and its
+    /// accessor descriptor's get / set are installed under that key. A
+    /// for-in run's one key (`key_nodes`), and a key that holds finitely
+    /// many String constants only (`const_str_keys`: a shared run's keys,
+    /// as `StoreKeyed` (FORIN1) and `DeleteKeyed` (DEL-KEY) take them),
+    /// name each key (`Some`), made as constants arrive, once each. Any
+    /// other key may name any key (`None`: E5 HARD on `o`, the accessors
+    /// under every key), once. The node only grows: the named defines made
+    /// before stay.
+    pub(in crate::solve) fn keyed_names(&mut self, n: NodeId, x: NodeId, kind: u8) -> Vec<Option<Atom>> {
+        if let Some(&a) = self.key_nodes.get(&n) {
+            return match self.keyed_done.insert((n, x, kind)) {
+                true => vec![Some(a)],
+                false => vec![],
+            };
+        }
+        let kn = &self.nodes[n as usize];
+        if kn.prim == 0 && kn.pts.is_empty() {
+            return vec![];
+        }
+        let named = self.const_str_keys(n).filter(|ks| {
+            ks.iter()
+                .all(|&a| !self.atom_is_mark(a) && self.atoms[a as usize] != crate::STAR_KEY)
+        });
+        match named {
+            Some(ks) => ks
+                .into_iter()
+                .filter(|&a| self.define_keyed.insert((n, x, a, kind)))
+                .map(Some)
+                .collect(),
+            None => match self.keyed_done.insert((n, x, kind)) {
+                true => vec![None],
+                false => vec![],
+            },
+        }
+    }
+
+    /// DEL-KEY (`Cons::DeleteKeyed` on key node `n`): `delete o[k]` deletes
+    /// the one own property ToPropertyKey(k) names (ECMA-262 13.5.1.2 ->
+    /// 10.1.10 OrdinaryDelete). A for-in run's one key (`key_nodes`) and a
+    /// key that holds finitely many String constants only (`const_str_keys`;
+    /// ToPropertyKey of a String is that String, 7.1.19) delete each by name
+    /// (`Cons::DeleteKey`, as `delete o.name`), made as constants arrive. Any
+    /// other key (an unbounded String, a Number, a Symbol, an object whose
+    /// ToPropertyKey runs code, a key-shape entry) may name any key: E7 HARD
+    /// on `o`, once. The node only grows: the named deletes made before stay.
+    ///
+    /// ENUM-DEL: in `for (k in s) delete s[k]` (`enum_subject`) such a key is
+    /// one the for-in yields for the object deleted from: `Cons::DeleteEnum`
+    /// on `o` decides per object.
+    pub(super) fn delete_keyed(&mut self, n: NodeId, o: NodeId, reason: u32, enum_subject: bool) {
+        if let Some(&a) = self.key_nodes.get(&n) {
+            if self.delete_keyed.insert((n, o, a)) {
+                self.cons(o, Cons::DeleteKey { key: a, reason });
+            }
+            return;
+        }
+        let kn = &self.nodes[n as usize];
+        if kn.prim == 0 && kn.pts.is_empty() {
+            return;
+        }
+        let named = self.const_str_keys(n).filter(|ks| {
+            ks.iter()
+                .all(|&a| !self.atom_is_mark(a) && self.atoms[a as usize] != crate::STAR_KEY)
+        });
+        match named {
+            Some(ks) => {
+                for a in ks {
+                    if self.delete_keyed.insert((n, o, a)) {
+                        self.cons(o, Cons::DeleteKey { key: a, reason });
+                    }
+                }
+            }
+            None if enum_subject => {
+                if self.keyed_done.insert((n, o, 5)) {
+                    self.cons(o, Cons::DeleteEnum { reason });
+                }
+            }
+            None => {
+                if self.keyed_done.insert((n, o, 4)) {
+                    self.cons(
+                        o,
+                        Cons::Hard {
+                            kind: Hard::E7Delete,
+                            reason,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// ENUM-DEL (`Cons::DeleteEnum`): `delete g[k]` with `k` a key a for-in
+    /// over the global object `t` yields (ECMA-262 14.7.5.9: its enumerable
+    /// own String keys; an inherited key names no own property of `t`, or
+    /// one the own property shadows). Those are: the keys the realm installs
+    /// enumerable (`builtins::global_enumerable_keys`, derived from the
+    /// runtime's realm declaration; the other realm globals are
+    /// non-enumerable, clause 17), every key the program wrote on `t` (a field
+    /// that holds a value, now and as fields appear, `enum_key_gained`), its
+    /// numeric keys, and, once `t` is written under a key no name lists
+    /// (`enum_key_watch`, a store into ⊤ there), any key
+    /// (`Cons::DeleteEnumWhen`). Each named one is the named delete
+    /// (`delete_global_key`); the realm's non-enumerable bindings stay.
+    pub(super) fn delete_global_enum(&mut self, t: Tok, reason: u32) {
+        let v = self.enum_key_deletes.entry(t).or_default();
+        if v.contains(&reason) {
+            return;
+        }
+        v.push(reason);
+        for k in builtins::global_enumerable_keys() {
+            let a = self.atom(k);
+            self.delete_global_key(t, a);
+        }
+        let num = self.atom(crate::model::NUM_KEY);
+        self.delete_global_key(t, num);
+        let star = self.atom(crate::STAR_KEY);
+        if self
+            .accessor_keys
+            .get(&t)
+            .is_some_and(|ks| ks.contains(&star))
+        {
+            self.mark_hard(t, Hard::E7Delete, reason);
+        }
+        for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
+            if self.nodes[self.fields[&(t, a)] as usize].enum_key {
+                self.delete_enum_named(t, a, reason);
+            }
+        }
+        // A key a writer other than a program store wrote (a realm binding's
+        // [[Set]] or definition, an accessor installed): `enum_delete_written`.
+        let written: Vec<Option<Atom>> = self
+            .native_writes
+            .range((t, None)..=(t, Some(Atom::MAX)))
+            .filter(|(_, w)| {
+                w.opaque || w.accessor || !w.stored.is_empty() || !w.getters.is_empty() || !w.setters.is_empty()
+            })
+            .map(|(&(_, k), _)| k)
+            .collect();
+        for k in written {
+            self.enum_delete_written(t, k);
+        }
+        let w = self.enum_key_watch(t);
+        self.cons(w, Cons::DeleteEnumWhen { t, key: None, reason });
+        if !self.enum_obj(t) {
+            let w = self.node_l("enum-delete-top-written");
+            builtins::enum_top_written_any(self, t, w);
+            self.cons(w, Cons::DeleteEnumWhen { t, key: None, reason });
+        }
+    }
+
+    /// ENUM-DEL: field `a` of global object `t` (made by a store, a data
+    /// definition or a read, `builtins::global_field`): once it holds a
+    /// value the program wrote `a` there, a key a for-in over `t` may
+    /// yield, and the for-in delete of `t` (`delete_global_enum`) deletes
+    /// it (`Cons::DeleteEnumWhen`). A read alone leaves the field empty: a
+    /// realm binding only read stays.
+    pub(super) fn delete_enum_named(&mut self, t: Tok, a: Atom, reason: u32) {
+        if !self.enum_string_key(a) || !self.enum_delete_watched.insert((t, a, reason)) {
+            return;
+        }
+        let key = (self.atoms[a as usize] != crate::STAR_KEY).then_some(a);
+        let f = self.fields[&(t, a)];
+        self.cons(f, Cons::DeleteEnumWhen { t, key, reason });
+    }
+
+    /// ENUM-DEL: a native write (`builtins::note_write`: not a delete) of
+    /// global object `t` under `k`: if a for-in delete reaches `t`
+    /// (`delete_global_enum`), `k` is a key the for-in may yield: the named
+    /// delete of it, or under a key no name lists the E7 delete under any key.
+    pub(crate) fn enum_delete_written(&mut self, t: Tok, k: Option<Atom>) {
+        let Some(&reason) = self.enum_key_deletes.get(&t).and_then(|v| v.first()) else {
+            return;
+        };
+        match k {
+            Some(a)
+                if self.atoms[a as usize] != crate::STAR_KEY
+                    && self.atoms[a as usize] != crate::PROGRAM_GLOBAL_KEY =>
+            {
+                if self.enum_string_key(a) {
+                    self.delete_global_key(t, a);
+                }
+            }
+            _ => {
+                self.mark_hard(t, Hard::E7Delete, reason);
+            }
+        }
+    }
+
+    /// DEL-KEY: `delete g.name` on the global object, whole program. The
+    /// global object is an ordinary object whose own properties are the
+    /// global bindings (ECMA-262 9.1.1.4); OrdinaryDelete (10.1.10) removes
+    /// that one property, stores no value, runs no code and hands the
+    /// object nowhere. A read of the binding may find it absent: a native
+    /// write of that key alone that only deletes (`global_maybe_deleted`:
+    /// `undefined` beside its values). No other key is written: no any-key
+    /// write, no HARD mark, as the named define there (`Cons::DefineKey`).
+    /// Its enumerable reads may go on to the chain (B-del, `enum_lose`).
+    pub(super) fn delete_global_key(&mut self, t: Tok, key: Atom) {
+        self.enum_lose(t);
+        self.virt_revoke(t, Some(key));
+        crate::builtins::note_native_data_write(
+            self,
+            t,
+            Some(Key::Named(key)),
+            "E7 delete",
+            crate::builtins::WriteValue::Absent,
+        );
+    }
+
     /// A store into a published method's receiver marker is a store into
     /// an instance of this unit as well: the marker stands for instances of
     /// the classes the method is published with (DECISIONS 59), and this
@@ -447,8 +661,29 @@ impl Model {
             Key::Named(a) => self.index_slot_atom(a),
             _ => None,
         };
-        let key = if slot.is_some() { self.elem_key() } else { key };
-        let slot = slot.filter(|_| self.is_rest_arr(t));
+        // Rule REQLIT: on an ordinary object (no array-like, no String
+        // wrapper, no rest array) the one index is the own property its
+        // canonical numeric String names (ECMA-262 7.1.19, 10.1.9.2
+        // OrdinarySetWithOwnDescriptor: CreateDataProperty of that key).
+        let named_index = match slot {
+            Some(i)
+                if t != TOP
+                    && !self.is_marker(t)
+                    && !self.is_index_exact(t)
+                    && !self.is_array_like(t)
+                    && !self.may_wrap_string(t) =>
+            {
+                Some(self.atom(&i.to_string()))
+            }
+            _ => None,
+        };
+        let slot = slot.filter(|_| named_index.is_none());
+        let key = match (named_index, slot) {
+            (Some(a), _) => Key::Named(a),
+            (None, Some(_)) => self.elem_key(),
+            (None, None) => key,
+        };
+        let slot = slot.filter(|_| self.is_index_exact(t));
         // A class private field: what its class's code stores (`private_field`);
         // on an object of this unit, its own field too.
         if let Key::Named(a) = key {
@@ -514,6 +749,15 @@ impl Model {
         // The key names a number only: the numeric range's field.
         let num_only = elem || digits_other;
         let key = if elem { Key::any() } else { key };
+        // Rule NUM-ACC (store side): a Number-or-BigInt key is a numeric
+        // name (7.1.19 ToPropertyKey, 6.1.6.1.20 / 6.1.6.2.21 ToString), and
+        // OrdinarySetWithOwnDescriptor (10.1.9.2) meets a setter only under
+        // that name or one defined under a computed key: the setter walks
+        // run under the Number key's shape (`number_key_shape`).
+        let walk_key = match num_only {
+            true => Key::Any(self.number_key_shape()),
+            false => key,
+        };
         // ECMA-262 10.4.5.5 / 10.4.5.16: an integer-indexed exotic object's
         // [[Set]] under a numeric key (an element-key store is one: a Number
         // key, an index string, an append) runs TypedArraySetElement, which
@@ -578,6 +822,11 @@ impl Model {
             };
             self.note_shared(SharedWrite::Store(s, k));
         }
+        if builtins::global_object(self, t) && !self.own_define_site(site) {
+            let origin = self.store_recv.unwrap_or(t);
+            let region = self.store_region.unwrap_or(self.thrown);
+            self.symbol_access(origin, t, key, ChainAct::Store(src, region));
+        }
         // GLOBK G2: a store on the global object under a String key the
         // solver cannot name (a nonzero key shape never names a symbol;
         // `Cons::StoreIndexed`) creates or replaces one string-named own
@@ -589,19 +838,29 @@ impl Model {
         // never names `__proto__`; a key whose known strings do keeps the
         // path below.
         // A Number key (`num_only`: an element or digits key) names an
-        // index property of the global object (ToString, 7.1.19): a String
-        // key no global binding read names, the same field.
+        // index property of the global object (ToString, 7.1.19): a
+        // canonical numeric String, which no global binding read names
+        // unless its name is one (rule W10-IDX: its own field,
+        // `global_num_field`, never the any-String field).
         if let Key::Any(shape) = key {
             if (shape != 0 || num_only)
                 && !theirs
                 && !self.unit_mode
-                && !self.global_any_off
                 && builtins::global_object(self, t)
+                && (!self.global_any_off || self.symbol_only_shape(shape))
                 && !self.key_names_known_str(key, "__proto__")
             {
-                let ga = builtins::global_any_field(self, shape);
+                let (ga, replay) = if num_only {
+                    (builtins::global_num_field(self), self.elem_key())
+                } else {
+                    (builtins::global_any_field(self, shape), key)
+                };
                 self.edge(src, ga);
-                self.global_any_stores.push((t, key, src, site));
+                // G2's native global lookup reads a String name. Its replay
+                // cannot consume a property whose key is always a Symbol.
+                if !self.symbol_only_shape(shape) {
+                    self.global_any_stores.push((t, replay, src, site));
+                }
                 return;
             }
         }
@@ -679,6 +938,24 @@ impl Model {
                     .push((t, a, NativeMiss::Store(src, site)));
                 return;
             }
+            // HOSTSURF §2.1: a [[Set]] on a host object whose declared chain
+            // finds an accessor with a declared setter runs that setter with
+            // the receiver as `this` (ECMA-262 10.1.9.2 step 7) and writes no
+            // own property. Until a native write may have replaced the
+            // accessor: then the store runs again on the ordinary path. A
+            // definition takes the ordinary path (as above).
+            // With no host-surface manifest `chain_setter` returns at once.
+            if !elem && !theirs && !define && !self.unit_mode {
+                let setter = crate::host::effects::chain_setter(self, t, &self.atoms[a as usize])
+                    .filter(|_| !builtins::native_written(self, t, a));
+                if let Some(e) = setter {
+                    let origin = self.store_recv.unwrap_or(t);
+                    self.with_b(|m| builtins::realm_setter_store(m, e, origin, a, src));
+                    self.native_missing
+                        .push((t, a, NativeMiss::Store(src, site)));
+                    return;
+                }
+            }
         }
         // Native function values use ordinary fields below. Constructors
         // and namespaces retain the realm-declared boundary: the runtime
@@ -692,7 +969,7 @@ impl Model {
                     self.accessor_walk(
                         self.store_recv.unwrap_or(t),
                         t,
-                        key,
+                        walk_key,
                         ChainAct::Store(src, self.store_region.unwrap_or(self.thrown)),
                     );
                     let region = self.store_region.unwrap_or(self.thrown);
@@ -1062,6 +1339,25 @@ impl Model {
                 false => self.arr_written(t),
             }
         }
+        // Rule ARGS-POS: an exact `arguments` object (no Array, so none of
+        // the above): a store under one fixed index writes that index's slot
+        // too; any other store (a computed key, a name, `length`) ends its
+        // exactness (`index_slots_merge`).
+        if self.is_args_exact(t) {
+            let fixed = match key {
+                Key::Named(a) => self.atoms[a as usize]
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|i| i.to_string() == self.atoms[a as usize]),
+                _ => None,
+            };
+            if let Some(i) = fixed {
+                let s = self.index_slot(t, i);
+                self.edge(src, s);
+            } else if slot.is_none() {
+                self.index_slots_merge(t);
+            }
+        }
         // An index past the end, a computed key or a `length` store may
         // leave a hole; an append (`elem`) never does (`hole`).
         let index = match key {
@@ -1224,7 +1520,7 @@ impl Model {
             self.accessor_walk(
                 self.store_recv.unwrap_or(t),
                 t,
-                key,
+                walk_key,
                 ChainAct::Store(src, self.store_region.unwrap_or(self.thrown)),
             );
             let region = self.store_region.unwrap_or(self.thrown);

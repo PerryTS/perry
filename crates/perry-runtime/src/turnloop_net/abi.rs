@@ -4,7 +4,7 @@
 //! it cannot hold a `&mut turnloop::Loop`, so every submission crosses this
 //! boundary as primitives. The shape follows the event pump's existing
 //! registration surface (`js_register_wake_callback`, `js_register_aux_pump`):
-//! `#[no_mangle] extern "C"` functions, function pointers for callbacks, and
+//! `#[unsafe(no_mangle)] extern "C"` functions, function pointers for callbacks, and
 //! no Rust types in a signature.
 //!
 //! Every call must happen on the agent thread that owns the loop; each one
@@ -110,7 +110,7 @@ pub const PERRY_NET_ABI_VERSION: u8 = 3;
 /// field. Both sides compute this from their own definition and compare once,
 /// at registration, which turns that class of drift into a refused
 /// registration instead of a corrupt read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_abi_layout() -> u64 {
     net_abi_layout(super::TRANSPORT_CORE_WORDS)
 }
@@ -142,7 +142,7 @@ pub(crate) const fn net_abi_layout(core_words: usize) -> u64 {
 /// # Safety
 /// `syscall`/`syscall_len` must describe a readable UTF-8 range (`syscall` may
 /// be null with length zero); `out` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_error_from_os(
     os: i32,
     syscall: *const u8,
@@ -177,7 +177,7 @@ pub unsafe extern "C" fn js_perry_net_error_from_os(
 ///
 /// # Safety
 /// `code`/`code_len` must describe a readable UTF-8 range.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_errno_for_code(code: *const u8, code_len: usize) -> i32 {
     // SAFETY: forwarded contract from this function's own safety note.
     let name = unsafe { str_arg(code, code_len) };
@@ -187,14 +187,14 @@ pub unsafe extern "C" fn js_perry_net_errno_for_code(code: *const u8, code_len: 
 }
 
 /// Nonzero when this thread can take the turnloop net path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_available() -> i32 {
     i32::from(super::available())
 }
 
 /// Install a binding's completion sink and accepted-connection id allocator.
 /// Returns nonzero on success.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_register_sink(subsystem: i32, sink: SinkFn, alloc: AllocFn) -> i32 {
     if subsystem < 0 {
         return 0;
@@ -208,7 +208,7 @@ pub extern "C" fn js_perry_net_register_sink(subsystem: i32, sink: SinkFn, alloc
 /// # Safety
 /// `host`/`host_len` must describe a readable UTF-8 range; `err` must be null
 /// or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_tcp_listen(
     id: i64,
     subsystem: i32,
@@ -271,7 +271,7 @@ fn parse_bind_addr(host: &str, port: u16) -> Result<SocketAddr, ()> {
 /// # Safety
 /// `path`/`path_len` must describe a readable UTF-8 range; `err` must be null
 /// or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_pipe_listen(
     id: i64,
     subsystem: i32,
@@ -292,7 +292,7 @@ pub unsafe extern "C" fn js_perry_net_pipe_listen(
 ///
 /// # Safety
 /// `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_accept_start(id: i64, err: *mut PerryNetError) -> i32 {
     finish(super::accept_start(id), err)
 }
@@ -303,7 +303,7 @@ pub unsafe extern "C" fn js_perry_net_accept_start(id: i64, err: *mut PerryNetEr
 /// # Safety
 /// `host`/`host_len` must describe a readable UTF-8 range; `err` must be null
 /// or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_tcp_connect(
     id: i64,
     subsystem: i32,
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn js_perry_net_tcp_connect(
 /// # Safety
 /// `path`/`path_len` must describe a readable UTF-8 range; `err` must be null
 /// or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_pipe_connect(
     id: i64,
     subsystem: i32,
@@ -354,7 +354,7 @@ pub unsafe extern "C" fn js_perry_net_pipe_connect(
 /// # Safety
 /// `socket` must be an open, connected stream socket that the caller owns and
 /// that nothing else will use or close; `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_adopt_stream(
     id: i64,
     subsystem: i32,
@@ -396,7 +396,7 @@ pub unsafe extern "C" fn js_perry_net_adopt_stream(
 ///
 /// # Safety
 /// `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_read_start(id: i64, err: *mut PerryNetError) -> i32 {
     finish(super::read_start(id), err)
 }
@@ -411,7 +411,7 @@ pub unsafe extern "C" fn js_perry_net_read_start(id: i64, err: *mut PerryNetErro
 /// # Safety
 /// `bytes`/`len` must describe a readable range; `out_queued` and `err` must
 /// be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_write(
     id: i64,
     bytes: *const u8,
@@ -444,7 +444,7 @@ pub unsafe extern "C" fn js_perry_net_write(
 ///
 /// # Safety
 /// `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_shutdown(id: i64, user: u64, err: *mut PerryNetError) -> i32 {
     finish(super::shutdown(id, user), err)
 }
@@ -454,13 +454,13 @@ pub unsafe extern "C" fn js_perry_net_shutdown(id: i64, user: u64, err: *mut Per
 ///
 /// # Safety
 /// `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_close(id: i64, err: *mut PerryNetError) -> i32 {
     finish(super::close(id), err)
 }
 
 /// Node's `ref()`/`unref()` for one handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_set_ref(id: i64, referenced: i32) -> i32 {
     match super::set_ref(id, referenced != 0) {
         Ok(()) => PERRY_NET_OK,
@@ -469,7 +469,7 @@ pub extern "C" fn js_perry_net_set_ref(id: i64, referenced: i32) -> i32 {
 }
 
 /// Bytes handed to the driver and not yet reported written.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_queued_bytes(id: i64) -> usize {
     super::queued_bytes(id)
 }
@@ -480,7 +480,7 @@ pub extern "C" fn js_perry_net_queued_bytes(id: i64) -> usize {
 ///
 /// # Safety
 /// `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_timer_arm(
     id: i64,
     subsystem: i32,
@@ -497,7 +497,7 @@ pub unsafe extern "C" fn js_perry_net_timer_arm(
 ///
 /// # Safety
 /// `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_transfer(
     id: i64,
     subsystem: i32,
@@ -513,7 +513,7 @@ pub unsafe extern "C" fn js_perry_net_transfer(
 ///
 /// # Safety
 /// `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_timer_cancel(id: i64, err: *mut PerryNetError) -> i32 {
     finish(super::timer_cancel(id), err)
 }
@@ -523,13 +523,13 @@ pub unsafe extern "C" fn js_perry_net_timer_cancel(id: i64, err: *mut PerryNetEr
 ///
 /// # Safety
 /// `err` must be null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_timer_park(id: i64, err: *mut PerryNetError) -> i32 {
     finish(super::timer_park(id), err)
 }
 
 /// Nonzero when `id` names a live turnloop-backed handle on this thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_is_live(id: i64) -> i32 {
     i32::from(super::is_live(id))
 }
@@ -537,14 +537,14 @@ pub extern "C" fn js_perry_net_is_live(id: i64) -> i32 {
 /// Nonzero when a sink is installed for `subsystem`. A binding uses it to
 /// confirm its own registration took; a test uses it so a "turnloop handled
 /// this" claim cannot pass with nothing listening.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_sink_installed(subsystem: i32) -> i32 {
     i32::from(subsystem >= 0 && super::sink_installed(subsystem as u8))
 }
 
 /// Number of live turnloop-backed handles on this thread. A test that claims
 /// turnloop carried a workload must see this above zero while it runs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_live_handles() -> usize {
     super::live_handles()
 }
@@ -598,7 +598,7 @@ unsafe fn write_addr(
 ///
 /// # Safety
 /// See [`write_addr`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_local_address(
     id: i64,
     out: *mut u8,
@@ -624,7 +624,7 @@ pub unsafe extern "C" fn js_perry_net_local_address(
 ///
 /// # Safety
 /// See [`write_addr`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_peer_address(
     id: i64,
     out: *mut u8,
@@ -652,7 +652,7 @@ pub unsafe extern "C" fn js_perry_net_peer_address(
 /// # Safety
 /// `completion` must be the pointer the sink was called with, and the call
 /// must still be on the stack.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_completion_bytes(
     completion: *const NetCompletion,
     out_len: *mut usize,
@@ -687,7 +687,7 @@ use crate::native_payload::OwnerLink;
 
 /// Install a link-routed binding's completion sink (no id allocator: the sink
 /// installs accepted connections itself). Returns nonzero on success.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_net_register_link_sink(subsystem: i32, sink: SinkFn) -> i32 {
     if subsystem < 0 || subsystem as usize >= super::MAX_LINK_ROUTES {
         return 0;
@@ -701,7 +701,7 @@ pub extern "C" fn js_perry_net_register_link_sink(subsystem: i32, sink: SinkFn) 
 ///
 /// # Safety
 /// `core` is writable for `TRANSPORT_CORE_WORDS` words and 8-aligned.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_core_init(core: *mut c_void, route: i32) -> i32 {
     if core.is_null() || route < 0 || route as usize >= super::MAX_LINK_ROUTES {
         return PERRY_NET_ERR;
@@ -716,7 +716,7 @@ pub unsafe extern "C" fn js_perry_net_core_init(core: *mut c_void, route: i32) -
 ///
 /// # Safety
 /// `core` was initialized by [`js_perry_net_core_init`] and is dead after.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_core_drop(core: *mut c_void) {
     if !core.is_null() {
         // SAFETY: forwarded contract.
@@ -732,7 +732,7 @@ fn link_arg(link: usize) -> OwnerLink {
 ///
 /// # Safety
 /// `core`/`link` name one OPEN payload of this thread; `host` as there.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_tcp_listen(
     core: *mut c_void,
     link: usize,
@@ -776,7 +776,7 @@ pub unsafe extern "C" fn js_perry_net_link_tcp_listen(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_pipe_listen(
     core: *mut c_void,
     link: usize,
@@ -799,7 +799,7 @@ pub unsafe extern "C" fn js_perry_net_link_pipe_listen(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_accept_start(
     core: *mut c_void,
     link: usize,
@@ -818,7 +818,7 @@ pub unsafe extern "C" fn js_perry_net_link_accept_start(
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`]; `completion` is the sink's argument
 /// and the sink call is still on the stack.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_install_accepted(
     core: *mut c_void,
     link: usize,
@@ -835,7 +835,7 @@ pub unsafe extern "C" fn js_perry_net_link_install_accepted(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_tcp_connect(
     core: *mut c_void,
     link: usize,
@@ -879,7 +879,7 @@ impl From<PerrySocketAddr> for SocketAddr {
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`]; `addrs` names `count` readable records.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_tcp_connect_addrs(
     core: *mut c_void,
     link: usize,
@@ -916,7 +916,7 @@ pub unsafe extern "C" fn js_perry_net_link_tcp_connect_addrs(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_pipe_connect(
     core: *mut c_void,
     link: usize,
@@ -937,7 +937,7 @@ pub unsafe extern "C" fn js_perry_net_link_pipe_connect(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`] and [`js_perry_net_adopt_stream`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_adopt_stream(
     core: *mut c_void,
     link: usize,
@@ -987,7 +987,7 @@ pub unsafe extern "C" fn js_perry_net_link_adopt_stream(
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`]; nothing else may use or close `fd`
 /// after a successful call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_adopt_descriptor(
     core: *mut c_void,
     link: usize,
@@ -1012,7 +1012,7 @@ pub unsafe extern "C" fn js_perry_net_link_adopt_descriptor(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_read_start(
     core: *mut c_void,
     link: usize,
@@ -1028,7 +1028,7 @@ pub unsafe extern "C" fn js_perry_net_link_read_start(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_read_stop(
     core: *mut c_void,
     link: usize,
@@ -1044,7 +1044,7 @@ pub unsafe extern "C" fn js_perry_net_link_read_stop(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`] and [`js_perry_net_write`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_write(
     core: *mut c_void,
     link: usize,
@@ -1077,7 +1077,7 @@ pub unsafe extern "C" fn js_perry_net_link_write(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_shutdown(
     core: *mut c_void,
     link: usize,
@@ -1097,7 +1097,7 @@ pub unsafe extern "C" fn js_perry_net_link_shutdown(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`]; `out_closed` null or writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_close(
     core: *mut c_void,
     link: usize,
@@ -1121,7 +1121,7 @@ pub unsafe extern "C" fn js_perry_net_link_close(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_set_ref(
     core: *mut c_void,
     link: usize,
@@ -1137,7 +1137,7 @@ pub unsafe extern "C" fn js_perry_net_link_set_ref(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_queued_bytes(core: *mut c_void, link: usize) -> usize {
     unsafe { transport::queued_bytes(core.cast(), link_arg(link)) }
 }
@@ -1146,7 +1146,7 @@ pub unsafe extern "C" fn js_perry_net_link_queued_bytes(core: *mut c_void, link:
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_deadline_arm(
     core: *mut c_void,
     link: usize,
@@ -1163,7 +1163,7 @@ pub unsafe extern "C" fn js_perry_net_link_deadline_arm(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_deadline_park(
     core: *mut c_void,
     link: usize,
@@ -1179,7 +1179,7 @@ pub unsafe extern "C" fn js_perry_net_link_deadline_park(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_deadline_cancel(
     core: *mut c_void,
     link: usize,
@@ -1195,7 +1195,7 @@ pub unsafe extern "C" fn js_perry_net_link_deadline_cancel(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`] and [`write_addr`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_local_address(
     core: *mut c_void,
     link: usize,
@@ -1222,7 +1222,7 @@ pub unsafe extern "C" fn js_perry_net_link_local_address(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`] and [`write_addr`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_peer_address(
     core: *mut c_void,
     link: usize,
@@ -1248,7 +1248,7 @@ pub unsafe extern "C" fn js_perry_net_link_peer_address(
 /// Change the link sink without cancelling or replacing outstanding I/O.
 /// # Safety
 /// As js_perry_net_link_tcp_listen; route names a registered link sink.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_set_route(
     core: *mut c_void,
     link: usize,
@@ -1268,7 +1268,7 @@ pub unsafe extern "C" fn js_perry_net_link_set_route(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`]; `out` names four writable u32s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_handle_parts(
     core: *mut c_void,
     link: usize,
@@ -1288,7 +1288,7 @@ pub unsafe extern "C" fn js_perry_net_link_handle_parts(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`]; `out` names the opaque block.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_snapshot_handle(
     core: *mut c_void,
     link: usize,
@@ -1310,7 +1310,7 @@ pub unsafe extern "C" fn js_perry_net_link_snapshot_handle(
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`]; `snapshot` came from
 /// [`js_perry_net_link_snapshot_handle`] returning 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_handle_matches(
     core: *mut c_void,
     link: usize,
@@ -1327,7 +1327,7 @@ pub unsafe extern "C" fn js_perry_net_link_handle_matches(
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_retained_bytes(core: *mut c_void, link: usize) -> usize {
     unsafe { transport::retained_bytes(core.cast(), link_arg(link)) }
 }
@@ -1336,7 +1336,7 @@ pub unsafe extern "C" fn js_perry_net_link_retained_bytes(core: *mut c_void, lin
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`]; `bytes` is readable for `len`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_dispatch_plaintext(
     core: *mut c_void,
     link: usize,

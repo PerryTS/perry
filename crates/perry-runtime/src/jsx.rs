@@ -33,7 +33,7 @@ use crate::value::{JSValue, TAG_UNDEFINED};
 pub(crate) const JSX_NODE_CLASS_ID: u32 = 0xFFFF_00A0;
 
 /// JSX call adapter for the single-child shape: `jsx(type, props)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsx(type_arg: f64, props: f64) -> f64 {
     dispatch(type_arg, props)
 }
@@ -41,7 +41,7 @@ pub extern "C" fn js_jsx(type_arg: f64, props: f64) -> f64 {
 /// JSX call adapter for the multi-child shape: `jsxs(type, props)`. Same
 /// dispatch — the only difference is the SWC transform passes `children` as an
 /// array, which `render_children` already flattens.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsxs(type_arg: f64, props: f64) -> f64 {
     dispatch(type_arg, props)
 }

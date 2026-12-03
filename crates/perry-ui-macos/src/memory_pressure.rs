@@ -28,7 +28,7 @@ struct DispatchOpaque {
     _private: [u8; 0],
 }
 
-extern "C" {
+unsafe extern "C" {
     /// The memory-pressure source "type" token. The public
     /// `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE` macro expands to a pointer to
     /// this symbol.

@@ -160,7 +160,7 @@ pub fn perry_runtime_stub(name: &'static str, reason: &'static str, issue: Optio
 /// perry-runtime whose Cargo feature set can differ from the runtime
 /// actually linked into the app, so the Rust-mangled symbol carries a
 /// different `-Cmetadata` hash on each side and the link fails with
-/// "Undefined symbols". A `#[no_mangle]` symbol has a fixed name on
+/// "Undefined symbols". A `#[unsafe(no_mangle)]` symbol has a fixed name on
 /// both sides and resolves regardless of feature set — the same
 /// discipline `perry_app_group_suite_name` already uses for the App
 /// Group accessor (perry-ui-macos avoids the issue entirely by not
@@ -173,7 +173,7 @@ pub fn perry_runtime_stub(name: &'static str, reason: &'static str, issue: Optio
 /// # Safety
 /// `name` and `reason` are non-null pointers to NUL-terminated UTF-8
 /// living for the process lifetime; `issue` is either null or the same.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_stub_warn_ffi(
     name: *const std::os::raw::c_char,
     reason: *const std::os::raw::c_char,

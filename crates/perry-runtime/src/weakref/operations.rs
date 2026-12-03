@@ -132,7 +132,7 @@ pub(crate) fn set(map: f64, key: f64, value: f64, receiver: Receiver) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_set(map: f64, key: f64, value: f64) -> f64 {
     set(map, key, value, Receiver::Folded(CLASS_ID_WEAKMAP))
 }
@@ -210,17 +210,17 @@ pub(crate) fn delete(map: f64, key: f64, receiver: Receiver) -> f64 {
     f64::from_bits(TAG_FALSE)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_get(map: f64, key: f64) -> f64 {
     get(map, key, Receiver::Folded(CLASS_ID_WEAKMAP))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_has(map: f64, key: f64) -> f64 {
     has(map, key, Receiver::Folded(0))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_delete(map: f64, key: f64) -> f64 {
     delete(map, key, Receiver::Folded(0))
 }

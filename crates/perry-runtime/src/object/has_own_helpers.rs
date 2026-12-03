@@ -88,7 +88,7 @@ pub(crate) fn family_key_present(ptr: usize, key: &str) -> Option<bool> {
 /// `null` or `undefined` (so even an empty pattern `{}` rejects nullish input),
 /// otherwise returns the value unchanged. Property reads happen afterward via
 /// the ordinary `[[Get]]` path, which boxes primitives as needed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_require_object_coercible(value: f64) -> f64 {
     let bits = value.to_bits();
     if bits == crate::value::TAG_UNDEFINED || bits == crate::value::TAG_NULL {

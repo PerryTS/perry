@@ -144,7 +144,7 @@ pub(crate) unsafe fn park_all_state(promise: *mut Promise, state: PromiseAllStat
 }
 
 /// Create a rejected promise with the given reason
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_rejected(reason: f64) -> *mut Promise {
     // Creating the promise runs `promiseHooks` init hooks, which can collect.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -209,7 +209,7 @@ fn promise_try_call(
 
 /// `Promise.try(fn, ...args)`: call `fn` with forwarded args and normalize the
 /// result or synchronous throw into a Promise.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_try(
     callback: f64,
     args: *const crate::array::ArrayHeader,
@@ -242,7 +242,7 @@ pub(crate) fn promise_try_this(
 
 /// Check if a value is a promise (by checking if it's a valid pointer)
 /// This is a simplified check - in reality we'd need type tags
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_promise(ptr: *mut Promise) -> i32 {
     if ptr.is_null() {
         return 0;
@@ -259,7 +259,7 @@ pub extern "C" fn js_is_promise(ptr: *mut Promise) -> i32 {
 /// Inspects the NaN-box tag and, when the value is a pointer, walks
 /// back to the `GcHeader` to read the `obj_type`. Any non-POINTER_TAG
 /// bits (primitives, strings, bigints, null, undefined) return 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_is_promise(value: f64) -> i32 {
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
     const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
@@ -516,21 +516,21 @@ fn spec_result_to_promise(result: f64) -> *mut Promise {
 /// direct-call path (`Promise.all([...])`) lands here with `this` = intrinsic
 /// `Promise`; supply that constructor explicitly and delegate to the
 /// spec-compliant combinator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all_iterable(value: f64) -> *mut Promise {
     let c = super::spec_combinators::default_promise_ctor();
     spec_result_to_promise(super::spec_combinators::js_promise_all_spec(c, value))
 }
 
 /// Iterable-accepting entry for `Promise.race` (issue #2822 / #4521).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_race_iterable(value: f64) -> *mut Promise {
     let c = super::spec_combinators::default_promise_ctor();
     spec_result_to_promise(super::spec_combinators::js_promise_race_spec(c, value))
 }
 
 /// Iterable-accepting entry for `Promise.allSettled` (issue #2822 / #4521).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all_settled_iterable(value: f64) -> *mut Promise {
     let c = super::spec_combinators::default_promise_ctor();
     spec_result_to_promise(super::spec_combinators::js_promise_all_settled_spec(
@@ -539,14 +539,14 @@ pub extern "C" fn js_promise_all_settled_iterable(value: f64) -> *mut Promise {
 }
 
 /// Iterable-accepting entry for `Promise.any` (issue #2822 / #4521).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_any_iterable(value: f64) -> *mut Promise {
     let c = super::spec_combinators::default_promise_ctor();
     spec_result_to_promise(super::spec_combinators::js_promise_any_spec(c, value))
 }
 
 /// #2822/#3320: keepalive anchors so the whole-program LLVM (auto-optimize)
-/// build does not dead-strip these codegen-only `#[no_mangle]` entry points.
+/// build does not dead-strip these codegen-only `#[unsafe(no_mangle)]` entry points.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_PROMISE_ALL_ITERABLE: extern "C" fn(f64) -> *mut Promise = js_promise_all_iterable;
@@ -575,7 +575,7 @@ crate::perry_thread_local! {
 
 /// Schedule a promise to be resolved with a value when microtasks run
 /// This simulates an async operation completing
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_schedule_resolve(promise: *mut Promise, value: f64) {
     SCHEDULED_RESOLVES.with(|q| {
         #[cfg(not(perry_gc_instruments))]
@@ -608,12 +608,10 @@ pub(super) fn process_scheduled_resolves() -> i32 {
 ///
 /// Arguments:
 /// - executor: A closure that takes 2 arguments (resolve_fn, reject_fn)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_new_with_executor(
     executor: *const crate::closure::ClosureHeader,
 ) -> *mut Promise {
-    use crate::closure::js_closure_call2;
-
     // #9587: the executor is ARBITRARY USER JS and it runs while this function
     // still owns the promise it is about to return. Claude Code's dialog helper
     // is the shape that exposed it:
@@ -651,21 +649,64 @@ pub extern "C" fn js_promise_new_with_executor(
     // never an object.
     let executor_is_closure = crate::closure::is_closure_ptr(executor as usize);
     let scope = crate::gc::RuntimeHandleScope::new();
-    let ptr_of = |h: &crate::gc::RuntimeHandle<'_>| -> i64 {
-        crate::value::js_nanbox_get_pointer(h.get_nanbox_f64())
-    };
     let executor_h = if executor_is_closure {
         Some(scope.root_nanbox_f64(crate::value::js_nanbox_pointer(executor as i64)))
     } else {
         None
     };
+    let promise_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
+    // A non-callable executor keeps its exact word: its call throws the
+    // TypeError of step 2 without the word being treated as a heap pointer.
+    let executor = executor_h
+        .as_ref()
+        .map_or_else(|| f64::from_bits(executor as u64), |h| h.get_nanbox_f64());
+    execute_promise_executor(promise_h.get_nanbox_f64(), executor, executor_is_closure, false)
+}
+
+/// The Promise constructor's steps 8-11 on a promise that already exists:
+/// the resolving pair with its shared [[AlreadyResolved]] record, the executor
+/// call, and the rejection of an abrupt completion. A native host realm runs
+/// them after it has installed the promise's creation-realm prototype; its
+/// executor is any callable (`general_callable`), called through the host.
+pub(crate) fn execute_promise_executor(
+    promise: f64,
+    executor: f64,
+    executor_is_closure: bool,
+    general_callable: bool,
+) -> *mut Promise {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ptr_of = |h: &crate::gc::RuntimeHandle<'_>| -> i64 {
+        crate::value::js_nanbox_get_pointer(h.get_nanbox_f64())
+    };
+    let promise_h = scope.root_nanbox_f64(promise);
+    let executor_h = executor_is_closure.then(|| scope.root_nanbox_f64(executor));
     let rooted_executor = || -> *const crate::closure::ClosureHeader {
         match &executor_h {
             Some(h) => ptr_of(h) as *const crate::closure::ClosureHeader,
-            None => executor,
+            None => executor.to_bits() as usize as *const crate::closure::ClosureHeader,
         }
     };
-    let promise_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
+    let invoke_executor = |resolve: f64, reject: f64| -> f64 {
+        #[cfg(feature = "native-host-objects")]
+        if general_callable {
+            let args = [resolve, reject];
+            return unsafe {
+                crate::promise::host_calls::call_value_this(
+                    crate::value::js_nanbox_pointer(rooted_executor() as i64),
+                    crate::closure::plain_call_receiver(),
+                    args.as_ptr(),
+                    2,
+                )
+            };
+        }
+        let _ = general_callable;
+        crate::promise::host_calls::call2(
+            rooted_executor(),
+            crate::closure::plain_call_receiver(),
+            resolve,
+            reject,
+        )
+    };
 
     // Create the resolve/reject pair sharing a [[AlreadyResolved]] guard, so
     // calling one disables the other (27.2.1.3 CreateResolvingFunctions). The
@@ -692,14 +733,9 @@ pub extern "C" fn js_promise_new_with_executor(
         // shared [[AlreadyResolved]] guard makes a throw AFTER a resolve/reject a
         // no-op). test262 reject-via-abrupt / exception-after-resolve-in-executor.
         if let Err(reason) = combinator_catch_js(|| {
-            js_closure_call2(
-                rooted_executor(),
-                crate::closure::plain_call_receiver(),
-                resolve_h.get_nanbox_f64(),
-                reject_h.get_nanbox_f64(),
-            )
+            invoke_executor(resolve_h.get_nanbox_f64(), reject_h.get_nanbox_f64())
         }) {
-            crate::closure::js_closure_call1(
+            crate::promise::host_calls::call1(
                 ptr_of(&reject_h) as *mut crate::closure::ClosureHeader,
                 crate::closure::plain_call_receiver(),
                 reason,
@@ -707,7 +743,7 @@ pub extern "C" fn js_promise_new_with_executor(
         }
     } else {
         // Non-callable: preserve the prior synchronous TypeError (uncaught).
-        js_closure_call2(
+        crate::promise::host_calls::call2(
             rooted_executor(),
             crate::closure::plain_call_receiver(),
             resolve_h.get_nanbox_f64(),
@@ -981,7 +1017,7 @@ fn promise_resolve_for_combinator(value: f64) -> Result<*mut Promise, f64> {
 /// - promises_arr: pointer to an ArrayHeader containing promise pointers (as NaN-boxed f64)
 ///
 /// Returns: a new Promise that resolves with an array of results
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all(promises_arr: *const crate::array::ArrayHeader) -> *mut Promise {
     use crate::array::{js_array_get_f64, js_array_length, js_array_set_f64};
 
@@ -1154,7 +1190,7 @@ fn promise_all_reject_direct(
 
 /// Promise.race - takes an array of promises and returns a promise that resolves
 /// or rejects with the first promise that settles.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_race(promises_arr: *const crate::array::ArrayHeader) -> *mut Promise {
     use crate::array::{js_array_get_f64, js_array_length};
     use crate::closure::js_closure_alloc;
@@ -1247,7 +1283,7 @@ extern "C" fn promise_race_reject_handler(
 /// so we just return the value as-is.
 /// In V8 mode (perry-jsruntime), this function is overridden by the V8-aware
 /// version that can also handle JS_HANDLE_TAG promises.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_await_any_promise(value: f64) -> f64 {
     value
 }
@@ -1275,7 +1311,7 @@ pub extern "C" fn js_await_any_promise(value: f64) -> f64 {
 /// Object literals with a `then: () => ...` arrow stored as a property are
 /// uncommon in practice and would require a parallel `js_object_get_field_by_name`
 /// probe — out of scope for this fix.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assimilate_thenable(value: f64) -> f64 {
     use crate::value::JSValue;
 
@@ -1474,7 +1510,7 @@ fn build_settled_rejected(reason: f64) -> f64 {
 
 /// Promise.allSettled — never rejects; resolves with an array of result objects
 /// where each entry is `{ status: "fulfilled", value }` or `{ status: "rejected", reason }`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all_settled(
     promises_arr: *const crate::array::ArrayHeader,
 ) -> *mut Promise {
@@ -1620,7 +1656,7 @@ extern "C" fn promise_all_settled_reject_handler(
 /// Promise.any — settles with the first FULFILLED promise. If all reject, rejects
 /// with an `AggregateError` whose `errors` array carries the collected reasons
 /// (constructed via `js_aggregate_error_new` in the all-rejected path below).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_any(promises_arr: *const crate::array::ArrayHeader) -> *mut Promise {
     use crate::array::{js_array_get_f64, js_array_length, js_array_set_f64};
     use crate::closure::{js_closure_alloc, js_closure_set_capture_f64};
@@ -1766,3 +1802,18 @@ mod tests;
 #[cfg(test)]
 #[path = "combinators_gc_tests.rs"]
 pub(super) mod gc_tests;
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == promise_all_ordered_fulfill_handler as *const u8 && captures == 4)
+        || (code == promise_all_ordered_reject_handler as *const u8 && captures == 2)
+        || (code == promise_resolve_fn as *const u8 && matches!(captures, 1 | 2))
+        || (code == promise_reject_fn as *const u8 && matches!(captures, 1 | 2))
+        || (code == promise_race_resolve_handler as *const u8 && matches!(captures, 1))
+        || (code == promise_race_reject_handler as *const u8 && matches!(captures, 1))
+        || (code == promise_all_settled_fulfill_handler as *const u8 && matches!(captures, 4))
+        || (code == promise_all_settled_reject_handler as *const u8 && matches!(captures, 4))
+        || (code == promise_any_fulfill_handler as *const u8 && matches!(captures, 2))
+        || (code == promise_any_reject_handler as *const u8 && matches!(captures, 4))
+}

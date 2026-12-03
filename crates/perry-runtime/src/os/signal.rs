@@ -1289,7 +1289,7 @@ fn win_process_kill(pid: i32, sig: i32) -> Result<(), &'static str> {
 
 /// process.kill(pid, signal?) — send signal to process. signal=0 means
 /// existence check, and omitted/undefined signal defaults to SIGTERM.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_kill(pid: f64, signal: f64) -> f64 {
     let pid_jv = JSValue::from_bits(pid.to_bits());
     if !is_numeric(pid_jv) {
@@ -1322,7 +1322,7 @@ pub extern "C" fn js_process_kill(pid: f64, signal: f64) -> f64 {
     f64::from_bits(TAG_TRUE)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_convert_process_signal_to_exit_code(signal_code: f64) -> f64 {
     let Some(name) = read_js_string(signal_code) else {
         throw_invalid_signal_code(signal_code);

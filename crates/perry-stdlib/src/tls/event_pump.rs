@@ -29,7 +29,7 @@ pub fn is_tls_socket_handle(handle: i64) -> bool {
         || perry_runtime::tls::is_tls_client_handle(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
     let mut events = {
         let mut pending = pending_events().lock().unwrap();

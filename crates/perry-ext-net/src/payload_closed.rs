@@ -8,7 +8,7 @@
 use super::payload_transport as p;
 use perry_ffi::{ArrayHeader, JsValue, TransientRootScope};
 
-extern "C" {
+unsafe extern "C" {
     fn js_object_alloc_null_proto(class_id: u32, fields: u32) -> *mut perry_ffi::ObjectHeader;
 }
 

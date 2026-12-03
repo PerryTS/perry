@@ -246,10 +246,53 @@ pub fn get_parking_hwnd() -> HWND {
                 None,
             )
             .unwrap();
+            // EDIT, COMBOBOX and LISTBOX controls remember the parent they were
+            // created under and keep sending it their notifications after
+            // SetParent moves them into the layout. Every control here is
+            // born under this window, so TextField/SecureField/TextArea
+            // EN_CHANGE, Picker CBN_SELCHANGE and their WM_CTLCOLOR* requests
+            // all landed on a STATIC that drops them (typing and picking did
+            // nothing). Relay them to the control's current parent, which
+            // passes them up the container chain as for every other control.
+            let _ = windows::Win32::UI::Shell::SetWindowSubclass(
+                hwnd,
+                Some(parking_subclass_proc),
+                PARKING_SUBCLASS_ID,
+                0,
+            );
             *opt = Some(hwnd);
             hwnd
         }
     })
+}
+
+#[cfg(target_os = "windows")]
+const PARKING_SUBCLASS_ID: usize = 0x9A2C_0001;
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn parking_subclass_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _refdata: usize,
+) -> LRESULT {
+    const WM_CTLCOLOREDIT: u32 = 0x0133;
+    let control = match msg {
+        WM_COMMAND | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            HWND(lparam.0 as *mut _)
+        }
+        _ => HWND(std::ptr::null_mut()),
+    };
+    if !control.0.is_null() {
+        if let Ok(parent) = unsafe { GetParent(control) } {
+            if !parent.0.is_null() && parent != hwnd {
+                return unsafe { SendMessageW(parent, msg, Some(wparam), Some(lparam)) };
+            }
+        }
+    }
+    unsafe { windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 /// Allocate a new control ID.
@@ -507,7 +550,7 @@ fn alloc_string_result(s: &str, out_len: *mut usize) -> *mut u8 {
 /// macOS hook: text-bearing widgets → their text, Slider → its numeric
 /// value (user units), Toggle/Button → checked state as "true"/"false".
 #[cfg(all(feature = "geisterhand", target_os = "windows"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -> *mut u8 {
     unsafe {
         *out_len = 0;
@@ -548,7 +591,7 @@ pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -
 /// is in the widget's top-level window's client coordinates (stable
 /// regardless of window position on screen). Shape mirrors macOS.
 #[cfg(all(feature = "geisterhand", target_os = "windows"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
     let json = WIDGETS.with(|w| {
         let widgets = w.borrow();
@@ -876,6 +919,9 @@ pub fn handle_command(control_id: u16, notify_code: u16, _lparam: LPARAM) {
                     let _ = bottom_nav::handle_click(control_id);
                 }
             }
+        } else {
+            // Item buttons are not registered widgets (handle 0).
+            let _ = bottom_nav::handle_click(control_id);
         }
     }
     // CBN_SELCHANGE = 1
@@ -1053,7 +1099,7 @@ pub fn handle_scroll(_wparam: usize, _lparam: isize) {}
 // Property setters (new in parity update)
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -2106,7 +2152,7 @@ pub fn set_on_hover(handle: i64, _callback: f64) {
     let _ = handle;
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register(
                 handle: i64,
                 widget_type: u8,
@@ -2128,7 +2174,7 @@ pub fn set_on_double_click(handle: i64, _callback: f64) {
     let _ = handle;
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register(
                 handle: i64,
                 widget_type: u8,

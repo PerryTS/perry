@@ -22,7 +22,7 @@ fn push_rooted(result: &crate::gc::RuntimeHandle<'_>, value: f64) {
 
 /// `Array.prototype.toReversed()` over an array-like receiver
 /// (§23.1.3.33): `A[k] = Get(O, len - 1 - k)`, holes read as `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_toReversed(recv: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv_h = scope.root_nanbox_f64(to_object(recv));
@@ -42,7 +42,7 @@ pub extern "C" fn js_arraylike_toReversed(recv: f64) -> f64 {
 /// (§23.1.3.34): validate the comparator, read every element with `Get`
 /// (holes become `undefined`), then sort that list exactly as the dense body
 /// sorts its copy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_toSorted(recv: f64, comparator: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cmp_h = scope.root_nanbox_f64(comparator);
@@ -70,7 +70,7 @@ pub extern "C" fn js_arraylike_toSorted(recv: f64, comparator: f64) -> f64 {
 
 /// `Array.prototype.with(index, value)` over an array-like receiver
 /// (§23.1.3.39): the replaced index is not read; every other index is `Get`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_with(recv: f64, index: f64, value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_h = scope.root_nanbox_f64(value);

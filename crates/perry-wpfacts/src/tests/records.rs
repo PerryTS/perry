@@ -357,8 +357,10 @@ fn a_retaining_helper_rejects() {
     );
 }
 
+/// Owner rule 2026-11-29: interpreted code withholds no fact, so a value
+/// record is no longer refused because it may run (was `R0Interp`).
 #[test]
-fn interpreted_code_admits_nothing() {
+fn interpreted_code_refuses_no_record() {
     let cfg = FactsConfig {
         value_records: true,
         dynamic_code: Some("eval".into()),
@@ -366,10 +368,7 @@ fn interpreted_code_admits_nothing() {
     };
     let src = format!("{U}const g: any = globalThis;\nconsole.log(u.a, g[\"ev\" + \"al\"](\"1\"), eval(\"2\"));\n");
     let v = verdict(&src, &["a", "b"], cfg);
-    assert!(
-        matches!(v, Err(ref e) if e.starts_with("R0Interp(") || e.starts_with("R5")),
-        "{v:?}"
-    );
+    assert!(v.is_ok(), "{v:?}");
 }
 
 #[test]

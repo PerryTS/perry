@@ -316,6 +316,10 @@ fn lower_call_inner(
     // before the callee tail (which lowers a Member, not a Call), so it never
     // clobbers an in-flight memo for the call currently being lowered.
     ctx.prelowered_member_receiver = None;
+    #[cfg(feature = "native-frontend-host")]
+    if let Some(expr) = super::native_host::lower_call(ctx, call)? {
+        return Ok(expr);
+    }
     // `(0, ns.m)(args)` on a node-core module namespace lowers as `ns.m(args)`.
     if let Some(expr) = sequence_callee::try_sequence_member_callee(ctx, call)? {
         return Ok(expr);
@@ -616,17 +620,7 @@ fn lower_call_inner(
                         // the current `this`. Rewriting it to `this[key]`
                         // re-selects an override on the derived class (and for
                         // `super[Symbol.iterator]()` recurses forever).
-                        if let Some(class_name) = ctx.current_class.clone() {
-                            let home = if ctx.current_class_member_is_static {
-                                Expr::ClassRef(class_name)
-                            } else {
-                                Expr::PropertyGet {
-                                    byte_end: 0,
-                                    object: Box::new(Expr::ClassRef(class_name)),
-                                    property: "prototype".to_string(),
-                                    byte_offset: 0,
-                                }
-                            };
+                        if let Some(home) = super::expr_misc::class_super_home(ctx) {
                             return Ok(Expr::ObjectSuperMethodCall {
                                 byte_offset: crate::lower::call_token(call),
                                 home: Box::new(home),

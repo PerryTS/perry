@@ -52,11 +52,10 @@ static NEXT_COMPLETION_HANDLE: AtomicI64 = AtomicI64::new(1);
 /// UIBackgroundFetchResult enum values. iOS uses these as the argument to
 /// the completion handler block to signal what work was performed.
 const UI_BG_FETCH_NEW_DATA: u64 = 0;
-#[allow(dead_code)]
 const UI_BG_FETCH_NO_DATA: u64 = 1;
 const UI_BG_FETCH_FAILED: u64 = 2;
 
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;
     fn js_string_from_bytes(data: *const u8, len: u32) -> *mut perry_runtime::string::StringHeader;
@@ -266,7 +265,7 @@ pub fn on_background_receive(callback: f64) {
 /// callback's Promise settles. Idempotent — second-fire (e.g., a Promise
 /// fulfilled then later rejected via a downstream chain) finds an empty
 /// slot and exits cleanly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn perry_ios_notification_completion_trampoline(
     closure: *const perry_runtime::closure::ClosureHeader,
     _this: perry_runtime::closure::JsThis,

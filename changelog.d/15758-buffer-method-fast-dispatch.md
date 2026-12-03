@@ -1,0 +1,1 @@
+- **Faster method calls on Buffers.** A `Buffer.prototype` method called on a Buffer with no own properties and its default prototype skips the generic method-call probes and goes straight to the Buffer dispatch. Linux x86_64: `buf.subarray(i, i + 8)` takes 97 ns instead of 251 ns, `buf.toString('utf8', a, b)` 118 ns instead of 306 ns.

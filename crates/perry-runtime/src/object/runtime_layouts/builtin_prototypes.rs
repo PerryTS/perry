@@ -140,14 +140,14 @@ pub(crate) use native_constructor_atoms::NC_ATOM_PROTOTYPE as BP_ATOM_PROTOTYPE;
 
 /// `Symbol.hasInstance` as a layout key (a well-known symbol atom).
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_atoms")]
-#[cfg_attr(target_os = "windows", link_section = ".perryatm$m")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    link_section = "perry_atoms"
+    unsafe(link_section = "perry_atoms")
 )]
 #[linkage = "weak_odr"]
-#[export_name = "perry_atom_well_known_hasInstance"]
+#[unsafe(export_name = "perry_atom_well_known_hasInstance")]
 static ATOM_SYMBOL_HAS_INSTANCE: StaticAtom = StaticAtom {
     hash: crate::codegen_abi::well_known_symbol_atom_hash(WELL_KNOWN_SYMBOL_HAS_INSTANCE),
     string: std::ptr::null(),
@@ -169,7 +169,7 @@ runtime_layout!(OBJECT_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x5254_0010, 0,
     BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
     BP_ATOM_DEFINE_GETTER => BUILTIN_METHOD,
     BP_ATOM_DEFINE_SETTER => BUILTIN_METHOD,
-    BP_ATOM_HAS_OWN_PROPERTY => BUILTIN_METHOD,
+    BP_ATOM_HAS_OWN_PROPERTY @ perry_abi::OBJECT_PROTO_HAS_OWN_SLOT => BUILTIN_METHOD,
     BP_ATOM_LOOKUP_GETTER => BUILTIN_METHOD,
     BP_ATOM_LOOKUP_SETTER => BUILTIN_METHOD,
     BP_ATOM_IS_PROTOTYPE_OF => BUILTIN_METHOD,
@@ -192,9 +192,9 @@ runtime_layout!(FUNCTION_PROTOTYPE, kind = LAYOUT_KIND_CALLABLE, 0x5254_0011, 0,
     BP_ATOM_LENGTH @ 0 => BUILTIN_READ_ONLY,
     BP_ATOM_NAME @ 1 => BUILTIN_READ_ONLY,
     BP_ATOM_CONSTRUCTOR @ 4 => BUILTIN_METHOD,
-    BP_ATOM_APPLY @ 5 => BUILTIN_METHOD,
-    BP_ATOM_BIND @ 6 => BUILTIN_METHOD,
-    BP_ATOM_CALL @ 7 => BUILTIN_METHOD,
+    BP_ATOM_APPLY @ perry_abi::FUNCTION_PROTO_APPLY_SLOT => BUILTIN_METHOD,
+    BP_ATOM_BIND @ perry_abi::FUNCTION_PROTO_BIND_SLOT => BUILTIN_METHOD,
+    BP_ATOM_CALL @ perry_abi::FUNCTION_PROTO_CALL_SLOT => BUILTIN_METHOD,
     BP_ATOM_TO_STRING @ 8 => BUILTIN_METHOD,
     BP_ATOM_ARGUMENTS @ 2 => BUILTIN_ACCESSOR,
     BP_ATOM_CALLER @ 3 => BUILTIN_ACCESSOR,

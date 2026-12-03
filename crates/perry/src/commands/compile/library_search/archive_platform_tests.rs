@@ -78,9 +78,9 @@ fn a_compressed_host_archive_is_rejected_and_reported() {
     fs::remove_file(&raw).unwrap();
 
     // Run with RUST_TEST_THREADS=1 like the rest of the env-touching tests.
-    std::env::set_var("PERRY_LIB_CACHE_DIR", dir.path().join("cache"));
+    unsafe { std::env::set_var("PERRY_LIB_CACHE_DIR", dir.path().join("cache")) };
     let searched = locate_among(vec![raw.clone()], LIB, Some("android"));
-    std::env::remove_var("PERRY_LIB_CACHE_DIR");
+    unsafe { std::env::remove_var("PERRY_LIB_CACHE_DIR") };
     assert_eq!(
         searched_report(&searched.unwrap_err()),
         format!(

@@ -71,6 +71,9 @@ pub const NET_FLAG_PLAINTEXT: i32 = 8;
 /// A `Wrote` for a write the kernel took whole when the caller wrote it
 /// (Node's `req.async === false`): its callback runs as a `TickObject`.
 pub const NET_FLAG_SYNC_WRITE: i32 = 16;
+/// A `Closed` delivered during agent teardown: release the id, but run no
+/// JS, because the thread is going away.
+pub const NET_FLAG_TEARDOWN: i32 = 32;
 
 /// This module's view of the runtime's completion record.
 ///
@@ -119,14 +122,16 @@ impl NetCompletion {
     /// # Safety
     /// Only during the sink call receiving this runtime completion.
     pub unsafe fn closed_handle_parts(&self) -> Option<[u32; 4]> {
-        if self.kind != NET_CLOSED
-            || self.flags & NET_FLAG_HANDLE_PARTS == 0
-            || self.data.is_null()
-            || self.len != std::mem::size_of::<[u32; 4]>()
-        {
-            return None;
+        unsafe {
+            if self.kind != NET_CLOSED
+                || self.flags & NET_FLAG_HANDLE_PARTS == 0
+                || self.data.is_null()
+                || self.len != std::mem::size_of::<[u32; 4]>()
+            {
+                return None;
+            }
+            Some(std::ptr::read_unaligned(self.data.cast::<[u32; 4]>()))
         }
-        Some(std::ptr::read_unaligned(self.data.cast::<[u32; 4]>()))
     }
 
     /// The payload this completion is for, on a link route.
@@ -254,7 +259,7 @@ pub type SinkFn = extern "C" fn(*const NetCompletion);
 pub type AllocFn = extern "C" fn() -> i64;
 
 #[cfg(any(not(test), feature = "runtime-link"))]
-extern "C" {
+unsafe extern "C" {
     fn js_perry_net_available() -> i32;
     fn js_perry_net_abi_layout() -> u64;
     fn js_perry_net_register_sink(subsystem: i32, sink: SinkFn, alloc: AllocFn) -> i32;
@@ -458,7 +463,7 @@ pub fn sink_installed(subsystem: u8) -> bool {
 }
 
 macro_rules! runtime_call {
-    ($body:block, $fallback:expr) => {{
+    ($body:block, $fallback:expr_2021) => {{
         #[cfg(any(not(test), feature = "runtime-link"))]
         {
             $body
@@ -1079,7 +1084,7 @@ impl<E> TransportPayload<E> {
 use crate::native_payload::OwnerLink;
 
 #[cfg(any(not(test), feature = "runtime-link"))]
-extern "C" {
+unsafe extern "C" {
     fn js_perry_net_register_link_sink(subsystem: i32, sink: SinkFn) -> i32;
     fn js_perry_net_link_set_route(
         core: *mut std::ffi::c_void,
@@ -1826,7 +1831,7 @@ pub struct HandleSnapshot {
 }
 
 #[cfg(any(not(test), feature = "runtime-link"))]
-extern "C" {
+unsafe extern "C" {
     fn js_perry_net_link_handle_parts(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1937,22 +1942,24 @@ pub unsafe fn link_dispatch_plaintext(
     bytes: &[u8],
     eof: bool,
 ) -> Result<(), NetError> {
-    runtime_call!(
-        {
-            link_call(|err| {
-                js_perry_net_link_dispatch_plaintext(
-                    core.cast(),
-                    link.raw(),
-                    bytes.as_ptr(),
-                    bytes.len(),
-                    i32::from(eof),
-                    err,
-                )
-            })
-        },
-        {
-            let _ = (core, link, bytes, eof);
-            Err(unavailable())
-        }
-    )
+    unsafe {
+        runtime_call!(
+            {
+                link_call(|err| {
+                    js_perry_net_link_dispatch_plaintext(
+                        core.cast(),
+                        link.raw(),
+                        bytes.as_ptr(),
+                        bytes.len(),
+                        i32::from(eof),
+                        err,
+                    )
+                })
+            },
+            {
+                let _ = (core, link, bytes, eof);
+                Err(unavailable())
+            }
+        )
+    }
 }

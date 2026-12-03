@@ -30,9 +30,9 @@ pub(crate) fn request_create_connection_socket(
     request_create_connection: i64,
     url: &str,
 ) -> Option<i64> {
-    let (host, port, path) = super::socket_connect_target(url)?;
+    let (host, port, _) = super::socket_connect_target(url)?;
     let socket_id = unsafe {
-        agent::try_request_create_connection_socket(request_create_connection, &host, port, &path)
+        agent::try_request_create_connection_socket(request_create_connection, &host, port)
     }?;
     Some(socket_id)
 }

@@ -29,7 +29,7 @@ pub struct BoolBox {
     pub value: bool,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_alloc_bits(initial_value: i64) -> *mut Box {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_u64(initial_value as u64);
@@ -41,7 +41,7 @@ pub extern "C" fn js_box_alloc_bits(initial_value: i64) -> *mut Box {
     ptr
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_i32_box_alloc(initial_value: i32) -> *mut I32Box {
     let ptr =
         crate::arena::arena_alloc_gc(std::mem::size_of::<I32Box>(), 8, crate::gc::GC_TYPE_I32_BOX)
@@ -52,7 +52,7 @@ pub extern "C" fn js_i32_box_alloc(initial_value: i32) -> *mut I32Box {
     ptr
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bool_box_alloc(initial_value: i32) -> *mut BoolBox {
     let ptr = crate::arena::arena_alloc_gc(
         std::mem::size_of::<BoolBox>(),
@@ -65,30 +65,30 @@ pub extern "C" fn js_bool_box_alloc(initial_value: i32) -> *mut BoolBox {
     ptr
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_alloc(initial_value: f64) -> *mut Box {
     js_box_alloc_bits(initial_value.to_bits() as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_release(_ptr: *mut Box) {
     finish_async_box_activation(crate::promise::current_async_box_activation());
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_scope_release(_ptr: *mut Box) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_i32_box_release(_ptr: *mut I32Box) {
     finish_async_box_activation(crate::promise::current_async_box_activation());
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_i32_box_scope_release(_ptr: *mut I32Box) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bool_box_release(_ptr: *mut BoolBox) {
     finish_async_box_activation(crate::promise::current_async_box_activation());
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bool_box_scope_release(_ptr: *mut BoolBox) {}
 
 #[inline]
@@ -182,14 +182,14 @@ pub fn box_slot_contents_bits(bits: u64) -> Option<u64> {
 ///
 /// Same robustness as `js_box_set`: invalid pointers return `undefined`
 /// rather than dereferencing. See perry#393 for the failure mode.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_get_bits(ptr: *mut Box) -> i64 {
     box_get_bits_named(ptr, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
 /// Checked lexical read with the source binding name supplied by codegen.
 /// The name is consumed only on the TDZ error path, before any GC allocation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_get_bits_named(ptr: *mut Box, name: f64) -> i64 {
     box_get_bits_named(ptr, name)
 }
@@ -269,7 +269,7 @@ pub fn is_live_capture_cell(bits: u64) -> bool {
 /// cell word a closure is born with. A word that is not a live cell means a
 /// birth path skipped the cell rule; abort at the birth, not at some later
 /// read through the slot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_capture_cell_assert(bits: i64) {
     if !is_live_capture_cell(bits as u64) {
         eprintln!(
@@ -284,7 +284,7 @@ pub extern "C" fn js_capture_cell_assert(bits: i64) {
 #[used(compiler)]
 static KEEP_JS_CAPTURE_CELL_ASSERT: extern "C" fn(i64) = js_capture_cell_assert;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_box_get_bits_trusted(ptr: *mut Box) -> i64 {
     unsafe { js_box_get_bits_trusted_named(ptr, f64::from_bits(crate::value::TAG_UNDEFINED)) }
 }
@@ -293,7 +293,7 @@ pub unsafe extern "C" fn js_box_get_bits_trusted(ptr: *mut Box) -> i64 {
 ///
 /// # Safety
 /// `ptr` must be a live box cell, as for `js_box_get_bits_trusted`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_box_get_bits_trusted_named(ptr: *mut Box, name: f64) -> i64 {
     let bits = unsafe { (*ptr).value };
     if bits == crate::value::TAG_TDZ {
@@ -317,13 +317,13 @@ crate::perry_thread_local! {
 /// Enter a TDZ-suppression window (see `TDZ_SUPPRESS_DEPTH`). Emitted by
 /// codegen immediately before a `RegisterClassCaptures` snapshot's capture
 /// loads; paired with `js_tdz_suppress_end`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tdz_suppress_begin() {
     TDZ_SUPPRESS_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
 }
 
 /// Leave the TDZ-suppression window opened by `js_tdz_suppress_begin`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tdz_suppress_end() {
     TDZ_SUPPRESS_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
 }
@@ -338,12 +338,12 @@ static KEEP_JS_TDZ_SUPPRESS_BEGIN: extern "C" fn() = js_tdz_suppress_begin;
 static KEEP_JS_TDZ_SUPPRESS_END: extern "C" fn() = js_tdz_suppress_end;
 
 /// Compatibility wrapper for legacy f64-lowered boxed locals.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_get(ptr: *mut Box) -> f64 {
     f64::from_bits(js_box_get_bits(ptr) as u64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_i32_box_get(ptr: *mut I32Box) -> i32 {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_I32_BOX) {
@@ -362,7 +362,7 @@ pub extern "C" fn js_i32_box_get(ptr: *mut I32Box) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bool_box_get(ptr: *mut BoolBox) -> i32 {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_BOOL_BOX) {
@@ -392,7 +392,7 @@ pub extern "C" fn js_bool_box_get(ptr: *mut BoolBox) -> i32 {
 /// Boxes are heap-allocated 8-byte JSValue bit slots; a non-aligned or low/high
 /// pointer is definitely wrong, so a silent skip + telemetry warning
 /// is strictly safer than dereferencing it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_set_bits(ptr: *mut Box, value_bits: i64) {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_BOX) {
@@ -430,7 +430,7 @@ pub extern "C" fn js_box_set_bits(ptr: *mut Box, value_bits: i64) {
 /// edge remains live for the duration of the call. If `value_bits` may name a
 /// GC object, the caller must shade it against this box before any operation
 /// that can collect.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_box_set_bits_trusted_no_barrier(ptr: *mut Box, value_bits: i64) {
     unsafe {
         (*ptr).value = value_bits as u64;
@@ -438,12 +438,12 @@ pub unsafe extern "C" fn js_box_set_bits_trusted_no_barrier(ptr: *mut Box, value
 }
 
 /// Compatibility wrapper for legacy f64-lowered boxed locals.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_box_set(ptr: *mut Box, value: f64) {
     js_box_set_bits(ptr, value.to_bits() as i64);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_i32_box_set(ptr: *mut I32Box, value: i32) {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_I32_BOX) {
@@ -462,7 +462,7 @@ pub extern "C" fn js_i32_box_set(ptr: *mut I32Box, value: i32) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bool_box_set(ptr: *mut BoolBox, value: i32) {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_BOOL_BOX) {

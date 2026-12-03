@@ -74,7 +74,7 @@ thread_local! {
 // ObjC FFI helpers
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_array_create() -> i64;
 }
 

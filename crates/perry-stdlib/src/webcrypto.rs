@@ -16,6 +16,7 @@ mod kdf;
 mod key_object;
 mod keys;
 pub(crate) mod pq;
+mod public_key;
 mod supports;
 mod util;
 mod wrap;
@@ -25,7 +26,8 @@ use self::{aes::*, hmac::*, jwk::*, key_object::*, pq::*, util::*};
 
 // Public re-exports preserve the parent module surface for FFI entry points.
 pub use self::{
-    aes::*, digest::*, encapsulation::*, hmac::*, jwk::*, kdf::*, keys::*, supports::*, wrap::*,
+    aes::*, digest::*, encapsulation::*, hmac::*, jwk::*, kdf::*, keys::*, public_key::*,
+    supports::*, wrap::*,
 };
 
 // GC buffer-sweep callback for dead CryptoKey buffers, installed by
@@ -36,7 +38,7 @@ pub(crate) use self::util::crypto_key_buffer_died;
 /// `crypto.subtle.method(...)` call sites still lower directly in codegen;
 /// this keeps namespace property reads such as `const subtle = crypto.subtle`
 /// coherent with Node.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_native_dispatch(
     method_ptr: *const u8,
     method_len: usize,
@@ -124,6 +126,7 @@ pub unsafe extern "C" fn js_webcrypto_native_dispatch(
         "decapsulateBits" => promise_to_value(js_webcrypto_decapsulate_bits(args_ptr, args_len)),
         "encapsulateKey" => promise_to_value(js_webcrypto_encapsulate_key(args_ptr, args_len)),
         "decapsulateKey" => promise_to_value(js_webcrypto_decapsulate_key(args_ptr, args_len)),
+        "getPublicKey" => promise_to_value(js_webcrypto_get_public_key(args_ptr, args_len)),
         _ => undefined,
     }
 }

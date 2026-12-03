@@ -970,7 +970,6 @@ pub(crate) fn crypto_digest_call_result(
     }
 }
 
-#[allow(dead_code)]
 fn crypto_digest_chain_has_string_encoding(callee: &Expr) -> Option<bool> {
     let Expr::PropertyGet {
         property: p1,

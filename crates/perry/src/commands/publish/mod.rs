@@ -1623,7 +1623,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
     // errors, closes, or ends before a terminal message. Bails after exhausting
     // retries so CI fails loudly instead of going green with no artifact.
     macro_rules! reconnect_or_bail {
-        ($why:expr) => {{
+        ($why:expr_2021) => {{
             loop {
                 ws_retries += 1;
                 if ws_retries > max_ws_retries {

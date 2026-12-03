@@ -51,7 +51,6 @@ pub(crate) fn enabled() -> bool {
 fn usable(ctx: &FnCtx<'_>) -> bool {
     enabled()
         && !ctx.wpfacts_off
-        && !ctx.wpfacts.interp_guard
         && !super::typed_feedback_emission_enabled()
 }
 

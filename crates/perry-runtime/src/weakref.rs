@@ -28,6 +28,9 @@ mod read_barrier;
 pub(crate) mod storage;
 pub use operations::{js_weakmap_delete, js_weakmap_get, js_weakmap_has, js_weakmap_set};
 pub(crate) mod sliced;
+/// Weak holders (WeakRef, finalization record and registry) on a host heap.
+#[cfg(feature = "external-gc")]
+pub(crate) mod host_holders;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
@@ -98,6 +101,10 @@ pub(crate) fn weak_target_holders_allocated() -> bool {
 /// Register a freshly-allocated weak-target holder by its `ObjectHeader` user
 /// address (called at WeakRef / FinalizationRegistry allocation sites).
 fn weak_holder_register(holder: *const ObjectHeader) {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return;
+    }
     WEAK_HOLDERS.with(|holders| {
         holders.borrow_mut().insert(holder as usize);
     });
@@ -171,6 +178,12 @@ fn weakref_type_error(message: &str) -> ! {
 
 #[inline]
 pub(crate) fn is_valid_weak_target(value: f64) -> bool {
+    // A host that clears weak entries admits only keys its weak pass can
+    // classify: a host-owned cell or an immortal non-Symbol.for symbol.
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_weak_collections_enabled() {
+        return crate::gc::host_weak_key_is_valid(value.to_bits());
+    }
     // Every pointer identity is weakly holdable except a registered Symbol.
     // Class references need their registry proof only in the immediate lane.
     let bits = value.to_bits();
@@ -440,7 +453,7 @@ unsafe fn is_weak_branded_target_trace_slot(
 
 /// Allocate a `WeakRef` wrapper object. The target is stored in a normal object
 /// field for relocation, but GC mark/remembered-set scans skip that field.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakref_new(target: f64) -> *mut ObjectHeader {
     if !is_valid_weak_target(target) {
         weakref_type_error("WeakRef: invalid target");
@@ -465,7 +478,7 @@ pub extern "C" fn js_weakref_new(target: f64) -> *mut ObjectHeader {
 
 /// Return the wrapped value, or `undefined` after the weak target has been
 /// cleared by GC.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakref_deref(weakref: f64) -> f64 {
     // #7948: the HIR fold that reaches here is keyed by BARE LOCAL NAME with no
     // scope discrimination, so a module holding `const r = new WeakRef(x)`
@@ -495,7 +508,7 @@ pub extern "C" fn js_weakref_deref(weakref: f64) -> f64 {
 
 /// Allocate a `FinalizationRegistry` wrapper. The first field stores the cleanup
 /// callback, the second field stores finalization record objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_finreg_new(callback: f64) -> *mut ObjectHeader {
     if !is_callable_value(callback) {
         weakref_type_error("FinalizationRegistry: cleanup must be callable");
@@ -584,7 +597,7 @@ fn js_finreg_record_new(target: f64, held: f64, token: f64) -> *mut ObjectHeader
 /// remains deterministic. A collected token simply makes a later
 /// `unregister(token)` miss, which is spec-correct — the caller can no longer
 /// produce that token value anyway.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, token: f64) -> f64 {
     // #7948: brand-check the receiver BEFORE the argument checks — the fold
     // that reaches here is name-keyed (see `js_weakref_deref`), so `registry`
@@ -649,7 +662,7 @@ pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, toke
 /// one entry was found and removed, `false` otherwise. Token comparison uses
 /// strict equality (raw NaN-box bit comparison) which is correct for object
 /// references — both sides are stored as POINTER_TAG-tagged f64 values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_finreg_unregister(registry: f64, token: f64) -> f64 {
     // #7948: brand-check the receiver before the token check (see
     // `js_finreg_register`).
@@ -1418,11 +1431,23 @@ fn remove_finalization_record_from_registry(registry: f64, record: f64) -> bool 
 // `globalValue(() => new WeakMap())`) and dispatch .has/.get/.set/.delete/
 // .add through to these helpers. 0x27/0x28 are the next free slots after
 // CLASS_ID_BLOB (0x26). Issue #1757/#1758.
+/// Weak storage cells exist on a host heap only when the host clears them
+/// (version 3); refuse at construction rather than at the first entry.
+#[cfg(feature = "external-gc")]
+pub(crate) fn require_host_weak_collections() {
+    assert!(
+        !crate::gc::host_active() || crate::gc::host_weak_collections_enabled(),
+        "external-GC foundation: weak semantics require a host weak/ephemeron adapter"
+    );
+}
+
 pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0027;
 pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0028;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_new() -> *mut ObjectHeader {
+    #[cfg(feature = "external-gc")]
+    require_host_weak_collections();
     crate::object::object_alloc_branded(CLASS_ID_WEAKMAP)
 }
 
@@ -1437,7 +1462,7 @@ include!("weakref/subclass.rs");
 /// with lazy per-item stepping (`iterator_next_value`) so an abrupt
 /// `Get`/adder-call closes the iterator (`IteratorClose`) before rethrowing.
 /// Mirrors `js_map_from_iterable` (`map.rs`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
     use crate::collection_iter::{constructor_iter, ConstructorIter};
 
@@ -1537,8 +1562,10 @@ fn throw_invalid_weakset_value() -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg_str))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_new() -> *mut ObjectHeader {
+    #[cfg(feature = "external-gc")]
+    require_host_weak_collections();
     crate::object::object_alloc_branded(CLASS_ID_WEAKSET)
 }
 
@@ -1548,7 +1575,7 @@ pub extern "C" fn js_weakset_new() -> *mut ObjectHeader {
 /// (adder fetched only when `iterable` is present; lazy per-item stepping
 /// with `IteratorClose` on an abrupt `add` call). Mirrors `js_set_from_iterable`
 /// (`set.rs`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
     use crate::collection_iter::{constructor_iter, ConstructorIter};
 
@@ -1615,7 +1642,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
     set_handle.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_add(set: f64, value: f64) -> f64 {
     operations::set(
         set,
@@ -1625,12 +1652,12 @@ pub extern "C" fn js_weakset_add(set: f64, value: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_has(set: f64, value: f64) -> f64 {
     js_weakmap_has(set, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_delete(set: f64, value: f64) -> f64 {
     js_weakmap_delete(set, value)
 }
@@ -1641,7 +1668,7 @@ pub extern "C" fn js_weakset_delete(set: f64, value: f64) -> f64 {
 ///
 /// Marked `-> f64` for the ABI signature even though `js_throw` is `-> !`;
 /// the function never actually returns.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weak_throw_primitive() -> f64 {
     let msg = "Invalid value used as weak collection key";
     let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);

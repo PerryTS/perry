@@ -7,7 +7,7 @@
 //! defeating the whole point of an ABI-stable surface. Instead, the
 //! contract goes through C ABI:
 //!
-//! 1. perry-stdlib (this file) defines `#[no_mangle] extern "C"`
+//! 1. perry-stdlib (this file) defines `#[unsafe(no_mangle)] extern "C"`
 //!    shims wrapping `async_bridge`'s public Rust functions.
 //! 2. perry-ffi declares those symbols as `extern "C"` and exposes
 //!    safe Rust wrappers (`JsPromise`, `spawn_blocking`).
@@ -28,7 +28,7 @@ use crate::common::async_bridge;
 // `Promise` crosses this boundary by pointer only: both sides are this workspace's
 // Rust and never read its fields through the declaration.
 #[allow(improper_ctypes)]
-extern "C" {
+unsafe extern "C" {
     fn js_native_async_completion_new(flags: u32) -> *mut c_void;
     fn js_native_async_completion_promise(token: *mut c_void) -> *mut perry_runtime::Promise;
     fn js_native_async_completion_resolve_bits(token: *mut c_void, bits: u64) -> i32;
@@ -73,7 +73,7 @@ extern "C" {
 /// settled its retired from-space copy, leaving the awaited promise
 /// pending forever. The token is released when the stdlib pump settles
 /// the promise (`js_stdlib_process_pending`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_new() -> *mut perry_runtime::Promise {
     async_bridge::ensure_pump_registered();
     unsafe { js_native_async_completion_promise(js_native_async_completion_new(0)) }
@@ -87,7 +87,7 @@ pub extern "C" fn perry_ffi_promise_new() -> *mut perry_runtime::Promise {
 /// of `1.0` / `0.0` for booleans). perry-ffi's safe wrappers handle
 /// the encoding so external authors don't write the tag values
 /// directly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut perry_runtime::Promise, bits: u64) {
     async_bridge::ensure_pump_registered();
     unsafe {
@@ -97,7 +97,7 @@ pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut perry_runtime::Pr
 
 /// `perry_ffi_promise_reject_bits(promise, bits)` — reject with a
 /// JSValue. Same encoding contract as resolve.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_reject_bits(promise: *mut perry_runtime::Promise, bits: u64) {
     async_bridge::ensure_pump_registered();
     unsafe {
@@ -107,14 +107,14 @@ pub extern "C" fn perry_ffi_promise_reject_bits(promise: *mut perry_runtime::Pro
 
 /// `perry_ffi_native_async_new(flags)` — allocate a runtime-owned native
 /// async completion token and its JS-visible Promise.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_new(flags: u32) -> *mut c_void {
     async_bridge::ensure_pump_registered();
     unsafe { js_native_async_completion_new(flags) }
 }
 
 /// Return the JS Promise associated with a native async completion token.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_promise(
     token: *mut c_void,
 ) -> *mut perry_runtime::Promise {
@@ -122,21 +122,21 @@ pub extern "C" fn perry_ffi_native_async_promise(
 }
 
 /// Resolve a native async completion token with encoded JSValue bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_resolve_bits(token: *mut c_void, bits: u64) -> i32 {
     async_bridge::ensure_pump_registered();
     unsafe { js_native_async_completion_resolve_bits(token, bits) }
 }
 
 /// Reject a native async completion token with encoded JSValue bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_reject_bits(token: *mut c_void, bits: u64) -> i32 {
     async_bridge::ensure_pump_registered();
     unsafe { js_native_async_completion_reject_bits(token, bits) }
 }
 
 /// Reject a native async completion token with copied UTF-8 message bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_reject_string(
     token: *mut c_void,
     data: *const u8,
@@ -148,14 +148,14 @@ pub extern "C" fn perry_ffi_native_async_reject_string(
 
 /// Cancel a native async completion token with Perry's default cancellation
 /// reason.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_cancel(token: *mut c_void) -> i32 {
     async_bridge::ensure_pump_registered();
     unsafe { js_native_async_completion_cancel(token) }
 }
 
 /// Attach a JS native-handle value for cleanup according to cleanup flags.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_attach_handle(
     token: *mut c_void,
     handle_bits: u64,
@@ -175,7 +175,7 @@ pub extern "C" fn perry_ffi_native_async_attach_handle(
 /// (carrying only `Send` Rust data) and this defers its execution to the main
 /// thread via the existing deferred-resolution queue. perry-ffi's
 /// `JsPromise::resolve_with` builds the `ctx`/`invoke` pair.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_resolve_deferred(
     promise: *mut perry_runtime::Promise,
     ctx: *mut std::ffi::c_void,
@@ -194,7 +194,7 @@ pub extern "C" fn perry_ffi_promise_resolve_deferred(
 /// twin of [`perry_ffi_promise_resolve_deferred`]. `invoke(ctx)` runs once on
 /// the main thread so external bindings can safely allocate Error objects and
 /// other structured rejection values after worker-thread work completes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_reject_deferred(
     promise: *mut perry_runtime::Promise,
     ctx: *mut std::ffi::c_void,
@@ -225,7 +225,7 @@ pub extern "C" fn perry_ffi_promise_reject_deferred(
 /// The in-flight counter (#591) is held for exactly the closure's run and
 /// released even when the job is cancelled or dropped unrun, so the event loop
 /// stays alive until the closure has queued its Promise resolution.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_spawn_blocking(ctx: *mut c_void, invoke: extern "C" fn(*mut c_void)) {
     async_bridge::ensure_pump_registered();
     let ctx_addr = ctx as usize;
@@ -327,7 +327,7 @@ fn spawn_blocking_thread<F: FnOnce() + Send + 'static>(run: F) {
 /// turnloop P4 made this a v1 shim over the v2 [`perry_ffi_pool_turn`]; until
 /// the final tokio lane it also drove a tokio half after the turn. The
 /// signature never changed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_run_pending(budget_ms: u64) {
     async_bridge::ensure_pump_registered();
     pool_turn(budget_ms);
@@ -362,7 +362,7 @@ const POOL_OUTCOME_FAILED: i32 = 2;
 /// accepted job is an outstanding turnloop operation, and
 /// `js_stdlib_has_active_handles` already reports it through
 /// `turnloop_pool::has_pending_jobs`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_pool_submit(
     ctx: *mut c_void,
     run_on_pool: extern "C" fn(*mut c_void),
@@ -405,7 +405,7 @@ pub extern "C" fn perry_ffi_pool_submit(
 /// Best effort (turnloop DESIGN D8): a job the pool already started runs to its
 /// end, and either way exactly one delivery still happens. Returns 0 when the
 /// job is already delivered or unknown.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_pool_cancel(job: u64) -> i32 {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -421,7 +421,7 @@ pub extern "C" fn perry_ffi_pool_cancel(job: u64) -> i32 {
 
 /// `perry_ffi_pool_turn(budget_ms)` — one bounded event-loop turn, so a
 /// synchronous binding polling for a pool result actually collects it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_pool_turn(budget_ms: u64) {
     pool_turn(budget_ms);
 }

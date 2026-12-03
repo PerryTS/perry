@@ -302,7 +302,7 @@ pub(super) fn release_borrows(frame: &mut Frame) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_resource_lift(
     pointer: *mut c_void,
     ty: u32,
@@ -323,7 +323,7 @@ pub unsafe extern "C" fn perry_component_frame_resource_lift(
         frame.add(value)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_resource_lower(
     pointer: *mut c_void,
     slot: u32,
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn perry_component_frame_resource_lower(
 ) -> u32 {
     super::frame::frame(pointer).guard(|frame| lower(frame, slot, ty, owned != 0, local != 0))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_resource_commit(pointer: *mut c_void) {
     super::frame::frame(pointer).guard(commit);
 }

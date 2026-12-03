@@ -5,7 +5,7 @@
 
 use tiny_http::{Header, Method, Response, Server};
 
-extern "C" {
+unsafe extern "C" {
     fn perry_geisterhand_get_registry_json(out_len: *mut usize) -> *mut u8;
     fn perry_geisterhand_free_string(ptr: *mut u8, len: usize);
     fn perry_geisterhand_get_closure(handle: i64, callback_kind: u8) -> f64;
@@ -365,7 +365,7 @@ pub fn run_server(port: u16) {
                             #[cfg(target_os = "windows")]
                             {
                                 // Use raw Win32 FFI — no windows crate dependency needed
-                                extern "system" {
+                                unsafe extern "system" {
                                     fn SendMessageW(
                                         hwnd: usize,
                                         msg: u32,
@@ -384,7 +384,7 @@ pub fn run_server(port: u16) {
                             let closure =
                                 unsafe { perry_geisterhand_get_closure(handle, CB_ON_CHANGE) };
                             if closure != 0.0 {
-                                extern "C" {
+                                unsafe extern "C" {
                                     fn js_string_from_bytes(ptr: *const u8, len: usize) -> *mut u8;
                                     fn js_nanbox_string(ptr: i64) -> f64;
                                 }

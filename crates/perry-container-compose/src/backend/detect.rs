@@ -180,7 +180,7 @@ async fn probe_candidate(name: &str) -> std::result::Result<Box<dyn ContainerBac
             // succeeding?" can confirm what was found. Stored in
             // PERRY_CONTAINER_BACKEND_VERSION for diagnostic consumers.
             if let Ok(s) = std::str::from_utf8(&out.stdout) {
-                std::env::set_var("PERRY_CONTAINER_BACKEND_VERSION", s.trim());
+                unsafe { std::env::set_var("PERRY_CONTAINER_BACKEND_VERSION", s.trim()) };
             }
             Ok(Box::new(CliBackend::new(
                 bin,

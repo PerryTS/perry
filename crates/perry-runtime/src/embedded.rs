@@ -157,7 +157,7 @@ fn perry_virtual_key(path: &str) -> Option<(String, String)> {
 /// # Safety
 /// `name_ptr`/`bytes_ptr` must point at valid, immortal byte ranges of the
 /// given lengths (they always do — the compiler emits binary `.rodata`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_embedded_asset(
     name_ptr: *const u8,
     name_len: usize,
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn js_register_embedded_asset(
 ///
 /// # Safety
 /// Same immortal byte-range contract as [`js_register_embedded_asset`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_embedded_text_asset(
     name_ptr: *const u8,
     name_len: usize,
@@ -250,7 +250,7 @@ pub const PERRY_VFS_INVALID_UTF8: PerryVfsStatus = 3;
 /// # Safety
 /// A non-null `path` must point to `path_len` readable bytes. Output pointers,
 /// if non-null, must each point to writable storage for one pointer/length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_vfs_read_file_v1(
     path: *const u8,
     path_len: usize,
@@ -467,7 +467,7 @@ fn set_field(obj: *mut ObjectHeader, name: &str, value: f64) {
 /// namespace dispatch (`perry.map`), so a callable that returns a real array —
 /// on which normal array methods then dispatch — is the robust shape. Returns
 /// the raw `*mut ArrayHeader`; the native dispatch layer NaN-boxes it (NR_PTR).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_embedded_files() -> *mut crate::array::ArrayHeader {
     let assets = snapshot();
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -532,7 +532,7 @@ fn throw_embed_not_found(path: &str) -> ! {
 /// `import { readEmbedded } from "perry"`. Reads an embedded asset by virtual
 /// path (`$perryfs/...`) or embed-relative key and returns its bytes as a
 /// `Buffer`. Throws an `Error` when the asset is not found.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_read_embedded(path_value: f64) -> *mut crate::buffer::BufferHeader {
     let path = match unsafe { crate::fs::decode_path_value(path_value) } {
         Some(p) => p,
@@ -557,7 +557,7 @@ pub extern "C" fn js_perry_read_embedded(path_value: f64) -> *mut crate::buffer:
 }
 
 // Keep the FFI symbols external under the thin-LTO + `strip=true` release
-// profile. A `#[no_mangle] pub extern "C"` alone is internalized and
+// profile. A `#[unsafe(no_mangle)] pub extern "C"` alone is internalized and
 // dead-stripped; only individual `#[used]` typed fn-pointer statics survive
 // (see the note in `typed_feedback/trace.rs`). `js_register_embedded_asset` is
 // called only from the generated C constructor, and `js_perry_read_embedded`

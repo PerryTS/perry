@@ -31,7 +31,7 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
@@ -546,7 +546,7 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
 /// we read it through the runtime helpers `js_array_get_length` /
 /// `js_array_get_element`. Empty array clears the allowlist.
 pub fn set_allowed_domains(handle: i64, domains_arr_handle: i64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_get_length(arr: i64) -> i64;
         fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
     }

@@ -24,7 +24,7 @@ use perry_runtime::value::JSValue;
 
 use super::{get_object_field_from_value, string_value_to_string};
 
-extern "C" {
+unsafe extern "C" {
     fn js_url_file_url_to_path(url: f64, options: f64) -> f64;
 }
 
@@ -36,7 +36,7 @@ static WORKER_ENTRIES: LazyLock<RwLock<HashMap<PathBuf, usize>>> =
 ///
 /// # Safety
 /// `path_ptr` must point to `path_len` valid UTF-8 bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_worker_threads_register_entry(
     path_ptr: *const u8,
     path_len: i64,
@@ -58,12 +58,12 @@ pub unsafe extern "C" fn js_worker_threads_register_entry(
 /// `new Worker(filename, options)` when the compiler could not pick the entry
 /// at the call site. Normalizes `filename` as Node does, finds the compiled
 /// entry and starts it, or throws.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_new_by_spec(filename: f64, options: f64) -> f64 {
     js_worker_threads_worker_new_with_source(filename, options, 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_new_with_source(
     filename: f64,
     options: f64,
@@ -256,7 +256,7 @@ mod tests {
 mod source_tests {
     use super::*;
 
-    extern "C" {
+    unsafe extern "C" {
         fn js_shape_run_static_seed();
     }
 

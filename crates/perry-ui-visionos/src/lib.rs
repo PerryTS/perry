@@ -24,7 +24,7 @@ pub mod state;
 pub mod websocket;
 pub mod widgets;
 
-// FFI surface — same `#[no_mangle] perry_ui_*` / `perry_system_*` /
+// FFI surface — same `#[unsafe(no_mangle)] perry_ui_*` / `perry_system_*` /
 // `perry_media_*` / `hone_*` entry points as the pre-split lib.rs, just
 // regrouped by topic so no single file balloons past ~2k LOC. Each
 // sub-module starts with `use super::*;` so module references resolve

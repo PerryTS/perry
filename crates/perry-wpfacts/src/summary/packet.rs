@@ -101,9 +101,6 @@ pub(crate) enum SharedEntry {
         mapped: Vec<(u32, u32)>,
         restricted: bool,
     },
-    ComputedAccessor {
-        class: String,
-    },
     External,
 }
 
@@ -359,9 +356,6 @@ impl SharedEntry {
                 mapped,
                 restricted,
             } => format!("arguments {local} {strict} {mapped:?} {restricted}"),
-            Self::ComputedAccessor { class } => {
-                format!("computed accessor receiver {class}; result to shared prototype outlet")
-            }
             Self::External => "shared entry/receiver/result".into(),
         }
     }

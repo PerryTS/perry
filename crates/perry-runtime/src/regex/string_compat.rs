@@ -24,8 +24,8 @@ fn run(all: bool, s: *const StringHeader, search: f64, replacement: f64) -> *mut
         .with_mut_ptr::<StringHeader, _>(|text| text)
 }
 macro_rules! string_text {
-    ($name:ident, $all:expr) => {
-        #[no_mangle]
+    ($name:ident, $all:expr_2021) => {
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(
             s: *const StringHeader,
             needle: *const StringHeader,
@@ -36,8 +36,8 @@ macro_rules! string_text {
     };
 }
 macro_rules! string_value {
-    ($name:ident, $all:expr) => {
-        #[no_mangle]
+    ($name:ident, $all:expr_2021) => {
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(
             s: *const StringHeader,
             needle: *const StringHeader,
@@ -48,8 +48,8 @@ macro_rules! string_value {
     };
 }
 macro_rules! regex_text {
-    ($name:ident, $all:expr) => {
-        #[no_mangle]
+    ($name:ident, $all:expr_2021) => {
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(
             s: *const StringHeader,
             re: *const RegExpHeader,
@@ -65,8 +65,8 @@ macro_rules! regex_text {
     };
 }
 macro_rules! regex_value {
-    ($name:ident, $all:expr) => {
-        #[no_mangle]
+    ($name:ident, $all:expr_2021) => {
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(
             s: *const StringHeader,
             re: *const RegExpHeader,
@@ -90,7 +90,7 @@ regex_value!(js_string_replace_regex_fn, false);
 regex_value!(js_string_replace_all_regex_fn, true);
 regex_value!(js_string_replace_regex_dyn, false);
 regex_value!(js_string_replace_all_regex_dyn, true);
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_search_dyn(
     s: *const StringHeader,
     needle: f64,
@@ -98,7 +98,7 @@ pub extern "C" fn js_string_replace_search_dyn(
 ) -> *mut StringHeader {
     run(false, s, needle, replacement)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_all_search_dyn(
     s: *const StringHeader,
     needle: f64,

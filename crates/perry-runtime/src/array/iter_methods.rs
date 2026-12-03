@@ -192,7 +192,7 @@ fn collection_foreach_reroute(arr: *const ArrayHeader, callback: *const ClosureH
 
 /// forEach - call callback(element, index) for each element
 /// Returns nothing (void)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_forEach(arr: *const ArrayHeader, callback: *const ClosureHeader) {
     // #5989: a native Set/Map reaching this fused array entry point runs its
     // own `forEach`. Ordered before `normalize_array_receiver` because that
@@ -303,7 +303,7 @@ pub extern "C" fn js_array_forEach(arr: *const ArrayHeader, callback: *const Clo
 
 /// map - create new array by calling callback(element) on each element
 /// Returns pointer to new array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_map(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
@@ -435,7 +435,7 @@ pub extern "C" fn js_array_map(
 
 /// map for an unused result: preserve callback evaluation order and side
 /// effects without allocating or filling the result array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_map_discard(arr: *const ArrayHeader, callback: *const ClosureHeader) {
     // #8137: a Buffer-backed `Uint8Array` receiver. Perry's
     // `new Uint8Array([…])` is a `BufferHeader`, absent from the typed-array
@@ -525,7 +525,7 @@ pub extern "C" fn js_array_map_discard(arr: *const ArrayHeader, callback: *const
 
 /// filter - create new array with elements where callback(element) returns truthy
 /// Returns pointer to new array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_filter(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
@@ -634,7 +634,7 @@ pub extern "C" fn js_array_filter(
 
 /// find - find first element that matches callback(element) => true
 /// Returns the element as f64, or undefined if not found.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_find(arr: *const ArrayHeader, callback: *const ClosureHeader) -> f64 {
     // #8137: a Buffer-backed `Uint8Array` receiver. Perry's
     // `new Uint8Array([…])` is a `BufferHeader`, absent from the typed-array
@@ -708,7 +708,7 @@ pub extern "C" fn js_array_find(arr: *const ArrayHeader, callback: *const Closur
 
 /// findIndex - find index of first element that matches callback(element) => true
 /// Returns the index as i32, or -1 if not found
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_findIndex(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
@@ -783,7 +783,7 @@ pub extern "C" fn js_array_findIndex(
 }
 
 /// findLast - like find but iterates from the end
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_find_last(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
@@ -843,7 +843,7 @@ pub extern "C" fn js_array_find_last(
 }
 
 /// findLastIndex - like findIndex but iterates from the end
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_find_last_index(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
@@ -901,7 +901,7 @@ pub extern "C" fn js_array_find_last_index(
 }
 
 /// at - element access supporting negative indices (arr.at(-1) = last)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
     // 23.1.3.1 step 3 / 23.2.3.1: ToIntegerOrInfinity( index ) runs an object
     // operand's `valueOf` before the receiver is read; the typed-array and
@@ -959,7 +959,7 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
 
 /// some - returns true if any element matches callback(element) => true
 /// Returns TAG_TRUE or TAG_FALSE as f64
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_some(arr: *const ArrayHeader, callback: *const ClosureHeader) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -1043,7 +1043,7 @@ pub extern "C" fn js_array_some(arr: *const ArrayHeader, callback: *const Closur
 /// call the body without rebuilding closure dispatch state. Non-Array
 /// receivers retain the generic path so Buffer, TypedArray, and array-like
 /// semantics remain centralized in [`js_array_some`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_some_captureless(
     original_arr: *const ArrayHeader,
     callback_info: *const crate::closure::JsFunctionInfo,
@@ -1130,7 +1130,7 @@ pub extern "C" fn js_array_some_captureless(
 
 /// every - returns true if all elements match callback(element) => true
 /// Returns TAG_TRUE or TAG_FALSE as f64
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_every(arr: *const ArrayHeader, callback: *const ClosureHeader) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -1209,7 +1209,7 @@ pub extern "C" fn js_array_every(arr: *const ArrayHeader, callback: *const Closu
 
 /// flatMap - map each element to an array, then flatten one level
 /// Returns pointer to new array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_flatMap(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
@@ -1329,7 +1329,7 @@ pub extern "C" fn js_array_flatMap(
 /// reduce - accumulate values using callback(accumulator, element)
 /// initial_ptr is pointer to f64 initial value (null if not provided)
 /// Returns the final accumulated value
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_reduce(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
@@ -1469,7 +1469,7 @@ pub(crate) fn throw_reduce_of_empty() -> ! {
 /// the per-element strings with `","` separators. `locales` / `options` are
 /// forwarded verbatim to each element method (omitted args are passed as
 /// `undefined`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_to_locale_string(
     arr: *const ArrayHeader,
     locales: f64,
@@ -1645,7 +1645,7 @@ fn throw_not_a_function(rendered: String) -> ! {
 /// resolved `ClosureHeader*` (as `i64`) for callable values, or throws a
 /// `TypeError` with V8's standard `<typeof> <value> is not a function`
 /// message. Used by every iteration method except `map`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_validate_array_callback(cb_boxed: f64) -> i64 {
     if let Some(p) = resolve_callback_ptr(cb_boxed) {
         return p;
@@ -1661,7 +1661,7 @@ static KEEP_VALIDATE_ARRAY_CALLBACK: extern "C" fn(f64) -> i64 = js_validate_arr
 /// [`js_validate_array_callback`] except that, for a typed-array receiver, the
 /// non-callable message uses `%TypedArray%.prototype.map`'s distinct rendering
 /// (no `typeof` prefix). Takes the receiver handle so it can pick the format.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_validate_array_map_callback(arr: i64, cb_boxed: f64) -> i64 {
     if let Some(p) = resolve_callback_ptr(cb_boxed) {
         return p;

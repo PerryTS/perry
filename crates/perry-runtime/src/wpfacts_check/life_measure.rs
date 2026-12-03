@@ -85,7 +85,7 @@ struct Sample {
     next: u8,
     /// Boundaries that apply (bit per boundary).
     applies: u8,
-    gen: u32,
+    r#gen: u32,
     old: bool,
     reached: bool,
     holder: u8,
@@ -209,7 +209,7 @@ impl Measure {
     fn live(&self, (i, g): (u32, u32)) -> bool {
         self.samples
             .get(i as usize)
-            .is_some_and(|s| s.gen == g && s.next != DONE)
+            .is_some_and(|s| s.r#gen == g && s.next != DONE)
     }
 
     fn bnd(&mut self, i: u32, b: usize) -> (&mut Bnd, Sample) {
@@ -280,7 +280,7 @@ impl Measure {
         self.samples[i as usize].dyn_ = 0;
         if keep_turn {
             self.samples[i as usize].next = TURN as u8;
-            let g = s.gen;
+            let g = s.r#gen;
             self.turn.push((i, g));
         } else {
             self.release(i);
@@ -297,7 +297,7 @@ impl Measure {
         let s = &mut self.samples[i as usize];
         s.dyn_ = 0;
         s.next = DONE;
-        s.gen = s.gen.wrapping_add(1);
+        s.r#gen = s.r#gen.wrapping_add(1);
         self.free.push(i);
     }
 
@@ -317,7 +317,7 @@ impl Measure {
     /// activation below it, turn on the turn list.
     fn file(&mut self, i: u32, own: Option<usize>) {
         let b = self.samples[i as usize].next as usize;
-        let key = (i, self.samples[i as usize].gen);
+        let key = (i, self.samples[i as usize].r#gen);
         match (b, own) {
             (ITER | RET, Some(a)) => self.acts[a].pend.push(key),
             (ITER, None) => self.root.push(key),
@@ -490,7 +490,7 @@ fn take_loops(k: usize) -> (Vec<(u32, u32, u8)>, usize, usize) {
 fn dyn_live(m: &Measure, &(i, g, bit): &(u32, u32, u8)) -> bool {
     m.samples
         .get(i as usize)
-        .is_some_and(|s| s.gen == g && s.next != DONE && s.dyn_ & bit != 0)
+        .is_some_and(|s| s.r#gen == g && s.next != DONE && s.dyn_ & bit != 0)
 }
 
 /// After the collection (`ran`: `Some(true)` when it ran): a dynamic sample
@@ -747,7 +747,7 @@ pub(super) fn full_marked() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
     let fp = caller_fp();
@@ -830,7 +830,7 @@ pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
             m.samples.push(Sample::default());
             (m.samples.len() - 1) as u32
         });
-        let gen = m.samples[i as usize].gen;
+        let r#gen = m.samples[i as usize].r#gen;
         m.samples[i as usize] = Sample {
             site: site as u64,
             addr,
@@ -839,7 +839,7 @@ pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
             loop_id: loop_id as u64,
             next: 0,
             applies,
-            gen,
+            r#gen,
             old: !crate::arena::pointer_in_nursery(addr),
             reached: false,
             holder: 6,
@@ -853,7 +853,7 @@ pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
             if l.fp < fp || found == 2 {
                 continue;
             }
-            l.pend.push((i, gen, 1 << found));
+            l.pend.push((i, r#gen, 1 << found));
             found += 1;
         }
         m.samples[i as usize].dyn_ = (1u8 << found) - 1;
@@ -882,7 +882,7 @@ pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_enter(body: i64) {
     let fp = caller_fp();
@@ -903,7 +903,7 @@ pub extern "C" fn perry_life_enter(body: i64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_return() {
     let fp = caller_fp();
@@ -919,7 +919,7 @@ pub extern "C" fn perry_life_return() {
 }
 
 /// A `try` is entered: the activation depth its handler restores.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_depth() -> i64 {
     table(|t| (t.measure.acts.len() as u64 | (t.measure.loops.len() as u64) << 32) as i64)
@@ -928,7 +928,7 @@ pub extern "C" fn perry_life_depth() -> i64 {
 
 /// An iteration of the loop `id` begins (its body's statement list starts).
 /// Never collects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_loop(id: i64) {
     let fp = caller_fp();
@@ -951,7 +951,7 @@ pub extern "C" fn perry_life_loop(id: i64) {
 /// deeper than it left on the throw without its return hook. Their
 /// boundaries are decided now, `late` (an inlined body shares its caller's
 /// frame, so the frame pointer alone cannot tell these apart).
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_catch(depth: i64) {
     let loops = (depth as u64 >> 32) as usize;
@@ -967,7 +967,7 @@ pub extern "C" fn perry_life_catch(depth: i64) {
     end_loops(loops);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_iter(loop_id: i64) {
     let fp = caller_fp();
@@ -1008,7 +1008,7 @@ pub extern "C" fn perry_life_iter(loop_id: i64) {
             let Some(s) = m.samples.get(i as usize) else {
                 return false;
             };
-            if s.gen != g || s.next == DONE {
+            if s.r#gen != g || s.next == DONE {
                 return false;
             }
             if s.next as usize == ITER && s.loop_id == loop_id as u64 {
@@ -1041,7 +1041,7 @@ pub extern "C" fn perry_life_iter(loop_id: i64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_turn() {
     if super::life_regions::on() {

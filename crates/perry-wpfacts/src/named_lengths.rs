@@ -48,10 +48,10 @@
 //! line per `Arr` local: `verdict=named`, or `refused=<why>`.
 
 use crate::bindings::{ModuleBindings, Rep};
-use crate::gen::Gen;
 use crate::held_lengths::{call_fn, site_fn};
 use crate::model::{FnIdx, NodeId, ThisArg, Tok, NO_FN, NO_NODE};
 use crate::pts::FxHashMap;
+use crate::r#gen::Gen;
 
 /// `PERRY_FACTS_NAMED_LENGTHS=0` turns the fact off.
 pub fn enabled() -> bool {
@@ -69,12 +69,11 @@ type Event = (Option<FnIdx>, NodeId);
 pub(crate) fn collect(
     g: &Gen<'_>,
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: bool,
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !m.named_lengths || m.aborted || m.unit_mode || interpreted {
+    if !m.named_lengths || m.aborted || m.unit_mode {
         return;
     }
     // A marker stands for values that are not in the node that holds it:

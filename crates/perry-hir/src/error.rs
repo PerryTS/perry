@@ -44,7 +44,7 @@ impl std::error::Error for LowerError {}
 /// Usage: `lower_bail!(some_ast_node.span, "unsupported thing: {}", detail);`
 #[macro_export]
 macro_rules! lower_bail {
-    ($span:expr, $($arg:tt)*) => {
+    ($span:expr_2021, $($arg:tt)*) => {
         return ::std::result::Result::Err(::anyhow::Error::new(
             $crate::error::LowerError::new(format!($($arg)*), $span),
         ))

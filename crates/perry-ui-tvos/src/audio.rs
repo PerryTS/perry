@@ -104,7 +104,7 @@ thread_local! {
     static EMA_DB: RefCell<f64> = RefCell::new(0.0);
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     fn js_array_create() -> i64;
     fn js_array_push_f64(array_ptr: i64, value: f64);

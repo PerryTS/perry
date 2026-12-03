@@ -1,5 +1,6 @@
 //! `ReadableStreamDefaultController`: `enqueue()`, `close()`, `error()`, `desiredSize`, and queuing-strategy size validation.
 
+use super::state;
 use super::{
     build_iter_result, byob, close_pending, controller_stream_id, error_pending,
     is_byte_stream_enqueue_chunk, js_closure_call1, js_promise_reject, js_promise_resolve, native,
@@ -30,10 +31,10 @@ pub(super) unsafe fn error_readable_stream(stream_id: usize, reason_bits: u64) {
         match rs_rec(RsRef(stream_id)).as_deref_mut() {
             Some(s) => {
                 s.state = ReadableState::Errored;
-                s.error_value = reason_bits;
-                s.pending_error_after_chunks = None;
+                s.set_error_value(reason_bits);
+                s.set_pending_error_after_chunks(None);
                 s.clear_chunks();
-                s.reader_handle
+                s.reader_handle()
             }
             None => return,
         }
@@ -63,7 +64,7 @@ pub(super) fn readable_controller_enqueue_error(stream_id: usize) -> Option<&'st
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     stream_handle: f64,
     chunk: f64,
@@ -112,10 +113,10 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     let (popped, strategy_size_cb) = {
         match rs_rec(RsRef(id)).as_deref_mut() {
             Some(s) if s.state == ReadableState::Readable => {
-                if let Some(p) = s.pending_reads.pop_front() {
+                if let Some(p) = s.shift_read_request() {
                     (Some(p), 0)
                 } else {
-                    (None, s.strategy_size_cb)
+                    (None, s.strategy_size_cb())
                 }
             }
             _ => return f64::from_bits(TAG_UNDEFINED),
@@ -129,20 +130,24 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     } else {
         // Per spec the strategy's size(chunk) runs once at enqueue time; the
         // result is the chunk's contribution to desiredSize accounting.
-        let size = if strategy_size_cb != 0 {
+        let (size, id, chunk_bits) = if strategy_size_cb != 0 {
+            // size() is JS: the stream and the chunk are rooted across it.
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let held = state::Held::new(&scope, id);
+            let chunk_root = scope.root_nanbox_u64(chunk_bits);
             let size = readable_strategy_size_to_number(js_closure_call1(
                 strategy_size_cb as *const ClosureHeader,
                 perry_runtime::closure::plain_call_receiver(),
                 chunk,
             ));
             if size.is_nan() || size < 0.0 || size.is_infinite() {
-                throw_invalid_readable_strategy_size(id, size);
+                throw_invalid_readable_strategy_size(held.id(), size);
             }
-            size
+            (size, held.id(), chunk_root.get_nanbox_u64())
         } else if is_byte_stream {
-            byob::chunk_byte_length(chunk_bits)
+            (byob::chunk_byte_length(chunk_bits), id, chunk_bits)
         } else {
-            1.0
+            (1.0, id, chunk_bits)
         };
         if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
             if s.state == ReadableState::Readable {
@@ -153,7 +158,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_close(stream_handle: f64) -> f64 {
     let id = controller_stream_id(stream_handle);
     if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
@@ -182,14 +187,14 @@ pub unsafe extern "C" fn js_readable_stream_controller_close(stream_handle: f64)
         if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
             if s.state == ReadableState::Readable {
                 s.state = ReadableState::Closed;
-                s.pending_error_after_chunks = None;
+                s.set_pending_error_after_chunks(None);
             }
         }
     }
     // Reader.closed promise resolves when stream closes and queue empties.
     let (queue_empty, reader_id) = {
         match rs_rec(RsRef(id)).as_deref() {
-            Some(s) => (s.chunks.is_empty(), s.reader_handle),
+            Some(s) => (s.chunks_empty(), s.reader_handle()),
             None => (true, None),
         }
     };
@@ -207,7 +212,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_close(stream_handle: f64)
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_error(
     stream_handle: f64,
     reason: f64,
@@ -222,7 +227,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_error(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_desired_size(stream_handle: f64) -> f64 {
     let id = controller_stream_id(stream_handle);
     match rs_rec(RsRef(id)).as_deref() {

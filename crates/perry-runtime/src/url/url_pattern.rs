@@ -232,13 +232,13 @@ fn value_to_parts(input: f64, base: f64) -> Option<UrlPatternParts> {
     parts_from_string(&input_string, base_string.as_deref())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_pattern_new(input: f64, base: f64) -> *mut ObjectHeader {
     let parts = value_to_parts(input, base).unwrap_or_else(|| throw_invalid_url_pattern());
     create_url_pattern_object(parts)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_pattern_constructor_call(_input: f64, _base: f64) -> f64 {
     crate::fs::validate::throw_type_error_with_code(
         "Cannot call constructor without `new`",
@@ -397,12 +397,12 @@ fn build_exec_result(result: MatchResult) -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_pattern_test(pattern: *mut ObjectHeader, input: f64, base: f64) -> f64 {
     bool_value(exec_match(pattern, input, base).is_some())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_pattern_exec(pattern: *mut ObjectHeader, input: f64, base: f64) -> f64 {
     match exec_match(pattern, input, base) {
         Some(result) => build_exec_result(result),

@@ -101,7 +101,7 @@ pub(crate) fn runtime_bucket_install_symbol(name: &str) -> Option<&'static str> 
 
 /// All dispatch-install symbols + the dynamic fallback — declared so codegen can
 /// emit calls to them.
-#[allow(dead_code)] // consumed only by codegen configurations that emit dispatch declarations
+#[cfg(test)] // the tests read it, and `scripts/link_absence.py` reads its source
 pub(crate) const NM_INSTALL_SYMBOLS: &[&str] = &[
     "js_nm_install_assert",
     "js_nm_install_async_hooks",
@@ -184,27 +184,6 @@ pub(crate) fn native_namespace_submodule_key(name: &str) -> Option<&'static str>
         _ => None,
     }
 }
-
-#[allow(dead_code)] // consumed only by codegen configurations that emit dispatch declarations
-pub(crate) const NM_SUBMOD_INSTALL_SYMBOLS: &[&str] = &[
-    "js_node_submod_install_vm",
-    "js_node_submod_install_timers",
-    "js_node_submod_install_timers_promises",
-    "js_node_submod_install_fs_promises",
-    "js_node_submod_install_readline_promises",
-    "js_node_submod_install_stream_promises",
-    "js_node_submod_install_stream_consumers",
-    "js_node_submod_install_stream_web",
-    "js_node_submod_install_hono_jsx_server",
-    "js_node_submod_install_hono_jsx_streaming",
-    "js_node_submod_install_sys",
-    "js_node_submod_install_diagnostics_channel",
-    "js_node_submod_install_trace_events",
-    "js_node_submod_install_test",
-    "js_node_submod_install_test_reporters",
-    "js_node_submod_install_all",
-    "js_node_submod_enable_install_all",
-];
 
 /// A native module used as a whole value must expose its object-valued builtin
 /// submodules too. Derive those edges from the same public export manifest as

@@ -78,7 +78,7 @@ static CANVAS_IMAGE_SIZES: LazyLock<Mutex<HashMap<i64, (f64, f64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static NEXT_IMAGE_HANDLE: AtomicI64 = AtomicI64::new(1);
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(data: *const u8, len: u32) -> *mut c_void;
     fn js_nanbox_string(ptr: i64) -> f64;
     fn js_promise_rejected(reason: f64) -> *mut c_void;

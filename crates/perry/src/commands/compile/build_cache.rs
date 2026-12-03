@@ -13,7 +13,7 @@ use super::{
         gc_collector_diagnostics_requested, gc_diagnostics_requested, gc_instruments_requested,
         gc_trace_requested, hot_diag_requested,
     },
-    BuildCacheStats, CompilationContext, CompileArgs, CompileResult, LinkCacheStats,
+    BuildCacheStats, CompilationContext, CompileArgs, CompileResult,
 };
 
 const BUILD_CACHE_MANIFEST_VERSION: u32 = 3;
@@ -437,17 +437,6 @@ impl BuildCacheProbe {
             bundle_id: None,
             is_dylib: false,
             codegen_cache_stats: None,
-            link_cache_stats: Some(LinkCacheStats {
-                linked: false,
-                skipped: true,
-                object_fingerprints_used: 0,
-                object_files_hashed: 0,
-                external_inputs_hashed: 0,
-            }),
-            build_cache_stats: Some(BuildCacheStats {
-                hit: true,
-                reason: "manifest-match".to_string(),
-            }),
         }
     }
 

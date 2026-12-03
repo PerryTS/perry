@@ -68,7 +68,7 @@ const fn decimal_bytes<const N: usize>(mut value: u64) -> [u8; N] {
 }
 
 macro_rules! decimal_literal {
-    ($value:expr) => {{
+    ($value:expr_2021) => {{
         const BYTES: [u8; decimal_len($value)] = decimal_bytes($value);
         match std::str::from_utf8(&BYTES) {
             Ok(literal) => literal,

@@ -66,10 +66,26 @@ impl<'a> Gen<'a> {
                 self.name_fold_call(r, "WeakRef", "deref", vec![], out);
                 out
             }
+            // FR-HOST (ECMA-262 26.2.1.1, 9.13 CleanupFinalizationRegistry;
+            // perry weakref.rs `queue_pending_finalization_callbacks_after_gc`):
+            // the registry keeps the cleanup callback, and the host later
+            // calls it as a tick job (`js_queue_next_tick_args`) with `this`
+            // undefined and one argument: a held value a `register` of this
+            // registry kept (`[[held]]`, the realm declaration of
+            // `FinalizationRegistry.prototype.register`), never a target or a
+            // token. Its throw goes to the host (HostReportErrors), not to the
+            // construct.
             Expr::FinalizationRegistryNew(cb) => {
                 let c = self.expr(fx, cb);
-                self.to_sink(c, "FinalizationRegistry callback");
-                self.bobj(mi, "FinalizationRegistry").1
+                let (t, n) = self.bobj(mi, "FinalizationRegistry");
+                let a = crate::builtins::internal_atom(&mut self.m, "held");
+                let held = self.m.field_r(t, a);
+                let arg = self.tmp("finreg-held");
+                self.m.edge(held, arg);
+                let (id, _) = self.new_call(ThisArg::Undef, vec![arg], vec![]);
+                self.m.calls[id as usize].region = self.m.host_report;
+                self.m.cons(c, Cons::Call { call: id });
+                n
             }
             Expr::FinalizationRegistryRegister {
                 registry,
@@ -82,8 +98,10 @@ impl<'a> Gen<'a> {
                 // (the weak collections' route).
                 let t = self.expr(fx, target);
                 self.m.identity(t, IdentityRoute::Collection);
+                // The held value is the registry's: the fold's call runs the
+                // declared `register` on a registry (it keeps the value in
+                // `[[held]]`) and the receiver's own method on any other.
                 let h = self.expr(fx, held);
-                self.to_sink(h, "FinalizationRegistry held value");
                 let k = match token {
                     Some(k) => {
                         let k = self.expr(fx, k);
@@ -93,6 +111,7 @@ impl<'a> Gen<'a> {
                     None => self.prim_node(prim::UNDEF),
                 };
                 if !self.name_folds {
+                    self.to_sink(h, "FinalizationRegistry held value");
                     return self.prim_node(prim::UNDEF);
                 }
                 let out = self.tmp("finreg-register");
@@ -192,7 +211,7 @@ impl<'a> Gen<'a> {
                 let kn = self.expr(fx, k);
                 self.to_property_key(kn);
                 // A for-in run's key is the one property described.
-                let key = self.for_in_key_of(mi, k).unwrap_or(NO_NODE);
+                let key = self.for_in_key_of(mi, k).unwrap_or(kn);
                 let d = self.descriptor_of(mi, on, key);
                 // 20.1.2.8 / 28.1.7: an absent property gives `undefined`.
                 self.m.add_prim(d, prim::UNDEF);
@@ -656,33 +675,33 @@ impl<'a> Gen<'a> {
                 // function is never constructed (`new g()` throws), so the
                 // instance template's birth keys are never read. Every token
                 // of the step function (one per closure context) has it.
-                let publish = |gen: &mut Self| {
+                let publish = |r#gen: &mut Self| {
                     let g = fx.f;
-                    let tm = gen.m.fn_inst_template(g);
-                    let p = gen.m.tok(TokKind::Proto(tm));
-                    let gt = gen.m.funcs[g as usize].token;
-                    let pa = gen.m.atom("prototype");
-                    let gf = gen.m.field(gt, pa);
-                    gen.m.add_tok(gf, p);
+                    let tm = r#gen.m.fn_inst_template(g);
+                    let p = r#gen.m.tok(TokKind::Proto(tm));
+                    let gt = r#gen.m.funcs[g as usize].token;
+                    let pa = r#gen.m.atom("prototype");
+                    let gf = r#gen.m.field(gt, pa);
+                    r#gen.m.add_tok(gf, p);
                     // Every token of `g` (one per closure context, made later by
                     // `closure_tok`) feeds its own `prototype` field here.
-                    let gp = match gen.m.funcs[g as usize].gen_fn_protos {
+                    let gp = match r#gen.m.funcs[g as usize].gen_fn_protos {
                         Some(n) => n,
                         None => {
-                            let n = gen.m.node_l("gen-fn-protos");
-                            gen.m.funcs[g as usize].gen_fn_protos = Some(n);
+                            let n = r#gen.m.node_l("gen-fn-protos");
+                            r#gen.m.funcs[g as usize].gen_fn_protos = Some(n);
                             n
                         }
                     };
-                    gen.m.edge(gf, gp);
-                    for t in gen.m.nodes[o as usize].pts.to_sorted() {
-                        if let TokKind::Func(f, _) = gen.m.toks[t as usize] {
-                            gen.m.funcs[f as usize].gen_proto = Some(gp);
-                            gen.m.funcs[f as usize].gen_async = *is_async;
+                    r#gen.m.edge(gf, gp);
+                    for t in r#gen.m.nodes[o as usize].pts.to_sorted() {
+                        if let TokKind::Func(f, _) = r#gen.m.toks[t as usize] {
+                            r#gen.m.funcs[f as usize].gen_proto = Some(gp);
+                            r#gen.m.funcs[f as usize].gen_async = *is_async;
                             // A chain made before this link (`proto_node` seeds
                             // later ones from `gen_proto`).
-                            if let Some(&pn) = gen.m.proto_node.get(&t) {
-                                gen.m.edge(gp, pn);
+                            if let Some(&pn) = r#gen.m.proto_node.get(&t) {
+                                r#gen.m.edge(gp, pn);
                             }
                         }
                     }
@@ -1282,7 +1301,7 @@ impl<'a> Gen<'a> {
     ///   of `emit` on `process`, called with the Worker.
     ///
     /// Listener registration and `postMessage` are the Worker methods of
-    /// `bobj_method` (builtins/collections.rs `worker_method`).
+    /// `bobj_method` (builtins/collections/builtin_objects.rs `worker_method`).
     fn worker_host(&mut self, mi: u32, t: Tok, n: NodeId) {
         let tree = self.message_clone_tree(mi);
         let pa = crate::builtins::worker_slot_atom(&mut self.m, "WorkerPayload");

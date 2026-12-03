@@ -209,7 +209,7 @@ pub(crate) fn typed_array_to_string_tag_name(value: f64) -> Option<&'static str>
 /// `Object.prototype.toString.call(x)` — returns `[object <tag>]` where
 /// `<tag>` is read from the value's class-level `Symbol.toStringTag` getter
 /// if registered, otherwise `Object` (matching Node for plain objects).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_to_string(value: f64) -> f64 {
     object_prototype_to_string(value)
 }

@@ -232,7 +232,7 @@ impl Declarations {
             .collect();
         let named = shapes.len();
         for entry in crate::native_effects::realm() {
-            if entry.kind == perry_hir::realm_manifest::RealmKind::Constructor {
+            if crate::native_effects::constructible(entry) {
                 if let Ok(i) = shapes.binary_search_by_key(&entry.name, |s| s.name) {
                     if let Some(native) = shapes[i].native.as_mut() {
                         native.constructible = true;

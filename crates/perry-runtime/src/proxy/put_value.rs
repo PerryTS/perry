@@ -5,7 +5,7 @@ use super::*;
 /// (target, key, value) and return TAG_TRUE (the trap's return value is
 /// ignored by the default test semantics since we echo `value`). Otherwise
 /// forward to the target directly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_set(proxy_boxed: f64, key: f64, value: f64) -> f64 {
     let tag = key.to_bits() & crate::value::TAG_MASK;
     if tag == crate::value::STRING_TAG

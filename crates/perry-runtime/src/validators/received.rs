@@ -594,7 +594,7 @@ pub fn throw_type_error_with_code(message: &str, code: &'static str) -> ! {
 ///
 /// `name_ptr`/`name_len` must describe a valid UTF-8 byte range (typically a
 /// `&'static str`). Callers pass `"listener"`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_validate_event_listener(
     listener_bits: i64,
     name_ptr: *const u8,

@@ -48,7 +48,7 @@ fn call_kinds(ctx: &FnCtx<'_>, e: &Expr) -> Option<u16> {
     else {
         return None;
     };
-    if ctx.wpfacts_off || ctx.wpfacts.interp_guard {
+    if ctx.wpfacts_off {
         return None;
     }
     ctx.wpfacts

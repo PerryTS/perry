@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 /// Create a workload graph
 /// FFI: js_workload_graph(name: *const StringHeader, nodes_json: *const StringHeader) -> *const StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_graph(
     name_ptr: *const StringHeader,
     nodes_json_ptr: *const StringHeader,
@@ -35,7 +35,7 @@ pub unsafe extern "C" fn js_workload_graph(
 
 /// Create a workload node
 /// FFI: js_workload_node(name: *const StringHeader, spec_json: *const StringHeader) -> *const StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_node(
     name_ptr: *const StringHeader,
     spec_json_ptr: *const StringHeader,
@@ -64,7 +64,7 @@ pub unsafe extern "C" fn js_workload_node(
 
 /// Run a workload graph
 /// FFI: js_workload_runGraph(graph_json: *const StringHeader, opts_json: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_runGraph(
     graph_json_ptr: *const StringHeader,
     opts_json_ptr: *const StringHeader,
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn js_workload_runGraph(
 
 /// Inspect a workload graph
 /// FFI: js_workload_inspectGraph(handle_id: i64) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_inspectGraph(handle_id: i64) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let id = handle_id as u64;
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn js_workload_inspectGraph(handle_id: i64) -> *mut Promis
 
 /// Stop and remove a workload graph
 /// FFI: js_workload_handle_down(handle_id: i64, force: i32) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_handle_down(handle_id: i64, force: i32) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let id = handle_id as u64;
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn js_workload_handle_down(handle_id: i64, force: i32) -> 
 
 /// Get status of a workload graph
 /// FFI: js_workload_handle_status(handle_id: i64) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_handle_status(handle_id: i64) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let id = handle_id as u64;
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn js_workload_handle_status(handle_id: i64) -> *mut Promi
 
 /// Get logs from a workload node
 /// FFI: js_workload_handle_logs(handle_id: i64, node_id: *const StringHeader, tail: i32) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_handle_logs(
     handle_id: i64,
     node_id_ptr: *const StringHeader,
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn js_workload_handle_logs(
 
 /// Execute command in a workload node
 /// FFI: js_workload_handle_exec(handle_id: i64, node_id: *const StringHeader, cmd_json: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_handle_exec(
     handle_id: i64,
     node_id_ptr: *const StringHeader,
@@ -256,7 +256,7 @@ pub unsafe extern "C" fn js_workload_handle_exec(
 
 /// Get process status of a workload graph
 /// FFI: js_workload_handle_ps(handle_id: i64) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_handle_ps(handle_id: i64) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let id = handle_id as u64;
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn js_workload_handle_ps(handle_id: i64) -> *mut Promise {
 
 /// Get graph JSON from workload handle
 /// FFI: js_workload_handle_graph(handle_id: i64) -> *const StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_handle_graph(handle_id: i64) -> *const StringHeader {
     let id = handle_id as u64;
     let engine = match types::WORKLOAD_HANDLES.get().and_then(|m| m.get(&id)) {

@@ -16,7 +16,7 @@ impl Embedding for Runtime {
         crate::event_pump::component_turn_and_take(operations, closing, timeout)
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_component_io_ops() -> *const perry_abi::component_io::Ops {
     &Provider::<Runtime>::OPS
 }

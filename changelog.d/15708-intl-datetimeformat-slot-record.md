@@ -1,0 +1,1 @@
+`Intl.DateTimeFormat` keeps its internal slots in its slot record, as `Intl.NumberFormat` and `Intl.Collator` do: an instance has no own keys, `format` is only the prototype getter, and `class X extends Intl.DateTimeFormat` constructs without throwing `Cannot set property format`.

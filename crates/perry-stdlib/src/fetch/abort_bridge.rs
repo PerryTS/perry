@@ -26,7 +26,7 @@ use std::cell::RefCell;
 
 unsafe extern "C" {
     // `js_fetch_take_pending_signal` lives in perry-runtime's private
-    // `object::global_fetch` module, so it is reached as a `#[no_mangle]`
+    // `object::global_fetch` module, so it is reached as a `#[unsafe(no_mangle)]`
     // extern rather than by Rust path.
     fn js_fetch_take_pending_signal() -> f64;
 }
@@ -42,7 +42,7 @@ unsafe extern "C" {
 /// signal is live and kept rooted (`visit_abort_reasons`) until each request
 /// it aborted here has settled. A request another thread runs for this agent
 /// (posted) settles there and rejects with an `AbortError`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_notify_signal_aborted(signal_ptr: i64) {
     let signal = signal_ptr as *mut perry_runtime::ObjectHeader;
     let bits = perry_runtime::event_target_hook_slots::js_abort_signal_reason(signal).to_bits();

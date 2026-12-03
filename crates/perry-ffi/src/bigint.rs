@@ -22,7 +22,7 @@
 
 use crate::{BigIntHeader, JsValue};
 
-extern "C" {
+unsafe extern "C" {
     /// NaN-box a `BigIntHeader` pointer. The runtime owns the BigInt tag,
     /// so a wrapper cannot build this value from `JsValue`'s own
     /// constructors: `from_object_ptr` yields a plain object, and a caller

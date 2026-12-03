@@ -110,7 +110,6 @@ fn claimed_call(
     // call_spread.rs:316) names no site.
     let usable = typed_params()
         && !ctx.wpfacts_off
-        && !ctx.wpfacts.interp_guard
         && ctx.wpfacts.number_calls.contains(&byte_offset);
     usable.then_some(byte_offset)
 }

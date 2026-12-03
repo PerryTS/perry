@@ -13,7 +13,7 @@ use crate::value::JSValue;
 /// counters matching Node's shape (#1376). Linux's `ru_maxrss` is in
 /// kilobytes; macOS/BSD's is in bytes — Node normalizes Linux to bytes,
 /// so we do too. Non-unix targets return zeroed fields.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_resource_usage() -> f64 {
     #[allow(unused_mut)]
     let mut user_cpu: f64 = 0.0;
@@ -101,7 +101,7 @@ pub extern "C" fn js_process_resource_usage() -> f64 {
 
 /// process.title -> string. Returns the value set via the setter, or
 /// falls back to argv[0].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_title() -> f64 {
     use crate::value::JSValue;
     let stored: Option<String> = PROCESS_TITLE.with(|c| c.borrow().clone());
@@ -112,7 +112,7 @@ pub extern "C" fn js_process_title() -> f64 {
 }
 
 /// process.title = value — coerces to string and stores in the cell.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_set_title(value: f64) {
     let ptr = crate::value::js_jsvalue_to_string(value);
     let s = if ptr.is_null() {
@@ -143,7 +143,7 @@ pub extern "C" fn js_process_set_title(value: f64) {
 /// process.umask() -> number. Returns the current file-mode creation mask
 /// without modifying it. POSIX's `umask` syscall has no read-only form, so
 /// we set the mask to 0, capture the previous value, then restore it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_umask() -> f64 {
     #[cfg(unix)]
     unsafe {
@@ -176,7 +176,7 @@ pub extern "C" fn js_process_umask() -> f64 {
 /// An explicit `undefined` is handled at the call site as the read-only
 /// no-argument form (so `js_process_umask` is called instead), matching Node's
 /// `umask(undefined)` no-op-returns-current behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_umask_set(mask: f64) -> f64 {
     // An explicit `undefined` argument is the read-only form (Node:
     // `umask(undefined)` returns the current mask without changing it).

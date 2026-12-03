@@ -117,7 +117,7 @@ impl<'a> Gen<'a> {
             self.list_push(recv, Some(args.len() as u32));
         }
         let a = self.m.atom(call.method);
-        self.folded_site(fx, &crate::gen::variant_name(e), &call.receiver, a, recv);
+        self.folded_site(fx, &crate::r#gen::variant_name(e), &call.receiver, a, recv);
         self.mcall(recv, Key::Named(a), args, vec![])
     }
 
@@ -144,13 +144,22 @@ impl<'a> Gen<'a> {
             form: crate::member_ops::MemberForm::Member,
         });
         if let Some(site) = perry_hir::folded_call::receiver_site(receiver) {
-            self.folded_sites.push(crate::gen::FoldedSite {
+            self.folded_sites.push(crate::r#gen::FoldedSite {
                 module: fx.module,
                 site,
                 key,
                 recv,
             });
         }
+    }
+
+    /// The stdlib boxes STDIN_READLINE_HANDLE on every normal return. The
+    /// runtime-only build supplies an undefined-returning implementation.
+    pub(super) fn stdin_readline_handle(&mut self) -> NodeId {
+        let handle = self.m.tok(TokKind::Builtin(BuiltinNs::ReadlineStdinHandle));
+        let result = self.tok_node(handle);
+        self.m.add_prim(result, prim::UNDEF);
+        result
     }
 
     pub(super) fn prim_kids(

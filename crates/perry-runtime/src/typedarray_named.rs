@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// Sticky withdrawal of the default typed-view metadata accessor proof.
 /// This carries no heap pointers and needs no GC registration. Mutations are
 /// rare; conservatively withdraw for all views when any relevant owner changes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_TYPED_NAMED_PROPS_INVALIDATED: AtomicU8 = AtomicU8::new(0);
 
 #[inline]
@@ -173,7 +173,7 @@ pub(crate) unsafe fn try_get_named(receiver: JSValue, name: &[u8]) -> Option<f64
 /// # Safety
 /// `dir` is the site's shape directory; `handle` as above; `key_bits` a
 /// property atom and `hash` its hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_typed_array_proto_get(
     dir: *const u8,
     handle: i64,
@@ -264,6 +264,15 @@ pub(crate) unsafe fn get(receiver: u64, key: *const crate::StringHeader) -> Opti
         Some(bits) => f64::from_bits(bits),
         None if prototype_name == "Buffer" => {
             crate::object::native_module::buffer_intrinsic_prototype_value()
+        }
+        #[cfg(feature = "native-host-objects")]
+        None if crate::gc::host_active() => {
+            crate::object::global_this::host_binary_intrinsics::prototype_of(
+                receiver.get_nanbox_f64(),
+            )
+            .unwrap_or_else(|| {
+                crate::object::throw_object_type_error(b"TypedArray native prototype missing")
+            })
         }
         None => crate::object::builtin_prototype_value(prototype_name),
     };

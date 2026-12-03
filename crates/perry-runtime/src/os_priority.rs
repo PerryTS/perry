@@ -142,7 +142,7 @@ fn os_set_priority(pid: i32, _priority: i32) -> Result<(), i32> {
 
 /// Get the scheduling priority for a process. `undefined` defaults to the
 /// current process, matching Node/Deno's `pid = 0` behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_get_priority(pid_value: f64) -> f64 {
     let pid = js_value_to_i32(pid_value, "pid", Some(0));
     match os_get_priority(pid) {
@@ -153,7 +153,7 @@ pub extern "C" fn js_os_get_priority(pid_value: f64) -> f64 {
 
 /// Set process priority. One argument is treated as `priority`; two arguments
 /// are `pid, priority`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_set_priority(pid_or_priority: f64, priority_value: f64) -> f64 {
     let priority_arg = crate::JSValue::from_bits(priority_value.to_bits());
     let (pid, priority) = if priority_arg.is_undefined() {

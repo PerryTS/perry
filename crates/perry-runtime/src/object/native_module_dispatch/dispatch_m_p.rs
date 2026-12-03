@@ -186,7 +186,7 @@ pub(crate) unsafe fn net_provider_call(name: &str, args: &[f64]) -> Option<f64> 
 /// Initialize a proven native net base on its existing derived receiver.
 /// Only constructor export metadata chooses the family; no receiver name or
 /// transport id participates in attachment.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_subclass_init(
     receiver: f64,
     options: f64,
@@ -216,6 +216,39 @@ pub unsafe extern "C" fn js_net_subclass_init(
             "Socket.init"
         },
     )
+}
+
+/// node's `Socket`/`Server` called with a `this` that is an instance (`if
+/// (!(this instanceof Socket)) return new Socket(…)` is false): the
+/// constructor initializes that receiver and the call returns `undefined`.
+/// `None` for any other receiver, which the call answers with a new instance.
+///
+/// # Safety
+/// `callee` is the constructor's live closure; `args` points at `len` rooted
+/// argument words.
+pub(crate) unsafe fn net_init_receiver(
+    callee: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    args: *const f64,
+    len: usize,
+    server: bool,
+) -> Option<f64> {
+    let receiver = this.as_f64();
+    if !JSValue::from_bits(receiver.to_bits()).is_pointer() {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let constructor = crate::value::js_nanbox_pointer(callee as i64);
+    if crate::object::js_instanceof_dynamic(receiver.get_nanbox_f64(), constructor).to_bits()
+        != crate::value::TAG_TRUE
+    {
+        return None;
+    }
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let arg = |n: usize| if n < len { *args.add(n) } else { undefined };
+    js_net_subclass_init(receiver.get_nanbox_f64(), arg(0), arg(1), u32::from(server));
+    Some(undefined)
 }
 
 /// `new` on a bound node:net class value (`const Sock = net.Socket; new Sock()`,

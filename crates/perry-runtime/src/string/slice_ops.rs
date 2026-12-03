@@ -5,7 +5,7 @@ use super::*;
 /// Get a slice of a string in UTF-16 code units
 /// Returns a new string from start to end (exclusive).
 /// start/end are in UTF-16 code unit indices (JS semantics).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_slice(
     s: *const StringHeader,
     start: i32,
@@ -40,7 +40,7 @@ pub extern "C" fn js_string_slice(
 /// - Negative indices are treated as 0
 /// - If start > end, arguments are swapped
 /// start/end are in UTF-16 code unit indices (JS semantics).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_substring(
     s: *const StringHeader,
     start: i32,
@@ -88,7 +88,7 @@ pub extern "C" fn js_string_substring(
 /// object (the conservative native-stack scan is off by default, so nothing
 /// pins an argument address): both are rooted and re-read from their handles
 /// after the user code ran (#12539). Closes #2897; fixes the substr tail of #5347.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_substr(
     s: *const StringHeader,
     start_val: f64,
@@ -320,19 +320,19 @@ fn trim_impl(s: *const StringHeader, trim_start: bool, trim_end: bool) -> *mut S
 }
 
 /// Trim whitespace from both ends of a string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_trim(s: *const StringHeader) -> *mut StringHeader {
     trim_impl(s, true, true)
 }
 
 /// Trim whitespace from start of a string (trimStart/trimLeft)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_trim_start(s: *const StringHeader) -> *mut StringHeader {
     trim_impl(s, true, false)
 }
 
 /// Trim whitespace from end of a string (trimEnd/trimRight)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_trim_end(s: *const StringHeader) -> *mut StringHeader {
     trim_impl(s, false, true)
 }
@@ -435,13 +435,13 @@ fn case_convert(s: *const StringHeader, upper: bool) -> *mut StringHeader {
 }
 
 /// Convert string to lowercase
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_to_lower_case(s: *const StringHeader) -> *mut StringHeader {
     case_convert(s, false)
 }
 
 /// Convert string to uppercase
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_to_upper_case(s: *const StringHeader) -> *mut StringHeader {
     case_convert(s, true)
 }
@@ -449,7 +449,7 @@ pub extern "C" fn js_string_to_upper_case(s: *const StringHeader) -> *mut String
 /// Find a substring in `s.toUpperCase()` without allocating that intermediate
 /// JS string for ASCII inputs. Used only by scalar replacement of a
 /// non-escaping uppercase local.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_to_upper_case_index_of(
     s: *const StringHeader,
     needle: *const StringHeader,
@@ -495,7 +495,7 @@ pub extern "C" fn js_string_to_upper_case_index_of(
 }
 
 /// Find index of substring (-1 if not found)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_of(
     haystack: *const StringHeader,
     needle: *const StringHeader,
@@ -505,7 +505,7 @@ pub extern "C" fn js_string_index_of(
 
 /// Find index of substring starting from a given position (-1 if not found).
 /// from_index and return value are in UTF-16 code unit indices (JS semantics).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_of_from(
     haystack: *const StringHeader,
     needle: *const StringHeader,
@@ -566,7 +566,7 @@ pub extern "C" fn js_string_index_of_from(
 /// otherwise truncate toward zero and saturate into `i32` range. This avoids
 /// LLVM `fptosi`'s undefined result on non-finite inputs and matches Node's
 /// behavior (`"ababa".includes("a", Infinity) === false`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_position_to_index(pos_f64: f64) -> i32 {
     pos_f64 as i32
 }
@@ -581,7 +581,7 @@ static KEEP_POSITION_TO_INDEX: extern "C" fn(f64) -> i32 = js_string_position_to
 /// Find the last index of a substring (-1 if not found).
 /// Returns the UTF-16 code unit offset of the LAST occurrence, or -1 if not found.
 /// An empty needle returns the string's UTF-16 length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_last_index_of(
     haystack: *const StringHeader,
     needle: *const StringHeader,
@@ -680,7 +680,7 @@ fn search_utf16(
 /// `has_pos == 0` means no `position` argument (defaults to +Infinity, i.e.
 /// search the whole string) and delegates to the fast `js_string_last_index_of`.
 /// `position` is `ToIntegerOrInfinity`-clamped to `[0, length]`; `NaN` → end.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_last_index_of_from(
     haystack: *const StringHeader,
     needle: *const StringHeader,

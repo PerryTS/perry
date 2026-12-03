@@ -70,7 +70,7 @@ pub(crate) enum BoundsProof {
     LoopGuard,
     MinLength,
     ExplicitGuard,
-    /// The fast copy of a counter-versioned loop (`stmt/loops.rs::
+    /// The fast copy of a counter-versioned loop (`stmt/loops/overflow_exit/lower.rs::
     /// lower_overflow_exit_for`): a loop-entry check on the ACTUAL i32 values
     /// — counter `>= 0`, step `>= 0`, `bound + step` inside i32 and
     /// `bound + width <= length` — plus the guard the copy re-tests on the
@@ -115,13 +115,7 @@ pub(crate) enum AliasState {
     Unknown,
     MayAlias,
     NoAliasProven,
-    // #854: alias-state variant matched by allows_noalias but not yet
-    // constructed by any alias-guard emitter; kept as part of the serialized
-    // AliasState contract.
-    #[allow(dead_code)]
-    NoAliasGuarded {
-        guard_id: String,
-    },
+    NoAliasGuarded { guard_id: String },
 }
 
 impl AliasState {

@@ -15,7 +15,7 @@ type StreamReaderReadFn = unsafe extern "C" fn(f64) -> *mut Promise;
 type StreamExpandoSetFn =
     unsafe extern "C" fn(id: usize, key_ptr: *const u8, key_len: usize, value: f64) -> i32;
 
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_gc_register_mutable_root_scanner_named(
         source_ptr: *const u8,
         source_len: usize,
@@ -119,12 +119,6 @@ extern "C" fn scan_stream_roots_ffi(
     ctx: *mut c_void,
 ) {
     scan_stream_roots_with(&mut FfiStreamRootVisitor { visit, ctx });
-}
-
-#[cfg(test)]
-pub(super) fn scan_stream_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = perry_runtime::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_stream_roots_with(&mut visitor);
 }
 
 pub(super) fn visit_stream_value_slot<V: StreamRootVisitor>(visitor: &mut V, slot: &mut u64) {

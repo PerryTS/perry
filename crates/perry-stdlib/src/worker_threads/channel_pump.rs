@@ -190,7 +190,7 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
 /// Drain queued MessageChannel inboxes, dispatching to `message` listeners and
 /// firing `close` events for closed ports. Called from the event-loop pump.
 /// Returns the number of messages/events dispatched (#3157).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
     super::message_port::observe_closed_ports();
     // Keep the lease outside the JS trap so a thrown callback also ends its drain.
@@ -298,7 +298,7 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
 
 /// Keep the event loop alive while any MessageChannel port still has a started
 /// `message` listener with queued or potentially-incoming messages (#3157).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_channels_has_pending() -> i32 {
     super::message_port::observe_closed_ports();
     // Runs after every worker callback (#12448): no allocation for the usual

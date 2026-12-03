@@ -9,6 +9,7 @@
 //! own-property builtin (`Cons::OwnGate`); otherwise the read is ordinary.
 
 use super::*;
+use crate::model::prim;
 
 /// The verdicts of the call sites of method `key`.
 fn calls(pf: &ProgramFacts, key: &str) -> Vec<Verdict> {
@@ -17,6 +18,63 @@ fn calls(pf: &ProgramFacts, key: &str) -> Vec<Verdict> {
         .filter(|s| s.key == key && s.is_call)
         .map(|s| s.verdict.clone())
         .collect()
+}
+
+/// Each call site of method `key`: its verdict, the receivers it is decided
+/// over and the primitives beside them.
+fn arms(pf: &ProgramFacts, key: &str) -> Vec<String> {
+    pf.sites
+        .iter()
+        .filter(|s| s.key == key && s.is_call)
+        .map(|s| {
+            let vals: Vec<String> = s
+                .receiver_values
+                .iter()
+                .map(|r| format!("{}:{:?}", r.display, r.kind))
+                .collect();
+            format!(
+                "{:?} receivers={:?} prims={} top={} values={:?}",
+                s.verdict,
+                s.receivers,
+                crate::model::prim::name(s.receiver_prims),
+                s.top,
+                vals
+            )
+        })
+        .collect()
+}
+
+/// The arms of an ordinary read's `.size()` in the dictionary loop: the
+/// inherited `constructor` (the Object constructor, whose chain lacks
+/// `size`: calling `undefined` throws, 7.3.14), `Sym`'s method, and an
+/// absent key's `undefined` (its TypeError arm).
+const ORDINARY: &[&str] = &[
+    "builtin:Object",
+    "t.ts:Sym",
+    "primitive:undefined (TypeError)",
+];
+
+/// Every call site of method `key` is decided per kind (`Verdict::PerKind`:
+/// each receiver by its own kind's rule) over exactly the receivers `want`
+/// (their arms) and the primitives `prims`, with no ⊤.
+fn per_kind(pf: &ProgramFacts, key: &str, want: &[&str], prims: u16) {
+    let sites: Vec<&SiteFacts> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == key && s.is_call)
+        .collect();
+    assert!(!sites.is_empty(), "no call of .{key}");
+    let mut want: Vec<String> = want.iter().map(|w| w.to_string()).collect();
+    want.sort();
+    for s in sites {
+        let mut got = s.receivers.clone();
+        got.sort();
+        let all = arms(pf, key);
+        assert_eq!(s.verdict, Verdict::PerKind, "{all:#?}");
+        assert_eq!(got, want, "{all:#?}");
+        assert_eq!(s.receiver_prims, prims, "{all:#?}");
+        assert!(!s.top, "{all:#?}");
+    }
 }
 
 fn proven(pf: &ProgramFacts, key: &str) -> bool {
@@ -78,25 +136,25 @@ fn get_property_reads_own_values_only() {
         console.log(total);
         "#
     ));
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 #[test]
 fn and_form_reads_own_values_only() {
     let pf = dict("if (hasOwnProperty.call(dict, k) && dict[k].size() > 0) total += 1;");
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 #[test]
 fn if_form_reads_own_values_only() {
     let pf = dict("if (hasOwnProperty.call(dict, k)) { const s = dict[k]; total += s.size(); }");
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 #[test]
 fn object_has_own_reads_own_values_only() {
     let pf = dict("total += Object.hasOwn(dict, k) ? dict[k].size() : 0;");
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 /// `o.hasOwnProperty(k)`: the member is `Object.prototype`'s when `o`'s
@@ -107,14 +165,14 @@ fn has_own_property_method_reads_own_values_only() {
         "const lit: Record<string, Sym> = { a: new Sym(), b: new Sym() }; \
          total += lit.hasOwnProperty(k) ? lit[k].size() : 0;",
     );
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 #[test]
 fn property_is_enumerable_reads_own_values_only() {
     let pf =
         dict("total += Object.prototype.propertyIsEnumerable.call(dict, k) ? dict[k].size() : 0;");
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 /// The assignment target of `copyProperties` / `clone` is evaluated first,
@@ -126,10 +184,14 @@ fn read_after_store_target_bindings_is_guarded() {
         "const out: Sym[] = []; \
          if (hasOwnProperty.call(dict, k)) { out[0] = dict[k]; total += out[0].size(); }",
     );
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 // ---- twins: the read stays ordinary ----
+//
+// An ordinary read reaches the inherited `constructor` and the absent key:
+// its `.size()` is decided per kind over those arms (`per_kind`), never by
+// the own-only rule.
 
 /// `o.hasOwnProperty` of a dictionary written under a key no constant
 /// names may be the dictionary's own value: the test is not the builtin's.
@@ -139,7 +201,7 @@ fn has_own_property_member_of_a_dictionary_stays() {
         "dict[process.argv[2]] = new Sym(); \
          total += dict.hasOwnProperty(k) ? dict[k].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// Written under the constants `"a"` and `"b"` only (`Node::strs`), the
@@ -147,7 +209,7 @@ fn has_own_property_member_of_a_dictionary_stays() {
 #[test]
 fn has_own_property_of_a_dictionary_of_constant_keys_is_the_builtin() {
     let pf = dict("total += dict.hasOwnProperty(k) ? dict[k].size() : 0;");
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 /// The read is not the first thing the branch runs (`values.push` is read
@@ -159,13 +221,13 @@ fn member_read_before_stays() {
          if (hasOwnProperty.call(dict, k)) { vals.push(dict[k]); } \
          for (const v of vals) total += v.size();",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 #[test]
 fn unguarded_read_stays() {
     let pf = dict("total += dict[k] ? dict[k].size() : 0;");
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 #[test]
@@ -174,14 +236,14 @@ fn guard_on_another_object_stays() {
         "const o2: Record<string, Sym> = {}; \
          total += hasOwnProperty.call(o2, k) ? dict[k].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 #[test]
 fn guard_on_another_key_stays() {
     let pf =
         dict("const k2 = k + \"!\"; total += hasOwnProperty.call(dict, k2) ? dict[k].size() : 0;");
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 #[test]
@@ -189,20 +251,25 @@ fn key_reassigned_between_stays() {
     let pf = dict(
         "let kk = k; if (hasOwnProperty.call(dict, kk)) { kk = \"constructor\"; total += dict[kk].size(); }",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(
+        &pf,
+        "size",
+        &["builtin:Object", "primitive:undefined (TypeError)"],
+        prim::UNDEF,
+    );
 }
 
 #[test]
 fn call_between_stays() {
     let pf = dict("if (hasOwnProperty.call(dict, k)) { other(); total += dict[k].size(); }");
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// `in` passes inherited keys: `"constructor" in dict` is true.
 #[test]
 fn in_guard_stays() {
     let pf = dict("total += k in dict ? dict[k].size() : 0;");
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// The test's callee may be a program function: an ordinary read.
@@ -212,7 +279,7 @@ fn program_callee_stays() {
         "let h: any = hasOwnProperty; if (total > 5) h = function (this: any, key: string) { return true; }; \
          total += h.call(dict, k) ? dict[k].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// An object key converts by running its `toString`, at the test and again
@@ -224,7 +291,17 @@ fn object_key_stays() {
          const ok: any = { toString() { flip = !flip; return flip ? k : \"constructor\"; } }; \
          total += hasOwnProperty.call(dict, ok) ? dict[ok].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(
+        &pf,
+        "size",
+        &[
+            "builtin:Object",
+            "t.ts:Sym",
+            "builtin:ObjectProtoMethod",
+            "primitive:undefined (TypeError)",
+        ],
+        prim::UNDEF,
+    );
 }
 
 /// A guard through a body-derived own-test helper.
@@ -234,7 +311,7 @@ fn helper_guard_reads_own_values_only() {
         "function hasProperty(map: object, key: string): boolean { return hasOwnProperty.call(map, key); } \
          total += hasProperty(dict, k) ? dict[k].size() : 0;",
     );
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 // ---- OWN2: twins that try to break the rule ----
@@ -248,7 +325,7 @@ fn written_function_prototype_call_is_refused() {
         "(Function.prototype as any).call = function (this: any, o: any, key: string) { return true; }; \
          total += hasOwnProperty.call(dict, k) ? dict[k].size() : 0;",
     );
-    assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(proven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 /// The program writes an own `call` onto the builtin `hasOwnProperty`.
@@ -258,7 +335,7 @@ fn written_own_call_of_the_builtin_stays() {
         "(hasOwnProperty as any).call = function (o: any, key: string) { return true; }; \
          total += hasOwnProperty.call(dict, k) ? dict[k].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// The program writes `call` onto the builtin `hasOwnProperty` under a
@@ -270,7 +347,7 @@ fn written_computed_call_of_the_builtin_stays() {
          for (const nm of names) (hasOwnProperty as any)[nm] = function (o: any, key: string) { return true; }; \
          total += hasOwnProperty.call(dict, k) ? dict[k].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// The program tries to replace `Object.prototype.hasOwnProperty` before
@@ -295,7 +372,7 @@ fn refused_object_prototype_has_own_property_store_leaves_the_builtin() {
         console.log(total);
         "#,
     );
-    assert!(!unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(!unproven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 /// The program replaces `Object.hasOwn` (a static member of a builtin
@@ -306,7 +383,7 @@ fn written_object_has_own_stays() {
         "(Object as any).hasOwn = function (o: any, key: string) { return true; }; \
          total += Object.hasOwn(dict, k) ? dict[k].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// The object's own `hasOwnProperty` field, written under a named key.
@@ -317,7 +394,17 @@ fn own_has_own_property_field_stays() {
          lit.hasOwnProperty = () => true; \
          total += lit.hasOwnProperty(k) ? lit[k].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(
+        &pf,
+        "size",
+        &[
+            "builtin:Object",
+            "t.ts:Sym",
+            "fn:t.ts:closure4",
+            "primitive:undefined (TypeError)",
+        ],
+        prim::UNDEF,
+    );
 }
 
 /// The object binding is reassigned inside the guarded region.
@@ -327,7 +414,7 @@ fn object_reassigned_between_stays() {
         "let d: any = dict; \
          if (hasOwnProperty.call(d, k)) { d = Object.create(dict); total += d[k].size(); }",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// An own getter runs at the read: its result is the read's value.
@@ -337,7 +424,7 @@ fn own_getter_runs() {
         "const lit: any = { get a(): any { return Object; }, b: new Sym() }; \
          total += hasOwnProperty.call(lit, k) ? lit[k].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// An own symbol-keyed property is read under a symbol key.
@@ -348,7 +435,7 @@ fn own_symbol_key_is_read() {
          const ks: any[] = [k, sym]; \
          for (const kk of ks) total += hasOwnProperty.call(lit, kk) ? lit[kk].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// An own numeric-keyed property of a program object under a number key.
@@ -359,7 +446,7 @@ fn own_numeric_key_is_read() {
          const ks: any[] = [k, 1]; \
          for (const kk of ks) total += hasOwnProperty.call(lit, kk) ? lit[kk].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }
 
 /// A class instance: the key `size` lives on the class prototype only (the
@@ -372,7 +459,16 @@ fn instance_own_property_from_assign_is_read() {
          const ks = [k, \"size\", \"x\"]; \
          for (const kk of ks) total += hasOwnProperty.call(b, kk) ? b[kk].size() : 0;",
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(
+        &pf,
+        "size",
+        &[
+            "builtin:Object",
+            "primitive:undefined (TypeError)",
+            "primitive:number (TypeError)",
+        ],
+        prim::NUM | prim::UNDEF,
+    );
 }
 
 /// An object that reached unknown code: its own fields may hold anything.
@@ -392,7 +488,7 @@ fn escaped_object_stays() {
         console.log(total);
         "#,
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    assert!(unproven(&pf, "size"), "{:#?}", arms(&pf, "size"));
 }
 
 /// `Object.call(o, k)` runs the `Object` constructor (`Object(k)`, an
@@ -401,5 +497,5 @@ fn escaped_object_stays() {
 #[test]
 fn object_constructor_call_stays() {
     let pf = dict("total += (Object as any).call(dict, k) ? dict[k].size() : 0;");
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    per_kind(&pf, "size", ORDINARY, prim::UNDEF);
 }

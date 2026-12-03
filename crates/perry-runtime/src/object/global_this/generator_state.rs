@@ -688,7 +688,7 @@ pub(crate) fn throw_generator_executing() -> ! {
 /// A for-of step the compiler emits over a proven sync generator found the
 /// record executing (its body is running and reached the same generator's
 /// step): the TypeError of [`resume_fixed_step`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[cold]
 pub extern "C-unwind" fn js_generator_resume_executing() -> f64 {
     throw_generator_executing()
@@ -715,7 +715,7 @@ unsafe fn prototype_identity(value: f64) -> Option<u64> {
     crate::object::proto_validity::mark_object_as_prototype(addr)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_generator_create(
     resume: f64,
     owner: *const crate::closure::ClosureHeader,
@@ -876,7 +876,7 @@ pub(super) unsafe fn birth_prototype_holder(
 
 /// Fixed-frame stores share one barrier path. The birth selected the generic
 /// JSValue scanner; no capture-layout update or callable check is needed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C" fn js_generator_set_slot(
     state: *mut crate::closure::ClosureHeader,
@@ -898,7 +898,7 @@ pub unsafe extern "C" fn js_generator_set_slot(
 }
 
 /// Public result construction reuses the runtime's canonical iterator shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_generator_result(value: f64, done: i32) -> f64 {
     unsafe { crate::iter_result::make_iter_result(JSValue::from_bits(value.to_bits()), done != 0) }

@@ -118,7 +118,7 @@ static WAKE_CONTEXT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 /// `cb` must remain callable for as long as it is registered. `ctx` must
 /// remain valid for the same window. Pass `cb = NULL` before dropping
 /// the target context to avoid use-after-free from a concurrent notify.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_set_wake_callback(
     cb: Option<unsafe extern "C" fn(*mut c_void)>,
     ctx: *mut c_void,
@@ -148,7 +148,7 @@ fn invoke_host_wake_callback() {
 /// Wake parked agent loops after a native FFI task is submitted. Its completion
 /// is delivered through the normal async queue and `js_notify_main_thread`.
 /// Kept for the live blocking-thread fallback in perry-stdlib's FFI bridge.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_work_submitted() {
     // PERRY_LOOP_STATS: this is a wake producer in its own right — it is the
     // ONLY way a cross-thread native submission reaches a parked turn — so it
@@ -273,7 +273,7 @@ pub fn js_loop_turn_bounded(budget_ms: u64) {
 /// run-loop pump otherwise never turns it (fetch / node:http only progress
 /// on a turn).
 #[cfg(not(target_arch = "wasm32"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_loop_turn_nonblocking() {
     js_loop_turn_bounded(0);
 }
@@ -325,7 +325,7 @@ fn event_loop_poll(may_block: bool) {
 
 /// The poll phase with a timeout: park until the next deadline or a wake, then
 /// dispatch the ready I/O callbacks, each followed by its checkpoint.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_poll_wait() {
     event_loop_poll(true);
 }
@@ -334,7 +334,7 @@ pub extern "C" fn js_event_loop_poll_wait() {
 /// one nonblocking turn of this thread's loop plus dispatch. No loop is
 /// created, an idle loop with no due deadline is not turned (`fast_turn`), and it
 /// is not the #1114 spin: the caller runs the check phase next.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_poll_nowait() {
     event_loop_poll(false);
 }
@@ -342,7 +342,7 @@ pub extern "C" fn js_event_loop_poll_nowait() {
 /// The generated loop's close phase, after check: the `'close'` callbacks of
 /// the handles whose close the poll phase received (libuv's
 /// `uv__run_closing_handles`), each followed by its checkpoint.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_close_phase() {
     #[cfg(not(target_arch = "wasm32"))]
     agent_loop::run_close_phase();
@@ -381,7 +381,7 @@ pub(crate) fn settle_loop_once() {
 /// and node:http submit their work and no completion is ever collected: the
 /// request is not even written to the socket. A no-op when this thread owns no
 /// loop, so a UI program that does no native I/O pays one thread-local read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_loop_settle_once() {
     #[cfg(not(target_arch = "wasm32"))]
     loop_hooks::settle();
@@ -572,7 +572,7 @@ fn spin_streak_reset() {
 /// fast-path consumes `NOTIFIED` but not the permit). The main loop clears
 /// `NOTIFIED` before entering the tick, so a `true` here means a result was
 /// queued *during* the tick.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_main_thread_notified() -> i32 {
     i32::from(NOTIFIED.load(Ordering::Acquire))
 }
@@ -604,7 +604,7 @@ pub(crate) fn clear_main_thread_notified_for_test() {
 /// Safe to call from any thread, including the main thread itself.
 /// Multiple notifies between consumer waits collapse to one wake — the
 /// consumer drains the entire queue each pass anyway.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_notify_main_thread() {
     if crate::promise::mt_profile_enabled() {
         PROFILE_NOTIFY_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -694,7 +694,7 @@ pub(crate) fn js_notify_promise_progress() {
 // Pair with `perry_set_wake_callback` for polling-free integration.
 // ============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_promise_run_microtasks() -> i32;
     fn js_run_stdlib_pump();
     fn js_microtasks_pending() -> i32;
@@ -710,7 +710,7 @@ extern "C" {
 /// Safe to call from the host's event-loop tick. Idempotent at zero cost
 /// when there's no work — the stdlib pump trampoline bails immediately
 /// when nothing is registered.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_poll() -> i32 {
     // SAFETY: every call site below is a Perry C FFI surface declared with
     // `extern "C"` linkage and stable across host builds; no thread-safety
@@ -731,7 +731,7 @@ pub extern "C" fn perry_poll() -> i32 {
 ///   * `js_microtasks_pending()`           — promise microtasks
 ///   * any of the 3 timer queues has a deadline ≥ 0
 ///   * `js_stdlib_has_active_handles()`    — fetch / ws / fastify / timers
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_has_work() -> i32 {
     // SAFETY: same trampoline surface as `perry_poll`.
     let pending_microtasks = unsafe { js_microtasks_pending() };
@@ -782,7 +782,7 @@ fn next_wake_sources_ms() -> [f64; 4] {
 ///
 /// NaN is *not* returned — keeps the return shape printable and avoids
 /// surprising hosts that compare with `<`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_next_wake_ms() -> f64 {
     let mut best: f64 = -1.0;
     for d in next_wake_sources_ms() {
@@ -805,12 +805,12 @@ pub extern "C" fn perry_next_wake_ms() -> f64 {
 /// actually built a perry/ui App on a Swift-shell platform.
 static EVENT_LOOP_HOST_DRIVEN: AtomicBool = AtomicBool::new(false);
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_event_loop_host_driven(v: i32) {
     EVENT_LOOP_HOST_DRIVEN.store(v != 0, Ordering::Relaxed);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_host_driven() -> i32 {
     EVENT_LOOP_HOST_DRIVEN.load(Ordering::Relaxed) as i32
 }
@@ -820,7 +820,7 @@ pub extern "C" fn js_event_loop_host_driven() -> i32 {
 /// immediately if a notify arrived since the last call (the flag is cleared on
 /// return). Replaces the old `js_sleep_ms` in the generated event loop and
 /// `await` busy-wait.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wait_for_event() {
     // `PERRY_GC_CENSUS`: one relaxed atomic load; services a pending SIGUSR2
     // census request on the main thread before parking.
@@ -1007,7 +1007,7 @@ crate::perry_thread_local! {
 /// looper and every widget callback runs there). The generated exit epilogue
 /// then leaves the thread's event loop and per-thread allocations alone
 /// instead of tearing them down as if the process were exiting.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_host_keeps_thread_after_main() {
     HOST_KEEPS_THREAD.with(|keep| keep.set(true));
 }
@@ -1019,7 +1019,7 @@ pub(crate) fn host_keeps_thread_after_main() -> bool {
 
 /// Exit like Node does when top-level module evaluation is still pending but
 /// the event loop has no refed work left to drive it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_unsettled_top_level_await_exit() {
     const MESSAGE: &[u8] = b"Warning: Detected unsettled top-level await\n";
     shutdown_wait_driver();
@@ -1037,7 +1037,7 @@ pub extern "C" fn js_unsettled_top_level_await_exit() {
     #[cfg(windows)]
     {
         eprint!("{}", std::str::from_utf8(MESSAGE).unwrap_or(""));
-        extern "system" {
+        unsafe extern "system" {
             fn ExitProcess(uExitCode: u32);
         }
         unsafe {

@@ -133,7 +133,6 @@ pub struct StopTop {
 pub(crate) struct FlowArrival {
     pub class: u8,
     pub node: NodeId,
-    pub tok: Tok,
     pub rule: Option<(NodeId, Cons)>,
     pub what: String,
     pub at: &'static Location<'static>,
@@ -672,7 +671,7 @@ impl Model {
                 Some(t) => format!("{rule_name} ({t})"),
                 None => rule_name,
             };
-            f.push(FlowArrival { class, node: n, tok: TOP, rule: rule_any, what, at });
+            f.push(FlowArrival { class, node: n, rule: rule_any, what, at });
             return;
         }
         if s.class & class == 0 {
@@ -836,7 +835,7 @@ impl Model {
                 }
             }
         }
-        if let Some((t, _)) = self.fields.iter().find(|(_, &v)| v == n).map(|(k, _)| *k) {
+        if let Some((t, _)) = self.fields.iter().find(|&(_, &v)| v == n).map(|(k, _)| *k) {
             if let crate::model::TokKind::Func(f, _) = self.toks[t as usize] {
                 if let Some(&p) = s.fn_pos.get(&(f as u32)) {
                     return p;
@@ -1038,7 +1037,7 @@ impl Model {
         #[cfg(test)]
         if let Some(f) = s.flow.as_mut() {
             let rule = s.rule;
-            f.push(FlowArrival { class: 4, node: NO_NODE, tok: t, rule, what: what.to_string(), at });
+            f.push(FlowArrival { class: 4, node: NO_NODE, rule, what: what.to_string(), at });
             return;
         }
         if s.done || s.class & 4 == 0 {
@@ -1209,7 +1208,7 @@ impl Model {
         if let Some(c) = self.calls.iter().position(|c| c.region == n) {
             return format!("what call #{c} may throw (its throw region)");
         }
-        if let Some((t, a)) = self.fields.iter().find(|(_, &v)| v == n).map(|(k, _)| *k) {
+        if let Some((t, a)) = self.fields.iter().find(|&(_, &v)| v == n).map(|(k, _)| *k) {
             return format!("field `{}` of {}", self.atoms[a as usize], self.tok_name(t));
         }
         let pts: Vec<String> = self.nodes[n as usize]

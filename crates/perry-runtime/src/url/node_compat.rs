@@ -411,7 +411,7 @@ pub(crate) fn file_url_to_path_string_posix(url_f64: f64) -> String {
 /// Convert a file:// URL to a filesystem path
 /// Strips the "file://" prefix and percent-decodes the result
 /// js_url_file_url_to_path(url_f64: f64, options_f64: f64) -> f64 (NaN-boxed string)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_file_url_to_path(url_f64: f64, options_f64: f64) -> f64 {
     let windows = options_windows_flag(options_f64);
     let decoded = String::from_utf8_lossy(&file_url_to_path_bytes(url_f64, windows)).into_owned();
@@ -424,14 +424,14 @@ pub extern "C" fn js_url_file_url_to_path(url_f64: f64, options_f64: f64) -> f64
 /// (where the string form would lossily substitute U+FFFD). Same scheme/host
 /// validation as `fileURLToPath`.
 /// js_url_file_url_to_path_buffer(url_f64: f64, options_f64: f64) -> f64 (NaN-boxed Buffer ptr)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_file_url_to_path_buffer(url_f64: f64, options_f64: f64) -> f64 {
     let windows = options_windows_flag(options_f64);
     let bytes = file_url_to_path_bytes(url_f64, windows);
     crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, &bytes)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_path_to_file_url(path_f64: f64, options_f64: f64) -> f64 {
     if !is_js_string_value(path_f64) {
         throw_invalid_url_arg(path_f64, false);
@@ -453,7 +453,7 @@ pub extern "C" fn js_url_path_to_file_url(path_f64: f64, options_f64: f64) -> f6
 /// parser, so a numeric / IPv4-shorthand domain canonicalizes to a dotted-quad
 /// IPv4 address (`123` → `"0.0.0.123"`, `0x7f.1` → `"127.0.0.1"`) rather than
 /// being treated as a literal label. Unparsable hosts yield `""`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_domain_to_ascii(input_f64: f64) -> f64 {
     let input = string_from_header(js_url_coerce_string(input_f64));
     if input.chars().any(|c| c.is_ascii_whitespace()) || domain_has_forbidden_char(&input) {
@@ -471,7 +471,7 @@ pub extern "C" fn js_url_domain_to_ascii(input_f64: f64) -> f64 {
 /// IPv4-shorthand hosts Node returns the canonical IPv4 address (`123` →
 /// `"0.0.0.123"`); for registrable hostnames it returns the decoded Unicode
 /// (`xn--mnchen-3ya.de` → `münchen.de`); invalid hosts yield `""`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_domain_to_unicode(input_f64: f64) -> f64 {
     let input = string_from_header(js_url_coerce_string(input_f64));
     if input.chars().any(|c| c.is_ascii_whitespace()) || domain_has_forbidden_char(&input) {
@@ -539,7 +539,7 @@ fn bool_f64(value: bool) -> f64 {
 ///
 /// Node throws `ERR_INVALID_ARG_TYPE` for non-object input rather than
 /// returning an empty object. `auth` is percent-decoded; `port` is numeric.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_to_http_options(url_f64: f64) -> f64 {
     let Some(obj) = object_from_f64(url_f64) else {
         // Node: `if (url == null || typeof url !== 'object')` → ERR_INVALID_ARG_TYPE.
@@ -710,7 +710,7 @@ fn legacy_format_from_object(obj: *mut ObjectHeader) -> String {
     out
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_format(value: f64, options: f64) -> f64 {
     let Some(obj) = object_from_f64(value) else {
         let js_value = crate::value::JSValue::from_bits(value.to_bits());
@@ -773,7 +773,7 @@ fn create_legacy_url_object(values: [f64; 12]) -> *mut ObjectHeader {
     obj
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_legacy_url_new() -> f64 {
     let obj = create_legacy_url_object([
         null_f64(),
@@ -792,7 +792,7 @@ pub extern "C" fn js_url_legacy_url_new() -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_legacy_parse(
     input: f64,
     parse_query_string: f64,
@@ -865,7 +865,7 @@ fn opt_string_f64(v: Option<String>) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_legacy_resolve(from: f64, to: f64) -> f64 {
     if !is_js_string_value(from) {
         throw_invalid_legacy_url_arg(from);
@@ -1022,7 +1022,7 @@ fn legacy_split_segments(path: &str) -> Vec<String> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_legacy_resolve_object(from: f64, to: f64) -> f64 {
     let resolved = js_url_legacy_resolve(from, to);
     js_url_legacy_parse(resolved, bool_f64(false), bool_f64(false))

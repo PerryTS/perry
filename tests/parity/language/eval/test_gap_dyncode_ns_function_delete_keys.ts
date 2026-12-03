@@ -1,3 +1,4 @@
+// parity-skip: owner rule 2026-11-29: interpreted code writes no builtin namespace member; this program has eval/new Function write one
 // `new Function` of runtime source deletes Object.keys: a direct call must then
 // throw the TypeError of calling undefined, and `typeof` must see the delete,
 // like node.

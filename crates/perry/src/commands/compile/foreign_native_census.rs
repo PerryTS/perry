@@ -87,7 +87,6 @@ mod tests {
         // or the values it can retain and reach through the runtime.
         ctx.native_libraries.push(NativeLibraryManifest {
             module: "arbitrary-foreign-library".into(),
-            package_dir: PathBuf::from("/foreign"),
             abi_version: Some("0.5".into()),
             functions: vec![NativeFunctionDecl {
                 name: "arbitrary_foreign_entry".into(),

@@ -15,6 +15,8 @@ mod common_methods;
 pub(crate) use common_methods::call_function_with_explicit_this;
 mod disposal;
 mod function_shape;
+#[cfg(feature = "native-host-objects")]
+mod host_method_fallback;
 pub(crate) use compiled_target::compiled_target_call;
 pub(crate) use function_shape::run_function_intrinsic;
 mod handle_methods;
@@ -109,6 +111,45 @@ pub(crate) use typed_array::typed_array_method_tower;
 /// and almost all of them are refused by its first checks.
 #[inline(always)]
 unsafe fn class_receiver_fast_guard(object: f64, method_bytes: &[u8]) -> Option<ClassReceiver> {
+    class_receiver_fast_guard_keyed(object, &class_holder::MethodKey::bytes(method_bytes))
+}
+
+/// [`class_receiver_fast_guard`] for a name whose call site carries its hash
+/// (`MethodKey::hash`), which the own-key indexes take as given.
+#[inline(always)]
+unsafe fn class_receiver_fast_guard_keyed(
+    object: f64,
+    key: &class_holder::MethodKey<'_>,
+) -> Option<ClassReceiver> {
+    let obj = regular_receiver(object)?;
+    let class_id = (*obj).class_id;
+    if class_id == 0 {
+        return None;
+    }
+    class_receiver_after_regular(obj, class_id, key)
+}
+
+/// The receiver predicate of an ordinary PROGRAM object the class guard did
+/// not take: what [`class_receiver_fast_guard`] pins per receiver (a NaN-boxed
+/// pointer above the handle band, an ordinary-layout `GC_TYPE_OBJECT` that no
+/// address-keyed registry claims, no metadata flags), with no class id or one
+/// of the compiled band (`1..FIRST_RUNTIME_CLASS_ID`; the runtime and native
+/// bands are objects the tower's own arms answer by receiver kind). Such an
+/// object's [[Prototype]] is its own link word or the one its shape names,
+/// which is exactly what [`class_holder::next_holder`] reads (a class link
+/// the shape alone does not name ends the walk with a `Get`), so the receiver
+/// itself is where the one shape walk of `[[Get]]` starts: its own keys are
+/// the first holder's (`class_holder::chain_method`), no separate own-key scan.
+#[inline(always)]
+pub(super) unsafe fn ordinary_receiver_fast_guard(object: f64) -> Option<*const ObjectHeader> {
+    let obj = regular_receiver(object)?;
+    ((*obj).class_id < crate::object::class_value::FIRST_RUNTIME_CLASS_ID).then_some(obj)
+}
+
+/// The per-receiver part shared by [`class_receiver_fast_guard`] and
+/// [`ordinary_receiver_fast_guard`], up to (not including) the class id.
+#[inline(always)]
+unsafe fn regular_receiver(object: f64) -> Option<*const ObjectHeader> {
     let bits = object.to_bits();
     if (bits >> 48) != (crate::value::POINTER_TAG >> 48) {
         return None;
@@ -144,10 +185,20 @@ unsafe fn class_receiver_fast_guard(object: f64, method_bytes: &[u8]) -> Option<
     if !meta.is_null() && (*meta).flags != 0 {
         return None;
     }
-    let class_id = (*obj).class_id;
-    if class_id == 0 {
-        return None;
-    }
+    Some(obj)
+}
+
+/// The class-instance remainder of [`class_receiver_fast_guard_keyed`].
+#[inline(always)]
+unsafe fn class_receiver_after_regular(
+    obj: *const ObjectHeader,
+    class_id: u32,
+    key: &class_holder::MethodKey<'_>,
+) -> Option<ClassReceiver> {
+    let obj_addr = obj as usize;
+    let method_bytes = key.bytes;
+    #[cfg(not(test))]
+    let _ = class_id;
 
     // Own fields shadow prototype methods — the same indexed lookup as the
     // tower's field lookup. ShapeId supplies both the moving root and its exact
@@ -162,7 +213,7 @@ unsafe fn class_receiver_fast_guard(object: f64, method_bytes: &[u8]) -> Option<
     let keys = descriptor.keys as usize as *mut ArrayHeader;
     // A family object: its layout's index answers, and a slot holding the
     // hole is an absent key.
-    let family = crate::object::layout_desc::family_own_key(obj, method_bytes);
+    let family = crate::object::layout_desc::family_own_key_hashed(obj, method_bytes, key.hash);
     if let Some(Some((_, slot))) = family {
         if crate::object::field_get_set::object_field_at_with_live(
             obj,
@@ -190,8 +241,13 @@ unsafe fn class_receiver_fast_guard(object: f64, method_bytes: &[u8]) -> Option<
         }
         // #10502: the shared shape index proves presence AND absence after
         // its first build. Do not re-scan every field on every call.
-        if own_slot::find_method_slot(descriptor.keys_view(), key_count as u32, method_bytes)
-            .is_some()
+        if own_slot::find_method_slot_hashed(
+            descriptor.keys_view(),
+            key_count as u32,
+            method_bytes,
+            key.hash,
+        )
+        .is_some()
         {
             return None;
         }
@@ -447,7 +503,7 @@ unsafe fn builtin_proto_user_value(
 /// `js_native_call_method`. Refs #420 / drizzle's
 /// `this.session[isOneTimeQuery ? "prepareOneTimeQuery" :
 /// "prepareQuery"](...)` chain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_str_key(
     object: f64,
     name_handle: i64,
@@ -460,8 +516,10 @@ pub unsafe extern "C-unwind" fn js_native_call_method_str_key(
     else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     };
-    js_native_call_method(
+    let key = method_key_of_string_ref(&name_ref);
+    native_call_method_tower_keyed(
         object,
+        key,
         name_ref.ptr as *const i8,
         name_ref.len,
         args_ptr,
@@ -469,10 +527,43 @@ pub unsafe extern "C-unwind" fn js_native_call_method_str_key(
     )
 }
 
+/// The called name as its dispatch id states it. A static descriptor is
+/// codegen's: its bytes are valid UTF-8 unless it says WTF-8 (the pool keys
+/// its entries by that encoding), its hash is `key_bytes_hash` of them, and
+/// in an executable they are the payload of an image string. A string id
+/// borrows its header's own UTF-8 proof (`header_str_checked`); a short
+/// string is decoded from its few inline bytes once, here.
+///
+/// # Safety
+/// `name_ref`'s bytes are live for the call.
+#[inline]
+unsafe fn method_key_of_string_ref<'a>(
+    name_ref: &crate::string::PerryStringRef,
+) -> class_holder::MethodKey<'a> {
+    let bytes: &'a [u8] = if name_ref.ptr.is_null() || name_ref.len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(name_ref.ptr, name_ref.len)
+    };
+    let text = if name_ref.static_id != 0 {
+        (!name_ref.is_wtf8).then(|| std::str::from_utf8_unchecked(bytes))
+    } else if !name_ref.heap.is_null() {
+        crate::string::header_str_checked(name_ref.heap)
+    } else {
+        std::str::from_utf8(bytes).ok()
+    };
+    class_holder::MethodKey {
+        bytes,
+        text,
+        atom: name_ref.heap,
+        hash: (name_ref.static_id != 0).then_some(name_ref.hash),
+    }
+}
+
 /// Static-name compiled callsites pass an immutable AOT descriptor rather than
 /// a thread-local heap pointer. The runtime resolves it to its read-only byte
 /// slice while preserving the existing dispatch tower.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_by_id(
     object: f64,
     method_id: i64,
@@ -500,7 +591,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_by_id(
 /// that throws) takes the complete by-id call, which performs the same
 /// Get-then-Call. The tests here are a subset of the by-id path's own-slot
 /// arm (`call_by_id`): no name decode, descriptor probe or key compare.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_call_late_own_value(
     object: f64,
     value: i64,
@@ -529,7 +620,7 @@ pub unsafe extern "C-unwind" fn js_call_late_own_value(
 }
 
 /// Apply/spread sibling of `js_native_call_method_by_id`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id(
     object: f64,
     method_id: i64,
@@ -577,7 +668,7 @@ fn numeric_index_key(key: JSValue) -> Option<f64> {
 /// (own-field scan + prototype/class-id chain, all `this`-binding). Symbol
 /// keys read the symbol property; other keys go through the polymorphic index
 /// read. In every case the resolved callable is invoked with `this` bound.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_value(
     object: f64,
     key: f64,
@@ -782,7 +873,7 @@ unsafe fn native_call_method_value_inner(
 /// the f64 elements into a temporary `Vec<f64>`, and forwards to
 /// `js_native_call_method`. Lets the caller use a single uniform shape for
 /// `recv.method(...args)` without exposing array layout to the dispatcher.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_apply(
     object: f64,
     method_name_ptr: *const i8,
@@ -819,7 +910,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_apply(
 /// read as `undefined`). Materialise the array to a temp buffer and forward to
 /// `js_native_call_method_value`, which resolves the method by key and binds
 /// `this = obj`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_value_apply(
     object: f64,
     key: f64,
@@ -966,7 +1057,7 @@ pub(crate) unsafe fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHead
 /// sentinel as the old fallback for a nullish receiver (preserving the exact
 /// pre-fix non-crashing behavior — `undefined` instead broke downstream code
 /// that expected a number); otherwise dispatches identically.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
     object: f64,
     method_name_ptr: *const i8,
@@ -1052,7 +1143,7 @@ pub(crate) unsafe fn string_native_method(recv: f64, name: &str, args: &[f64]) -
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 // Dynamic native calls may synchronously throw from the selected module
 // implementation. Keep this bridge unwind-capable so a generated caller's JS
 // catch handler remains reachable across the Rust dispatch frame.
@@ -1072,6 +1163,35 @@ pub unsafe extern "C-unwind" fn js_native_call_method(
 /// As [`js_native_call_method`].
 pub(crate) unsafe fn native_call_method_tower(
     object: f64,
+    method_name_ptr: *const i8,
+    method_name_len: usize,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> f64 {
+    let bytes: &[u8] = if method_name_ptr.is_null() || method_name_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(method_name_ptr as *const u8, method_name_len)
+    };
+    native_call_method_tower_keyed(
+        object,
+        class_holder::MethodKey::bytes(bytes),
+        method_name_ptr,
+        method_name_len,
+        args_ptr,
+        args_len,
+    )
+}
+
+/// [`native_call_method_tower`] with the name as its call site stated it
+/// (`key`, whose bytes are `method_name_ptr[..method_name_len]`): a name the
+/// site proved valid UTF-8 is not validated again.
+///
+/// # Safety
+/// As [`js_native_call_method`].
+unsafe fn native_call_method_tower_keyed(
+    object: f64,
+    key: class_holder::MethodKey<'_>,
     method_name_ptr: *const i8,
     method_name_len: usize,
     args_ptr: *const f64,
@@ -1098,10 +1218,25 @@ pub(crate) unsafe fn native_call_method_tower(
             args_len,
         );
     }
-    if let Some(result) =
-        call_invalid_utf8_method_exact(object, method_name_ptr, method_name_len, args_ptr, args_len)
-    {
-        return result;
+    // A builtin method of a plain Node Buffer (`buffer_dispatch`): no probe
+    // below claims such a receiver, and each costs more than the method.
+    if let Some(name) = key.text() {
+        if let Some(result) =
+            super::buffer_dispatch::try_plain_buffer_method(object, name, args_ptr, args_len)
+        {
+            return result;
+        }
+    }
+    if key.text.is_none() {
+        if let Some(result) = call_invalid_utf8_method_exact(
+            object,
+            method_name_ptr,
+            method_name_len,
+            args_ptr,
+            args_len,
+        ) {
+            return result;
+        }
     }
     if !method_name_ptr.is_null() && method_name_len > 0 {
         let method_name_bytes =
@@ -1154,13 +1289,11 @@ pub(crate) unsafe fn native_call_method_tower(
             }
         }
     }
-    // A class instance's method: the shapes of its prototype chain name the
-    // holder and the slot (`class_holder`), for an ordinary receiver whose
-    // per-object state the tower's probes would not act on.
+    // An ordinary receiver's method (a class instance, or an object whose
+    // [[Prototype]] its shape or its own link names): ONE walk of the shapes
+    // from the receiver names the holder and the slot (`class_holder`), for a
+    // receiver whose per-object state the tower's probes would not act on.
     if !method_name_ptr.is_null() && method_name_len > 0 {
-        let key = class_holder::MethodKey {
-            bytes: std::slice::from_raw_parts(method_name_ptr as *const u8, method_name_len),
-        };
         if let Some(result) =
             class_holder::try_class_holder_fast_dispatch(object, &key, args_ptr, args_len)
         {
@@ -1183,6 +1316,9 @@ pub(crate) unsafe fn native_call_method_tower(
     // `into_owned()` this replaced was a `malloc`/`memcpy`/`free` per call.
     let method_name_cow = if method_name_ptr.is_null() || method_name_len == 0 {
         std::borrow::Cow::Borrowed("")
+    } else if let Some(name) = key.text {
+        // The call site proved the bytes valid UTF-8 (`method_key_of_string_ref`).
+        std::borrow::Cow::Borrowed(name)
     } else {
         let bytes = std::slice::from_raw_parts(method_name_ptr as *const u8, method_name_len);
         // #10502: validate with `str::from_utf8` (ASCII word-at-a-time fast
@@ -1266,6 +1402,79 @@ pub(crate) unsafe fn native_call_method_tower(
         );
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if jsval().is_any_string() {
+            let key = root_scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32)
+                    as i64,
+            ));
+            let args = refreshed_args();
+            return super::global_this::host_string_intrinsics::try_call_key(
+                object(),
+                key.get_nanbox_f64(),
+                args.as_ptr(),
+                args.len(),
+            )
+            .expect("Native String receiver");
+        }
+        #[cfg(feature = "regex-engine")]
+        if super::global_this::host_regexp_intrinsics::owned(object()) {
+            let key = root_scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32)
+                    as i64,
+            ));
+            let args = refreshed_args();
+            return super::global_this::host_regexp_intrinsics::try_call_key(
+                object(),
+                key.get_nanbox_f64(),
+                args.as_ptr(),
+                args.len(),
+            )
+            .expect("Native RegExp method receiver");
+        }
+        if super::global_this::host_collection_intrinsics::family(object()).is_some()
+            || super::global_this::host_binary_intrinsics::family(object()).is_some()
+        {
+            let key = root_scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32)
+                    as i64,
+            ));
+            let method = root_scope.root_nanbox_f64(
+                super::global_this::host_collection_intrinsics::get_property(
+                    object(),
+                    key.get_nanbox_f64(),
+                    object(),
+                )
+                .or_else(|| {
+                    super::global_this::host_binary_intrinsics::get_property(
+                        object(),
+                        key.get_nanbox_f64(),
+                        object(),
+                    )
+                })
+                .expect("Native owned property route"),
+            );
+            let args = refreshed_args();
+            let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
+            return super::host_global::call_function(method.get_nanbox_f64(), object(), &args);
+        }
+        if super::host_date_properties::owned(object()).is_some() {
+            let method = root_scope
+                .root_nanbox_f64(super::host_date_properties::property(object(), method_name));
+            let args = refreshed_args();
+            let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
+            return super::host_global::call_function(method.get_nanbox_f64(), object(), &args);
+        }
+        if super::global_this::host_error_intrinsics::owned_error(object()).is_some() {
+            let method = root_scope.root_nanbox_f64(
+                super::global_this::host_error_intrinsics::property(object(), method_name),
+            );
+            let args = refreshed_args();
+            return super::host_global::call_function(method.get_nanbox_f64(), object(), &args);
+        }
+    }
+
     // An explicit `Object.setPrototypeOf(instance, proto)` replaces the
     // instance's class prototype. Resolve a method value through ordinary
     // property lookup before any class/native dispatch: that lookup preserves
@@ -1330,22 +1539,9 @@ pub(crate) unsafe fn native_call_method_tower(
             }
         }
     }
-    // RAII recursion depth guard: prevent stack overflow from circular module deps.
-    // The guard auto-decrements on drop, covering all ~20 return points in this function.
-    // When max depth is hit, return a pointer to a static empty object instead of undefined.
-    // This prevents crashes when callers NaN-unbox the result and dereference it as a pointer.
-    let _depth_guard = match CallMethodDepthGuard::enter(method_name) {
-        Some(g) => g,
-        None => {
-            crate::object::class_registry::report_dispatch_miss(
-                "call-method (recursion-depth guard)",
-                object(),
-                method_name,
-                "empty object",
-            );
-            return crate::object::null_stub_value();
-        }
-    };
+    // No dispatch depth limit: a method call at any depth performs its Get and
+    // Call (ECMA-262 13.3.6). Runaway recursion passes a compiled body prologue
+    // on every cycle and throws RangeError there (`crate::stack_guard`).
 
     // #6230: a native-module namespace object (globalThis.process, console, or an
     // imported node module) reached as a dynamic value — `const p = process;
@@ -2221,6 +2417,7 @@ pub(crate) unsafe fn native_call_method_tower(
             &object_handle,
             &arg_handles,
             (*obj).class_id,
+            &key,
             method_name,
             args_ptr,
             args_len,
@@ -2352,7 +2549,18 @@ pub(crate) unsafe fn native_call_method_tower(
     // that codegen dispatches straight through `js_native_call_method`.)
     if jsval().is_pointer() && matches!(method_name, "then" | "catch" | "finally") {
         if crate::promise::subclass_backing_promise(object()).is_some() {
-            if let Some(m) = crate::promise::promise_proto_method(method_name) {
+            #[cfg(feature = "native-host-objects")]
+            let method = if crate::gc::host_active() {
+                Some(crate::object::global_this::host_promise_intrinsics::property(
+                    object(),
+                    method_name,
+                ))
+            } else {
+                crate::promise::promise_proto_method(method_name)
+            };
+            #[cfg(not(feature = "native-host-objects"))]
+            let method = crate::promise::promise_proto_method(method_name);
+            if let Some(m) = method {
                 let args = refreshed_args();
                 return crate::closure::native_call_value_this(
                     m,
@@ -2404,6 +2612,10 @@ pub(crate) unsafe fn native_call_method_tower(
         }
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = host_method_fallback::call(object(), method_name, refreshed_args) {
+        return value;
+    }
     crate::object::class_registry::report_dispatch_miss(
         "call-method (no method/field/proto match)",
         object(),

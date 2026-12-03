@@ -53,7 +53,7 @@ pub(crate) fn register_class(class_id: u32, parent_class_id: u32) {
 /// Codegen now emits one call to this function per inheriting class
 /// in the entry-block init prelude (after `__perry_init_strings_*`),
 /// so the registry chain is fully populated before any user code runs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_parent(class_id: u32, parent_class_id: u32) {
     if parent_class_id != 0 {
         register_class(class_id, parent_class_id);
@@ -111,7 +111,7 @@ pub(crate) fn dynamic_value_class_id(value: f64) -> u32 {
 /// Self-registration (`parent_cid == class_id`) is rejected so a
 /// recursive helper that returns its receiver can't create a cycle — and the
 /// VALUE stash below applies the same rejection (`is_self_heritage_value`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_parent_dynamic(class_id: u32, parent_value: f64) {
     register_class_parent_dynamic(class_id, parent_value, true);
     // ClassDefinitionEvaluation fixes the instance prototype edge now,
@@ -129,6 +129,24 @@ pub(crate) fn register_class_parent_dynamic(
     // expression runs. Its first definition must finish that own edge; later
     // evaluations must never overwrite the first evaluation's constructor.
     let first_heritage = stashed_dynamic_parent_value(class_id).is_none();
+    // #11759 (c′): the shared class is its declaration's FIRST evaluation,
+    // which recorded its heritage on the template (stash, class-id edge,
+    // constructor [[Prototype]]). A later evaluation pins its parent on its
+    // own class object (`js_class_evaluation_object_with_parent`) and records
+    // nothing template-keyed, so the template's heritage stays the first
+    // evaluation's however many evaluations follow.
+    let first_evaluation =
+        super::super::class_value::class_value_is_first_evaluation(class_id);
+    let template_heritage = publish_shared || !first_evaluation;
+    // The definition that records the template's own heritage: the template
+    // of a class that is not a first evaluation, or the first evaluation's
+    // first registration.
+    let publish_template = publish_shared && (first_heritage || !first_evaluation);
+    let edge = |parent_class_id: u32| {
+        if template_heritage {
+            register_class(class_id, parent_class_id);
+        }
+    };
     // Stash the parent VALUE keyed by child class id so `super()` can read it
     // back (`js_get_dynamic_parent_value`) instead of re-evaluating the extends
     // expression inside the constructor scope. The decl-time call here runs in
@@ -139,7 +157,10 @@ pub(crate) fn register_class_parent_dynamic(
     {
         const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
         let bits = parent_value.to_bits();
-        if bits != TAG_UNDEFINED && class_id != 0 && !super::is_self_heritage_value(class_id, bits)
+        if template_heritage
+            && bits != TAG_UNDEFINED
+            && class_id != 0
+            && !super::is_self_heritage_value(class_id, bits)
         {
             CLASS_DYNAMIC_PARENT_VALUE.with(|table| {
                 let mut guard = table.write().unwrap();
@@ -150,9 +171,7 @@ pub(crate) fn register_class_parent_dynamic(
             });
         }
     }
-    if publish_shared
-        && (first_heritage || !super::super::class_value::class_value_is_first_evaluation(class_id))
-        && parent_value.to_bits() != crate::value::TAG_UNDEFINED
+    if publish_template && parent_value.to_bits() != crate::value::TAG_UNDEFINED
     {
         super::super::class_value::definition_parent_if_minted(class_id, parent_value);
     }
@@ -164,17 +183,9 @@ pub(crate) fn register_class_parent_dynamic(
     // and Event-shaped dispatch gates. Builtins without a class id keep the
     // parentless baseline (no throw — they ARE constructors).
     if let Some(name) = identify_global_builtin_constructor(parent_value) {
-        // `%Proxy%` is constructable but intentionally has no usable
-        // `prototype` property, so it fails ClassDefinitionEvaluation's
-        // prototype-object-or-null check.
-        if name == "Proxy" {
-            super::super::object_ops::throw_object_type_error(
-                b"Class extends value has invalid prototype property",
-            );
-        }
         let parent_cid = super::super::instanceof::global_builtin_constructor_class_id(name);
         if parent_cid != 0 && parent_cid != class_id {
-            register_class(class_id, parent_cid);
+            edge(parent_cid);
         }
         // A dynamic subclass that resolves its parent through this builtin
         // branch must still record the fetch-parent kind so `new X()` attaches
@@ -201,7 +212,7 @@ pub(crate) fn register_class_parent_dynamic(
         }
         let module = super::super::native_module::normalize_native_module_alias(&module);
         if module == "wasi" && method == "WASI" {
-            register_class(class_id, crate::wasi::CLASS_ID_WASI);
+            edge(crate::wasi::CLASS_ID_WASI);
         }
         if module == "async_hooks" {
             let parent = match method.as_str() {
@@ -210,7 +221,7 @@ pub(crate) fn register_class_parent_dynamic(
                 _ => 0,
             };
             if parent != 0 {
-                register_class(class_id, parent);
+                edge(parent);
             }
         }
         if module == "events" || (module == "stream" && method == "Stream") {
@@ -233,22 +244,21 @@ pub(crate) fn register_class_parent_dynamic(
             // every call; `register_class` no-ops when the edge already
             // matches, so this is idempotent.
             match method.as_str() {
-                "EventEmitter" => register_class(class_id, 0xFFFF0076),
+                "EventEmitter" => edge(0xFFFF0076),
                 "Stream" => {
                     const CLASS_ID_STREAM: u32 = 0xFFFF0070;
                     const CLASS_ID_EVENT_EMITTER: u32 = 0xFFFF0076;
                     register_class(CLASS_ID_STREAM, CLASS_ID_EVENT_EMITTER);
-                    register_class(class_id, CLASS_ID_STREAM);
+                    edge(CLASS_ID_STREAM);
                 }
-                "EventEmitterAsyncResource" => register_class(class_id, 0xFFFF0077),
+                "EventEmitterAsyncResource" => edge(0xFFFF0077),
                 _ => {}
             }
         }
         // A native superclass is also the constructor's actual [[Prototype]].
         // Keep this edge on the class function shape, alongside instance
         // heritage, so static reads and their receivers use ordinary lookup.
-        if publish_shared && !crate::object::class_value::class_value_is_first_evaluation(class_id)
-        {
+        if publish_template {
             let scope = crate::gc::RuntimeHandleScope::new();
             let parent = scope.root_nanbox_f64(parent_value);
             // Materialize the child before passing a raw parent to the store.
@@ -278,7 +288,7 @@ pub(crate) fn register_class_parent_dynamic(
     let parent_cid: u32 = dynamic_value_class_id(parent_value);
 
     if parent_cid != 0 && parent_cid != class_id {
-        register_class(class_id, parent_cid);
+        edge(parent_cid);
     }
 
     // Record whether the parent value is the global Request/Response
@@ -305,10 +315,7 @@ pub(crate) fn register_class_parent_dynamic(
     // method/`new`/instanceof dispatch on the existing fast path.
     // #11759 (c′): a later evaluation pins its parent on its own class object;
     // the template's static parent stays the first evaluation's.
-    if publish_shared
-        && tag == POINTER_TAG
-        && !crate::object::class_value::class_value_is_first_evaluation(class_id)
-    {
+    if publish_template && tag == POINTER_TAG {
         let ptr = crate::value::js_nanbox_get_pointer(parent_value) as *mut ObjectHeader;
         if !ptr.is_null() && js_object_get_class_id(ptr as *const ObjectHeader) != 0 {
             class_prototype_object_root_store(class_id, ptr);
@@ -487,7 +494,7 @@ pub(crate) fn class_object_owns_key_bytes(
 /// like `_suffix` in `extends _suffix.default` is not in scope). Returns
 /// `undefined` when nothing was stashed for this class id — the caller then
 /// falls back to re-evaluating its extends expression.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_dynamic_parent_value(class_id: u32) -> f64 {
     // #9364: while a per-evaluation class OBJECT's constructor is being
     // replayed, THAT evaluation's pinned heritage is the answer. The stash
@@ -512,11 +519,11 @@ pub(crate) fn template_dynamic_parent_value(class_id: u32) -> f64 {
     if class_id == 0 {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    // #11759 (c′): a first evaluation keeps its static heritage.
-    if !crate::object::class_value::class_value_is_first_evaluation(class_id) {
-        if let Some(parent) = super::stashed_dynamic_parent_value(class_id) {
-            return parent;
-        }
+    // #11759 (c′): only the template's own definition writes the stash (a
+    // first evaluation's runtime heritage included; later evaluations pin
+    // theirs on their class objects), so it is the template's heritage.
+    if let Some(parent) = super::stashed_dynamic_parent_value(class_id) {
+        return parent;
     }
     // #5957/#806: no dynamic VALUE stashed — fall back to the STATIC
     // parent-id edge as a ClassRef. An `extends <call>(...)` mixin
@@ -545,7 +552,7 @@ pub(crate) fn template_dynamic_parent_value(class_id: u32) -> f64 {
 /// mirror this also used to write; the descriptor kind is the only record.
 /// Called by codegen right after `js_object_alloc` in the `ClassExprFresh`
 /// lowering.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_mark_class(obj: i64) {
     if obj != 0 {
         unsafe {
@@ -624,7 +631,7 @@ pub fn is_class_object_value(value: f64) -> bool {
 /// #1788: register a class STATIC method (`perry_static_*`, no `this` param)
 /// in `CLASS_STATIC_METHODS`, keyed by the (template) class_id. Emitted by
 /// codegen at module init alongside the instance-method vtable registration.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_static_method(
     class_id: i64,
     name_ptr: *const u8,
@@ -662,7 +669,7 @@ pub unsafe extern "C" fn js_register_class_static_method(
 /// Its arity, length and strictness are facts of that info; its name and source
 /// were registered on the code.
 /// Emitted at module init after `js_register_class_static_method`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_static_method_entry(
     class_id: i64,
     name_ptr: *const u8,
@@ -737,7 +744,7 @@ fn property_key_bytes(property_key: f64) -> Option<Vec<u8>> {
 /// method like any other: `entry` is the `JsFunctionInfo` of its
 /// closure-convention entry (`<body>__clo`), the body of its own function object, whose `name` is the
 /// key.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn js_register_class_computed_method(
     class_id: i64,
@@ -891,7 +898,7 @@ pub unsafe extern "C" fn js_register_class_computed_method(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_computed_accessor(
     class_id: i64,
     key: f64,
@@ -1362,7 +1369,7 @@ pub(crate) unsafe fn nm_static_buffer_proto_chain(
 /// the method. On miss returns the
 /// receiver unchanged — preserving the prior "yield the class ref for a
 /// chained call during module init" behavior for genuinely-absent methods.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_static_method_call(
     receiver: f64,
     name_ptr: *const u8,

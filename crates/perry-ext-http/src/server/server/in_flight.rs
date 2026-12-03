@@ -107,6 +107,45 @@ pub(crate) fn has_in_flight_requests() -> bool {
     super::any_owned_server(|s| !s.in_flight.is_empty())
 }
 
+/// node's `socketOnClose` runs `abortIncoming` before the socket's own
+/// `'close'` listeners: a parked request whose connection just died is
+/// aborted and its unended response closed now, ahead of that event. The
+/// reaper later retires both; `abort_incoming` and the close run once.
+pub(crate) fn abort_disconnected_requests() {
+    let roots = TransientRootScope::enter();
+    let mut aborted = Vec::new();
+    let mut to_close = Vec::new();
+    for server in owned_server_handles() {
+        let entries = with_base_server(server, |s| {
+            s.in_flight
+                .iter()
+                .map(|e| (e.request, e.response))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+        for (request, response) in entries {
+            let handle = object_handle(response);
+            if response_writable_ended(handle)
+                || !crate::server::response::stream_receiver_gone(handle)
+            {
+                continue;
+            }
+            if crate::server::request_payload::is_request(object_handle(request)) {
+                aborted.push(roots.root_nanbox(request));
+            }
+            if !crate::server::response::response_close_emitted(handle) {
+                to_close.push(roots.root_nanbox(response));
+            }
+        }
+    }
+    for req in aborted {
+        crate::server::request_payload::abort_incoming(object_handle(req.get()));
+    }
+    for response in to_close {
+        crate::server::response::close_abandoned_response(object_handle(response.get()));
+    }
+}
+
 /// Finalize parked requests whose handler has now called `res.end()` (the
 /// common case — fetch/timer/await resolved on a later tick), or whose
 /// peer has disconnected. An unfinished live response has no age cutoff.

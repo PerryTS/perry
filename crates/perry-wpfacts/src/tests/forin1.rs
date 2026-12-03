@@ -25,7 +25,7 @@ fn held_unsummarized(src: &str) -> bool {
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();

@@ -125,7 +125,7 @@ fn alloc_string_result(s: &str, out_len: *mut usize) -> *mut u8 {
 
 /// Read the current value of a widget by handle (text field → string, slider → number, button → state).
 #[cfg(feature = "geisterhand")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -> *mut u8 {
     unsafe {
         *out_len = 0;
@@ -164,7 +164,7 @@ pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -
 
 /// Query all widgets and return JSON with handle, visible, and frame data.
 #[cfg(feature = "geisterhand")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
     use objc2_core_foundation::CGRect;
     let json = WIDGETS.with(|w| {
@@ -1119,7 +1119,7 @@ pub fn match_parent_width(child_handle: i64) {
 // Cross-cutting: Enabled, Hover, DoubleClick, Animations, Tooltip, ControlSize
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -1229,7 +1229,7 @@ pub fn set_on_hover(handle: i64, callback: f64) {
 
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
         }
         unsafe {
@@ -1248,7 +1248,7 @@ pub fn set_on_double_click(handle: i64, callback: f64) {
 
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
         }
         unsafe {
@@ -1339,7 +1339,7 @@ pub fn set_on_click(handle: i64, callback: f64) {
 
             #[cfg(feature = "geisterhand")]
             {
-                extern "C" {
+                unsafe extern "C" {
                     fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
                 }
                 perry_geisterhand_register(handle, 0, 0, callback, std::ptr::null());

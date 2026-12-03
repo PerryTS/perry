@@ -9,7 +9,7 @@ thread_local! {
     static REFRESH_LAYOUTS: RefCell<HashMap<i64, i64>> = RefCell::new(HashMap::new());
 }
 
-extern "C" {
+unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
 }
 

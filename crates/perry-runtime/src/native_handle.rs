@@ -123,7 +123,7 @@ fn current_os_thread_id() -> u64 {
     }
     #[cfg(windows)]
     {
-        extern "system" {
+        unsafe extern "system" {
             fn GetCurrentThreadId() -> u32;
         }
         u64::from(unsafe { GetCurrentThreadId() })
@@ -221,7 +221,19 @@ unsafe fn native_handle_new(
     debug_name_ptr: *const u8,
     debug_name_len: i64,
     callbacks: bool,
+    #[cfg(feature = "native-host-wasm")] permitted: bool,
 ) -> f64 {
+    #[cfg(feature = "native-host-wasm")]
+    assert!(
+        !crate::gc::host_active() || permitted,
+        "native handle family not admitted"
+    );
+    #[cfg(all(feature = "external-gc", not(feature = "native-host-wasm")))]
+    assert!(
+        !crate::gc::host_active(),
+        "native handle family not admitted"
+    );
+
     let ptr_value = resource_ptr as *mut c_void;
     let stored_ownership = if ptr_value.is_null() {
         OWNERSHIP_NULL
@@ -309,6 +321,82 @@ unsafe fn finalize_once(handle: *mut NativeHandleHeader) -> bool {
 /// `account` is false only on the thread-teardown path, where the collector's
 /// thread-local pacing counters may already be destroyed and no longer matter.
 unsafe fn finalize_once_with(handle: *mut NativeHandleHeader, account: bool) -> bool {
+    release_once_with(handle, account, |finalizer, resource| {
+        finalizer(resource, ptr::null_mut())
+    })
+}
+
+/// A drop the host collector's finalizer owes but may not run in place: the
+/// cell's finalizer and its resource. The resource is a separate native
+/// allocation, never the cell, so it outlives the reclaimed cell.
+struct OwedRelease {
+    finalizer: NativeHandleFinalizer,
+    resource: *mut c_void,
+}
+
+/// This thread's owed drops, oldest first. Thread exit runs what is left,
+/// as the arena's teardown walk does for its own cells.
+struct DeferredReleases(std::cell::RefCell<std::collections::VecDeque<OwedRelease>>);
+
+impl Drop for DeferredReleases {
+    fn drop(&mut self) {
+        for owed in self.0.get_mut().drain(..) {
+            unsafe { (owed.finalizer)(owed.resource, ptr::null_mut()) };
+        }
+    }
+}
+
+crate::perry_thread_local! {
+    static DEFERRED_RELEASES: DeferredReleases =
+        DeferredReleases(std::cell::RefCell::new(std::collections::VecDeque::new()));
+}
+
+/// The host collector's finalize of a dead cell (SW2 contract). The host may
+/// run it at any host allocation, inside a no-collect region, where foreign
+/// code (a C finalizer, a Rust payload's drop) must not run. The cell is
+/// finalized and its external bytes released now; the drop is queued and the
+/// existing safepoint-pending word armed, so the next precise safepoint (an
+/// armed loop poll or a runtime poll) runs it, outside every region.
+pub(crate) unsafe fn defer_native_handle_release_for_gc(handle: *mut NativeHandleHeader) {
+    let _ = release_once_with(handle, true, |finalizer, resource| {
+        DEFERRED_RELEASES.with(|queue| {
+            queue.0.borrow_mut().push_back(OwedRelease {
+                finalizer,
+                resource,
+            })
+        });
+        crate::gc::set_safepoint_pending(true);
+    });
+}
+
+/// Run every drop the host finalizer queued. Only from a precise safepoint
+/// where collection is allowed (`gc::external::host_precise_safepoint`), never
+/// inside a no-collect region. A drop may allocate and so queue more; the loop
+/// runs those too. True when anything ran.
+pub(crate) fn drain_deferred_releases() -> bool {
+    let mut ran = false;
+    loop {
+        let next = DEFERRED_RELEASES.with(|queue| queue.0.borrow_mut().pop_front());
+        let Some(owed) = next else {
+            return ran;
+        };
+        unsafe { (owed.finalizer)(owed.resource, ptr::null_mut()) };
+        ran = true;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn deferred_release_count() -> usize {
+    DEFERRED_RELEASES.with(|queue| queue.0.borrow().len())
+}
+
+/// [`finalize_once_with`] with the drop handed to `run`: run in place, or
+/// queued by the host collector's finalizer.
+unsafe fn release_once_with(
+    handle: *mut NativeHandleHeader,
+    account: bool,
+    run: impl FnOnce(NativeHandleFinalizer, *mut c_void),
+) -> bool {
     if handle.is_null() || (*handle).finalized != 0 {
         return false;
     }
@@ -330,7 +418,7 @@ unsafe fn finalize_once_with(handle: *mut NativeHandleHeader, account: bool) -> 
     if let (true, Some(finalizer)) = (should_finalize, drop_fn) {
         #[cfg(feature = "native-payload-test-census")]
         crate::native_payload::test_census::dropped((*handle).type_id);
-        finalizer((*handle).resource_ptr, ptr::null_mut());
+        run(finalizer, (*handle).resource_ptr);
     }
     (*handle).finalized = 1;
     (*handle).resource_ptr = ptr::null_mut();
@@ -407,6 +495,8 @@ pub(crate) unsafe fn native_handle_new_rust_payload(
         debug_name.as_ptr(),
         debug_name.len() as i64,
         callbacks,
+        #[cfg(feature = "native-host-wasm")]
+        crate::native_wasm_v2::owned_resource::permits(type_id, vtable, callbacks),
     );
     let cell = crate::value::JSValue::from_bits(value.to_bits()).as_pointer::<NativeHandleHeader>()
         as *mut NativeHandleHeader;
@@ -550,20 +640,20 @@ unsafe fn validate_thread(handle: *const NativeHandleHeader) {
 
 /// Mark the current runtime thread as the main thread for `thread: "main"`
 /// validation. The first native-handle operation also initializes this lazily.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_mark_main_thread() {
     let current = current_thread_id();
     let _ = MAIN_THREAD_ID.compare_exchange(0, current, Ordering::AcqRel, Ordering::Acquire);
 }
 
 /// Stable FNV-1a type id for codegen and native tests.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_type_id(type_name_ptr: *const u8, type_name_len: usize) -> i64 {
     type_id_from_parts(type_name_ptr, type_name_len) as i64
 }
 
 /// Wrap an owned raw native resource pointer in an opaque Perry JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_new_owned(
     resource_ptr: i64,
     type_id: i64,
@@ -585,12 +675,14 @@ pub extern "C" fn js_native_handle_new_owned(
             debug_name_ptr,
             debug_name_len,
             false,
+            #[cfg(feature = "native-host-wasm")]
+            false,
         )
     }
 }
 
 /// Wrap a borrowed raw native resource pointer in an opaque Perry JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_new_borrowed(
     resource_ptr: i64,
     type_id: i64,
@@ -611,12 +703,14 @@ pub extern "C" fn js_native_handle_new_borrowed(
             debug_name_ptr,
             debug_name_len,
             false,
+            #[cfg(feature = "native-host-wasm")]
+            false,
         )
     }
 }
 
 /// Validate and unwrap a native handle argument to its raw resource pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_unwrap(
     value: f64,
     expected_type_id: i64,
@@ -670,7 +764,7 @@ pub extern "C" fn js_native_handle_unwrap(
 
 /// Explicitly dispose a native handle. Used by tests and future explicit
 /// resource-management surfaces.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
     unsafe {
         let handle = handle_from_value(value);

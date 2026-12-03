@@ -25,7 +25,7 @@ use entry::{call_class_object_captured_entry, call_class_object_constructor_entr
 static KEEP_JS_CLASS_OBJECT_REFRESH_CAPTURE_VALUES: extern "C" fn(f64, i64, f64) =
     js_class_object_refresh_capture_values;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_object_refresh_capture_values(
     class_value: f64,
     key: i64,
@@ -52,7 +52,7 @@ pub extern "C" fn js_class_object_refresh_capture_values(
 static KEEP_JS_CLASS_CAPTURE_VALUE_FOR_RECEIVER: extern "C" fn(f64, u32, u32) -> f64 =
     js_class_capture_value_for_receiver;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_capture_value_for_receiver(
     receiver: f64,
     class_id: u32,
@@ -184,7 +184,7 @@ pub static CLASS_CONSTRUCTORS: ImageTable<RwLock<Option<ConstructorTable>>> =
 /// (parent fetched via the per-cid registry) while a snapshot IS registered
 /// (extends-expr refs join the capture union): the subtraction ate user args
 /// (`new WrappedLogged("alpha")` bound the mixin ctor's `seed` to undefined).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_constructor(
     class_id: i64,
     func_ptr: i64,
@@ -231,7 +231,7 @@ static CLASS_CONSTRUCTOR_FLAGS: ImageTable<RwLock<Option<ConstructorFlagTable>>>
 /// Codegen FFI: record `(has_synthetic_arguments, has_rest)` for a class
 /// ctor, and `rest_fixed` — the parameters before its first trailing array
 /// (`-1` when the constructor has none). See [`CLASS_CONSTRUCTOR_FLAGS`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_constructor_flags(
     class_id: i64,
     has_synthetic_arguments: i64,
@@ -363,7 +363,7 @@ crate::perry_thread_local! {
 ///
 /// # Safety
 /// `values_ptr` must point at `len` readable f64 slots.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_register_capture_values(
     class_id: u32,
     values_ptr: *const f64,
@@ -410,7 +410,7 @@ fn class_capture_values(class_id: u32) -> Option<Vec<u64>> {
 /// Codegen FFI: read one slot of a class's decl-site capture snapshot —
 /// STATIC method prologue rebinds (statics have no instance to carry the
 /// `__perry_cap_*` fields). Absent snapshot/slot reads `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_capture_value(class_id: u32, index: u32) -> f64 {
     CLASS_CAPTURE_VALUES.with(|m| {
         m.borrow()
@@ -436,7 +436,7 @@ pub extern "C" fn js_class_capture_value(class_id: u32, index: u32) -> f64 {
 /// appended cap arg. Falling back to `fallback` when the snapshot is absent
 /// keeps W6 (snapshot wins when present) while restoring the appended value for
 /// the snapshot-less case.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_capture_value_or(class_id: u32, index: u32, fallback: f64) -> f64 {
     CLASS_CAPTURE_VALUES.with(|m| {
         match m.borrow().get(&class_id) {
@@ -538,7 +538,7 @@ pub extern "C" fn js_class_capture_value_or(class_id: u32, index: u32, fallback:
 /// snapshot (the ctor body is compiled in the class's home module, so
 /// `class_id` resolves to the real registered snapshot there). If no snapshot
 /// (or no slot) exists either, the result is `undefined` — same as the param.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_param_or_class_capture_value(param: f64, class_id: u32, index: u32) -> f64 {
     if param.to_bits() != crate::value::TAG_UNDEFINED {
         return param;
@@ -594,7 +594,7 @@ static KEEP_JS_PARAM_OR_CLASS_CAPTURE_VALUE: extern "C" fn(f64, u32, u32) -> f64
 ///
 /// # Safety
 /// `this_value`/`args_array` must be valid NaN-boxed heap pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_super_construct_apply(
     child_cid: u32,
     this_value: f64,
@@ -873,7 +873,7 @@ static KEEP_JS_SUPER_CONSTRUCT_APPLY: unsafe extern "C-unwind" fn(u32, f64, f64)
 /// # Safety
 /// `name_ptr` must be valid for `name_len` bytes; `args_ptr` for `args_len`
 /// `f64`s (or null when `args_len == 0`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_super_method_call_dynamic(
     child_class_id: u32,
     name_ptr: *const u8,
@@ -914,7 +914,7 @@ pub unsafe extern "C" fn js_super_method_call_dynamic(
 ///
 /// # Safety
 /// args_ptr holds args_len values, or is null for zero arguments.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_super_method_call_key(
     child_class_id: u32,
     key: f64,
@@ -969,7 +969,7 @@ static KEEP_JS_SUPER_METHOD_CALL_DYNAMIC: unsafe extern "C" fn(
 /// # Safety
 /// `name_ptr` must be valid for `name_len` bytes. `args_array` is a NaN-boxed
 /// array pointer (or any non-array value, treated as zero args).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_super_method_call_dynamic_apply(
     child_class_id: u32,
     name_ptr: *const u8,
@@ -993,7 +993,7 @@ pub unsafe extern "C" fn js_super_method_call_dynamic_apply(
 ///
 /// # Safety
 /// args_array is a NaN-boxed array value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_super_method_call_key_apply(
     child_class_id: u32,
     key: f64,
@@ -1128,7 +1128,7 @@ pub(crate) unsafe fn run_class_constructor_on_this_flat(
 ///
 /// # Safety
 /// `target` must be a valid ArrayHeader pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_array_push_spread_any(
     target: *mut crate::array::ArrayHeader,
     value: f64,
@@ -1232,7 +1232,7 @@ unsafe fn default_error_init_for_implicit_chain(
 /// `Error.prototype.message` (""). Set non-enumerable, matching the built-in
 /// (test262 NativeError/*-message). `name` remains inherited from the
 /// terminating Error-family prototype (#9440).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_error_subclass_default_init(this_val: f64, msg: f64) {
     let bits = this_val.to_bits();
     let raw = (bits & crate::value::POINTER_MASK) as usize;
@@ -1271,7 +1271,7 @@ pub unsafe extern "C" fn js_error_subclass_default_init(this_val: f64, msg: f64)
 
 /// Default Error forwarding must preserve the options argument even when
 /// message is undefined (effect's YieldableError -> Data.Error chain).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_error_subclass_default_init_with_options(
     this_val: f64,
     msg: f64,

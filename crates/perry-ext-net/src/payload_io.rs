@@ -521,7 +521,7 @@ fn eof_owner_matches(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot)
         && matches(link, snapshot)
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_queue_next_tick(callback: i64);
 }
 
@@ -562,33 +562,35 @@ fn queue_eof_end(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot) {
 }
 
 unsafe extern "C" fn eof_end_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let parts = std::array::from_fn(|index| {
-        perry_ffi::closure_capture_f64(closure, index as u32 + 1) as u32
-    });
-    let Ok(link) = socket::transport_link(owner.get()) else {
-        return p::undefined();
-    };
-    let Some(snapshot) = snapshot(link) else {
-        return p::undefined();
-    };
-    if !eof_owner_matches(owner.get(), link, &snapshot) {
-        return p::undefined();
-    }
-    // SAFETY: No allocation or callback occurs within this projection. Both
-    // logical owner and transport were checked above; no borrow reaches end().
-    let should_end = p::socket_core(link)
-        .ok()
-        .and_then(|core| tl::link_handle_parts(&mut *core, link))
-        == Some(parts)
-        && p::socket_ptr(link)
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let parts = std::array::from_fn(|index| {
+            perry_ffi::closure_capture_f64(closure, index as u32 + 1) as u32
+        });
+        let Ok(link) = socket::transport_link(owner.get()) else {
+            return p::undefined();
+        };
+        let Some(snapshot) = snapshot(link) else {
+            return p::undefined();
+        };
+        if !eof_owner_matches(owner.get(), link, &snapshot) {
+            return p::undefined();
+        }
+        // SAFETY: No allocation or callback occurs within this projection. Both
+        // logical owner and transport were checked above; no borrow reaches end().
+        let should_end = p::socket_core(link)
             .ok()
-            .is_some_and(|payload| !(*payload).ext.write_ended);
-    if should_end {
-        socket::end(owner.get(), p::undefined(), p::undefined(), p::undefined());
+            .and_then(|core| tl::link_handle_parts(&mut *core, link))
+            == Some(parts)
+            && p::socket_ptr(link)
+                .ok()
+                .is_some_and(|payload| !(*payload).ext.write_ended);
+        if should_end {
+            socket::end(owner.get(), p::undefined(), p::undefined(), p::undefined());
+        }
+        p::undefined()
     }
-    p::undefined()
 }
 
 /// `sync`: the kernel took the write whole when it was written (Node's
@@ -885,35 +887,39 @@ fn emit_socket_closed(owner: f64, record: f64) {
 }
 
 unsafe extern "C" fn close_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let record = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    emit_socket_closed(owner.get(), record.get());
-    p::undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let record = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        emit_socket_closed(owner.get(), record.get());
+        p::undefined()
+    }
 }
 
 unsafe extern "C" fn closed_wrapper_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let record = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let state = scope.root_nanbox(socket::state(owner.get()));
-    // Only the wrapper's idle payload is ours. Its parent may already have
-    // reopened by this tick; never project or close that replacement core.
-    let Ok(own) = p::socket_link(owner.get()) else {
-        return p::undefined();
-    };
-    if !p::socket_ptr(own).is_ok_and(|payload| (*payload).ext.tls_parent) {
-        return p::undefined();
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let record = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let state = scope.root_nanbox(socket::state(owner.get()));
+        // Only the wrapper's idle payload is ours. Its parent may already have
+        // reopened by this tick; never project or close that replacement core.
+        let Ok(own) = p::socket_link(owner.get()) else {
+            return p::undefined();
+        };
+        if !p::socket_ptr(own).is_ok_and(|payload| (*payload).ext.tls_parent) {
+            return p::undefined();
+        }
+        p::record_set(state.get(), "tlsParent", p::undefined());
+        p::record_set(
+            state.get(),
+            "destroyed",
+            f64::from_bits(JsValue::TRUE.bits()),
+        );
+        np::close_link(own, &p::SOCKET);
+        emit_socket_closed(owner.get(), record.get());
+        p::undefined()
     }
-    p::record_set(state.get(), "tlsParent", p::undefined());
-    p::record_set(
-        state.get(),
-        "destroyed",
-        f64::from_bits(JsValue::TRUE.bits()),
-    );
-    np::close_link(own, &p::SOCKET);
-    emit_socket_closed(owner.get(), record.get());
-    p::undefined()
 }
 
 pub(crate) fn queue_closed_wrapper(owner: f64) {
@@ -951,7 +957,7 @@ fn queue_close_job(owner: f64, record: f64, info: &'static perry_ffi::JsFunction
         let ptr = job.get() as *mut RawClosureHeader;
         perry_ffi::set_closure_capture_f64(ptr, 0, owner.get());
         perry_ffi::set_closure_capture_f64(ptr, 1, record.get());
-        extern "C" {
+        unsafe extern "C" {
             fn js_queue_next_tick(job: i64);
         }
         js_queue_next_tick(job.get());

@@ -492,7 +492,7 @@ fn copy_dir_after_filter(
 /// `fs.cpSync(from, to, { recursive: true })` — deterministic subset:
 /// copies files, regular directory trees, and the most common
 /// force/errorOnExist/preserveTimestamps/dereference options.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_cp_sync(from_value: f64, to_value: f64) -> i32 {
     js_fs_cp_sync_options(
         from_value,
@@ -501,7 +501,7 @@ pub extern "C" fn js_fs_cp_sync(from_value: f64, to_value: f64) -> i32 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_cp_sync_options(from_value: f64, to_value: f64, options_value: f64) -> i32 {
     match js_fs_cp_options_result(from_value, to_value, options_value, true, true) {
         Ok(()) => 1,
@@ -651,7 +651,7 @@ fn js_fs_cp_options_result(
 /// `fs.accessSync(path)` — returns 1 if accessible, 0 otherwise.
 /// Unlike Node's `accessSync` which throws on failure, this returns a
 /// status code; the LLVM codegen wraps the result so `try/catch` works.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_access_sync(path_value: f64) -> i32 {
     js_fs_access_sync_mode(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }

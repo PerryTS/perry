@@ -4,7 +4,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSPasteboard;
 use objc2_foundation::NSString;
 
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_string(ptr: i64) -> f64;
 }
 

@@ -43,7 +43,7 @@ impl Drop for TestOpsGuard {
 /// A non-null table must be immutable and remain valid for the process lifetime.
 /// Its entries are code addresses, never Perry-managed heap values. The native
 /// engine installer passes its image's static `ffi::OPS` table.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_runtime_set_component_host_ops(ops: *const ComponentHostOps) {
     if !ops.is_null()
         && (*ops).abi_version == ABI_VERSION

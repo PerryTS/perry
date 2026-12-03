@@ -11,7 +11,7 @@ pub(super) fn lower_runtime_for_await_iterator_body(
     let iter_id = ctx.fresh_local();
     ctx.locals
         .push((format!("__iter_{}", iter_id), iter_id, Type::Any));
-    result.push(Stmt::Let {
+    result.push(Stmt::Let { lexical: false,
         byte_offset: for_of_stmt.span.lo.0,
         id: iter_id,
         name: format!("__iter_{}", iter_id),
@@ -36,7 +36,7 @@ pub(super) fn lower_runtime_for_await_iterator_body(
         byte_offset: for_of_stmt.span.lo.0,
     };
     let next_call = Expr::Await(Box::new(raw_next_call), for_of_stmt.span.lo.0);
-    result.push(Stmt::Let {
+    result.push(Stmt::Let { lexical: false,
         byte_offset: for_of_stmt.span.lo.0,
         id: result_id,
         name: format!("__result_{}", result_id),

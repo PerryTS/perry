@@ -189,7 +189,7 @@ pub(crate) unsafe fn by_name_function_apply(target: f64, args: &[f64]) -> Option
 ///
 /// # Safety
 /// `recv`, `this` and `list` are live values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_function_apply_read(recv: f64, this: f64, list: f64) -> f64 {
     if let Some(value) = crate::closure::try_native_apply(recv, this, list) {
         return value;
@@ -214,7 +214,7 @@ unsafe fn array_push(recv: f64, values: &[f64]) -> f64 {
 }
 
 /// `recv.add(a0)` (families T, WeakSet).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_add1(
     site: u64,
     recv: f64,
@@ -238,7 +238,7 @@ pub unsafe extern "C-unwind" fn js_bm_add1(
 }
 
 /// `recv.apply()` (families F).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_apply0(
     site: u64,
     recv: f64,
@@ -255,7 +255,7 @@ pub unsafe extern "C-unwind" fn js_bm_apply0(
 }
 
 /// `recv.apply(a0)` (families F).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_apply1(
     site: u64,
     recv: f64,
@@ -273,7 +273,7 @@ pub unsafe extern "C-unwind" fn js_bm_apply1(
 }
 
 /// `recv.apply(a0, a1)` (families F).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_apply2(
     site: u64,
     recv: f64,
@@ -292,7 +292,7 @@ pub unsafe extern "C-unwind" fn js_bm_apply2(
 }
 
 /// `recv.at()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_at0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_at0(recv);
@@ -302,7 +302,7 @@ pub unsafe extern "C-unwind" fn js_bm_at0(site: u64, recv: f64, key: u64, method
 }
 
 /// `recv.at(a0)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_at1(
     site: u64,
     recv: f64,
@@ -321,7 +321,7 @@ pub unsafe extern "C-unwind" fn js_bm_at1(
 }
 
 /// `recv.call()` (families F).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_call0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
     let args: [f64; 0] = [];
     if function_ok(recv, b"call") {
@@ -331,7 +331,7 @@ pub unsafe extern "C-unwind" fn js_bm_call0(site: u64, recv: f64, key: u64, meth
 }
 
 /// `recv.call(a0)` (families F).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_call1(
     site: u64,
     recv: f64,
@@ -347,7 +347,7 @@ pub unsafe extern "C-unwind" fn js_bm_call1(
 }
 
 /// `recv.call(a0, a1)` (families F).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_call2(
     site: u64,
     recv: f64,
@@ -364,7 +364,7 @@ pub unsafe extern "C-unwind" fn js_bm_call2(
 }
 
 /// `recv.call(a0, a1, a2)` (families F).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_call3(
     site: u64,
     recv: f64,
@@ -382,7 +382,7 @@ pub unsafe extern "C-unwind" fn js_bm_call3(
 }
 
 /// `recv.call(a0, a1, a2, a3)` (families F).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_call4(
     site: u64,
     recv: f64,
@@ -401,7 +401,7 @@ pub unsafe extern "C-unwind" fn js_bm_call4(
 }
 
 /// `recv.charAt()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_charAt0(
     site: u64,
     recv: f64,
@@ -416,7 +416,7 @@ pub unsafe extern "C-unwind" fn js_bm_charAt0(
 }
 
 /// `recv.charAt(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_charAt1(
     site: u64,
     recv: f64,
@@ -432,7 +432,7 @@ pub unsafe extern "C-unwind" fn js_bm_charAt1(
 }
 
 /// `recv.charCodeAt()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_charCodeAt0(
     site: u64,
     recv: f64,
@@ -447,7 +447,7 @@ pub unsafe extern "C-unwind" fn js_bm_charCodeAt0(
 }
 
 /// `recv.charCodeAt(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_charCodeAt1(
     site: u64,
     recv: f64,
@@ -463,7 +463,7 @@ pub unsafe extern "C-unwind" fn js_bm_charCodeAt1(
 }
 
 /// `recv.codePointAt()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_codePointAt0(
     site: u64,
     recv: f64,
@@ -478,7 +478,7 @@ pub unsafe extern "C-unwind" fn js_bm_codePointAt0(
 }
 
 /// `recv.codePointAt(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_codePointAt1(
     site: u64,
     recv: f64,
@@ -494,7 +494,7 @@ pub unsafe extern "C-unwind" fn js_bm_codePointAt1(
 }
 
 /// `recv.concat()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_concat0(
     site: u64,
     recv: f64,
@@ -509,7 +509,7 @@ pub unsafe extern "C-unwind" fn js_bm_concat0(
 }
 
 /// `recv.concat(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_concat1(
     site: u64,
     recv: f64,
@@ -525,7 +525,7 @@ pub unsafe extern "C-unwind" fn js_bm_concat1(
 }
 
 /// `recv.concat(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_concat2(
     site: u64,
     recv: f64,
@@ -542,7 +542,7 @@ pub unsafe extern "C-unwind" fn js_bm_concat2(
 }
 
 /// `recv.delete(a0)` (families MT, WeakMap, WeakSet).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_delete1(
     site: u64,
     recv: f64,
@@ -575,7 +575,7 @@ pub unsafe extern "C-unwind" fn js_bm_delete1(
 }
 
 /// `recv.endsWith()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_endsWith0(
     site: u64,
     recv: f64,
@@ -590,7 +590,7 @@ pub unsafe extern "C-unwind" fn js_bm_endsWith0(
 }
 
 /// `recv.endsWith(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_endsWith1(
     site: u64,
     recv: f64,
@@ -606,7 +606,7 @@ pub unsafe extern "C-unwind" fn js_bm_endsWith1(
 }
 
 /// `recv.endsWith(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_endsWith2(
     site: u64,
     recv: f64,
@@ -623,7 +623,7 @@ pub unsafe extern "C-unwind" fn js_bm_endsWith2(
 }
 
 /// `recv.entries()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_entries0(
     site: u64,
     recv: f64,
@@ -638,7 +638,7 @@ pub unsafe extern "C-unwind" fn js_bm_entries0(
 }
 
 /// `recv.every(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_every1(
     site: u64,
     recv: f64,
@@ -654,7 +654,7 @@ pub unsafe extern "C-unwind" fn js_bm_every1(
 }
 
 /// `recv.filter(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_filter1(
     site: u64,
     recv: f64,
@@ -670,7 +670,7 @@ pub unsafe extern "C-unwind" fn js_bm_filter1(
 }
 
 /// `recv.find(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_find1(
     site: u64,
     recv: f64,
@@ -686,7 +686,7 @@ pub unsafe extern "C-unwind" fn js_bm_find1(
 }
 
 /// `recv.findIndex(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_findIndex1(
     site: u64,
     recv: f64,
@@ -702,7 +702,7 @@ pub unsafe extern "C-unwind" fn js_bm_findIndex1(
 }
 
 /// `recv.findLast(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_findLast1(
     site: u64,
     recv: f64,
@@ -718,7 +718,7 @@ pub unsafe extern "C-unwind" fn js_bm_findLast1(
 }
 
 /// `recv.findLastIndex(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_findLastIndex1(
     site: u64,
     recv: f64,
@@ -734,7 +734,7 @@ pub unsafe extern "C-unwind" fn js_bm_findLastIndex1(
 }
 
 /// `recv.flat()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_flat0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_flat0(recv);
@@ -744,7 +744,7 @@ pub unsafe extern "C-unwind" fn js_bm_flat0(site: u64, recv: f64, key: u64, meth
 }
 
 /// `recv.flatMap(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_flatMap1(
     site: u64,
     recv: f64,
@@ -760,7 +760,7 @@ pub unsafe extern "C-unwind" fn js_bm_flatMap1(
 }
 
 /// `recv.forEach(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_forEach1(
     site: u64,
     recv: f64,
@@ -776,7 +776,7 @@ pub unsafe extern "C-unwind" fn js_bm_forEach1(
 }
 
 /// `recv.get(a0)` (families M, WeakMap).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_get1(
     site: u64,
     recv: f64,
@@ -796,7 +796,7 @@ pub unsafe extern "C-unwind" fn js_bm_get1(
 }
 
 /// `recv.has(a0)` (families MT, WeakMap, WeakSet).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_has1(
     site: u64,
     recv: f64,
@@ -829,7 +829,7 @@ pub unsafe extern "C-unwind" fn js_bm_has1(
 }
 
 /// `recv.includes()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_includes0(
     site: u64,
     recv: f64,
@@ -844,7 +844,7 @@ pub unsafe extern "C-unwind" fn js_bm_includes0(
 }
 
 /// `recv.includes(a0)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_includes1(
     site: u64,
     recv: f64,
@@ -863,7 +863,7 @@ pub unsafe extern "C-unwind" fn js_bm_includes1(
 }
 
 /// `recv.includes(a0, a1)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_includes2(
     site: u64,
     recv: f64,
@@ -883,7 +883,7 @@ pub unsafe extern "C-unwind" fn js_bm_includes2(
 }
 
 /// `recv.indexOf()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_indexOf0(
     site: u64,
     recv: f64,
@@ -898,7 +898,7 @@ pub unsafe extern "C-unwind" fn js_bm_indexOf0(
 }
 
 /// `recv.indexOf(a0)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_indexOf1(
     site: u64,
     recv: f64,
@@ -917,7 +917,7 @@ pub unsafe extern "C-unwind" fn js_bm_indexOf1(
 }
 
 /// `recv.indexOf(a0, a1)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_indexOf2(
     site: u64,
     recv: f64,
@@ -937,7 +937,7 @@ pub unsafe extern "C-unwind" fn js_bm_indexOf2(
 }
 
 /// `recv.join()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_join0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_join0(recv);
@@ -947,7 +947,7 @@ pub unsafe extern "C-unwind" fn js_bm_join0(site: u64, recv: f64, key: u64, meth
 }
 
 /// `recv.join(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_join1(
     site: u64,
     recv: f64,
@@ -963,7 +963,7 @@ pub unsafe extern "C-unwind" fn js_bm_join1(
 }
 
 /// `recv.keys()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_keys0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_keys0(recv);
@@ -973,7 +973,7 @@ pub unsafe extern "C-unwind" fn js_bm_keys0(site: u64, recv: f64, key: u64, meth
 }
 
 /// `recv.lastIndexOf()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_lastIndexOf0(
     site: u64,
     recv: f64,
@@ -988,7 +988,7 @@ pub unsafe extern "C-unwind" fn js_bm_lastIndexOf0(
 }
 
 /// `recv.lastIndexOf(a0)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_lastIndexOf1(
     site: u64,
     recv: f64,
@@ -1007,7 +1007,7 @@ pub unsafe extern "C-unwind" fn js_bm_lastIndexOf1(
 }
 
 /// `recv.lastIndexOf(a0, a1)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_lastIndexOf2(
     site: u64,
     recv: f64,
@@ -1027,7 +1027,7 @@ pub unsafe extern "C-unwind" fn js_bm_lastIndexOf2(
 }
 
 /// `recv.localeCompare()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_localeCompare0(
     site: u64,
     recv: f64,
@@ -1042,7 +1042,7 @@ pub unsafe extern "C-unwind" fn js_bm_localeCompare0(
 }
 
 /// `recv.localeCompare(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_localeCompare1(
     site: u64,
     recv: f64,
@@ -1058,7 +1058,7 @@ pub unsafe extern "C-unwind" fn js_bm_localeCompare1(
 }
 
 /// `recv.map(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_map1(
     site: u64,
     recv: f64,
@@ -1074,7 +1074,7 @@ pub unsafe extern "C-unwind" fn js_bm_map1(
 }
 
 /// `recv.match()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_match0(
     site: u64,
     recv: f64,
@@ -1089,7 +1089,7 @@ pub unsafe extern "C-unwind" fn js_bm_match0(
 }
 
 /// `recv.match(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_match1(
     site: u64,
     recv: f64,
@@ -1105,7 +1105,7 @@ pub unsafe extern "C-unwind" fn js_bm_match1(
 }
 
 /// `recv.matchAll()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_matchAll0(
     site: u64,
     recv: f64,
@@ -1120,7 +1120,7 @@ pub unsafe extern "C-unwind" fn js_bm_matchAll0(
 }
 
 /// `recv.matchAll(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_matchAll1(
     site: u64,
     recv: f64,
@@ -1136,7 +1136,7 @@ pub unsafe extern "C-unwind" fn js_bm_matchAll1(
 }
 
 /// `recv.normalize()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_normalize0(
     site: u64,
     recv: f64,
@@ -1151,7 +1151,7 @@ pub unsafe extern "C-unwind" fn js_bm_normalize0(
 }
 
 /// `recv.normalize(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_normalize1(
     site: u64,
     recv: f64,
@@ -1167,7 +1167,7 @@ pub unsafe extern "C-unwind" fn js_bm_normalize1(
 }
 
 /// `recv.padEnd(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_padEnd1(
     site: u64,
     recv: f64,
@@ -1183,7 +1183,7 @@ pub unsafe extern "C-unwind" fn js_bm_padEnd1(
 }
 
 /// `recv.padEnd(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_padEnd2(
     site: u64,
     recv: f64,
@@ -1200,7 +1200,7 @@ pub unsafe extern "C-unwind" fn js_bm_padEnd2(
 }
 
 /// `recv.padStart(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_padStart1(
     site: u64,
     recv: f64,
@@ -1216,7 +1216,7 @@ pub unsafe extern "C-unwind" fn js_bm_padStart1(
 }
 
 /// `recv.padStart(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_padStart2(
     site: u64,
     recv: f64,
@@ -1233,7 +1233,7 @@ pub unsafe extern "C-unwind" fn js_bm_padStart2(
 }
 
 /// `recv.pop()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_pop0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return crate::array::js_array_pop_f64(raw(recv).cast());
@@ -1243,7 +1243,7 @@ pub unsafe extern "C-unwind" fn js_bm_pop0(site: u64, recv: f64, key: u64, metho
 }
 
 /// `recv.push(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_push1(
     site: u64,
     recv: f64,
@@ -1259,7 +1259,7 @@ pub unsafe extern "C-unwind" fn js_bm_push1(
 }
 
 /// `recv.reduce(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_reduce1(
     site: u64,
     recv: f64,
@@ -1275,7 +1275,7 @@ pub unsafe extern "C-unwind" fn js_bm_reduce1(
 }
 
 /// `recv.reduce(a0, a1)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_reduce2(
     site: u64,
     recv: f64,
@@ -1292,7 +1292,7 @@ pub unsafe extern "C-unwind" fn js_bm_reduce2(
 }
 
 /// `recv.reduceRight(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_reduceRight1(
     site: u64,
     recv: f64,
@@ -1308,7 +1308,7 @@ pub unsafe extern "C-unwind" fn js_bm_reduceRight1(
 }
 
 /// `recv.reduceRight(a0, a1)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_reduceRight2(
     site: u64,
     recv: f64,
@@ -1325,7 +1325,7 @@ pub unsafe extern "C-unwind" fn js_bm_reduceRight2(
 }
 
 /// `recv.repeat(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_repeat1(
     site: u64,
     recv: f64,
@@ -1341,7 +1341,7 @@ pub unsafe extern "C-unwind" fn js_bm_repeat1(
 }
 
 /// `recv.replace()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_replace0(
     site: u64,
     recv: f64,
@@ -1356,7 +1356,7 @@ pub unsafe extern "C-unwind" fn js_bm_replace0(
 }
 
 /// `recv.replace(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_replace1(
     site: u64,
     recv: f64,
@@ -1372,7 +1372,7 @@ pub unsafe extern "C-unwind" fn js_bm_replace1(
 }
 
 /// `recv.replace(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_replace2(
     site: u64,
     recv: f64,
@@ -1389,7 +1389,7 @@ pub unsafe extern "C-unwind" fn js_bm_replace2(
 }
 
 /// `recv.replaceAll()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_replaceAll0(
     site: u64,
     recv: f64,
@@ -1404,7 +1404,7 @@ pub unsafe extern "C-unwind" fn js_bm_replaceAll0(
 }
 
 /// `recv.replaceAll(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_replaceAll1(
     site: u64,
     recv: f64,
@@ -1420,7 +1420,7 @@ pub unsafe extern "C-unwind" fn js_bm_replaceAll1(
 }
 
 /// `recv.replaceAll(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_replaceAll2(
     site: u64,
     recv: f64,
@@ -1437,7 +1437,7 @@ pub unsafe extern "C-unwind" fn js_bm_replaceAll2(
 }
 
 /// `recv.search()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_search0(
     site: u64,
     recv: f64,
@@ -1452,7 +1452,7 @@ pub unsafe extern "C-unwind" fn js_bm_search0(
 }
 
 /// `recv.search(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_search1(
     site: u64,
     recv: f64,
@@ -1468,7 +1468,7 @@ pub unsafe extern "C-unwind" fn js_bm_search1(
 }
 
 /// `recv.set(a0, a1)` (families M, WeakMap).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_set2(
     site: u64,
     recv: f64,
@@ -1493,7 +1493,7 @@ pub unsafe extern "C-unwind" fn js_bm_set2(
 }
 
 /// `recv.shift()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_shift0(
     site: u64,
     recv: f64,
@@ -1508,7 +1508,7 @@ pub unsafe extern "C-unwind" fn js_bm_shift0(
 }
 
 /// `recv.slice()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_slice0(
     site: u64,
     recv: f64,
@@ -1523,7 +1523,7 @@ pub unsafe extern "C-unwind" fn js_bm_slice0(
 }
 
 /// `recv.slice(a0)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_slice1(
     site: u64,
     recv: f64,
@@ -1542,7 +1542,7 @@ pub unsafe extern "C-unwind" fn js_bm_slice1(
 }
 
 /// `recv.slice(a0, a1)` (families AS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_slice2(
     site: u64,
     recv: f64,
@@ -1562,7 +1562,7 @@ pub unsafe extern "C-unwind" fn js_bm_slice2(
 }
 
 /// `recv.some(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_some1(
     site: u64,
     recv: f64,
@@ -1578,7 +1578,7 @@ pub unsafe extern "C-unwind" fn js_bm_some1(
 }
 
 /// `recv.sort(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_sort1(
     site: u64,
     recv: f64,
@@ -1594,7 +1594,7 @@ pub unsafe extern "C-unwind" fn js_bm_sort1(
 }
 
 /// `recv.split()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_split0(
     site: u64,
     recv: f64,
@@ -1609,7 +1609,7 @@ pub unsafe extern "C-unwind" fn js_bm_split0(
 }
 
 /// `recv.split(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_split1(
     site: u64,
     recv: f64,
@@ -1625,7 +1625,7 @@ pub unsafe extern "C-unwind" fn js_bm_split1(
 }
 
 /// `recv.split(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_split2(
     site: u64,
     recv: f64,
@@ -1642,7 +1642,7 @@ pub unsafe extern "C-unwind" fn js_bm_split2(
 }
 
 /// `recv.startsWith()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_startsWith0(
     site: u64,
     recv: f64,
@@ -1657,7 +1657,7 @@ pub unsafe extern "C-unwind" fn js_bm_startsWith0(
 }
 
 /// `recv.startsWith(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_startsWith1(
     site: u64,
     recv: f64,
@@ -1673,7 +1673,7 @@ pub unsafe extern "C-unwind" fn js_bm_startsWith1(
 }
 
 /// `recv.startsWith(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_startsWith2(
     site: u64,
     recv: f64,
@@ -1690,7 +1690,7 @@ pub unsafe extern "C-unwind" fn js_bm_startsWith2(
 }
 
 /// `recv.substr(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_substr1(
     site: u64,
     recv: f64,
@@ -1706,7 +1706,7 @@ pub unsafe extern "C-unwind" fn js_bm_substr1(
 }
 
 /// `recv.substr(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_substr2(
     site: u64,
     recv: f64,
@@ -1723,7 +1723,7 @@ pub unsafe extern "C-unwind" fn js_bm_substr2(
 }
 
 /// `recv.substring()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_substring0(
     site: u64,
     recv: f64,
@@ -1738,7 +1738,7 @@ pub unsafe extern "C-unwind" fn js_bm_substring0(
 }
 
 /// `recv.substring(a0)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_substring1(
     site: u64,
     recv: f64,
@@ -1754,7 +1754,7 @@ pub unsafe extern "C-unwind" fn js_bm_substring1(
 }
 
 /// `recv.substring(a0, a1)` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_substring2(
     site: u64,
     recv: f64,
@@ -1771,7 +1771,7 @@ pub unsafe extern "C-unwind" fn js_bm_substring2(
 }
 
 /// `recv.toLowerCase()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_toLowerCase0(
     site: u64,
     recv: f64,
@@ -1786,7 +1786,7 @@ pub unsafe extern "C-unwind" fn js_bm_toLowerCase0(
 }
 
 /// `recv.toReversed()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_toReversed0(
     site: u64,
     recv: f64,
@@ -1801,7 +1801,7 @@ pub unsafe extern "C-unwind" fn js_bm_toReversed0(
 }
 
 /// `recv.toSorted()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_toSorted0(
     site: u64,
     recv: f64,
@@ -1816,7 +1816,7 @@ pub unsafe extern "C-unwind" fn js_bm_toSorted0(
 }
 
 /// `recv.toSorted(a0)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_toSorted1(
     site: u64,
     recv: f64,
@@ -1832,7 +1832,7 @@ pub unsafe extern "C-unwind" fn js_bm_toSorted1(
 }
 
 /// `recv.toUpperCase()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_toUpperCase0(
     site: u64,
     recv: f64,
@@ -1847,7 +1847,7 @@ pub unsafe extern "C-unwind" fn js_bm_toUpperCase0(
 }
 
 /// `recv.trim()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_trim0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_trim0(recv);
@@ -1857,7 +1857,7 @@ pub unsafe extern "C-unwind" fn js_bm_trim0(site: u64, recv: f64, key: u64, meth
 }
 
 /// `recv.trimEnd()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_trimEnd0(
     site: u64,
     recv: f64,
@@ -1872,7 +1872,7 @@ pub unsafe extern "C-unwind" fn js_bm_trimEnd0(
 }
 
 /// `recv.trimStart()` (families S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_trimStart0(
     site: u64,
     recv: f64,
@@ -1887,7 +1887,7 @@ pub unsafe extern "C-unwind" fn js_bm_trimStart0(
 }
 
 /// `recv.values()` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_values0(
     site: u64,
     recv: f64,
@@ -1902,7 +1902,7 @@ pub unsafe extern "C-unwind" fn js_bm_values0(
 }
 
 /// `recv.with(a0, a1)` (families A).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_with2(
     site: u64,
     recv: f64,
@@ -1936,7 +1936,7 @@ const FAMILY_BYTES: u64 = 32;
 ///
 /// # Safety
 /// As `js_method_lookup`; `key_bits` is the site's key atom.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_lookup(
     dir: *const u8,
     recv: f64,

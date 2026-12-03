@@ -26,7 +26,7 @@ fn starts_with_lone_low_surrogate(bytes: &[u8]) -> bool {
 /// prevents stale-pointer issues when the conservative GC scanner misses
 /// pointers in caller-saved registers. The old string becomes garbage and
 /// is collected in the next GC cycle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_append(
     dest: *mut StringHeader,
     src: *const StringHeader,
@@ -198,7 +198,7 @@ pub extern "C" fn js_string_append(
 /// Both pointers must be valid `StringHeader` handles. Callers may establish
 /// this only from a live `STRING_TAG` value (or a runtime string coercion), and
 /// must preserve the usual GC rooting requirements across operand evaluation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_append_known_heap(
     dest: *mut StringHeader,
     src: *const StringHeader,

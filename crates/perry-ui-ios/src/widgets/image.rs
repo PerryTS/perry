@@ -4,7 +4,7 @@ use objc2::runtime::AnyObject;
 use objc2_foundation::{MainThreadMarker, NSString};
 use objc2_ui_kit::UIView;
 
-extern "C" {
+unsafe extern "C" {
     static _dispatch_main_q: std::ffi::c_void;
     fn dispatch_async_f(
         queue: *const std::ffi::c_void,

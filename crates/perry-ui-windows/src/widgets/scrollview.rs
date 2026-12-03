@@ -51,7 +51,7 @@ pub(crate) fn scan_windows_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVi
     });
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -408,7 +408,7 @@ pub fn get_offset(scroll_handle: i64) -> f64 {
 /// vertical-only, so `x` is accepted for cross-platform harness parity
 /// and ignored.
 #[cfg(all(feature = "geisterhand", target_os = "windows"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scroll_set_offset(handle: i64, _x: f64, y: f64) {
     set_offset(handle, y);
 }

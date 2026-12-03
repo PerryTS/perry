@@ -45,7 +45,7 @@ pub unsafe fn lazy_get(hdr: *mut LazyArrayHeader, i: u32) -> JSValue {
 ///
 /// Cannot allocate a managed value, run user code or collect, so the caller
 /// needs no additional rooting around it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_lazy_array_index_probe(raw: i64, idx: i64) -> f64 {
     let miss = f64::from_bits(crate::value::TAG_HOLE);
     if raw == 0 || !(0..=u32::MAX as i64).contains(&idx) {

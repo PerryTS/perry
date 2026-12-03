@@ -281,7 +281,7 @@ pub(crate) fn js_bun_jsonl_impl() -> f64 {
 // Equality, terminal strings, executable lookup
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_deep_equals(left: f64, right: f64, strict: f64) -> f64 {
     if !is_undefined_or_null(strict) && crate::value::js_is_truthy(strict) != 0 {
         crate::builtins::js_util_is_deep_strict_equal(left, right)
@@ -337,7 +337,7 @@ fn strip_ansi_text(input: &str) -> String {
     out
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_strip_ansi(input: f64) -> f64 {
     boxed_str(strip_ansi_text(&value_to_string(input)).as_bytes())
 }
@@ -459,7 +459,7 @@ fn wrap_columns_paragraph(
     hard_wrap_word(source, columns, ambiguous_is_narrow).join("\n")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_wrap_ansi(input: f64, columns: f64, options: f64) -> f64 {
     let input = value_to_string(input);
     let columns = number_arg(columns).unwrap_or(0.0).max(0.0) as usize;
@@ -513,7 +513,7 @@ fn is_executable(_path: &std::path::Path) -> bool {
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_which(command: f64, options: f64) -> f64 {
     let command = value_to_string(command);
     if command.is_empty() {
@@ -569,7 +569,7 @@ fn zstd_decode(input: f64) -> Result<f64, crate::error::CoreError> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_zstd_decompress_sync(input: f64) -> f64 {
     match zstd_decode(input) {
         Ok(value) => value,
@@ -577,7 +577,7 @@ pub extern "C" fn js_bun_zstd_decompress_sync(input: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_zstd_decompress(input: f64) -> f64 {
     match zstd_decode(input) {
         Ok(value) => promise_value(value),
@@ -610,13 +610,13 @@ pub(crate) fn decorate_bun_hash_impl(value: f64) -> f64 {
     hash.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_gc(_full: f64) -> f64 {
     crate::gc::js_gc_collect();
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_generate_heap_snapshot(format: f64, encoding: f64) -> f64 {
     if is_undefined_or_null(format) {
         throw_type_error(

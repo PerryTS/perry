@@ -237,8 +237,13 @@ fn is_symbol_primitive(value: f64) -> bool {
     unsafe { crate::symbol::js_is_symbol(value) != 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_freeze(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::integrity(obj_value, true, true) {
+        return value;
+    }
+
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "Object.freeze");
     if is_symbol_primitive(obj_value) {
@@ -373,8 +378,13 @@ pub extern "C" fn js_object_freeze(obj_value: f64) -> f64 {
 
 /// Object.seal(obj) — sets the sealed flag and drops `configurable` on every
 /// existing key. Writable is preserved (sealed ≠ frozen). Returns the object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_seal(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::integrity(obj_value, true, false) {
+        return value;
+    }
+
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "Object.seal");
     if is_symbol_primitive(obj_value) {
@@ -484,8 +494,13 @@ pub extern "C" fn js_object_seal(obj_value: f64) -> f64 {
 }
 
 /// Object.preventExtensions(obj) — sets the no-extend flag. Returns the object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_prevent_extensions(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::prevent_object(obj_value) {
+        return value;
+    }
+
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "Object.preventExtensions");
     if is_symbol_primitive(obj_value) {
@@ -782,8 +797,13 @@ fn is_native_handle_object(obj_value: f64) -> bool {
 }
 
 /// Object.isFrozen(obj) — returns NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_is_frozen(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::integrity(obj_value, false, true) {
+        return value;
+    }
+
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     if is_symbol_primitive(obj_value) {
@@ -845,8 +865,13 @@ pub extern "C" fn js_object_is_frozen(obj_value: f64) -> f64 {
 }
 
 /// Object.isSealed(obj) — returns NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_is_sealed(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::integrity(obj_value, false, false) {
+        return value;
+    }
+
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     if is_symbol_primitive(obj_value) {
@@ -893,8 +918,17 @@ pub extern "C" fn js_object_is_sealed(obj_value: f64) -> f64 {
 }
 
 /// Object.isExtensible(obj) — returns NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_is_extensible(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        obj_value,
+        2,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     if is_symbol_primitive(obj_value) {

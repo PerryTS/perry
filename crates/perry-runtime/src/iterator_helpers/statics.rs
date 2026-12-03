@@ -70,7 +70,7 @@ unsafe fn inherits_iterator_prototype(value: f64) -> bool {
 
 /// `Iterator.from(value)`: the iterator itself when it already inherits from
 /// `Iterator.prototype`, else a `%WrapForValidIteratorPrototype%` wrapper.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iterator_from(value: f64) -> f64 {
     unsafe {
         let scope = RuntimeHandleScope::new();

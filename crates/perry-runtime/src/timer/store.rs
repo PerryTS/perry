@@ -659,6 +659,13 @@ impl AgentTimers {
             .collect()
     }
 
+    /// Remove every entry `take` admits, in scheduling order.
+    pub(super) fn take_where(&mut self, take: impl Fn(&Entry) -> bool) -> Vec<Entry> {
+        let mut taken = self.remove_where(take);
+        taken.sort_by_key(|entry| entry.seq);
+        taken
+    }
+
     /// Apply `ref()`/`unref()` to a queued entry. Returns whether one was found.
     pub(super) fn set_ref(&mut self, id: i64, refed: bool) -> bool {
         let Some(&index) = self.by_id.get(&id) else {
@@ -1038,13 +1045,12 @@ pub(crate) fn any_pending() -> bool {
 /// (`AsyncContextSnapshot::snap_init`, stamped when the entry is built), its
 /// callback's code address (0 for a promise timer, which runs no callback), its
 /// delay and whether it repeats.
-/// Non-test readers exist only in the linux-x86_64 census runner; kept for
-/// the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+/// Non-test readers exist only in the linux-x86_64 census runner; the others
+/// are the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SnapPendingTimer {
     pub kind: &'static str,
@@ -1057,13 +1063,12 @@ pub(crate) struct SnapPendingTimer {
 /// SNAPK4 census: the calling agent's live entries (timer heaps, the check
 /// queue of immediates, the poll queues of native completions) in scheduling
 /// order. None while the store is locked.
-/// Non-test readers exist only in the linux-x86_64 census runner; kept for
-/// the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+/// Non-test readers exist only in the linux-x86_64 census runner; the others
+/// are the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 pub(crate) fn snap_pending_timers() -> Option<Vec<SnapPendingTimer>> {
     let agent = crate::agent::current_agent();
     let store = match STORE.try_lock() {

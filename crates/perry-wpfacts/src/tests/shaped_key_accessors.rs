@@ -64,3 +64,25 @@ fn shaped_key_runs_accessor_installed_later() {
         assert_eq!(witness_proven(&src), proven, "{name}");
     }
 }
+
+#[test]
+fn number_key_walk_runs_only_numeric_names() {
+    // NXGLOB2: once the program defines an accessor under a numeric name
+    // (or a computed one), a read's Number-key walk (`plain_key`) runs only
+    // the accessors a Number key may name (7.1.19 ToPropertyKey of a Number
+    // is a numeric string, 6.1.6.1.20), never `get style`; `"on" + s` keeps
+    // its shape. perry-web dom/events.ts `doc["on" + type]` ran
+    // `Document::get doctype`.
+    for (num_getter, key, proven) in [
+        ("get 0() { return 1; }", "\"on\" + s", true),
+        ("get [s]() { return 1; }", "\"on\" + s", true),
+        ("get 0() { return 1; }", "Number(s)", true),
+        ("get 0() { return 1; }", "s", false),
+    ] {
+        let src = format!(
+            "{SETUP}class Z {{ {num_getter} }}\nconsole.log(new Z());\nconst e: any = new El();\n\
+             console.log(e[{key}]);\nconsole.log(cell.witness);"
+        );
+        assert_eq!(witness_proven(&src), proven, "{num_getter} {key}");
+    }
+}

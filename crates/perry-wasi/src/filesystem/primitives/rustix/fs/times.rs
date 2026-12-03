@@ -1,6 +1,7 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use rustix::fs::{utimensat, AtFlags, Timestamps, UTIME_NOW, UTIME_OMIT};
 use rustix::time::Timespec;
+#[cfg(any(target_os = "android", target_os = "linux"))]
 use std::os::fd::BorrowedFd;
 use std::path::Path;
 use std::time::SystemTime;
@@ -26,7 +27,6 @@ pub(crate) fn to_timespec(ft: Option<SystemTime>) -> io::Result<Timespec> {
     })
 }
 
-#[allow(dead_code)]
 pub(crate) fn set_times_nofollow_unchecked(
     start: &fs::File,
     path: &Path,
@@ -40,7 +40,7 @@ pub(crate) fn set_times_nofollow_unchecked(
     Ok(utimensat(start, path, &times, AtFlags::SYMLINK_NOFOLLOW)?)
 }
 
-#[allow(dead_code)]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 pub(crate) fn set_times_follow_unchecked(
     start: BorrowedFd<'_>,
     path: &Path,

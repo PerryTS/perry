@@ -120,7 +120,6 @@ fn defines_mutable_state(path: &Path) -> bool {
                 section.kind(),
                 SectionKind::Data
                     | SectionKind::UninitializedData
-                    | SectionKind::Common
                     | SectionKind::Tls
                     | SectionKind::UninitializedTls
                     | SectionKind::TlsVariables

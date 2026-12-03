@@ -1001,7 +1001,7 @@ fn lookup_addresses(
 #[cfg(target_os = "wasi")]
 fn wasi_lookup_addresses(hostname: &str, family: i32) -> Result<Vec<SocketAddr>, i32> {
     use core::ffi::{c_char, c_void};
-    extern "C" {
+    unsafe extern "C" {
         fn perry_wasi_resolve(
             hostname: *const c_char,
             family: i32,

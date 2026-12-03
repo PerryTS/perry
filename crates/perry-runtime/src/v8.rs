@@ -253,7 +253,7 @@ fn with_promise_hook_callbacks(mut f: impl FnMut(PromiseHookCallbacks)) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_promise_hooks_on_init(callback: f64) -> f64 {
     install_promise_hook(PromiseHookCallbacks {
         init: required_hook(callback, "initHook"),
@@ -261,7 +261,7 @@ pub extern "C" fn js_v8_promise_hooks_on_init(callback: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_promise_hooks_on_before(callback: f64) -> f64 {
     install_promise_hook(PromiseHookCallbacks {
         before: required_hook(callback, "beforeHook"),
@@ -269,7 +269,7 @@ pub extern "C" fn js_v8_promise_hooks_on_before(callback: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_promise_hooks_on_after(callback: f64) -> f64 {
     install_promise_hook(PromiseHookCallbacks {
         after: required_hook(callback, "afterHook"),
@@ -277,7 +277,7 @@ pub extern "C" fn js_v8_promise_hooks_on_after(callback: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_promise_hooks_on_settled(callback: f64) -> f64 {
     install_promise_hook(PromiseHookCallbacks {
         settled: required_hook(callback, "settledHook"),
@@ -285,7 +285,7 @@ pub extern "C" fn js_v8_promise_hooks_on_settled(callback: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_promise_hooks_create_hook(options: f64) -> f64 {
     install_promise_hook(callbacks_from_options(options))
 }

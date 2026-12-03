@@ -1,0 +1,1 @@
+Fix: compiling a program that wraps a function in a Proxy whose target can be that Proxy (`f = new Proxy(f, handler)`) finishes again; the whole-program facts join the Proxy's own forward to the call it forwards.

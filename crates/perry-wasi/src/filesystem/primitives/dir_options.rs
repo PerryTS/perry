@@ -9,7 +9,6 @@ use crate::filesystem::primitives::DirOptionsExt;
 #[derive(Debug, Clone)]
 pub struct DirOptions {
     #[cfg(not(target_os = "wasi"))]
-    #[allow(dead_code)]
     pub(crate) ext: DirOptionsExt,
 }
 

@@ -407,10 +407,10 @@ fn a_conjunction_and_an_expression_bound_a_for_counter() {
     );
 }
 
-// Soundness controls for the Step rule of member `++` (gen_expr.rs
-// PropertyUpdate / IndexUpdate): the interval is only what the field read
-// holds from every writer. `q` (never written but by `++`) keeps one, so
-// each program can fail.
+// Soundness controls for the Step rule of member `++` (gen_expr/properties:
+// named.rs PropertyUpdate, elements.rs IndexUpdate): the interval is only
+// what the field read holds from every writer. `q` (never written but by
+// `++`) keeps one, so each program can fail.
 #[test]
 fn member_step_of_a_field_written_with_a_fraction_has_no_interval() {
     let r = ranges(

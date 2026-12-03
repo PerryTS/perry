@@ -131,7 +131,7 @@ struct Api {
 unsafe impl Send for Api {}
 unsafe impl Sync for Api {}
 
-extern "C" {
+unsafe extern "C" {
     // libdispatch is part of libSystem — always linked, no new image.
     fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> DispatchQueue;
     fn dispatch_release(object: *mut c_void);

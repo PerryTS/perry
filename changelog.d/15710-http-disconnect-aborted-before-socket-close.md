@@ -1,0 +1,1 @@
+- **Client disconnect event order.** When a client leaves mid-response, the server request's `'aborted'` and the response's `'close'` fire before the socket's `'close'`, as in Node.

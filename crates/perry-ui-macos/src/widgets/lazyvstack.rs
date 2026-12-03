@@ -7,7 +7,7 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -206,7 +206,6 @@ pub fn set_row_height(handle: i64, height: f64) {
 
 /// Suppress unused-field warning — the scroll_view Retained keeps the view
 /// tree alive; we only access it via the registry handle.
-#[allow(dead_code)]
 fn _touch(entry: &LazyVStackEntry) -> *const AnyObject {
     Retained::as_ptr(&entry.scroll_view) as *const AnyObject
 }

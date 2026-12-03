@@ -377,7 +377,7 @@ mod tests {
         let _lock = crate::test_env_lock::env_lock();
         let home = tempfile::tempdir().expect("tempdir");
         let saved = std::env::var_os("HOME");
-        std::env::set_var("HOME", home.path());
+        unsafe { std::env::set_var("HOME", home.path()) };
 
         let path = config_path();
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -454,8 +454,8 @@ mod tests {
         );
 
         match saved {
-            Some(v) => std::env::set_var("HOME", v),
-            None => std::env::remove_var("HOME"),
+            Some(v) => unsafe { std::env::set_var("HOME", v) },
+            None => unsafe { std::env::remove_var("HOME") },
         }
     }
 }

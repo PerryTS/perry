@@ -240,7 +240,7 @@ pub(crate) unsafe fn runtime_write_barrier_newborn_slots(
 /// compiled code by default. Must be cheap:
 /// generation checks use arena page side metadata rather than
 /// scanning every arena block.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_slot(parent: u64, slot_addr: u64, child: u64) {
     write_barrier_slot_inner(parent, slot_addr as usize, child, false);
 }
@@ -259,7 +259,7 @@ pub extern "C" fn js_write_barrier_slot(parent: u64, slot_addr: u64, child: u64)
 /// skip, is refused there instead because an inline slot never qualifies as
 /// external. On a 5k-entity ECS frame the buckets' `push` stores were
 /// classifying each old parent twice per command.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_slot_validated_parent(
     parent_user: u64,
     slot_addr: u64,
@@ -305,7 +305,7 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
 /// `parent_user` is the raw user pointer of a live, non-forwarded
 /// `GC_TYPE_OBJECT` the caller just stored into at `slot_addr` (the
 /// validated-parent contract of [`js_write_barrier_slot_validated_parent`]).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_slot_store_obligations(
     parent_user: u64,
     slot_addr: u64,
@@ -334,7 +334,7 @@ pub unsafe extern "C" fn js_slot_store_obligations(
 /// (`emit_parent_may_need_remembering_check`) just read, and no collection
 /// point lies between the stores and this call: shading and remembering after
 /// the last store is what each per-slot barrier did after its own store.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_birth_slots(parent_user: u64, slots: u64, count: u32, raw: u32) {
     if parent_user == 0 || slots == 0 {
         return;

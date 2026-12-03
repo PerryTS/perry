@@ -26,7 +26,7 @@ use super::dispatch::throw_not_callable;
 /// exception through the system unwinder to generated code's landing pad.
 /// A plain `extern "C"` boundary turns that catchable throw into
 /// `panic_cannot_unwind` and aborts the process.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_closure_unbox_callee_checked(callee: f64) -> i64 {
     let bits = callee.to_bits();
     if !matches!(
@@ -55,7 +55,7 @@ pub extern "C-unwind" fn js_closure_unbox_callee_checked(callee: f64) -> i64 {
 /// `clone_closure_rebind_this` is a no-op for closures that don't capture
 /// `this` (plain functions, arrows), so receiverless shapes and the common
 /// own-method call (baked `this` == receiver) keep their exact behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_closure_unbox_callee_checked_rebind(callee: f64, receiver: f64) -> i64 {
     let bits = callee.to_bits();
     if !matches!(

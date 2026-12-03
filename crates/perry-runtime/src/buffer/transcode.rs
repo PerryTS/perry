@@ -162,7 +162,7 @@ fn latin1_to_utf8(bytes: &[u8]) -> Vec<u8> {
 /// `source_f64` is a NaN-boxed Buffer pointer; `from_enc_f64`/`to_enc_f64`
 /// are NaN-boxed encoding-name strings.  Returns a freshly-allocated
 /// Buffer holding the re-encoded bytes.  Unsupported encoding pairs throw.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_transcode(
     source_f64: f64,
     from_enc_f64: f64,

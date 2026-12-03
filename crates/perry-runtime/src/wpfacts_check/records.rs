@@ -38,7 +38,7 @@ pub(crate) fn claimed(bits: u64) -> bool {
 }
 
 /// Claim a freshly born instance of an admitted record template.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_record_claim(value: f64) {
     if let Some(h) = object_header(value.to_bits()) {
         unsafe { (*h)._reserved |= crate::gc::OBJ_FLAG_RECORD_CLAIM };
@@ -47,7 +47,7 @@ pub extern "C" fn perry_verify_facts_record_claim(value: f64) {
 
 /// A compiled identity comparison (`===`, `!==`, `==`, `!=`, a `switch`
 /// case) of `a` and `b`. Returns 0; aborts when either is a claimed record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_record_identity(
     a: f64,
     b: f64,
@@ -69,7 +69,7 @@ pub extern "C" fn perry_verify_facts_record_identity(
 /// VR-4b: the receiver of a record-array intrinsic. The facts
 /// say it holds only record arrays (R6); anything else is a false proof.
 /// Returns 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_record_array(value: f64, site: i64, site_len: i64) -> i32 {
     CHECKS.fetch_add(1, Ordering::Relaxed);
     if !crate::record_array::is_record_array(value) {

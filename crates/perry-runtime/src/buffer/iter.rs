@@ -62,7 +62,7 @@ unsafe fn alloc_iterator(buf_ptr: *mut BufferHeader, kind: i32) -> f64 {
 }
 
 /// `buf.values()` — iterator yielding each byte value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_values(buf_f64: f64) -> f64 {
     let buf_ptr = unbox_buffer_ptr(buf_f64);
     if buf_ptr.is_null() {
@@ -72,7 +72,7 @@ pub extern "C" fn js_buffer_values(buf_f64: f64) -> f64 {
 }
 
 /// `buf.keys()` — iterator yielding each index `0..length`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_keys(buf_f64: f64) -> f64 {
     let buf_ptr = unbox_buffer_ptr(buf_f64);
     if buf_ptr.is_null() {
@@ -82,7 +82,7 @@ pub extern "C" fn js_buffer_keys(buf_f64: f64) -> f64 {
 }
 
 /// `buf.entries()` — iterator yielding `[index, value]` pairs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_entries(buf_f64: f64) -> f64 {
     let buf_ptr = unbox_buffer_ptr(buf_f64);
     if buf_ptr.is_null() {

@@ -298,11 +298,11 @@ crate::perry_thread_local! {
     /// Set by agent teardown: link completions are discarded, never
     /// dereferenced (LIFECYCLE-DESIGN L8). The thread's loop is dropped next
     /// and its heap teardown finalizes the cells.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_tlnet")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_tlnet"))]
     static TEARDOWN: Cell<bool> = const { Cell::new(false) };
     /// Driver resources this thread's link routes still hold a ref for:
     /// installed handles, pending resolves, deadline timers and pipe jobs.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_tlnet")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_tlnet"))]
     static LINK_RESOURCES: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -335,6 +335,11 @@ pub(super) fn outstanding() -> usize {
 
 pub(super) fn begin_teardown() {
     TEARDOWN.with(|t| t.set(true));
+}
+
+/// Whether agent teardown began: no close-callbacks phase runs again.
+pub(super) fn tearing_down() -> bool {
+    TEARDOWN.with(Cell::get)
 }
 
 #[cfg(test)]
@@ -2044,10 +2049,12 @@ unsafe fn dispatch_stream(
             if retry {
                 // A failed attempt's handle, not the socket the caller sees.
                 attempt_next_address(link);
-            } else if !handle.is_some_and(|h| closing::mark_closed(link, h, stale)) {
+            } else if !handle
+                .is_some_and(|h| closing::mark_closed(closing::Owner::Cell(link.0), h, stale))
+            {
                 // A `Closed` no close queued still belongs to the phase.
                 hold(link);
-                closing::queue_closed(link, route, handle, stale);
+                closing::queue_closed(closing::Owner::Cell(link.0), route, handle, stale);
             }
             for _ in 0..defer_eof::purge(defer_eof::Key::Link(link.0), handle) {
                 release(link);
@@ -2233,7 +2240,7 @@ pub(super) fn is_queued_close(completion: &Completion) -> bool {
         && matches!(completion.result, OpResult::Closed)
         && completion
             .handle
-            .is_some_and(|h| closing::awaits(OwnerLink(cell), h))
+            .is_some_and(|h| closing::awaits(closing::Owner::Cell(cell), h))
 }
 
 /// Whether `earlier`, staged ahead of the queued `closed` of its cell, is

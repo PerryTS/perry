@@ -30,7 +30,7 @@ fn twos_complement(limbs: &mut [u64]) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_bigint_words(
     env: NapiEnv,
     sign_bit: i32,
@@ -68,7 +68,7 @@ pub unsafe extern "C" fn napi_create_bigint_words(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_value_bigint_words(
     env: NapiEnv,
     value: NapiValue,

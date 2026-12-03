@@ -108,7 +108,7 @@ pub(super) fn resolve(
                 Err(_) if recv.class_ids.is_empty() => return Err("receiver-top"),
                 Err(_) if recv.class_ids.len() > 4 => return Err("several-classes"),
                 Err(_) => return Err("key-not-a-field"),
-                Ok(false) if recv.checked || facts.interp_guard => return Err("receiver-guarded"),
+                Ok(false) if recv.checked => return Err("receiver-guarded"),
                 Ok(false) => return Err("field-declared-or-reserved"),
                 Ok(true) => {}
             }

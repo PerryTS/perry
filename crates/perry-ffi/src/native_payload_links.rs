@@ -36,7 +36,7 @@ pub enum PayloadMiss {
     Closed,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_reopen(
         value: f64,
         family: *const PayloadFamily,
@@ -54,8 +54,10 @@ extern "C" {
 /// # Safety
 /// proto is the family's prototype.
 pub unsafe fn alloc_closed(family: &'static PayloadFamily, proto: f64) -> f64 {
-    assert!(abi_matches(), "native payload ABI mismatch");
-    js_perry_payload_alloc(family, std::ptr::null_mut(), proto, 0)
+    unsafe {
+        assert!(abi_matches(), "native payload ABI mismatch");
+        js_perry_payload_alloc(family, std::ptr::null_mut(), proto, 0)
+    }
 }
 /// Reopen the same typed cell; ownership transfers only on success.
 /// # Safety
@@ -66,13 +68,15 @@ pub unsafe fn reopen<T>(
     payload: T,
     bytes: usize,
 ) -> bool {
-    assert!(abi_matches(), "native payload ABI mismatch");
-    let ptr = Box::into_raw(Box::new(payload));
-    if js_perry_payload_reopen(value, family, ptr.cast(), bytes) == 0 {
-        true
-    } else {
-        drop(Box::from_raw(ptr));
-        false
+    unsafe {
+        assert!(abi_matches(), "native payload ABI mismatch");
+        let ptr = Box::into_raw(Box::new(payload));
+        if js_perry_payload_reopen(value, family, ptr.cast(), bytes) == 0 {
+            true
+        } else {
+            drop(Box::from_raw(ptr));
+            false
+        }
     }
 }
 /// Check a receiver's current lifecycle.
@@ -100,20 +104,26 @@ pub fn owner_link(value: f64, family: &'static PayloadFamily) -> Result<OwnerLin
 /// # Safety
 /// link is live on this thread.
 pub unsafe fn link_ref(link: OwnerLink) {
-    js_perry_payload_link_ref(link.0);
+    unsafe {
+        js_perry_payload_link_ref(link.0);
+    }
 }
 /// Release a matching outstanding completion ref.
 /// # Safety
 /// link is live on this thread and has a matching ref.
 pub unsafe fn link_unref(link: OwnerLink) {
-    js_perry_payload_link_unref(link.0);
+    unsafe {
+        js_perry_payload_link_unref(link.0);
+    }
 }
 /// Event owner, including after release. Root before any allocation or JS.
 /// # Safety
 /// link is live on its creator thread.
 pub unsafe fn link_event_owner(link: OwnerLink) -> Option<f64> {
-    let mut out = 0.0;
-    (js_perry_payload_link_event_owner(link.0, &mut out) != 0).then_some(out)
+    unsafe {
+        let mut out = 0.0;
+        (js_perry_payload_link_event_owner(link.0, &mut out) != 0).then_some(out)
+    }
 }
 /// Traced JS-state object, created on demand when requested.
 pub fn js_state(value: f64, family: &'static PayloadFamily, create: bool) -> f64 {
@@ -152,7 +162,7 @@ fn miss_code(code: i32) -> PayloadMiss {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_link_ptr(
         link: usize,
         family: *const PayloadFamily,
@@ -220,12 +230,14 @@ pub unsafe fn payload_mut<'a, T>(
     value: f64,
     family: &'static PayloadFamily,
 ) -> Result<&'a mut T, PayloadMiss> {
-    match get_mut::<T>(value, family) {
-        Some(payload) => Ok(payload),
-        None => match lifecycle(value, family) {
-            Err(PayloadMiss::Foreign) => Err(PayloadMiss::Foreign),
-            _ => Err(PayloadMiss::Closed),
-        },
+    unsafe {
+        match get_mut::<T>(value, family) {
+            Some(payload) => Ok(payload),
+            None => match lifecycle(value, family) {
+                Err(PayloadMiss::Foreign) => Err(PayloadMiss::Foreign),
+                _ => Err(PayloadMiss::Closed),
+            },
+        }
     }
 }
 
@@ -240,12 +252,14 @@ pub unsafe fn alloc_in<T>(
     bytes: usize,
     own_fields: &[(&str, f64)],
 ) -> f64 {
-    let proto = prototype(family, module);
-    let value = alloc(family, payload, proto, bytes);
-    for &(key, field) in own_fields {
-        own(value, key, field);
+    unsafe {
+        let proto = prototype(family, module);
+        let value = alloc(family, payload, proto, bytes);
+        for &(key, field) in own_fields {
+            own(value, key, field);
+        }
+        value
     }
-    value
 }
 
 /// The link of a receiver of this family (direct or subclass), OPEN or CLOSED.
@@ -277,18 +291,20 @@ pub unsafe fn project<T>(
     value: f64,
     family: &'static PayloadFamily,
 ) -> Result<PayloadWindow<T>, PayloadMiss> {
-    let mut link = 0;
-    let mut state = f64::from_bits(crate::JsValue::UNDEFINED.bits());
-    let mut miss = 0;
-    let payload = js_perry_payload_project(value, family, &mut link, &mut state, &mut miss);
-    if payload.is_null() {
-        Err(miss_code(miss))
-    } else {
-        Ok(PayloadWindow {
-            payload: payload.cast(),
-            link: OwnerLink(link),
-            state,
-        })
+    unsafe {
+        let mut link = 0;
+        let mut state = f64::from_bits(crate::JsValue::UNDEFINED.bits());
+        let mut miss = 0;
+        let payload = js_perry_payload_project(value, family, &mut link, &mut state, &mut miss);
+        if payload.is_null() {
+            Err(miss_code(miss))
+        } else {
+            Ok(PayloadWindow {
+                payload: payload.cast(),
+                link: OwnerLink(link),
+                state,
+            })
+        }
     }
 }
 
@@ -300,12 +316,14 @@ pub unsafe fn link_payload_ptr<T>(
     link: OwnerLink,
     family: &'static PayloadFamily,
 ) -> Result<*mut T, PayloadMiss> {
-    let mut miss = 0;
-    let ptr = js_perry_payload_link_ptr(link.0, family, &mut miss);
-    if ptr.is_null() {
-        Err(miss_code(miss))
-    } else {
-        Ok(ptr.cast())
+    unsafe {
+        let mut miss = 0;
+        let ptr = js_perry_payload_link_ptr(link.0, family, &mut miss);
+        if ptr.is_null() {
+            Err(miss_code(miss))
+        } else {
+            Ok(ptr.cast())
+        }
     }
 }
 
@@ -316,11 +334,13 @@ pub unsafe fn link_lifecycle(
     link: OwnerLink,
     family: &'static PayloadFamily,
 ) -> Result<Lifecycle, PayloadMiss> {
-    match js_perry_payload_link_lifecycle(link.0, family) {
-        1 => Ok(Lifecycle::Open),
-        2 => Ok(Lifecycle::Closing),
-        3 => Ok(Lifecycle::Closed),
-        code => Err(miss_code(code)),
+    unsafe {
+        match js_perry_payload_link_lifecycle(link.0, family) {
+            1 => Ok(Lifecycle::Open),
+            2 => Ok(Lifecycle::Closing),
+            3 => Ok(Lifecycle::Closed),
+            code => Err(miss_code(code)),
+        }
     }
 }
 
@@ -328,7 +348,7 @@ pub unsafe fn link_lifecycle(
 /// # Safety
 /// As [`link_payload_ptr`].
 pub unsafe fn close_link(link: OwnerLink, family: &'static PayloadFamily) -> bool {
-    js_perry_payload_link_close(link.0, family) == 0
+    unsafe { js_perry_payload_link_close(link.0, family) == 0 }
 }
 
 /// Reopen the CLOSED cell behind a link with a new payload.
@@ -340,17 +360,19 @@ pub unsafe fn attach_link<T>(
     payload: T,
     bytes: usize,
 ) -> Result<(), AttachMiss> {
-    let ptr = Box::into_raw(Box::new(payload));
-    let result = attach_code(js_perry_payload_link_reopen(
-        link.0,
-        family,
-        ptr.cast(),
-        bytes,
-    ));
-    if result.is_err() {
-        drop(Box::from_raw(ptr));
+    unsafe {
+        let ptr = Box::into_raw(Box::new(payload));
+        let result = attach_code(js_perry_payload_link_reopen(
+            link.0,
+            family,
+            ptr.cast(),
+            bytes,
+        ));
+        if result.is_err() {
+            drop(Box::from_raw(ptr));
+        }
+        result
     }
-    result
 }
 
 /// Attach a payload to a source subclass instance (its `super()` call).
@@ -362,14 +384,14 @@ pub unsafe fn attach_to_object<T>(
     payload: T,
     bytes: usize,
 ) -> bool {
-    attach(value, family, payload, bytes)
+    unsafe { attach(value, family, payload, bytes) }
 }
 
 /// The owner's traced JS-state object, through its link.
 /// # Safety
 /// As [`link_payload_ptr`].
 pub unsafe fn link_js_state(link: OwnerLink, family: &'static PayloadFamily, create: bool) -> f64 {
-    js_perry_payload_link_js_state(link.0, family, create as i32)
+    unsafe { js_perry_payload_link_js_state(link.0, family, create as i32) }
 }
 
 /// Restate the native bytes the payload behind a link retains.
@@ -380,7 +402,9 @@ pub unsafe fn link_set_external_bytes(
     family: &'static PayloadFamily,
     bytes: usize,
 ) {
-    js_perry_payload_link_external_bytes(link.0, family, bytes);
+    unsafe {
+        js_perry_payload_link_external_bytes(link.0, family, bytes);
+    }
 }
 
 /// The prototype builder handed to a family's installer.

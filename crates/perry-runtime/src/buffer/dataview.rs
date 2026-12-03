@@ -481,7 +481,7 @@ unsafe fn data_view_direct_fallback(recv: f64, method_name: &str, args: &[f64]) 
 /// `args.len() >= 3 && truthy(args[2])`). `argc` is the source-level
 /// argument count, forwarded so a fallback dispatch preserves the
 /// callee-visible arity.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_data_view_get_direct(
     recv: f64,
     offset: f64,
@@ -504,7 +504,7 @@ pub extern "C" fn js_data_view_get_direct(
 
 /// Direct codegen entry for `dv.set<Kind>(byteOffset, value, littleEndian?)`
 /// — see [`js_data_view_get_direct`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_data_view_set_direct(
     recv: f64,
     offset: f64,

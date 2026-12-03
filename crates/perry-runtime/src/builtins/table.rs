@@ -239,7 +239,7 @@ unsafe fn object_key_entries(obj_ptr: *const crate::object::ObjectHeader) -> Vec
     keys
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_console_table(value: f64) {
     js_console_table_with_properties(value, f64::from_bits(JSValue::undefined().bits()))
 }
@@ -279,7 +279,7 @@ fn table_properties_from_value(value: f64) -> Option<Vec<String>> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) {
     unsafe {
         let jsval = JSValue::from_bits(value.to_bits());

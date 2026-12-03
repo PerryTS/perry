@@ -100,26 +100,26 @@ fn throw_invalid_time_value() -> ! {
 /// (always false) — so codegen routes non-statically-numeric relational
 /// operands through here to dereference the timestamp first. Plain numbers
 /// pass straight through.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_coerce_number(value: f64) -> f64 {
     date_cell_timestamp(value)
 }
 
 /// Get current timestamp in milliseconds (Date.now())
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_now() -> f64 {
     crate::clock::wall_millis()
 }
 
 /// Create a new Date from current time, returning a NaN-boxed DateCell pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_new() -> f64 {
     alloc_date_cell(js_date_now())
 }
 
 /// Create a new Date from a timestamp (milliseconds since epoch).
 /// A NaN timestamp produces a recognizable Invalid Date (a cell with NaN ts).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_new_from_timestamp(timestamp: f64) -> f64 {
     alloc_date_cell(timestamp)
 }
@@ -127,7 +127,7 @@ pub extern "C" fn js_date_new_from_timestamp(timestamp: f64) -> f64 {
 /// Create a new Date from a value that could be a number or a NaN-boxed string.
 /// A string — heap `STRING_TAG` (0x7FFF) or inline SSO `SHORT_STRING_TAG`
 /// (0x7FF9) — is parsed as a date. Otherwise treats the value as a numeric timestamp.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_new_from_value(value: f64) -> f64 {
     let bits = value.to_bits();
     let tag = (bits >> 48) & 0xFFFF;
@@ -245,14 +245,14 @@ fn iso_year(year: i64) -> String {
 
 /// Get timestamp from Date (date.getTime())
 /// Since we store dates as timestamps, this is an identity function
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_time(timestamp: f64) -> f64 {
     date_cell_timestamp(timestamp)
 }
 
 /// Convert Date to ISO 8601 string (date.toISOString())
 /// Returns a pointer to a StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_iso_string(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -288,7 +288,7 @@ pub extern "C" fn js_date_to_iso_string(timestamp: f64) -> *mut crate::StringHea
 
 /// Date.prototype.toISOString() — unlike the shared ISO formatter used by
 /// JSON internals, the public method must throw RangeError for Invalid Date.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_iso_string_or_throw(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -298,7 +298,7 @@ pub extern "C" fn js_date_to_iso_string_or_throw(timestamp: f64) -> *mut crate::
 }
 
 /// Get the full year (date.getFullYear()) in LOCAL time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_full_year(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -311,7 +311,7 @@ pub extern "C" fn js_date_get_full_year(timestamp: f64) -> f64 {
 }
 
 /// Get the month (0-11) (date.getMonth()) in LOCAL time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_month(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -324,7 +324,7 @@ pub extern "C" fn js_date_get_month(timestamp: f64) -> f64 {
 }
 
 /// Get the day of month (1-31) (date.getDate()) in LOCAL time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_date(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -337,7 +337,7 @@ pub extern "C" fn js_date_get_date(timestamp: f64) -> f64 {
 }
 
 /// Get the hour (0-23) (date.getHours()) in LOCAL time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_hours(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -350,7 +350,7 @@ pub extern "C" fn js_date_get_hours(timestamp: f64) -> f64 {
 }
 
 /// Get the minutes (0-59) (date.getMinutes()) in LOCAL time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_minutes(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -363,7 +363,7 @@ pub extern "C" fn js_date_get_minutes(timestamp: f64) -> f64 {
 }
 
 /// Get the seconds (0-59) (date.getSeconds()) in LOCAL time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_seconds(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -376,7 +376,7 @@ pub extern "C" fn js_date_get_seconds(timestamp: f64) -> f64 {
 }
 
 /// Get the milliseconds (0-999) (date.getMilliseconds())
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_milliseconds(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -387,7 +387,7 @@ pub extern "C" fn js_date_get_milliseconds(timestamp: f64) -> f64 {
 }
 
 /// Get the day of week (0-6, Sunday=0) in LOCAL time (date.getDay()).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_day(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -419,7 +419,7 @@ fn weekday_from_timestamp(secs: i64) -> u32 {
 
 /// Date.parse(isoString) — parse an ISO 8601 string and return ms since epoch.
 /// Returns NaN for invalid input.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_parse(str_ptr: *const crate::StringHeader) -> f64 {
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return f64::NAN;
@@ -447,7 +447,7 @@ pub extern "C" fn js_date_parse(str_ptr: *const crate::StringHeader) -> f64 {
 ///     MakeDay/MakeTime algorithm.
 ///
 /// Returns the millisecond timestamp (a plain number, not a DateCell).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_utc(args_ptr: *const f64, argc: i32) -> f64 {
     let argc = argc.max(0) as usize;
     if argc == 0 {
@@ -493,7 +493,7 @@ pub extern "C" fn js_date_utc(args_ptr: *const f64, argc: i32) -> f64 {
     ))
 }
 
-/// Keepalive anchor for `js_date_utc` — codegen-only `#[no_mangle]` symbols
+/// Keepalive anchor for `js_date_utc` — codegen-only `#[unsafe(no_mangle)]` symbols
 /// get dead-stripped by the auto-optimize whole-program LLVM bitcode rebuild
 /// without a `#[used]` reference (see project_auto_optimize_keepalive_3320).
 #[cfg(feature = "keepalive-anchors")]
@@ -551,6 +551,12 @@ fn jsvalue_to_number(v: f64) -> f64 {
         0x7FFD => {
             // Pointer: a Date contributes its time value; any other object (and
             // arrays) coerce via OrdinaryToPrimitive(number) → ToNumber.
+            // A native realm's objects run the realm's ToNumber (ToPrimitive
+            // with the host callee entry); primitives never reach this arm.
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                return crate::object::global_this::host_language_intrinsics::to_number(v, false);
+            }
             if is_date_value(v) {
                 return date_cell_timestamp(v);
             }
@@ -581,7 +587,7 @@ fn jsvalue_to_number(v: f64) -> f64 {
 ///     the Date Invalid;
 ///   - any supplied component that coerces to NaN makes the Date Invalid.
 /// The receiver cell is mutated in place; the numeric ms result is returned.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_apply_setter(
     date: f64,
     is_utc: i32,
@@ -715,7 +721,7 @@ static KEEP_JS_DATE_APPLY_SETTER: extern "C" fn(f64, i32, i32, *const f64, i32) 
 ///
 /// Returns a NaN-boxed `DateCell` pointer; `instanceof Date` recognizes it
 /// by the cell's `GcHeader` type.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_new_local_components(
     year: f64,
     month: f64,
@@ -764,9 +770,7 @@ pub extern "C" fn js_date_new_local_components(
         s as i64,
         ms as i64,
     );
-    let local_secs = (local_ms as i64).div_euclid(1000);
-    let (_, _, _, _, _, _, tz_offset) = timestamp_to_local_components(local_secs);
-    alloc_date_cell(time_clip(local_ms - (tz_offset * 1000) as f64))
+    alloc_date_cell(time_clip(local_wall_clock_to_utc(local_ms)))
 }
 
 // --- UTC getters -----------------------------------------------------------
@@ -776,7 +780,7 @@ pub extern "C" fn js_date_new_local_components(
 // stored timestamp directly; delegating to `getFullYear`/`getMonth`/`getDate`
 // makes them silently timezone-dependent (#6967).
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_utc_day(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -787,7 +791,7 @@ pub extern "C" fn js_date_get_utc_day(timestamp: f64) -> f64 {
     weekday_from_timestamp(secs) as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_utc_full_year(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -798,7 +802,7 @@ pub extern "C" fn js_date_get_utc_full_year(timestamp: f64) -> f64 {
     year as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_utc_month(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -809,7 +813,7 @@ pub extern "C" fn js_date_get_utc_month(timestamp: f64) -> f64 {
     (month - 1) as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_utc_date(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -820,7 +824,7 @@ pub extern "C" fn js_date_get_utc_date(timestamp: f64) -> f64 {
     day as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_utc_hours(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -832,7 +836,7 @@ pub extern "C" fn js_date_get_utc_hours(timestamp: f64) -> f64 {
     hour as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_utc_minutes(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -844,7 +848,7 @@ pub extern "C" fn js_date_get_utc_minutes(timestamp: f64) -> f64 {
     minute as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_utc_seconds(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -856,14 +860,14 @@ pub extern "C" fn js_date_get_utc_seconds(timestamp: f64) -> f64 {
     second as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_utc_milliseconds(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     js_date_get_milliseconds(timestamp)
 }
 
 /// date.valueOf() — same as getTime(), returns ms timestamp.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_value_of(timestamp: f64) -> f64 {
     // A static `.valueOf()` call is lowered to `DateValueOf` even when the
     // receiver is typed `any` and is actually a Temporal value (e.g. from
@@ -906,7 +910,7 @@ pub extern "C" fn js_date_value_of(timestamp: f64) -> f64 {
 /// date.getTimezoneOffset() — returns the difference in minutes between
 /// UTC and the local timezone at the given instant. Positive for locales
 /// west of UTC, negative for those east (matches the JS/Node convention).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_get_timezone_offset(timestamp: f64) -> f64 {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1058,11 +1062,9 @@ fn rebuild_local_with(
         second.map(|v| v as i64).unwrap_or(cs),
         millisecond.map(|v| v as i64).unwrap_or(cur_ms),
     );
-    let local_secs = (local_ms as i64).div_euclid(1000);
-    let (_, _, _, _, _, _, tz_offset) = timestamp_to_local_components(local_secs);
     // TimeClip after the local→UTC adjustment so an overflowing local setter
     // (`new Date(8.64e15).setHours(24)`) makes the Date Invalid.
-    date_cell_store(date, time_clip(local_ms - (tz_offset * 1000) as f64))
+    date_cell_store(date, time_clip(local_wall_clock_to_utc(local_ms)))
 }
 
 // --- String-returning Date methods ---
@@ -1094,7 +1096,7 @@ fn format_year(year: i32) -> String {
 /// The timezone long-name isn't reproduced (Perry has no tz database), so this
 /// is close to but not byte-identical with Node for valid dates; Invalid Date
 /// matches exactly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_string(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1108,6 +1110,7 @@ pub extern "C" fn js_date_to_string(timestamp: f64) -> *mut crate::StringHeader 
     let abs_off = tz_offset.abs();
     let off_h = abs_off / 3600;
     let off_m = (abs_off % 3600) / 60;
+    #[cfg(not(feature = "intl-full-data"))]
     let s = format!(
         "{} {} {:02} {} {:02}:{:02}:{:02} GMT{}{:02}{:02} (local)",
         WEEKDAY_NAMES[dow],
@@ -1121,13 +1124,31 @@ pub extern "C" fn js_date_to_string(timestamp: f64) -> *mut crate::StringHeader 
         off_h,
         off_m
     );
+    #[cfg(feature = "intl-full-data")]
+    let zone_label = crate::intl::icu_dtf::zone_name("en-US", host_time_zone_name(), secs, "long")
+        .unwrap_or_else(|| "local".into());
+    #[cfg(feature = "intl-full-data")]
+    let s = format!(
+        "{} {} {:02} {} {:02}:{:02}:{:02} GMT{}{:02}{:02} ({})",
+        WEEKDAY_NAMES[dow],
+        MONTH_NAMES[(month - 1) as usize],
+        day,
+        format_year(year),
+        hour,
+        minute,
+        second,
+        sign,
+        off_h,
+        off_m,
+        zone_label
+    );
     alloc_runtime_string(&s)
 }
 
 /// `date.toUTCString()` — e.g. "Sun, 23 Mar 2014 00:00:00 GMT" (UTC), or
 /// "Invalid Date". Stored timestamps are already UTC, so components decode
 /// directly without a tz offset. `toGMTString` is a legacy alias.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_utc_string(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1151,7 +1172,7 @@ pub extern "C" fn js_date_to_utc_string(timestamp: f64) -> *mut crate::StringHea
 }
 
 /// date.toDateString() — e.g. "Mon Jan 15 2024" (local time).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_date_string(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1172,7 +1193,7 @@ pub extern "C" fn js_date_to_date_string(timestamp: f64) -> *mut crate::StringHe
 }
 
 /// date.toTimeString() — e.g. "12:30:45 GMT+0100 (local)" (local time).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_time_string(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1185,15 +1206,25 @@ pub extern "C" fn js_date_to_time_string(timestamp: f64) -> *mut crate::StringHe
     let abs_off = tz_offset.abs();
     let off_h = abs_off / 3600;
     let off_m = (abs_off % 3600) / 60;
+    #[cfg(not(feature = "intl-full-data"))]
     let s = format!(
         "{:02}:{:02}:{:02} GMT{}{:02}{:02} (local)",
         hour, minute, second, sign, off_h, off_m
+    );
+    #[cfg(feature = "intl-full-data")]
+    let zone_label = crate::intl::icu_dtf::zone_name("en-US", host_time_zone_name(), secs, "long")
+        .unwrap_or_else(|| "local".into());
+    #[cfg(feature = "intl-full-data")]
+    let s = format!(
+        "{:02}:{:02}:{:02} GMT{}{:02}{:02} ({})",
+        hour, minute, second, sign, off_h, off_m,
+        zone_label
     );
     alloc_runtime_string(&s)
 }
 
 /// date.toLocaleDateString() — simple en-US-style date (local time).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_locale_date_string(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1207,7 +1238,7 @@ pub extern "C" fn js_date_to_locale_date_string(timestamp: f64) -> *mut crate::S
 }
 
 /// date.toLocaleTimeString() — simple H:MM:SS AM/PM en-US style (local time).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_locale_time_string(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1230,7 +1261,7 @@ pub extern "C" fn js_date_to_locale_time_string(timestamp: f64) -> *mut crate::S
 }
 
 /// date.toLocaleString() — combined date and time (local time).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_locale_string(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1256,7 +1287,7 @@ pub extern "C" fn js_date_to_locale_string(timestamp: f64) -> *mut crate::String
 }
 
 /// date.toJSON() — null for Invalid Date, otherwise the ISO string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_date_to_json(timestamp: f64) -> *mut crate::StringHeader {
     let timestamp = date_cell_timestamp(timestamp);
     if timestamp.is_nan() {
@@ -1274,7 +1305,9 @@ pub use crate::date_layout::{
 
 #[cfg(feature = "intl-datetime")]
 pub(crate) use crate::calendar::{canonicalize_tzdb_name, install_compiled_tzdb};
-pub(crate) use crate::calendar::{components_to_timestamp, timestamp_to_local_components};
+pub(crate) use crate::calendar::{
+    components_to_timestamp, local_wall_clock_to_utc, timestamp_to_local_components,
+};
 pub use crate::calendar::{host_time_zone_name, timestamp_to_components, zone_offset_seconds};
 
 pub use crate::clock::js_performance_now;
@@ -1282,3 +1315,6 @@ pub use crate::clock::js_performance_now;
 pub use crate::builtins::js_number_to_locale_string;
 
 use crate::string::alloc_runtime_string;
+
+#[cfg(all(test, feature = "native-host-objects"))]
+mod host_timezone_tests;

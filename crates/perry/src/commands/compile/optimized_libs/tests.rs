@@ -12,8 +12,8 @@ use crate::test_env_lock::env_lock;
 
 fn set_env_var(key: &str, value: Option<&str>) {
     match value {
-        Some(value) => std::env::set_var(key, value),
-        None => std::env::remove_var(key),
+        Some(value) => unsafe { std::env::set_var(key, value) },
+        None => unsafe { std::env::remove_var(key) },
     }
 }
 
@@ -314,6 +314,17 @@ fn tls_import_routes_net_wrapper() {
     assert!(well_known_iteration_set(&ctx).contains("net"));
 }
 
+/// An `https` socket is a perry-ext-net TLSSocket: the entry installs `net`,
+/// whose hook arms the TLS members (`authorized`, `isSessionReused`).
+#[test]
+fn https_import_installs_net() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut ctx = CompilationContext::new(dir.path().to_path_buf());
+    ctx.native_module_imports.insert("node:https".to_string());
+    let _guard = env_lock();
+    assert!(program_module_set(&ctx).contains("net"));
+}
+
 /// tokio lane L4: perry-stdlib's bundled `net` / `ws` copies are deleted, so
 /// PERRY_DISABLE_WELL_KNOWN=1 must still put those two wrappers on the link
 /// line (there is no copy to revert to) while every other binding keeps
@@ -373,7 +384,7 @@ fn disabled_flip_still_routes_sole_provider_wrappers() {
 /// the `#[used]` keepalive anchors behind the feature and only enabled it for
 /// the bitcode-LTO path, under the assumption that the classic link path
 /// "keeps every reachable runtime symbol via real undefined references from
-/// the program's objects." That assumption is wrong: `#[no_mangle] pub extern
+/// the program's objects." That assumption is wrong: `#[unsafe(no_mangle)] pub extern
 /// "C" fn` symbols that are only called from codegen (not from within the
 /// perry-runtime crate) are dead-code-eliminated during staticlib archive
 /// creation when no `#[used]` anchor pins them. The resulting
@@ -391,7 +402,7 @@ fn auto_optimize_always_includes_keepalive_anchors() {
     assert!(
         cross.iter().any(|f| f == "perry-runtime/keepalive-anchors"),
         "auto_optimized_cross_features must always include \
-         perry-runtime/keepalive-anchors so codegen-only #[no_mangle] symbols \
+         perry-runtime/keepalive-anchors so codegen-only #[unsafe(no_mangle)] symbols \
          survive into the staticlib archive, got {cross:?}"
     );
 }

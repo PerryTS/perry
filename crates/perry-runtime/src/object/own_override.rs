@@ -78,7 +78,7 @@ use std::sync::atomic::Ordering;
 /// ([`note_builtin_proto_modified`]); the predicate then answers "may own"
 /// for a receiver whose prototype is not pristine, which is how the guards
 /// this flag gates prove `Pristine` without a test of their own.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_OWN_NAMED_PROP_INSTALLED: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
@@ -211,7 +211,7 @@ pub(crate) fn note_exotic_named_prop_install(owner: usize) {
 /// # Safety
 /// `recv` is any NaN-boxed value; `key` is a live NaN-boxed interned string
 /// from the codegen string pool.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_receiver_may_own_named_method(recv: f64, key: f64) -> i32 {
     // #11915: a receiver whose builtin prototype was modified (or an array
     // with its own `[[Prototype]]`) does not read the builtin either. The
@@ -341,7 +341,7 @@ pub(crate) fn array_site_nullish_receiver(recv: f64) -> bool {
 ///
 /// # Safety
 /// As [`js_receiver_may_own_named_method`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_array_method_needs_get(recv: f64, key: f64) -> i32 {
     if array_site_nullish_receiver(recv) || array_site_object_receiver(recv) {
         return 1;
@@ -359,7 +359,7 @@ pub unsafe extern "C" fn js_array_method_needs_get(recv: f64, key: f64) -> i32 {
 ///
 /// # Safety
 /// As [`js_receiver_may_own_named_method`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_array_member_witness(recv: f64, key: f64) -> i32 {
     let Some(header) = crate::value::addr_class::pointer_value_header(recv.to_bits()) else {
         return 0;
@@ -642,7 +642,7 @@ unsafe fn array_owning_push(
 /// # Safety
 /// `arr` is the receiver's unboxed address; `value` is a NaN-boxed value;
 /// `own_out` points at a writable `u32`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_array_push_f64_spec_or_own(
     arr: *mut crate::array::ArrayHeader,
     value: f64,
@@ -693,7 +693,7 @@ pub unsafe extern "C" fn js_array_push_f64_spec_or_own(
 ///
 /// # Safety
 /// As [`js_array_push_f64_spec_or_own`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_array_push_f64_spec_or_method(
     arr: *mut crate::array::ArrayHeader,
     value: f64,
@@ -895,7 +895,7 @@ mod interned_key_abi_tests {
 }
 
 // Called from generated code only, so release/LTO builds may otherwise strip
-// the `#[no_mangle]` export.
+// the `#[unsafe(no_mangle)]` export.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_ARRAY_PUSH_F64_SPEC_OR_OWN: unsafe extern "C" fn(

@@ -36,7 +36,7 @@ const BASE_TEMP: u32 = 5;
 const KEY_TEMP: u32 = 6;
 
 fn temp(id: u32, name: &str, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -230,7 +230,7 @@ fn declines_when_the_last_statement_is_not_an_expression() {
 #[test]
 fn declines_an_alias_without_an_initialiser() {
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: BASE_TEMP,
             name: "__cmpd_base_5".to_string(),

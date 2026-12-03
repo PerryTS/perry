@@ -1,0 +1,1 @@
+GC: promise slot stores, and closure capture and spill stores, take the header-generation proof (a live arena object that is not tenured owes no remembered-set entry; with no incremental mark active nothing needs shading) instead of the page-map barrier. Next.js `/` −1.5% instr/req, `/api/hello` −1.9%.

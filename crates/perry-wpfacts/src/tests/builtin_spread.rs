@@ -231,14 +231,17 @@ console.log(obj.len(), typeof o.a);
     assert!(!proven(&call_of(&pf, "len").verdict));
 }
 
-/// Controls: `Error` has the enumerable `stackTraceLimit` (V8), `console`
-/// and `process` are host objects with enumerable own members: the copy
-/// stays unknown.
+/// Controls: `Error` has the enumerable `stackTraceLimit` (V8), `process`
+/// is a host object with enumerable own members: the copy stays unknown.
+/// Twin: `console` is a host object the realm declares with every own
+/// property (`members::realm_declared_own`, PROCON4): a copy of it copies
+/// the declared methods (7.3.25 CopyDataProperties), nothing unknown.
 #[test]
 fn a_spread_of_error_or_a_host_namespace_stays_unproven() {
-    for ns in ["Error", "console", "process"] {
+    for ns in ["Error", "process"] {
         assert!(!verdicts(ns, "{ a: obj, ...src }").1, "spread of {ns}");
     }
+    assert!(verdicts("console", "{ a: obj, ...src }").1, "spread of console");
 }
 
 /// A function the realm gives a namespace or prototype has no enumerable
@@ -280,19 +283,24 @@ console.log(obj.len(), typeof o.a);
     assert!(proven(&call_of(&pf, "len").verdict));
 }
 
-/// Control: the realm function is handed to unknown code first, which may
-/// store a function under `cb`: the copy carries that unknown value.
+/// The value is handed to unknown code first. A realm function keeps its
+/// keys: that code (the runtime and the host, closed world, owner
+/// 2026-11-14) never writes an intrinsic (owner premise 2026-11-19), so the
+/// copy carries only what the program stored. Control: a program object (a
+/// RegExp) it may write under `cb`: the copy carries that unknown value.
 #[test]
-fn a_realm_function_handed_to_unknown_code_stays_unproven() {
-    for src in ["[].map", "/a/g"] {
+fn a_realm_function_handed_to_unknown_code_keeps_its_keys() {
+    for (src, proven) in [("[].map", true), ("/a/g", false)] {
         let source =
             format!("((x: any) => {{ new Function(process.argv[2])(x); return x; }})({src})");
-        assert!(
-            !verdicts(&source, "{ a: obj, ...src }").1,
+        assert_eq!(
+            verdicts(&source, "{ a: obj, ...src }").1,
+            proven,
             "spread of {src}"
         );
-        assert!(
-            !verdicts(&source, "Object.assign({ a: obj }, src)").1,
+        assert_eq!(
+            verdicts(&source, "Object.assign({ a: obj }, src)").1,
+            proven,
             "assign of {src}"
         );
     }

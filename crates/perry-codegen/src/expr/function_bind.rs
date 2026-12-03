@@ -9,9 +9,8 @@
 //!
 //! The receiver's proof is its shape word, one compare. The prototype's is a
 //! closed-world fact (wpfacts `fnproto_bind_written`): compiled code never
-//! writes those keys, so the site tests nothing more; where interpreted code
-//! can run (decision 150) it tests the runtime's set-only
-//! `PERRY_INTERP_PROTO_WRITTEN` word, O(1). A program without facts (pass
+//! writes those keys and interpreted code writes no prototype member (owner
+//! rule 2026-11-29), so the site tests nothing more. A program without facts (pass
 //! off, solve over its bound) tests `Pristine(Function)`, the shadow bit of
 //! the agent's intrinsic. Any other receiver, or a failed test, takes the
 //! site's complete generic dispatch.
@@ -77,14 +76,7 @@ pub(crate) fn emit_bind_call(
         crate::verify_facts::consumed(crate::verify_facts::Fact::FunctionBind, || {
             serde_json::json!({})
         });
-        if ctx.wpfacts.interp_guard {
-            let blk = ctx.block();
-            let w = blk.load(I32, "@PERRY_INTERP_PROTO_WRITTEN");
-            let clean = blk.icmp_eq(I32, &w, "0");
-            blk.and(I1, &shaped, &clean)
-        } else {
-            shaped
-        }
+        shaped
     } else {
         let patched = crate::builtin_proto::emit_patched_test(
             ctx,

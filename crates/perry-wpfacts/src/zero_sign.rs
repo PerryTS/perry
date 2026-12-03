@@ -125,6 +125,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Fulfil { dst }
         | Cons::Falsy { dst }
         | Cons::NotBuffer { dst, .. }
+        | Cons::StackOverride { dst }
         | Cons::NotObjectProto { dst }
         | Cons::NotError { dst, .. }
         | Cons::NotRegExp { dst }
@@ -132,6 +133,9 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }
  | Cons::ArrayRecordEntry { dst }
+ | Cons::SpreadOther { dst }
+ | Cons::SpreadPosSrc { dst }
+ | Cons::SpreadForeign { dst, .. }
         | Cons::TypeIs { dst, .. }
         | Cons::Objects { dst }
         | Cons::NotUndefined { dst } => Use::To(dst),
@@ -159,6 +163,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::StoreKeyed { .. }
         | Cons::StoreIndexed { .. }
         | Cons::DefineKeyed { .. }
+        | Cons::DeleteKeyed { .. }
         | Cons::ElemUndef { .. }
         | Cons::LenIndex { .. }
         | Cons::LenPermuted { .. }
@@ -173,6 +178,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::DeleteIdx { .. }
         | Cons::Meta { .. }
         | Cons::Hard { .. }
+        | Cons::DeleteEnum { .. }
         | Cons::TopIfTop { .. }
         | Cons::OwnTest { .. }
         | Cons::OwnGate { .. }
@@ -226,6 +232,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::SuperCtorParent { .. }
         | Cons::Accessor { .. }
         | Cons::AccessorInstall { .. }
+        | Cons::CaptureStack { .. }
         | Cons::AnnexBDefine { .. }
         | Cons::ProtoFrom { .. }
         | Cons::ProtoOf { .. }
@@ -249,9 +256,12 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ForInKeys { .. }
         | Cons::EnumKeyStore { .. }
         | Cons::EnumKeyAny { .. }
+        | Cons::DeleteEnumWhen { .. }
         // A key list reads no Number (rule EK).
         | Cons::OwnKeys { .. }
         | Cons::OwnNames { .. }
+        | Cons::ClassBindingGet { .. }
+        | Cons::ClassBindingSet { .. }
         | Cons::CjsPublish { .. } => Use::Absorb,
         // A property read or a method call on a Number runs its prototype's
         // code with the Number as `this` (`(-0).toLocaleString()` is "-0");
@@ -260,12 +270,13 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         Cons::Load { .. }
         | Cons::ProtoKey { .. }
         | Cons::OwnValues { .. }
-        | Cons::OwnDescValues { .. }
+        | Cons::MapEntryAt { .. }
+        | Cons::OwnDescriptor { .. }
         | Cons::Chain { .. }
         | Cons::EnumChain { .. }
         | Cons::EnumLoad { .. }
         | Cons::ForInAcc { .. }
-        | Cons::OwnDescAcc { .. }
+        | Cons::DescriptorKey { .. }
         | Cons::ForInMeet { .. }
         | Cons::IdxLoad { .. }
         | Cons::IdxOwnLoad { .. }
@@ -291,7 +302,8 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ContractThis { .. }
         | Cons::OverrideThis { .. }
         | Cons::TopIfAny { .. }
-        | Cons::RequireSpec { .. } => Use::Observe,
+        | Cons::RequireSpec { .. }
+        | Cons::ImportSpec { .. } => Use::Observe,
     }
 }
 

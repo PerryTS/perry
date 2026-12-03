@@ -346,7 +346,7 @@ pub(crate) unsafe fn test_named_props_state(arr: *const ArrayHeader) -> (bool, u
 
 /// Give a compiler-proven array creation family its ordinary named holder.
 /// The array is already rooted before the holder's collecting allocation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_array_attach_layout(
     value: f64,
     desc: *const crate::object::layout_desc::PerryLayoutDesc,
@@ -379,7 +379,7 @@ pub(crate) unsafe fn keys_hold_element_descriptors(keys: *const ArrayHeader, cou
 }
 
 /// Codegen's element guard reads the layout fact; named keys do not veto it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_array_element_kind(arr: *const ArrayHeader) -> i32 {
     let Some(header) = crate::value::addr_class::try_read_gc_header(arr as usize) else {
         return 1;

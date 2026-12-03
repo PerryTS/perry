@@ -2,7 +2,7 @@ use super::*;
 
 /// Copy data from source buffer to target buffer
 /// Returns the number of bytes copied
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_copy(
     src_ptr: *const BufferHeader,
     dst_ptr: *mut BufferHeader,
@@ -47,7 +47,7 @@ pub extern "C" fn js_buffer_copy(
 
 /// Write a string to a buffer
 /// Returns the number of bytes written
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_write(
     buf_ptr: *mut BufferHeader,
     str_ptr: *const StringHeader,
@@ -85,7 +85,7 @@ pub extern "C" fn js_buffer_write(
 }
 
 /// Write a string to a buffer, honoring Node's optional `length` argument.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_write_len(
     buf_ptr: *mut BufferHeader,
     str_ptr: *const StringHeader,

@@ -138,6 +138,11 @@ fn plan(
     if keys.is_empty() {
         return None;
     }
+    // The runtime's family chain answer (`chain_admits_family`) takes a
+    // prototype desc's `store_clear`, which excludes only `__proto__`.
+    debug_assert!(!keys
+        .iter()
+        .any(|k| matches!(k, Key::String(s) if s == "__proto__")));
     let operands = keys
         .iter()
         .filter_map(|k| match k {
@@ -517,7 +522,7 @@ mod tests {
         let mut m = Module::new("ctors");
         m.init = vec![
             // var B = function () {}; var C; C = function () {};
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "B".into(),
@@ -527,7 +532,7 @@ mod tests {
             },
             Stmt::Expr(Expr::LocalSet(2, Box::new(closure(22)))),
             // var M = function () {}: only ever called, never constructed.
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "M".into(),

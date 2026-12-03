@@ -356,7 +356,7 @@ pub(super) fn rerun_collect_with_class_field_types(
     ctx.uses_worker_threads = false;
     ctx.worker_url_entries.clear();
     visited.clear();
-    *next_class_id = 1;
+    *next_class_id = args.native_class_id_start.unwrap_or(1);
     collect_modules_with_sources(
         &args.input,
         ctx,
@@ -1077,7 +1077,7 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        std::env::set_var("PERRY_TARGET_CPU", march);
+        unsafe { std::env::set_var("PERRY_TARGET_CPU", march) };
         return;
     }
     if std::env::var_os("PERRY_TARGET_CPU").is_some() {
@@ -1101,7 +1101,7 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
             Some(if tuning { "native" } else { "generic" }.to_string())
         });
     if let Some(march) = march {
-        std::env::set_var("PERRY_TARGET_CPU", march);
+        unsafe { std::env::set_var("PERRY_TARGET_CPU", march) };
     }
 }
 

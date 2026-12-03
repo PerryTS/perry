@@ -52,7 +52,7 @@ static GET_DPI_FOR_SYSTEM_STATE: AtomicU8 = AtomicU8::new(STATE_UNRESOLVED);
 static GET_DPI_FOR_SYSTEM_FN: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 #[link(name = "user32")]
-extern "system" {
+unsafe extern "system" {
     fn LoadLibraryA(lpLibFileName: *const u8) -> *mut c_void;
     fn GetProcAddress(hModule: *mut c_void, lpProcName: *const u8) -> *mut c_void;
     fn SetProcessDPIAware() -> i32;
@@ -61,7 +61,7 @@ extern "system" {
 }
 
 #[link(name = "gdi32")]
-extern "system" {
+unsafe extern "system" {
     fn GetDeviceCaps(hdc: *mut c_void, index: i32) -> i32;
 }
 

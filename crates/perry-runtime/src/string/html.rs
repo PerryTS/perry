@@ -57,7 +57,7 @@ fn create_html(
 
 macro_rules! html_noarg {
     ($name:ident, $tag:literal) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(s: *const StringHeader) -> *mut StringHeader {
             create_html(s, $tag, "", ptr::null())
         }
@@ -66,7 +66,7 @@ macro_rules! html_noarg {
 
 macro_rules! html_attr {
     ($name:ident, $tag:literal, $attr:literal) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(
             s: *const StringHeader,
             value: *const StringHeader,

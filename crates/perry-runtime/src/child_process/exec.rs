@@ -20,7 +20,7 @@ use crate::value::JSValue;
 /// On a non-zero exit (or spawn failure) Node throws an Error carrying
 /// `status`/`signal`/`pid`/`output`/`stdout`/`stderr`/`cmd`, so this diverges
 /// via `js_throw` rather than returning. Returns a NaN-boxed value. #1937/#1938.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec_sync(
     cmd_ptr: *const StringHeader,
     options_ptr: *const ObjectHeader,
@@ -86,7 +86,7 @@ fn cp_sync_result(run: &sync_run::CpRun, cmd: &str, mode: &CpOutput) -> Result<f
 /// `output` (`[null, stdout, stderr]`), `pid`, `stdout`, `stderr`, and
 /// `error` (first, only on spawn failure). `stdout`/`stderr` are Buffers by default
 /// (strings with an `encoding` option). #1936/#1937.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn_sync(
     cmd_ptr: *const StringHeader,
     args_ptr: *const crate::array::ArrayHeader,
@@ -208,7 +208,7 @@ fn spawn_sync(
 /// Spawn a process asynchronously
 /// Note: This returns a simplified handle for now
 /// Full async support would require integration with the async runtime
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn(
     _cmd_ptr: *const StringHeader,
     _args_ptr: *const crate::array::ArrayHeader,
@@ -245,7 +245,7 @@ pub extern "C" fn js_child_process_spawn(
 /// slot — `exec(cmd, cb)` puts it in `arg1`, `exec(cmd, options, cb)` in
 /// `arg2` — so it's located the same way the fs callbacks disambiguate. With
 /// no callback we preserve the legacy behavior of returning the stdout string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64, arg2: f64) -> f64 {
     cp_require_process_support();
     use crate::fs::extract_closure_ptr;
@@ -346,7 +346,7 @@ fn cp_exec_buffered_stdout(
 /// (`execFile(file, args, cb)`), so it is located the same way `exec`
 /// disambiguates. On failure the error carries `code`/`signal`/`killed`/`cmd`.
 /// #1780/#1935/#1937.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec_file(
     file_ptr: i64,
     args_val: f64,
@@ -422,7 +422,7 @@ pub extern "C" fn js_child_process_exec_file(
 /// directly (no shell) and returns its stdout (Buffer by default, string with
 /// an `encoding` option). Throws on a non-zero exit / spawn failure, carrying
 /// the same shape as `execSync`. Returns a NaN-boxed value. #1780/#1937/#1938.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec_file_sync(
     file_ptr: i64,
     args_val: f64,

@@ -741,7 +741,7 @@ fn mark_generator_step_closures_no_rebind(obj: f64) {
 /// `generator_prototype_ptr` is deliberately called a second time rather than
 /// cached: it reads a GC-rooted atomic slot the collector rewrites, so a fresh
 /// call is the re-read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_generator_attach_prototype(obj: f64, is_async: i32) -> f64 {
     if super::generator_state::fixed_generator_state(obj).is_some()
         || super::async_generator_state::async_generator_record(obj).is_some()
@@ -815,7 +815,7 @@ fn handle_object_ptr(handle: &crate::gc::RuntimeHandle<'_>) -> *mut ObjectHeader
 /// allocate — the latter mints a fresh `g.prototype` object on its first call
 /// per generator function. Binding `obj_ptr` at entry and using it at the tail
 /// linked the prototype onto a pre-move address and returned it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_generator_attach_closure_prototype(
     obj: f64,
     closure_ptr: *const crate::closure::ClosureHeader,
@@ -1021,7 +1021,7 @@ pub extern "C" fn js_generator_attach_closure_prototype(
             async_iterator_proto,
             "asyncIterator",
             "[Symbol.asyncIterator]",
-            crate::fn_info!(#[realm("%AsyncIteratorPrototype%[\"@@asyncIterator\"]", constructible = true)] export crate::object::global_this::generator::async_generator_proto_async_iterator_thunk, 1; with_declared(0)),
+            crate::fn_info!(#[realm("%AsyncIteratorPrototype%[\"@@asyncIterator\"]")] export crate::object::global_this::generator::async_generator_proto_async_iterator_thunk, 1; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
         );
         let parent_bits = crate::value::js_nanbox_pointer(async_iterator_proto as i64).to_bits();
         super::super::prototype_chain::object_set_static_prototype(gen_proto as usize, parent_bits);

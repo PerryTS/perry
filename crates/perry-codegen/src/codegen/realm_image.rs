@@ -19,29 +19,33 @@
 //!
 //! Step 1 emits only the test fixture ([`test_fixture_requested`]); step 3
 //! emits the program's realm through the same cell emitters.
-// The composed cell emitters below are exercised by their tests only; the
-// production entry that hands them the realm plan is the next phase (see the
-// WRT3b PR body). Remove this allow when that entry lands.
-#![allow(dead_code)]
+// The composed cell emitters are exercised by their tests only, so they compile
+// under `cfg(test)` until the production entry that hands them the realm plan
+// lands (WRT3b).
 
 use crate::block::LlBlock;
 use crate::module::LlModule;
 use crate::types::{DOUBLE, I64, I8, VOID};
 
+#[cfg(test)]
 pub(crate) mod arrays;
 pub(crate) mod atoms;
+#[cfg(test)]
 pub(crate) mod functions;
+#[cfg(test)]
 pub(crate) mod header;
 #[cfg(test)]
 mod key_list_tests;
 pub(crate) mod layouts;
+#[cfg(test)]
 pub(crate) mod objects;
 pub(crate) mod properties;
 mod records;
+#[cfg(test)]
 pub(crate) mod sets;
-pub(crate) use records::{
-    emit_accessor_pair, emit_metadata_cell, emit_metadata_with_expando, emit_symbol_cell,
-};
+pub(crate) use records::emit_symbol_cell;
+#[cfg(test)]
+pub(crate) use records::{emit_accessor_pair, emit_metadata_cell, emit_metadata_with_expando};
 
 const GC_TYPE_ARRAY: u8 = 1;
 const GC_TYPE_CLOSURE: u8 = 4;

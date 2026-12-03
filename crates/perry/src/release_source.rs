@@ -541,7 +541,7 @@ mod tests {
     fn a_plaintext_registry_is_refused_before_a_token_is_attached() {
         let _lock = crate::test_env_lock::env_lock();
         let saved = std::env::var("GH_TOKEN").ok();
-        std::env::set_var("GH_TOKEN", "super-secret");
+        unsafe { std::env::set_var("GH_TOKEN", "super-secret") };
 
         let insecure = CheckSource::GhRegistry {
             package: "@perryts/perry".to_string(),
@@ -592,8 +592,8 @@ mod tests {
         );
 
         match saved {
-            Some(v) => std::env::set_var("GH_TOKEN", v),
-            None => std::env::remove_var("GH_TOKEN"),
+            Some(v) => unsafe { std::env::set_var("GH_TOKEN", v) },
+            None => unsafe { std::env::remove_var("GH_TOKEN") },
         }
     }
 
@@ -606,8 +606,8 @@ mod tests {
             std::env::var("GH_TOKEN").ok(),
             std::env::var("GITHUB_TOKEN").ok(),
         );
-        std::env::remove_var("GH_TOKEN");
-        std::env::remove_var("GITHUB_TOKEN");
+        unsafe { std::env::remove_var("GH_TOKEN") };
+        unsafe { std::env::remove_var("GITHUB_TOKEN") };
 
         let source = CheckSource::GhRegistry {
             package: "@perryts/perry".to_string(),
@@ -621,10 +621,10 @@ mod tests {
         );
 
         if let Some(v) = saved.0 {
-            std::env::set_var("GH_TOKEN", v);
+            unsafe { std::env::set_var("GH_TOKEN", v) };
         }
         if let Some(v) = saved.1 {
-            std::env::set_var("GITHUB_TOKEN", v);
+            unsafe { std::env::set_var("GITHUB_TOKEN", v) };
         }
     }
 

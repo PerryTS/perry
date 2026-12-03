@@ -503,12 +503,12 @@ mod tests {
     #[test]
     fn an_invocation_expands_to_the_functions_its_rule_defines() {
         let src = "macro_rules! url_getter {\n\
-                   ($fn_name:ident, $name:literal, $slot:expr) => {\n\
+                   ($fn_name:ident, $name:literal, $slot:expr_2021) => {\n\
                    extern \"C\" fn $fn_name(this: f64) -> f64 { read($name, this, $slot) }\n\
                    };\n}\n\
                    url_getter!(get_href, \"href\", crate::URL_HREF);\n\
                    macro_rules! bodies {\n\
-                   ($($body:ident => $name:literal, $info:expr),+ $(,)?) => {\n\
+                   ($($body:ident => $name:literal, $info:expr_2021),+ $(,)?) => {\n\
                    $(extern \"C\" fn $body(t: f64) -> f64 { fetch(t, $name) })+\n\
                    };\n}\n\
                    bodies! { fetch_a => \"a\", info!(#[x(\"y\")] a::b, 0), fetch_b => \"b\", info!(z), }\n";

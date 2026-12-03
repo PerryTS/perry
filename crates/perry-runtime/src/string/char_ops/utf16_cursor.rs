@@ -24,7 +24,7 @@ pub struct Utf16Cursor {
 ///
 /// Caller contract: `s` is a live heap string with validated WTF-8 and
 /// `idx < utf16_len`; `cursor` was only ever passed with this same string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_utf16_unit_at_cursor(
     s: *const StringHeader,
     idx: i32,

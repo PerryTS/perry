@@ -146,23 +146,25 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
     }
 }
 unsafe extern "C" fn response(closure: *const RawClosureHeader, _: JsThis, value: f64) -> f64 {
-    let handle = (value.to_bits() & 0x0000_ffff_ffff_ffff) as i64;
-    let incoming = perry_ffi::get_handle::<crate::IncomingMessageHandle>(handle).unwrap();
-    assert_eq!(incoming.status_code, 200);
-    // Node's response callback runs before any body byte is readable
-    // (`res.readableLength` is 0 there): the body is handed over after it.
-    assert!(incoming.body.is_empty());
-    INCOMING.with(|seen| seen.set(handle));
-    assert_eq!(
-        incoming.socket_handle,
-        raw(perry_ffi::closure_capture_f64(closure, 0))
-    );
-    assert_eq!(
-        incoming.trailers.get("x-end").map(String::as_str),
-        Some("yes")
-    );
-    RESPONSE.with(|seen| seen.set(true));
-    undefined()
+    unsafe {
+        let handle = (value.to_bits() & 0x0000_ffff_ffff_ffff) as i64;
+        let incoming = perry_ffi::get_handle::<crate::IncomingMessageHandle>(handle).unwrap();
+        assert_eq!(incoming.status_code, 200);
+        // Node's response callback runs before any body byte is readable
+        // (`res.readableLength` is 0 there): the body is handed over after it.
+        assert!(incoming.body.is_empty());
+        INCOMING.with(|seen| seen.set(handle));
+        assert_eq!(
+            incoming.socket_handle,
+            raw(perry_ffi::closure_capture_f64(closure, 0))
+        );
+        assert_eq!(
+            incoming.trailers.get("x-end").map(String::as_str),
+            Some("yes")
+        );
+        RESPONSE.with(|seen| seen.set(true));
+        undefined()
+    }
 }
 #[test]
 fn a_fragmented_client_response_uses_the_requests_actual_socket() {
@@ -314,71 +316,73 @@ unsafe extern "C" fn upgrade(
     value: f64,
     head: f64,
 ) -> f64 {
-    let socket = RootedSocket::new(value);
-    assert_eq!(
-        perry_ffi::closure_capture_f64(closure, 0).to_bits(),
-        socket.value().to_bits()
-    );
-    assert_eq!(
-        perry_ffi::get_handle::<crate::IncomingMessageHandle>(
-            (incoming.to_bits() & 0x0000_ffff_ffff_ffff) as i64
-        )
-        .unwrap()
-        .socket_handle,
-        raw(socket.value())
-    );
-    let holder = perry_ffi::closure_capture_f64(closure, 1);
-    let (cell, read, handle, route, refs) = diagnostics(socket.value());
-    assert_eq!(
-        route,
-        net::ROUTE,
-        "client upgrade must change the current route"
-    );
-    assert_eq!(cell, net::own_get(holder, "cell") as usize);
-    assert_eq!(
-        read,
-        JsValue::from_bits(net::own_get(holder, "read").to_bits())
-            .to_owned_string()
-            .unwrap(),
-        "client upgrade must preserve the pending read"
-    );
-    assert_eq!(
-        handle,
-        JsValue::from_bits(net::own_get(holder, "handle").to_bits())
-            .to_owned_string()
-            .unwrap(),
-        "client upgrade must preserve the driver handle"
-    );
-    assert_eq!(
-        refs,
-        net::own_get(holder, "refs") as usize,
-        "client upgrade must preserve owed refs"
-    );
-    assert_eq!(
-        bytes(head),
-        b"\0HEAD\xff",
-        "client binary upgrade head must be preserved"
-    );
-    assert!(
-        net::tls_installed(socket.value()),
-        "TLS must stay owned by the upgraded Socket"
-    );
-    assert_eq!(
-        np::lifecycle(
-            net::own_get(net::state(socket.value()), PARSER_EDGE),
-            &PARSER
-        ),
-        Ok(np::Lifecycle::Closed)
-    );
-    net::write(socket.value(), b"READY", 0).unwrap();
-    let scope = TransientRootScope::enter();
-    let callback = scope.root_addr(perry_ffi::alloc_closure(
-        perry_ffi::js_function_info!(data, 1; with_flags(perry_ffi::FN_BUILTIN)),
-        0,
-    ) as i64);
-    net::once(socket.value(), "data", boxed(callback.get()));
-    UPGRADE.with(|seen| seen.set(true));
-    undefined()
+    unsafe {
+        let socket = RootedSocket::new(value);
+        assert_eq!(
+            perry_ffi::closure_capture_f64(closure, 0).to_bits(),
+            socket.value().to_bits()
+        );
+        assert_eq!(
+            perry_ffi::get_handle::<crate::IncomingMessageHandle>(
+                (incoming.to_bits() & 0x0000_ffff_ffff_ffff) as i64
+            )
+            .unwrap()
+            .socket_handle,
+            raw(socket.value())
+        );
+        let holder = perry_ffi::closure_capture_f64(closure, 1);
+        let (cell, read, handle, route, refs) = diagnostics(socket.value());
+        assert_eq!(
+            route,
+            net::ROUTE,
+            "client upgrade must change the current route"
+        );
+        assert_eq!(cell, net::own_get(holder, "cell") as usize);
+        assert_eq!(
+            read,
+            JsValue::from_bits(net::own_get(holder, "read").to_bits())
+                .to_owned_string()
+                .unwrap(),
+            "client upgrade must preserve the pending read"
+        );
+        assert_eq!(
+            handle,
+            JsValue::from_bits(net::own_get(holder, "handle").to_bits())
+                .to_owned_string()
+                .unwrap(),
+            "client upgrade must preserve the driver handle"
+        );
+        assert_eq!(
+            refs,
+            net::own_get(holder, "refs") as usize,
+            "client upgrade must preserve owed refs"
+        );
+        assert_eq!(
+            bytes(head),
+            b"\0HEAD\xff",
+            "client binary upgrade head must be preserved"
+        );
+        assert!(
+            net::tls_installed(socket.value()),
+            "TLS must stay owned by the upgraded Socket"
+        );
+        assert_eq!(
+            np::lifecycle(
+                net::own_get(net::state(socket.value()), PARSER_EDGE),
+                &PARSER
+            ),
+            Ok(np::Lifecycle::Closed)
+        );
+        net::write(socket.value(), b"READY", 0).unwrap();
+        let scope = TransientRootScope::enter();
+        let callback = scope.root_addr(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(data, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        ) as i64);
+        net::once(socket.value(), "data", boxed(callback.get()));
+        UPGRADE.with(|seen| seen.set(true));
+        undefined()
+    }
 }
 #[test]
 fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {

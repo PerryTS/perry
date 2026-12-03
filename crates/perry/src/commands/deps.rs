@@ -62,14 +62,9 @@ impl IssueKind {
 }
 
 /// Dependency resolver that tracks all imports and their resolution status
-// #854: `resolved_packages` is populated during resolution but not read back
-// on the current path; kept as part of the resolver state.
-#[allow(dead_code)]
 pub struct DependencyResolver {
     /// Root directory of the project
     project_root: PathBuf,
-    /// Cache of resolved packages
-    resolved_packages: HashMap<String, PackageCompatibility>,
     /// Unresolved imports (package name -> list of importing files)
     unresolved_imports: HashMap<String, Vec<PathBuf>>,
     /// All import sources encountered
@@ -82,7 +77,6 @@ impl DependencyResolver {
     pub fn new(project_root: PathBuf) -> Self {
         Self {
             project_root,
-            resolved_packages: HashMap::new(),
             unresolved_imports: HashMap::new(),
             all_imports: HashSet::new(),
             import_locations: HashMap::new(),

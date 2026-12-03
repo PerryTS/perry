@@ -44,7 +44,7 @@ pub(in crate::emit) fn typed_array_new(kind: u8, arg: Option<&Expr>) -> Option<E
 impl<'a> FuncEmitCtx<'a> {
     pub(super) fn try_emit_expr_buffers(&mut self, func: &mut Function, expr: &Expr) -> bool {
         match expr {
-            Expr::BufferAlloc { ref size, .. } => {
+            Expr::BufferAlloc { size, .. } => {
                 self.emit_frame_begin(func, 1);
                 self.emit_store_arg(func, 0, size.as_ref());
                 self.emit_memcall(func, "buffer_alloc", 1);

@@ -22,7 +22,7 @@ fn map_ptr(value: f64) -> *mut MapHeader {
     perry_runtime::value::js_nanbox_get_pointer(value) as *mut MapHeader
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_get_environment_data(key: f64) -> f64 {
     let map = current();
     if is_undefined(map) {
@@ -32,7 +32,7 @@ pub extern "C" fn js_worker_threads_get_environment_data(key: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_set_environment_data(key: f64, value: f64) -> f64 {
     ensure_environment_data_gc_scanner();
     let scope = RuntimeHandleScope::new();
@@ -96,7 +96,7 @@ pub(super) fn install(payload: SerializedValue) {
 mod tests {
     use super::*;
 
-    extern "C" {
+    unsafe extern "C" {
         fn js_shape_run_static_seed();
     }
 

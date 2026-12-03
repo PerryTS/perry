@@ -9,7 +9,7 @@ struct Entry {
     value: u64,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_sort_key_order(
     arr: *mut ArrayHeader,
     comparator: *const ClosureHeader,

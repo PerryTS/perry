@@ -20,12 +20,6 @@ pub(super) fn f64_const(val: f64) -> Instruction<'static> {
     Instruction::F64Const(Ieee64::from(val))
 }
 
-/// Helper: create an F64Const instruction from NaN-boxed tag bits (kept for potential future use)
-#[allow(dead_code)]
-pub(super) fn f64_const_bits(bits: u64) -> Instruction<'static> {
-    Instruction::F64Const(Ieee64::from(f64::from_bits(bits)))
-}
-
 // NaN-boxing constants (must match perry-runtime and wasm_runtime.js)
 pub(super) const STRING_TAG: u64 = 0x7FFF;
 pub(super) const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;

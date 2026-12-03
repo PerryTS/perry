@@ -52,7 +52,7 @@ const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 const HANDLE_BAND_MAX: usize = perry_ffi::RECEIVER_HANDLE_FLOOR;
 const PLUGIN_FILE_PREFIX: &str = "perry-bun-plugin:";
 
-extern "C" {
+unsafe extern "C" {
     fn js_get_string_pointer_unified(value: f64) -> *mut StringHeader;
     fn js_regexp_test(regexp: *const c_void, value: *const StringHeader) -> i32;
 }
@@ -548,7 +548,7 @@ fn throw_transpiler_error(error: BunDiagnostic) -> ! {
 }
 
 /// Construct the native state behind `new Bun.Transpiler(options)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_transpiler_new(options: f64) -> Handle {
     dispatch::ensure_registered();
     let value = JsValue::from_bits(options.to_bits());
@@ -584,7 +584,7 @@ pub extern "C" fn js_bun_transpiler_new(options: f64) -> Handle {
 }
 
 /// `transpiler.transformSync(source, loader?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_transpiler_transform_sync(
     handle: Handle,
     source: *const StringHeader,
@@ -614,7 +614,7 @@ pub extern "C" fn js_bun_transpiler_transform_sync(
 }
 
 /// Promise-returning `transpiler.transform(source, loader?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_transpiler_transform(
     handle: Handle,
     source: *const StringHeader,
@@ -647,7 +647,7 @@ fn scan_for_handle(handle: Handle, source: *const StringHeader) -> Result<ScanRe
 }
 
 /// `transpiler.scanImports(source)`; codegen parses the returned JSON.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_transpiler_scan_imports(
     handle: Handle,
     source: *const StringHeader,
@@ -660,7 +660,7 @@ pub extern "C" fn js_bun_transpiler_scan_imports(
 }
 
 /// `transpiler.scan(source)`; codegen parses the returned JSON.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_transpiler_scan(
     handle: Handle,
     source: *const StringHeader,
@@ -1381,7 +1381,7 @@ fn build_result_value(result: Result<Vec<BuildOutput>, Vec<BunDiagnostic>>) -> J
 
 /// In-memory `Bun.build(options)` subset. The work is synchronous, but Bun's
 /// public contract is a Promise so the completed result is wrapped here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_build(options: f64) -> *mut Promise {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);

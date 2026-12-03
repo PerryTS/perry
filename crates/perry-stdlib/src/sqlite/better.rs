@@ -69,7 +69,7 @@ fn require_statement_database_open(stmt_handle: Handle) {
 /// new Database(filename) -> Database
 ///
 /// Open or create a SQLite database.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Handle {
     let filename = match string_from_header(filename_ptr) {
         Some(f) => f,
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Ha
         let resolved = if !filename.starts_with('/') && !filename.starts_with(':') {
             #[cfg(target_os = "ios")]
             {
-                extern "C" {
+                unsafe extern "C" {
                     fn getenv(name: *const i8) -> *const i8;
                 }
                 let home = getenv(b"HOME\0".as_ptr() as *const i8);
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Ha
 /// db.exec(sql) -> Database
 ///
 /// Execute one or more SQL statements.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_exec(db_handle: Handle, sql_ptr: *const StringHeader) -> i32 {
     let sql = match string_from_header(sql_ptr) {
         Some(s) => s,
@@ -142,7 +142,7 @@ pub unsafe extern "C" fn js_sqlite_exec(db_handle: Handle, sql_ptr: *const Strin
 /// db.prepare(sql) -> Statement
 ///
 /// Create a prepared statement.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_prepare(
     db_handle: Handle,
     sql_ptr: *const StringHeader,
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn js_sqlite_prepare(
 /// thread the toggle through the codegen's NativeMethodCall dispatch
 /// yet (it would need an `NA_F64` slot), so the no-arg form is the
 /// only path. Conservative: always enable on call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_raw(stmt_handle: Handle) -> Handle {
     if let Some(stmt) = get_handle::<SqliteStmtHandle>(stmt_handle) {
         stmt.raw_mode.store(true, Ordering::Relaxed);
@@ -259,7 +259,7 @@ pub(crate) unsafe fn params_from_array(
 ///
 /// Execute a prepared statement with parameters.
 /// Returns { changes: number, lastInsertRowid: number }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_run(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
@@ -389,7 +389,7 @@ unsafe fn owned_row_to_js(values: &[SqliteValue], shape: Option<&(Vec<u8>, u32)>
 /// stmt.get(...params) -> Row | undefined
 ///
 /// Return NaN-boxed bits in the floating-point ABI used by generated callers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_get(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
@@ -412,7 +412,7 @@ pub unsafe extern "C" fn js_sqlite_stmt_get(
 }
 
 /// stmt.all(...params) -> Row[]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_all(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
@@ -439,7 +439,7 @@ pub unsafe extern "C" fn js_sqlite_stmt_all(
 /// db.pragma(pragma, value?) -> any
 ///
 /// Execute a PRAGMA statement.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_pragma(
     db_handle: Handle,
     pragma_ptr: *const StringHeader,
@@ -510,7 +510,7 @@ pub(crate) unsafe extern "C" fn sqlite_tx_wrapper(
 /// db.transaction(fn) -> wrapping closure
 ///
 /// Returns a closure that wraps fn in BEGIN/COMMIT.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_transaction(
     db_handle: Handle,
     closure_ptr: i64,
@@ -527,7 +527,7 @@ pub unsafe extern "C" fn js_sqlite_transaction(
 }
 
 /// Begin a transaction.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_begin_transaction(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
     if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
@@ -543,7 +543,7 @@ pub unsafe extern "C" fn js_sqlite_begin_transaction(db_handle: Handle) -> i32 {
 }
 
 /// Commit a transaction.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_commit(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
     if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
@@ -559,7 +559,7 @@ pub unsafe extern "C" fn js_sqlite_commit(db_handle: Handle) -> i32 {
 }
 
 /// Rollback a transaction.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_rollback(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
     if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
@@ -577,7 +577,7 @@ pub unsafe extern "C" fn js_sqlite_rollback(db_handle: Handle) -> i32 {
 /// db.close() -> void
 ///
 /// Close the database connection.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
     if drop_handle(db_handle) {
         1
@@ -589,7 +589,7 @@ pub unsafe extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
 /// db.inTransaction -> boolean
 ///
 /// Check if currently in a transaction.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_in_transaction(db_handle: Handle) -> i32 {
     if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
         if let Ok(conn) = db.conn.lock() {
@@ -612,7 +612,7 @@ pub unsafe extern "C" fn js_sqlite_in_transaction(db_handle: Handle) -> i32 {
 /// crate's `js_sqlite_open` registered the handle is the same impl
 /// whose `is_db_handle` answers the membership check (each crate
 /// keeps its own registry).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_is_db_handle(handle: Handle) -> i32 {
     if get_handle::<SqliteDbHandle>(handle).is_some() {
         1
@@ -627,7 +627,7 @@ pub unsafe extern "C" fn js_sqlite_is_db_handle(handle: Handle) -> i32 {
 /// PreparedQuery calls `stmt.run(...)` / `stmt.all(...)` /
 /// `stmt.get(...)` / `stmt.raw().all(...)` on the handle returned from
 /// `client.prepare(...)`. Refs #1022.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_is_stmt_handle(handle: Handle) -> i32 {
     if get_handle::<SqliteStmtHandle>(handle).is_some() {
         1
@@ -644,7 +644,7 @@ pub unsafe extern "C" fn js_sqlite_is_stmt_handle(handle: Handle) -> i32 {
 /// label) and `type` (the declared column type, or `null`); `column`,
 /// `table`, and `database` track the underlying source where SQLite
 /// exposes it, falling back to `null` for computed columns. Refs #3184.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut ArrayHeader {
     require_statement_database_open(stmt_handle);
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -703,7 +703,7 @@ pub unsafe extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut Arr
 
 /// Keepalive anchors for the codegen-emitted `node:sqlite` (and shared
 /// better-sqlite3) entry points. The whole-program LLVM auto-optimize
-/// build internalizes + dead-strips `#[no_mangle]` fns that are only
+/// build internalizes + dead-strips `#[unsafe(no_mangle)]` fns that are only
 /// referenced from generated `.o` files; `#[used]` survives that pass.
 /// Without these, a `node:sqlite` program compiled under DEFAULT
 /// auto-optimize fails to link (`Undefined symbols: _js_sqlite_*`).

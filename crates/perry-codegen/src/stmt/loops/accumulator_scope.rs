@@ -3,6 +3,7 @@
 //! the write-back on every exit. Split out of `stmt/loops.rs`.
 
 use super::*;
+use crate::types::{DOUBLE, I1, I32};
 
 /// The live state of a packed clone's accumulator admission: the admitted
 /// ids and the element bindings

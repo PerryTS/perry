@@ -1002,6 +1002,7 @@ pub(crate) const API_MANIFEST_PART_2: &[ApiEntry] = &[
     method("crypto", "generateKeySync", false, None),
     method("crypto", "generateKey", false, None),
     method("crypto", "createHmac", false, None),
+    method("crypto", "createMac", false, None),
     // `crypto.createCipheriv(alg, key, iv)` / `createDecipheriv(...)` —
     // issue #1075. Registers a CipherHandle dispatched via the
     // small-pointer-handle method route. Supports aes-128-cbc,
@@ -1059,6 +1060,8 @@ pub(crate) const API_MANIFEST_PART_2: &[ApiEntry] = &[
     method("crypto", "privateEncrypt", false, None),
     method("crypto", "publicDecrypt", false, None),
     method("crypto", "getHashes", false, None),
+    method("crypto", "getMacs", false, None),
+    method("crypto", "parsePKCS12", false, None),
     method("crypto", "getCiphers", false, None),
     // #4033-adjacent: `crypto.getCipherInfo(nameOrNid[, options])` — the runtime
     // (`js_crypto_get_cipher_info`) + native-module dispatch already exist; only

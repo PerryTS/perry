@@ -26,7 +26,7 @@ fn receiver(this: JsThis, serializer: bool) -> f64 {
 }
 
 macro_rules! method {
-    ($name:ident, $helper:ident, $serializer:expr $(, $arg:ident)*) => {
+    ($name:ident, $helper:ident, $serializer:expr_2021 $(, $arg:ident)*) => {
         unsafe extern "C-unwind" fn $name(_: *const ClosureHeader, this: JsThis $(, $arg: f64)*) -> f64 {
             super::$helper(receiver(this, $serializer) $(, $arg)*)
         }

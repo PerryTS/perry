@@ -19,7 +19,7 @@ use crate::string::alloc_runtime_string;
 /// so `x.toLocaleString()` disagreed with `x.toLocaleString("en-US")` —
 /// which since #9448 goes through the real formatter (see
 /// `intl::number_format`, whose sign test this now mirrors).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_to_locale_string(n: f64) -> *mut crate::StringHeader {
     if n.is_nan() {
         return alloc_runtime_string("NaN");

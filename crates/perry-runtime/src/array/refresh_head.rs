@@ -21,7 +21,7 @@ use super::{clean_arr_ptr, ArrayHeader};
 /// iteration re-loads the live head and takes the inline tier. Semantics are
 /// unchanged — forwarding is transparent, this only re-points the binding at
 /// the same JS object's live storage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_refresh_local_head(value: f64) -> f64 {
     let bits = value.to_bits();
     if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {

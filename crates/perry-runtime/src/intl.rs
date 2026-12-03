@@ -7,6 +7,7 @@
 
 #![cfg_attr(
     not(any(feature = "intl-namespace", feature = "intl-datetime")),
+    // without intl-namespace/intl-datetime no Intl constructor reaches these helpers
     allow(dead_code, unused_imports)
 )]
 
@@ -37,6 +38,10 @@ use date_time_locale::resolve_date_time_locale;
 mod date_names;
 #[cfg(feature = "intl-datetime")]
 pub(crate) mod icu_dtf;
+#[cfg(feature = "intl-full-data")]
+pub(crate) mod number_symbols;
+#[cfg(feature = "intl-full-data")]
+pub(crate) mod plural_data;
 mod time_zone;
 pub(crate) use time_zone::resolved_date_time_zone;
 mod install;
@@ -65,14 +70,37 @@ mod numbering_system;
 use numbering_system::{is_well_formed_numbering_system, resolve_numbering_system};
 mod canon_aliases;
 pub(crate) mod segmenter;
+#[cfg(feature = "intl-full-data")]
+mod segmenter_dict;
 pub mod segments_view;
+#[cfg(feature = "intl-collation")]
+mod collator_locale;
+mod numeric_text;
+use numeric_text::{format_number_parts, split_numeric_parts};
+#[cfg(feature = "intl-full-data")]
+mod cldr;
+#[cfg(feature = "intl-full-data")]
+mod static_rows;
+#[cfg(feature = "intl-full-data")]
+mod currency_data;
+#[cfg(feature = "intl-full-data")]
+mod display_names_data;
+#[cfg(feature = "intl-full-data")]
+mod list_data;
+#[cfg(feature = "intl-full-data")]
+mod relative_data;
+#[cfg(feature = "intl-full-data")]
+mod number_pattern;
+#[cfg(all(test, feature = "intl-full-data"))]
+mod full_data_cases;
 use canon_aliases::canonicalize_unicode_extension_types;
 
+#[cfg(feature = "intl-collation")]
+pub(crate) use date_collator::locale_compare_with_config;
 pub(crate) use date_collator::{
-    date_time_format_bound_format_thunk, date_time_format_bound_range_thunk,
-    date_time_format_bound_range_to_parts_thunk, date_time_format_bound_resolved_options_thunk,
-    date_time_format_bound_to_parts_thunk, resolve_collator_locale, temporal_locale_string,
+    date_time_format_bound_format_thunk, resolve_collator_locale, temporal_locale_string,
     TemporalLocaleCtx,
+    temporal_locale_string_at,
 };
 pub(crate) use list_relative_plural::{
     canonicalize_calendar_id, canonicalize_offset_time_zone, is_valid_offset_time_zone,
@@ -82,9 +110,7 @@ pub(crate) use list_relative_plural::{
 };
 pub(crate) use number_format::{
     bigint_to_locale_string, captured_intl_object, nf_resolved_default,
-    number_format_bound_format_thunk, number_format_bound_resolved_options_thunk,
-    number_format_bound_to_parts_thunk, number_format_range_thunk,
-    number_format_range_to_parts_thunk, number_parts_from_resolved, number_to_locale_string,
+    number_format_bound_format_thunk, number_parts_from_resolved, number_to_locale_string,
     parts_to_js_array, this_intl_object,
 };
 pub(crate) use number_format_options::configure_number_format;
@@ -225,6 +251,19 @@ fn value_to_string(value: f64) -> String {
     unsafe { string_header_to_owned(js_jsvalue_to_string(value)) }
 }
 
+/// ToString, keeping the WTF-8 payload (lone surrogates included).
+#[cfg(feature = "intl-collation")]
+fn value_to_wtf8(value: f64) -> Vec<u8> {
+    let ptr = js_jsvalue_to_string(value);
+    if ptr.is_null() {
+        return Vec::new();
+    }
+    unsafe {
+        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        std::slice::from_raw_parts(data, (*ptr).byte_len as usize).to_vec()
+    }
+}
+
 fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
     let js = JSValue::from_bits(value.to_bits());
     if !js.is_pointer() {
@@ -291,7 +330,94 @@ fn get_option_string(options: f64, key: &str) -> Option<String> {
 /// option read exactly once (test262 `localeCompare/throws-same-exceptions-as-
 /// Collator`, #5906). Returns the resolved `numeric` option (ToBoolean), so the
 /// comparison never reads `options` a second time (#12539).
-pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> bool {
+/// InitializeCollator's option reads (after the locale list): `? ToObject(options)`
+/// (null -> TypeError) then GetOption in this exact order: usage, localeMatcher,
+/// collation, numeric, caseFirst, sensitivity, ignorePunctuation
+/// (constructor-options-throwing-getters / resolvedOptions order.js).
+fn initialize_collator_options(
+    locale: &str,
+    current_options: impl Fn() -> f64,
+) -> date_collator::CollatorCompareOptions {
+    // InitializeCollator reads options via `? ToObject(options)` (null →
+    // TypeError) then GetOption in this exact order: usage, localeMatcher,
+    // collation, numeric, caseFirst, sensitivity, ignorePunctuation
+    // (constructor-options-throwing-getters / resolvedOptions order.js).
+    let _ = coerce_options_reject_null(current_options());
+    let usage = enum_option_strict(current_options(), "usage", &["sort", "search"], "sort");
+    let _ = enum_option_strict(
+        current_options(),
+        "localeMatcher",
+        &["lookup", "best fit"],
+        "best fit",
+    );
+    // `collation` is a `type` string: malformed, or the reserved `standard`
+    // /`search` values, are a RangeError (the latter are only valid as a
+    // `usage` selector, never an explicit collation). A valid value wins
+    // over any `-u-co-` keyword; absent ⇒ fall back to the extension.
+    let collation_opt =
+        get_option_string_coerced(current_options(), "collation").map(|v| {
+            if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
+                throw_range_error(&format!(
+                    "Value {v} out of range for Intl options property collation"
+                ));
+            }
+            v
+        });
+    let numeric_opt = get_bool_option(current_options(), "numeric");
+    let case_first_opt =
+        get_option_string_coerced(current_options(), "caseFirst").map(|v| {
+            if ["upper", "lower", "false"].contains(&v.as_str()) {
+                v
+            } else {
+                throw_range_error(&format!(
+                    "Value {v} out of range for Intl options property caseFirst"
+                ))
+            }
+        });
+    let sensitivity = enum_option_strict(
+        current_options(),
+        "sensitivity",
+        &["base", "accent", "case", "variant"],
+        "variant",
+    );
+    let ignore_punct = get_bool_option(current_options(), "ignorePunctuation")
+        .unwrap_or_else(|| date_collator::default_ignore_punctuation(locale, &usage));
+    let (resolved_locale, collation, numeric, case_first) =
+        resolve_collator_locale(&locale, collation_opt, numeric_opt, case_first_opt, &usage);
+    date_collator::CollatorCompareOptions {
+        locale: resolved_locale,
+        usage,
+        collation,
+        sensitivity,
+        numeric,
+        case_first,
+        ignore_punctuation: ignore_punct,
+    }
+}
+
+#[cfg(feature = "intl-collation")]
+pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
+    // With real collation, localeCompare builds the Collator the spec names and
+    // compares with its resolved configuration. 0 = the default collator.
+    if JSValue::from_bits(locales.to_bits()).is_undefined()
+        && JSValue::from_bits(options.to_bits()).is_undefined()
+    {
+        return 0;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let locale = locale_or_default(locales);
+    let config = initialize_collator_options(&locale, || options.get_nanbox_f64());
+    date_collator::pack_locale_compare_config(&config)
+}
+
+#[cfg(not(feature = "intl-collation"))]
+pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
+    resolve_locale_compare_numeric(locales, options) as i32
+}
+
+#[cfg(not(feature = "intl-collation"))]
+fn resolve_locale_compare_numeric(locales: f64, options: f64) -> bool {
     // `options` is rooted across every read: CanonicalizeLocaleList and each
     // GetOption below can run user code and move the options object.
     let scope = gc::RuntimeHandleScope::new();
@@ -433,6 +559,10 @@ fn get_number_option_coerced(options: f64, key: &str, min: f64, max: f64) -> Opt
 /// currencies use 2; this covers the common zero/three-digit exceptions enough
 /// for the parity matrix. Unknown codes fall back to 2.
 fn currency_fraction_digits(code: &str) -> u32 {
+    #[cfg(feature = "intl-full-data")]
+    if let Some(digits) = currency_data::fraction_digits(code) {
+        return digits;
+    }
     match code {
         "JPY" | "KRW" | "CLP" | "ISK" | "HUF" | "TWD" | "VND" => 0,
         "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
@@ -745,107 +875,6 @@ fn rest_arg(rest: f64, index: u32) -> f64 {
     }
 }
 
-fn format_number_parts(
-    value: f64,
-    locale: &str,
-    fixed_fraction_digits: Option<usize>,
-    max_fraction_digits: Option<usize>,
-) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value.is_infinite() {
-        return if value.is_sign_negative() {
-            "-Infinity".to_string()
-        } else {
-            "Infinity".to_string()
-        };
-    }
-
-    let negative = value.is_sign_negative() && value != 0.0;
-    let abs = value.abs();
-    let raw = if let Some(digits) = fixed_fraction_digits {
-        format!("{:.*}", digits, abs)
-    } else {
-        let digits = max_fraction_digits.unwrap_or(3);
-        let mut s = format!("{:.*}", digits, abs);
-        if let Some(dot) = s.find('.') {
-            while s.ends_with('0') {
-                s.pop();
-            }
-            if s.len() == dot + 1 {
-                s.pop();
-            }
-        }
-        s
-    };
-
-    let (int_part, frac_part) = raw.split_once('.').unwrap_or((&raw, ""));
-    let de_style = locale.eq_ignore_ascii_case("de") || locale.starts_with("de-");
-    let group_sep = if de_style { '.' } else { ',' };
-    let decimal_sep = if de_style { ',' } else { '.' };
-    let mut out = String::new();
-    if negative {
-        out.push('-');
-    }
-    out.push_str(&number_format::group_integer_digits_for_locale(
-        int_part, group_sep, locale,
-    ));
-    if !frac_part.is_empty() {
-        out.push(decimal_sep);
-        out.push_str(frac_part);
-    }
-    out
-}
-
-/// Split an already-formatted numeric string (e.g. `-1,234.50`, `Infinity`,
-/// `NaN`) into typed `formatToParts` segments under `locale`. The concatenation
-/// of the segment values reproduces the input string exactly, so `format()` and
-/// `formatToParts()` stay byte-consistent (the invariant the spec's own
-/// `formatToParts` main test asserts: `format(x) === parts.map(p=>p.value).join('')`).
-fn split_numeric_parts(s: &str, locale: &str, parts: &mut Vec<(&'static str, String)>) {
-    let de_style = locale.eq_ignore_ascii_case("de") || locale.starts_with("de-");
-    let group_sep = if de_style { '.' } else { ',' };
-    let decimal_sep = if de_style { ',' } else { '.' };
-
-    let mut rest = s;
-    if let Some(stripped) = rest.strip_prefix('-') {
-        parts.push(("minusSign", "-".to_string()));
-        rest = stripped;
-    }
-    if rest == "Infinity" {
-        parts.push(("infinity", rest.to_string()));
-        return;
-    }
-    if rest == "NaN" {
-        parts.push(("nan", rest.to_string()));
-        return;
-    }
-
-    let (int_part, frac_part) = match rest.split_once(decimal_sep) {
-        Some((i, f)) => (i, Some(f)),
-        None => (rest, None),
-    };
-    let mut cur = String::new();
-    for ch in int_part.chars() {
-        if ch == group_sep {
-            if !cur.is_empty() {
-                parts.push(("integer", std::mem::take(&mut cur)));
-            }
-            parts.push(("group", ch.to_string()));
-        } else {
-            cur.push(ch);
-        }
-    }
-    if !cur.is_empty() {
-        parts.push(("integer", cur));
-    }
-    if let Some(frac) = frac_part {
-        parts.push(("decimal", decimal_sep.to_string()));
-        parts.push(("fraction", frac.to_string()));
-    }
-}
-
 #[cold]
 fn throw_range_error(message: &str) -> ! {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -1017,10 +1046,11 @@ fn make_instance_this(
     let locale = locale_or_default(locales_handle.get_nanbox_f64());
     let obj = js_object_alloc(0, 8);
     let obj_handle = scope.root_raw_mut_ptr(obj);
-    // A Collator keeps every internal slot in its slot record (no own keys, as
-    // in node); the other services still keep them as hidden own fields.
+    // A Collator, a NumberFormat and a DateTimeFormat keep every internal slot
+    // in their slot record (no own keys, as in node); the other services still
+    // keep them as hidden own fields.
     let slots = scope.root_raw_mut_ptr(match kind {
-        KIND_COLLATOR => attach_slot_record(&obj_handle),
+        KIND_COLLATOR | KIND_NUMBER | KIND_DATE_TIME => attach_slot_record(&obj_handle),
         _ => obj_handle.with_mut_ptr(|obj| obj),
     });
     set_internal_field_from_raw_handle(&slots, KEY_KIND, string_value(kind));
@@ -1029,60 +1059,26 @@ fn make_instance_this(
 
     match kind {
         KIND_NUMBER => {
-            obj_handle
-                .with_mut_ptr(|obj| configure_number_format(obj, &locale, opts.get_nanbox_f64()));
-            // The bound format function is the [[BoundFormat]] slot: ECMA-402
-            // gives it an empty `name` ("") and length 1. It is installed as an
-            // own `format` property so `nf.format(x)` dispatches without the
-            // prototype accessor (native objects resolve methods from own
-            // props), and is also stashed in the hidden KEY_NF_BOUND_FORMAT slot
-            // that the prototype `format` getter reads — so mutating or deleting
-            // the public property can't corrupt what the accessor returns.
-            let format_fn = install_bound_instance_function_from_handle(
-                &obj_handle,
-                "format",
-                crate::fn_info!(number_format_bound_format_thunk, 1; with_declared(1)),
-                1,
-            );
+            slots.with_mut_ptr(|slots| {
+                configure_number_format(slots, &locale, opts.get_nanbox_f64())
+            });
+            // [[BoundFormat]]: read through the `Intl.NumberFormat.prototype.format`
+            // getter; ECMA-402 gives it an empty `name` and length 1.
+            let format_fn = obj_handle.with_mut_ptr(|obj| {
+                bound_instance_function(
+                    obj,
+                    "",
+                    crate::fn_info!(number_format_bound_format_thunk, 1; with_declared(1)),
+                    1,
+                )
+            });
             if !format_fn.is_null() {
-                object::set_bound_native_closure_name(format_fn, "");
                 set_internal_field_from_raw_handle(
-                    &obj_handle,
+                    &slots,
                     KEY_NF_BOUND_FORMAT,
                     js_nanbox_pointer(format_fn as i64),
                 );
             }
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatToParts",
-                crate::fn_info!(number_format_bound_to_parts_thunk, 1; with_declared(1)),
-                1,
-            );
-            // `formatRange`/`formatRangeToParts` are installed as own instance
-            // properties (native Intl method dispatch resolves from own props,
-            // not the static prototype) but with a *this-based* closure rather
-            // than a bound one: a detached `nf.formatRange` reference therefore
-            // loses `this` and the `this_intl_object` guard throws a TypeError
-            // (formatRange/invoked-as-func.js), matching the non-bound prototype
-            // method these shadow.
-            install_function_from_handle(
-                &obj_handle,
-                "formatRange",
-                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRange)] export crate::intl::number_format::number_format_range_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_function_from_handle(
-                &obj_handle,
-                "formatRangeToParts",
-                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRangeToParts)] export crate::intl::number_format::number_format_range_to_parts_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "resolvedOptions",
-                crate::fn_info!(number_format_bound_resolved_options_thunk, 0; with_declared(0)),
-                0,
-            );
         }
         KIND_DATE_TIME => {
             // CoerceOptionsToObject: `undefined` behaves as an empty (null-proto)
@@ -1146,26 +1142,22 @@ fn make_instance_this(
                 hour12,
                 hour_cycle_option.as_deref(),
             );
+            set_internal_field_from_raw_handle(&slots, KEY_LOCALE, string_value(&resolved.locale));
             set_internal_field_from_raw_handle(
-                &obj_handle,
-                KEY_LOCALE,
-                string_value(&resolved.locale),
-            );
-            set_internal_field_from_raw_handle(
-                &obj_handle,
+                &slots,
                 KEY_CALENDAR,
                 string_value(&resolved.calendar),
             );
             set_internal_field_from_raw_handle(
-                &obj_handle,
+                &slots,
                 KEY_NUMBERING_SYSTEM,
                 string_value(&resolved.numbering_system),
             );
             if let Some(h12) = hour12 {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_HOUR12, bool_value(h12));
+                set_internal_field_from_raw_handle(&slots, KEY_HOUR12, bool_value(h12));
             }
             if let Some(hc) = resolved.hour_cycle {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_HOUR_CYCLE, string_value(&hc));
+                set_internal_field_from_raw_handle(&slots, KEY_HOUR_CYCLE, string_value(&hc));
             }
             // ECMA-402 DefaultTimeZone(): when no `timeZone` option is given, use
             // the HOST time zone (Node returns e.g. "Europe/Berlin"), not UTC —
@@ -1176,11 +1168,7 @@ fn make_instance_this(
             // named zones against the compiled IANA database when the
             // `intl-datetime` feature is present).
             let time_zone = resolved_date_time_zone(opts.get_nanbox_f64());
-            set_internal_field_from_raw_handle(
-                &obj_handle,
-                KEY_TIME_ZONE,
-                string_value(&time_zone),
-            );
+            set_internal_field_from_raw_handle(&slots, KEY_TIME_ZONE, string_value(&time_zone));
             // Date/time component options (ECMA-402 Table 7), read in order. Each
             // out-of-range value is a RangeError.
             //
@@ -1200,7 +1188,7 @@ fn make_instance_this(
             let mut any_component = false;
             let mut has_explicit_component = false;
             let has_weekday = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "weekday",
                 &["narrow", "short", "long"],
@@ -1210,14 +1198,14 @@ fn make_instance_this(
             has_explicit_component |= has_weekday;
             // era counts toward the style-conflict check but NOT toward needDefaults.
             has_explicit_component |= dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "era",
                 &["narrow", "short", "long"],
                 KEY_ERA,
             );
             let has_year = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "year",
                 &["2-digit", "numeric"],
@@ -1226,7 +1214,7 @@ fn make_instance_this(
             any_component |= has_year;
             has_explicit_component |= has_year;
             let has_month = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "month",
                 &["2-digit", "numeric", "narrow", "short", "long"],
@@ -1235,7 +1223,7 @@ fn make_instance_this(
             any_component |= has_month;
             has_explicit_component |= has_month;
             let has_day = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "day",
                 &["2-digit", "numeric"],
@@ -1244,7 +1232,7 @@ fn make_instance_this(
             any_component |= has_day;
             has_explicit_component |= has_day;
             let has_day_period = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "dayPeriod",
                 &["narrow", "short", "long"],
@@ -1253,7 +1241,7 @@ fn make_instance_this(
             any_component |= has_day_period;
             has_explicit_component |= has_day_period;
             let has_hour = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "hour",
                 &["2-digit", "numeric"],
@@ -1262,7 +1250,7 @@ fn make_instance_this(
             any_component |= has_hour;
             has_explicit_component |= has_hour;
             let has_minute = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "minute",
                 &["2-digit", "numeric"],
@@ -1271,7 +1259,7 @@ fn make_instance_this(
             any_component |= has_minute;
             has_explicit_component |= has_minute;
             let has_second = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "second",
                 &["2-digit", "numeric"],
@@ -1284,13 +1272,13 @@ fn make_instance_this(
             if let Some(n) =
                 get_number_option_coerced(opts.get_nanbox_f64(), "fractionalSecondDigits", 1.0, 3.0)
             {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_FRACTIONAL, n);
+                set_internal_field_from_raw_handle(&slots, KEY_FRACTIONAL, n);
                 any_component = true;
                 has_explicit_component = true;
             }
             // timeZoneName counts toward the style-conflict check but NOT toward needDefaults.
             has_explicit_component |= dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "timeZoneName",
                 &[
@@ -1336,111 +1324,48 @@ fn make_instance_this(
                 );
             }
             if let Some(ds) = date_style {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_DATE_STYLE, string_value(&ds));
+                set_internal_field_from_raw_handle(&slots, KEY_DATE_STYLE, string_value(&ds));
             }
             if let Some(ts) = time_style {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_TIME_STYLE, string_value(&ts));
+                set_internal_field_from_raw_handle(&slots, KEY_TIME_STYLE, string_value(&ts));
             }
             // ToDateTimeOptions(required="any", defaults="date"): when neither a
             // style nor any component was requested, fall back to numeric
             // year/month/day so `resolvedOptions` reports the default date shape.
             if !has_style && !any_component {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_YEAR, string_value("numeric"));
-                set_internal_field_from_raw_handle(&obj_handle, KEY_MONTH, string_value("numeric"));
-                set_internal_field_from_raw_handle(&obj_handle, KEY_DAY, string_value("numeric"));
-                set_internal_field_from_raw_handle(
-                    &obj_handle,
-                    KEY_DT_IS_DEFAULT,
-                    bool_value(true),
-                );
+                set_internal_field_from_raw_handle(&slots, KEY_YEAR, string_value("numeric"));
+                set_internal_field_from_raw_handle(&slots, KEY_MONTH, string_value("numeric"));
+                set_internal_field_from_raw_handle(&slots, KEY_DAY, string_value("numeric"));
+                set_internal_field_from_raw_handle(&slots, KEY_DT_IS_DEFAULT, bool_value(true));
             }
-            let format_fn = install_bound_instance_function_from_handle(
-                &obj_handle,
-                "format",
-                crate::fn_info!(date_time_format_bound_format_thunk, 1; with_declared(1)),
-                1,
-            );
+            // [[BoundFormat]]: read through the `Intl.DateTimeFormat.prototype.format`
+            // getter; ECMA-402 gives it an empty `name` and length 1.
+            let format_fn = obj_handle.with_mut_ptr(|obj| {
+                bound_instance_function(
+                    obj,
+                    "",
+                    crate::fn_info!(date_time_format_bound_format_thunk, 1; with_declared(1)),
+                    1,
+                )
+            });
             if !format_fn.is_null() {
-                object::set_bound_native_closure_name(format_fn, "");
                 set_internal_field_from_raw_handle(
-                    &obj_handle,
+                    &slots,
                     KEY_DTF_BOUND_FORMAT,
                     js_nanbox_pointer(format_fn as i64),
                 );
             }
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatToParts",
-                crate::fn_info!(date_time_format_bound_to_parts_thunk, 1; with_declared(1)),
-                1,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatRange",
-                crate::fn_info!(date_time_format_bound_range_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatRangeToParts",
-                crate::fn_info!(date_time_format_bound_range_to_parts_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "resolvedOptions",
-                crate::fn_info!(date_time_format_bound_resolved_options_thunk, 0; with_declared(0)),
-                0,
-            );
         }
         KIND_COLLATOR => {
-            // InitializeCollator reads options via `? ToObject(options)` (null →
-            // TypeError) then GetOption in this exact order: usage, localeMatcher,
-            // collation, numeric, caseFirst, sensitivity, ignorePunctuation
-            // (constructor-options-throwing-getters / resolvedOptions order.js).
-            let _ = coerce_options_reject_null(opts.get_nanbox_f64());
-            let usage =
-                enum_option_strict(opts.get_nanbox_f64(), "usage", &["sort", "search"], "sort");
-            let _ = enum_option_strict(
-                opts.get_nanbox_f64(),
-                "localeMatcher",
-                &["lookup", "best fit"],
-                "best fit",
-            );
-            // `collation` is a `type` string: malformed, or the reserved `standard`
-            // /`search` values, are a RangeError (the latter are only valid as a
-            // `usage` selector, never an explicit collation). A valid value wins
-            // over any `-u-co-` keyword; absent ⇒ fall back to the extension.
-            let collation_opt =
-                get_option_string_coerced(opts.get_nanbox_f64(), "collation").map(|v| {
-                    if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
-                        throw_range_error(&format!(
-                            "Value {v} out of range for Intl options property collation"
-                        ));
-                    }
-                    v
-                });
-            let numeric_opt = get_bool_option(opts.get_nanbox_f64(), "numeric");
-            let case_first_opt =
-                get_option_string_coerced(opts.get_nanbox_f64(), "caseFirst").map(|v| {
-                    if ["upper", "lower", "false"].contains(&v.as_str()) {
-                        v
-                    } else {
-                        throw_range_error(&format!(
-                            "Value {v} out of range for Intl options property caseFirst"
-                        ))
-                    }
-                });
-            let sensitivity = enum_option_strict(
-                opts.get_nanbox_f64(),
-                "sensitivity",
-                &["base", "accent", "case", "variant"],
-                "variant",
-            );
-            let ignore_punct = get_bool_option(opts.get_nanbox_f64(), "ignorePunctuation")
-                .unwrap_or_else(|| locale == "th" || locale.starts_with("th-"));
-            let (resolved_locale, collation, numeric, case_first) =
-                resolve_collator_locale(&locale, collation_opt, numeric_opt, case_first_opt);
+            let date_collator::CollatorCompareOptions {
+                locale: resolved_locale,
+                usage,
+                collation,
+                sensitivity,
+                numeric,
+                case_first,
+                ignore_punctuation: ignore_punct,
+            } = initialize_collator_options(&locale, || opts.get_nanbox_f64());
             set_internal_field_from_raw_handle(&slots, KEY_LOCALE, string_value(&resolved_locale));
             set_internal_field_from_raw_handle(&slots, KEY_COL_USAGE, string_value(&usage));
             set_internal_field_from_raw_handle(
@@ -1771,12 +1696,12 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
             // the prototype only — never as own bound instance functions.
             (
                 "formatRange",
-                crate::fn_info!(number_format_range_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRange)] export crate::intl::number_format::number_format_range_thunk, 2; with_declared(2)),
                 2,
             ),
             (
                 "formatRangeToParts",
-                crate::fn_info!(number_format_range_to_parts_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRangeToParts)] export crate::intl::number_format::number_format_range_to_parts_thunk, 2; with_declared(2)),
                 2,
             ),
             (

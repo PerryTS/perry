@@ -11,13 +11,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Once;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
 
 // Raw ObjC runtime FFI for dynamic class registration
-extern "C" {
+unsafe extern "C" {
     fn objc_allocateClassPair(
         superclass: *const std::ffi::c_void,
         name: *const i8,
@@ -353,7 +353,7 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
 }
 
 /// Set both x and y scroll offsets. Used by geisterhand for programmatic scrolling.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scroll_set_offset(scroll_handle: i64, x: f64, y: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {

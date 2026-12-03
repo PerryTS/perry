@@ -92,7 +92,7 @@ fn strip_vt_control_sequences(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_strip_vt_control_characters(value: f64) -> f64 {
     let js_value = crate::value::JSValue::from_bits(value.to_bits());
     if !js_value.is_any_string() {

@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use crate::widgets::get_widget;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
@@ -198,7 +198,6 @@ pub fn set_on_mouse_move(handle: i64, callback: f64) {
 }
 
 /// Quiet the "unused class" lint on the recognizer until callers exist.
-#[allow(dead_code)]
 fn _ref_class() -> Option<&'static AnyClass> {
     AnyClass::get(c"PerryPointerRecognizer")
 }

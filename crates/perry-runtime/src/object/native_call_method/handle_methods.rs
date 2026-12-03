@@ -1080,7 +1080,8 @@ pub(super) unsafe fn dispatch_handle(
             if class_id != 0 {
                 if !super::class_holder::name_is_not_a_prototype_method(method_name.as_bytes()) {
                     let key = super::class_holder::MethodKey {
-                        bytes: method_name.as_bytes(),
+                        text: Some(method_name),
+                        ..super::class_holder::MethodKey::bytes(method_name.as_bytes())
                     };
                     if let Some(value) =
                         super::class_holder::class_instance_method_value(object_handle, &key)

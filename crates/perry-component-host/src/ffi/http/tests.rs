@@ -16,9 +16,11 @@ unsafe extern "C" fn notify(agent: u64) {
     WAKE.1.notify_all();
 }
 unsafe fn take_output(buffer: Buffer) -> Vec<u8> {
-    let data = bytes(buffer.data, buffer.len).unwrap().to_vec();
-    perry_component_host_buffer_drop(buffer);
-    data
+    unsafe {
+        let data = bytes(buffer.data, buffer.len).unwrap().to_vec();
+        perry_component_host_buffer_drop(buffer);
+        data
+    }
 }
 struct Listener(*mut c_void, String);
 impl Listener {
@@ -321,11 +323,14 @@ fn http_ffi_retirement_uses_a_separate_cleanup_exception_context() {
         len: usize,
         out: *mut Buffer,
     ) -> i32 {
-        let value: serde_json::Value = serde_json::from_slice(bytes(event, len).unwrap()).unwrap();
-        assert_eq!(value["kind"], "drop");
-        CLEANUP_CONTEXT.store(context, Ordering::Release);
-        output(out, b"cleanup destructor threw".to_vec());
-        ERROR
+        unsafe {
+            let value: serde_json::Value =
+                serde_json::from_slice(bytes(event, len).unwrap()).unwrap();
+            assert_eq!(value["kind"], "drop");
+            CLEANUP_CONTEXT.store(context, Ordering::Release);
+            output(out, b"cleanup destructor threw".to_vec());
+            ERROR
+        }
     }
     let server = Listener::new();
     let op = server.accept();

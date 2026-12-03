@@ -108,7 +108,7 @@ static TREE_RESULT: Mutex<Option<String>> = Mutex::new(None);
 static TREE_CONDVAR: Condvar = Condvar::new();
 static TREE_REQUESTED: Mutex<bool> = Mutex::new(false);
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: crate::closure::JsThis) -> f64;
     fn js_closure_call1(closure: *const u8, this: crate::closure::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -167,13 +167,13 @@ static UI_QUERY_TREE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 static UI_APPLY_STYLE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
 /// Register the platform UI crate's state_set function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64)) {
     UI_STATE_SET_FN.store(f as *mut (), Ordering::Release);
 }
 
 /// Register the platform UI crate's screenshot_capture function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register_screenshot_capture(
     f: extern "C" fn(*mut usize) -> *mut u8,
 ) {
@@ -181,19 +181,19 @@ pub extern "C" fn perry_geisterhand_register_screenshot_capture(
 }
 
 /// Register the platform UI crate's textfield_set_string function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register_textfield_set_string(f: extern "C" fn(i64, i64)) {
     UI_TEXTFIELD_SET_STRING_FN.store(f as *mut (), Ordering::Release);
 }
 
 /// Register the platform UI crate's scroll_set function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register_scroll_set(f: extern "C" fn(i64, f64, f64)) {
     UI_SCROLL_SET_FN.store(f as *mut (), Ordering::Release);
 }
 
 /// Register the platform UI crate's read_value function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register_read_value(
     f: extern "C" fn(i64, *mut usize) -> *mut u8,
 ) {
@@ -201,7 +201,7 @@ pub extern "C" fn perry_geisterhand_register_read_value(
 }
 
 /// Register the platform UI crate's query_tree function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register_query_tree(f: extern "C" fn(*mut usize) -> *mut u8) {
     UI_QUERY_TREE_FN.store(f as *mut (), Ordering::Release);
 }
@@ -211,7 +211,7 @@ pub extern "C" fn perry_geisterhand_register_query_tree(f: extern "C" fn(*mut us
 /// is expected to switch on `prop_id` against the `STYLE_*` constants in
 /// this module, calling the correct platform-specific setter (which must
 /// already be main-thread-safe — the pump fires on the main thread).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register_apply_style(
     f: extern "C" fn(i64, u32, f64, f64, f64, f64),
 ) {
@@ -226,7 +226,7 @@ pub extern "C" fn perry_geisterhand_register_apply_style(
 /// - `callback_kind`: CB_* constant
 /// - `closure_f64`: NaN-boxed closure pointer
 /// - `label_ptr`: pointer to a StringHeader (or null)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register(
     handle: i64,
     widget_type: u8,
@@ -279,7 +279,7 @@ fn decode_label_from_string_header(label_ptr: *const u8) -> String {
 
 /// Register a widget callback with an associated keyboard shortcut string.
 /// Used by menu items that have shortcuts (e.g., "s" for Cmd+S).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_register_with_shortcut(
     handle: i64,
     widget_type: u8,
@@ -313,7 +313,7 @@ pub extern "C" fn perry_geisterhand_register_with_shortcut(
 
 /// Find a registered callback by shortcut string. Case-insensitive match.
 /// Returns the closure_f64 or 0.0 if not found.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_find_by_shortcut(
     shortcut_ptr: *const u8,
     shortcut_len: usize,
@@ -338,7 +338,7 @@ pub extern "C" fn perry_geisterhand_find_by_shortcut(
 }
 
 /// Queue a scroll action for main-thread dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_queue_scroll(handle: i64, x: f64, y: f64) {
     register_thread_exit_release();
     if let Ok(mut q) = PENDING_ACTIONS.lock() {
@@ -347,7 +347,7 @@ pub extern "C" fn perry_geisterhand_queue_scroll(handle: i64, x: f64, y: f64) {
 }
 
 /// Queue a callback invocation for main-thread dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_queue_action(closure_f64: f64) {
     register_thread_exit_release();
     if let Ok(mut q) = PENDING_ACTIONS.lock() {
@@ -359,7 +359,7 @@ pub extern "C" fn perry_geisterhand_queue_action(closure_f64: f64) {
 }
 
 /// Queue a callback invocation with one argument for main-thread dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_queue_action1(closure_f64: f64, arg: f64) {
     register_thread_exit_release();
     if let Ok(mut q) = PENDING_ACTIONS.lock() {
@@ -371,7 +371,7 @@ pub extern "C" fn perry_geisterhand_queue_action1(closure_f64: f64, arg: f64) {
 }
 
 /// Queue a state-set action for main-thread dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_queue_state_set(handle: i64, value: f64) {
     register_thread_exit_release();
     if let Ok(mut q) = PENDING_ACTIONS.lock() {
@@ -392,7 +392,7 @@ pub extern "C" fn perry_geisterhand_queue_state_set(handle: i64, value: f64) {
 /// The HTTP thread (server.rs `POST /style/:h`) is responsible for
 /// parsing the inbound JSON into the right `prop_id` + arg layout
 /// before queuing.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_queue_apply_style(
     handle: i64,
     prop_id: u32,
@@ -412,7 +412,7 @@ pub extern "C" fn perry_geisterhand_queue_apply_style(
 }
 
 /// Queue a text-set action for main-thread dispatch (sets Win32 Edit control text + fires onChange).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_queue_set_text(
     handle: i64,
     text_ptr: *const u8,
@@ -433,7 +433,7 @@ pub extern "C" fn perry_geisterhand_queue_set_text(
 
 /// Drain and execute all pending actions on the main thread.
 /// Called from the platform pump timer (every 8ms).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_pump() {
     let actions: Vec<PendingAction> = match PENDING_ACTIONS.lock() {
         Ok(mut q) => q.drain(..).collect(),
@@ -466,7 +466,7 @@ pub extern "C" fn perry_geisterhand_pump() {
             PendingAction::SetText { handle, text } => {
                 let f = UI_TEXTFIELD_SET_STRING_FN.load(Ordering::Acquire);
                 if !f.is_null() {
-                    extern "C" {
+                    unsafe extern "C" {
                         fn js_string_from_bytes(ptr: *const u8, len: usize) -> *mut u8;
                         fn js_nanbox_string(ptr: i64) -> f64;
                     }
@@ -613,7 +613,7 @@ pub extern "C" fn perry_geisterhand_pump() {
 
 /// Get a snapshot of the registry as JSON bytes.
 /// Returns a heap-allocated string (caller must free with perry_geisterhand_free_string).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_get_registry_json(out_len: *mut usize) -> *mut u8 {
     let json = match REGISTRY.lock() {
         Ok(reg) => {
@@ -652,7 +652,7 @@ pub extern "C" fn perry_geisterhand_get_registry_json(out_len: *mut usize) -> *m
 /// `Box::from_raw` on a 0-length slice is a no-op (the underlying
 /// allocation is `Vec::new().into_boxed_slice()`'s dangling pointer)
 /// and is safe to call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_free_string(ptr: *mut u8, len: usize) {
     if !ptr.is_null() {
         unsafe {
@@ -662,7 +662,7 @@ pub extern "C" fn perry_geisterhand_free_string(ptr: *mut u8, len: usize) {
 }
 
 /// Get the number of registered widgets.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_registry_count() -> usize {
     REGISTRY.lock().map(|r| r.len()).unwrap_or(0)
 }
@@ -670,7 +670,7 @@ pub extern "C" fn perry_geisterhand_registry_count() -> usize {
 /// Request a screenshot capture. Called from the HTTP server thread.
 /// Queues a CaptureScreenshot action and blocks until the main thread completes it.
 /// Returns (ptr, len) of heap-allocated PNG data. Caller must free with perry_geisterhand_free_string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_request_screenshot(out_len: *mut usize) -> *mut u8 {
     // Prevent duplicate requests
     if let Ok(mut requested) = SCREENSHOT_REQUESTED.lock() {
@@ -806,7 +806,7 @@ fn request_string_from_main(
 }
 
 /// Request a widget value read. Called from the HTTP server thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_request_value(handle: i64, out_len: *mut usize) -> *mut u8 {
     request_string_from_main(
         &VALUE_REQUESTED,
@@ -818,7 +818,7 @@ pub extern "C" fn perry_geisterhand_request_value(handle: i64, out_len: *mut usi
 }
 
 /// Request widget tree with visibility/frame data. Called from HTTP server thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_request_tree(out_len: *mut usize) -> *mut u8 {
     request_string_from_main(
         &TREE_REQUESTED,
@@ -830,7 +830,7 @@ pub extern "C" fn perry_geisterhand_request_tree(out_len: *mut usize) -> *mut u8
 }
 
 /// Get the closure_f64 for a given handle and callback kind. Returns 0.0 if not found.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_get_closure(handle: i64, callback_kind: u8) -> f64 {
     match REGISTRY.lock() {
         Ok(reg) => {

@@ -27,7 +27,7 @@ static BIRTH: crate::feature_hooks::Hook<BirthFn> = crate::feature_hooks::Hook::
 static CONSTRUCT: crate::feature_hooks::Hook<ConstructFn> = crate::feature_hooks::Hook::empty();
 
 /// Registers the provider of the external families (one per program).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_provide_external_families(birth: BirthFn, construct: ConstructFn) {
     BIRTH.set(birth);
     CONSTRUCT.set(construct);
@@ -67,7 +67,7 @@ unsafe fn utf8<'a>(ptr: *const u8, len: usize) -> &'a str {
 ///
 /// # Safety
 /// `target` is live; `name_ptr`/`name_len` UTF-8; `info` static.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_define_method(
     target: *mut ObjectHeader,
     name_ptr: *const u8,
@@ -100,7 +100,7 @@ pub unsafe extern "C" fn js_builtin_define_method(
 ///
 /// # Safety
 /// As [`js_builtin_define_method`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_define_getter(
     target: *mut ObjectHeader,
     name_ptr: *const u8,
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn js_builtin_define_getter(
 ///
 /// # Safety
 /// `target` is live; `symbol_ptr`/`symbol_len` UTF-8.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_define_symbol_method(
     target: *mut ObjectHeader,
     symbol_ptr: *const u8,

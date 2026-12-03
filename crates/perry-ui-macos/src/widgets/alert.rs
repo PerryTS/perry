@@ -4,7 +4,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::{MainThreadMarker, NSString};
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -30,7 +30,7 @@ pub fn show(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback
         let _: () = msg_send![&*alert, setInformativeText: &*ns_message];
 
         // Extract button labels from JS array
-        extern "C" {
+        unsafe extern "C" {
             fn js_array_get_length(arr: i64) -> i64;
             fn js_array_get_element(arr: i64, index: i64) -> f64;
         }

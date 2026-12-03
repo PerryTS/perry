@@ -25,7 +25,6 @@ use super::super::global_this_tables::BuiltinConstructorIdentity;
 
 /// Names this module constructs. Kept beside `construct` so the match in
 /// `construct.rs` and the arms here cannot drift apart.
-#[allow(dead_code)] // consumed only when the indirect-constructor surface is enabled
 pub(crate) fn handles(name: BuiltinConstructorIdentity) -> bool {
     matches!(
         name,
@@ -35,11 +34,11 @@ pub(crate) fn handles(name: BuiltinConstructorIdentity) -> bool {
             | BuiltinConstructorIdentity::URLSearchParams
             | BuiltinConstructorIdentity::DisposableStack
             | BuiltinConstructorIdentity::WeakRef
+            | BuiltinConstructorIdentity::FinalizationRegistry
     )
 }
 
 /// Construct `name` with `args`. Only called for names `handles` accepts.
-#[allow(dead_code)] // paired with `handles` above
 pub(crate) fn construct(name: BuiltinConstructorIdentity, args: &[f64]) -> f64 {
     match name {
         BuiltinConstructorIdentity::EventTarget => {
@@ -77,6 +76,16 @@ pub(crate) fn construct(name: BuiltinConstructorIdentity, args: &[f64]) -> f64 {
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             let wr = crate::weakref::js_weakref_new(target);
             return crate::value::js_nanbox_pointer(wr as i64);
+        }
+        // The same factory as `new FinalizationRegistry(cb)` by name
+        // (ECMA-262 26.2.1.1: a non-callable cleanup throws a TypeError).
+        BuiltinConstructorIdentity::FinalizationRegistry => {
+            let callback = args
+                .first()
+                .copied()
+                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+            let registry = crate::weakref::js_finreg_new(callback);
+            return crate::value::js_nanbox_pointer(registry as i64);
         }
         _ => f64::from_bits(crate::value::TAG_UNDEFINED),
     }

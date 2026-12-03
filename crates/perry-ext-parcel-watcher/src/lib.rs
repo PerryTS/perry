@@ -4,6 +4,7 @@
 //! globs and paths before calling this binding object. This crate implements
 //! that binding directly with `notify`, so platform packages whose `main` is a
 //! `.node` addon remain usable in a single static Perry binary.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -23,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Once};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-extern "C" {
+unsafe extern "C" {
     fn js_get_string_pointer_unified(value: f64) -> i64;
 }
 
@@ -246,60 +247,69 @@ fn js_visible_path(path: &Path) -> String {
 }
 
 unsafe fn read_ptr_string(ptr: *const StringHeader) -> Option<String> {
-    if ptr.is_null() {
-        return None;
+    unsafe {
+        if ptr.is_null() {
+            return None;
+        }
+        read_string(JsString::from_raw(ptr as *mut StringHeader)).map(str::to_owned)
     }
-    read_string(JsString::from_raw(ptr as *mut StringHeader)).map(str::to_owned)
 }
 
 unsafe fn string_from_value(value: JsValue) -> Option<String> {
-    if !value.is_any_string() {
-        return None;
+    unsafe {
+        if !value.is_any_string() {
+            return None;
+        }
+        let ptr =
+            js_get_string_pointer_unified(f64::from_bits(value.bits())) as *const StringHeader;
+        read_ptr_string(ptr)
     }
-    let ptr = js_get_string_pointer_unified(f64::from_bits(value.bits())) as *const StringHeader;
-    read_ptr_string(ptr)
 }
 
 unsafe fn string_array_field(options: JsValue, name: &str) -> Vec<String> {
-    let value = object_field_by_name(options, name);
-    if !value.is_pointer() {
-        return Vec::new();
+    unsafe {
+        let value = object_field_by_name(options, name);
+        if !value.is_pointer() {
+            return Vec::new();
+        }
+        let scope = TransientRootScope::enter();
+        let array = scope.root_nanbox(f64::from_bits(value.bits()));
+        let len = js_array_length(JsValue::from_bits(array.get().to_bits()).as_pointer());
+        (0..len)
+            .filter_map(|index| {
+                let current = JsValue::from_bits(array.get().to_bits()).as_pointer();
+                string_from_value(js_array_get(current, index))
+            })
+            .collect()
     }
-    let scope = TransientRootScope::enter();
-    let array = scope.root_nanbox(f64::from_bits(value.bits()));
-    let len = js_array_length(JsValue::from_bits(array.get().to_bits()).as_pointer());
-    (0..len)
-        .filter_map(|index| {
-            let current = JsValue::from_bits(array.get().to_bits()).as_pointer();
-            string_from_value(js_array_get(current, index))
-        })
-        .collect()
 }
 
 unsafe fn parse_options(options_bits: f64) -> WatchOptionsKey {
-    let options = JsValue::from_bits(options_bits.to_bits());
-    if !options.is_pointer_or_raw() {
-        return WatchOptionsKey::default();
-    }
-    let scope = TransientRootScope::enter();
-    let options = scope.root_nanbox(options_bits);
-    let current = || JsValue::from_bits(options.get().to_bits());
-    let backend = string_from_value(object_field_by_name(current(), "backend"));
-    // Unknown and platform-unavailable backends deliberately fall through to
-    // notify's recommended watcher, matching Parcel's documented fallback.
-    let backend = backend.filter(|value| {
-        matches!(
-            value.as_str(),
-            "fs-events" | "watchman" | "inotify" | "kqueue" | "windows" | "brute-force"
-        )
-    });
-    WatchOptionsKey {
-        backend,
-        ignore_paths: string_array_field(current(), "ignorePaths")
-            .into_iter()
-            .map(|path| normalize_root(PathBuf::from(path)))
-            .collect(),
-        ignore_globs: string_array_field(current(), "ignoreGlobs"),
+    unsafe {
+        let options = JsValue::from_bits(options_bits.to_bits());
+        if !options.is_pointer_or_raw() {
+            return WatchOptionsKey::default();
+        }
+        let scope = TransientRootScope::enter();
+        let options = scope.root_nanbox(options_bits);
+        let current = || JsValue::from_bits(options.get().to_bits());
+        let backend = string_from_value(object_field_by_name(current(), "backend"));
+        // Unknown and platform-unavailable backends deliberately fall through to
+        // notify's recommended watcher, matching Parcel's documented fallback.
+        let backend = backend.filter(|value| {
+            matches!(
+                value.as_str(),
+                "fs-events" | "watchman" | "inotify" | "kqueue" | "windows" | "brute-force"
+            )
+        });
+        WatchOptionsKey {
+            backend,
+            ignore_paths: string_array_field(current(), "ignorePaths")
+                .into_iter()
+                .map(|path| normalize_root(PathBuf::from(path)))
+                .collect(),
+            ignore_globs: string_array_field(current(), "ignoreGlobs"),
+        }
     }
 }
 
@@ -587,7 +597,7 @@ fn fire_error(id: u64, message: &str) -> bool {
 }
 
 /// Drain OS watcher events and invoke subscription callbacks on the JS thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parcel_watcher_process_pending() -> i32 {
     let now = Instant::now();
     let ready = {
@@ -670,7 +680,7 @@ pub extern "C" fn js_parcel_watcher_process_pending() -> i32 {
 }
 
 /// Return non-zero while a live subscription owns an OS watcher.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parcel_watcher_has_active() -> i32 {
     SUBSCRIPTIONS
         .lock()
@@ -679,7 +689,7 @@ pub extern "C" fn js_parcel_watcher_has_active() -> i32 {
 }
 
 /// Test/gate probe proving events came from notify's native backend.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parcel_watcher_native_event_count() -> f64 {
     NATIVE_EVENT_COUNT.load(Ordering::Relaxed) as f64
 }
@@ -690,89 +700,91 @@ pub extern "C" fn js_parcel_watcher_native_event_count() -> f64 {
 ///
 /// `dir` must be null or point to a live Perry string header, and `callback`
 /// and `options` must be values produced by the Perry runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_parcel_watcher_subscribe(
     dir: *const StringHeader,
     callback: i64,
     options: f64,
 ) -> *mut Promise {
-    ensure_registered();
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-    if callback == 0 {
-        promise.reject_string("@parcel/watcher subscribe callback must be a function");
-        return raw;
-    }
-    let Some(dir) = read_ptr_string(dir) else {
-        promise.reject_string("@parcel/watcher directory must be a string");
-        return raw;
-    };
-    let root = normalize_root(PathBuf::from(dir));
-    if !root.is_dir() {
-        promise.reject_string(&format!(
-            "Unable to watch {}: not a directory",
-            root.display()
-        ));
-        return raw;
-    }
-    let options = parse_options(options);
-    let matcher = match IgnoreMatcher::compile(&options) {
-        Ok(matcher) => matcher,
-        Err(error) => {
-            promise.reject_string(&error);
+    unsafe {
+        ensure_registered();
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
+        if callback == 0 {
+            promise.reject_string("@parcel/watcher subscribe callback must be a function");
             return raw;
         }
-    };
-    let snapshot = match snapshot_tree(&root, &matcher) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            promise.reject_string(&error);
+        let Some(dir) = read_ptr_string(dir) else {
+            promise.reject_string("@parcel/watcher directory must be a string");
+            return raw;
+        };
+        let root = normalize_root(PathBuf::from(dir));
+        if !root.is_dir() {
+            promise.reject_string(&format!(
+                "Unable to watch {}: not a directory",
+                root.display()
+            ));
             return raw;
         }
-    };
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let active = Arc::new(AtomicBool::new(true));
-    let callback_active = active.clone();
-    let mut watcher = match notify::recommended_watcher(move |result: notify::Result<Event>| {
-        if !callback_active.load(Ordering::Acquire) {
-            return;
-        }
-        match result {
-            Ok(event) => {
-                NATIVE_EVENT_COUNT.fetch_add(1, Ordering::Relaxed);
-                let changes = changes_from_notify(event);
-                if !changes.is_empty() {
-                    queue_pending(Pending::Changes(id, changes));
-                }
+        let options = parse_options(options);
+        let matcher = match IgnoreMatcher::compile(&options) {
+            Ok(matcher) => matcher,
+            Err(error) => {
+                promise.reject_string(&error);
+                return raw;
             }
-            Err(error) => queue_pending(Pending::Error(id, error.to_string())),
-        }
-    }) {
-        Ok(watcher) => watcher,
-        Err(error) => {
-            promise.reject_string(&format!("Unable to create watcher: {error}"));
+        };
+        let snapshot = match snapshot_tree(&root, &matcher) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                promise.reject_string(&error);
+                return raw;
+            }
+        };
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let active = Arc::new(AtomicBool::new(true));
+        let callback_active = active.clone();
+        let mut watcher = match notify::recommended_watcher(move |result: notify::Result<Event>| {
+            if !callback_active.load(Ordering::Acquire) {
+                return;
+            }
+            match result {
+                Ok(event) => {
+                    NATIVE_EVENT_COUNT.fetch_add(1, Ordering::Relaxed);
+                    let changes = changes_from_notify(event);
+                    if !changes.is_empty() {
+                        queue_pending(Pending::Changes(id, changes));
+                    }
+                }
+                Err(error) => queue_pending(Pending::Error(id, error.to_string())),
+            }
+        }) {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                promise.reject_string(&format!("Unable to create watcher: {error}"));
+                return raw;
+            }
+        };
+        if let Err(error) = watcher.watch(&root, RecursiveMode::Recursive) {
+            promise.reject_string(&format!("Unable to watch {}: {error}", root.display()));
             return raw;
         }
-    };
-    if let Err(error) = watcher.watch(&root, RecursiveMode::Recursive) {
-        promise.reject_string(&format!("Unable to watch {}: {error}", root.display()));
-        return raw;
+        let callback_handle = register_handle(CallbackRoot { callback });
+        SUBSCRIPTIONS.lock().unwrap().insert(
+            id,
+            Subscription {
+                _watcher: watcher,
+                root,
+                callback_handle,
+                options,
+                matcher,
+                active,
+                snapshot,
+            },
+        );
+        promise.resolve_undefined();
+        raw
     }
-    let callback_handle = register_handle(CallbackRoot { callback });
-    SUBSCRIPTIONS.lock().unwrap().insert(
-        id,
-        Subscription {
-            _watcher: watcher,
-            root,
-            callback_handle,
-            options,
-            matcher,
-            active,
-            snapshot,
-        },
-    );
-    promise.resolve_undefined();
-    raw
 }
 
 /// `binding.unsubscribe(dir, callback, options) -> Promise<void>`.
@@ -781,48 +793,50 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
 ///
 /// `dir` must be null or point to a live Perry string header, and `callback`
 /// and `options` must be values produced by the Perry runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_parcel_watcher_unsubscribe(
     dir: *const StringHeader,
     callback: i64,
     options: f64,
 ) -> *mut Promise {
-    ensure_registered();
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-    let Some(dir) = read_ptr_string(dir) else {
-        promise.reject_string("@parcel/watcher directory must be a string");
-        return raw;
-    };
-    let root = normalize_root(PathBuf::from(dir));
-    let options = parse_options(options);
-    let id = SUBSCRIPTIONS.lock().ok().and_then(|subscriptions| {
-        subscriptions.iter().find_map(|(id, subscription)| {
-            let same_callback = get_handle::<CallbackRoot>(subscription.callback_handle)
-                .is_some_and(|root| root.callback == callback);
-            (subscription.root == root && same_callback && subscription.options == options)
-                .then_some(*id)
-        })
-    });
-    if let Some(id) = id {
-        let removed = SUBSCRIPTIONS.lock().unwrap().remove(&id);
-        if let Some(subscription) = removed {
-            let callback_handle = subscription.callback_handle;
-            subscription.active.store(false, Ordering::Release);
-            // Drop synchronously: notify stops and joins before the callback
-            // root is released. Then discard anything already queued.
-            drop(subscription);
-            PENDING.lock().unwrap().retain(|pending| match pending {
-                PendingItem {
-                    event: Pending::Changes(pending_id, _) | Pending::Error(pending_id, _),
-                    ..
-                } => *pending_id != id,
-            });
-            drop_handle(callback_handle);
+    unsafe {
+        ensure_registered();
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
+        let Some(dir) = read_ptr_string(dir) else {
+            promise.reject_string("@parcel/watcher directory must be a string");
+            return raw;
+        };
+        let root = normalize_root(PathBuf::from(dir));
+        let options = parse_options(options);
+        let id = SUBSCRIPTIONS.lock().ok().and_then(|subscriptions| {
+            subscriptions.iter().find_map(|(id, subscription)| {
+                let same_callback = get_handle::<CallbackRoot>(subscription.callback_handle)
+                    .is_some_and(|root| root.callback == callback);
+                (subscription.root == root && same_callback && subscription.options == options)
+                    .then_some(*id)
+            })
+        });
+        if let Some(id) = id {
+            let removed = SUBSCRIPTIONS.lock().unwrap().remove(&id);
+            if let Some(subscription) = removed {
+                let callback_handle = subscription.callback_handle;
+                subscription.active.store(false, Ordering::Release);
+                // Drop synchronously: notify stops and joins before the callback
+                // root is released. Then discard anything already queued.
+                drop(subscription);
+                PENDING.lock().unwrap().retain(|pending| match pending {
+                    PendingItem {
+                        event: Pending::Changes(pending_id, _) | Pending::Error(pending_id, _),
+                        ..
+                    } => *pending_id != id,
+                });
+                drop_handle(callback_handle);
+            }
         }
+        promise.resolve_undefined();
+        raw
     }
-    promise.resolve_undefined();
-    raw
 }
 
 fn snapshot_options(options: f64) -> Result<(WatchOptionsKey, IgnoreMatcher), String> {
@@ -837,39 +851,41 @@ fn snapshot_options(options: f64) -> Result<(WatchOptionsKey, IgnoreMatcher), St
 ///
 /// Both string pointers must be null or point to live Perry string headers,
 /// and `options` must be a value produced by the Perry runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_parcel_watcher_write_snapshot(
     dir: *const StringHeader,
     snapshot_path: *const StringHeader,
     options: f64,
 ) -> *mut Promise {
-    ensure_registered();
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-    let Some(dir) = read_ptr_string(dir) else {
-        promise.reject_string("@parcel/watcher directory must be a string");
-        return raw;
-    };
-    let Some(snapshot_path) = read_ptr_string(snapshot_path) else {
-        promise.reject_string("@parcel/watcher snapshot path must be a string");
-        return raw;
-    };
-    let (_, matcher) = match snapshot_options(options) {
-        Ok(options) => options,
-        Err(error) => {
-            promise.reject_string(&error);
+    unsafe {
+        ensure_registered();
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
+        let Some(dir) = read_ptr_string(dir) else {
+            promise.reject_string("@parcel/watcher directory must be a string");
             return raw;
+        };
+        let Some(snapshot_path) = read_ptr_string(snapshot_path) else {
+            promise.reject_string("@parcel/watcher snapshot path must be a string");
+            return raw;
+        };
+        let (_, matcher) = match snapshot_options(options) {
+            Ok(options) => options,
+            Err(error) => {
+                promise.reject_string(&error);
+                return raw;
+            }
+        };
+        let root = normalize_root(PathBuf::from(dir));
+        match snapshot_tree(&root, &matcher)
+            .and_then(|snapshot| serde_json::to_vec(&snapshot).map_err(|error| error.to_string()))
+            .and_then(|bytes| fs::write(&snapshot_path, bytes).map_err(|error| error.to_string()))
+        {
+            Ok(()) => promise.resolve_undefined(),
+            Err(error) => promise.reject_string(&error),
         }
-    };
-    let root = normalize_root(PathBuf::from(dir));
-    match snapshot_tree(&root, &matcher)
-        .and_then(|snapshot| serde_json::to_vec(&snapshot).map_err(|error| error.to_string()))
-        .and_then(|bytes| fs::write(&snapshot_path, bytes).map_err(|error| error.to_string()))
-    {
-        Ok(()) => promise.resolve_undefined(),
-        Err(error) => promise.reject_string(&error),
+        raw
     }
-    raw
 }
 
 /// `binding.getEventsSince(dir, snapshotPath, options) -> Promise<Event[]>`.
@@ -878,48 +894,50 @@ pub unsafe extern "C" fn js_parcel_watcher_write_snapshot(
 ///
 /// Both string pointers must be null or point to live Perry string headers,
 /// and `options` must be a value produced by the Perry runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_parcel_watcher_get_events_since(
     dir: *const StringHeader,
     snapshot_path: *const StringHeader,
     options: f64,
 ) -> *mut Promise {
-    ensure_registered();
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-    let Some(dir) = read_ptr_string(dir) else {
-        promise.reject_string("@parcel/watcher directory must be a string");
-        return raw;
-    };
-    let Some(snapshot_path) = read_ptr_string(snapshot_path) else {
-        promise.reject_string("@parcel/watcher snapshot path must be a string");
-        return raw;
-    };
-    let (_, matcher) = match snapshot_options(options) {
-        Ok(options) => options,
-        Err(error) => {
-            promise.reject_string(&error);
+    unsafe {
+        ensure_registered();
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
+        let Some(dir) = read_ptr_string(dir) else {
+            promise.reject_string("@parcel/watcher directory must be a string");
             return raw;
+        };
+        let Some(snapshot_path) = read_ptr_string(snapshot_path) else {
+            promise.reject_string("@parcel/watcher snapshot path must be a string");
+            return raw;
+        };
+        let (_, matcher) = match snapshot_options(options) {
+            Ok(options) => options,
+            Err(error) => {
+                promise.reject_string(&error);
+                return raw;
+            }
+        };
+        let root = normalize_root(PathBuf::from(dir));
+        let result = fs::read(&snapshot_path)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                serde_json::from_slice::<Snapshot>(&bytes).map_err(|error| error.to_string())
+            })
+            .and_then(|old| {
+                snapshot_tree(&root, &matcher).map(|new| diff_snapshots(&root, &old, &new))
+            });
+        match result {
+            Ok(events) => {
+                let scope = TransientRootScope::enter();
+                let value = scope.root_nanbox(event_array(&events));
+                promise.resolve(JsValue::from_bits(value.get().to_bits()));
+            }
+            Err(error) => promise.reject_string(&error),
         }
-    };
-    let root = normalize_root(PathBuf::from(dir));
-    let result = fs::read(&snapshot_path)
-        .map_err(|error| error.to_string())
-        .and_then(|bytes| {
-            serde_json::from_slice::<Snapshot>(&bytes).map_err(|error| error.to_string())
-        })
-        .and_then(|old| {
-            snapshot_tree(&root, &matcher).map(|new| diff_snapshots(&root, &old, &new))
-        });
-    match result {
-        Ok(events) => {
-            let scope = TransientRootScope::enter();
-            let value = scope.root_nanbox(event_array(&events));
-            promise.resolve(JsValue::from_bits(value.get().to_bits()));
-        }
-        Err(error) => promise.reject_string(&error),
+        raw
     }
-    raw
 }
 
 #[cfg(test)]

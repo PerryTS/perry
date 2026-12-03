@@ -57,7 +57,7 @@ static WEB_TRANSFORM_FROM_TRANSFORMER_PTR: AtomicPtr<()> = AtomicPtr::new(std::p
 /// `WritableStream` / `TransformStream` constructor VALUE, however the
 /// program reached it: a renamed or const-aliased import, a re-export, a
 /// `globalThis` read, an object member or a parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_web_stream_constructors(
     readable_from_source: WebReadableFromSourceFn,
     writable_from_sink: WebWritableFromSinkFn,
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn js_register_web_stream_constructors(
         .store(transform_from_transformer as *mut (), Ordering::Release);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_node_stream_web_adapter_callbacks(
     readable_new: WebReadableNewFn,
     readable_enqueue: WebReadableEnqueueFn,
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn js_register_node_stream_web_adapter_callbacks(
 }
 
 macro_rules! load_web_callback {
-    ($slot:expr, $ty:ty) => {{
+    ($slot:expr_2021, $ty:ty) => {{
         let p = $slot.load(Ordering::Acquire);
         if p.is_null() {
             None
@@ -1147,17 +1147,17 @@ extern "C" fn web_to_node_writable_rejected(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_readable_to_web(node_stream: f64) -> f64 {
     node_readable_to_web(node_stream).unwrap_or_else(|| fallback_node_readable_to_web(node_stream))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_writable_to_web(node_stream: f64) -> f64 {
     node_writable_to_web(node_stream).unwrap_or_else(|| fallback_node_writable_to_web(node_stream))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_to_web(node_stream: f64) -> f64 {
     match (
         node_readable_to_web(node_stream),
@@ -1184,7 +1184,7 @@ fn throw_not_web_stream(what: &str, class: &str, value: f64) -> ! {
 
 /// `Readable.fromWeb(readableStream, options)`. An operand without a web
 /// reader is not a `ReadableStream`: a TypeError, as in node.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_readable_from_web(web_stream: f64, opts: f64) -> f64 {
     let readable = js_node_stream_readable_new(readable_from_options(opts));
     if install_web_readable_adapter(readable, web_stream) {
@@ -1196,7 +1196,7 @@ pub extern "C" fn js_node_stream_readable_from_web(web_stream: f64, opts: f64) -
 
 /// `Writable.fromWeb(writableStream, options)`; an operand without a web
 /// writer is a TypeError, as in node.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_writable_from_web(web_stream: f64, opts: f64) -> f64 {
     let writable = js_node_stream_writable_new(opts);
     if install_web_writable_adapter(writable, web_stream) {
@@ -1206,7 +1206,7 @@ pub extern "C" fn js_node_stream_writable_from_web(web_stream: f64, opts: f64) -
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_from_web(pair: f64, opts: f64) -> f64 {
     let readable_web = property_value(pair, crate::runtime_state_key!(b"readable"));
     let writable_web = property_value(pair, crate::runtime_state_key!(b"writable"));
@@ -1256,7 +1256,7 @@ pub(super) fn build_web_stream_stub() -> f64 {
 /// web-stream-shaped stub (#1540). For Duplex the result also exposes
 /// `readable` / `writable` web-stream stubs so `pair.readable.getReader`
 /// / `pair.writable.getWriter` resolve.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_to_web(node_stream: f64) -> f64 {
     let readable = get_hidden_value(node_stream, hidden_readable_flag_key()).is_some();
     let writable = get_hidden_value(node_stream, hidden_writable_flag_key()).is_some();
@@ -1284,7 +1284,7 @@ pub extern "C" fn js_node_stream_to_web(node_stream: f64) -> f64 {
 /// Generic `.fromWeb` fallback used when the lowering cannot preserve the
 /// static stream class. Prefer real adapters when the input shape makes a
 /// direction clear, then fall back to the legacy Duplex stub.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_from_web(web_stream: f64) -> f64 {
     let readable_web = property_value(web_stream, crate::runtime_state_key!(b"readable"));
     let writable_web = property_value(web_stream, crate::runtime_state_key!(b"writable"));

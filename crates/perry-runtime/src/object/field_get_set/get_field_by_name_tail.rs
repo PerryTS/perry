@@ -320,33 +320,12 @@ pub(crate) fn get_field_by_name_object_tail(
                 if let Some(value) = crypto_key_property_value(obj as usize, key_bytes) {
                     return value;
                 }
-                // #8149: `length` is a `%TypedArray%` slot. An `ArrayBuffer` /
-                // `SharedArrayBuffer` / `DataView` has only `byteLength`, so
-                // node answers `undefined` for `dv.length` / `ab.length`. Asked
-                // ABOVE the shared arm, which answers the byte count for both
-                // spellings.
-                if key_bytes == b"byteLength"
-                    || (key_bytes == b"length"
-                        && !crate::buffer::is_non_indexed_buffer_view(obj as usize))
-                {
-                    let b = obj as *const crate::buffer::BufferHeader;
-                    let len = crate::buffer::js_buffer_length(b);
-                    // #10873: a DataView its resizable buffer shrank past has no
-                    // byteLength — the getter throws (ES2024 IsViewOutOfBounds).
-                    // A typed array in the same state just reads 0. Only a
-                    // zero-length read can be one, so this costs nothing else.
-                    if len == 0 && crate::buffer::is_out_of_bounds_data_view(obj as usize) {
-                        crate::collection_iter::throw_type_error(
-                            "Cannot perform DataView.prototype.byteLength on an out-of-bounds view",
-                        );
-                    }
-                    return JSValue::number(len as f64);
-                }
-                // #BUFNS: an ArrayBuffer / SharedArrayBuffer / DataView is an
-                // ordinary object: own, then its [[Prototype]] chain (node's
-                // members live on the intrinsic). Never the Buffer table below.
                 if crate::buffer::is_non_indexed_buffer_view(obj as usize) {
                     return super::buffer_own_prop::view_get(obj, key);
+                }
+                if matches!(key_bytes, b"length" | b"byteLength") {
+                    let b = obj as *const crate::buffer::BufferHeader;
+                    return JSValue::number(crate::buffer::js_buffer_length(b) as f64);
                 }
                 // An own property on the Buffer shadows the same-named prototype
                 // method; both reads live in `buffer_own_prop`.
@@ -582,6 +561,8 @@ pub(crate) fn get_field_by_name_object_tail(
                 // matching the closure-receiver `getPrototypeOf` arm
                 // semantics for non-wired closures.
                 if name_bytes == b"__proto__" {
+                    // An unborn lazy builtin constructor links to its parent in its birth.
+                    crate::object::birth_unborn_family_of(obj as usize);
                     if let Some(proto_bits) = crate::closure::closure_static_prototype(obj as usize)
                     {
                         return JSValue::from_bits(proto_bits);
@@ -678,6 +659,18 @@ pub(crate) fn get_field_by_name_object_tail(
         // property dispatch for caught exceptions, so this is the only
         // sensible place to wire Error access.
         if gc_type == crate::gc::GC_TYPE_ERROR {
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() && !key.is_null() {
+                let receiver = crate::value::js_nanbox_pointer(obj as i64);
+                let key = crate::value::js_nanbox_string(key as i64);
+                return JSValue::from_bits(
+                    super::super::global_this::host_error_intrinsics::get_property(
+                        receiver, key, receiver,
+                    )
+                    .expect("typed native Error Get")
+                    .to_bits(),
+                );
+            }
             if !key.is_null() {
                 let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
                 let key_len = (*key).byte_len as usize;
@@ -812,92 +805,7 @@ pub(crate) fn get_field_by_name_object_tail(
             );
             return js_object_get_field_by_name(materialized as *const ObjectHeader, key);
         }
-        // Strings: handle `.length` so `(x as string).length` on an
-        // unknown-typed local (TypeScript `as` casts are erased in
-        // HIR) produces the real UTF-16 code-unit length.
         if gc_type == crate::gc::GC_TYPE_STRING {
-            if !key.is_null() {
-                let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-                let key_len = (*key).byte_len as usize;
-                let key_bytes = std::slice::from_raw_parts(key_ptr, key_len);
-                if key_bytes == b"length" {
-                    let s = obj as *const crate::StringHeader;
-                    return JSValue::number((*s).utf16_len as f64);
-                }
-                if let Some((kind, asym_type)) = crate::buffer::asymmetric_key_meta(obj as usize) {
-                    if key_bytes == b"type" {
-                        let label = if kind == 1 {
-                            b"public".as_slice()
-                        } else {
-                            b"private".as_slice()
-                        };
-                        let s =
-                            crate::string::js_string_from_bytes(label.as_ptr(), label.len() as u32);
-                        return JSValue::from_bits(JSValue::string_ptr(s).bits());
-                    }
-                    if key_bytes == b"asymmetricKeyType" {
-                        let label = match asym_type {
-                            1 => b"rsa".as_slice(),
-                            2 | 5 | 6 => b"ec".as_slice(),
-                            3 => b"ed25519".as_slice(),
-                            4 => b"x25519".as_slice(),
-                            7 => b"ml-kem-512".as_slice(),
-                            8 => b"ml-kem-768".as_slice(),
-                            9 => b"ml-kem-1024".as_slice(),
-                            10 => b"ml-dsa-44".as_slice(),
-                            11 => b"ml-dsa-65".as_slice(),
-                            12 => b"ml-dsa-87".as_slice(),
-                            _ => b"".as_slice(),
-                        };
-                        if !label.is_empty() {
-                            let s = crate::string::js_string_from_bytes(
-                                label.as_ptr(),
-                                label.len() as u32,
-                            );
-                            return JSValue::from_bits(JSValue::string_ptr(s).bits());
-                        }
-                    }
-                    if key_bytes == b"asymmetricKeyDetails" {
-                        // 2/5/6: EC over P-256/P-384/P-521 (perry-stdlib's ec_sign).
-                        let curve: &[u8] = match asym_type {
-                            2 => b"prime256v1",
-                            5 => b"secp384r1",
-                            6 => b"secp521r1",
-                            _ => b"",
-                        };
-                        let details = js_object_alloc(0, if curve.is_empty() { 0 } else { 1 });
-                        if !curve.is_empty() {
-                            let name =
-                                crate::string::js_string_from_bytes(b"namedCurve".as_ptr(), 10);
-                            let val = crate::string::js_string_from_bytes(
-                                curve.as_ptr(),
-                                curve.len() as u32,
-                            );
-                            js_object_set_field_by_name(
-                                details,
-                                name,
-                                f64::from_bits(JSValue::string_ptr(val).bits()),
-                            );
-                        }
-                        return JSValue::from_bits(JSValue::pointer(details as *mut u8).bits());
-                    }
-                    // `js_class_method_bind` only needs a pointer that stays
-                    // valid for the closure's lifetime — the static byte
-                    // literals satisfy that without per-read allocation.
-                    let static_name: Option<&'static [u8]> = match key_bytes {
-                        b"export" => Some(b"export"),
-                        b"equals" => Some(b"equals"),
-                        b"toCryptoKey" => Some(b"toCryptoKey"),
-                        _ => None,
-                    };
-                    if let Some(name) = static_name {
-                        let this_f64 =
-                            f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
-                        let result = js_class_method_bind(this_f64, name.as_ptr(), name.len());
-                        return JSValue::from_bits(result.to_bits());
-                    }
-                }
-            }
             return JSValue::from_bits(
                 crate::string::js_string_index_get_boxed(
                     crate::value::js_nanbox_string(obj as i64),

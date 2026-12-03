@@ -73,7 +73,7 @@ fn with_frame_uncaught_trap<F: FnOnce()>(f: F) {
 /// Register a one-shot frame callback. Returns an id usable with
 /// `js_cancel_frame`. The callback is invoked as `cb(timestampMs, deltaMs)`
 /// from `js_frame_tick`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_on_frame_callback(callback: i64) -> i64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cb_handle = scope.root_raw_const_ptr(callback as *const ClosureHeader);
@@ -110,7 +110,7 @@ pub(crate) fn scan_frame_callback_roots_mut(visitor: &mut crate::gc::RuntimeRoot
 
 /// Cancel a previously-registered frame callback. No-op if `id` is unknown
 /// or already fired.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cancel_frame(id: i64) {
     let mut queue = FRAME_CALLBACKS.lock().unwrap();
     for cb in queue.iter_mut() {
@@ -124,7 +124,7 @@ pub extern "C" fn js_cancel_frame(id: i64) {
 
 /// Whether any frame callbacks are currently pending. Lets the platform's
 /// display-link driver park itself when there's nothing to do.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_frame_has_pending() -> i32 {
     let q = FRAME_CALLBACKS.lock().unwrap();
     if q.iter().any(|t| !t.cleared) {
@@ -137,7 +137,7 @@ pub extern "C" fn js_frame_has_pending() -> i32 {
 /// Fire all pending frame callbacks once with the supplied vsync timestamp
 /// (milliseconds, monotonic since app start). Returns the number of
 /// callbacks that fired.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_frame_tick(timestamp_ms: f64) -> i32 {
     use crate::closure::js_closure_call2;
 
@@ -196,7 +196,7 @@ pub extern "C" fn js_frame_tick(timestamp_ms: f64) -> i32 {
 /// Convenience pump: tick using `js_timer_now()` for the timestamp. Useful
 /// for platforms whose driver doesn't supply its own vsync timestamp
 /// (Windows DwmFlush, Android Choreographer fallback) and for tests.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_frame_pump_default() -> i32 {
     js_frame_tick(crate::timer::js_timer_now())
 }

@@ -3,7 +3,7 @@
 use rand::RngExt;
 
 /// Math.trunc(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_trunc(value: f64) -> f64 {
     crate::builtins::js_number_coerce(value).trunc()
 }
@@ -12,7 +12,7 @@ pub extern "C" fn js_math_trunc(value: f64) -> f64 {
 /// preservation. The naive `floor(x + 0.5)` mis-rounds `0.5 - ε/4` (the `+ 0.5`
 /// add pre-rounds up to 1.0) and large odd integers where the `.5` is lost; see
 /// `js_math_round_value` (test262 Math/round/S15.8.2.15_A7).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_round(value: f64) -> f64 {
     let rounded = crate::object::js_math_round_value(crate::builtins::js_number_coerce(value));
     // P3 B1 negative control (REVIEW-p3 D4): a runtime
@@ -30,7 +30,7 @@ pub extern "C" fn js_math_round(value: f64) -> f64 {
 }
 
 /// Math.sign(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_sign(value: f64) -> f64 {
     let n = crate::builtins::js_number_coerce(value);
     if n == 0.0 || n.is_nan() {
@@ -50,13 +50,13 @@ fn js_math_to_int32(value: f64) -> i32 {
 }
 
 /// Math.imul(a, b) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_imul(a: f64, b: f64) -> f64 {
     js_math_to_int32(a).wrapping_mul(js_math_to_int32(b)) as f64
 }
 
 /// Math.pow(base, exponent) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_pow(base: f64, exp: f64) -> f64 {
     // ECMAScript Math.pow deviates from IEEE-754 `pow` in two cases that Rust's
     // `f64::powf` (libm pow) gets "wrong" for JS:
@@ -75,79 +75,79 @@ pub extern "C" fn js_math_pow(base: f64, exp: f64) -> f64 {
 
 /// Floating-point modulo using the C library's fmod
 /// This is often faster than the inline computation a - trunc(a/b) * b
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_fmod(a: f64, b: f64) -> f64 {
     a % b // Rust's % operator maps to libm fmod
 }
 
 /// Math.log(x) -> number (natural logarithm)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_log(x: f64) -> f64 {
     x.ln()
 }
 
 /// Math.log2(x) -> number (base-2 logarithm)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_log2(x: f64) -> f64 {
     x.log2()
 }
 
 /// Math.log10(x) -> number (base-10 logarithm)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_log10(x: f64) -> f64 {
     x.log10()
 }
 
 /// Math.sin(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_sin(x: f64) -> f64 {
     x.sin()
 }
 
 /// Math.cos(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_cos(x: f64) -> f64 {
     x.cos()
 }
 
 /// Math.tan(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_tan(x: f64) -> f64 {
     x.tan()
 }
 
 /// Math.asin(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_asin(x: f64) -> f64 {
     x.asin()
 }
 
 /// Math.acos(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_acos(x: f64) -> f64 {
     x.acos()
 }
 
 /// Math.atan(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_atan(x: f64) -> f64 {
     x.atan()
 }
 
 /// Math.atan2(y, x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_atan2(y: f64, x: f64) -> f64 {
     y.atan2(x)
 }
 
 /// Math.cbrt(x) -> number — cube root
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_cbrt(x: f64) -> f64 {
     x.cbrt()
 }
 
 /// Math.fround(x) -> number — nearest 32-bit float
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_fround(x: f64) -> f64 {
     x as f32 as f64
 }
@@ -202,7 +202,7 @@ pub(crate) fn binary16_to_f64(bits: u16) -> f64 {
 }
 
 /// Math.f16round(x) -> number — nearest IEEE-754 binary16 value
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_f16round(value: f64) -> f64 {
     let x = crate::builtins::js_number_coerce(value);
     if x.is_nan() {
@@ -212,7 +212,7 @@ pub extern "C" fn js_math_f16round(value: f64) -> f64 {
 }
 
 /// Math.clz32(x) -> number — count leading zeros of 32-bit integer
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_clz32(x: f64) -> f64 {
     // JS spec: ToUint32(x) first. `x as i64 as u32` SATURATES for |x| >= 2^63
     // (Math.clz32(1e20) came out 0 instead of 1); use truncate-mod-2^32.
@@ -242,7 +242,7 @@ pub extern "C" fn js_math_clz32(x: f64) -> f64 {
 /// matches Node bit for bit on both: 3,000,000 inputs over the whole domain
 /// (both reduction branches, tiny, subnormal and overflowing results) against
 /// Node 26 on arm64 macOS and on x86-64 Linux.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_exp(x: f64) -> f64 {
     const HALF: [f64; 2] = [0.5, -0.5];
     const O_THRESHOLD: f64 = 7.09782712893383973096e+02; // 0x40862E42 FEFA39EF
@@ -359,62 +359,62 @@ fn madd(a: f64, b: f64, c: f64) -> f64 {
 }
 
 /// Math.expm1(x) -> number — exp(x) - 1 with high precision near 0
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_expm1(x: f64) -> f64 {
     x.exp_m1()
 }
 
 /// Math.log1p(x) -> number — log(1 + x) with high precision near 0
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_log1p(x: f64) -> f64 {
     x.ln_1p()
 }
 
 /// Math.sinh(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_sinh(x: f64) -> f64 {
     x.sinh()
 }
 
 /// Math.cosh(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_cosh(x: f64) -> f64 {
     x.cosh()
 }
 
 /// Math.tanh(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_tanh(x: f64) -> f64 {
     x.tanh()
 }
 
 /// Math.asinh(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_asinh(x: f64) -> f64 {
     x.asinh()
 }
 
 /// Math.acosh(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_acosh(x: f64) -> f64 {
     x.acosh()
 }
 
 /// Math.atanh(x) -> number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_atanh(x: f64) -> f64 {
     x.atanh()
 }
 
 /// Math.hypot(a, b) -> number — sqrt(a² + b²), numerically stable.
 /// Multi-arg forms are chained in the codegen: hypot(a, b, c) ≡ hypot(hypot(a, b), c).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_hypot(a: f64, b: f64) -> f64 {
     a.hypot(b)
 }
 
 /// Math.random() -> number (0 <= x < 1)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_random() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -436,7 +436,7 @@ pub extern "C" fn js_math_random() -> f64 {
 }
 
 /// Math.min(...array) -> number — find minimum value in an array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_min_array(arr_ptr: i64) -> f64 {
     if arr_ptr == 0 {
         return f64::INFINITY;
@@ -469,7 +469,7 @@ pub extern "C" fn js_math_min_array(arr_ptr: i64) -> f64 {
 }
 
 /// Math.max(...array) -> number — find maximum value in an array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_math_max_array(arr_ptr: i64) -> f64 {
     if arr_ptr == 0 {
         return f64::NEG_INFINITY;
@@ -549,7 +549,7 @@ unsafe fn math_minmax_n(args: *const f64, n: u32, is_min: bool) -> f64 {
 ///
 /// # Safety
 /// `args` must point at `n` readable `f64`s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_math_min_n(args: *const f64, n: u32) -> f64 {
     math_minmax_n(args, n, true)
 }
@@ -558,7 +558,7 @@ pub unsafe extern "C" fn js_math_min_n(args: *const f64, n: u32) -> f64 {
 ///
 /// # Safety
 /// `args` must point at `n` readable `f64`s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_math_max_n(args: *const f64, n: u32) -> f64 {
     math_minmax_n(args, n, false)
 }
@@ -568,8 +568,8 @@ pub unsafe extern "C" fn js_math_max_n(args: *const f64, n: u32) -> f64 {
 /// into a callee-local array and handed to the one implementation,
 /// [`math_minmax_n`], so the semantics cannot drift from the N-ary helper.
 macro_rules! math_minmax_fixed {
-    ($name:ident, $is_min:expr, $n:expr, $($arg:ident),+) => {
-        #[no_mangle]
+    ($name:ident, $is_min:expr_2021, $n:expr_2021, $($arg:ident),+) => {
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name($($arg: f64),+) -> f64 {
             let args = [$($arg),+];
             // SAFETY: `args` holds exactly `$n` readable f64s.

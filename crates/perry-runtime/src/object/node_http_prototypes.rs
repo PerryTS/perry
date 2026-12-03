@@ -163,7 +163,19 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
     if !ptr.is_null()
         && matches!(
             name,
-            "setHeader" | "writeHead" | "write" | "end" | "_addHeaderLine"
+            "setHeader"
+                | "writeHead"
+                | "write"
+                | "end"
+                | "_addHeaderLine"
+                | "getHeader"
+                | "hasHeader"
+                | "removeHeader"
+                | "appendHeader"
+                | "getHeaders"
+                | "getHeaderNames"
+                | "setHeaders"
+                | "flushHeaders"
         )
     {
         let dispatch: crate::value::JsNativeHttpDispatchFn = unsafe { std::mem::transmute(ptr) };
@@ -183,7 +195,7 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
             return info as *const crate::closure::JsFunctionInfo;
         }
     }
-    crate::fn_info!(#[realm(realm_decl! { "node:http.IncomingMessage.prototype._addHeaderLineDistinct", capture = property_key, constructible = true; "node:http.OutgoingMessage.prototype._send", capture = property_key, constructible = true; "node:http.OutgoingMessage.prototype._writeRaw", capture = property_key, constructible = true; "node:http.IncomingMessage.prototype._addHeaderLines", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_incomingmessage_prototype_addheaderlines_metadata); "node:http.IncomingMessage.prototype._dumpAndCloseReadable", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_incomingmessage_prototype_dumpandclosereadable_metadata); "node:http.IncomingMessage.prototype.setTimeout", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_incomingmessage_prototype_settimeout_metadata); "node:http.OutgoingMessage.prototype._finish", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_finish_metadata); "node:http.OutgoingMessage.prototype._flush", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_flush_metadata); "node:http.OutgoingMessage.prototype._flushOutput", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_flushoutput_metadata); "node:http.OutgoingMessage.prototype._implicitHeader", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_implicitheader_metadata); "node:http.OutgoingMessage.prototype._isLenientHeaderValidation", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_islenientheadervalidation_metadata); "node:http.OutgoingMessage.prototype._renderHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_renderheaders_metadata); "node:http.OutgoingMessage.prototype._storeHeader", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_storeheader_metadata); "node:http.OutgoingMessage.prototype.addTrailers", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_addtrailers_metadata); "node:http.OutgoingMessage.prototype.appendHeader", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_appendheader_metadata); "node:http.OutgoingMessage.prototype.cork", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_cork_metadata); "node:http.OutgoingMessage.prototype.destroy", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_destroy_metadata); "node:http.OutgoingMessage.prototype.flushHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_flushheaders_metadata); "node:http.OutgoingMessage.prototype.getHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_getheader_metadata); "node:http.OutgoingMessage.prototype.getHeaderNames", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_getheadernames_metadata); "node:http.OutgoingMessage.prototype.getHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_getheaders_metadata); "node:http.OutgoingMessage.prototype.getRawHeaderNames", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_getrawheadernames_metadata); "node:http.OutgoingMessage.prototype.hasHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_hasheader_metadata); "node:http.OutgoingMessage.prototype.pipe", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_pipe_metadata); "node:http.OutgoingMessage.prototype.removeHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_removeheader_metadata); "node:http.OutgoingMessage.prototype.setHeaders", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_setheaders_metadata); "node:http.OutgoingMessage.prototype.setTimeout", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_settimeout_metadata); "node:http.OutgoingMessage.prototype.uncork", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_uncork_metadata); "node:http.ServerResponse.prototype._finish", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_serverresponse_prototype_finish_metadata); "node:http.ServerResponse.prototype._implicitHeader", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_serverresponse_prototype_implicitheader_metadata); "node:http.ServerResponse.prototype.assignSocket", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_assignsocket_metadata); "node:http.ServerResponse.prototype.detachSocket", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_detachsocket_metadata); "node:http.ServerResponse.prototype.writeContinue", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_writecontinue_metadata); "node:http.ServerResponse.prototype.writeEarlyHints", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_serverresponse_prototype_writeearlyhints_metadata); "node:http.ServerResponse.prototype.writeInformation", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_serverresponse_prototype_writeinformation_metadata); "node:http.ServerResponse.prototype.writeProcessing", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_writeprocessing_metadata); "node:http.IncomingMessage.prototype[\"@runtime:kAttachAbortSignal\"]", capture = public_name, constructible = true, spec = {name = "kAttachAbortSignal", length = 0}, emit = metadata(realm_http_symbol_attach_public); "node:http.IncomingMessage.prototype[\"@runtime:kDetachAbortSignal\"]", capture = public_name, constructible = true, spec = {name = "kDetachAbortSignal", length = 0}, emit = metadata(realm_http_symbol_detach_public); "node:http.OutgoingMessage.prototype[\"@runtime:nodejs.rejection\"]", capture = public_name, constructible = true, spec = {name = "destroy", length = 0}, emit = metadata(realm_http_symbol_rejection_public); })] export crate::object::node_http_prototypes::js_node_http_method_fallback, 3; with_declared(3))
+    crate::fn_info!(#[realm(realm_decl! { "node:http.IncomingMessage.prototype._addHeaderLineDistinct", capture = property_key, constructible = true; "node:http.OutgoingMessage.prototype._send", capture = property_key, constructible = true; "node:http.OutgoingMessage.prototype._writeRaw", capture = property_key, constructible = true; "node:http.IncomingMessage.prototype._addHeaderLines", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_incomingmessage_prototype_addheaderlines_metadata); "node:http.IncomingMessage.prototype._dumpAndCloseReadable", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_incomingmessage_prototype_dumpandclosereadable_metadata); "node:http.IncomingMessage.prototype.setTimeout", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_incomingmessage_prototype_settimeout_metadata); "node:http.OutgoingMessage.prototype._finish", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_finish_metadata); "node:http.OutgoingMessage.prototype._flush", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_flush_metadata); "node:http.OutgoingMessage.prototype._flushOutput", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_flushoutput_metadata); "node:http.OutgoingMessage.prototype._implicitHeader", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_implicitheader_metadata); "node:http.OutgoingMessage.prototype._isLenientHeaderValidation", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_islenientheadervalidation_metadata); "node:http.OutgoingMessage.prototype._renderHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_renderheaders_metadata); "node:http.OutgoingMessage.prototype._storeHeader", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_storeheader_metadata); "node:http.OutgoingMessage.prototype.addTrailers", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_addtrailers_metadata); "node:http.OutgoingMessage.prototype.cork", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_cork_metadata); "node:http.OutgoingMessage.prototype.destroy", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_destroy_metadata); "node:http.OutgoingMessage.prototype.getRawHeaderNames", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_getrawheadernames_metadata); "node:http.OutgoingMessage.prototype.pipe", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_pipe_metadata); "node:http.OutgoingMessage.prototype.setTimeout", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_settimeout_metadata); "node:http.OutgoingMessage.prototype.uncork", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_uncork_metadata); "node:http.ServerResponse.prototype._finish", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_serverresponse_prototype_finish_metadata); "node:http.ServerResponse.prototype._implicitHeader", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_serverresponse_prototype_implicitheader_metadata); "node:http.ServerResponse.prototype.assignSocket", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_assignsocket_metadata); "node:http.ServerResponse.prototype.detachSocket", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_detachsocket_metadata); "node:http.ServerResponse.prototype.writeContinue", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_writecontinue_metadata); "node:http.ServerResponse.prototype.writeEarlyHints", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_serverresponse_prototype_writeearlyhints_metadata); "node:http.ServerResponse.prototype.writeInformation", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_serverresponse_prototype_writeinformation_metadata); "node:http.ServerResponse.prototype.writeProcessing", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_writeprocessing_metadata); "node:http.IncomingMessage.prototype[\"@runtime:kAttachAbortSignal\"]", capture = public_name, constructible = true, spec = {name = "kAttachAbortSignal", length = 0}, emit = metadata(realm_http_symbol_attach_public); "node:http.IncomingMessage.prototype[\"@runtime:kDetachAbortSignal\"]", capture = public_name, constructible = true, spec = {name = "kDetachAbortSignal", length = 0}, emit = metadata(realm_http_symbol_detach_public); "node:http.OutgoingMessage.prototype[\"@runtime:nodejs.rejection\"]", capture = public_name, constructible = true, spec = {name = "destroy", length = 0}, emit = metadata(realm_http_symbol_rejection_public); })] export crate::object::node_http_prototypes::js_node_http_method_fallback, 3; with_declared(3))
 }
 
 /// Build `kind`'s prototype for `constructor`: born on its layout, every slot
@@ -211,10 +223,10 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
         fill(name, value);
     };
     let accessor = #[inline(always)] |name: &'static str, setter: bool| {
-        let get = named_closure(&scope, im_getter_info(name).unwrap_or(crate::fn_info!(#[realm(realm_decl! { "node:http.IncomingMessage.prototype.headersDistinct.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headersdistinct_get_name_metadata); "node:http.IncomingMessage.prototype.trailersDistinct.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailersdistinct_get_name_metadata); "node:http.OutgoingMessage.prototype.closed.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_closed_get_name_metadata); "node:http.OutgoingMessage.prototype.connection.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_connection_get_name_metadata); "node:http.OutgoingMessage.prototype.errored.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_errored_get_name_metadata); "node:http.OutgoingMessage.prototype.headersSent.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_headerssent_get_name_metadata); "node:http.OutgoingMessage.prototype.socket.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_socket_get_name_metadata); "node:http.OutgoingMessage.prototype.writableCorked.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writablecorked_get_name_metadata); "node:http.OutgoingMessage.prototype.writableEnded.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writableended_get_name_metadata); "node:http.OutgoingMessage.prototype.writableFinished.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writablefinished_get_name_metadata); "node:http.OutgoingMessage.prototype.writableHighWaterMark.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writablehighwatermark_get_name_metadata); "node:http.OutgoingMessage.prototype.writableLength.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writablelength_get_name_metadata); "node:http.OutgoingMessage.prototype.writableNeedDrain.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writableneeddrain_get_name_metadata); "node:http.OutgoingMessage.prototype.writableObjectMode.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writableobjectmode_get_name_metadata); })] export crate::object::node_http_prototypes::http_getter_thunk, 0)), name, 0);
+        let get = named_closure(&scope, im_getter_info(name).unwrap_or(crate::fn_info!(#[realm(realm_decl! { "node:http.IncomingMessage.prototype.headersDistinct.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headersdistinct_get_name_metadata); "node:http.IncomingMessage.prototype.trailersDistinct.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailersdistinct_get_name_metadata); "node:http.OutgoingMessage.prototype.closed.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_closed_get_name_metadata); "node:http.OutgoingMessage.prototype.connection.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_connection_get_name_metadata); "node:http.OutgoingMessage.prototype.errored.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_errored_get_name_metadata); "node:http.OutgoingMessage.prototype.headersSent.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_headerssent_get_name_metadata); "node:http.OutgoingMessage.prototype.socket.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_socket_get_name_metadata); "node:http.OutgoingMessage.prototype.writableCorked.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writablecorked_get_name_metadata); "node:http.OutgoingMessage.prototype.writableEnded.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writableended_get_name_metadata); "node:http.OutgoingMessage.prototype.writableFinished.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writablefinished_get_name_metadata); "node:http.OutgoingMessage.prototype.writableHighWaterMark.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writablehighwatermark_get_name_metadata); "node:http.OutgoingMessage.prototype.writableLength.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writablelength_get_name_metadata); "node:http.OutgoingMessage.prototype.writableNeedDrain.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writableneeddrain_get_name_metadata); "node:http.OutgoingMessage.prototype.writableObjectMode.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_writableobjectmode_get_name_metadata); })] export crate::object::node_http_prototypes::http_getter_thunk, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR))), name, 0);
         let get = scope.root_nanbox_f64(get);
         let set = if setter {
-            named_closure(&scope, crate::fn_info!(#[realm(realm_decl! { "node:http.IncomingMessage.prototype.connection.<set>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_connection_get_name_metadata); "node:http.IncomingMessage.prototype.headers.<set>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headers_get_name_metadata); "node:http.IncomingMessage.prototype.headersDistinct.<set>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headersdistinct_get_name_metadata); "node:http.IncomingMessage.prototype.trailers.<set>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailers_get_name_metadata); "node:http.IncomingMessage.prototype.trailersDistinct.<set>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailersdistinct_get_name_metadata); "node:http.OutgoingMessage.prototype.connection.<set>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_connection_get_name_metadata); "node:http.OutgoingMessage.prototype.socket.<set>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_socket_get_name_metadata); })] export crate::object::node_http_prototypes::http_setter_thunk, 1), name, 1).to_bits()
+            named_closure(&scope, crate::fn_info!(#[realm(realm_decl! { "node:http.IncomingMessage.prototype.connection.<set>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_connection_get_name_metadata); "node:http.IncomingMessage.prototype.headers.<set>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headers_get_name_metadata); "node:http.IncomingMessage.prototype.headersDistinct.<set>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headersdistinct_get_name_metadata); "node:http.IncomingMessage.prototype.trailers.<set>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailers_get_name_metadata); "node:http.IncomingMessage.prototype.trailersDistinct.<set>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailersdistinct_get_name_metadata); "node:http.OutgoingMessage.prototype.connection.<set>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_connection_get_name_metadata); "node:http.OutgoingMessage.prototype.socket.<set>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_outgoingmessage_prototype_socket_get_name_metadata); })] export crate::object::node_http_prototypes::http_setter_thunk, 1; with_flags(crate::closure::FN_NON_CONSTRUCTOR)), name, 1).to_bits()
         } else {
             0
         };
@@ -260,14 +272,14 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
                 ("_writeRaw", 3),
                 ("_storeHeader", realm_node_http_outgoingmessage_prototype_storeheader_metadata!(length)),
                 ("setHeader", realm_http_set_header_public!(length)),
-                ("setHeaders", realm_node_http_outgoingmessage_prototype_setheaders_metadata!(length)),
-                ("appendHeader", realm_node_http_outgoingmessage_prototype_appendheader_metadata!(length)),
-                ("getHeader", realm_node_http_outgoingmessage_prototype_getheader_metadata!(length)),
-                ("getHeaderNames", realm_node_http_outgoingmessage_prototype_getheadernames_metadata!(length)),
+                ("setHeaders", realm_http_set_headers_public!(length)),
+                ("appendHeader", realm_http_append_header_public!(length)),
+                ("getHeader", realm_http_get_header_public!(length)),
+                ("getHeaderNames", realm_http_get_header_names_public!(length)),
                 ("getRawHeaderNames", realm_node_http_outgoingmessage_prototype_getrawheadernames_metadata!(length)),
-                ("getHeaders", realm_node_http_outgoingmessage_prototype_getheaders_metadata!(length)),
-                ("hasHeader", realm_node_http_outgoingmessage_prototype_hasheader_metadata!(length)),
-                ("removeHeader", realm_node_http_outgoingmessage_prototype_removeheader_metadata!(length)),
+                ("getHeaders", realm_http_get_headers_public!(length)),
+                ("hasHeader", realm_http_has_header_public!(length)),
+                ("removeHeader", realm_http_remove_header_public!(length)),
                 ("_implicitHeader", realm_node_http_outgoingmessage_prototype_implicitheader_metadata!(length)),
             ] {
                 method(name, length);
@@ -282,7 +294,7 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
                 ("_finish", realm_node_http_outgoingmessage_prototype_finish_metadata!(length)),
                 ("_flush", realm_node_http_outgoingmessage_prototype_flush_metadata!(length)),
                 ("_flushOutput", realm_node_http_outgoingmessage_prototype_flushoutput_metadata!(length)),
-                ("flushHeaders", realm_node_http_outgoingmessage_prototype_flushheaders_metadata!(length)),
+                ("flushHeaders", realm_http_flush_headers_public!(length)),
                 ("pipe", realm_node_http_outgoingmessage_prototype_pipe_metadata!(length)),
             ] {
                 method(name, length);
@@ -407,7 +419,7 @@ fn native_receiver(receiver: f64) -> Option<f64> {
 /// checks the exact payload vtable before dereferencing Rust response data.
 /// Method lookup already chose the body, and the operation keeps its normal
 /// observable reads. No prototype chain or key list is searched here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_layout_receiver(receiver: f64) -> i32 {
     let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)
     else {
@@ -438,7 +450,7 @@ unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {
 /// Complete fallback for HTTP methods whose receiver is outside the direct
 /// response layout: dispatch by name to the native object `this` carries. Chainable methods return the receiver, as
 /// node returns `this`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_method_fallback(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -490,7 +502,7 @@ pub extern "C" fn js_node_http_method_fallback(
 /// Calling it runs the native method on its `this`
 /// ([`js_node_http_method_fallback`] for a handle), never the receiver's own
 /// replacement. `undefined` when neither prototype defines `name` as a method.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_prototype_method(
     outgoing_only: i32,
     name_ptr: *const u8,
@@ -594,10 +606,10 @@ extern "C" fn http_getter_thunk(
     }
 }
 
-#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_CONNECTION_GET_INFO = crate::object::node_http_prototypes::im_connection_get, 0); realm { "node:http.IncomingMessage.prototype.connection.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_connection_get_name_metadata); } }
-#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_HEADERS_GET_INFO = crate::object::node_http_prototypes::im_headers_get, 0); realm { "node:http.IncomingMessage.prototype.headers.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headers_get_name_metadata); } }
-#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_SIGNAL_GET_INFO = crate::object::node_http_prototypes::im_signal_get, 0); realm { "node:http.IncomingMessage.prototype.signal.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_signal_get_name_metadata); } }
-#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_TRAILERS_GET_INFO = crate::object::node_http_prototypes::im_trailers_get, 0); realm { "node:http.IncomingMessage.prototype.trailers.<get>", capture = property_key, constructible = true, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailers_get_name_metadata); } }
+#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_CONNECTION_GET_INFO = crate::object::node_http_prototypes::im_connection_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.connection.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_connection_get_name_metadata); } }
+#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_HEADERS_GET_INFO = crate::object::node_http_prototypes::im_headers_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.headers.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headers_get_name_metadata); } }
+#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_SIGNAL_GET_INFO = crate::object::node_http_prototypes::im_signal_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.signal.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_signal_get_name_metadata); } }
+#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_TRAILERS_GET_INFO = crate::object::node_http_prototypes::im_trailers_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.trailers.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailers_get_name_metadata); } }
 
 /// `IncomingMessage.prototype`'s own getters, each its own body. A heap
 /// message answers as node's getter does; a numeric handle (an HTTP/2
@@ -889,7 +901,7 @@ extern "C" fn http_setter_thunk(
 ///
 /// # Safety
 /// FFI entry: `this` and `req` are live JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_init(this: f64, req: f64) {
     message_init(this, Some(req));
 }
@@ -901,7 +913,7 @@ pub unsafe extern "C" fn js_node_http_server_response_init(this: f64, req: f64) 
 ///
 /// # Safety
 /// FFI entry: `this` is a live JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_outgoing_message_init(this: f64) {
     message_init(this, None);
 }
@@ -914,7 +926,7 @@ pub unsafe extern "C" fn js_node_http_outgoing_message_init(this: f64) {
 ///
 /// # Safety
 /// `this` and `socket` are live JavaScript values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_init(this: f64, socket: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
@@ -1035,12 +1047,19 @@ unsafe fn incoming_init(
             b"Cannot set properties of undefined (setting 'readingMore')".as_slice()
         });
     }
-    crate::runtime_state_key::js_runtime_state_key_set(
+    // The sealed `%ReadableStatePrototype%` setter, when the state's shape
+    // proves it is the one the [[Set]] reaches; otherwise the [[Set]].
+    if !crate::node_stream::set_reading_more_on_sealed_state(
         state.get_nanbox_f64(),
-        b"readingMore".as_ptr(),
-        11,
         bool_value(true),
-    );
+    ) {
+        crate::runtime_state_key::js_runtime_state_key_set(
+            state.get_nanbox_f64(),
+            b"readingMore".as_ptr(),
+            11,
+            bool_value(true),
+        );
+    }
     let one_pass = on_layout && parsed.is_some();
     // Every value is allocated before the first store, so the stores below
     // allocate nothing on the layout path and the object does not move.
@@ -1174,19 +1193,20 @@ unsafe fn incoming_init(
     one_pass
 }
 
-/// Is `obj` exactly on the request layout's keys (born on it, or on its keys
-/// under a derived chain; no shadow bit), so each of its keys names its slot?
+/// Is `obj` on the request layout's keys (born on it, on its keys under a
+/// derived chain, or on keys added after them; no shadow bit), so each of
+/// the layout's keys names its slot?
 ///
 /// # Safety
 /// `obj` is a live object header.
 #[inline]
 unsafe fn on_incoming_layout(obj: *const ObjectHeader) -> bool {
-    // Born on the layout and still on it: one compare.
-    if (*obj).parent_class_id == layouts::INCOMING_MESSAGE::WORD {
-        return true;
-    }
-    crate::node_stream::instance_birth::instance_layout(obj)
-        .is_some_and(|desc| (*desc).layout_id == layouts::INCOMING_MESSAGE::WORD)
+    // Born on the layout and still on it, or on a shape that descends from
+    // it by key adds (`req[sym] = v`), whose record names it as its runtime
+    // base: the layout's keys keep their slots. A shadowed word (overflow
+    // or attribute variant) declines.
+    crate::object::shapes::runtime_base_of_word((*obj).parent_class_id)
+        == layouts::INCOMING_MESSAGE::WORD
 }
 
 /// The word in `slot` of a request on its layout ([`on_incoming_layout`]),
@@ -1258,13 +1278,43 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
                 )
             })
     };
+    // A run of stores with no program code between them, in the layout's
+    // key order, on an object still on the layout whose every key from the
+    // run's first slot on (and the late `_eventsCount`) is the hole: each
+    // store creates its key at the end of node's order or overwrites a key
+    // the constructor created, so it is its slot's alone (`incoming_init`'s
+    // `in_order`). Decided once per run ([`decide`]); a read that may run
+    // program code ends the run.
+    let in_order = std::cell::Cell::new(false);
+    let decide = |from: u32| {
+        let fresh = on_layout()
+            && crate::object::field_get_set::runtime_read_site::object_receiver(
+                this.get_nanbox_f64(),
+            )
+            .is_some_and(|obj| {
+                let fields =
+                    (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+                *fields.add(emitter_slot::EVENTS_COUNT as usize) == crate::value::TAG_HOLE
+                    && (from..=s::STATUS_CODE)
+                        .all(|slot| *fields.add(slot as usize) == crate::value::TAG_HOLE)
+            });
+        in_order.set(fresh);
+    };
     let put = |slot: u32, name: &'static [u8], value: f64| {
         let obj =
             crate::object::field_get_set::runtime_read_site::object_receiver(this.get_nanbox_f64())
                 .expect("a live response");
         let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-        if on_layout() && *fields.add(slot as usize) == crate::value::TAG_HOLE {
-            crate::node_stream::instance_birth::birth_store(obj, slot, value);
+        if in_order.get() {
+            crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
+        } else if on_layout() {
+            if *fields.add(slot as usize) == crate::value::TAG_HOLE {
+                crate::node_stream::instance_birth::birth_store(obj, slot, value);
+            } else {
+                // A key the constructor created on the layout: an own,
+                // writable data property, so `[[Set]]` writes its slot.
+                crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
+            }
         } else {
             crate::runtime_state_key::js_runtime_state_key_set(
                 this.get_nanbox_f64(),
@@ -1277,14 +1327,34 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     let f = bool_value(false);
     let t = bool_value(true);
     let null = f64::from_bits(crate::value::TAG_NULL);
-    // EventEmitter.init.
+    // OutgoingMessage presets `_events` (`this._events ??= { ... }`), so
+    // EventEmitter.init leaves `_eventsCount` to the first listener.
     if on_layout() {
-        let events = crate::node_stream::new_events_object();
+        let events = crate::node_stream::new_stream_events_object(
+            crate::node_stream::StreamEvents::Outgoing,
+        );
+        decide(emitter_slot::EVENTS);
         put(emitter_slot::EVENTS, b"_events", events);
-        put(emitter_slot::EVENTS_COUNT, b"_eventsCount", 0.0);
         put(emitter_slot::MAX_LISTENERS, b"_maxListeners", undefined());
     } else {
-        crate::node_stream::init_event_emitter_state(this.get_nanbox_f64());
+        // SAFETY: a live receiver and a static key.
+        let current = unsafe {
+            crate::runtime_state_key::js_runtime_state_key_get(
+                this.get_nanbox_f64(),
+                b"_events".as_ptr(),
+                7,
+            )
+        };
+        let current = JSValue::from_bits(current.to_bits());
+        if current.is_undefined() || current.is_null() {
+            let events = crate::node_stream::new_stream_events_object(
+                crate::node_stream::StreamEvents::Outgoing,
+            );
+            put(emitter_slot::EVENTS, b"_events", events);
+        }
+        // The shape-mode bit waits for the native payload (it holds the
+        // state record): `js_node_http_response_enter_shape_mode`.
+        crate::node_stream::init_event_emitter_fields(this.get_nanbox_f64(), None);
     }
     // OutgoingMessage's fields, in its constructor's order.
     let output = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
@@ -1345,8 +1415,11 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
             undefined()
         }
     };
+    // A read of `req` may run program code: it ends the run.
+    in_order.set(false);
     let method = field_of(req.get_nanbox_f64(), b"method");
     let head = string_text(method).is_some_and(|m| m == "HEAD");
+    decide(s::REQ);
     if head {
         put(s::HAS_BODY, b"_hasBody", f);
     }
@@ -1354,6 +1427,7 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     put(s::SEND_DATE, b"sendDate", t);
     put(s::SENT100, b"_sent100", f);
     put(s::EXPECT_CONTINUE, b"_expect_continue", f);
+    in_order.set(false);
     let major = field_of(req.get_nanbox_f64(), b"httpVersionMajor");
     let minor = field_of(req.get_nanbox_f64(), b"httpVersionMinor");
     let below_one = |v: f64| {
@@ -1407,7 +1481,7 @@ fn string_text(value: f64) -> Option<String> {
 ///
 /// # Safety
 /// FFI entry: `proto` and `req` are live JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let req = scope.root_nanbox_f64(req);
@@ -1438,7 +1512,7 @@ pub unsafe extern "C" fn js_node_http_server_response_birth(proto: f64, req: f64
 ///
 /// # Safety
 /// FFI entry: every argument is a live JS value; `raw_headers` is an array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_create(proto: f64) -> f64 {
     let proto = if JSValue::from_bits(proto.to_bits()).is_pointer() {
         proto
@@ -1462,7 +1536,7 @@ pub unsafe extern "C" fn js_node_http_incoming_message_create(proto: f64) -> f64
 ///
 /// # Safety
 /// FFI entry: every argument is a live JS value; `raw_headers` is an array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_birth(
     this: f64,
     socket: f64,
@@ -1522,7 +1596,7 @@ pub unsafe extern "C" fn js_node_http_incoming_message_birth(
 /// node's `IncomingMessage.prototype.signal` getter: `this[kAbortController]`,
 /// created on first read, and its signal.
 fn message_signal(receiver: f64) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_abort_controller_new() -> *mut ObjectHeader;
         fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader;
     }
@@ -1565,9 +1639,9 @@ fn message_signal(receiver: f64) -> f64 {
 ///
 /// # Safety
 /// FFI entry: `this` is a live JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_abort_signal(this: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_abort_controller_abort(controller: *mut ObjectHeader);
     }
     if crate::object::field_get_set::runtime_read_site::object_receiver(this).is_none() {
@@ -1673,6 +1747,136 @@ mod tests {
     }
     fn no_methods(_: &mut crate::native_payload::PayloadPrototype) {}
 
+    /// A program key add (`res.write = f`) moves the response to a dynamic
+    /// shape whose record names the response layout as its runtime base:
+    /// the payload is still read from its fixed slot, no key lookup.
+    #[test]
+    fn a_program_key_add_keeps_the_response_layout_as_runtime_base() {
+        on_a_fresh_thread(|| unsafe {
+            static FAMILY: crate::native_payload::NativePayloadFamily =
+                crate::native_payload::NativePayloadFamily {
+                    class_id: crate::native_class_ids::HTTP_SERVER_RESPONSE,
+                    links_owner: false,
+                    name: "ServerResponse",
+                    constructor_export: None,
+                    constructor_length: 0,
+                    install_prototype: no_methods,
+                };
+            let _no_move = crate::gc::GcSuppressScope::new();
+            let proto = super::ensure_http_prototype(super::HttpProto::ServerResponse);
+            let req = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
+            let res = super::js_node_http_server_response_birth(proto, req);
+            let obj = (res.to_bits() & POINTER_MASK) as usize;
+            assert!(crate::native_payload::attach_to_object(
+                res, &FAMILY, 7u64, 0
+            ));
+            let born = (*(obj as *const ObjectHeader)).parent_class_id;
+            let cell = crate::native_payload::payload_cell_of_object(obj as *const ObjectHeader);
+            assert!(cell.is_some());
+            crate::object::js_object_set_field_by_name(
+                obj as *mut ObjectHeader,
+                (atom("perryAddedKey") & POINTER_MASK) as *const crate::StringHeader,
+                3.0,
+            );
+            let word = (*(obj as *const ObjectHeader)).parent_class_id;
+            assert_ne!(word, born, "the add leaves the response layout's word");
+            assert_eq!(
+                crate::object::shapes::runtime_base_of_word(word),
+                crate::object::runtime_layouts::SERVER_RESPONSE::WORD,
+                "the added-to shape names the response layout as its base"
+            );
+            assert_eq!(
+                crate::native_payload::payload_cell_of_object(obj as *const ObjectHeader),
+                cell,
+                "the payload is read from the base layout's slot"
+            );
+            assert_eq!(get(obj, "perryAddedKey"), 3.0f64.to_bits());
+            assert_eq!(get(obj, "statusCode"), 200.0f64.to_bits());
+            // An ordinary object with other keys has no base.
+            let plain = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
+            let p = (plain.to_bits() & POINTER_MASK) as usize;
+            crate::object::js_object_set_field_by_name(
+                p as *mut ObjectHeader,
+                (atom("perryAddedKey") & POINTER_MASK) as *const crate::StringHeader,
+                1.0,
+            );
+            assert_eq!(
+                crate::object::shapes::runtime_base_of_word(
+                    (*(p as *const ObjectHeader)).parent_class_id
+                ),
+                0
+            );
+        });
+    }
+
+    /// A native payload birth (`native_payload::alloc`) is born with the
+    /// payload as key 0 in slot 0: its record states the payload-birth
+    /// lineage (`shapes::payload_slot_of_word` answers slot 0), still after a
+    /// program key add, and the reader answers from that slot. A payload
+    /// attached after another key is not key 0: no lineage, found by key.
+    #[test]
+    fn a_native_payload_birth_reads_its_payload_from_slot_zero() {
+        on_a_fresh_thread(|| unsafe {
+            static FAMILY: crate::native_payload::NativePayloadFamily =
+                crate::native_payload::NativePayloadFamily {
+                    class_id: crate::native_class_ids::CRYPTO_HASH,
+                    links_owner: false,
+                    name: "PayloadBirthProbe",
+                    constructor_export: None,
+                    constructor_length: 0,
+                    install_prototype: no_methods,
+                };
+            let _no_move = crate::gc::GcSuppressScope::new();
+            let slot_of = |obj: usize| {
+                crate::object::shapes::payload_slot_of_word(
+                    crate::object::layout_desc::layout_id_of_word(
+                        (*(obj as *const ObjectHeader)).parent_class_id,
+                    ),
+                )
+            };
+            let born = crate::native_payload::alloc(&FAMILY, 7u64, 0, &[]);
+            let obj = (born.to_bits() & POINTER_MASK) as usize;
+            assert_eq!(slot_of(obj), Some(0), "a payload birth states slot 0");
+            let slot0 = *((obj + std::mem::size_of::<ObjectHeader>()) as *const u64);
+            let cell = crate::native_payload::payload_cell_of_object(obj as *const ObjectHeader)
+                .expect("the birth owns its cell");
+            assert_eq!(slot0 & POINTER_MASK, cell as u64, "slot 0 holds the cell");
+            assert_eq!(
+                crate::object::shapes::runtime_base_of_word(
+                    (*(obj as *const ObjectHeader)).parent_class_id
+                ),
+                0,
+                "the lineage names no runtime layout"
+            );
+            crate::object::js_object_set_field_by_name(
+                obj as *mut ObjectHeader,
+                (atom("perryAddedKey") & POINTER_MASK) as *const crate::StringHeader,
+                3.0,
+            );
+            assert_eq!(slot_of(obj), Some(0), "an add keeps the lineage");
+            assert_eq!(
+                crate::native_payload::payload_cell_of_object(obj as *const ObjectHeader),
+                Some(cell)
+            );
+            assert_eq!(get(obj, "perryAddedKey"), 3.0f64.to_bits());
+
+            // A payload attached after a program key: key 1, no lineage.
+            let plain = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
+            let p = (plain.to_bits() & POINTER_MASK) as usize;
+            crate::object::js_object_set_field_by_name(
+                p as *mut ObjectHeader,
+                (atom("perryFirstKey") & POINTER_MASK) as *const crate::StringHeader,
+                1.0,
+            );
+            assert!(crate::native_payload::attach_to_object(plain, &FAMILY, 9u64, 0));
+            assert_eq!(slot_of(p), None, "the payload is not key 0");
+            assert!(
+                crate::native_payload::payload_cell_of_object(p as *const ObjectHeader).is_some(),
+                "found by key"
+            );
+        });
+    }
+
     /// The response layout lists the payload key: the attach fills its slot,
     /// and the response stays on its layout (no key-add transition).
     #[test]
@@ -1740,6 +1944,10 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "node_http_status_order_tests.rs"]
+mod status_order_tests;
 
 #[cfg(test)]
 mod incoming_init_tests {

@@ -5,7 +5,7 @@ use jni::JValue;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: usize) -> *const u8;
     fn js_nanbox_string(ptr: *const u8) -> f64;
 }
@@ -622,7 +622,7 @@ pub fn notification_on_tap(callback: f64) {
 /// (from the TS surface) is always `undefined` for #97 because
 /// action-button registration isn't wired yet — same shape as the Apple
 /// side.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationTap(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -705,7 +705,7 @@ pub fn notification_on_background_receive(callback: f64) {
 
 /// JNI: FCM device token (#95). Looks up the registered remote-token
 /// callback and invokes it with the token NaN-boxed string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationToken(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -729,7 +729,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationToken(
 /// JNI: FCM foreground push (#95). Parses the JSON payload via the runtime's
 /// `js_json_parse` to produce a Perry object, then invokes the registered
 /// receive callback with it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationReceive(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -743,7 +743,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationReceive(
         let rust_str = payload_json.try_to_string(env).unwrap_or_default();
         let bytes = rust_str.as_bytes();
 
-        extern "C" {
+        unsafe extern "C" {
             fn js_json_parse(text_ptr: *const u8) -> u64;
         }
         let payload_value = unsafe {
@@ -764,7 +764,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationReceive(
 /// Promise actually settling (no UIBackgroundFetchResult equivalent on
 /// Android), so deeply-nested awaits past the pump's drain may be cut off
 /// when the OS suspends the process; v1 limitation, document for users.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationBackgroundReceive(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -778,7 +778,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationBackgroundRec
         let rust_str = payload_json.try_to_string(env).unwrap_or_default();
         let bytes = rust_str.as_bytes();
 
-        extern "C" {
+        unsafe extern "C" {
             fn js_json_parse(text_ptr: *const u8) -> u64;
             fn js_promise_run_microtasks() -> i32;
         }
@@ -812,7 +812,7 @@ pub fn notification_schedule_interval(
     seconds: f64,
     repeats: f64,
 ) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_is_truthy(value: f64) -> i32;
     }
     let repeats_bool = unsafe { js_is_truthy(repeats) != 0 };
@@ -902,7 +902,7 @@ pub fn notification_schedule_location(
     _lon: f64,
     _radius: f64,
 ) {
-    extern "C" {
+    unsafe extern "C" {
         fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
     }
     unsafe {

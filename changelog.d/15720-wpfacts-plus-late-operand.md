@@ -1,0 +1,1 @@
+Fix: a `+` that mixes a String with a value the whole-program facts reach later (`"g" + i` inside a guarded branch, a `for` condition) is known to give a String again; the facts no longer type its result as a Number.

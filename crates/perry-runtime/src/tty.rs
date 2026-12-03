@@ -451,7 +451,7 @@ fn set_fd_raw_mode(_fd: i32, _enabled: bool) -> bool {
 // ---------------------------------------------------------------------------
 
 /// `tty.isatty(fd)` — return 1 if the fd refers to a terminal.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_isatty(fd: f64) -> f64 {
     let Some(fd_i) = tty_isatty_fd_arg(fd) else {
         return TAG_FALSE_F64;
@@ -715,7 +715,7 @@ fn validate_color_count(count: f64) -> f64 {
 }
 
 /// Node-compatible `tty.WriteStream.prototype.getColorDepth([env])`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_get_color_depth(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -731,7 +731,7 @@ pub extern "C" fn js_tty_write_stream_get_color_depth(
 }
 
 /// Node-compatible `tty.WriteStream.prototype.hasColors([count][, env])`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_has_colors(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -980,7 +980,7 @@ pub(crate) fn tty_listener_remove_all_value() -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_read_stream_new(fd: f64) -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     crate::snap_census::record_input_value("native_resource.tty_stream", &fd);
@@ -1000,7 +1000,7 @@ pub extern "C" fn js_tty_read_stream_new(fd: f64) -> f64 {
     ptr_value(obj)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_new(fd: f64) -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     crate::snap_census::record_input_value("native_resource.tty_stream", &fd);
@@ -1030,7 +1030,7 @@ pub(crate) fn is_tty_stream_instance(value: f64, class_name: &str) -> bool {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_read_stream_set_raw_mode(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1089,7 +1089,7 @@ fn write_control_sequence(sequence: String, this: crate::closure::JsThis) -> f64
     js_bool(write_all_fd(current_fd(1, this), sequence.as_bytes()))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_cursor_to(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1108,7 +1108,7 @@ pub extern "C" fn js_tty_write_stream_cursor_to(
     write_control_sequence(sequence, this)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_move_cursor(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1132,7 +1132,7 @@ pub extern "C" fn js_tty_write_stream_move_cursor(
     write_control_sequence(sequence, this)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_clear_line(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1147,7 +1147,7 @@ pub extern "C" fn js_tty_write_stream_clear_line(
     write_control_sequence(format!("\x1b[{}K", mode), this)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_clear_screen_down(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1180,7 +1180,7 @@ pub(crate) fn refresh_write_stream_size(obj: *mut ObjectHeader, fd: i32) {
     crate::object::js_object_set_field_by_name(obj, named_key(b"rows"), rows as f64);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_get_window_size(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1203,7 +1203,7 @@ pub extern "C" fn js_tty_write_stream_get_window_size(
     f64::from_bits(JSValue::pointer(arr as *const u8).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_refresh_size(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1227,7 +1227,7 @@ fn register_resize_callback(callback: i64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_on(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1243,7 +1243,7 @@ pub extern "C" fn js_tty_write_stream_on(
     this_value(this)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_remove_listener(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1256,7 +1256,7 @@ pub extern "C" fn js_tty_write_stream_remove_listener(
     this_value(this)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_write_stream_remove_all_listeners(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1290,7 +1290,7 @@ pub fn throw_tty_init_failed() -> ! {
 /// Per Node's docs these are `true` when the stream is a TTY and
 /// `undefined` otherwise (intentionally — it's a presence test). This
 /// differs from `tty.isatty(fd)`, which always returns a boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdin_isatty() -> f64 {
     if isatty_impl(0) {
         f64::from_bits(0x7FFC_0000_0000_0004) // TAG_TRUE
@@ -1298,7 +1298,7 @@ pub extern "C" fn js_process_stdin_isatty() -> f64 {
         f64::from_bits(0x7FFC_0000_0000_0001) // TAG_UNDEFINED
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdout_isatty() -> f64 {
     if isatty_impl(1) {
         f64::from_bits(0x7FFC_0000_0000_0004)
@@ -1306,7 +1306,7 @@ pub extern "C" fn js_process_stdout_isatty() -> f64 {
         f64::from_bits(0x7FFC_0000_0000_0001)
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stderr_isatty() -> f64 {
     if isatty_impl(2) {
         f64::from_bits(0x7FFC_0000_0000_0004)
@@ -1317,7 +1317,7 @@ pub extern "C" fn js_process_stderr_isatty() -> f64 {
 
 /// `process.stdout.columns` — terminal width in cells, or `undefined`
 /// when stdout isn't a TTY.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdout_columns() -> f64 {
     match winsize_impl(1) {
         Some((cols, rows)) => {
@@ -1331,7 +1331,7 @@ pub extern "C" fn js_process_stdout_columns() -> f64 {
 
 /// `process.stdout.rows` — terminal height in cells, or `undefined`
 /// when stdout isn't a TTY.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdout_rows() -> f64 {
     match winsize_impl(1) {
         Some((cols, rows)) => {
@@ -1346,7 +1346,7 @@ pub extern "C" fn js_process_stdout_rows() -> f64 {
 /// `process.stdout.on(event, cb)` — currently only handles `'resize'`,
 /// which installs SIGWINCH and stashes the callback. Other events are
 /// silently ignored (they're not currently supported on stdout).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdout_on(event_ptr: *const StringHeader, callback: i64) -> f64 {
     if event_ptr.is_null() {
         return crate::os_hook_slots::js_process_stdout();
@@ -1366,7 +1366,7 @@ pub extern "C" fn js_process_stdout_on(event_ptr: *const StringHeader, callback:
 /// Drain the resize-pending flag and fire the registered resize
 /// callback. Called from the event-loop pump on every tick. Returns
 /// the number of callbacks fired (0 or 1).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tty_resize_drain() -> i32 {
     if !RESIZE_PENDING.swap(false, Ordering::AcqRel) {
         return 0;

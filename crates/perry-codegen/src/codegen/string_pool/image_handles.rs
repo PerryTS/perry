@@ -33,6 +33,21 @@ pub(super) fn emit_runtime_boxed_image_handle(blk: &mut LlBlock, entry: &StringE
     blk.call(DOUBLE, "js_nanbox_string", &[(I64, &handle)])
 }
 
+pub(super) fn emit_pool_handle_store(blk: &mut LlBlock, value: &str, slot: &str, image_leaf: bool) {
+    if cfg!(feature = "native-frontend-host") && !image_leaf {
+        // Pool atoms are managed allocations under the external heap. Publish
+        // their boxed STRING_TAG word as a precise global root before another
+        // pool allocation can collect. Registration performs the root barrier.
+        crate::expr::emit_root_nanbox_store_on_block(blk, value, slot);
+        let address = blk.ptrtoint(slot, I64);
+        blk.call_void("js_gc_register_global_root", &[(I64, &address)]);
+    } else {
+        // Genuine image leaves and standalone longlived pool atoms retain
+        // their existing lifetime; neither needs a managed global root.
+        blk.store(DOUBLE, value, slot);
+    }
+}
+
 pub(super) fn emit_prepare_agent_strings(
     llmod: &mut LlModule,
     agent_strings_name: &str,

@@ -163,16 +163,14 @@ impl Model {
         }
     }
 
-    /// #13645: the program facts array iteration rests on, each `None` when
-    /// compiled code never breaks it. `.0`: an array's `@@iterator` may not
-    /// be the builtin (a write under `Symbol.iterator`, `__proto__` or any
-    /// key on a builtin prototype or ⊤, [`Model::array_member_write`], or an
-    /// Array subclass that defines a computed or `@@iterator` member).
-    /// `.1`: `%ArrayIteratorPrototype%` or a prototype on its chain may gain
-    /// or change `next` or `return` (a write under one of them or under any
-    /// key, or a prototype change, on a builtin prototype (they collapse
-    /// into `ObjectProto`) or ⊤).
-    pub fn array_iteration_writes(&self) -> (Option<String>, Option<String>) {
+    /// The writes onto the builtin prototypes or ⊤ among
+    /// [`Model::array_iteration_writes`] (reason ids): `.0` one that may
+    /// change `%Array.prototype%[@@iterator]` (under `Symbol.iterator`,
+    /// `__proto__` or any key), `.1` one that may change `next` or `return`
+    /// on `%ArrayIteratorPrototype%`'s chain. Of all writes, only these
+    /// reach the `@@iterator` an Array born with `%Array.prototype%`
+    /// inherits (rule RP2, `Model::record_entry_holds`).
+    pub(crate) fn array_proto_iteration_writes(&self) -> (Option<u32>, Option<u32>) {
         let objproto = self.tok_index.get(&TokKind::ObjectProto).copied();
         let mut member: Option<u32> = None;
         let mut close: Option<u32> = None;
@@ -194,6 +192,20 @@ impl Model {
                 first(&mut member, r);
             }
         }
+        (member, close)
+    }
+
+    /// #13645: the program facts array iteration rests on, each `None` when
+    /// compiled code never breaks it. `.0`: an array's `@@iterator` may not
+    /// be the builtin (a write under `Symbol.iterator`, `__proto__` or any
+    /// key on a builtin prototype or ⊤, [`Model::array_member_write`], or an
+    /// Array subclass that defines a computed or `@@iterator` member).
+    /// `.1`: `%ArrayIteratorPrototype%` or a prototype on its chain may gain
+    /// or change `next` or `return` (a write under one of them or under any
+    /// key, or a prototype change, on a builtin prototype (they collapse
+    /// into `ObjectProto`) or ⊤).
+    pub fn array_iteration_writes(&self) -> (Option<String>, Option<String>) {
+        let (member, close) = self.array_proto_iteration_writes();
         let keyed = self
             .array_keyed_stores
             .iter()
@@ -235,7 +247,8 @@ impl Model {
     /// ([`Model::fnproto_write`], [`Model::fnproto_borrow_write`]). `key` `None`: an operation whose key the
     /// model does not keep (a definition, a deletion).
     pub fn note_fnproto_write(&mut self, t: Tok, key: Option<Key>, what: &str) {
-        // P-N1: whole program, ⊤ is never `%Object.prototype%`.
+        // P-N1: whole program, ⊤ is never `%Object.prototype%`, also when
+        // interpreted code may run (`Model::foreign_code`).
         if t == TOP && !self.foreign_code() {
             return;
         }
@@ -378,9 +391,24 @@ impl Model {
     /// does not model be a built-in prototype, a built-in constructor or the
     /// global object (premise P-N1, owner 2026-11-23: whole program, the
     /// program reaches an intrinsic only by its name, by a declared builtin
-    /// result or by modeled reflection).
+    /// result or by modeled reflection). Interpreted code is no foreign code
+    /// here (owner rule 2026-11-29: it never weakens a fact): an intrinsic it
+    /// hands back that the program then writes is the program's design flaw,
+    /// so a program write onto ⊤ writes no intrinsic while it may run. What
+    /// it writes itself is the DEC 150 summary node.
     pub(crate) fn foreign_code(&self) -> bool {
-        self.unit_mode || self.unseen_module_runs || self.interp_linked
+        self.unit_mode || self.unseen_module_runs
+    }
+
+    /// INTERP PREMISE (owner 2026-11-29): may code the analysis does not see
+    /// write a member of a builtin prototype, a namespace or a builtin
+    /// function value? Interpreted code (DEC 150) holds the realm but writes
+    /// no such member, ECMAScript intrinsic or host API alike; the runtime's
+    /// natives write none (closed world, owner 2026-11-14 and 2026-11-19).
+    /// Only another unit's code or an unseen module may, with the realm held.
+    /// Program stores stay exact (PSTORE, `native_written`).
+    pub(crate) fn unseen_builtin_writer(&self) -> bool {
+        self.realm_held && (self.unit_mode || self.unseen_module_runs)
     }
 
     /// Code other than the program and the runtime may name the realm: per
@@ -490,9 +518,14 @@ impl Model {
     /// are reported by label).
     #[track_caller]
     pub fn node_named(&mut self, label: &'static str, name: impl FnOnce() -> String) -> NodeId {
+        let shared = self.native_site_key(std::panic::Location::caller());
+        if let Some(n) = shared.and_then(|k| self.native_site_nodes.get(&k).copied()) {
+            return n;
+        }
         let id = self.nodes.len() as NodeId;
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
-            // Work bound: the program gets no facts (checked by the solver).
+            // Size bound of the precise solve: its owner switches to the
+            // finite fallback (`work_exceeded`).
             self.aborted = true;
         }
         self.nodes.push(Node::default());
@@ -526,7 +559,46 @@ impl Model {
         if self.relations.is_some() {
             self.node_names.push(name());
         }
+        if let Some(k) = shared {
+            self.native_site_nodes.insert(k, id);
+            self.nodes[id as usize].native_shared = true;
+        }
         id
+    }
+
+    /// NATIVE-SITE (widened): the key of a node a builtin model makes at
+    /// code position `at` (under `builtins/`) while it runs at a call past
+    /// the work bound: (call, position, how many the run made there
+    /// before). Every key is program text (the call's chain root is, by
+    /// MADEROOT) and code of this crate, so the nodes are finite past the
+    /// switch however many receivers reach the call. A node the solver
+    /// keys elsewhere (an instance's, a field's, a walk's) is made by code
+    /// outside `builtins/`: it gets no key.
+    fn native_site_key(
+        &mut self,
+        at: &'static std::panic::Location<'static>,
+    ) -> Option<(CallId, &'static str, u32, u32, u32)> {
+        let (call, made) = self.native_site.as_mut()?;
+        let f = at.file();
+        if !(f.contains("src/builtins/") || f.contains("src\\builtins\\")) {
+            return None;
+        }
+        let k = made.entry((f, at.line(), at.column())).or_insert(0);
+        let ord = *k;
+        *k += 1;
+        Some((*call, f, at.line(), at.column(), ord))
+    }
+
+    /// A builtin model's write of `Node::frame`: a node the widened runs at
+    /// its call share (NATIVE-SITE, `Node::native_shared`) is of no run
+    /// (frame 0: a marker entering it crosses as its family), as the runs
+    /// that share it may write different runs (a receiver family's home, a
+    /// caller's run).
+    pub(crate) fn set_native_frame(&mut self, n: NodeId, frame: u32) {
+        let node = &mut self.nodes[n as usize];
+        if !node.native_shared {
+            node.frame = frame;
+        }
     }
 
     /// `n` belongs to the body generation is walking.

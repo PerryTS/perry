@@ -252,8 +252,8 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
         out.push('\n');
     }
     out.push_str(&format!(
-        "# interp_guard {}\n",
-        pf.interp_guard.clone().unwrap_or_else(|| "none".into())
+        "# interp {}\n",
+        pf.interp.clone().unwrap_or_else(|| "none".into())
     ));
     if let Some(a) = &pf.activation {
         out.push_str(&format!("# activation {a}\n"));
@@ -341,6 +341,15 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
         let v = match &st.verdict {
             Verdict::OwnLength => "native:own-length".to_string(),
             Verdict::NativeMember => "native:member".to_string(),
+            Verdict::HostMember { nullable } => {
+                format!("host:member{}", if *nullable { "?" } else { "" })
+            }
+            Verdict::HostGet { nullable } => {
+                format!("host:get{}", if *nullable { "?" } else { "" })
+            }
+            Verdict::HostSet { nullable } => {
+                format!("host:set{}", if *nullable { "?" } else { "" })
+            }
             Verdict::T0Mono => "T0".to_string(),
             Verdict::T0Set => "T0set".to_string(),
             Verdict::E0 => "E0".to_string(),
@@ -499,7 +508,7 @@ pub fn module_digests(pf: &ProgramFacts) -> Vec<u64> {
             h
         })
         .collect();
-    let global = pf.interp_guard.clone().unwrap_or_default();
+    let global = pf.interp.clone().unwrap_or_default();
     let sab = pf.sabotage.clone().unwrap_or_default();
     seen.into_iter()
         .map(|ids| {

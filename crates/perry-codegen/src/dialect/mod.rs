@@ -28,11 +28,13 @@ use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 mod branch_meta;
 mod eh;
+#[cfg(test)]
 mod from_text;
 pub(crate) mod numbered;
 mod text;
 mod types;
 mod vector;
+#[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use from_text::{add_function_from_text, add_function_from_text_with};
 
@@ -61,7 +63,7 @@ pub(crate) mod tests;
 /// native path pre-declares every define before reading any body — calls to
 /// module-internal functions are forward references at module scope, exactly
 /// like registers are at function scope.
-#[allow(dead_code)] // retained as the text-path oracle for native-emission debugging
+#[cfg(test)] // retained as the text-path oracle for native-emission debugging
 pub(crate) fn predeclare_function_from_text<'ctx>(
     context: &'ctx Context,
     module: &Module<'ctx>,

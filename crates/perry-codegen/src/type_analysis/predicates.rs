@@ -26,14 +26,6 @@ use crate::type_analysis_net::{net_result_class, net_result_type};
 /// Pass `name = "Promise"` (etc.) to require the property-access form
 /// to actually name that built-in; the legacy `GlobalGet(_)` arm
 /// accepts any global because the original code never narrowed.
-// `dead_code` allow: the function survived an unresolved merge in
-// main (commit 9a9a233c's "fix: recognize global Promise static
-// calls" left HEAD/incoming markers in this file). The
-// `is_global_constructor_expr` helper added by the same commit
-// supersedes this one, but ripping it out is outside #516's
-// scope — leave the lingering definition with an allow so the
-// dead-code lint doesn't fail the build.
-#[allow(dead_code)]
 pub(crate) fn is_global_builtin_named(expr: &Expr, name: &str) -> bool {
     if matches!(expr, Expr::GlobalGet(_)) {
         return true;

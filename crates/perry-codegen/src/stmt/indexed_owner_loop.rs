@@ -479,7 +479,7 @@ fn numeric_function<'a>(
     ctx: &'a FnCtx<'_>,
     callee: &Expr,
 ) -> Option<&'a crate::codegen::FactsNumericFunction> {
-    if ctx.wpfacts_off || ctx.wpfacts.interp_guard {
+    if ctx.wpfacts_off {
         return None;
     }
     let id = match callee {
@@ -509,7 +509,7 @@ fn owner_proof<'a>(
     id: u32,
     kind: u8,
 ) -> Option<&'a crate::codegen::FactsIndexedOwner> {
-    if ctx.wpfacts_off || ctx.wpfacts.interp_guard {
+    if ctx.wpfacts_off {
         return None;
     }
     let p = ctx

@@ -4,23 +4,26 @@ use super::*;
 macro_rules! atom {
     ($string:ident, $atom:ident, $name:literal, $bytes:literal, $image_export:literal, $atom_export:literal) => {
         #[used(linker)]
-        #[cfg_attr(target_vendor = "apple", link_section = "__TEXT,__perry_strings")]
-        #[cfg_attr(target_os = "windows", link_section = ".perrystr$m")]
+        #[cfg_attr(
+            target_vendor = "apple",
+            unsafe(link_section = "__TEXT,__perry_strings")
+        )]
+        #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
         #[cfg_attr(
             not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-            link_section = "perry_strings"
+            unsafe(link_section = "perry_strings")
         )]
-        #[export_name = $image_export]
+        #[unsafe(export_name = $image_export)]
         static $string: ImageString<{ $bytes.len() }> = image(*$bytes);
         wasm_string_image!($string);
         #[used(linker)]
-        #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_atoms")]
-        #[cfg_attr(target_os = "windows", link_section = ".perryatm$m")]
+        #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+        #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
         #[cfg_attr(
             not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-            link_section = "perry_atoms"
+            unsafe(link_section = "perry_atoms")
         )]
-        #[export_name = $atom_export]
+        #[unsafe(export_name = $atom_export)]
         static $atom: StaticAtom = StaticAtom {
             hash: atom_hash($name),
             string: std::ptr::addr_of!($string.string),
@@ -274,7 +277,7 @@ atom!(
     "perry_atom_6173796e635265736f75726365"
 );
 
-runtime_layout!(READABLE_STATE_PROTO, 0x53500001, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [A0 => 58, A1 => 58, A2 => 58, A3 => 58, A4 => 58, A5 => 58, A6 => 58, A7 => 58, A8 => 58, A9 => 58, A10 => 58, A11 => 58, A12 => 58, A13 => 58, A14 => 58, A15 => 58, A60 => 58], realm = ["node:stream.Readable", "node:stream.Duplex", "node:stream.Transform", "node:stream.PassThrough"]);
+runtime_layout!(READABLE_STATE_PROTO, kind = 0, 0x53500001, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [A0 => 58, A1 => 58, A2 => 58, A3 => 58, A4 => 58, A5 => 58, A6 => 58, A7 => 58, A8 => 58, A9 => 58, A10 => 58, A11 => 58, A12 => 58, A13 => 58, A14 => 58, A15 => 58, A60 => 58], realm = ["node:stream.Readable", "node:stream.Duplex", "node:stream.Transform", "node:stream.PassThrough"]);
 runtime_layout!(WRITABLE_STATE_PROTO, 0x53500002, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [A0 => 58, A16 => 58, A17 => 58, A18 => 58, A3 => 58, A19 => 58, A10 => 58, A20 => 58, A7 => 58, A8 => 58, A9 => 58, A11 => 58, A12 => 58, A14 => 58, A21 => 58, A22 => 58], realm = ["node:stream.Writable", "node:stream.Duplex", "node:stream.Transform", "node:stream.PassThrough"]);
 runtime_layout!(EE_ASYNC_RESOURCE_PROTO, 0x53500008, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [A23 => 2, A46 => 2, A56 => 2, A57 => 26, A58 => 26, A59 => 26], realm = ["node:events.EventEmitterAsyncResource.prototype"]);
 

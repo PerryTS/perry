@@ -219,7 +219,7 @@ pub(super) fn walk_shapes(mut bits: u64, key: Option<&[u8]>) -> Option<([LayoutW
 }
 
 macro_rules! stream_birth_field {
-    ($stream:expr, $key:expr, $value:expr $(,)?) => {{
+    ($stream:expr_2021, $key:expr_2021, $value:expr_2021 $(,)?) => {{
         thread_local! {
             static SITE: $crate::node_stream::constructors::birth::BirthWriteSite =
                 const { $crate::node_stream::constructors::birth::BirthWriteSite::new() };

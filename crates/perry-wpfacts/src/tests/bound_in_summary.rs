@@ -82,7 +82,7 @@ fn a_bound_argument_made_in_a_summary_that_stays_local_is_proven() {
 
 fn run(src: &str, units: bool) -> ProgramFacts {
     let module = perry_parser::parse_typescript(src, "m.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "m", "m.ts").expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "m", "m.ts").expect("lowers"));
     let list = vec![("m.ts".to_string(), &hir)];
     match units {
         true => crate::compute(&list, &FactsConfig::default()),

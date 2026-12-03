@@ -397,7 +397,7 @@ mod platform_impl {
     /// Allocates a pty pair, forks with the slave as the child's controlling
     /// terminal (TERM set from `options.name`), and registers the
     /// reader/waiter threads with the reactor. Returns the IPty object.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_pty_spawn(file_bits: i64, args_bits: i64, opts_bits: i64) -> f64 {
         let file_val = f64::from_bits(file_bits as u64);
         let Some(file) = cp_value_to_string(file_val).filter(|s| !s.is_empty()) else {
@@ -618,7 +618,7 @@ mod platform_impl {
 
 /// PTYs require Unix or Windows ConPTY.
 #[cfg(not(any(unix, windows)))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_pty_spawn(_file_bits: i64, _args_bits: i64, _opts_bits: i64) -> f64 {
     crate::exception::throw_open(crate::child_process::cp_make_error(
         "node-pty: this platform does not support native PTYs",

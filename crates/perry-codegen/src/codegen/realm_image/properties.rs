@@ -1,10 +1,15 @@
 //! Own-property values and accessor pairs have one physical representation on
 //! objects and constructor bags. Property order is the RealmPlan's slot order.
-use perry_hir::realm_manifest::{RealmDeclaration, RealmProperty};
+use perry_hir::realm_manifest::RealmDeclaration;
+#[cfg(test)]
+use perry_hir::realm_manifest::RealmProperty;
 
+#[cfg(test)]
 use super::atoms::RealmAtoms;
+#[cfg(test)]
 use super::*;
 
+#[cfg(test)]
 pub(crate) fn emit_values(
     module: &mut LlModule,
     name: &str,
@@ -52,6 +57,7 @@ pub(crate) fn function_has_prototype_state(cell: &RealmDeclaration) -> Result<bo
 /// The existing closure mutation funnels use the dictionary shape for an
 /// accessor, a symbol key or a recorded prototype. String data properties
 /// alone use a keyed Function shape whose keys belong to the props bag.
+#[cfg(test)]
 pub(crate) fn function_requires_dictionary(cell: &RealmDeclaration) -> Result<bool, String> {
     Ok(function_has_prototype_state(cell)?
         || cell

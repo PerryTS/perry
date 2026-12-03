@@ -465,7 +465,7 @@ pub fn set_background_gradient(
 
 /// Set an on-hover callback; it receives `true` on enter and `false` on leave.
 pub fn set_on_hover(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
@@ -496,7 +496,7 @@ pub fn set_on_hover(handle: i64, callback: f64) {
 
 /// Set a double-click callback on a widget.
 pub fn set_on_double_click(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
@@ -518,7 +518,7 @@ pub fn set_on_double_click(handle: i64, callback: f64) {
 
 /// Set a single-click callback on a widget.
 pub fn set_on_click(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
@@ -549,7 +549,7 @@ pub fn set_on_click(handle: i64, callback: f64) {
 /// `GdkButton` is `1`=left / `2`=middle / `3`=right; we remap to the JS
 /// convention `0`/`1`/`2` (web `MouseEvent.button`).
 pub fn set_on_mouse_down(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
@@ -583,7 +583,7 @@ pub fn set_on_mouse_down(handle: i64, callback: f64) {
 }
 
 pub fn set_on_mouse_up(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
@@ -616,7 +616,7 @@ pub fn set_on_mouse_up(handle: i64, callback: f64) {
 }
 
 pub fn set_on_mouse_move(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;

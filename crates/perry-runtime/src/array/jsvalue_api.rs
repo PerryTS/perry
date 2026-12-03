@@ -4,7 +4,7 @@ use crate::value::JSValue;
 use std::ptr;
 
 /// Set an element using JSValue
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set(arr: *mut ArrayHeader, index: u32, value: JSValue) {
     // Convert JSValue bits to f64 for storage
     let bits_as_f64 = f64::from_bits(value.bits());
@@ -12,14 +12,14 @@ pub extern "C" fn js_array_set(arr: *mut ArrayHeader, index: u32, value: JSValue
 }
 
 /// Get an element as JSValue
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_get(arr: *const ArrayHeader, index: u32) -> JSValue {
     let bits_as_f64 = js_array_get_f64(arr, index);
     JSValue::from_bits(bits_as_f64.to_bits())
 }
 
 /// Push a JSValue to the array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push(arr: *mut ArrayHeader, value: JSValue) -> *mut ArrayHeader {
     let bits_as_f64 = f64::from_bits(value.bits());
     js_array_push_f64(arr, bits_as_f64)
@@ -27,7 +27,7 @@ pub extern "C" fn js_array_push(arr: *mut ArrayHeader, value: JSValue) -> *mut A
 
 /// Allocate and initialize an array from a list of JSValue (stored as u64 bits)
 /// This is used for mixed-type arrays where elements can be numbers, strings, objects, etc.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_jsvalue(elements: *const u64, count: u32) -> *mut ArrayHeader {
     let arr = js_array_alloc(count);
     unsafe {
@@ -50,14 +50,14 @@ pub extern "C" fn js_array_from_jsvalue(elements: *const u64, count: u32) -> *mu
 }
 
 /// Get an element from a mixed-type array (returns raw u64 bits for JSValue)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_get_jsvalue(arr: *const ArrayHeader, index: u32) -> u64 {
     let bits_as_f64 = js_array_get_f64(arr, index);
     bits_as_f64.to_bits()
 }
 
 /// Set an element in a mixed-type array (value is raw u64 bits for JSValue)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_jsvalue(arr: *mut ArrayHeader, index: u32, value: u64) {
     let bits_as_f64 = f64::from_bits(value);
     js_array_set_f64(arr, index, bits_as_f64);
@@ -65,7 +65,7 @@ pub extern "C" fn js_array_set_jsvalue(arr: *mut ArrayHeader, index: u32, value:
 
 /// Set an element in a mixed-type array, extending the array if needed.
 /// Returns the (possibly reallocated) array pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_jsvalue_extend(
     arr: *mut ArrayHeader,
     index: u32,
@@ -76,7 +76,7 @@ pub extern "C" fn js_array_set_jsvalue_extend(
 }
 
 /// Push a JSValue (as u64 bits) to a mixed-type array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_jsvalue(arr: *mut ArrayHeader, value: u64) -> *mut ArrayHeader {
     let bits_as_f64 = f64::from_bits(value);
     js_array_push_f64(arr, bits_as_f64)

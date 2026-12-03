@@ -51,6 +51,7 @@ pub(crate) fn numbered_definition(line: &str) -> Option<(u32, &str)> {
 
 impl<'ctx> NumberedMetadata<'ctx> {
     /// No numbered metadata: every `!N` reference is an error.
+    #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self::default()
     }

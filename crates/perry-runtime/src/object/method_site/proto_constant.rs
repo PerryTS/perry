@@ -37,7 +37,7 @@ unsafe fn object_receiver(addr: usize) -> Option<*const ObjectHeader> {
 ///
 /// # Safety
 /// `recv` is any value; `method_id` a static dispatch id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C-unwind" fn js_proto_constant_contract_check(
     recv: f64,
@@ -140,7 +140,7 @@ unsafe fn abort(recv: f64, name: &[u8], class_id: i32, info: u64, why: &str) -> 
 ///
 /// # Safety
 /// `recv`/`holder` are any values; `method_id` a static dispatch id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C-unwind" fn js_proto_holder_contract_check(
     recv: f64,
@@ -177,7 +177,7 @@ pub unsafe extern "C-unwind" fn js_proto_holder_contract_check(
 ///
 /// # Safety
 /// `recv` is any value; `method_id` a static dispatch id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C-unwind" fn js_proto_shadow_contract_check(ok: i32, recv: f64, method_id: i64) {
     if ok == 0 || !super::is_site_receiver(recv) {

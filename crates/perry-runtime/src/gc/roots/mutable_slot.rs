@@ -5,6 +5,7 @@
 /// must use the same producer encoding for each kind (#6910).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::gc) enum MutableRootSlotKind {
+    // with native stack maps the shadow stack is never a slot source
     #[cfg_attr(perry_native_stack_maps, allow(dead_code))]
     ShadowStack,
     NativeStack,

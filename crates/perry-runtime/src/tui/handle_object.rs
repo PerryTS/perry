@@ -28,7 +28,7 @@
 //! the widget tree, the layout pass, the paint pass and the hook slots all
 //! still speak ids — and only the value that crosses into JS changes.
 //!
-//! The boundary is exactly the `#[no_mangle]` FFI surface: a producer wraps an
+//! The boundary is exactly the `#[unsafe(no_mangle)]` FFI surface: a producer wraps an
 //! id on its way out, a consumer resolves an object back to an id on the way
 //! in, and nothing between them changes. A raw argument is not a GC root, so
 //! every consumer resolves at entry, before anything that can allocate.
@@ -435,7 +435,7 @@ fn prototype_slot(kind: TuiKind) -> Option<&'static crate::object::RealmAtomicI6
 
 /// Wrap a registry id in the JS-visible handle object. The id itself stays the
 /// module's internal currency — the tree, the layout pass and the hook slots
-/// all keep speaking ids — so this is called only at the `#[no_mangle]` FFI
+/// all keep speaking ids — so this is called only at the `#[unsafe(no_mangle)]` FFI
 /// boundary, on the way out.
 pub(crate) fn tui_object(kind: TuiKind, id: i64) -> i64 {
     let obj = crate::object::js_object_alloc(kind.class_id(), 0);

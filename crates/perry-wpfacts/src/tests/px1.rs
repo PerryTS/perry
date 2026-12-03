@@ -14,7 +14,7 @@ fn solve(src: &str) -> (Vec<String>, bool) {
     ));
     let hir = perry_hir::lower_module(ast, "main", "main.ts").unwrap();
     let hirs = vec![("main.ts", &*Box::leak(Box::new(hir)))];
-    let mut g = crate::gen::Gen::new(hirs, false, true);
+    let mut g = crate::r#gen::Gen::new(hirs, false, true);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();

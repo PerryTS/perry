@@ -417,7 +417,7 @@ impl<'a> Gen<'a> {
             let own = support.and_then(|sp| {
                 self.exports
                     .iter()
-                    .find(|(&(mi, a), _)| {
+                    .find(|&(&(mi, a), _)| {
                         path_of(self, mi) == sp && self.m.atoms[a as usize] == name
                     })
                     .map(|(_, &b)| b)
@@ -1015,7 +1015,7 @@ impl<'a> Gen<'a> {
         let mut out: Vec<Tok> = self
             .stand_in_fns
             .iter()
-            .filter(|((_, holder), &(_, t))| {
+            .filter(|&(&(_, ref holder), &(_, t))| {
                 holder.is_none()
                     && self
                         .stand_in_fc
@@ -1079,7 +1079,7 @@ impl<'a> Gen<'a> {
             .chain(
                 self.stand_in_fns
                     .iter()
-                    .filter(|((_, holder), &(_, t))| {
+                    .filter(|&(&(_, ref holder), &(_, t))| {
                         holder.is_none()
                             && self
                                 .stand_in_fc

@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 
 type Job = Box<dyn FnOnce()>;
-extern "C" {
+unsafe extern "C" {
     fn js_register_aux_pump(pump: extern "C" fn() -> i32);
     fn js_register_aux_has_active(active: extern "C" fn() -> i32);
     #[cfg(not(feature = "wasi-node-modules"))]
@@ -44,19 +44,19 @@ extern "C" fn pump() -> i32 {
     count
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_agent_current() -> u64 {
     perry_runtime::agent::current_agent()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_agent_post_available() -> i32 {
     1
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_agent_post_dispatched() -> u64 {
     DISPATCHED.with(Cell::get)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_agent_post(
     run: Option<extern "C" fn(*mut c_void)>,
     ctx: *mut c_void,
@@ -69,19 +69,19 @@ pub extern "C" fn js_perry_agent_post(
 }
 
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_new(flags: u32) -> *mut NativeAsyncCompletion {
     promise::js_native_async_completion_new(flags)
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_promise(
     token: *mut NativeAsyncCompletion,
 ) -> *mut Promise {
     promise::js_native_async_completion_promise(token)
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_resolve_bits(
     token: *mut NativeAsyncCompletion,
     bits: u64,
@@ -89,7 +89,7 @@ pub extern "C" fn perry_ffi_native_async_resolve_bits(
     promise::js_native_async_completion_resolve_bits(token, bits)
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_reject_bits(
     token: *mut NativeAsyncCompletion,
     bits: u64,
@@ -97,7 +97,7 @@ pub extern "C" fn perry_ffi_native_async_reject_bits(
     promise::js_native_async_completion_reject_bits(token, bits)
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_reject_string(
     token: *mut NativeAsyncCompletion,
     data: *const u8,
@@ -106,12 +106,12 @@ pub extern "C" fn perry_ffi_native_async_reject_string(
     promise::js_native_async_completion_reject_string(token, data, len)
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_cancel(token: *mut NativeAsyncCompletion) -> i32 {
     promise::js_native_async_completion_cancel(token)
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_attach_handle(
     token: *mut NativeAsyncCompletion,
     bits: u64,
@@ -120,22 +120,22 @@ pub extern "C" fn perry_ffi_native_async_attach_handle(
     promise::js_native_async_completion_attach_handle(token, bits, flags)
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_new() -> *mut Promise {
     perry_ffi_native_async_promise(perry_ffi_native_async_new(0))
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut Promise, bits: u64) {
     promise::js_native_async_completion_resolve_promise_bits(promise, bits);
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_reject_bits(promise: *mut Promise, bits: u64) {
     promise::js_native_async_completion_reject_promise_bits(promise, bits);
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_resolve_deferred(
     promise: *mut Promise,
     ctx: *mut c_void,
@@ -146,7 +146,7 @@ pub extern "C" fn perry_ffi_promise_resolve_deferred(
     }));
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_reject_deferred(
     promise: *mut Promise,
     ctx: *mut c_void,
@@ -157,12 +157,12 @@ pub extern "C" fn perry_ffi_promise_reject_deferred(
     }));
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_spawn_blocking(ctx: *mut c_void, invoke: extern "C" fn(*mut c_void)) {
     enqueue(Box::new(move || invoke(ctx)));
 }
 #[cfg(not(feature = "wasi-node-modules"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_run_pending(_budget_ms: u64) {
     unsafe {
         js_run_stdlib_pump();

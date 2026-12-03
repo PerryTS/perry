@@ -12,7 +12,7 @@ fn undefined() -> f64 {
 /// # Safety
 /// args is readable for len NaN-boxed values, or null with len zero.
 /// event_bytes is readable for event_len bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_event_emit_span_in_resource(
     resource: f64,
     owner: f64,
@@ -31,7 +31,7 @@ pub unsafe extern "C" fn js_perry_event_emit_span_in_resource(
 /// # Safety
 /// scope_base and both slot tokens belong to a live FFI scope on this thread.
 /// The byte/argument spans have the same contract as emit_span_in_resource.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_event_emit_span_rooted(
     scope_base: usize,
     resource_slot: usize,
@@ -95,7 +95,7 @@ fn event_exception(error: f64) -> f64 {
 
 /// An `'error'` event no listener takes, raised from a native completion:
 /// `error` is uncaught, under the same boundary as a throwing listener.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_event_uncaught(error: f64) -> f64 {
     event_exception(error)
 }
@@ -103,7 +103,7 @@ pub extern "C" fn js_perry_event_uncaught(error: f64) -> f64 {
 /// A property Get used by a native event callback. A destination's getter may
 /// throw; catch inside this call so binding roots and Rust temporaries still
 /// retire on the ordinary return path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_event_get(owner: f64, key: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
@@ -120,14 +120,14 @@ pub extern "C" fn js_perry_event_get(owner: f64, key: f64) -> f64 {
 /// throw cannot skip its caller's driver-ref retirement or owned-buffer drop.
 /// This is the same uncaught path as a timer callback, with no payload busy
 /// guard: explicit close and same-cell reopen remain possible in a listener.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_event_emit(owner: f64, event: f64, arguments: f64) -> f64 {
     js_perry_event_emit_in_resource(undefined(), owner, event, arguments)
 }
 
 /// The event boundary with a JS-owned async provider. Scope restoration stays
 /// inside the runtime call even when a listener throws or reopens its Socket.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_event_emit_in_resource(
     resource: f64,
     owner: f64,
@@ -164,7 +164,7 @@ pub extern "C" fn js_perry_event_emit_in_resource(
 ///
 /// # Safety
 /// args is readable for len NaN-boxed values, or null with len zero.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_event_call(
     callback: f64,
     receiver: f64,
@@ -179,7 +179,7 @@ pub unsafe extern "C" fn js_perry_event_call(
 ///
 /// # Safety
 /// As js_perry_event_call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_event_call_in_resource(
     resource: f64,
     callback: f64,

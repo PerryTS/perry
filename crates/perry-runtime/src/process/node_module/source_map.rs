@@ -29,7 +29,7 @@ pub(super) fn scan_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
 }
 
 /// Constructor for `new module.SourceMap(payload[, options])`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_source_map_new(payload: f64, options: f64) -> f64 {
     if module_object_ptr(payload).is_none() {
         crate::fs::validate::throw_type_error_with_code(
@@ -741,7 +741,7 @@ fn source_map_normalize_inline_sources(payload: f64, generated_file: &std::path:
 /// `module.findSourceMap(filename)` — lazily materialize inline source maps.
 /// Perry's AOT loader already resolves the generated file; parsing the inline
 /// payload on first lookup avoids a second loader-side registry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_find_source_map(filename: f64) -> f64 {
     if !SOURCE_MAPS_ENABLED.load(Ordering::Relaxed) {
         return module_undefined();

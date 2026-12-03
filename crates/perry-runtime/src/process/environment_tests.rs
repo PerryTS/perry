@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn worker_environment_is_private_and_installed_before_js() {
     const KEY: &str = "PERRY_WORKER_ENV_OWNERSHIP_TEST";
-    std::env::remove_var(KEY);
+    unsafe { std::env::remove_var(KEY) };
     let state = WorkerProcessState::capture(Some(&[(KEY.into(), "private".into())]));
     std::thread::spawn(move || {
         state.install();
@@ -43,9 +43,9 @@ fn write(name: &str, value: &str) {
 #[test]
 fn worker_environment_copy_is_captured_before_thread_start() {
     const KEY: &str = "PERRY_WORKER_ENV_COPY_TEST";
-    std::env::set_var(KEY, "construction");
+    unsafe { std::env::set_var(KEY, "construction") };
     let state = WorkerProcessState::capture(None);
-    std::env::set_var(KEY, "later");
+    unsafe { std::env::set_var(KEY, "later") };
     std::thread::spawn(move || {
         state.install();
         assert_eq!(read(KEY).as_deref(), Some("construction"));
@@ -55,13 +55,13 @@ fn worker_environment_copy_is_captured_before_thread_start() {
     .join()
     .unwrap();
     assert_eq!(std::env::var(KEY).unwrap(), "later");
-    std::env::remove_var(KEY);
+    unsafe { std::env::remove_var(KEY) };
 }
 
 #[test]
 fn shared_worker_environment_outlives_founder_and_copies_effective_parent() {
     const KEY: &str = "PERRY_WORKER_ENV_TREE_TEST";
-    std::env::remove_var(KEY);
+    unsafe { std::env::remove_var(KEY) };
     let founder = WorkerProcessState::capture(Some(&[(KEY.into(), "founder".into())]));
     let (sibling, descendant, copied) = std::thread::spawn(move || {
         founder.install();

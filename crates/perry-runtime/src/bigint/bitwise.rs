@@ -24,14 +24,14 @@ fn shift(a: *const BigIntHeader, b: *const BigIntHeader, left: bool) -> *mut Big
     bigint_alloc_integer(result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_shl(
     a: *const BigIntHeader,
     b: *const BigIntHeader,
 ) -> *mut BigIntHeader {
     shift(a, b, true)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_shr(
     a: *const BigIntHeader,
     b: *const BigIntHeader,
@@ -40,7 +40,7 @@ pub extern "C" fn js_bigint_shr(
 }
 macro_rules! bitwise {
     ($name:ident, $op:tt) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(a: *const BigIntHeader, b: *const BigIntHeader) -> *mut BigIntHeader {
             bigint_alloc_integer(bigint_integer(a) $op bigint_integer(b))
         }
@@ -70,11 +70,11 @@ fn as_n(bits: u32, a: *const BigIntHeader, signed: bool) -> *mut BigIntHeader {
     }
     bigint_alloc_integer(wrapped)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_as_uint_n(bits: u32, value: *const BigIntHeader) -> *mut BigIntHeader {
     as_n(bits, value, false)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_as_int_n(bits: u32, value: *const BigIntHeader) -> *mut BigIntHeader {
     as_n(bits, value, true)
 }

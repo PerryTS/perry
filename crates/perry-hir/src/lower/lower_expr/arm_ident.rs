@@ -41,6 +41,9 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
     let expr_ident = ast::Expr::Ident(ident.clone());
     let expr = &expr_ident;
     let name = ident.sym.to_string();
+    if let Some(&id) = ctx.native_completion_locals.get(&name) {
+        return Ok(Expr::LocalGet(id));
+    }
     if let Some((enum_name, local_mark)) = &ctx.enum_initializer_scope {
         // A nested parameter/local shadows this implicit member scope. Outer
         // bindings do not: `enum E { A = x, B = A + 1 }` reads the stored E.A.
@@ -95,13 +98,6 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
         ctx.with_env_stack = saved_with_envs;
         return Ok(wrap_with_gets(&name, fallback?, with_envs));
     }
-    // A class body has its own immutable lexical binding for the class name.
-    // It shadows an outer local of the same name; only a parameter/local
-    // introduced inside the method body may shadow it in turn.
-    let nearer_local = ctx
-        .local_decl_scope_depth(&name)
-        .zip(ctx.current_class_scope_depth)
-        .is_some_and(|(local_depth, class_depth)| local_depth > class_depth);
     // A repeatedly evaluated named class expression has a real lexical value,
     // not merely its shared template ClassRef. Keep that value in a
     // compiler-private local so its own members use this evaluation and a
@@ -110,10 +106,12 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
     if let Some(binding_id) = ctx.resolve_class_self_binding(&name) {
         return Ok(Expr::LocalGet(binding_id));
     }
-    if ctx.current_class_inner_name.as_deref() == Some(name.as_str()) && !nearer_local {
-        if let Some(current) = ctx.current_class.clone() {
-            return Ok(Expr::ClassRef(current));
-        }
+    // A class body has its own immutable lexical binding for the class name,
+    // visible in nested classes (heritage and body) too. It shadows an outer
+    // local of the same name; only a local introduced inside that class scope
+    // may shadow it in turn.
+    if let Some(class) = ctx.resolve_class_inner_binding(&name) {
+        return Ok(Expr::ClassRef(class));
     }
     // A class declared in the current function body lexically shadows a
     // same-named binding from an OUTER scope. Resolution normally checks
@@ -208,6 +206,27 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
             param_types,
             return_type,
         })
+    } else if cfg!(feature = "native-frontend-host") && ctx.lookup_class(&name).is_some() {
+        Ok(class_binding_read(ctx, &name, ident.span.lo.0))
+    } else if {
+        #[cfg(feature = "native-frontend-host")]
+        {
+            super::super::native_host::global_reference(ctx, &name)
+        }
+        #[cfg(not(feature = "native-frontend-host"))]
+        {
+            false
+        }
+    } {
+        // An IdentifierReference that resolves to the global environment is a
+        // global reference whatever its name: it reads the realm's global and
+        // a miss throws. Under a native host that realm is the host's, so no
+        // name binds a Perry intrinsic (the host replaces `console` and the
+        // timers). A bare call of the value gets `this = undefined`.
+        Ok(super::helpers::unresolved_global_get_expr(
+            name,
+            ident.span.lo.0,
+        ))
     } else if crate::patched_builtins::global_function_patched(&name) {
         // The program may rebind this global function
         // (`globalThis.setTimeout = f`): read the binding, as

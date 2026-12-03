@@ -672,7 +672,7 @@ type ClosureCallFn = crate::closure::body_call::js_body_fn_ty!(argument);
 /// - `closure_val`: POINTER_TAG'd ClosureHeader pointer (its body info + captures)
 ///
 /// Returns a POINTER_TAG'd ArrayHeader pointer to the result array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_thread_parallel_map(array_val: f64, closure_val: f64) -> f64 {
     let result_ptr = unsafe { parallel_map_impl(array_val, closure_val, 0) };
     // NaN-box the result array pointer with POINTER_TAG
@@ -680,7 +680,7 @@ pub extern "C" fn js_thread_parallel_map(array_val: f64, closure_val: f64) -> f6
 }
 
 /// Compiler-only launch ABI: preparation is a code address in the spawning image.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_thread_parallel_map_with_literals(
     array_val: f64,
     closure_val: f64,
@@ -988,14 +988,14 @@ unsafe fn single_thread_map(
 ///
 /// Returns a POINTER_TAG'd ArrayHeader pointer containing only elements where
 /// the predicate returned a truthy value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_thread_parallel_filter(array_val: f64, closure_val: f64) -> f64 {
     let result_ptr = unsafe { parallel_filter_impl(array_val, closure_val, 0) };
     f64::from_bits(POINTER_TAG | (result_ptr as u64 & POINTER_MASK))
 }
 
 /// Compiler-only launch ABI: preparation is a code address in the spawning image.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_thread_parallel_filter_with_literals(
     array_val: f64,
     closure_val: f64,
@@ -1270,7 +1270,7 @@ type ClosureCall0Fn = crate::closure::body_call::js_body_fn_ty!();
 ///
 /// Argument is a NaN-boxed f64 ClosureHeader pointer (POINTER_TAG).
 /// Returns a NaN-boxed f64 Promise pointer (POINTER_TAG).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_thread_spawn(closure_val: f64) -> f64 {
     let promise = unsafe { spawn_impl(closure_val, 0) };
     // NaN-box the promise pointer with POINTER_TAG
@@ -1278,7 +1278,7 @@ pub extern "C" fn js_thread_spawn(closure_val: f64) -> f64 {
 }
 
 /// Compiler-only launch ABI: preparation is a code address in the spawning image.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_thread_spawn_with_literals(closure_val: f64, literal_prepare: i64) -> f64 {
     let promise = unsafe { spawn_impl(closure_val, literal_prepare) };
     f64::from_bits(POINTER_TAG | (promise as u64 & POINTER_MASK))

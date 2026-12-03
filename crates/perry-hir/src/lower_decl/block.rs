@@ -910,7 +910,7 @@ fn lower_fn_body_block_stmt_inner(
     // nested blocks (see predefine_var_bindings_in_function_body docs).
     let var_slot_lets: Vec<Stmt> = hoisted_var_slots
         .into_iter()
-        .map(|(name, id)| Stmt::Let {
+        .map(|(name, id)| Stmt::Let { lexical: false,
             byte_offset: span.lo.0,
             id,
             name,
@@ -1737,7 +1737,7 @@ fn lower_stmts_using_aware_inner(
                 };
 
                 wrapped = vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: pending,
                         name: format!("__perry_pending_{level}"),
@@ -1745,7 +1745,7 @@ fn lower_stmts_using_aware_inner(
                         mutable: true,
                         init: Some(Expr::Undefined),
                     },
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: has,
                         name: format!("__perry_has_err_{level}"),

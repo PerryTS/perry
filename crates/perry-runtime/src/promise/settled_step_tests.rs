@@ -229,13 +229,18 @@ fn settled_step_notifies_producers_outside_the_job_drain() {
 const TAG_TDZ_BITS: u64 = 0x7FFC_0000_0000_0011;
 
 fn snc_arm(step: ClosurePtr) {
-    super::microtasks::CURRENT_MICROTASK_CALLBACK.with(|c| c.set(step));
+    super::microtasks::test_set_running_jobs(&[(
+        std::ptr::null_mut(),
+        step,
+        0.0,
+        std::ptr::null_mut(),
+    )]);
 }
 
 struct SncReset;
 impl Drop for SncReset {
     fn drop(&mut self) {
-        super::microtasks::CURRENT_MICROTASK_CALLBACK.with(|c| c.set(std::ptr::null()));
+        super::microtasks::test_set_running_jobs(&[]);
     }
 }
 

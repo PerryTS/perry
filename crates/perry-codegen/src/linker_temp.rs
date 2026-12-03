@@ -246,7 +246,7 @@ fn process_is_alive(pid: u32) -> bool {
     if pid > c_int::MAX as u32 {
         return false;
     }
-    extern "C" {
+    unsafe extern "C" {
         fn kill(pid: c_int, signal: c_int) -> c_int;
     }
     // Signal 0 performs permission/existence checks without sending a signal.

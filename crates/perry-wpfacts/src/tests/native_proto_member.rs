@@ -39,7 +39,7 @@ fn sv_patched(body: &str) -> Verdict {
     let mut pb = perry_hir::patched_builtins::PatchedBuiltins::new();
     perry_hir::scan_patched_builtins(&ast, &mut pb);
     perry_hir::patched_builtins::set_patched_builtins(std::sync::Arc::new(pb));
-    let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers"));
     perry_hir::patched_builtins::clear_patched_builtins();
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);

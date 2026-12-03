@@ -226,7 +226,7 @@ static GENERIC_ORIGIN_LATCH: RegistryLatch = RegistryLatch::new();
 ///
 /// Emitted once per specialized class in the module-init prelude, next to the
 /// `js_register_class_parent` edges.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_generic_origin(class_id: u32, generic_id: u32) {
     if class_id == 0 || generic_id == 0 || class_id == generic_id {
         return;
@@ -308,7 +308,7 @@ static TO_STRING_TAG_LATCH: RegistryLatch = RegistryLatch::new();
 static EXTENDS_ERROR_LATCH: RegistryLatch = RegistryLatch::new();
 
 /// Register a class-level `Symbol.hasInstance` hook.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_has_instance(class_id: u32, func_ptr: i64) {
     HAS_INSTANCE_LATCH.arm();
     let mut registry = CLASS_HAS_INSTANCE_REGISTRY.write().unwrap();
@@ -322,7 +322,7 @@ pub unsafe extern "C" fn js_register_class_has_instance(class_id: u32, func_ptr:
 }
 
 /// Register a class-level `Symbol.toStringTag` getter hook.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_to_string_tag(class_id: u32, func_ptr: i64) {
     TO_STRING_TAG_LATCH.arm();
     let mut registry = CLASS_TO_STRING_TAG_REGISTRY.write().unwrap();
@@ -378,7 +378,7 @@ fn lookup_to_string_tag_hook_slow(class_id: u32) -> Option<usize> {
 }
 
 /// Mark a user-defined class as extending the built-in Error class.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_extends_error(class_id: u32) {
     EXTENDS_ERROR_LATCH.arm();
     let mut registry = EXTENDS_ERROR_REGISTRY.write().unwrap();

@@ -30,7 +30,7 @@ fn throw_invalid_length(message: &str) -> ! {
 
 /// AllocateArrayBuffer with a `maxByteLength`: reserve `max` bytes, expose
 /// `len`. The caller has already established `len <= max`.
-pub(crate) fn alloc_resizable_array_buffer(len: i32, max: i32) -> *mut BufferHeader {
+pub fn alloc_resizable_array_buffer(len: i32, max: i32) -> *mut BufferHeader {
     let len = len.max(0) as u32;
     let max = (max.max(0) as u32).max(len);
     let buf = super::store::store_alloc(
@@ -129,7 +129,7 @@ pub(crate) fn buffer_new_with_options(
 }
 
 /// `new ArrayBuffer(length, options)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_buffer_new_with_options(
     size_value: f64,
     options: f64,
@@ -138,7 +138,7 @@ pub extern "C" fn js_array_buffer_new_with_options(
 }
 
 /// `new SharedArrayBuffer(length, { maxByteLength })`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shared_array_buffer_new_with_options(
     size_value: f64,
     options: f64,

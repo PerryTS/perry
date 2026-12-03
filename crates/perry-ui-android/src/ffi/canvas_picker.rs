@@ -8,27 +8,27 @@ use crate::widgets;
 // Canvas
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_clear(handle: i64) {
     widgets::canvas::clear(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_begin_path(handle: i64) {
     widgets::canvas::begin_path(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_move_to(handle: i64, x: f64, y: f64) {
     widgets::canvas::move_to(handle, x, y);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_line_to(handle: i64, x: f64, y: f64) {
     widgets::canvas::line_to(handle, x, y);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_stroke(
     handle: i64,
     r: f64,
@@ -40,7 +40,7 @@ pub extern "C" fn perry_ui_canvas_stroke(
     widgets::canvas::stroke(handle, r, g, b, a, line_width);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_fill_gradient(
     handle: i64,
     r1: f64,
@@ -56,36 +56,36 @@ pub extern "C" fn perry_ui_canvas_fill_gradient(
     widgets::canvas::fill_gradient(handle, r1, g1, b1, a1, r2, g2, b2, a2, direction);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_set_fill_color(h: i64, r: f64, g: f64, b: f64, a: f64) {
     widgets::canvas::set_fill_color(h, r, g, b, a);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_set_stroke_color(h: i64, r: f64, g: f64, b: f64, a: f64) {
     widgets::canvas::set_stroke_color(h, r, g, b, a);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_set_line_width(h: i64, w: f64) {
     // HTML canvas keeps the previous width when the new one is not finite and positive.
     if w.is_finite() && w > 0.0 {
         widgets::canvas::set_line_width(h, w);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_fill_rect(h: i64, x: f64, y: f64, w: f64, ht: f64) {
     // HTML canvas ignores a fillRect with any non-finite argument.
     if [x, y, w, ht].iter().all(|v| v.is_finite()) {
         widgets::canvas::fill_rect(h, x, y, w, ht);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_stroke_rect(h: i64, x: f64, y: f64, w: f64, ht: f64) {
     // HTML canvas ignores a strokeRect with any non-finite argument.
     if [x, y, w, ht].iter().all(|v| v.is_finite()) {
         widgets::canvas::stroke_rect(h, x, y, w, ht);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_clear_rect(h: i64, x: f64, y: f64, w: f64, ht: f64) {
     // HTML canvas ignores a clearRect with any non-finite argument.
     if !(x.is_finite() && y.is_finite() && w.is_finite() && ht.is_finite()) {
@@ -93,27 +93,27 @@ pub extern "C" fn perry_ui_canvas_clear_rect(h: i64, x: f64, y: f64, w: f64, ht:
     }
     widgets::canvas::clear_rect(h, x, y, w, ht);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_arc(h: i64, x: f64, y: f64, r: f64, sa: f64, ea: f64) {
     widgets::canvas::arc(h, x, y, r, sa, ea);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_close_path(h: i64) {
     widgets::canvas::close_path(h);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_fill(h: i64) {
     widgets::canvas::fill(h);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_stroke_path(h: i64) {
     widgets::canvas::stroke_path(h);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_fill_text(h: i64, ptr: i64, x: f64, y: f64) {
     widgets::canvas::fill_text(h, ptr as *const u8, x, y);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_set_font(h: i64, ptr: i64) {
     widgets::canvas::set_font(h, ptr as *const u8);
 }
@@ -123,68 +123,68 @@ pub extern "C" fn perry_ui_canvas_set_font(h: i64, ptr: i64) {
 // =============================================================================
 
 // Issue #478 — Rich text editor (EditText + SpannableStringBuilder).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_create(w: f64, h: f64, cb: f64) -> i64 {
     widgets::rich_text::create(w, h, cb)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_set_string(h: i64, t: i64) {
     widgets::rich_text::set_string(h, t as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_get_string(h: i64) -> f64 {
     widgets::rich_text::get_string(h)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_set_html(h: i64, html: i64) -> i64 {
     widgets::rich_text::set_html(h, html as *const u8)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_get_html(h: i64) -> f64 {
     widgets::rich_text::get_html(h)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_toggle_bold(h: i64) {
     widgets::rich_text::toggle_bold(h);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_toggle_italic(h: i64) {
     widgets::rich_text::toggle_italic(h);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_rich_text_toggle_underline(h: i64) {
     widgets::rich_text::toggle_underline(h);
 }
 
 // Issue #516 — PdfView stubs. Android — PdfRenderer is a future
 // iteration.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_create(_w: f64, _h: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_load_file(_h: i64, _p: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_get_page_count(_h: i64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_go_to_page(_h: i64, _i: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_get_current_page(_h: i64) -> i64 {
     -1
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_pdf_view_set_scale(_h: i64, _s: f64) {}
 
 // Issue #517 — MapView via Google Maps SDK MapView (PerryBridge.kt).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_create(w: f64, h: f64) -> i64 {
     widgets::map_view::create(w, h)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_set_region(
     h: i64,
     lat: f64,
@@ -194,77 +194,77 @@ pub extern "C" fn perry_ui_map_view_set_region(
 ) {
     widgets::map_view::set_region(h, lat, lon, lat_span, lon_span);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_add_pin(h: i64, lat: f64, lon: f64, title_ptr: i64) {
     widgets::map_view::add_pin(h, lat, lon, title_ptr as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_clear_pins(h: i64) {
     widgets::map_view::clear_pins(h);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_map_view_set_map_type(h: i64, style: i64) {
     widgets::map_view::set_map_type(h, style);
 }
 
 // Issue #477 — Command palette stubs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_register(_id: i64, _l: i64, _s: i64, _cb: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_unregister(_id: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_clear() {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_show() {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_hide() {}
 
 // Issue #474 — Chart widget (PerryChartView, custom View.onDraw).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_create(kind: i64, w: f64, h: f64) -> i64 {
     widgets::chart::create(kind, w, h)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_add_data_point(h: i64, l: i64, v: f64) {
     widgets::chart::add_data_point(h, l as *const u8, v);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_clear_data(h: i64) {
     widgets::chart::clear_data(h);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_set_title(h: i64, t: i64) {
     widgets::chart::set_title(h, t as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_chart_reload(h: i64) {
     widgets::chart::reload(h);
 }
 
 // Issue #481 — Calendar widget (android.widget.CalendarView).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_calendar_create(year: i64, month: i64, on_change: f64) -> i64 {
     widgets::calendar::create(year, month, on_change)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_calendar_set_date(h: i64, y: i64, m: i64, d: i64) {
     widgets::calendar::set_date(h, y, m, d);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_calendar_get_selected_date(h: i64) -> f64 {
     widgets::calendar::get_selected_date(h)
 }
 
 // Issue #4772 — DatePicker widget (android.widget.DatePicker).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_date_picker_create(year: i64, month: i64, on_change: f64) -> i64 {
     widgets::date_picker::create(year, month, on_change)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_date_picker_set_date(h: i64, y: i64, m: i64, d: i64) {
     widgets::date_picker::set_date(h, y, m, d);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_date_picker_get_selected_date(h: i64) -> f64 {
     widgets::date_picker::get_selected_date(h)
 }
@@ -272,107 +272,107 @@ pub extern "C" fn perry_ui_date_picker_get_selected_date(h: i64) -> f64 {
 /// TreeView (#480). Backed by `android.widget.ListView` with a flat
 /// indented row layout — Android's `ExpandableListView` only supports two
 /// levels, so deeper trees collapse into a depth-aware flat adapter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_node_create(id_ptr: i64, label_ptr: i64) -> i64 {
     widgets::tree_view::node_create(id_ptr as *const u8, label_ptr as *const u8)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_node_add_child(parent: i64, child: i64) {
     widgets::tree_view::node_add_child(parent, child);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_view_create(root: i64, on_select: f64) -> i64 {
     widgets::tree_view::create(root, on_select)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_view_expand_all(handle: i64) {
     widgets::tree_view::expand_all(handle);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_view_collapse_all(handle: i64) {
     widgets::tree_view::collapse_all(handle);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tree_view_get_selected_id(handle: i64) -> f64 {
     widgets::tree_view::get_selected_id(handle)
 }
 
 /// Combobox (#475). Backed by `android.widget.AutoCompleteTextView`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_combobox_create(initial_ptr: i64, on_change: f64) -> i64 {
     widgets::combobox::create(initial_ptr as *const u8, on_change)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_combobox_add_item(handle: i64, value_ptr: i64) {
     widgets::combobox::add_item(handle, value_ptr as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_combobox_set_value(handle: i64, value_ptr: i64) {
     widgets::combobox::set_value(handle, value_ptr as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_combobox_get_value(handle: i64) -> f64 {
     widgets::combobox::get_value(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_picker_create(on_change: f64) -> i64 {
     // Single `Closure` arg to match the dispatch-table ABI; a 3-arg
     // signature mis-binds `on_change` on the Windows x64 ABI (issue #5491).
     widgets::picker::create(std::ptr::null(), on_change, 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_picker_add_item(handle: i64, title_ptr: i64) {
     widgets::picker::add_item(handle, title_ptr as *const u8);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_picker_set_selected(handle: i64, index: i64) {
     widgets::picker::set_selected(handle, index);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_picker_get_selected(handle: i64) -> i64 {
     widgets::picker::get_selected(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_create(on_change: f64) -> i64 {
     widgets::wheel_picker::create(on_change)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_add_item(handle: i64, title_ptr: i64) {
     widgets::wheel_picker::add_item(handle, title_ptr as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_set_selected(handle: i64, index: i64) {
     widgets::wheel_picker::set_selected(handle, index);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_get_selected(handle: i64) -> i64 {
     widgets::wheel_picker::get_selected(handle)
 }
 
 /// RadioGroup shares Picker's API and index callback; the radio buttons exist on the
 /// web target only, so this backend shows a picker.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_radio_group_create(on_change: f64) -> i64 {
     perry_ui_picker_create(on_change)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_radio_group_add_item(handle: i64, title_ptr: i64) {
     perry_ui_picker_add_item(handle, title_ptr);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_radio_group_set_selected(handle: i64, index: i64) {
     perry_ui_picker_set_selected(handle, index);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_radio_group_get_selected(handle: i64) -> i64 {
     perry_ui_picker_get_selected(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_canvas_draw_image(
     h: i64,
     image: i64,

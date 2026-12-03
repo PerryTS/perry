@@ -63,7 +63,7 @@ type Mark = extern "C" fn(u64, *mut c_void);
 // own unit-test binary does not link the runtime (`runtime-link` off), so it
 // gets inert definitions below instead; see `handle.rs` for the same split.
 #[cfg(not(all(test, not(feature = "runtime-link"))))]
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_gc_request_handle_collection();
     fn perry_ffi_gc_register_pool_handle_trace(
         phase: extern "C" fn(u32) -> bool,
@@ -74,11 +74,11 @@ extern "C" {
 }
 
 #[cfg(all(test, not(feature = "runtime-link")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn perry_ffi_gc_request_handle_collection() {}
 
 #[cfg(all(test, not(feature = "runtime-link")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn perry_ffi_gc_register_pool_handle_trace(
     _phase: extern "C" fn(u32) -> bool,
     _observe: extern "C" fn(u64, Mark, *mut c_void) -> bool,
@@ -86,7 +86,7 @@ unsafe extern "C" fn perry_ffi_gc_register_pool_handle_trace(
 }
 
 #[cfg(all(test, not(feature = "runtime-link")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn perry_ffi_gc_register_pool_handle_liveness(
     _is_live: extern "C" fn(u64) -> bool,
 ) {
@@ -94,7 +94,7 @@ unsafe extern "C" fn perry_ffi_gc_register_pool_handle_liveness(
 
 // The unit tests drive the provider on their own thread as its mutator.
 #[cfg(all(test, not(feature = "runtime-link")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn perry_ffi_gc_thread_is_mutator() -> bool {
     true
 }

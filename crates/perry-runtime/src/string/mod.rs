@@ -121,6 +121,8 @@ mod html;
 mod intern;
 mod io;
 mod iter_object;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use iter_object::string_values_iter_with_prototype;
 mod locale;
 pub(crate) mod normalize_hooked;
 mod pad;
@@ -137,6 +139,8 @@ mod split;
 pub(crate) mod suffix_cursor;
 pub(crate) mod trim_cache;
 mod utf16_count;
+#[cfg(test)]
+mod utf8_if_valid_tests;
 pub(crate) mod wtf8;
 
 #[cfg(test)]
@@ -165,6 +169,7 @@ mod tests_wtf8_collation;
 
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
+pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub use alloc::{
     js_string_addref, js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
     js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,
@@ -187,8 +192,8 @@ pub use char_ops::{
 #[cfg(test)]
 pub(crate) use char_ops::test_utf16_index_entries;
 pub(crate) use char_ops::{
-    prune_dead_utf16_indexes, scan_utf16_index_roots_mut, string_from_code_unit,
-    string_property_get_canonical,
+    js_string_from_char_code_values, js_string_from_code_point_values, prune_dead_utf16_indexes,
+    scan_utf16_index_roots_mut, string_from_code_unit, string_property_get_canonical,
 };
 pub use compare::{
     js_string_compare, js_string_ends_with, js_string_ends_with_at, js_string_equals,
@@ -263,6 +268,7 @@ pub(crate) use intern::existing_property_atom_of_value;
 pub use intern::js_string_intern;
 pub use intern::js_string_pool_atom;
 pub(crate) use intern::property_atom_from_bytes;
+pub(crate) use intern::static_key_atom;
 #[cfg(test)]
 pub(crate) use intern::test_evict_interned;
 pub(crate) use intern::IMAGE_ATOM_FLAGS;
@@ -370,7 +376,7 @@ pub(crate) unsafe fn mark_wtf8_validated(s: *mut StringHeader) {
 
 /// A static empty string that can be used as a safe fallback for null pointers.
 /// Has utf16_len=0, byte_len=0, capacity=0, refcount=0, flags=WTF8_VALIDATED (shared).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_EMPTY_STRING: StringHeader = StringHeader {
     utf16_len: 0,
     byte_len: 0,
@@ -380,7 +386,7 @@ pub static PERRY_EMPTY_STRING: StringHeader = StringHeader {
 };
 
 /// Get a pointer to the static empty string (for codegen null guards).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_empty_string() -> *const StringHeader {
     &PERRY_EMPTY_STRING as *const StringHeader
 }
@@ -595,7 +601,7 @@ const _: () = STRING_HEADER_ABI_MATCHES_CODEGEN;
 ///
 /// * 1 — `{utf16_len, byte_len, capacity, refcount, flags}`, 20 bytes; the
 ///   byte payload begins immediately after the header.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_string_header_abi_revision() -> u32 {
     1
 }
@@ -1445,6 +1451,8 @@ pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
 };
+#[cfg(feature = "external-gc")]
+pub(crate) use intern::{native_program_atom_directory_is_empty, reset_native_program_atom_directory};
 pub(crate) use intern::{
     key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom, short_key_atom_indexed,
     KEY_WORD_MIN,

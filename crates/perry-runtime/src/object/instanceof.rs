@@ -307,7 +307,7 @@ fn ordinary_has_instance_prototype_walk_rooted(
     value: &crate::gc::RuntimeHandle<'_>,
     type_ref: &crate::gc::RuntimeHandle<'_>,
 ) -> bool {
-    extern "C" {
+    unsafe extern "C" {
         fn js_object_get_prototype_of(obj_value: f64) -> f64;
     }
     // OrdinaryHasInstance(C, O) step 3 (ECMA-262 7.3.21): "If Type(O) is not
@@ -753,7 +753,7 @@ fn is_event_emitter_async_resource_instance_value(value: f64) -> bool {
 /// (they never map to a real class id) and calls this instead of the
 /// `js_instanceof(_, 0)` fold, which would wrongly return `false`. Honors the
 /// `SUPPRESS_INSTANCEOF_RHS_THROW` scope used by `Symbol.hasInstance` helpers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_instanceof_noncallable_rhs() -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     if SUPPRESS_INSTANCEOF_RHS_THROW.with(|c| c.get()) {

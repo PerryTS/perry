@@ -155,7 +155,7 @@ fn peer_pid(_fd: libc::c_int) -> Option<u32> {
 }
 
 /// `Bun.ant.getPeerUid(fd)` — effective UID for the peer of a local socket.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_ant_get_peer_uid(fd: f64) -> f64 {
     fd_from_value(fd)
         .and_then(peer_uid)
@@ -164,7 +164,7 @@ pub extern "C" fn js_bun_ant_get_peer_uid(fd: f64) -> f64 {
 }
 
 /// `Bun.ant.getPeerPid(fd)` — PID for the peer when the OS exposes one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_ant_get_peer_pid(fd: f64) -> f64 {
     fd_from_value(fd)
         .and_then(peer_pid)
@@ -287,7 +287,7 @@ fn memory_pressure_level_from(source: &dyn MemoryPressureSource) -> Option<Memor
 
 /// `Bun.ant.memoryPressureLevel()` — current coarse OS pressure, or `null`
 /// when the platform has no reliable source.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_ant_memory_pressure_level() -> f64 {
     match memory_pressure_level_from(&PlatformMemoryPressureSource) {
         Some(level) => super::boxed_str(level.as_bytes()),

@@ -57,7 +57,7 @@ fn has_property(bindings: f64, key: *const StringHeader) -> bool {
     !key.is_null() && js_is_truthy(js_object_has_property(bindings, key_as_value(key))) != 0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_with_has_binding(bindings: f64, key: *const StringHeader) -> i32 {
     if key.is_null() {
         return 0;
@@ -83,13 +83,13 @@ pub extern "C" fn js_with_has_binding(bindings: f64, key: *const StringHeader) -
     1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_with_get_binding(bindings: f64, key: *const StringHeader) -> f64 {
     let ptr = object_ptr(bindings);
     js_object_get_field_by_name_f64(ptr as *const ObjectHeader, key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_with_set_binding(
     bindings: f64,
     key: *const StringHeader,
@@ -109,7 +109,7 @@ pub extern "C" fn js_with_set_binding(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_with_delete_binding(bindings: f64, key: *const StringHeader) -> i32 {
     let ptr = object_ptr(bindings);
     js_object_delete_field(ptr, key)
@@ -121,7 +121,7 @@ pub extern "C" fn js_with_delete_binding(bindings: f64, key: *const StringHeader
 /// with-env did NOT take the write. A later bare read of the name routes
 /// through `js_with_implicit_read`, which throws ReferenceError while the
 /// sentinel is still in place (test262 with/12.10-0-7 vs S13.2.2_A19).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_with_implicit_unset() -> f64 {
     f64::from_bits(crate::value::TAG_HOLE)
 }
@@ -136,7 +136,7 @@ static KEEP_JS_WITH_IMPLICIT_READ: extern "C" fn(f64, f64) -> f64 = js_with_impl
 
 /// `name` arrives as a NaN-boxed string (codegen lowers `Expr::String` args
 /// to boxed doubles).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_with_implicit_read(value: f64, name: f64) -> f64 {
     if value.to_bits() == crate::value::TAG_HOLE {
         // The HOLE sentinel means this with-set FALLBACK never fired: the

@@ -179,6 +179,7 @@ fn walk_modules(
                     collect_module_finish(
                         prepared,
                         ctx,
+                        next_class_id,
                         visited,
                         target,
                         skip_transforms,

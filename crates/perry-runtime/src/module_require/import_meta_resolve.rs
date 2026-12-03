@@ -149,7 +149,7 @@ fn decode_path(value: &str) -> PathBuf {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_import_meta_resolve(specifier: f64, parent: f64, fallback: f64) -> f64 {
     // Read all JS inputs before URL conversion can allocate/collect.
     let specifier = value_to_string(specifier, "specifier");
@@ -203,7 +203,7 @@ extern "C" fn resolve_closure(
     js_import_meta_resolve(specifier, parent, fallback)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_import_meta_resolve_value(fallback: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let fallback = scope.root_nanbox_f64(fallback);

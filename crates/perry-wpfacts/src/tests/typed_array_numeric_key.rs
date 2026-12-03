@@ -28,7 +28,7 @@ fn proven(v: &Verdict) -> bool {
 }
 
 macro_rules! case {
-    ($name:ident, $escapes:expr, $body:expr) => {
+    ($name:ident, $escapes:expr_2021, $body:expr_2021) => {
         #[test]
         fn $name() {
             let v = verdict($body);

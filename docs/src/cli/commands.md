@@ -430,7 +430,7 @@ Creates a directory with:
 - `Cargo.toml` (depends on `perry-ffi` through the Perry repository because the
   crate is not currently available from crates.io; pin a tested tag or commit
   before releasing your wrapper)
-- `src/lib.rs` (one example `#[no_mangle] pub extern "C" fn js_<name>_hello`)
+- `src/lib.rs` (one example `#[unsafe(no_mangle)] pub extern "C" fn js_<name>_hello`)
 - `src/index.ts` (TypeScript surface user code imports)
 - `README.md`, `LICENSE`, `.gitignore`
 - `.github/workflows/release.yml` — multi-target prebuild matrix (x86_64 + aarch64 macOS / Linux + Windows) on tag, attaches staticlibs to the GitHub release
@@ -450,7 +450,7 @@ perry native validate
 
 Parses `package.json`, runs `cargo build --release`, locates the resulting `.a` / `.lib` / `.dylib`, walks `nm -gP` over its symbols, and diffs against the manifest's `functions[].name` array. Reports:
 
-- ❌ **declared functions with no matching symbol** — broken bindings (typo in `name` field, missing `#[no_mangle]`, etc.); exits 1.
+- ❌ **declared functions with no matching symbol** — broken bindings (typo in `name` field, missing `#[unsafe(no_mangle)]`, etc.); exits 1.
 - ⚠ **`js_*` symbols not in the manifest** — unreachable from user code (forgot to declare them, or named something internal `js_*` accidentally).
 
 Pass `--no-build` to skip the `cargo build` step when you're iterating on the manifest only.

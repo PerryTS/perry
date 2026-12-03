@@ -37,7 +37,7 @@ fn base_text(s: *mut crate::StringHeader) -> Option<std::borrow::Cow<'static, st
 }
 
 /// `new URL(input)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_new(url_str: *mut crate::StringHeader) -> *mut ObjectHeader {
     let input = arg_text(url_str);
     match href::parse(&input, None) {
@@ -47,7 +47,7 @@ pub extern "C" fn js_url_new(url_str: *mut crate::StringHeader) -> *mut ObjectHe
 }
 
 /// `new URL(input, base)`: the input is parsed once, against the parsed base.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_new_with_base(
     url_str: *mut crate::StringHeader,
     base_str: *mut crate::StringHeader,
@@ -61,13 +61,13 @@ pub extern "C" fn js_url_new_with_base(
 }
 
 /// `URL.canParse(input)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_can_parse(input: *mut crate::StringHeader) -> i32 {
     i32::from(href::parse(&arg_text(input), None).is_some())
 }
 
 /// `URL.canParse(input, base)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_can_parse_with_base(
     input: *mut crate::StringHeader,
     base: *mut crate::StringHeader,
@@ -76,13 +76,13 @@ pub extern "C" fn js_url_can_parse_with_base(
 }
 
 /// `URL.parse(input)`: the URL, or null when it does not parse.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_parse(input: *mut crate::StringHeader) -> *mut ObjectHeader {
     href::parse(&arg_text(input), None).map_or(std::ptr::null_mut(), |p| href::new_url_object(&p))
 }
 
 /// `URL.parse(input, base)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_parse_with_base(
     input: *mut crate::StringHeader,
     base: *mut crate::StringHeader,
@@ -101,67 +101,67 @@ fn component(url: *mut ObjectHeader, component: Component) -> f64 {
 }
 
 /// `url.href`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_href(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Href)
 }
 
 /// `url.protocol`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_protocol(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Protocol)
 }
 
 /// `url.username`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_username(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Username)
 }
 
 /// `url.password`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_password(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Password)
 }
 
 /// `url.host`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_host(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Host)
 }
 
 /// `url.hostname`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_hostname(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Hostname)
 }
 
 /// `url.port`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_port(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Port)
 }
 
 /// `url.pathname`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_pathname(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Pathname)
 }
 
 /// `url.search`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_search(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Search)
 }
 
 /// `url.hash`: sliced from href.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_hash(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Hash)
 }
 
 /// `url.origin`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_origin(url: *mut ObjectHeader) -> f64 {
     if url.is_null() {
         return create_string_f64("");
@@ -170,7 +170,7 @@ pub extern "C" fn js_url_get_origin(url: *mut ObjectHeader) -> f64 {
 }
 
 /// `url.searchParams`: made on the first read, the same object after.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_search_params(url: *mut ObjectHeader) -> f64 {
     if url.is_null() {
         return create_string_f64("");
@@ -179,7 +179,7 @@ pub extern "C" fn js_url_get_search_params(url: *mut ObjectHeader) -> f64 {
 }
 
 /// `url.protocol = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_protocol(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -190,7 +190,7 @@ pub extern "C" fn js_url_set_protocol(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.username = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_username(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -201,7 +201,7 @@ pub extern "C" fn js_url_set_username(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.password = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_password(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -212,7 +212,7 @@ pub extern "C" fn js_url_set_password(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.host = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_host(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -223,7 +223,7 @@ pub extern "C" fn js_url_set_host(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.hostname = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_hostname(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -234,7 +234,7 @@ pub extern "C" fn js_url_set_hostname(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.port = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_port(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -245,7 +245,7 @@ pub extern "C" fn js_url_set_port(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.pathname = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_pathname(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -256,7 +256,7 @@ pub extern "C" fn js_url_set_pathname(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.search = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_search(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -267,7 +267,7 @@ pub extern "C" fn js_url_set_search(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.hash = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_hash(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
     if url.is_null() {
@@ -278,7 +278,7 @@ pub extern "C" fn js_url_set_hash(url: *mut ObjectHeader, value: f64) {
 }
 
 /// `url.href = value`: parse a full replacement URL or throw.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_href(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
@@ -298,7 +298,7 @@ pub extern "C" fn js_url_set_href(url: *mut ObjectHeader, value: f64) {
 /// `parse_options_object` JSON-stringifies it — which throws
 /// `Converting circular structure to JSON` on the URL's
 /// `searchParams` ↔ owner back-reference.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_href_if_url(value: f64) -> f64 {
     // Undefined NaN-box (matches the canonical TAG_UNDEFINED).
     const UNDEFINED: f64 = f64::from_bits(0x7FFC_0000_0000_0001);

@@ -131,7 +131,7 @@ pub(crate) unsafe fn js_fs_utimes_result(
 // toUnixTimestamp); the dispatch arm returns undefined.
 crate::realm_decl! { "node:fs.utimesSync", effects = { path(arg(0)); stores(fresh); returns(prim(undefined)) } }
 /// `fs.utimesSync(path, atime, mtime)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utimes_sync(path_value: f64, atime_value: f64, mtime_value: f64) -> i32 {
     validate::validate_path("path", path_value);
     let atime = to_unix_timestamp_or_throw(atime_value, "time");
@@ -145,7 +145,7 @@ pub extern "C" fn js_fs_utimes_sync(path_value: f64, atime_value: f64, mtime_val
 }
 
 /// `fs.lutimesSync(path, atime, mtime)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lutimes_sync(path_value: f64, atime_value: f64, mtime_value: f64) -> i32 {
     validate::validate_path("path", path_value);
     let atime = to_unix_timestamp_or_throw(atime_value, "time");
@@ -197,7 +197,7 @@ pub(crate) unsafe fn js_fs_futimes_result(
 }
 
 /// `fs.futimesSync(fd, atime, mtime)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_futimes_sync(fd_value: f64, atime_value: f64, mtime_value: f64) -> i32 {
     crate::fs::validate::validate_fd(fd_value);
     unsafe {

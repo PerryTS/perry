@@ -524,7 +524,7 @@ unsafe fn histogram_id_from_receiver(obj: *const ObjectHeader) -> Option<usize> 
 }
 
 /// `perf_hooks.createHistogram(options?)` — a RecordableHistogram.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_create_histogram(options: f64) -> f64 {
     unsafe {
         let (lowest, highest, figures) = if JSValue::from_bits(options.to_bits()).is_undefined() {
@@ -568,7 +568,7 @@ pub extern "C" fn js_perf_create_histogram(options: f64) -> f64 {
 /// `perf_hooks.monitorEventLoopDelay(options?)` — an ELDHistogram. Perry has no
 /// libuv loop to sample, so the handle starts and stays empty; the enable /
 /// disable / reset lifecycle and every accessor are real.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_monitor_event_loop_delay(options: f64) -> f64 {
     unsafe {
         if !JSValue::from_bits(options.to_bits()).is_undefined() {

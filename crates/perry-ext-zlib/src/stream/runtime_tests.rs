@@ -323,7 +323,7 @@ fn one_shot_copies_before_deferred_level_and_does_not_reread_original_getters() 
     assert_eq!(EVENTS.with(|v| v.borrow().clone()), ["level", "level"]);
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_nm_install_zlib();
 }
 fn clear() {

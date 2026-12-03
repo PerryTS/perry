@@ -10,7 +10,7 @@ pub(crate) fn array_from_args(args: &[f64]) -> f64 {
     f64::from_bits(POINTER_TAG | ((a as u64) & POINTER_MASK))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_construct(target: f64, args_like: f64, new_target: f64) -> f64 {
     if !is_constructor_function(target) {
         // Node reports the offending value: `1 is not a constructor`.
@@ -49,8 +49,13 @@ pub extern "C" fn js_reflect_construct(target: f64, args_like: f64, new_target: 
 ///
 /// For a proxy, dispatches the `ownKeys` trap (with type/duplicate/invariant
 /// validation) via [`proxy_own_keys`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_own_keys(target: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::own_keys(target, 0) {
+        return value;
+    }
+
     if lookup(target).is_some() {
         return proxy_own_keys(target);
     }
@@ -91,11 +96,17 @@ pub extern "C" fn js_reflect_own_keys(target: f64) -> f64 {
 /// already-constructed `args_array`). Proxy `apply` trap result fidelity for
 /// an `undefined` trap return is out of scope here — Perry's proxy-apply path
 /// keeps a pragmatic fallback (see `proxy_apply`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_apply(f: f64, this_arg: f64, args_array: f64) -> f64 {
     // If `f` is a proxy with apply trap, dispatch through it.
     if lookup(f).is_some() {
         return proxy_apply(f, this_arg, args_array);
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::object::global_this::host_reflect_intrinsics::apply_with_native_invocation(
+            f, this_arg, args_array,
+        );
     }
     // Non-callable target → TypeError (before evaluating argumentsList,
     // matching Node which reports the function check first).
@@ -111,12 +122,61 @@ pub extern "C" fn js_reflect_apply(f: f64, this_arg: f64, args_array: f64) -> f6
     call_with_this_and_args(callee.get_nanbox_f64(), receiver.get_nanbox_f64(), &args)
 }
 
+/// `Call(f, thisArg, argv[0..argc])` for a compiled host-realm call rooted at
+/// a global name (`Math.min(a, b)`, `document.createElement(t)`): exactly
+/// `js_reflect_apply(f, this_arg, [argv...])` over a fresh dense array, whose
+/// `CreateListFromArrayLike` yields the same values, but without building the
+/// array. The callee was read before the arguments were evaluated, so the
+/// not-callable check still follows them. A Proxy's `apply` trap receives an
+/// argument array, so only that path builds one.
+///
+/// # Safety
+/// `argv` must point at `argc` readable values (or be null when `argc` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_native_language_call(
+    f: f64,
+    this_arg: f64,
+    argv: *const f64,
+    argc: usize,
+) -> f64 {
+    let args = if argv.is_null() || argc == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(argv, argc) }
+    };
+    if lookup(f).is_some() {
+        // The trap's argument array allocates: root the callee, the receiver
+        // and the arguments across it.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let callee = scope.root_nanbox_f64(f);
+        let receiver = scope.root_nanbox_f64(this_arg);
+        let values = scope.root_nanbox_f64_slice(args);
+        let array = crate::array::js_array_alloc(values.len() as u32);
+        let mut array = array;
+        for value in &values {
+            array = crate::array::js_array_push_f64(array, value.get_nanbox_f64());
+        }
+        let array = f64::from_bits(POINTER_TAG | ((array as u64) & POINTER_MASK));
+        return proxy_apply(callee.get_nanbox_f64(), receiver.get_nanbox_f64(), array);
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::object::global_this::host_reflect_intrinsics::call_with_native_invocation(
+            f, this_arg, args,
+        );
+    }
+    if !is_callable(f) {
+        return throw_type_error("Reflect.apply target is not a function");
+    }
+    call_with_this_and_args(f, this_arg, args)
+}
+
 /// `Reflect.defineProperty(obj, key, descriptor)` — returns `false` when the
 /// definition cannot be applied (#2758): defining a *new* property on a
 /// non-extensible object, or redefining an existing *non-configurable*
 /// property. Successful definitions return `true`. For a proxy target, the
 /// coerced `defineProperty` trap result is returned.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_define_property(obj: f64, key: f64, bag: f64) -> f64 {
     unsafe {
         if !crate::object::object_ops::definition_target_is_object(obj) {
@@ -152,8 +212,17 @@ pub extern "C" fn js_reflect_define_property(obj: f64, key: f64, bag: f64) -> f6
 /// `Reflect.getPrototypeOf(obj)` — shares the actual prototype lookup with
 /// `Object.getPrototypeOf` (#2757): returns the object's `[[Prototype]]`,
 /// including `null` for null-prototype objects, not the object itself.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get_prototype_of(obj: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        obj,
+        0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
     // Reflect.getPrototypeOf on a non-object target must throw TypeError (spec
     // step 1). Note `Object.getPrototypeOf` is more lenient (ToObject-coerces
     // primitives), so guard here before delegating. Proxies have a registered
@@ -170,8 +239,17 @@ pub extern "C" fn js_reflect_get_prototype_of(obj: f64) -> f64 {
 /// `Reflect.isExtensible(target)` — throws a `TypeError` for non-object targets
 /// (#2762), otherwise returns the boolean extensibility of the target. For a
 /// proxy, dispatches to the `isExtensible` trap when present.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_is_extensible(target: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        target,
+        2,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
     if lookup(target).is_some() {
         return proxy_is_extensible(target);
     }
@@ -185,8 +263,17 @@ pub extern "C" fn js_reflect_is_extensible(target: f64) -> f64 {
 /// targets (#2762) and returns a boolean (`true` on success), unlike
 /// `Object.preventExtensions` which returns the object. For a proxy, dispatches
 /// to the `preventExtensions` trap when present and returns its coerced result.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_prevent_extensions(target: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        target,
+        3,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
     if lookup(target).is_some() {
         return proxy_prevent_extensions(target);
     }

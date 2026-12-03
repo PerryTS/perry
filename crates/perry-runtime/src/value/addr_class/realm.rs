@@ -21,9 +21,9 @@ use super::*;
 // it dropped).
 #[cfg(any(target_vendor = "apple", target_os = "windows", target_family = "wasm"))]
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_realm")]
-#[cfg_attr(target_os = "windows", link_section = ".perryrealm$m")]
-#[cfg_attr(target_family = "wasm", link_section = "perry_realm")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
+#[cfg_attr(target_family = "wasm", unsafe(link_section = "perry_realm"))]
 static mut REALM_SECTION_SENTINEL: [u64; 1] = [0];
 
 // ELF: every `perry_realm` input section is SHF_LINK_ORDER. The compiler ties
@@ -58,11 +58,11 @@ unsafe extern "C" {
 
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perryrealm$a"]
+#[unsafe(link_section = ".perryrealm$a")]
 static mut REALM_START: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perryrealm$z"]
+#[unsafe(link_section = ".perryrealm$z")]
 static mut REALM_END: [u64; 1] = [0];
 
 /// `[start, end)` of the realm section: every image cell's header lies in it.
@@ -202,7 +202,7 @@ extern "C" fn realm_fixture_body(
 }
 
 #[allow(non_upper_case_globals)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static perry_realm_fixture_info: crate::closure::JsFunctionInfo =
     crate::closure::JsFunctionInfo::of(
         realm_fixture_body as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
@@ -226,7 +226,7 @@ pub(crate) fn install_fixture_layout() {
 /// step 1, `PERRY_REALM_TEST_FIXTURE`), so a program can reach it before
 /// step 3 makes the global object itself an image cell. Only the fixture's
 /// `main` references it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_test_fixture_publish(value: f64) {
     // Publishing is the fixture object's birth in this agent.
     install_fixture_layout();

@@ -13,7 +13,7 @@ use super::*;
 fn one(src: &str) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", &path).expect("lowers"));
     crate::compute(&[(path, &hir)], &FactsConfig::default())
 }
 
@@ -21,8 +21,8 @@ fn held(src: &str) -> bool {
     let ast = Box::leak(Box::new(
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
-    let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    let hir = Box::leak(Box::new(super::foreign_code(perry_hir::lower_module(ast, "t", "t.ts").unwrap())));
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();

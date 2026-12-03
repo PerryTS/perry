@@ -215,7 +215,7 @@ pub(crate) fn fs_open_path_str_result(path_str: &str, flags: &str) -> Result<i32
 // coercion); the fd is a number.
 crate::realm_decl! { "node:fs.openSync", effects = { path(arg(0)); stores(fresh); returns(prim(num)) } }
 /// `fs.openSync(path, flags)` — small fd registry for deterministic tests.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_open_sync(path_value: f64, flags_value: f64) -> f64 {
     unsafe {
         match fs_open_sync_result(path_value, flags_value) {
@@ -226,7 +226,7 @@ pub extern "C" fn js_fs_open_sync(path_value: f64, flags_value: f64) -> f64 {
 }
 
 /// `fs.closeSync(fd)` — close a registry fd.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_close_sync(fd_value: f64) -> i32 {
     crate::fs::validate::validate_fd_open(fd_value, "close");
     let fd = fd_value as i32;
@@ -257,7 +257,7 @@ pub extern "C" fn js_fs_close_sync(fd_value: f64) -> i32 {
 // is the byte count.
 crate::realm_decl! { "node:fs.readSync", effects = { reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); stores_bytes(arg(1)); returns(prim(num)) } }
 /// `fs.readSync(fd, buffer, offset, length, position)` — Buffer subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_sync(
     fd_value: f64,
     buffer_value: f64,
@@ -432,7 +432,7 @@ pub(crate) fn read_sync_result(
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_sync_options(
     fd_value: f64,
     buffer_value: f64,
@@ -457,7 +457,7 @@ pub extern "C" fn js_fs_read_sync_options(
 // position are read as they are. The result is the byte count.
 crate::realm_decl! { "node:fs.writeSync", effects = { reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); stores(fresh); returns(prim(num)) } }
 /// `fs.writeSync(fd, string)` — string subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_sync(fd_value: f64, data_value: f64) -> f64 {
     js_fs_write_string_sync_options(
         fd_value,
@@ -467,7 +467,7 @@ pub extern "C" fn js_fs_write_sync(fd_value: f64, data_value: f64) -> f64 {
 }
 
 /// `fs.writeSync(fd, string[, position[, encoding]])`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_string_sync_options(
     fd_value: f64,
     data_value: f64,
@@ -509,7 +509,7 @@ pub(crate) fn write_string_sync_result(
 }
 
 /// `fs.writeSync(fd, buffer, offset, length, position)` — Buffer subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_buffer_sync(
     fd_value: f64,
     buffer_value: f64,
@@ -635,7 +635,7 @@ fn number_arg(value: f64) -> Option<f64> {
 
 /// `fs.writeSync(fd, buffer, offset, length)`, and the four-argument string
 /// form `fs.writeSync(fd, string, position, encoding)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_sync_args(
     fd_value: f64,
     data_value: f64,
@@ -658,7 +658,7 @@ pub extern "C" fn js_fs_write_sync_args(
 
 /// `fs.writeSync(fd, data, third)`: `third` is an options object, a
 /// buffer offset (Buffer data), or a file position (string data).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_sync_options_dispatch(
     fd_value: f64,
     data_value: f64,
@@ -691,7 +691,7 @@ pub extern "C" fn js_fs_write_sync_options_dispatch(
 }
 
 /// `fs.readvSync(fd, buffers[, position])` — deterministic Buffer[] subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readv_sync(fd_value: f64, buffers_value: f64, position_value: f64) -> f64 {
     // #2013: always reject a non-number fd; only run the EBADF registry
     // probe when the iovec array is non-empty. Node's empty-array path
@@ -788,7 +788,7 @@ pub extern "C" fn js_fs_readv_sync(fd_value: f64, buffers_value: f64, position_v
 }
 
 /// `fs.writevSync(fd, buffers[, position])` — deterministic Buffer[] subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_writev_sync(fd_value: f64, buffers_value: f64, position_value: f64) -> f64 {
     // Match Node: skip fd validation when the buffers array is empty (Node's
     // own writev returns 0 without touching the fd), validate only when
@@ -927,12 +927,12 @@ unsafe fn statfs_type(_c_path: *const libc::c_char) -> u64 {
 }
 
 /// `fs.statfsSync(path)` — stable StatFs subset used by Node/Bun tests.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_statfs_sync(path_value: f64) -> f64 {
     js_fs_statfs_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_statfs_sync_options(path_value: f64, options_value: f64) -> f64 {
     // #2921 — Node validates `path` and surfaces filesystem errors instead of
     // returning a zero-filled StatFs object. A non path-like argument throws

@@ -46,7 +46,7 @@ fn receiver(this: crate::closure::JsThis, class: u32, name: &str) -> *mut Object
 }
 
 macro_rules! event_getter {
-    ($function:ident, $key:expr) => {
+    ($function:ident, $key:expr_2021) => {
         extern "C" fn $function(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
             state::get(receiver(this, ids::EVENT, "Event"), $key)
         }
@@ -342,6 +342,8 @@ pub(crate) fn accessor(
 
 pub(super) fn install(name: &str, proto: *mut ObjectHeader) {
     let _gc = crate::gc::GcSuppressScope::new();
+    // The family's instance layout is declared with its prototype.
+    super::state::declare(name, proto);
     let method = |name: &str,
                   func: *const crate::closure::JsFunctionInfo,
                   arity: u32,
@@ -363,6 +365,8 @@ pub(super) fn install(name: &str, proto: *mut ObjectHeader) {
     };
     match name {
         "MessageEvent" => super::message_event::install(proto),
+        "CloseEvent" => super::close_event::install(proto),
+        "ErrorEvent" => super::error_event::install(proto),
         "BroadcastChannel" => {
             accessor(proto, "onmessage", crate::fn_info!(#[realm("BroadcastChannel.prototype.onmessage.<get>", effects = { returns(islot(this, onmessage) | prim(null)) })] export crate::event_target::prototype::get_onmessage, 0; with_name("get onmessage")),
                 Some(crate::fn_info!(#[realm("BroadcastChannel.prototype.onmessage.<set>")] export crate::event_target::prototype::set_onmessage, 1; with_name("set onmessage"))), true);

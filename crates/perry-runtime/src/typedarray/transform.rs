@@ -36,7 +36,7 @@ pub fn typed_array_to_array(ta: *const TypedArrayHeader) -> *mut crate::array::A
 }
 
 /// `ta.toReversed()` — new typed array of same kind with reversed elements.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_to_reversed(ta: *const TypedArrayHeader) -> *mut TypedArrayHeader {
     let ta = clean_ta_ptr(ta);
     if ta.is_null() {
@@ -97,7 +97,7 @@ unsafe fn typed_array_sort_default_in_place(ta: *mut TypedArrayHeader) {
 
 /// `ta.sort()` — default ascending numeric sort, **in place**. Per the
 /// JS spec, the same typed-array reference is returned. Issue #654.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_sort_default(ta: *mut TypedArrayHeader) -> *mut TypedArrayHeader {
     let ta_clean = clean_ta_ptr(ta as *const TypedArrayHeader) as *mut TypedArrayHeader;
     if ta_clean.is_null() {
@@ -176,7 +176,7 @@ unsafe fn sorted_bigint_lanes(
 }
 
 /// `ta.sort(cmp)` — in-place sort with comparator. Issue #654.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_sort_with_comparator(
     ta: *mut TypedArrayHeader,
     comparator: *const ClosureHeader,
@@ -250,7 +250,7 @@ pub extern "C" fn js_typed_array_sort_with_comparator(
 }
 
 /// `ta.toSorted()` — default ascending numeric sort.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_to_sorted_default(
     ta: *const TypedArrayHeader,
 ) -> *mut TypedArrayHeader {
@@ -276,7 +276,7 @@ pub extern "C" fn js_typed_array_to_sorted_default(
 }
 
 /// `ta.toSorted(cmp)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_to_sorted_with_comparator(
     ta: *const TypedArrayHeader,
     comparator: *const ClosureHeader,
@@ -344,7 +344,7 @@ pub extern "C" fn js_typed_array_to_sorted_with_comparator(
 }
 
 /// `ta.with(index, value)` — return new array with single element replaced.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_with(
     ta: *const TypedArrayHeader,
     index: f64,
@@ -404,7 +404,7 @@ pub extern "C" fn js_typed_array_with(
 
 /// `ta.findLast(cb)`. Returns the matched element as a plain f64
 /// (NOT NaN-boxed), or NaN-boxed undefined if none match.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_find_last(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -467,7 +467,7 @@ pub(crate) fn typed_array_find_last_this(
 }
 
 /// `ta.findLastIndex(cb)`. Returns plain f64 index, or -1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_find_last_index(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,

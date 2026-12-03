@@ -50,65 +50,67 @@ pub(crate) struct ClientArgs {
 /// # Safety
 /// `args_array` must be `0`/null or a valid Perry-runtime `ArrayHeader`.
 pub(crate) unsafe fn parse_client_args(args_array: i64) -> ClientArgs {
-    let mut out = ClientArgs {
-        url: f64::from_bits(TAG_UNDEFINED),
-        opts: f64::from_bits(TAG_UNDEFINED),
-        callback: 0,
-    };
-    let arr_ptr = args_array as *const ArrayHeader;
-    if arr_ptr.is_null() {
-        return out;
-    }
-    // Codegen passes a clean raw pointer; reject a stray NaN-boxed value
-    // rather than dereferencing tag bits as an address.
-    if (args_array as u64) >> 48 != 0 {
-        return out;
-    }
-    let len = (*arr_ptr).length as usize;
-    for i in 0..len {
-        let bits = perry_ffi::js_array_get(arr_ptr, i as u32).bits();
-        // The response callback is the (single) function argument — match
-        // it by value type, not position.
-        if js_value_is_closure(bits as i64) != 0 {
-            out.callback = (bits & PTR_MASK) as i64;
-            continue;
+    unsafe {
+        let mut out = ClientArgs {
+            url: f64::from_bits(TAG_UNDEFINED),
+            opts: f64::from_bits(TAG_UNDEFINED),
+            callback: 0,
+        };
+        let arr_ptr = args_array as *const ArrayHeader;
+        if arr_ptr.is_null() {
+            return out;
         }
-        let f = f64::from_bits(bits);
-        let v = JsValue::from_bits(bits);
-        if is_string_value(f) {
-            if out.url.to_bits() == TAG_UNDEFINED {
-                out.url = f;
+        // Codegen passes a clean raw pointer; reject a stray NaN-boxed value
+        // rather than dereferencing tag bits as an address.
+        if (args_array as u64) >> 48 != 0 {
+            return out;
+        }
+        let len = (*arr_ptr).length as usize;
+        for i in 0..len {
+            let bits = perry_ffi::js_array_get(arr_ptr, i as u32).bits();
+            // The response callback is the (single) function argument — match
+            // it by value type, not position.
+            if js_value_is_closure(bits as i64) != 0 {
+                out.callback = (bits & PTR_MASK) as i64;
+                continue;
             }
-        } else if !v.is_undefined() && !v.is_null() && v.is_pointer_or_raw() {
-            // #3880: a `URL` *instance* is the URL argument, not the options
-            // bag. Route it to the string-URL path via its href. Otherwise it
-            // falls through to `parse_options_object`, which JSON-stringifies
-            // the URL and throws `Converting circular structure to JSON` on the
-            // URL's `searchParams` ↔ owner back-reference.
-            // HIR varargs can carry heap objects either POINTER_TAG-boxed or
-            // as their legacy bare pointer. The URL runtime probe deliberately
-            // accepts only the boxed form, so normalize a raw pointer before
-            // asking for `href` (#4975, `https.get(new URL(...))`).
-            let url_value = if v.is_pointer() {
-                f
-            } else {
-                f64::from_bits(POINTER_TAG | (bits & PTR_MASK))
-            };
-            let href = js_url_href_if_url(url_value);
-            if is_string_value(href) {
+            let f = f64::from_bits(bits);
+            let v = JsValue::from_bits(bits);
+            if is_string_value(f) {
                 if out.url.to_bits() == TAG_UNDEFINED {
-                    out.url = href;
+                    out.url = f;
                 }
-            } else if out.opts.to_bits() == TAG_UNDEFINED {
-                // First non-string, non-callback, non-URL pointer → options.
-                out.opts = f;
+            } else if !v.is_undefined() && !v.is_null() && v.is_pointer_or_raw() {
+                // #3880: a `URL` *instance* is the URL argument, not the options
+                // bag. Route it to the string-URL path via its href. Otherwise it
+                // falls through to `parse_options_object`, which JSON-stringifies
+                // the URL and throws `Converting circular structure to JSON` on the
+                // URL's `searchParams` ↔ owner back-reference.
+                // HIR varargs can carry heap objects either POINTER_TAG-boxed or
+                // as their legacy bare pointer. The URL runtime probe deliberately
+                // accepts only the boxed form, so normalize a raw pointer before
+                // asking for `href` (#4975, `https.get(new URL(...))`).
+                let url_value = if v.is_pointer() {
+                    f
+                } else {
+                    f64::from_bits(POINTER_TAG | (bits & PTR_MASK))
+                };
+                let href = js_url_href_if_url(url_value);
+                if is_string_value(href) {
+                    if out.url.to_bits() == TAG_UNDEFINED {
+                        out.url = href;
+                    }
+                } else if out.opts.to_bits() == TAG_UNDEFINED {
+                    // First non-string, non-callback, non-URL pointer → options.
+                    out.opts = f;
+                }
             }
         }
+        out
     }
-    out
 }
 
-extern "C" {
+unsafe extern "C" {
     /// `crates/perry-runtime/src/closure/dynamic_props.rs::js_value_is_closure`.
     fn js_value_is_closure(value_bits: i64) -> i32;
     /// `crates/perry-runtime/src/url/url_class.rs::js_url_href_if_url` —
@@ -129,49 +131,51 @@ pub(crate) unsafe fn merge_url_and_options(
     opts_f64: f64,
     default_protocol: &str,
 ) -> (String, HashMap<String, String>, Option<u64>, Handle) {
-    let opts = parse_options_object(opts_f64);
-    let has_opts = opts.is_some();
-    let opts = opts.unwrap_or(serde_json::Value::Null);
+    unsafe {
+        let opts = parse_options_object(opts_f64);
+        let has_opts = opts.is_some();
+        let opts = opts.unwrap_or(serde_json::Value::Null);
 
-    let url = if is_string_value(url_f64) {
-        let raw = extract_string_value(url_f64).unwrap_or_default();
-        let base = if raw.starts_with("http://") || raw.starts_with("https://") {
-            raw
-        } else if !raw.is_empty() {
-            format!("{}://{}", default_protocol, raw)
+        let url = if is_string_value(url_f64) {
+            let raw = extract_string_value(url_f64).unwrap_or_default();
+            let base = if raw.starts_with("http://") || raw.starts_with("https://") {
+                raw
+            } else if !raw.is_empty() {
+                format!("{}://{}", default_protocol, raw)
+            } else {
+                String::new()
+            };
+            // When both a URL and an options object are given, options fields
+            // (protocol/host/port/path) override the URL-derived parts. Node
+            // merges this way; we mirror it by re-parsing the URL and letting
+            // present option keys win.
+            if has_opts {
+                merge_options_onto_url(&base, &opts, default_protocol)
+            } else {
+                base
+            }
         } else {
-            String::new()
+            url_from_options(&opts, default_protocol)
         };
-        // When both a URL and an options object are given, options fields
-        // (protocol/host/port/path) override the URL-derived parts. Node
-        // merges this way; we mirror it by re-parsing the URL and letting
-        // present option keys win.
-        if has_opts {
-            merge_options_onto_url(&base, &opts, default_protocol)
+
+        let headers = if has_opts {
+            headers_from_options(&opts)
         } else {
-            base
-        }
-    } else {
-        url_from_options(&opts, default_protocol)
-    };
+            HashMap::new()
+        };
+        let timeout = if has_opts {
+            timeout_from_options(&opts)
+        } else {
+            None
+        };
+        let agent_handle = if has_opts {
+            agent::agent_handle_from_options(opts_f64).unwrap_or(0)
+        } else {
+            0
+        };
 
-    let headers = if has_opts {
-        headers_from_options(&opts)
-    } else {
-        HashMap::new()
-    };
-    let timeout = if has_opts {
-        timeout_from_options(&opts)
-    } else {
-        None
-    };
-    let agent_handle = if has_opts {
-        agent::agent_handle_from_options(opts_f64).unwrap_or(0)
-    } else {
-        0
-    };
-
-    (url, headers, timeout, agent_handle)
+        (url, headers, timeout, agent_handle)
+    }
 }
 
 /// Rebuild a URL string, overriding its parts with any present option
@@ -250,8 +254,10 @@ fn merge_options_onto_url(
 /// (#3880). The method therefore comes purely from the options bag here,
 /// defaulting to GET when absent.
 pub(crate) unsafe fn method_for_overload(opts_f64: f64) -> String {
-    match parse_options_object(opts_f64) {
-        Some(opts) => method_from_options(&opts),
-        None => "GET".to_string(),
+    unsafe {
+        match parse_options_object(opts_f64) {
+            Some(opts) => method_from_options(&opts),
+            None => "GET".to_string(),
+        }
     }
 }

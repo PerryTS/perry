@@ -24,7 +24,7 @@ use objc2_foundation::{NSDefaultRunLoopMode, NSObject, NSRunLoop, NSString};
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
-extern "C" {
+unsafe extern "C" {
     fn js_frame_tick(timestamp_ms: f64) -> i32;
     fn js_frame_has_pending() -> i32;
     fn js_performance_now() -> f64;

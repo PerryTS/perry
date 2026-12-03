@@ -21,7 +21,7 @@
 //!   shape (issue #209).
 //! - `parse_package_specifier`, `resolve_with_extensions`,
 //!   `resolve_package_entry`, `resolve_package_source_entry`,
-//!   `resolve_exports` — the per-segment resolution logic.
+//!   `resolve_exports_candidates` — the per-segment resolution logic.
 //! - `resolve_import` + `cached_resolve_import` — the public entry
 //!   points + cache.
 //! - `discover_extension_entries`, `compute_module_prefix` —

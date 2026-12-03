@@ -26,7 +26,6 @@ pub(crate) use own_guard::Region;
 mod primitives;
 mod private_methods;
 mod proto_first;
-mod record_steps;
 mod shared_closures;
 mod view;
 mod walk;
@@ -152,9 +151,9 @@ pub(crate) enum PendingWalk<'a> {
     ),
     Fields(u32, &'a perry_hir::Class),
     /// A closure's body (its emitted definition) in its creation context.
-    Closure(crate::gen::Fx, &'a perry_hir::Expr),
+    Closure(crate::r#gen::Fx, &'a perry_hir::Expr),
     #[cfg(test)]
-    OwnedClosure(crate::gen::Fx, Box<perry_hir::Expr>),
+    OwnedClosure(crate::r#gen::Fx, Box<perry_hir::Expr>),
     /// A module only `import()` loads: its body runs once an `import()`
     /// site a body that can run holds names it (or a module it loads
     /// imports it).
@@ -325,9 +324,6 @@ pub struct Gen<'a> {
     /// While a for-of binding is walked (`Gen::stmts`): its value local
     /// reads the value the loop's `arrayRecordForValue` just wrote.
     pub(crate) for_binding: Option<(u32, u32, NodeId)>,
-    /// Rule RP1 (`gen/record_steps.rs`): the address of the arguments of
-    /// each positional `arrayRecordIndex(c)` step read, with its index.
-    pub(crate) record_steps: FxHashMap<usize, u32>,
     /// Rule RP2: the (module, local) of each guarded iterator record
     /// source (`arrayRecordNeedsIterator(s = s)`) and payload
     /// (`arrayRecordPayload(.., p = ..)`), whose protocol arm never sees a
@@ -371,7 +367,11 @@ pub struct Gen<'a> {
     /// argument no spread precedes (`CallSite::first_arg_fixed`): a call
     /// made with exactly these is fixed when it is made, before a builtin
     /// model (the console formatter, `builtin_args_view`) reads it.
+    pub(crate) spread_operand: std::collections::HashMap<NodeId, crate::model::SpreadOperand>,
     pub(crate) fixed_spreads: Option<Vec<NodeId>>,
+    /// Rule SPREAD-POS: the positional reads of a last spread, by its
+    /// spread node (`call_args`); `new_call` puts them on the call.
+    pub(crate) spread_pos_of: std::collections::HashMap<NodeId, crate::model::SpreadPosArgs>,
     /// The list births and the push sites of the bodies walked, the body
     /// the walk is in (a serial; its loop depth is `loop_depth`) and the
     /// number of bodies entered so far (`list_caps`).
@@ -574,6 +574,10 @@ pub struct Gen<'a> {
     /// A keys local made by a namespace pair (`namespace_pair`): the node of
     /// its generic arm's result (what a replaced member returns).
     pub(crate) keys_generic: FxHashMap<(u32, u32), NodeId>,
+    /// Rule SF-PAIR (`Gen::symbol_for_pair`): a local bound to the pair
+    /// `NamespacePatched(Symbol) ? globalThis.Symbol.for(s) : Symbol.for(s)`
+    /// and the node of what its generic arm returns.
+    pub(crate) sf_pair_generic: FxHashMap<(u32, u32), NodeId>,
     /// The generic arm's result of the last namespace pair walked.
     pub(crate) last_ns_generic: Option<NodeId>,
     /// The for-in bodies being walked: (module, loop variable, key parameter).
@@ -695,7 +699,7 @@ impl<'a> Gen<'a> {
     }
 
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
-        Self::new_observed(modules, relations, explain, false)
+        Self::new_observed(modules, relations, explain, false, false)
     }
 
     pub(crate) fn new_observed(
@@ -703,8 +707,11 @@ impl<'a> Gen<'a> {
         relations: bool,
         explain: bool,
         birth_census: bool,
+        finite_fallback: bool,
     ) -> Self {
         let mut m = Model::default();
+        m.finite_fallback = finite_fallback;
+        m.widened = finite_fallback;
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {
@@ -794,6 +801,7 @@ impl<'a> Gen<'a> {
         m.cjs_unknown = cjs_unknown_path;
         m.cjs_cache = m.node_l("CJSCACHE");
         m.cjs_ext = m.node_l("CJSEXT");
+        m.import_hook_url = m.node_l("IMPORTHOOKURL");
         // An ESM entry installs no main record: `require.main` is undefined.
         m.cjs_main = m.node_l("CJSMAIN");
         m.add_prim(m.cjs_main, prim::UNDEF);
@@ -872,7 +880,6 @@ impl<'a> Gen<'a> {
             effect_bad: Default::default(),
             binding_writes: FxHashMap::default(),
             for_binding: None,
-            record_steps: Default::default(),
             record_locals: Default::default(),
             record_sources: Default::default(),
             last_local_set: None,
@@ -885,7 +892,9 @@ impl<'a> Gen<'a> {
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),
             call_kinds_at: Vec::new(),
+            spread_operand: Default::default(),
             fixed_spreads: None,
+            spread_pos_of: Default::default(),
             list_births: Vec::new(),
             list_pushes: Vec::new(),
             list_body: 0,
@@ -960,6 +969,7 @@ impl<'a> Gen<'a> {
             own_test_recv: None,
             for_in_keys_of: FxHashMap::default(),
             keys_generic: FxHashMap::default(),
+            sf_pair_generic: FxHashMap::default(),
             last_ns_generic: None,
             for_in_key: Vec::new(),
             for_in_reads: Vec::new(),
@@ -1090,8 +1100,13 @@ impl<'a> Gen<'a> {
                 // is another unit.
                 // A module the realm declares (`builtin_module_tok`: its
                 // namespace object) is no unseen code either.
+                // An unresolved import (UNRES-IMPORT) is no module at all: no
+                // file backs it, nothing loads one at run time, so it runs no
+                // code and writes no global; its binding is the value the
+                // compiled program binds (`unresolved_import_value`).
                 if target.is_none()
                     && !self.m.unit_mode
+                    && !self.unresolved_import(imp)
                     && !crate::builtins::is_builtin_module(&imp.source)
                     && crate::builtins::builtin_module_tok(&mut self.m, &imp.source).is_none()
                 {
@@ -1164,7 +1179,12 @@ impl<'a> Gen<'a> {
                             self.m.edge(v, n);
                             (local.clone(), n)
                         }
-                        // Native / unresolved modules: ⊤ values.
+                        (ImportSpecifier::Namespace { local }, None)
+                            if self.unresolved_import(imp) =>
+                        {
+                            (local.clone(), self.unresolved_import_value(local))
+                        }
+                        // Native modules and files outside the program: ⊤ values.
                         (ImportSpecifier::Namespace { local }, None) => {
                             let why =
                                 format!("import from native/unresolved module {}", imp.source);
@@ -1317,6 +1337,7 @@ impl<'a> Gen<'a> {
         let mut rest = None;
         let mut mapped = None;
         let mut arguments = None;
+        let mut args_tm = None;
         // DEADFN15 C3 (c): `this` and the parameters but the rest one.
         self.m.rest_front_watch(this, fx);
         for (pi, p) in params.iter().enumerate() {
@@ -1334,10 +1355,17 @@ impl<'a> Gen<'a> {
                 // The rest local holds a fresh array whose elements are the
                 // extra arguments (and, for `arguments`, every argument).
                 let arr = match &p.arguments_object {
-                    Some(_) => self.new_args_template(mi),
+                    Some(_) => {
+                        let t = self.new_args_template(mi);
+                        args_tm = Some(t);
+                        t
+                    }
                     None => {
                         let t = self.new_arr_template(mi, "rest");
                         self.m.rest_param_tmpls.insert(t);
+                        // A rest parameter is CreateArrayFromList (ECMA-262
+                        // 10.2.11 step 26): an ordinary Array (rule RP2).
+                        self.m.ordinary_arrays.insert(t);
                         self.m.rest_owner.insert(t, self.m.cur_fn);
                         t
                     }
@@ -1397,6 +1425,15 @@ impl<'a> Gen<'a> {
             }
         }
         self.m.cur_fn = outer_fn;
+        // Rule ARGS-POS: an unmapped `arguments` object (10.4.4.6), or a
+        // mapped one with no formal parameter to alias (10.4.4.7 maps the
+        // indices below the formals' count only), holds argument `i` at
+        // index `i` alone.
+        if let (Some(tm), Some((_, strict))) = (args_tm, arguments) {
+            if strict || ps.is_empty() {
+                self.m.args_exact_tmpls.insert(tm);
+            }
+        }
         if let Some((fa, all)) = mapped {
             // Both directions: a write to `arguments[i]` reaches the
             // parameter, and an assignment to the parameter is read back
@@ -1501,6 +1538,15 @@ impl<'a> Gen<'a> {
             }
             v
         };
+        // CLS-ACC-ANY: an accessor under a computed key that names no one
+        // property key stands under a key not known (`STAR_KEY`), on the
+        // template as on its home object (`Gen::class_methods`).
+        if c.computed_members.iter().zip(&named).any(|(cm, n)| {
+            n.is_none() && !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method)
+        }) {
+            let star = self.m.atom(crate::STAR_KEY);
+            push_unique(&mut accessor_keys, star);
+        }
         if !c.is_literal_shape() {
             self.own_classes.entry(display.clone()).or_insert(tm);
         }
@@ -1702,6 +1748,23 @@ impl<'a> Gen<'a> {
                     &cm.function,
                 )),
             );
+            // Rule CLS-ACC-ANY: under a key that names no one property key
+            // it is the accessor of its home object under that key's value
+            // (ECMA-262 15.4.4 MethodDefinitionEvaluation: DefinePropertyOrThrow
+            // of the home object under ToPropertyKey of the key, evaluated
+            // with the class): an accessor under a key not known
+            // (`STAR_KEY`), as `Object.defineProperty` under a computed key
+            // installs one. It runs only where a [[Get]] / [[Set]] reaches the
+            // home object (10.1.8.1 step 7), with that receiver as `this`.
+            let named = named.or(match cm.kind {
+                perry_hir::ClassComputedMemberKind::Getter => {
+                    Some((self.m.atom(crate::STAR_KEY), false))
+                }
+                perry_hir::ClassComputedMemberKind::Setter => {
+                    Some((self.m.atom(crate::STAR_KEY), true))
+                }
+                perry_hir::ClassComputedMemberKind::Method => None,
+            });
             if let Some((a, setter)) = named {
                 // Under a constant key: that key's accessor, on the class
                 // object when it is static.
@@ -1732,34 +1795,9 @@ impl<'a> Gen<'a> {
                 }
                 continue;
             }
+            // A method under a computed key that names no one key.
             let any = self.m.field_any(holder);
             self.m.add_tok(any, t);
-            // A computed accessor may be named after any key.
-            if !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method) {
-                // Conservative: treat as a getter/setter on every key by
-                // making every read through the prototype call it.
-                let this = self.m.funcs[f as usize].this;
-                let pn = self.m.node_l("computed-accessor-this");
-                let _ = pn;
-                // Instances reaching any key read: approximate by making
-                // the accessor's `this` the whole class (instances).
-                let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
-                self.m.add_tok(this, inst);
-                self.m.funcs[f as usize].no_summary = true;
-                self.m.funcs[f as usize].foreign_params = true;
-                #[cfg(test)]
-                if self.m.packets_enabled {
-                    std::rc::Rc::make_mut(&mut self.m.funcs[f as usize].body_packet)
-                        .header
-                        .shared
-                        .push(crate::summary::packet::SharedEntry::ComputedAccessor {
-                            class: self.m.tmpls[tm as usize].display.clone(),
-                        });
-                }
-                let fa = self.m.field_any(proto);
-                let ret = self.m.funcs[f as usize].ret;
-                self.m.edge(ret, fa);
-            }
         }
         // Synthetic field-initializer and static-initializer contexts.
         let fi = self.synthetic_fn(mi, &format!("{}::<fields>", c.name));

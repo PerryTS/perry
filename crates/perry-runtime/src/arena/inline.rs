@@ -50,8 +50,13 @@ const _: () =
 /// Compiled ELF executable entries take the same storage's native TLS address
 /// after gc_init; other output kinds and targets retain this generic entry.
 /// The address is stable for the lifetime of the thread, across refills and GC.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_state() -> *mut InlineArenaState {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
     // SAFETY: `hot_inline_state`/`hot_arena` return this thread's own
     // `INLINE_STATE`/`ARENA` storage — the same addresses `.with()` would hand
     // out, resolved once per thread instead of once per call.
@@ -102,7 +107,7 @@ pub(crate) unsafe fn prove_inline_arena_state(state: *const InlineArenaState) ->
 /// address and the ObjectHeader at +8 — same layout the inline path
 /// produces).
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_slow_alloc(
     state: *mut InlineArenaState,
     size: usize,
@@ -117,7 +122,7 @@ pub extern "C" fn js_inline_arena_slow_alloc(
 /// offer.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[unsafe(naked)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_slow_alloc(
     state: *mut InlineArenaState,
     size: usize,
@@ -145,6 +150,11 @@ fn js_inline_arena_slow_alloc_body(
     size: usize,
     align: usize,
 ) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
     // The nursery arena through the hot cache (`hot_arena`), not
     // `ARENA.with`: std's `LocalKey::with` reads the arena through the key's
     // accessor *pointer*, and wherever rustc leaves that instantiation out of

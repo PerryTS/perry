@@ -157,7 +157,7 @@ core::arch::global_asm!(
 );
 
 #[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
-extern "C" {
+unsafe extern "C" {
     static perry_ffi_callback_trampoline_base: u8;
 }
 
@@ -586,7 +586,7 @@ unsafe fn invoke_record(
 /// exception is trapped and converted to the declared ABI's zero value. This
 /// matches the module's fail-closed same-thread contract and, critically,
 /// never sends a Perry unwind through an arbitrary third-party C frame.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_ffi_callback_dispatch(
     index: usize,
     integer_registers: *const usize,
@@ -688,7 +688,7 @@ pub(crate) fn drain_threadsafe_callbacks() -> i32 {
     count
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_ffi_has_active_threadsafe_callbacks() -> i32 {
     (ACTIVE_THREADSAFE_CALLBACKS.load(Ordering::Acquire) != 0) as i32
 }

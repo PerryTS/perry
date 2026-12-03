@@ -10,8 +10,21 @@ use crate::string::js_string_from_bytes;
 ///
 /// Returns a raw `*mut ArrayHeader` as i64 (unboxed). Callers should NaN-box
 /// with POINTER_TAG before handing the result to user code.
-#[no_mangle]
+#[cfg(not(feature = "native-host-objects"))]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
+    object_get_own_property_symbols_impl(obj_f64)
+}
+
+// Host callback exceptions may cross this generated-code entry.
+#[cfg(feature = "native-host-objects")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
+    object_get_own_property_symbols_impl(obj_f64)
+}
+
+#[inline(always)]
+unsafe fn object_get_own_property_symbols_impl(obj_f64: f64) -> i64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(obj_f64);
     if let Some(result) =
@@ -36,12 +49,19 @@ unsafe fn get_own_symbols_ordinary(obj_f64: f64) -> i64 {
         {
             let object = addr as *const crate::object::ObjectHeader;
             if !crate::object::overflow::shadowed(object)
-                && crate::object::shapes::shape_record_of_receiver(
+                && let Some(record) = crate::object::shapes::shape_record_of_receiver(
                     (crate::object::shapes::object_shape_stamp(object)).0,
                 )
-                .is_some_and(|record| record.proves_no_symbols())
             {
-                return crate::array::js_array_alloc(0) as i64;
+                if record.proves_no_symbols() {
+                    return crate::array::js_array_alloc(0) as i64;
+                }
+                #[cfg(feature = "native-host-objects")]
+                if record.object_kind() == crate::object::shapes::ShapeObjectKind::NativeHost
+                    && let Some(keys) = crate::object::host_objects::own_keys(obj_f64, 2)
+                {
+                    return (keys.to_bits() & POINTER_MASK) as i64;
+                }
             }
         }
     }
@@ -181,7 +201,7 @@ pub(crate) fn class_ref_resolves_iterator(val_f64: f64) -> bool {
 #[used(compiler)]
 static KEEP_JS_ITERATOR_RESULT_VALIDATE: extern "C" fn(f64) -> f64 = js_iterator_result_validate;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
     if !is_object_value(result) {
         crate::array::iter_bt_dump("js_iterator_result_validate", result);
@@ -208,7 +228,7 @@ pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
 /// that drives `js_get_iterator(...).next()` works on a plain array. The
 /// for-of and spread fast paths still special-case arrays earlier (in the
 /// array-memcpy / index-loop arms) so they don't reach this helper.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     // Probes and symbol accessors may allocate before the iterator is found.
@@ -310,8 +330,10 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             let obj =
                 jsv.as_pointer::<crate::object::ObjectHeader>() as *mut crate::object::ObjectHeader;
             if crate::url_hooks::shape_is_url_search_params(obj) {
-                let entries = crate::url_hooks::url_search_params_entries_arr(obj);
-                return crate::array::array_values_iter(entries);
+                return crate::url_hooks::url_search_params_iterator(
+                    obj,
+                    crate::url_hooks::USP_ITER_ENTRIES,
+                );
             }
             // #6710: a `class X extends URLSearchParams` instance (Next's
             // `ReadonlyURLSearchParams`) stores its entries on a hidden native
@@ -321,8 +343,10 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             if let Some(backing) =
                 crate::url_hooks::url_search_params_backing_of(val_h.get_nanbox_f64())
             {
-                let entries = crate::url_hooks::url_search_params_entries_arr(backing);
-                return crate::array::array_values_iter(entries);
+                return crate::url_hooks::url_search_params_iterator(
+                    backing,
+                    crate::url_hooks::USP_ITER_ENTRIES,
+                );
             }
         }
     }
@@ -391,6 +415,14 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     {
         let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
         if jsv.is_any_string() {
+            #[cfg(feature = "native-host-objects")]
+            if let Some(iterator) =
+                crate::object::global_this::host_string_intrinsics::get_iterator(
+                    val_h.get_nanbox_f64(),
+                )
+            {
+                return iterator;
+            }
             let sptr = crate::value::js_get_string_pointer_unified(val_h.get_nanbox_f64())
                 as *const crate::StringHeader;
             return crate::string::string_values_iter(sptr);
@@ -452,7 +484,7 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
 /// Used by `js_number_coerce` (unary `+`, binary `+` numeric coercion),
 /// `js_jsvalue_to_string` (template literals, String(x)), and the
 /// lower_string_coerce_concat path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
@@ -508,7 +540,14 @@ pub unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
     // which does not route through `js_to_primitive`. This mirrors the Temporal
     // short-circuit above and avoids re-routing a hot, well-tested path.
     if crate::date::is_date_value(value) {
-        return value;
+        // A native realm's Date runs its realm @@toPrimitive below.
+        #[cfg(feature = "native-host-objects")]
+        let host_owned_date = crate::gc::host_active();
+        #[cfg(not(feature = "native-host-objects"))]
+        let host_owned_date = false;
+        if !host_owned_date {
+            return value;
+        }
     }
     let hint: &[u8] = match hint {
         1 => b"number",

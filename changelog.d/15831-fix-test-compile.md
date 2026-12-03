@@ -1,0 +1,1 @@
+Tests: `perry-codegen` lib tests and the `fn_record_sections_tied` integration test build again (a missing `Stmt::Let.lexical` field in a test helper; `object` 0.41 `SectionFlags` in the section-flag check). No compiler behavior change.

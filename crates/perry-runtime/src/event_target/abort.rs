@@ -43,7 +43,7 @@ fn alloc_abort_signal() -> *mut ObjectHeader {
 }
 
 /// Create a new AbortController
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_controller_new() -> *mut ObjectHeader {
     let _gc = crate::gc::GcSuppressScope::new();
     crate::event_target::note_constructed();
@@ -51,7 +51,7 @@ pub extern "C" fn js_abort_controller_new() -> *mut ObjectHeader {
 }
 
 /// Get the signal from an AbortController (returns NaN-boxed object ptr)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader {
     if controller.is_null() {
         return std::ptr::null_mut();
@@ -112,7 +112,7 @@ pub(crate) extern "C" fn abort_signal_reason(signal: *mut ObjectHeader) -> f64 {
 }
 
 /// Return true if the given AbortSignal has already been aborted.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_is_aborted(signal: *mut ObjectHeader) -> i32 {
     i32::from(abort_signal_is_aborted(signal))
 }
@@ -145,7 +145,7 @@ pub(crate) fn is_abort_signal_value(value: f64) -> bool {
 /// not an AbortSignal. FFI accessor over `abort_signal_ptr_from_value` for
 /// cross-crate callers — perry-stdlib's fetch abort bridge uses it to learn the
 /// signal handle behind a `fetch(url, { signal })` option.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_resolve_ptr(value: f64) -> *mut ObjectHeader {
     abort_signal_ptr_from_value(value).unwrap_or(std::ptr::null_mut())
 }
@@ -192,7 +192,7 @@ fn abort_error_constructor_value() -> f64 {
 }
 
 /// Construct a Node-compatible AbortError value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_error_value() -> f64 {
     let msg = b"The operation was aborted";
     let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
@@ -227,13 +227,13 @@ pub extern "C" fn js_abort_error_value() -> f64 {
 }
 
 /// Abort the controller (sets aborted = true on signal)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_controller_abort(controller: *mut ObjectHeader) {
     js_abort_controller_abort_reason(controller, f64::from_bits(TAG_UNDEFINED_AC));
 }
 
 /// Abort with an optional reason (NaN-boxed value). Fires any registered listeners.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_controller_abort_reason(controller: *mut ObjectHeader, reason: f64) {
     if controller.is_null() {
         return;
@@ -263,7 +263,7 @@ pub extern "C" fn js_abort_controller_abort_reason(controller: *mut ObjectHeader
 }
 
 /// Register a listener through the shared EventTarget state.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_add_listener(
     signal: *mut ObjectHeader,
     event_type: f64,
@@ -282,7 +282,7 @@ pub extern "C" fn js_abort_signal_add_listener(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_remove_listener(
     signal: *mut ObjectHeader,
     event_type: f64,
@@ -301,13 +301,13 @@ pub extern "C" fn js_abort_signal_remove_listener(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_listener_count(signal: *mut ObjectHeader) -> f64 {
     let _gc = crate::gc::GcSuppressScope::new();
     crate::array::js_array_length(js_abort_signal_listeners_copy(signal)) as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_listeners_copy(
     signal: *mut ObjectHeader,
 ) -> *mut crate::array::ArrayHeader {
@@ -358,7 +358,7 @@ extern "C" fn abort_signal_timeout_fire(
 /// the loop running. Previously this returned a never-aborting stub, so
 /// `fetch(url, { signal: AbortSignal.timeout(ms) })` could hang forever on a
 /// slow/held response instead of timing out.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_timeout(ms: f64) -> *mut ObjectHeader {
     let _gc = crate::gc::GcSuppressScope::new();
     let signal = alloc_abort_signal();
@@ -385,7 +385,7 @@ fn abort_signal_set_aborted(signal: *mut ObjectHeader, reason: f64) {
 
 /// `AbortSignal.abort(reason?)` — returns an already-aborted signal whose
 /// `.reason` is `reason` (or an `AbortError` when omitted, matching Node).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_abort(reason: f64) -> *mut ObjectHeader {
     let _gc = crate::gc::GcSuppressScope::new();
     let signal = alloc_abort_signal();
@@ -403,7 +403,7 @@ pub extern "C" fn js_abort_signal_abort(reason: f64) -> *mut ObjectHeader {
 
 /// `abortSignal.throwIfAborted()` — throws `abortSignal.reason` when the
 /// signal is aborted, otherwise returns undefined (no-op).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_throw_if_aborted(signal: *mut ObjectHeader) -> f64 {
     if abort_signal_is_aborted(signal) {
         let reason = get_abort_slot(signal, SIGNAL_REASON);
@@ -442,7 +442,7 @@ extern "C" fn abort_any_propagate_thunk(
 ///
 /// `signals_arr` is the raw `*mut ArrayHeader` (i64 handle) for the input
 /// iterable already materialized as an array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_any(
     signals_arr: *mut crate::array::ArrayHeader,
 ) -> *mut ObjectHeader {
@@ -496,7 +496,7 @@ pub extern "C" fn js_abort_signal_any(
 }
 
 // #2582: keepalive anchors so the auto-optimize whole-program LLVM bitcode
-// rebuild doesn't internalize + dead-strip these codegen-only `#[no_mangle]`
+// rebuild doesn't internalize + dead-strip these codegen-only `#[unsafe(no_mangle)]`
 // entry points (see project_auto_optimize_keepalive_3320). These are only
 // referenced from generated `.o`, so without `#[used]` they vanish.
 #[cfg(feature = "keepalive-anchors")]

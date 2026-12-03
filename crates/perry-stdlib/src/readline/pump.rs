@@ -354,7 +354,7 @@ fn stdin_eof_input_drained() -> bool {
 /// Drain pending lines and byte chunks, dispatching to registered
 /// callbacks. Called from the async-bridge tick on every event-loop
 /// iteration. Returns the number of callbacks fired.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_process_pending() -> i32 {
     // fd 0 and these queues belong to the primary agent (see
     // `process_stdin_is_owned_here`); a worker's loop leaves them alone.
@@ -626,7 +626,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
 
 /// Whether readline has any active state requiring the event loop to
 /// keep running.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_has_active() -> i32 {
     if !perry_runtime::os::process_stdin_is_owned_here() {
         return 0;

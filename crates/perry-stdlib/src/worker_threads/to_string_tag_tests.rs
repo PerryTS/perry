@@ -4,7 +4,7 @@
 #[test]
 fn messaging_prototypes_carry_their_to_string_tag() {
     std::thread::spawn(|| {
-        extern "C" {
+        unsafe extern "C" {
             fn js_runtime_install_messaging();
         }
         perry_runtime::gc::gc_init();

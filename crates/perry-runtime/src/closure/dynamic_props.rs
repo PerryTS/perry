@@ -187,7 +187,7 @@ pub fn is_closure_bits(bits: u64) -> bool {
 /// only by C ABI (e.g. perry-ext-http's `parse_listen_args`, #2041),
 /// which need to tell a callback argument apart from an options-object
 /// argument without a Cargo dependency on perry-runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_is_closure(value_bits: i64) -> i32 {
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
     const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -257,6 +257,11 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
         }
         let receiver = crate::object::field_get_set::accessor_receiver_override_take()
             .unwrap_or_else(|| crate::value::js_nanbox_pointer(ptr as i64));
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver).bits() };
+            return f64::from_bits(value);
+        }
         return crate::closure::js_closure_call0(
             closure,
             crate::closure::JsThis::from_f64(receiver),
@@ -319,8 +324,16 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     // #36 / #321: own prop miss on a closure with a recorded [[Prototype]]
     // (`Object.setPrototypeOf(closure, protoObj)`): that chain's [[Get]], out
     // of line ([`closure_proto_chain_get`]), so this read's common path does
-    // not carry the walk.
+    // not carry the walk. An unborn lazy builtin constructor links to its
+    // parent in its birth.
+    // SAFETY: `ptr` is a proven, live closure cell.
+    unsafe { crate::object::birth_unborn_family_of(ptr) };
     if let Some(proto_bits) = closure_static_prototype(ptr) {
+        if prop == "__proto__" {
+            if let Some(v) = inherited_dunder_proto(proto_bits) {
+                return v;
+            }
+        }
         if let Some(v) = closure_proto_chain_get(ptr, proto_bits, prop, key) {
             return v;
         }
@@ -389,6 +402,38 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
 #[cold]
 #[optimize(size)]
 #[inline(never)]
+/// `__proto__` on a function whose [[Prototype]] link is `link`: when no
+/// level of the chain owns the key, it is `Object.prototype`'s accessor over
+/// the receiver, so it answers `link` itself (`undefined` past a null link,
+/// where no accessor is inherited). `None` when a level owns `__proto__`: the
+/// chain read resolves that property.
+fn inherited_dunder_proto(link: u64) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let link = scope.root_nanbox_f64(f64::from_bits(link));
+    let cur = scope.root_nanbox_f64(link.get_nanbox_f64());
+    let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+        crate::string::js_string_from_bytes(b"__proto__".as_ptr(), 9) as i64,
+    ));
+    for _ in 0..64usize {
+        let bits = cur.get_nanbox_f64().to_bits();
+        if bits == crate::value::TAG_NULL {
+            return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
+        }
+        let addr = crate::value::js_nanbox_get_pointer(f64::from_bits(bits)) as usize;
+        if addr == 0 || addr == crate::array::object_prototype_addr() {
+            break;
+        }
+        let owns = crate::object::js_object_has_own(cur.get_nanbox_f64(), key.get_nanbox_f64());
+        if owns.to_bits() == crate::value::TAG_TRUE {
+            return None;
+        }
+        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(
+            cur.get_nanbox_f64(),
+        ));
+    }
+    Some(link.get_nanbox_f64())
+}
+
 fn closure_proto_chain_get(
     ptr: usize,
     proto_bits: u64,
@@ -432,6 +477,11 @@ fn closure_proto_chain_get(
                     crate::object::field_get_set::accessor_receiver_override_take()
                         .unwrap_or_else(|| crate::value::js_nanbox_pointer(ptr as i64)),
                 );
+                #[cfg(feature = "native-host-objects")]
+                if crate::gc::host_active() {
+                    let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits() };
+                    return Some(f64::from_bits(value));
+                }
                 let getter_bits = clone_closure_rebind_this(acc.get, receiver.get_nanbox_f64());
                 let getter = (getter_bits & crate::value::POINTER_MASK)
                     as *const crate::closure::ClosureHeader;
@@ -481,6 +531,11 @@ fn closure_proto_chain_get(
         if let Some(acc) = crate::object::get_accessor_descriptor(proto_ptr, prop) {
             if acc.get == 0 {
                 return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
+            }
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits() };
+                return Some(f64::from_bits(value));
             }
             let getter_bits = clone_closure_rebind_this(acc.get, receiver.get_nanbox_f64());
             let getter =
@@ -564,6 +619,11 @@ pub(crate) fn function_prototype_inherited_get(
     // function as receiver.
     if let Some(acc) = crate::object::get_accessor_descriptor(proto_ptr, prop) {
         if acc.get != 0 {
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver).bits() };
+                return Some(f64::from_bits(value));
+            }
             let getter =
                 (acc.get & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
             if !getter.is_null() {
@@ -580,10 +640,15 @@ pub(crate) fn function_prototype_inherited_get(
     // (and prime) the inherited-read cache instead of minting a fresh
     // key string that no cache entry can ever match again.
     let key_hdr = crate::string::canonical_key(prop.as_bytes());
+    // An accessor further up (`%Object.prototype%.__proto__`, a user getter
+    // on Object.prototype) is inherited by the reading function: its getter
+    // runs with `receiver` as `this`, not with %Function.prototype%.
+    let prev = crate::object::field_get_set::accessor_receiver_override_begin(receiver);
     let v = crate::object::js_object_get_field_by_name(
         proto_ptr as *const crate::object::ObjectHeader,
         key_hdr as *const crate::StringHeader,
     );
+    crate::object::field_get_set::accessor_receiver_override_end(prev);
     if v.is_undefined() {
         None
     } else {
@@ -749,6 +814,25 @@ pub(crate) fn closure_define_data_with_attrs_bytes(
 /// then sets them one at a time ([`closure_set_dynamic_prop`]).
 pub fn closure_define_first_props(ptr: usize, entries: &[(&str, f64)]) -> bool {
     closure_define_first_props_with_attrs(ptr, entries, &[])
+}
+
+/// A fresh function's bag born whole on its runtime layout (`bag`, from
+/// `perry_build_runtime_record`, holding the intrinsic `length` and `name`
+/// first): installed, and the closure's shape names its keys. False, with
+/// nothing done, when the function already has a bag.
+pub(crate) fn closure_install_born_bag(ptr: usize, bag: *mut crate::object::ObjectHeader) -> bool {
+    if ptr == 0 || !is_closure_ptr(ptr) {
+        return false;
+    }
+    // SAFETY: `ptr` is a live closure cell and `bag` a live ordinary object.
+    unsafe {
+        if !super::props::bag_of(ptr).is_null() {
+            return false;
+        }
+        super::props::install_bag(ptr, bag);
+    }
+    super::shape::refresh_closure_shape(ptr);
+    true
 }
 
 /// Birth the function bag with the final attributes as well as its values.

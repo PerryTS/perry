@@ -2,7 +2,6 @@
 //! (`g["globalThis"] = globalThis`, web/src/browser.ts:229) hands to
 //! unknown code. Each case runs with and without the self store; the
 //! test asserts that none escapes (R-GLOBAL-SELF).
-use super::*;
 
 fn escaped(src: &str) -> (Vec<String>, bool) {
     let ast = Box::leak(Box::new(
@@ -14,7 +13,7 @@ fn escaped(src: &str) -> (Vec<String>, bool) {
     let hir = perry_hir::lower_module(ast, "t", "t.ts");
     perry_hir::clear_patched_builtins();
     let hir = Box::leak(Box::new(hir.expect("lowers")));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();
