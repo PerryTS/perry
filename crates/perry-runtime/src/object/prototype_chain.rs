@@ -983,7 +983,9 @@ pub(crate) unsafe fn default_object_prototype_for_owner(obj_ptr: usize) -> Optio
         return None;
     }
     #[cfg(feature = "native-host-objects")]
-    if let Some(bits) = super::global_this::host_core_intrinsics::default_prototype_for_owner(obj_ptr, 0) {
+    if let Some(bits) =
+        super::global_this::host_core_intrinsics::default_prototype_for_owner(obj_ptr, 0)
+    {
         return Some(bits);
     }
     let proto_bits = default_object_prototype_bits()?;

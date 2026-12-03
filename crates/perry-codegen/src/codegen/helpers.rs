@@ -1383,7 +1383,8 @@ pub(super) fn emit_namespace_populator(
                     // Source modules emit `__perry_wrap_perry_fn_<src>__<name>`
                     // for every user function; hand that wrapper to the same
                     // singleton allocator used by local function exports.
-                    let wrapper_name = crate::symbol_names::function_wrapper(&source_prefix, &source_local);
+                    let wrapper_name =
+                        crate::symbol_names::function_wrapper(&source_prefix, &source_local);
                     let arity = *param_count;
                     let wrapper_params = crate::expr::body_call::js_body_param_types(arity);
                     ctx.pending_declares
@@ -1406,8 +1407,10 @@ pub(super) fn emit_namespace_populator(
                     let handle = blk.call(I64, "js_closure_alloc_singleton", &[(PTR, &info)]);
                     crate::expr::nanbox_pointer_inline(blk, &handle)
                 }
-                NamespaceEntryKind::DeferredNamespace { source_prefix } => ctx.block().call(
-                    DOUBLE, &format!("{source_prefix}__deferred_namespace"), &[]),
+                NamespaceEntryKind::DeferredNamespace { source_prefix } => {
+                    ctx.block()
+                        .call(DOUBLE, &format!("{source_prefix}__deferred_namespace"), &[])
+                }
                 NamespaceEntryKind::NativeNamespace { specifier } => {
                     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
                     let name_idx = ctx.strings.intern(name);

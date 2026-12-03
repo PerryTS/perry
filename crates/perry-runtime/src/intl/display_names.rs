@@ -126,7 +126,11 @@ pub(super) fn configure(obj: *mut ObjectHeader, options_arg: f64) {
             }
             v
         }
-        None => throw_type_error(if cfg!(feature = "intl-full-data") { "invalid_argument" } else { "Intl.DisplayNames: options.type is required" }),
+        None => throw_type_error(if cfg!(feature = "intl-full-data") {
+            "invalid_argument"
+        } else {
+            "Intl.DisplayNames: options.type is required"
+        }),
     };
     let fallback = dn_enum_option(
         current_options.get_nanbox_f64(),
@@ -304,7 +308,8 @@ fn canonical_code(type_: &str, code: &str) -> String {
     match type_ {
         "region" => {
             if !valid_region(code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(feature = "intl-full-data")]
+                throw_range_error("invalid_argument");
                 #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid region code: {code}"));
             }
@@ -312,7 +317,8 @@ fn canonical_code(type_: &str, code: &str) -> String {
         }
         "script" => {
             if code.len() != 4 || !is_alpha(code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(feature = "intl-full-data")]
+                throw_range_error("invalid_argument");
                 #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid script code: {code}"));
             }
@@ -320,7 +326,8 @@ fn canonical_code(type_: &str, code: &str) -> String {
         }
         "language" => {
             if !valid_language_id(code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(feature = "intl-full-data")]
+                throw_range_error("invalid_argument");
                 #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid language code: {code}"));
             }
@@ -328,7 +335,8 @@ fn canonical_code(type_: &str, code: &str) -> String {
         }
         "currency" => {
             if code.len() != 3 || !is_alpha(code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(feature = "intl-full-data")]
+                throw_range_error("invalid_argument");
                 #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid currency code: {code}"));
             }
@@ -337,7 +345,8 @@ fn canonical_code(type_: &str, code: &str) -> String {
         "calendar" => {
             // V8 maps `gregory`/`ethioaa` to ICU's legacy ids and rejects the legacy spellings.
             if !valid_type_id(code) || code == "gregorian" || code == "ethiopic-amete-alem" {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(feature = "intl-full-data")]
+                throw_range_error("invalid_argument");
                 #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid calendar code: {code}"));
             }
@@ -345,7 +354,8 @@ fn canonical_code(type_: &str, code: &str) -> String {
         }
         "dateTimeField" => {
             if !DATE_TIME_FIELDS.contains(&code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(feature = "intl-full-data")]
+                throw_range_error("invalid_argument");
                 #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid dateTimeField code: {code}"));
             }

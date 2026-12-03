@@ -49,9 +49,7 @@ pub(crate) fn enabled() -> bool {
 }
 
 fn usable(ctx: &FnCtx<'_>) -> bool {
-    enabled()
-        && !ctx.wpfacts_off
-        && !super::typed_feedback_emission_enabled()
+    enabled() && !ctx.wpfacts_off && !super::typed_feedback_emission_enabled()
 }
 
 /// Local `id` holds only literals' values as Strings, by the facts.

@@ -385,7 +385,12 @@ fn ensure_symbol_class_registered() {
 /// Paints the glyph centred, in the image tint (else the theme's text
 /// colour), over the nearest ancestor background.
 #[cfg(target_os = "windows")]
-unsafe extern "system" fn symbol_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn symbol_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     use windows::Win32::Graphics::Gdi::*;
     match msg {
         WM_ERASEBKGND => LRESULT(1),
@@ -403,10 +408,15 @@ unsafe extern "system" fn symbol_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             if let Some(glyph) = glyph {
                 let handle = super::find_handle_by_hwnd(hwnd);
                 let color = IMAGE_TINTS
-                    .with(|t| t.borrow().get(&handle).map(|t| t.r as u32 | (t.g as u32) << 8 | (t.b as u32) << 16))
+                    .with(|t| {
+                        t.borrow()
+                            .get(&handle)
+                            .map(|t| t.r as u32 | (t.g as u32) << 8 | (t.b as u32) << 16)
+                    })
                     .map(COLORREF)
                     .unwrap_or_else(crate::theme::text_color);
-                let size = ((rect.right - rect.left).min(rect.bottom - rect.top) as f64 * 0.85).round() as i32;
+                let size = ((rect.right - rect.left).min(rect.bottom - rect.top) as f64 * 0.85)
+                    .round() as i32;
                 let face = to_wide("Segoe MDL2 Assets");
                 let font = CreateFontW(
                     -size.max(6),
@@ -429,7 +439,12 @@ unsafe extern "system" fn symbol_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
                 SetTextColor(hdc, color);
                 let mut buf = [0u16; 2];
                 let text = glyph.encode_utf16(&mut buf);
-                DrawTextW(hdc, text, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                DrawTextW(
+                    hdc,
+                    text,
+                    &mut rect,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
                 SelectObject(hdc, old);
                 let _ = DeleteObject(font.into());
             }

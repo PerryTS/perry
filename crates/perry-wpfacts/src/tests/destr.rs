@@ -43,7 +43,10 @@ console.log(q.vf, p.kf);
     ));
     let (kf, vf) = (recv(&pf, "kf"), recv(&pf, "vf"));
     eprintln!("DESTR tuple kf={kf:?} vf={vf:?}");
-    assert!(!has(&kf, "V") && !has(&vf, "K"), "positions merged: kf={kf:?} vf={vf:?}");
+    assert!(
+        !has(&kf, "V") && !has(&vf, "K"),
+        "positions merged: kf={kf:?} vf={vf:?}"
+    );
 }
 
 // DESTR-POS RED (m2): `for (const [k2, v2] of map)`: the entry's position 0
@@ -57,7 +60,10 @@ for (const [a, b] of mm) console.log(b.vf, a.kf);
     ));
     let (kf, vf) = (recv(&pf, "kf"), recv(&pf, "vf"));
     eprintln!("DESTR map kf={kf:?} vf={vf:?}");
-    assert!(!has(&kf, "V") && !has(&vf, "K"), "positions merged: kf={kf:?} vf={vf:?}");
+    assert!(
+        !has(&kf, "V") && !has(&vf, "K"),
+        "positions merged: kf={kf:?} vf={vf:?}"
+    );
 }
 
 // DESTR-POS RED (m1): nested maps iterated in a method; the inner map's
@@ -99,7 +105,10 @@ f([k, v]);
     ));
     let (kf, vf) = (recv(&pf, "kf"), recv(&pf, "vf"));
     eprintln!("DESTR param kf={kf:?} vf={vf:?}");
-    assert!(!has(&kf, "V") && !has(&vf, "K"), "positions merged: kf={kf:?} vf={vf:?}");
+    assert!(
+        !has(&kf, "V") && !has(&vf, "K"),
+        "positions merged: kf={kf:?} vf={vf:?}"
+    );
 }
 
 // DESTR-POS RED: a nested pattern reads its own positions at each level.
@@ -144,7 +153,10 @@ f(k, v);
     ));
     let (kf, vf) = (recv(&pf, "kf"), recv(&pf, "vf"));
     eprintln!("DESTR default kf={kf:?} vf={vf:?}");
-    assert!(has(&kf, "K") && has(&vf, "V") && !has(&vf, "K") && !has(&vf, "W"), "default: kf={kf:?} vf={vf:?}");
+    assert!(
+        has(&kf, "K") && has(&vf, "V") && !has(&vf, "K") && !has(&vf, "W"),
+        "default: kf={kf:?} vf={vf:?}"
+    );
 }
 
 // Control, rest: p is position 0; the rest element drains positions >= 1
@@ -158,7 +170,10 @@ f(k, v, w);
     ));
     let (kf, vf, wf) = (recv(&pf, "kf"), recv(&pf, "vf"), recv(&pf, "wf"));
     eprintln!("DESTR rest kf={kf:?} vf={vf:?} wf={wf:?}");
-    assert!(!has(&kf, "V") && !has(&kf, "W") && has(&vf, "V") && has(&wf, "W"), "rest: kf={kf:?} vf={vf:?} wf={wf:?}");
+    assert!(
+        !has(&kf, "V") && !has(&kf, "W") && has(&vf, "V") && has(&wf, "W"),
+        "rest: kf={kf:?} vf={vf:?} wf={wf:?}"
+    );
 }
 
 // Control, non-array iterable: a generator's pattern runs the iterator

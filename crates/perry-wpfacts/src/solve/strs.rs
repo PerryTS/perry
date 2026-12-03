@@ -211,25 +211,30 @@ impl Model {
     /// has no entries. A prefix-and-free entry requires both boundaries
     /// and applies its exclusion mask only to the intervening characters.
     pub(crate) fn strs_can_spell(&self, set: StrSet, name: &str) -> bool {
-        set == STRS_ALL || self.str_atoms(set).iter().any(|&a| {
-            if !self.atom_is_mark(a) {
-                return self.atoms[a as usize] == name;
-            }
-            if let Some((p, e, s)) = self.atom_pfx_excl(a) {
-                return name.strip_prefix(p).and_then(|n| n.strip_suffix(s))
-                    .is_some_and(|mid| ascii_mask(mid) & e == 0);
-            }
-            if let Some((e, s)) = self.atom_excl(a) {
-                return name.strip_suffix(s).is_some_and(|head| ascii_mask(head) & e == 0);
-            }
-            if let Some(p) = self.atom_prefix(a) {
-                return name.starts_with(p);
-            }
-            if let Some(s) = self.atom_suffix(a) {
-                return name.ends_with(s);
-            }
-            self.atom_infix(a).is_none_or(|c| name.contains(c))
-        })
+        set == STRS_ALL
+            || self.str_atoms(set).iter().any(|&a| {
+                if !self.atom_is_mark(a) {
+                    return self.atoms[a as usize] == name;
+                }
+                if let Some((p, e, s)) = self.atom_pfx_excl(a) {
+                    return name
+                        .strip_prefix(p)
+                        .and_then(|n| n.strip_suffix(s))
+                        .is_some_and(|mid| ascii_mask(mid) & e == 0);
+                }
+                if let Some((e, s)) = self.atom_excl(a) {
+                    return name
+                        .strip_suffix(s)
+                        .is_some_and(|head| ascii_mask(head) & e == 0);
+                }
+                if let Some(p) = self.atom_prefix(a) {
+                    return name.starts_with(p);
+                }
+                if let Some(s) = self.atom_suffix(a) {
+                    return name.ends_with(s);
+                }
+                self.atom_infix(a).is_none_or(|c| name.contains(c))
+            })
     }
 
     /// The join (union) of two sets.
@@ -308,7 +313,8 @@ impl Model {
                 // Past the bound: any String, a reflective key's entry kept.
                 return if self.strs_reflective(a) || self.strs_reflective(b) {
                     self.reflective_key_strs()
-                } else if self.strs_can_spell(a, "prototype") || self.strs_can_spell(b, "prototype") {
+                } else if self.strs_can_spell(a, "prototype") || self.strs_can_spell(b, "prototype")
+                {
                     STRS_ALL
                 } else {
                     STRS_TOP
@@ -1075,10 +1081,7 @@ impl Model {
             return;
         }
         let recv = self.node_l("objtag-recv");
-        for (i, k) in OBJECT_TAG_KEYS
-        .into_iter()
-        .enumerate()
-        {
+        for (i, k) in OBJECT_TAG_KEYS.into_iter().enumerate() {
             let key = Key::Named(self.atom(k));
             let dst = self.node_l("objtag-read");
             self.cons(dst, Cons::ObjTagProbe { t, key: i as u8 });

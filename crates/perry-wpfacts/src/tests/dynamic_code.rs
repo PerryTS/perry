@@ -79,8 +79,14 @@ fn function_constructor_is_dynamic_code() {
     // closed world, a bare call of each keeps `d` (Function.prototype's
     // members throw on `this` = undefined, 20.2.3).
     assert!(dynamic("const O: any = Object; const h = O[k]; h(d);"));
-    assert_eq!(d_escape("const O: any = Object; const h = O[k]; h(d);"), None);
-    assert_eq!(d_escape("const g: any = function () {}; const h = g[k]; h(d);"), None);
+    assert_eq!(
+        d_escape("const O: any = Object; const h = O[k]; h(d);"),
+        None
+    );
+    assert_eq!(
+        d_escape("const g: any = function () {}; const h = g[k]; h(d);"),
+        None
+    );
     assert_eq!(d_escape("class A {} const h = (A as any)[k]; h(d);"), None);
     assert!(dynamic(
         "const t: any = { a: 1 }; const c = t[k]; const f = c[k]; f(d);"
@@ -126,9 +132,7 @@ fn object_prototype_method_value_runs_on_its_receiver() {
     // Installing does not hand the accessor or its result to unknown code.
     assert_eq!(d_escape("const t: any = {}; t[k](d);"), None);
     assert_eq!(d_escape("const t: any = {}; t[k]('y', () => d);"), None);
-    assert!(
-        d_escape("const t: any = {}; t[k]('y', () => d); external(t.y);").is_some()
-    );
+    assert!(d_escape("const t: any = {}; t[k]('y', () => d); external(t.y);").is_some());
 }
 
 /// The family a chain's `ObjectProto` stands for answers with that

@@ -86,8 +86,5 @@ fn a_typed_array_receiver_keeps_the_method() {
 /// function escapes.
 #[test]
 fn an_unknown_receiver_keeps_the_unknown_call() {
-    check(
-        "try { j.call(external(), o); } catch (e) {}",
-        false,
-    );
+    check("try { j.call(external(), o); } catch (e) {}", false);
 }

@@ -85,7 +85,8 @@ pub(crate) fn hoist_loop_invariant_property_array(
         property: property.clone(),
         byte_offset: read_offset,
     };
-    let hoist = Stmt::Let { lexical: false,
+    let hoist = Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id: hoist_id,
         name: format!("__perry_hoist_{property}"),
@@ -481,7 +482,8 @@ fn rewrite_stmt(stmt: &Stmt, recv: Recv, property: &str, hoist_id: u32) -> Stmt 
             mutable,
             init,
             ..
-        } => Stmt::Let { lexical: false,
+        } => Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: *id,
             name: name.clone(),
@@ -896,7 +898,8 @@ fn hoist_this_for(
         let hoist_id = ctx.fresh_local();
         ctx.immutable_locals.insert(hoist_id);
         hoisted_ids.push(hoist_id);
-        hoists.push(Stmt::Let { lexical: false,
+        hoists.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: hoist_id,
             name,
@@ -1005,7 +1008,8 @@ fn inline_this_calls_stmt(s: &Stmt, class: &ThisClass<'_>, used: &mut Vec<String
             mutable,
             init,
             ..
-        } => Stmt::Let { lexical: false,
+        } => Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: *id,
             name: name.clone(),

@@ -72,7 +72,10 @@ impl Model {
                 self.act.as_mut().unwrap().foreign_edges.insert((a, b));
             }
             let a2 = self.act.as_mut().unwrap();
-            a2.foreign.entry(f).or_default().push(crate::model::Foreign::Edge(a, b));
+            a2.foreign
+                .entry(f)
+                .or_default()
+                .push(crate::model::Foreign::Edge(a, b));
             return;
         }
         if !self.succ_insert(a, b) {

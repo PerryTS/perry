@@ -174,7 +174,10 @@ pub enum Cons {
     /// The outputs are its value, getter and setter, in that order.
     DescriptorKey { object: NodeId, fields: [NodeId; 3] },
     /// [[GetOwnProperty]] on this receiver. None enumerates all own keys.
-    OwnDescriptor { key: Option<Key>, fields: [NodeId; 3] },
+    OwnDescriptor {
+        key: Option<Key>,
+        fields: [NodeId; 3],
+    },
     /// A store under an index of each Array in the node: it may leave a
     /// hole (`Model::mark_hole`); an append never does.
     IndexHole,
@@ -586,7 +589,11 @@ pub enum Cons {
     /// holder on it run for a computed-key lookup with `origin` as `this`.
     /// `key` is the lookup's key: of known shape, a holder whose members
     /// it splits (`Model::shape_splits`) runs only the accessors it names.
-    AnyAccessors { origin: Tok, key: Key, act: ChainAct },
+    AnyAccessors {
+        origin: Tok,
+        key: Key,
+        act: ChainAct,
+    },
     /// The node is a copy source's unnamed-key field (`field_any`): once it
     /// holds a value the source has an own key the model does not name, a
     /// [[Set]] of some key on `target` (Object.assign, `spread_into`) at
@@ -1146,7 +1153,12 @@ pub enum Cons {
     /// `JSON.stringify` at position `at` (`JSON_AT_*`) and parsed back, are
     /// what `dst` holds; `site` / `arr` are the parse site's `json` object
     /// and Array tokens.
-    JsonCopy { dst: NodeId, site: Tok, arr: Tok, at: u8 },
+    JsonCopy {
+        dst: NodeId,
+        site: Tok,
+        arr: Tok,
+        at: u8,
+    },
     /// The node holds the targets of a spread from source token `src`; `from` is the node of the
     /// spread's source value (the census attributes a spread of ⊤ to it).
     SpreadFrom {
@@ -1571,9 +1583,9 @@ impl Cons {
             // and StoreOut's contract store: value flows, no internal method of the
             // stored value runs. StoreOut's publication to the reader is the contract
             // check's (`publish_result`), as for every value of this unit.
-            Cons::CallerValue { .. }
-            | Cons::OwnOnly { .. }
-            | Cons::StoreOut { .. } => ProxyOperand::Value,
+            Cons::CallerValue { .. } | Cons::OwnOnly { .. } | Cons::StoreOut { .. } => {
+                ProxyOperand::Value
+            }
             // The `this` of a literal's method closures: a Proxy is no closure; its
             // [[Call]] (10.5.12) binds thisArg at each call (`bind_via`, `proxy_call`).
             Cons::ThisFrom { .. } => ProxyOperand::Value,
@@ -1588,7 +1600,9 @@ impl Cons {
             // (OwnComputedKey) records the key for a later copy of that object; a copy of
             // a Proxy source is its ownKeys / getOwnPropertyDescriptor / get traps
             // (`SpreadFrom`), so the record runs no internal method.
-            Cons::DescriptorKey { .. } | Cons::ProtoKeySet { .. } | Cons::OwnComputedKey { .. } => ProxyOperand::Value,
+            Cons::DescriptorKey { .. } | Cons::ProtoKeySet { .. } | Cons::OwnComputedKey { .. } => {
+                ProxyOperand::Value
+            }
             // A for-in body's function values (ForInBody): the rule runs each Func token
             // per value of the subject; a Proxy is none (its [[Call]] is no body run).
             Cons::ForInBody { .. } => ProxyOperand::Value,

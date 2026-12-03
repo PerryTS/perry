@@ -242,13 +242,7 @@ impl AtomTable {
         // A filled table, not a zeroed allocation: freed tables of earlier
         // growth are reused already mapped (a zeroed allocation took fresh
         // pages on every growth: +70 faults on fastify_inject).
-        let old = std::mem::replace(
-            &mut self.slots,
-            vec![
-                AtomEntry::default();
-                cap
-            ],
-        );
+        let old = std::mem::replace(&mut self.slots, vec![AtomEntry::default(); cap]);
         self.replace_from(old);
     }
 
@@ -1348,7 +1342,9 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
 /// standalone addresses into the host heap.
 #[cfg(feature = "external-gc")]
 pub(crate) fn native_program_atom_directory_is_empty() -> bool {
-    ATOMS.try_with(|t| unsafe { (*t.get()).len == 0 }).unwrap_or(true)
+    ATOMS
+        .try_with(|t| unsafe { (*t.get()).len == 0 })
+        .unwrap_or(true)
 }
 
 /// Called only after the host heap finished and swept: no payload may be
@@ -1373,20 +1369,16 @@ pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
                 // GC_STORE_AUDIT(POINTER_FREE): Weak atom pruning writes string_ptr=0 after is_dead; removes pointer rather than installing an edge.
                 entry.string_ptr = 0;
                 #[cfg(feature = "external-gc")]
-                { entry.native_program_root = false; }
+                {
+                    entry.native_program_root = false;
+                }
                 table.len -= 1;
                 removed = true;
             }
         }
         if removed {
             let capacity = table.slots.len();
-            let old = std::mem::replace(
-                &mut table.slots,
-                vec![
-                    AtomEntry::default();
-                    capacity
-                ],
-            );
+            let old = std::mem::replace(&mut table.slots, vec![AtomEntry::default(); capacity]);
             table.replace_from(old);
         }
     });

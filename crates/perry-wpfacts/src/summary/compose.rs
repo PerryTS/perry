@@ -157,12 +157,15 @@ pub(super) fn compose(
                     // Rule SPREAD-POS (`Model::spread_pos_bind`): the one
                     // spread's positional reads, under the constant index
                     // of each parameter after the plain arguments.
-                    let spread_pos = call.spread_pos.filter(|_| call.spread.len() == 1).map(|args| {
-                        let lits = (0..sg.params.len().saturating_sub(args.fixed as usize))
-                            .map(|k| m.index_literal(k as u32))
-                            .collect::<Vec<_>>();
-                        SpreadPos { args, lits }
-                    });
+                    let spread_pos =
+                        call.spread_pos
+                            .filter(|_| call.spread.len() == 1)
+                            .map(|args| {
+                                let lits = (0..sg.params.len().saturating_sub(args.fixed as usize))
+                                    .map(|k| m.index_literal(k as u32))
+                                    .collect::<Vec<_>>();
+                                SpreadPos { args, lits }
+                            });
                     let call = &s.calls[*ci].1;
                     let slot_keys: Vec<Key> = match call.spread.is_empty() && exact {
                         true => (first..call.args.len().max(first))
@@ -378,9 +381,21 @@ pub(super) fn expand(
         // binds by position from the call's nodes, any other token the join.
         let fixed = sp_pos.args.fixed;
         let other = fresh(s);
-        s.cons.push((sp, Cons::SpreadForeign { tm: sp_pos.args.tm, dst: other }));
+        s.cons.push((
+            sp,
+            Cons::SpreadForeign {
+                tm: sp_pos.args.tm,
+                dst: other,
+            },
+        ));
         let other_elems = fresh(s);
-        s.cons.push((other, Cons::Load { key: elem, dst: other_elems }));
+        s.cons.push((
+            other,
+            Cons::Load {
+                key: elem,
+                dst: other_elems,
+            },
+        ));
         let (joined, src) = (sp_pos.args.joined, sp_pos.args.src);
         for (i, ds) in dsts.iter().enumerate() {
             if caps.get(i).copied().flatten().is_some() {

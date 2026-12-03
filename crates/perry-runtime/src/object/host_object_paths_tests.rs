@@ -276,7 +276,10 @@ extern "C" fn host_own_keys(_: u64) -> HostObjectResult {
             let symbol = crate::symbol::well_known_symbol("iterator");
             let list = crate::array::js_array_alloc(2);
             let list = crate::array::js_array_push_f64(list, f64::from_bits(string(b"key")));
-            let list = crate::array::js_array_push_f64(list, crate::value::js_nanbox_pointer(symbol as i64));
+            let list = crate::array::js_array_push_f64(
+                list,
+                crate::value::js_nanbox_pointer(symbol as i64),
+            );
             returned(POINTER_TAG | list as u64)
         }
         // The peer throws its own reason.

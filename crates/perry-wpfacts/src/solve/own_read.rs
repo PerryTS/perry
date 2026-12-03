@@ -67,7 +67,10 @@ impl Model {
                 let s = self.atoms[a as usize].as_str();
                 (crate::builtins::members::is_index_name(s), s == "length")
             }
-            Key::Any(s) => (self.shape_may_be_numeric(s), self.key_may_name_str(key, "length")),
+            Key::Any(s) => (
+                self.shape_may_be_numeric(s),
+                self.key_may_name_str(key, "length"),
+            ),
         };
         if index {
             self.add_prim(dst, prim::STR);
@@ -349,7 +352,11 @@ impl Model {
                 }
                 _ => "delete".to_string(),
             };
-            eprintln!("perry: wpfacts enumdel tok={} reads={} {why}", self.tok_name(t), reads.len());
+            eprintln!(
+                "perry: wpfacts enumdel tok={} reads={} {why}",
+                self.tok_name(t),
+                reads.len()
+            );
         }
         for e in reads {
             match e {
@@ -408,7 +415,9 @@ impl Model {
         }
         self.enum_lost_reads.entry(t).or_default().push(e);
         let dst = match e {
-            EnumFiled::Idx { dst, .. } | EnumFiled::Chain { dst, .. } | EnumFiled::Key { dst, .. } => dst,
+            EnumFiled::Idx { dst, .. }
+            | EnumFiled::Chain { dst, .. }
+            | EnumFiled::Key { dst, .. } => dst,
         };
         self.add_prim(dst, prim::UNDEF);
         let mut keys: Vec<Atom> = Vec::new();

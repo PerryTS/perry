@@ -66,7 +66,9 @@ pub extern "C" fn perry_wasm_host_instance_table_get(
             *out_is_null = value.is_null as i32;
             if !out_external.is_null() {
                 *out_external = match extern_in(value.external, inst.inner.generation) {
-                    Some(Extern::Func(function)) => extern_handle_in(function.into(), inst.inner.generation),
+                    Some(Extern::Func(function)) => {
+                        extern_handle_in(function.into(), inst.inner.generation)
+                    }
                     _ => std::ptr::null_mut(),
                 };
             }
@@ -119,7 +121,14 @@ pub(crate) fn table_value(
     external: *mut c_void,
 ) -> Option<Val> {
     let generation = inst.inner.generation;
-    crate::externals::table_value_for_store(generation, inst.store_mut(), table, bits, is_null, external)
+    crate::externals::table_value_for_store(
+        generation,
+        inst.store_mut(),
+        table,
+        bits,
+        is_null,
+        external,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -138,7 +147,9 @@ pub extern "C" fn perry_wasm_host_instance_table_set(
     let Some(name) = utf8_arg(name, name_len) else {
         return 0;
     };
-    if !native_gc::retain_pending_table_input(inst,name,bits,is_null,external){return 0;}
+    if !native_gc::retain_pending_table_input(inst, name, bits, is_null, external) {
+        return 0;
+    }
     let pending_value = PendingTableValue {
         bits,
         is_null: is_null != 0,
@@ -192,7 +203,9 @@ pub extern "C" fn perry_wasm_host_instance_table_grow(
     let Some(name) = utf8_arg(name, name_len) else {
         return 0;
     };
-    if !native_gc::retain_pending_table_input(inst,name,bits,is_null,external){return 0;}
+    if !native_gc::retain_pending_table_input(inst, name, bits, is_null, external) {
+        return 0;
+    }
     let pending_value = PendingTableValue {
         bits,
         is_null: is_null != 0,

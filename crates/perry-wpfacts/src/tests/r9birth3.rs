@@ -283,7 +283,8 @@ fn r9birth3_c4_getter_returns_closure() {
 // the call taken as a leak (`CtorPhase::same_birth`) and `I` took its own
 // keys with the parent leaking. No fact of `I`'s layout depends on which
 // `upd` the call runs: reads on `I` (alone or mixed with `M`) are proven.
-const I_SRC: &str = "class M { constructor(g: any) { this.g = g; this.inf = undefined; this.upd(); }
+const I_SRC: &str =
+    "class M { constructor(g: any) { this.g = g; this.inf = undefined; this.upd(); }
   upd() { if (this.g.n > 0) { this.inf = []; } } }
 class I extends M { constructor(g: any) { super(g); this.cnt = 1; this.isI = true; } upd() { } }
 const g = { n: Number(process.argv[2] ?? \"0\") };
@@ -329,8 +330,7 @@ fn rulem2_override_below_a_definite_class_keeps_rule_m() {
     let v = reads(&pf, "c");
     assert!(
         !v.is_empty()
-            && v
-                .iter()
+            && v.iter()
                 .all(|v| matches!(v, crate::Verdict::No(r) if r.contains("rule M"))),
         "RM2K read .c on C not refused by rule M: {v:?}"
     );

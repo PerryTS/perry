@@ -68,7 +68,12 @@ impl Model {
             if self.call_place.contains_key(&call) {
                 return call;
             }
-            let parent = self.sum.tmpl_of.get(&call).or_else(|| self.made_root.get(&call)).copied()
+            let parent = self
+                .sum
+                .tmpl_of
+                .get(&call)
+                .or_else(|| self.made_root.get(&call))
+                .copied()
                 .or_else(|| self.calls.get(call as usize).map(|c| c.site));
             match parent {
                 Some(earlier) if earlier < call => call = earlier,
@@ -416,12 +421,20 @@ impl Model {
         target: Option<NodeId>,
         cs: CallSite,
     ) -> Option<CallId> {
-        let cs = if self.finite_fallback { self.finite_call_list(by, cs) } else { cs };
+        let cs = if self.finite_fallback {
+            self.finite_call_list(by, cs)
+        } else {
+            cs
+        };
         let root = self.made_root.get(&by).copied().unwrap_or(by);
         // Finite fallback: one made call per (source call, maker, aux,
         // capped arity): a root a direct push minted (a Proxy forward, a
         // protocol touch) is keyed by the program call it descends from.
-        let root = if self.finite_fallback { self.fallback_origin(root) } else { root };
+        let root = if self.finite_fallback {
+            self.fallback_origin(root)
+        } else {
+            root
+        };
         let k = (
             root,
             key.0,
@@ -488,7 +501,11 @@ impl Model {
             Some(a) => a,
             None => {
                 let n = self.sum.n_prog.min(self.calls.len());
-                let a = self.calls[..n].iter().map(|c| c.args.len()).max().unwrap_or(0);
+                let a = self.calls[..n]
+                    .iter()
+                    .map(|c| c.args.len())
+                    .max()
+                    .unwrap_or(0);
                 self.finite_arity = Some(a);
                 a
             }
@@ -502,7 +519,8 @@ impl Model {
             self.edge(s, joined);
         }
         if !over.is_empty() {
-            let list = crate::builtins::site_tmpl_born(self, by, "finite argument list", true, false);
+            let list =
+                crate::builtins::site_tmpl_born(self, by, "finite argument list", true, false);
             let elements = self.field_any(list);
             for a in over {
                 self.edge(a, elements);

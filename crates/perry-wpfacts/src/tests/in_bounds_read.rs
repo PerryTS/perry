@@ -234,10 +234,7 @@ fn a_later_shrink_by_any_route_withdraws_the_read() {
             "a computed key store",
             "(xs as any)[n > 3 ? \"length\" : \"x\"] = 0;",
         ),
-        (
-            "an escape to unknown code",
-            "external(xs);",
-        ),
+        ("an escape to unknown code", "external(xs);"),
         ("a length store that grows", "xs.length = n + 5;"),
     ] {
         let src = program(&format!("{read}{after}")).replace(

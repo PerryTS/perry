@@ -197,7 +197,9 @@ impl Model {
                         // the intrinsic's own value beside it. No other key
                         // is written and no accessor is installed (rule D1),
                         // so no any-key write of the prototype (`mark_hard`).
-                        TokKind::NativeProto(..) if data && !crate::solve::numeric_key(&self.atoms[key as usize]) => {
+                        TokKind::NativeProto(..)
+                            if data && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
+                        {
                             self.enum_lost_widen(t);
                             self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));

@@ -845,7 +845,11 @@ fn partition(obj: *const ObjectHeader, vals: &[f64]) -> Vec<DfPart> {
         .iter()
         .map(|parts| parts.iter().map(|p| p.value.as_str()).collect())
         .collect();
-    let list_locale = if cfg!(feature = "intl-full-data") { &locale } else { "en-US" };
+    let list_locale = if cfg!(feature = "intl-full-data") {
+        &locale
+    } else {
+        "en-US"
+    };
     let lf_parts = super::list_format_parts(list_locale, &strings, "unit", &list_style);
 
     let mut flattened: Vec<DfPart> = Vec::new();

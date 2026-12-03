@@ -215,7 +215,13 @@ impl Model {
             }
             Cons::DescriptorKey { object, fields } => {
                 for key in self.descriptor_keys(n) {
-                    self.cons(object, Cons::OwnDescriptor { key: Some(key), fields });
+                    self.cons(
+                        object,
+                        Cons::OwnDescriptor {
+                            key: Some(key),
+                            fields,
+                        },
+                    );
                 }
             }
             Cons::ForInMeet { other, src, gate } => {

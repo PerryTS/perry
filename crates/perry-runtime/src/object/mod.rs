@@ -782,9 +782,9 @@ pub(crate) mod dynamic_key_read;
 pub(crate) mod read_stub;
 pub(crate) use keys_lookup::*;
 
-pub(crate) mod array_tail_transition;
 #[cfg(test)]
 mod a1_death_tests;
+pub(crate) mod array_tail_transition;
 pub(crate) mod header;
 pub(crate) use header::*;
 mod meta_accessors;

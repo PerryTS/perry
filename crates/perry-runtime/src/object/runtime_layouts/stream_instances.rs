@@ -183,7 +183,13 @@ runtime_layout!(
     0x53450001,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [SE_ATOM_CLOSE, SE_ATOM_ERROR, SE_ATOM_DATA, NP_ATOM_END, NP_ATOM_READABLE],
+    [
+        SE_ATOM_CLOSE,
+        SE_ATOM_ERROR,
+        SE_ATOM_DATA,
+        NP_ATOM_END,
+        NP_ATOM_READABLE
+    ],
     // Every program that births a stream's state (READABLE_STATE,
     // WRITABLE_STATE) reaches one of these owners.
     realm = [
@@ -201,7 +207,13 @@ runtime_layout!(
     0x53450002,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [SE_ATOM_CLOSE, SE_ATOM_ERROR, SE_ATOM_PREFINISH, SE_ATOM_FINISH, SE_ATOM_DRAIN],
+    [
+        SE_ATOM_CLOSE,
+        SE_ATOM_ERROR,
+        SE_ATOM_PREFINISH,
+        SE_ATOM_FINISH,
+        SE_ATOM_DRAIN
+    ],
     // Every program that births a stream's state (READABLE_STATE,
     // WRITABLE_STATE) reaches one of these owners.
     realm = [
@@ -249,7 +261,13 @@ runtime_layout!(
     0x53450004,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [SE_ATOM_CLOSE, SE_ATOM_ERROR, SE_ATOM_FINISH, SE_ATOM_PREFINISH, SE_ATOM_DRAIN],
+    [
+        SE_ATOM_CLOSE,
+        SE_ATOM_ERROR,
+        SE_ATOM_FINISH,
+        SE_ATOM_PREFINISH,
+        SE_ATOM_DRAIN
+    ],
     realm = [
         "node:http.ServerResponse",
         "node:http2.Http2ServerResponse.prototype",

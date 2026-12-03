@@ -77,5 +77,3 @@ fn array_method_on_object_reads_numeric_fields() {
         "got"
     )));
 }
-
-

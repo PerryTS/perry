@@ -94,11 +94,7 @@ fn canonical_field_result_flows_through_add_remainder_and_push() {
 
 #[test]
 fn incomplete_field_contracts_keep_dynamic_value_exits() {
-    for args in [
-        (false, false, 1),
-        (true, true, 1),
-        (true, false, 3),
-    ] {
+    for args in [(false, false, 1), (true, true, 1), (true, false, 3)] {
         let ir = body(args.0, args.1, args.2);
         assert!(
             ir.contains("call double @js_dynamic_string_or_number_add("),

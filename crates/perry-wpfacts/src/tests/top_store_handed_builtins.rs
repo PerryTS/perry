@@ -177,8 +177,14 @@ fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
 #[test]
 fn interpreted_code_replaces_no_console_member() {
     let pre = PRE.replace("arr[kk] = 1;", "");
-    let c = cases().into_iter().find(|c| c.what == "console.warn").unwrap();
-    for d in ["new Function(process.argv[4])();", "(0, eval)(process.argv[4]);"] {
+    let c = cases()
+        .into_iter()
+        .find(|c| c.what == "console.warn")
+        .unwrap();
+    for d in [
+        "new Function(process.argv[4])();",
+        "(0, eval)(process.argv[4]);",
+    ] {
         let src = format!("{pre}{d}\n{}\n", c.body);
         let pf = facts_with(&src, interp_cfg());
         assert!(proven(&pf, c.key), "{src}\n{}", pf.dump_text());

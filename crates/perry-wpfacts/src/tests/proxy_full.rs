@@ -44,7 +44,8 @@ fn site(t: &str, h: &str, op: &str, proven: bool) -> Result<(), String> {
 
 const DEF_OUT: &str = "defineProperty(t: any, k: any, d: any) { external(payload); return true; }";
 const DEF_KEEP: &str = "defineProperty(t: any, k: any, d: any) { return true; }";
-const DEF_VALUE: &str = "defineProperty(t: any, k: any, d: any) { external(d.value); return true; }";
+const DEF_VALUE: &str =
+    "defineProperty(t: any, k: any, d: any) { external(d.value); return true; }";
 const DEF_GET: &str = "defineProperty(t: any, k: any, d: any) { external(d.get()); return true; }";
 const SET_OUT: &str = "set(t: any, k: any, v: any, r: any) { external(payload); return true; }";
 
@@ -60,8 +61,20 @@ fn proxy_define_property_runs_the_trap() {
 /// The trap is passed a descriptor object whose `value` is the defined one.
 #[test]
 fn proxy_define_property_trap_sees_the_value() {
-    site("{}", DEF_VALUE, "Object.defineProperty(px, \"a\", { value: payload });", false).unwrap();
-    site("{}", DEF_VALUE, "Object.defineProperty(px, \"a\", { value: 1 });", true).unwrap();
+    site(
+        "{}",
+        DEF_VALUE,
+        "Object.defineProperty(px, \"a\", { value: payload });",
+        false,
+    )
+    .unwrap();
+    site(
+        "{}",
+        DEF_VALUE,
+        "Object.defineProperty(px, \"a\", { value: 1 });",
+        true,
+    )
+    .unwrap();
 }
 
 /// An accessor descriptor: the trap's descriptor `get` is the getter.
@@ -98,10 +111,34 @@ fn proxy_define_property_forwards_the_value_and_the_getter() {
 /// Reflect.defineProperty and Object.defineProperties run the same trap.
 #[test]
 fn proxy_reflect_define_and_define_properties_run_the_trap() {
-    site("{}", DEF_VALUE, "Reflect.defineProperty(px, \"a\", { value: payload });", false).unwrap();
-    site("{}", DEF_VALUE, "Reflect.defineProperty(px, \"a\", { value: 1 });", true).unwrap();
-    site("{}", DEF_VALUE, "Object.defineProperties(px, { a: { value: payload } });", false).unwrap();
-    site("{}", DEF_VALUE, "Object.defineProperties(px, { a: { value: 1 } });", true).unwrap();
+    site(
+        "{}",
+        DEF_VALUE,
+        "Reflect.defineProperty(px, \"a\", { value: payload });",
+        false,
+    )
+    .unwrap();
+    site(
+        "{}",
+        DEF_VALUE,
+        "Reflect.defineProperty(px, \"a\", { value: 1 });",
+        true,
+    )
+    .unwrap();
+    site(
+        "{}",
+        DEF_VALUE,
+        "Object.defineProperties(px, { a: { value: payload } });",
+        false,
+    )
+    .unwrap();
+    site(
+        "{}",
+        DEF_VALUE,
+        "Object.defineProperties(px, { a: { value: 1 } });",
+        true,
+    )
+    .unwrap();
 }
 
 /// A computed key: the trap runs under any key.
@@ -205,13 +242,20 @@ fn proxy_delete_computed_key_runs_the_trap() {
     let op = "delete px[String(Math.random())];";
     let h = "deleteProperty(t: any, k: any) { external(payload); return true; }";
     site("{}", h, op, false).unwrap();
-    site("{}", "deleteProperty(t: any, k: any) { return true; }", op, true).unwrap();
+    site(
+        "{}",
+        "deleteProperty(t: any, k: any) { return true; }",
+        op,
+        true,
+    )
+    .unwrap();
     site("{}", "", op, true).unwrap();
 }
 
 const PE_TRAP: &str = "preventExtensions(t: any) { external(payload); return true; }";
 const KEYS_TRAP: &str = "ownKeys(t: any) { external(payload); return []; }";
-const GOPD_TRAP: &str = "getOwnPropertyDescriptor(t: any, k: any) { external(payload); return undefined; }";
+const GOPD_TRAP: &str =
+    "getOwnPropertyDescriptor(t: any, k: any) { external(payload); return undefined; }";
 const DEF_TRAP: &str = "defineProperty(t: any, k: any, d: any) { external(payload); return true; }";
 
 /// Rule PXINT: each integrity level runs exactly its traps (10.5.4,
@@ -226,7 +270,12 @@ fn proxy_integrity_levels_run_their_traps() {
         ("Object.seal(px);", true, true, false, true),
         ("Object.freeze(px);", true, true, true, true),
     ] {
-        for (h, runs) in [(PE_TRAP, pe), (KEYS_TRAP, keys), (GOPD_TRAP, gopd), (DEF_TRAP, def)] {
+        for (h, runs) in [
+            (PE_TRAP, pe),
+            (KEYS_TRAP, keys),
+            (GOPD_TRAP, gopd),
+            (DEF_TRAP, def),
+        ] {
             site(t, h, op, !runs).unwrap_or_else(|e| panic!("{op} {h}: {e}"));
         }
     }
@@ -299,7 +348,13 @@ fn proxy_is_extensible_runs_the_trap() {
 fn proxy_get_prototype_of_runs_the_trap_and_forwards() {
     let gpo = "getPrototypeOf(t: any) { external(payload); return null; }";
     site("{}", gpo, "Object.getPrototypeOf(px);", false).unwrap();
-    site("{}", "getPrototypeOf(t: any) { return null; }", "Object.getPrototypeOf(px);", true).unwrap();
+    site(
+        "{}",
+        "getPrototypeOf(t: any) { return null; }",
+        "Object.getPrototypeOf(px);",
+        true,
+    )
+    .unwrap();
     let t = "Object.create({ m() { external(payload); } })";
     site(t, "", "Object.getPrototypeOf(px).m();", false).unwrap();
     let t = "Object.create({ m() { return 1; } })";
@@ -363,13 +418,25 @@ fn proxy_new_target_prototype_comes_from_its_get() {
     site("class { m() { return 1; } }", "", &op, true).unwrap();
     site("class { m() { external(payload); } }", "", &op, false).unwrap();
     let t = "class { m() { return 1; } }";
-    site(t, "", &format!("{tc}Reflect.construct(T, [payload], px);"), false).unwrap();
+    site(
+        t,
+        "",
+        &format!("{tc}Reflect.construct(T, [payload], px);"),
+        false,
+    )
+    .unwrap();
     let h = "get(t: any, k: any) { external(payload); return t[k]; }";
     site(t, h, &format!("{tc}Reflect.construct(T, [1], px);"), false).unwrap();
     let h = "get(t: any, k: any) { return t[k]; }";
     site(t, h, &format!("{tc}Reflect.construct(T, [1], px);"), true).unwrap();
     let f = "function F(this: any, x: any) { external(x); }\n";
-    site(t, "", &format!("{f}Reflect.construct(F, [payload], px);"), false).unwrap();
+    site(
+        t,
+        "",
+        &format!("{f}Reflect.construct(F, [payload], px);"),
+        false,
+    )
+    .unwrap();
     site(t, "", &format!("{f}Reflect.construct(F, [1], px);"), true).unwrap();
 }
 
@@ -392,7 +459,13 @@ fn proxy_on_a_for_in_chain_runs_its_traps() {
     let op = "const o: any = Object.create(px); o.z = payload; for (const k in o) { console.log(o[k]); }";
     site("{ a: 1 }", h, op, false).unwrap();
     site("{ a: 1 }", "", body, true).unwrap();
-    site("{ a: 1 }", "get(t: any, k: any, r: any) { return 1; }", body, true).unwrap();
+    site(
+        "{ a: 1 }",
+        "get(t: any, k: any, r: any) { return 1; }",
+        body,
+        true,
+    )
+    .unwrap();
 }
 
 /// Rule PXSUPER: `super.m()` whose home object's prototype is a Proxy
@@ -408,11 +481,35 @@ fn proxy_super_home_prototype_runs_its_get() {
     let h = "get(t: any, k: any, r: any) { return t[k]; }";
     site(t, h, &format!("{cls}new B().n();"), true).unwrap();
     let h = "get(t: any, k: any, r: any) { external(r.q); return t[k]; }";
-    site(t, h, &format!("{cls}const b: any = new B(); b.q = payload; b.n();"), false).unwrap();
-    site("{ m() { external(payload); } }", "", &format!("{cls}new B().n();"), false).unwrap();
+    site(
+        t,
+        h,
+        &format!("{cls}const b: any = new B(); b.q = payload; b.n();"),
+        false,
+    )
+    .unwrap();
+    site(
+        "{ m() { external(payload); } }",
+        "",
+        &format!("{cls}new B().n();"),
+        false,
+    )
+    .unwrap();
     let t = "{ m(this: any) { external(this.q); } }";
-    site(t, "", &format!("{cls}const b: any = new B(); b.q = payload; b.n();"), false).unwrap();
-    site(t, "", &format!("{cls}const b: any = new B(); b.q = 1; b.n();"), true).unwrap();
+    site(
+        t,
+        "",
+        &format!("{cls}const b: any = new B(); b.q = payload; b.n();"),
+        false,
+    )
+    .unwrap();
+    site(
+        t,
+        "",
+        &format!("{cls}const b: any = new B(); b.q = 1; b.n();"),
+        true,
+    )
+    .unwrap();
 }
 
 /// Rule PXPROTO2: GetIterator( px ) (7.4.3) reads `@@iterator` with
@@ -437,11 +534,24 @@ fn proxy_instanceof_runs_its_get() {
     site("class {}", h, op, false).unwrap();
     let h = "get(t: any, k: any) { return (v: any) => { external(v); return false; }; }";
     site("class {}", h, "console.log(payload instanceof px);", false).unwrap();
-    site("class {}", "get(t: any, k: any) { return (v: any) => false; }", op, true).unwrap();
+    site(
+        "class {}",
+        "get(t: any, k: any) { return (v: any) => false; }",
+        op,
+        true,
+    )
+    .unwrap();
     // `@@hasInstance` undefined: OrdinaryHasInstance reads `prototype`.
-    let h = "get(t: any, k: any) { if (k === \"prototype\") { external(payload); } return undefined; }";
+    let h =
+        "get(t: any, k: any) { if (k === \"prototype\") { external(payload); } return undefined; }";
     site("class {}", h, op, false).unwrap();
-    site("class {}", "get(t: any, k: any) { return undefined; }", op, true).unwrap();
+    site(
+        "class {}",
+        "get(t: any, k: any) { return undefined; }",
+        op,
+        true,
+    )
+    .unwrap();
 }
 
 /// StructuredSerialize of a Proxy throws a DataCloneError before any
@@ -449,7 +559,13 @@ fn proxy_instanceof_runs_its_get() {
 #[test]
 fn proxy_structured_clone_runs_no_trap() {
     let h = "get(t: any, k: any) { external(payload); return t[k]; }";
-    site("{ a: 1 }", h, "try { structuredClone(px); } catch (e) {}", true).unwrap();
+    site(
+        "{ a: 1 }",
+        h,
+        "try { structuredClone(px); } catch (e) {}",
+        true,
+    )
+    .unwrap();
 }
 
 /// Rule PXESC: a Proxy that reaches unknown code may have every internal
@@ -489,7 +605,13 @@ fn proxy_instanceof_left_runs_its_get_prototype_of() {
     site("{}", h, op, false).unwrap();
     site("{}", "", op, true).unwrap();
     let inner = format!("getPrototypeOf(t: any) {{ return new Proxy({{}}, {{ {h} }}); }}");
-    site("{}", &inner, "class C {}\nconsole.log(px instanceof C);", false).unwrap();
+    site(
+        "{}",
+        &inner,
+        "class C {}\nconsole.log(px instanceof C);",
+        false,
+    )
+    .unwrap();
 }
 
 /// Rule PXESC: a rule with no Proxy model yet (`Object.values`, an object
@@ -616,7 +738,13 @@ fn proxy_assign_target_runs_the_set_trap() {
     site("{}", set_v, "Object.assign(px, { a: 1 });", true).unwrap();
     // No trap: the target gets the value (the forward), nothing escapes.
     site("{ b: payload }", "", "Object.assign(px, { a: 1 });", true).unwrap();
-    site("{}", "", "Object.assign(px, { a: payload });\nexternal(px.a);", false).unwrap();
+    site(
+        "{}",
+        "",
+        "Object.assign(px, { a: payload });\nexternal(px.a);",
+        false,
+    )
+    .unwrap();
     site("{}", "", "Object.assign(px, { a: payload });", true).unwrap();
 }
 
@@ -625,7 +753,8 @@ fn proxy_assign_target_runs_the_set_trap() {
 #[test]
 fn proxy_assign_target_unnamed_key_runs_the_set_trap() {
     let set_v = "set(t: any, k: any, v: any, r: any) { external(v); return true; }";
-    let src = |v: &str| format!("const s: any = {{}};\ns[process.argv[2]] = {v};\nObject.assign(px, s);");
+    let src =
+        |v: &str| format!("const s: any = {{}};\ns[process.argv[2]] = {v};\nObject.assign(px, s);");
     site("{}", set_v, &src("payload"), false).unwrap();
     site("{}", set_v, &src("1"), true).unwrap();
     site("{ b: payload }", "", &src("1"), true).unwrap();
@@ -641,7 +770,13 @@ fn pxenumv_proxy_value_under_unknown_key_of_forin_copy_does_not_escape() {
     let get = "get(t: any, k: any) { external(payload); return 1; }";
     site("{ a: 1 }", get, copy, true).unwrap();
     // Control: the copy reaches unknown code: the Proxy escapes (sound).
-    site("{ a: payload }", "", &format!("{copy}\nexternal(c);"), false).unwrap();
+    site(
+        "{ a: payload }",
+        "",
+        &format!("{copy}\nexternal(c);"),
+        false,
+    )
+    .unwrap();
     // Control: a Proxy subject runs its traps (its own rules).
     let subj = "const c: any = {};\nfor (const key in px) c[key] = px[key];";
     site("{ a: 1 }", get, subj, false).unwrap();
@@ -681,7 +816,10 @@ fn pxclass_failed_instanceof_array_buffer_is_no_operand() {
 /// [[Call]] binds `this` at each call.
 #[test]
 fn pxclass_literal_method_value_is_no_operand() {
-    pxclass("{ a: payload }", "const lit: any = { m: px };\nconsole.log(typeof lit.m);");
+    pxclass(
+        "{ a: payload }",
+        "const lit: any = { m: px };\nconsole.log(typeof lit.m);",
+    );
 }
 
 /// `OwnTest`: the callee of `H.call(o, k)` is tested by identity; a Proxy

@@ -108,9 +108,8 @@ fn claimed_call(
     };
     // offset 0: a call codegen builds after facts (class_field_push.rs:128,
     // call_spread.rs:316) names no site.
-    let usable = typed_params()
-        && !ctx.wpfacts_off
-        && ctx.wpfacts.number_calls.contains(&byte_offset);
+    let usable =
+        typed_params() && !ctx.wpfacts_off && ctx.wpfacts.number_calls.contains(&byte_offset);
     usable.then_some(byte_offset)
 }
 

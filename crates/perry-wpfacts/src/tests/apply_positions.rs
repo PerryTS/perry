@@ -16,11 +16,9 @@ fn out(src: &str) -> [crate::KindFact; 2] {
 
 #[test]
 fn apply_passes_each_index_to_its_parameter() {
-    let [x, y] = out(
-        "function g(x: any, y: any): any { return new Out(x, y); }
+    let [x, y] = out("function g(x: any, y: any): any { return new Out(x, y); }
          function w(...a: any[]): any { return g.apply(null, a); }
-         const o = w(1, new Tex());",
-    );
+         const o = w(1, new Tex());");
     assert!(x.objs.is_empty() && !x.top, "x {x:?}");
     assert!(y.prims & crate::model::prim::NUM == 0 && !y.top, "y {y:?}");
 }
@@ -32,5 +30,8 @@ fn control_apply_into_a_rest_parameter_merges_positions() {
          function w(...a: any[]): any { return g.apply(null, a); }
          const o = w(1, new Tex());",
     );
-    assert!(x.objs.iter().any(|o| o.ends_with(":Tex")), "control x {x:?}");
+    assert!(
+        x.objs.iter().any(|o| o.ends_with(":Tex")),
+        "control x {x:?}"
+    );
 }

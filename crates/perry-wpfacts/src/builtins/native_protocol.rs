@@ -334,20 +334,32 @@ pub fn native_accessor_known(m: &mut Model, np: Tok, a: Atom, dst: NodeId, sette
 /// Native replay is indexed by the wildcard atom. Inspect only write
 /// entries whose keys can reach this particular computed lookup.
 pub(super) fn shaped_accessor_writes(
-    m: &mut Model, holder: Tok, star: Atom, shape: KeyShapeId, dst: NodeId, setter: bool,
+    m: &mut Model,
+    holder: Tok,
+    star: Atom,
+    shape: KeyShapeId,
+    dst: NodeId,
+    setter: bool,
 ) -> bool {
     if realm_replaced(m, holder, star) {
         return true;
     }
     for entry in written_entries(m, holder, star, false) {
-        if entry.1.is_some_and(|a| a != star && !m.key_may_name(Key::Any(shape), a)) {
+        if entry
+            .1
+            .is_some_and(|a| a != star && !m.key_may_name(Key::Any(shape), a))
+        {
             continue;
         }
         let write = &m.native_writes[&entry];
         if write.accessor {
             return true;
         }
-        let functions = if setter { write.setters.clone() } else { write.getters.clone() };
+        let functions = if setter {
+            write.setters.clone()
+        } else {
+            write.getters.clone()
+        };
         for f in functions {
             m.add_tok(dst, f);
         }
@@ -362,8 +374,12 @@ fn descriptor_data_writes(m: &mut Model, t: Tok, a: Atom, key: Key, dst: NodeId)
         return true;
     }
     for entry in written_entries(m, t, a, false) {
-        if entry.1.is_some_and(|k| m.atoms[k as usize] != crate::STAR_KEY && !m.key_may_name(key, k)
-            && m.atoms[k as usize] != crate::PROGRAM_GLOBAL_KEY && m.atoms[k as usize] != crate::model::NUM_KEY) {
+        if entry.1.is_some_and(|k| {
+            m.atoms[k as usize] != crate::STAR_KEY
+                && !m.key_may_name(key, k)
+                && m.atoms[k as usize] != crate::PROGRAM_GLOBAL_KEY
+                && m.atoms[k as usize] != crate::model::NUM_KEY
+        }) {
             continue;
         }
         let write = &m.native_writes[&entry];
@@ -384,7 +400,10 @@ pub(super) fn global_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeI
         m.edge(f, dst);
     }
     global_any_read_key(m, key, dst);
-    let a = match key { Key::Named(a) => a, Key::Any(_) => m.atom(crate::STAR_KEY) };
+    let a = match key {
+        Key::Named(a) => a,
+        Key::Any(_) => m.atom(crate::STAR_KEY),
+    };
     let miss = NativeMiss::OwnData(dst, key);
     if descriptor_data_writes(m, t, a, key, dst) {
         answer_opaque(m, t, a, miss);
@@ -889,9 +908,9 @@ pub enum WriteValue {
 /// accessor, and what the realm held stays for a read made before the
 /// definition.
 pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, setter: bool) {
-    let value = if let Some(Key::Named(a)) = key.filter(|k| {
-        matches!(k, Key::Named(a) if super::program_global_key(m, t, *a))
-    }) {
+    let value = if let Some(Key::Named(a)) =
+        key.filter(|k| matches!(k, Key::Named(a) if super::program_global_key(m, t, *a)))
+    {
         // PROCON8: the key's field, so a computed read of the global object
         // that may name the key reads it by name (`global_field` replays the
         // shaped reads made before; `written_by`'s `program_accessor`).
@@ -1465,7 +1484,9 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
                 }
                 NativeMiss::New(_) => native_value_written(m, np, a),
                 NativeMiss::OwnData(dst, key) => descriptor_data_writes(m, np, a, key, dst),
-                NativeMiss::ShapedLookup(dst, setter, shape) => shaped_accessor_writes(m, np, a, shape, dst, setter),
+                NativeMiss::ShapedLookup(dst, setter, shape) => {
+                    shaped_accessor_writes(m, np, a, shape, dst, setter)
+                }
                 NativeMiss::Lookup(dst, setter) => {
                     let unknown = native_accessor_written(m, np, a);
                     if !unknown {
@@ -1675,7 +1696,9 @@ fn answer_opaque(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) {
             });
         }
         NativeMiss::OwnData(dst, _) => {
-            m.add_top(dst, |_| "own descriptor value of a written global key".into());
+            m.add_top(dst, |_| {
+                "own descriptor value of a written global key".into()
+            });
             m.add_prim(dst, prim::ALL);
         }
         NativeMiss::Load(dst) => {
@@ -2131,7 +2154,10 @@ fn global_num_hits(m: &Model, r: &GlobalAnyRead) -> bool {
 /// numeric range, a Number-or-BigInt key).
 fn global_num_name(n: &str) -> bool {
     crate::solve::numeric_key(n)
-        || matches!(n, crate::model::ELEM | crate::model::NUM_KEY | crate::model::DIGITS)
+        || matches!(
+            n,
+            crate::model::ELEM | crate::model::NUM_KEY | crate::model::DIGITS
+        )
 }
 
 /// Rule W10-IDX: the global object's field under Number keys (an element
@@ -2404,7 +2430,9 @@ pub(super) fn native_method(
     if native_skips(m, np, Key::Named(a), NativeMiss::Call(origin, call)) {
         return;
     }
-    if native == "EventEmitter" && event_emitter_method(m, origin, ThisArg::Tok(origin), true, name, call) {
+    if native == "EventEmitter"
+        && event_emitter_method(m, origin, ThisArg::Tok(origin), true, name, call)
+    {
         return;
     }
     match (native, name) {

@@ -61,8 +61,7 @@ impl Prov {
     ) -> Option<Box<Prov>> {
         let out = match env_os("PERRY_FACTS_DUMP") {
             Some(mut path)
-                if relations
-                    && env("PERRY_FACTS_PROVENANCE").as_deref() == Some("1") =>
+                if relations && env("PERRY_FACTS_PROVENANCE").as_deref() == Some("1") =>
             {
                 path.push(".prov");
                 match std::fs::File::create(&path) {
@@ -85,45 +84,44 @@ impl Prov {
         // `PERRY_FACTS_STOP_SOLVE=<n>` (diagnostic): the stop applies in
         // solve n only (1 is the activation pass), so a later solve's hold
         // can be traced past an earlier one. The other solves still count.
-        let only = env("PERRY_FACTS_STOP_SOLVE")
-            .and_then(|s| s.parse::<u32>().ok());
+        let only = env("PERRY_FACTS_STOP_SOLVE").and_then(|s| s.parse::<u32>().ok());
         let counted = (stop != STOP_NONE && only.is_some())
             .then(|| SOLVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
         if counted.is_some() && counted != only {
             stop = STOP_NONE;
         }
-        let why = (stop != STOP_NONE
-            || env("PERRY_FACTS_WHY").as_deref() == Some("1"))
-        .then(|| {
-            let solve = counted
-                .unwrap_or_else(|| SOLVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
-            let sel = parse_sel();
-            let mut sel_nodes: crate::pts::FxHashMap<NodeId, usize> = Default::default();
-            for (i, x) in sel.iter().enumerate() {
-                if let Some(n) = x.node {
-                    sel_nodes.insert(n, i);
-                    eprintln!("WHY select n{n} solve={solve} sel={} by=id", x.raw);
+        let why =
+            (stop != STOP_NONE || env("PERRY_FACTS_WHY").as_deref() == Some("1")).then(|| {
+                let solve = counted.unwrap_or_else(|| {
+                    SOLVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+                });
+                let sel = parse_sel();
+                let mut sel_nodes: crate::pts::FxHashMap<NodeId, usize> = Default::default();
+                for (i, x) in sel.iter().enumerate() {
+                    if let Some(n) = x.node {
+                        sel_nodes.insert(n, i);
+                        eprintln!("WHY select n{n} solve={solve} sel={} by=id", x.raw);
+                    }
                 }
-            }
-            WhyRec {
-                solve,
-                stop,
-                held: false,
-                realm_done: false,
-                src_seen: Default::default(),
-                wide_done: false,
-                pending: None,
-                first: Default::default(),
-                by_node: Default::default(),
-                mods: mods(),
-                sel,
-                sel_nodes,
-                sel_checked: Default::default(),
-                mints: Default::default(),
-                implicit_by: Default::default(),
-                arrive: env("PERRY_FACTS_WHY_ARRIVE").as_deref() == Some("1"),
-            }
-        });
+                WhyRec {
+                    solve,
+                    stop,
+                    held: false,
+                    realm_done: false,
+                    src_seen: Default::default(),
+                    wide_done: false,
+                    pending: None,
+                    first: Default::default(),
+                    by_node: Default::default(),
+                    mods: mods(),
+                    sel,
+                    sel_nodes,
+                    sel_checked: Default::default(),
+                    mints: Default::default(),
+                    implicit_by: Default::default(),
+                    arrive: env("PERRY_FACTS_WHY_ARRIVE").as_deref() == Some("1"),
+                }
+            });
         if out.is_none() && why.is_none() {
             return None;
         }

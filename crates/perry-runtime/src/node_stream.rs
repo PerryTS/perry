@@ -1906,8 +1906,8 @@ use compose_live::*;
 
 #[path = "node_stream_state_view.rs"]
 mod state_view;
-use state_view::*;
 pub(crate) use state_view::set_reading_more_on_sealed_state;
+use state_view::*;
 
 #[path = "node_stream_json.rs"]
 mod json_stream;

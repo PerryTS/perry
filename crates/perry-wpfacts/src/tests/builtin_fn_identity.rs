@@ -550,10 +550,7 @@ fn restoring_the_declared_global_value_does_not_expose_its_members() {
         // world, owner 2026-11-14) keeps its members: that code never writes
         // an intrinsic (owner premise 2026-11-19), so `Object.keys` is the
         // intrinsic one and `load` is never called.
-        (
-            "(globalThis as any).Object=Object; external(Object);",
-            true,
-        ),
+        ("(globalThis as any).Object=Object; external(Object);", true),
     ] {
         let src = format!(
             r#"

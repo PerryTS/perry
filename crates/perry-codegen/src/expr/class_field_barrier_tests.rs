@@ -251,7 +251,8 @@ fn probe_module() -> Module {
         // proven class-field store whose barrier tier this file pins. Every
         // other class-field store is the static-key store site (#12483).
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: BOXED_ID,
                 name: "b".to_string(),

@@ -398,7 +398,8 @@ mod tests {
                 .collect(),
                 else_branch: None,
             }];
-            let mut body = vec![Stmt::Let { lexical: false,
+            let mut body = vec![Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: flag,
                 name: "__finally_exited_99".into(),
@@ -419,7 +420,8 @@ mod tests {
                 (6, Type::Any, Expr::Undefined),
                 (7, Type::Any, Expr::Undefined),
             ] {
-                body.push(Stmt::Let { lexical: false,
+                body.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id,
                     name: format!("record_{id}"),

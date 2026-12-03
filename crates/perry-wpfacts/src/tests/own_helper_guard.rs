@@ -265,7 +265,11 @@ fn helper_parameter_reassigned_unproven() {
 fn helper_after_test_side_effect_unproven() {
     let pf = facts(&source("function guard(map: any, key: any) { const yes = h.call(map, key); delete map[key]; return yes; }",
         "total += guard(dict, k) ? dict[k].size() : 0;"));
-    let s: Vec<_> = pf.sites.iter().filter(|s| s.key == "size" && s.is_call).collect();
+    let s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "size" && s.is_call)
+        .collect();
     assert_eq!(s.len(), 1, "size must name one live site");
     assert!(
         s[0].receivers.iter().any(|r| r.contains("undefined")),

@@ -18,7 +18,9 @@ fn first_block(src: &str) -> String {
     crate::topstop::capture_on();
     let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
     let v = crate::topstop::take_captured();
-    v.into_iter().next().unwrap_or_else(|| "NO STOP".to_string())
+    v.into_iter()
+        .next()
+        .unwrap_or_else(|| "NO STOP".to_string())
 }
 
 fn g_src(prelude: &str) -> String {
@@ -56,7 +58,6 @@ for (const f of cbs) f();\n";
     let use_ = "const g = canvas.getContext(\"webgl2\") as GL2 | null;\nif (g !== null) { g.clear(1); console.log(g.drawArrays(1, 2)); g.bindVertexArray(null); }\n";
     format!("{prelude}{ctx}{wrap}{use_}")
 }
-
 
 fn assert_no_stop(pre: &str) {
     let b = first_block(&g_src(pre));
@@ -186,5 +187,3 @@ const x: any = (globalThis as any).Int8Array; holder.xv = x;".to_string(),
     .collect();
     assert!(bad.is_empty(), "lost undefined: {bad:#?}");
 }
-
-

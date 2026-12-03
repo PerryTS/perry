@@ -58,12 +58,12 @@ mod shapes_branded_birth;
 pub(crate) use shapes_branded_birth::branded_birth_layout;
 #[path = "shapes_birth_width.rs"]
 mod shapes_birth_width;
+#[path = "shapes_fill_last.rs"]
+mod shapes_fill_last;
 #[path = "shapes_last_key_rollback.rs"]
 pub(super) mod shapes_last_key_rollback;
 #[path = "shapes_runtime_base.rs"]
 mod shapes_runtime_base;
-#[path = "shapes_fill_last.rs"]
-mod shapes_fill_last;
 pub(crate) use shapes_fill_last::fill_last;
 pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,

@@ -154,9 +154,16 @@ impl Model {
             Cons::StackOverride { dst } => {
                 for &t in toks {
                     let k = &self.toks[t as usize];
-                    if !matches!(k, TokKind::BuiltinFn(Native::Member { identity: "Error.prepareStackTrace", .. }))
-                        && (t == TOP || self.is_marker(t) || builtins::accessor_callable(self, t)
-                            || matches!(k, TokKind::Proxy(_)))
+                    if !matches!(
+                        k,
+                        TokKind::BuiltinFn(Native::Member {
+                            identity: "Error.prepareStackTrace",
+                            ..
+                        })
+                    ) && (t == TOP
+                        || self.is_marker(t)
+                        || builtins::accessor_callable(self, t)
+                        || matches!(k, TokKind::Proxy(_)))
                     {
                         self.add_tok(dst, t);
                     }

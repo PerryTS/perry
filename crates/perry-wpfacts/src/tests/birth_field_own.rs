@@ -112,10 +112,20 @@ fn birth_field_runs_nothing_on_a_proxy_the_holder_holds() {
         m.add_tok(holder, tp);
         let src = m.node_l("src");
         m.add_prim(src, prim::NUM);
-        m.cons(holder, Cons::BirthField { key: Key::any(), src, tm: born });
+        m.cons(
+            holder,
+            Cons::BirthField {
+                key: Key::any(),
+                src,
+                tm: born,
+            },
+        );
         m.solve();
         let fb = m.field_any(tb);
-        assert!(m.nodes[fb as usize].prim & prim::NUM != 0, "the born literal gets its content");
+        assert!(
+            m.nodes[fb as usize].prim & prim::NUM != 0,
+            "the born literal gets its content"
+        );
         assert!(
             !m.proxies[p as usize]
                 .ops
@@ -124,7 +134,11 @@ fn birth_field_runs_nothing_on_a_proxy_the_holder_holds() {
         );
         assert!(!m.is_escaped(tt), "the Proxy target does not escape");
         let ft = m.field_any(tt);
-        assert_eq!(m.nodes[ft as usize].prim & prim::NUM, 0, "the Proxy target gets none");
+        assert_eq!(
+            m.nodes[ft as usize].prim & prim::NUM,
+            0,
+            "the Proxy target gets none"
+        );
     }
 }
 
@@ -156,9 +170,19 @@ fn proxy_accessor_waits_for_callable_target_and_preserves_identity() {
     let f = m.node_l("accessor function");
     let key = m.atom("prop");
     m.add_tok(f, px);
-    m.cons(f, Cons::Accessor { holder, key, setter: true });
+    m.cons(
+        f,
+        Cons::Accessor {
+            holder,
+            key,
+            setter: true,
+        },
+    );
     m.solve();
-    assert!(m.accessors.get(&(holder_tok, key)).is_none(), "non-callable setter installed");
+    assert!(
+        m.accessors.get(&(holder_tok, key)).is_none(),
+        "non-callable setter installed"
+    );
     let callable = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));
     let target = m.proxies[p as usize].target;
     m.add_tok(target, callable);
@@ -185,19 +209,33 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
     m.add_tok(set, px);
     let reason = m.reason("define property");
     let c = Cons::DefineAnyKey {
-        o, key, get, set, value, reason, site: u32::MAX, accessor: true, desc: NO_NODE,
+        o,
+        key,
+        get,
+        set,
+        value,
+        reason,
+        site: u32::MAX,
+        accessor: true,
+        desc: NO_NODE,
     };
     for n in [o, key, get, set] {
         m.cons(n, c);
     }
     m.solve();
-    assert!(m.symbol_descriptors.is_empty(), "non-callable setter installed");
+    assert!(
+        m.symbol_descriptors.is_empty(),
+        "non-callable setter installed"
+    );
     let target = m.proxies[p as usize].target;
     let callable = m.tok(TokKind::Builtin(BuiltinNs::Object));
     m.add_tok(target, callable);
     m.solve();
     let global = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
-    let &(_, setters) = m.symbol_descriptors.get(&global).expect("late Symbol setter");
+    let &(_, setters) = m
+        .symbol_descriptors
+        .get(&global)
+        .expect("late Symbol setter");
     assert_eq!(m.nodes[setters as usize].pts.to_sorted(), vec![px]);
 }
 
@@ -229,7 +267,14 @@ fn descriptor_follows_late_receiver_key_field_and_accessor() {
     let f = m.node_l("setter");
     let setter = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));
     m.add_tok(f, setter);
-    m.cons(f, Cons::Accessor { holder: o, key: b, setter: true });
+    m.cons(
+        f,
+        Cons::Accessor {
+            holder: o,
+            key: b,
+            setter: true,
+        },
+    );
     m.solve();
     assert!(m.nodes[fields[2] as usize].pts.contains_tok(setter));
 }

@@ -143,7 +143,8 @@ fn eq(l: Expr, r: Expr) -> Expr {
 }
 
 fn let_(id: u32, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("l{id}"),

@@ -354,7 +354,9 @@ fn an_open_getter_is_named_by_the_stop() {
     let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
     let blocks = crate::topstop::take_captured();
     assert!(
-        blocks.iter().any(|b| b.contains("t-dom:Node.prototype.nodeValue.<get>")),
+        blocks
+            .iter()
+            .any(|b| b.contains("t-dom:Node.prototype.nodeValue.<get>")),
         "{blocks:#?}"
     );
 }

@@ -368,9 +368,7 @@ fn only(m: &Model, n: NodeId, cand: &FxHashSet<TmplId>, buf: &mut Vec<Tok>) -> b
 
 /// The templates admitted at rest, and why each other candidate was refused
 /// (module docs).
-pub(crate) fn admit(
-    g: &Gen<'_>,
-) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String>) {
+pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String>) {
     let m = &g.m;
     let mut refused: FxHashMap<TmplId, String> = FxHashMap::default();
     let mut cand: FxHashSet<TmplId> = FxHashSet::default();

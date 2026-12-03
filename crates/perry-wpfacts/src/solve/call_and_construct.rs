@@ -664,7 +664,9 @@ impl Model {
         self.rel(|| format!("retparam {call} {f} {i}"));
         let arg = if self.calls[c].has_shifted_args() {
             Some(self.argument_projection(call, i, false))
-        } else { self.calls[c].args.get(i).copied() };
+        } else {
+            self.calls[c].args.get(i).copied()
+        };
         match arg {
             Some(a) => self.edge(a, cret),
             None => self.add_prim(cret, prim::UNDEF),
@@ -697,7 +699,13 @@ impl Model {
                 spread_pos: None,
                 this: ThisArg::Node(bthis),
                 args,
-                spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
+                spread: self
+                    .bound_list_spread
+                    .get(&b)
+                    .copied()
+                    .into_iter()
+                    .chain(c.spread.iter().copied())
+                    .collect(),
                 ret: c.ret,
                 site: c.site,
                 region: self.calls[call as usize].region,
@@ -744,7 +752,10 @@ impl Model {
                 ThisArg::Node(bthis)
             },
             args: bargs,
-            spread: [arr, sp].into_iter().chain(self.bound_list_spread.get(&b).copied()).collect(),
+            spread: [arr, sp]
+                .into_iter()
+                .chain(self.bound_list_spread.get(&b).copied())
+                .collect(),
             ret,
             site: 0,
             region: self.thrown,
@@ -903,12 +914,29 @@ impl Model {
     /// nothing from it. A token on `s` other than the call's own List
     /// (`Cons::SpreadForeign`) gives its elements to every parameter.
     /// `params`: (position, node) of each bound parameter.
-    pub(crate) fn spread_pos_bind(&mut self, s: NodeId, sp: crate::model::SpreadPosArgs, params: &[(usize, NodeId)]) {
+    pub(crate) fn spread_pos_bind(
+        &mut self,
+        s: NodeId,
+        sp: crate::model::SpreadPosArgs,
+        params: &[(usize, NodeId)],
+    ) {
         let other = self.node_l("spread-foreign");
-        self.cons(s, Cons::SpreadForeign { tm: sp.tm, dst: other });
+        self.cons(
+            s,
+            Cons::SpreadForeign {
+                tm: sp.tm,
+                dst: other,
+            },
+        );
         let elems = self.node_l("spread-elems");
         let ek = self.elem_key();
-        self.cons(other, Cons::Load { key: ek, dst: elems });
+        self.cons(
+            other,
+            Cons::Load {
+                key: ek,
+                dst: elems,
+            },
+        );
         for &(_, p) in params {
             self.edge(elems, p);
         }
@@ -1035,7 +1063,9 @@ impl Model {
         // (`fallback_origin`), whichever call (a forwarded Proxy construct,
         // a made call) the birth happened under.
         let call = match call {
-            _ if self.finite_fallback && (call as usize) < self.calls.len() => self.fallback_origin(call),
+            _ if self.finite_fallback && (call as usize) < self.calls.len() => {
+                self.fallback_origin(call)
+            }
             _ => call,
         };
         let k = TokKind::Obj(tm, call);
@@ -1176,8 +1206,10 @@ impl Model {
                 // (`new util.TextEncoder()`: node:util's export is the
                 // global's value): its [[Construct]] is the intrinsic's, the
                 // one `new TextEncoder()` runs (`construct_realm`).
-                if let TokKind::BuiltinFn(Native::Member { identity, holder: None }) =
-                    self.toks[t as usize]
+                if let TokKind::BuiltinFn(Native::Member {
+                    identity,
+                    holder: None,
+                }) = self.toks[t as usize]
                 {
                     if !self.unit_mode && builtins::realm_global_constructor(identity) {
                         self.diagnostic_callee(call, t);
@@ -1251,7 +1283,13 @@ impl Model {
                         spread_pos: None,
                         this: ThisArg::Undef,
                         args,
-                        spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
+                        spread: self
+                            .bound_list_spread
+                            .get(&b)
+                            .copied()
+                            .into_iter()
+                            .chain(c.spread.iter().copied())
+                            .collect(),
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,
@@ -1303,7 +1341,13 @@ impl Model {
                         spread_pos: None,
                         this: ThisArg::Undef,
                         args,
-                        spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
+                        spread: self
+                            .bound_list_spread
+                            .get(&b)
+                            .copied()
+                            .into_iter()
+                            .chain(c.spread.iter().copied())
+                            .collect(),
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,

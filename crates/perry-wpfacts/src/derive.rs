@@ -26,9 +26,7 @@ use absence::{
     own_data_or_absent_tok, prim_absent,
 };
 pub(crate) use callee::namespace_callee;
-use callee::{
-    body_name, callee_set, intrinsic_callee, ns_call_binding, ns_export,
-};
+use callee::{body_name, callee_set, intrinsic_callee, ns_call_binding, ns_export};
 use closed_methods::closed_methods;
 pub(crate) use element::element_facts;
 pub(crate) use element::receiver_set;

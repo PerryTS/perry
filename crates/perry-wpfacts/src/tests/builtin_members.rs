@@ -509,8 +509,11 @@ fn a_store_into_top_replaces_a_described_member_under_its_key() {
         // realm-declared global itself. (Was: the open control.) A direct
         // eval stays open: it runs in the module's scope (ECMA-262 19.2.1.1
         // PerformEval, `js_eval_in_scope`) and reaches `mp` itself.
-        [("eval(process.argv[4]);", true), ("new Function(process.argv[4])();", false)]
-            .map(|(d, scope)| ("Map", format!("{d} {computed}"), true, scope)),
+        [
+            ("eval(process.argv[4]);", true),
+            ("new Function(process.argv[4])();", false),
+        ]
+        .map(|(d, scope)| ("Map", format!("{d} {computed}"), true, scope)),
     );
     for (hand, w, dynamic, open) in cases {
         let w = w.as_str();

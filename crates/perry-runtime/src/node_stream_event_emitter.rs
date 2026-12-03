@@ -1021,7 +1021,9 @@ fn once_wrap(target: f64, event: f64, listener: f64) -> f64 {
     ];
     // SAFETY: a registered three-slot record layout; the birth roots
     // `values` while it allocates.
-    let bag = unsafe { rl::perry_build_runtime_record(rl::STREAM_ONCE_WRAPPER::desc(), values.as_mut_ptr()) };
+    let bag = unsafe {
+        rl::perry_build_runtime_record(rl::STREAM_ONCE_WRAPPER::desc(), values.as_mut_ptr())
+    };
     let installed = crate::closure::closure_install_born_bag(
         super::raw_ptr_from_value(wrapper.get_nanbox_f64()),
         bag,

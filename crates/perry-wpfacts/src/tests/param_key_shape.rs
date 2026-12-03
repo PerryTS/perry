@@ -115,10 +115,7 @@ fn a_call_passing_an_unknown_string_gives_the_prototype() {
 /// Control: the function escapes; unknown code may call it with any key.
 #[test]
 fn an_escaped_function_has_no_parameter_shape() {
-    let p = program(
-        "external(setCached);",
-        "setCached(got, \"iterB\", cached);",
-    );
+    let p = program("external(setCached);", "setCached(got, \"iterB\", cached);");
     assert!(!len_proven(&unseen(&p)));
 }
 

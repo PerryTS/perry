@@ -120,11 +120,27 @@ impl Model {
             let fa = self.field_any(t);
             let h = self.hole(t);
             for n in [fa, h] {
-                self.cons(n, Cons::JsonCopy { dst: ca, site, arr: sarr, at: JSON_AT_ELEM });
+                self.cons(
+                    n,
+                    Cons::JsonCopy {
+                        dst: ca,
+                        site,
+                        arr: sarr,
+                        at: JSON_AT_ELEM,
+                    },
+                );
             }
             for (_, n, store) in self.shaped_of.get(&t).cloned().unwrap_or_default() {
                 if store {
-                    self.cons(n, Cons::JsonCopy { dst: ca, site, arr: sarr, at: JSON_AT_ELEM });
+                    self.cons(
+                        n,
+                        Cons::JsonCopy {
+                            dst: ca,
+                            site,
+                            arr: sarr,
+                            at: JSON_AT_ELEM,
+                        },
+                    );
                 }
             }
             return c;
@@ -138,16 +154,40 @@ impl Model {
         }
         let ca = self.any_key_node(c);
         let fa = self.field_any(t);
-        self.cons(fa, Cons::JsonCopy { dst: ca, site, arr: sarr, at: JSON_AT_PROP });
+        self.cons(
+            fa,
+            Cons::JsonCopy {
+                dst: ca,
+                site,
+                arr: sarr,
+                at: JSON_AT_PROP,
+            },
+        );
         for (_, n, store) in self.shaped_of.get(&t).cloned().unwrap_or_default() {
             if store {
-                self.cons(n, Cons::JsonCopy { dst: ca, site, arr: sarr, at: JSON_AT_PROP });
+                self.cons(
+                    n,
+                    Cons::JsonCopy {
+                        dst: ca,
+                        site,
+                        arr: sarr,
+                        at: JSON_AT_PROP,
+                    },
+                );
             }
         }
         if getters {
             // An own accessor under a key no store named: its [[Get]].
             let v = self.json_rt_get(t, Key::any());
-            self.cons(v, Cons::JsonCopy { dst: ca, site, arr: sarr, at: JSON_AT_PROP });
+            self.cons(
+                v,
+                Cons::JsonCopy {
+                    dst: ca,
+                    site,
+                    arr: sarr,
+                    at: JSON_AT_PROP,
+                },
+            );
         }
         if self.is_escaped(t) {
             self.json_rt_escaped(t);
@@ -194,7 +234,15 @@ impl Model {
             false => f,
         };
         let cf = self.field(c, a);
-        self.cons(src, Cons::JsonCopy { dst: cf, site, arr: sarr, at: JSON_AT_PROP });
+        self.cons(
+            src,
+            Cons::JsonCopy {
+                dst: cf,
+                site,
+                arr: sarr,
+                at: JSON_AT_PROP,
+            },
+        );
     }
 
     /// Key `a` of `t` (field `f`) became an own enumerable key: every copy
@@ -223,7 +271,15 @@ impl Model {
                 true => (self.field_any(c), JSON_AT_ELEM),
                 false => (self.any_key_node(c), JSON_AT_PROP),
             };
-            self.cons(n, Cons::JsonCopy { dst, site, arr: sarr, at });
+            self.cons(
+                n,
+                Cons::JsonCopy {
+                    dst,
+                    site,
+                    arr: sarr,
+                    at,
+                },
+            );
         }
     }
 

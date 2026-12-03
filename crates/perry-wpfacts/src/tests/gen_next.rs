@@ -281,7 +281,9 @@ fn gen_next_fact_u5_generator_or_array() {
 
 #[test]
 fn gen_next_fact_u6_escaped_generator_object() {
-    excluded("const it: any = gen(); external(it); for (const s of it) { console.log(g(s)); break; }");
+    excluded(
+        "const it: any = gen(); external(it); for (const s of it) { console.log(g(s)); break; }",
+    );
 }
 
 /// `for await` makes no for-of record: no site the fact could name.

@@ -454,7 +454,9 @@ impl Model {
     /// contract has none: that code writes it only as the contract states
     /// (Phase B, owner 2026-11-23), and the solve models those writes.
     pub fn writer_escape_why(&self, t: Tok) -> Option<String> {
-        self.esc_writer_why.get(&t).map(|&r| self.reasons[r as usize].clone())
+        self.esc_writer_why
+            .get(&t)
+            .map(|&r| self.reasons[r as usize].clone())
     }
 
     pub fn reason(&mut self, s: &str) -> u32 {
@@ -650,10 +652,7 @@ impl Model {
     #[inline]
     pub fn foreign_rule(&self, holder: NodeId) -> bool {
         let f = self.cur_fn;
-        f != NO_FN
-            && !self.sum.ready
-            && self.node_fn[holder as usize] != f
-            && self.fn_inert(f)
+        f != NO_FN && !self.sum.ready && self.node_fn[holder as usize] != f && self.fn_inert(f)
     }
 
     /// D2: generation is in the inert body `f` (before the summaries are

@@ -54,7 +54,8 @@ impl Memory {
         #[cfg(not(feature = "perry-native-memory"))]
         let entity = CoreMemory::new(ty.core, &mut resource_limiter)?;
         #[cfg(feature = "perry-native-memory")]
-        let entity = CoreMemory::new_observed(ty.core, &mut resource_limiter, inner.perry_memory_observer)?;
+        let entity =
+            CoreMemory::new_observed(ty.core, &mut resource_limiter, inner.perry_memory_observer)?;
         let memory = inner.alloc_memory(entity);
         Ok(memory)
     }
@@ -81,13 +82,24 @@ impl Memory {
 
     /// Lease one physical allocation. Future growth cannot relocate this span.
     #[cfg(feature = "perry-native-memory")]
-    pub fn perry_native_lease(&self, mut ctx: impl AsContextMut) -> Result<crate::NativeMemoryLease, MemoryError> {
-        ctx.as_context_mut().store.inner.resolve_memory_mut(self).native_lease()
+    pub fn perry_native_lease(
+        &self,
+        mut ctx: impl AsContextMut,
+    ) -> Result<crate::NativeMemoryLease, MemoryError> {
+        ctx.as_context_mut()
+            .store
+            .inner
+            .resolve_memory_mut(self)
+            .native_lease()
     }
     /// Every successful growth, including grow(0), advances this generation.
     #[cfg(feature = "perry-native-memory")]
     pub fn perry_native_generation(&self, ctx: impl AsContext) -> u64 {
-        ctx.as_context().store.inner.resolve_memory(self).native_generation()
+        ctx.as_context()
+            .store
+            .inner
+            .resolve_memory(self)
+            .native_generation()
     }
 
     /// Returns the memory type of the linear memory.

@@ -110,10 +110,7 @@ fn a_spread_of_an_unknown_value_stays_unproven() {
 /// may store a function under `cb`: the copy carries that unknown value.
 #[test]
 fn json_data_handed_to_unknown_code_stays_unproven() {
-    let source = format!(
-        "((x: any) => {{ external(x); return x; }})({})",
-        json()
-    );
+    let source = format!("((x: any) => {{ external(x); return x; }})({})", json());
     assert!(!verdicts(&source, "{ a: obj, ...src }").1);
 }
 
@@ -241,7 +238,10 @@ fn a_spread_of_error_or_a_host_namespace_stays_unproven() {
     for ns in ["Error", "process"] {
         assert!(!verdicts(ns, "{ a: obj, ...src }").1, "spread of {ns}");
     }
-    assert!(verdicts("console", "{ a: obj, ...src }").1, "spread of console");
+    assert!(
+        verdicts("console", "{ a: obj, ...src }").1,
+        "spread of console"
+    );
 }
 
 /// A function the realm gives a namespace or prototype has no enumerable

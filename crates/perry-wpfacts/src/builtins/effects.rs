@@ -54,8 +54,8 @@ use super::collections::cb_call_spread_in;
 use super::*;
 use crate::pts::FxHashMap;
 use perry_hir::realm_manifest::{
-    RealmEffect, RealmEntry, RealmField, RealmFormatArgs, RealmKind, RealmOperand, RealmOwnValue, RealmPrim,
-    RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
+    RealmEffect, RealmEntry, RealmField, RealmFormatArgs, RealmKind, RealmOperand, RealmOwnValue,
+    RealmPrim, RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
 };
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -1511,7 +1511,9 @@ pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call
     };
     m.add_tok(recv, t);
     if made {
-        run_some(m, entry, None, Some(recv), None, call, None, &|e| !token_dependent(e));
+        run_some(m, entry, None, Some(recv), None, call, None, &|e| {
+            !token_dependent(e)
+        });
     }
     if dependent {
         run_some(m, entry, Some(t), None, None, call, None, &token_dependent);
@@ -1706,7 +1708,8 @@ fn run_some(
                         // arguments from N on, or the slot's elements.
                         let (args, last) = match args.split_last() {
                             Some((RealmOperand::Slot(s), init))
-                                if s.steps.is_empty() && matches!(s.root, RealmSlotRoot::Rest(_)) =>
+                                if s.steps.is_empty()
+                                    && matches!(s.root, RealmSlotRoot::Rest(_)) =>
                             {
                                 (init, Some(s))
                             }

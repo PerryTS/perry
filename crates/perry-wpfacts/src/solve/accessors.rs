@@ -415,7 +415,11 @@ impl Model {
                 None => {
                     let recv = self.node_l("acc-call-this");
                     let arg = self.node_l("acc-call-arg");
-                    let ret = self.node_l(if setter { "acc-call-setret" } else { "acc-call-ret" });
+                    let ret = self.node_l(if setter {
+                        "acc-call-setret"
+                    } else {
+                        "acc-call-ret"
+                    });
                     let region = self.node_l("acc-call-raise");
                     let call = self.calls.len() as CallId;
                     self.calls.push(CallSite {

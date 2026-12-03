@@ -133,7 +133,9 @@ impl Model {
         if rest != NO_NODE {
             if shifted {
                 let tail = self.argument_projection(call, first, true);
-                for d in [rest_fa, merged].into_iter().flatten() { self.edge(tail, d); }
+                for d in [rest_fa, merged].into_iter().flatten() {
+                    self.edge(tail, d);
+                }
                 if let Some(front) = merged_front {
                     let a = self.argument_projection(call, first, false);
                     self.edge(a, front);

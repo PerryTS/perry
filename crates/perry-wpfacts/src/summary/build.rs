@@ -1471,7 +1471,9 @@ fn keyed_param(
         // key.
         for (_, cs) in &s.calls {
             if cs.spread.iter().any(|x| k.contains(x))
-                || cs.spread_pos.is_some_and(|sp| k.contains(&sp.src) || k.contains(&sp.joined))
+                || cs
+                    .spread_pos
+                    .is_some_and(|sp| k.contains(&sp.src) || k.contains(&sp.joined))
                 || k.contains(&cs.ret)
                 || k.contains(&cs.region)
             {

@@ -86,9 +86,7 @@ fn red_sound1_plain_object_chain_members_held() {
 /// RED: Object.prototype itself handed to unknown code.
 #[test]
 fn red_sound1_object_prototype_members_held() {
-    assert!(v_escapes_argv(
-        "external(Object.prototype);"
-    ));
+    assert!(v_escapes_argv("external(Object.prototype);"));
 }
 
 /// RED: a program function handed to unknown code; its chain is
@@ -102,9 +100,7 @@ fn red_sound1_function_chain_members_held() {
 /// guarded store is modeled; only the reach from its holder is missing.
 #[test]
 fn control_sound1_member_handed() {
-    assert!(v_escapes_argv(
-        "external(Object.prototype.toString);"
-    ));
+    assert!(v_escapes_argv("external(Object.prototype.toString);"));
 }
 
 /// Control (green): no unknown code holds anything: V stays proven.

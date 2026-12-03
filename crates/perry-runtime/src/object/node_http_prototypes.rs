@@ -1868,7 +1868,9 @@ mod tests {
                 (atom("perryFirstKey") & POINTER_MASK) as *const crate::StringHeader,
                 1.0,
             );
-            assert!(crate::native_payload::attach_to_object(plain, &FAMILY, 9u64, 0));
+            assert!(crate::native_payload::attach_to_object(
+                plain, &FAMILY, 9u64, 0
+            ));
             assert_eq!(slot_of(p), None, "the payload is not key 0");
             assert!(
                 crate::native_payload::payload_cell_of_object(p as *const ObjectHeader).is_some(),

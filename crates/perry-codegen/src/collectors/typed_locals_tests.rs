@@ -2,7 +2,8 @@ use super::*;
 use perry_hir::types::Type as HirType;
 
 fn let_(id: u32, init: Option<Expr>) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

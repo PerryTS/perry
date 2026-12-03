@@ -95,8 +95,7 @@ pub(super) fn for_in_key_enumerable(obj: f64, key: f64) -> bool {
             let desc_h = scope.root_nanbox_f64(desc);
             // Intern "enumerable" first; the descriptor is read after it.
             let ek = crate::string::js_string_from_bytes(b"enumerable".as_ptr(), 10);
-            let ptr =
-                (desc_h.get_nanbox_u64() & crate::value::POINTER_MASK) as *const ObjectHeader;
+            let ptr = (desc_h.get_nanbox_u64() & crate::value::POINTER_MASK) as *const ObjectHeader;
             if ptr.is_null() {
                 return false;
             }
@@ -104,8 +103,7 @@ pub(super) fn for_in_key_enumerable(obj: f64, key: f64) -> bool {
                 ptr, ek,
             )) != 0;
         }
-        let proto =
-            super::super::object_ops::js_object_get_prototype_of(holder.get_nanbox_f64());
+        let proto = super::super::object_ops::js_object_get_prototype_of(holder.get_nanbox_f64());
         if !JSValue::from_bits(proto.to_bits()).is_reference() {
             return false;
         }

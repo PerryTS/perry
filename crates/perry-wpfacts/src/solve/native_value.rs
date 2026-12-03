@@ -16,7 +16,10 @@ impl Model {
     pub(super) fn per_receiver_callee(&self, t: Tok) -> bool {
         matches!(
             self.toks[t as usize],
-            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_))
+            TokKind::Builtin(_)
+                | TokKind::BuiltinFn(
+                    Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_)
+                )
         )
     }
 
@@ -460,7 +463,12 @@ impl Model {
     /// method (generic `ToObject(this)`) the primitive is an unknown
     /// callee's call.
     pub(super) fn native_this(&mut self, call: CallId, f: Tok, toks: Tokens<'_>, prim: u16) {
-        if prim != 0 && matches!(self.toks[f as usize], TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))) {
+        if prim != 0
+            && matches!(
+                self.toks[f as usize],
+                TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))
+            )
+        {
             self.call_tok(call, f, None);
         }
         for &r in toks {

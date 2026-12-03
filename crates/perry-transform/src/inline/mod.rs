@@ -1139,7 +1139,8 @@ mod tests {
     fn cross_module_inlined_candidate_adds_its_import() {
         let mut module = Module::new("dest");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "p".to_string(),
@@ -1154,7 +1155,8 @@ mod tests {
                     cap_args_appended: 0,
                 }),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "r".to_string(),
@@ -1437,7 +1439,8 @@ mod tests {
             is_deferred_require: false,
             is_adopted_require: false,
         });
-        let call = Stmt::Let { lexical: false,
+        let call = Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "result".to_string(),
@@ -1954,7 +1957,8 @@ mod tests {
             ],
         };
         let mut method_body = vec![Stmt::Expr(Expr::Integer(0)); MAX_INLINE_STMTS + 1];
-        method_body.push(Stmt::Let { lexical: false,
+        method_body.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "__destruct_1".to_string(),
@@ -2010,7 +2014,8 @@ mod tests {
         let mut method = function(
             2,
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 10,
                     name: "result".to_string(),
@@ -2062,7 +2067,8 @@ mod tests {
         let original_id = 7;
         let span = perry_hir::LocalSourceSpan { start: 30, end: 35 };
         let body = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: original_id,
                 name: "boxed".into(),

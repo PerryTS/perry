@@ -45,7 +45,8 @@ fn closure(func_id: u32, body: Vec<Stmt>, captures: Vec<u32>) -> Expr {
 }
 
 fn let_stmt(id: u32, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

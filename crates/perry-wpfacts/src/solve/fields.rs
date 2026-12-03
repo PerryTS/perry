@@ -540,7 +540,10 @@ impl Model {
         // Getters of `s` (own and on the chain) run; their results have no
         // known key here.
         let act = ChainAct::Load(fa_d, self.thrown);
-        self.any_walk_holders.entry(s).or_default().push((s, Key::any(), act));
+        self.any_walk_holders
+            .entry(s)
+            .or_default()
+            .push((s, Key::any(), act));
         self.accessor_hit(s, s, Key::any(), act);
     }
 
@@ -862,7 +865,10 @@ impl Model {
         let act = ChainAct::Load(dst, self.thrown);
         // Any-key lookups subscribe through the holder relation;
         // named-key replay in `visits` does not cover them.
-        self.any_walk_holders.entry(t).or_default().push((t, Key::any(), act));
+        self.any_walk_holders
+            .entry(t)
+            .or_default()
+            .push((t, Key::any(), act));
         self.accessor_hit(t, t, Key::any(), act);
     }
 
@@ -1035,7 +1041,10 @@ impl Model {
         self.num_fields.insert(t, n);
         // Rule W10-IDX: the global object's Number-key stores
         // (`builtins::global_num_field`).
-        if let Some(g) = self.global_num_field.filter(|_| builtins::global_object(self, t)) {
+        if let Some(g) = self
+            .global_num_field
+            .filter(|_| builtins::global_object(self, t))
+        {
             self.edge(g, n);
         }
         let fa = self.field_any(t);

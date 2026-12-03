@@ -168,7 +168,11 @@ fn site_template(
     hole_free: bool,
     plain: bool,
 ) -> TmplId {
-    let site = if m.finite_fallback { m.fallback_origin(site) } else { site };
+    let site = if m.finite_fallback {
+        m.fallback_origin(site)
+    } else {
+        site
+    };
     let key = (site, what, plain);
     if let Some(&t) = m.site_tmpls.get(&key) {
         return m.tmpl_of(t).expect("site template");

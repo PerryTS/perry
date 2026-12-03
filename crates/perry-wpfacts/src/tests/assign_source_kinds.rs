@@ -51,7 +51,15 @@ console.log(t.pa + 1);
 // `null` / `undefined` are skipped.
 #[test]
 fn assign_from_a_primitive_source_keeps_the_target() {
-    for s in ["\"ab\"", "5", "true", "null", "undefined", "Symbol()", "10n"] {
+    for s in [
+        "\"ab\"",
+        "5",
+        "true",
+        "null",
+        "undefined",
+        "Symbol()",
+        "10n",
+    ] {
         let src = format!(
             r#"
 class T {{ pa = 1; }}
@@ -82,11 +90,21 @@ console.log(w.length, a.pb + 1);
 #[test]
 fn the_realm_says_which_functions_own_enumerable_keys() {
     // Declared with `length` and `name` only.
-    assert!(crate::builtins::realm_function_own_props_unenumerable("parseFloat"));
-    assert!(crate::builtins::realm_function_own_props_unenumerable("setTimeout"));
+    assert!(crate::builtins::realm_function_own_props_unenumerable(
+        "parseFloat"
+    ));
+    assert!(crate::builtins::realm_function_own_props_unenumerable(
+        "setTimeout"
+    ));
     // Declared with enumerable statics (`Buffer.from`, `Event.AT_TARGET`).
-    assert!(!crate::builtins::realm_function_own_props_unenumerable("Buffer"));
-    assert!(!crate::builtins::realm_function_own_props_unenumerable("Event"));
+    assert!(!crate::builtins::realm_function_own_props_unenumerable(
+        "Buffer"
+    ));
+    assert!(!crate::builtins::realm_function_own_props_unenumerable(
+        "Event"
+    ));
     // No declaration: unknown.
-    assert!(!crate::builtins::realm_function_own_props_unenumerable("noSuchNative"));
+    assert!(!crate::builtins::realm_function_own_props_unenumerable(
+        "noSuchNative"
+    ));
 }

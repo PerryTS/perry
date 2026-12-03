@@ -32,16 +32,16 @@ pub(crate) mod perex_split;
 pub use hooked::js_string_split_js;
 #[cfg(feature = "regex-engine")]
 pub(crate) mod match_all;
+#[cfg(all(feature = "native-host-objects", feature = "regex-engine"))]
+pub(crate) mod native_intrinsics;
+#[cfg(all(feature = "native-host-objects", feature = "regex-engine"))]
+mod native_legacy;
 #[cfg(feature = "regex-engine")]
 pub(crate) mod perex_api;
 #[cfg(feature = "regex-engine")]
 pub(crate) mod perex_cache;
 #[cfg(feature = "regex-engine")]
 mod perex_construct;
-#[cfg(all(feature = "native-host-objects", feature = "regex-engine"))]
-pub(crate) mod native_intrinsics;
-#[cfg(all(feature = "native-host-objects", feature = "regex-engine"))]
-mod native_legacy;
 #[cfg(all(test, feature = "regex-engine"))]
 pub(crate) use perex_construct::test_install_program;
 #[cfg(feature = "regex-engine")]

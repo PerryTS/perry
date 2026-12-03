@@ -701,7 +701,9 @@ fn effect_shapes(
                 }
                 dst.validate(at)?;
                 if dst.steps.contains(&RealmSlotStep::Proto) {
-                    return Err(format!("{at}: `proto(..)` is a value, not a store destination"));
+                    return Err(format!(
+                        "{at}: `proto(..)` is a value, not a store destination"
+                    ));
                 }
             }
             // `never` is the whole result: no other `returns` beside it.

@@ -75,7 +75,10 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     // registry. The resolver returns its original callable even after the
     // program writes to the namespace's default export.
     let ret = m.calls[call as usize].ret;
-    if name.as_deref().is_some_and(|s| builtin_resolver_result(m, s, ret)) {
+    if name
+        .as_deref()
+        .is_some_and(|s| builtin_resolver_result(m, s, ret))
+    {
         return;
     }
     // A compiled module named by a constant path: its exports (the

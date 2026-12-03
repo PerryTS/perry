@@ -37,8 +37,8 @@ mod define_field;
 pub(crate) mod methods;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 use crate::string::StringHeader;
-pub(crate) use define_field::{family_define_field, DefinedFill};
 use define_field::family_define_own;
+pub(crate) use define_field::{family_define_field, DefinedFill};
 
 /// Bit 30 of the layout word: THE shadow bit (object model §3.6, §6a). One
 /// bit, one meaning, one stamping rule, shared by step 3 and step 4.

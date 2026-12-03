@@ -145,8 +145,13 @@ fn fallback_proves_independent_method_and_observes_second_receiver() {
         let full = run(&src, 0);
         let cut = run(&src, 1);
         assert!(cut.stats.widened && !cut.stats.aborted && !cut.stats.widened_stop);
-        let method = |pf: &ProgramFacts| pf.sites.iter()
-            .find(|s| s.key == "m" && s.is_call).expect("method site").clone();
+        let method = |pf: &ProgramFacts| {
+            pf.sites
+                .iter()
+                .find(|s| s.key == "m" && s.is_call)
+                .expect("method site")
+                .clone()
+        };
         let f = method(&full);
         let c = method(&cut);
         assert_eq!(f.targets.len(), expected, "full {mutation}");
@@ -162,54 +167,96 @@ fn fallback_proves_independent_method_and_observes_second_receiver() {
 fn bound_marker(source: &str, expected: Verdict) {
     let facts = run(source, 0);
     assert!(!facts.stats.aborted);
-    let marker = facts.sites.iter().find(|s| s.key == "marker" && s.is_call)
+    let marker = facts
+        .sites
+        .iter()
+        .find(|s| s.key == "marker" && s.is_call)
         .expect("reachable marker must have a site record");
     assert_eq!(marker.verdict, expected, "targets {:?}", marker.targets);
     if expected == Verdict::T0Mono {
         assert_eq!(marker.target_fns.len(), 1);
-        assert!(marker.targets[0].contains("Only::marker"), "targets {:?}", marker.targets);
+        assert!(
+            marker.targets[0].contains("Only::marker"),
+            "targets {:?}",
+            marker.targets
+        );
     }
 }
 
 #[test]
-fn captured_spread_dispatch() { bound_marker(include_str!("dispatch.js"), Verdict::T0Mono); }
+fn captured_spread_dispatch() {
+    bound_marker(include_str!("dispatch.js"), Verdict::T0Mono);
+}
 #[test]
-fn captured_explicit_dispatch() { bound_marker(include_str!("dispatch-fixed.js"), Verdict::T0Mono); }
+fn captured_explicit_dispatch() {
+    bound_marker(include_str!("dispatch-fixed.js"), Verdict::T0Mono);
+}
 #[test]
-fn captured_spread_receiver() { bound_marker(include_str!("spread.js"), Verdict::T0Mono); }
+fn captured_spread_receiver() {
+    bound_marker(include_str!("spread.js"), Verdict::T0Mono);
+}
 #[test]
-fn captured_spread_mixed() { bound_marker(include_str!("mixed.js"), Verdict::T0Mono); }
+fn captured_spread_mixed() {
+    bound_marker(include_str!("mixed.js"), Verdict::T0Mono);
+}
 #[test]
-fn captured_spread_absent_receiver() { bound_marker(include_str!("empty.js"), Verdict::Throws); }
-
+fn captured_spread_absent_receiver() {
+    bound_marker(include_str!("empty.js"), Verdict::Throws);
+}
 
 #[test]
 fn explicit_mixed_order_control() {
-    bound_marker(include_str!("mixed.js").replace("...[new Earlier()]", "new Earlier()").as_str(), Verdict::T0Mono);
+    bound_marker(
+        include_str!("mixed.js")
+            .replace("...[new Earlier()]", "new Earlier()")
+            .as_str(),
+        Verdict::T0Mono,
+    );
 }
 
 #[test]
 fn ordinary_spread_mixed_order_control() {
-    let source = include_str!("mixed.js").replace("const make = choose.bind(null, new Earlier(), ...[new Earlier()], new Only());", "")
-        .replace("make(new Later())", "choose(new Earlier(), ...[new Earlier()], new Only(), new Later())");
+    let source = include_str!("mixed.js")
+        .replace(
+            "const make = choose.bind(null, new Earlier(), ...[new Earlier()], new Only());",
+            "",
+        )
+        .replace(
+            "make(new Later())",
+            "choose(new Earlier(), ...[new Earlier()], new Only(), new Later())",
+        );
     bound_marker(&source, Verdict::T0Mono);
 }
 
 #[test]
-fn selected_bound_spread() { bound_marker(include_str!("select-bound.js"), Verdict::T0Mono); }
+fn selected_bound_spread() {
+    bound_marker(include_str!("select-bound.js"), Verdict::T0Mono);
+}
 #[test]
-fn selected_bound_spread_fixed_selector() { bound_marker(include_str!("select-fixed.js"), Verdict::T0Mono); }
+fn selected_bound_spread_fixed_selector() {
+    bound_marker(include_str!("select-fixed.js"), Verdict::T0Mono);
+}
 #[test]
-fn selected_bound_explicit_capture() { bound_marker(include_str!("select-explicit-bind.js"), Verdict::T0Mono); }
+fn selected_bound_explicit_capture() {
+    bound_marker(include_str!("select-explicit-bind.js"), Verdict::T0Mono);
+}
 #[test]
-fn aliased_bound_spread() { bound_marker(include_str!("aliased.js"), Verdict::T0Mono); }
+fn aliased_bound_spread() {
+    bound_marker(include_str!("aliased.js"), Verdict::T0Mono);
+}
 
 #[test]
-fn captured_spread_operand_order() { bound_marker(include_str!("source-operand.js"), Verdict::T0Mono); }
+fn captured_spread_operand_order() {
+    bound_marker(include_str!("source-operand.js"), Verdict::T0Mono);
+}
 #[test]
-fn captured_explicit_operand_order() { bound_marker(include_str!("source-operand-explicit.js"), Verdict::T0Mono); }
+fn captured_explicit_operand_order() {
+    bound_marker(include_str!("source-operand-explicit.js"), Verdict::T0Mono);
+}
 #[test]
-fn captured_spread_operand_fixed() { bound_marker(include_str!("source-operand-fixed.js"), Verdict::T0Mono); }
+fn captured_spread_operand_fixed() {
+    bound_marker(include_str!("source-operand-fixed.js"), Verdict::T0Mono);
+}
 
 #[test]
 fn ordinary_mixed_arguments_activate_the_selected_method() {
@@ -244,28 +291,58 @@ fn check_marker_pair(src: &str, expected: Option<(u32, &str)>) {
             // The precise solve proves the body dead: no site. The fallback
             // joins the boxes and may run the body; a site it publishes there
             // is never executed, and must still name the one method it can call.
-            None if bound == 0 => assert!(marker.is_none(), "bound {bound}: {:?}", marker.map(|s| (&s.targets, s.byte_offset))),
-            None => if let Some(site) = marker {
-                assert_eq!(site.verdict, Verdict::T0Mono);
-                assert_eq!(site.targets.len(), 1);
-                assert_eq!(site.target_fns.len(), 1);
-            },
+            None if bound == 0 => assert!(
+                marker.is_none(),
+                "bound {bound}: {:?}",
+                marker.map(|s| (&s.targets, s.byte_offset))
+            ),
+            None => {
+                if let Some(site) = marker {
+                    assert_eq!(site.verdict, Verdict::T0Mono);
+                    assert_eq!(site.targets.len(), 1);
+                    assert_eq!(site.target_fns.len(), 1);
+                }
+            }
         }
     }
 }
 
 #[test]
-fn compare_dormant() { check_marker_pair(include_str!("dormant.js"), None); }
+fn compare_dormant() {
+    check_marker_pair(include_str!("dormant.js"), None);
+}
 #[test]
-fn compare_positive() { check_marker_pair(include_str!("positive.js"), Some((101, "t.ts:OnlyInDormant::marker#3"))); }
+fn compare_positive() {
+    check_marker_pair(
+        include_str!("positive.js"),
+        Some((101, "t.ts:OnlyInDormant::marker#3")),
+    );
+}
 #[test]
-fn compare_dispatch() { check_marker_pair(include_str!("dispatch.js"), Some((112, "t.ts:Only::marker#2"))); }
+fn compare_dispatch() {
+    check_marker_pair(
+        include_str!("dispatch.js"),
+        Some((112, "t.ts:Only::marker#2")),
+    );
+}
 #[test]
-fn compare_ordered_activation() { check_marker_pair(include_str!("ordered-activation.js"), Some((114, "t.ts:Only::marker#4"))); }
+fn compare_ordered_activation() {
+    check_marker_pair(
+        include_str!("ordered-activation.js"),
+        Some((114, "t.ts:Only::marker#4")),
+    );
+}
 #[test]
-fn compare_ordered_activation_fixed() { check_marker_pair(include_str!("ordered-activation-fixed.js"), Some((114, "t.ts:Only::marker#4"))); }
+fn compare_ordered_activation_fixed() {
+    check_marker_pair(
+        include_str!("ordered-activation-fixed.js"),
+        Some((114, "t.ts:Only::marker#4")),
+    );
+}
 #[test]
-fn compare_ordered_activation_moved() { check_marker_pair(include_str!("ordered-activation-moved.js"), None); }
+fn compare_ordered_activation_moved() {
+    check_marker_pair(include_str!("ordered-activation-moved.js"), None);
+}
 
 /// WIDEN22's recurrent arity: each round binds one more captured argument
 /// (`y = y(F, F)` with `y` bound to `bind`). The fallback keys made calls and
@@ -286,6 +363,10 @@ fn size_bound_selects_the_fallback() {
     let facts = facts_with(include_str!("positive.js"), cfg);
     assert!(!facts.stats.aborted);
     assert!(facts.stats.widened);
-    let site = facts.sites.iter().find(|s| s.key == "marker" && s.is_call).expect("marker");
+    let site = facts
+        .sites
+        .iter()
+        .find(|s| s.key == "marker" && s.is_call)
+        .expect("marker");
     assert_eq!(site.verdict, Verdict::T0Mono);
 }

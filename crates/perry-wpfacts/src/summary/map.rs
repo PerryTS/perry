@@ -35,7 +35,10 @@ pub fn map_cons(
         OwnValues { dst } => OwnValues { dst: n(dst) },
         OwnKeys { dst } => OwnKeys { dst: n(dst) },
         OwnNames { dst } => OwnNames { dst: n(dst) },
-        OwnDescriptor { key, fields } => OwnDescriptor { key, fields: fields.map(&mut n) },
+        OwnDescriptor { key, fields } => OwnDescriptor {
+            key,
+            fields: fields.map(&mut n),
+        },
         IndexHole => IndexHole,
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
@@ -50,7 +53,10 @@ pub fn map_cons(
             key,
             idx: if idx == NO_NODE { NO_NODE } else { n(idx) },
         },
-        DeleteIdx { idx, reason } => DeleteIdx { idx: n(idx), reason },
+        DeleteIdx { idx, reason } => DeleteIdx {
+            idx: n(idx),
+            reason,
+        },
         Meta { op, reason } => Meta { op, reason },
         LenIndex { lo, hi } => LenIndex { lo, hi },
         LenPermuted { t } => LenPermuted { t },
@@ -400,7 +406,10 @@ pub fn map_cons(
             setter,
             probe: n(probe),
         },
-        DescriptorKey { object, fields } => DescriptorKey { object: n(object), fields: fields.map(&mut n) },
+        DescriptorKey { object, fields } => DescriptorKey {
+            object: n(object),
+            fields: fields.map(&mut n),
+        },
         ForInMeet { other, src, gate } => ForInMeet {
             other: if other == NO_NODE { NO_NODE } else { n(other) },
             src: n(src),
@@ -700,13 +709,24 @@ pub fn map_cons(
 
 pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     CallSite {
-        ordered_spreads: c.ordered_spreads.iter().map(|operand| crate::model::SpreadOperand {
-            before: operand.before,
-            source: n(operand.source),
-            literal: operand.literal.as_ref().map(|values| values.iter().map(|&v| n(v)).collect()),
-        }).collect(),
+        ordered_spreads: c
+            .ordered_spreads
+            .iter()
+            .map(|operand| crate::model::SpreadOperand {
+                before: operand.before,
+                source: n(operand.source),
+                literal: operand
+                    .literal
+                    .as_ref()
+                    .map(|values| values.iter().map(|&v| n(v)).collect()),
+            })
+            .collect(),
         first_arg_fixed: c.first_arg_fixed,
-        spread_pos: c.spread_pos.map(|sp| crate::model::SpreadPosArgs { src: n(sp.src), joined: n(sp.joined), ..sp }),
+        spread_pos: c.spread_pos.map(|sp| crate::model::SpreadPosArgs {
+            src: n(sp.src),
+            joined: n(sp.joined),
+            ..sp
+        }),
         this: match c.this {
             ThisArg::Node(x) => ThisArg::Node(n(x)),
             ThisArg::Tok(t) => ThisArg::Tok(t),

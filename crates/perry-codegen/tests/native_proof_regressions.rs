@@ -505,7 +505,8 @@ fn manifest_pod_view_abi(
 }
 
 fn pod_let(id: u32, name: &str, ty: Type, fields: Vec<(&str, Expr)>) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -521,7 +522,8 @@ fn pod_let(id: u32, name: &str, ty: Type, fields: Vec<(&str, Expr)>) -> Stmt {
 }
 
 fn number_let(id: u32, name: &str, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -532,7 +534,8 @@ fn number_let(id: u32, name: &str, mutable: bool, init: Expr) -> Stmt {
 }
 
 fn string_let(id: u32, name: &str, value: &str) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -557,7 +560,8 @@ fn set_type(value: Type) -> Type {
 }
 
 fn buffer_let(id: u32, name: &str, size: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -572,7 +576,8 @@ fn buffer_let(id: u32, name: &str, size: Expr) -> Stmt {
 }
 
 fn typed_array_let(id: u32, name: &str, class_name: &str, kind: u8, length: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -592,7 +597,8 @@ fn uint8array_computed_string_key_uses_complete_set_dispatch() {
         // The computed string key is not statically numeric. It must take the
         // canonical receiver-aware setter, and its assigned value remains
         // available to the enclosing expression.
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 3,
             name: "assigned".to_string(),
@@ -645,7 +651,8 @@ fn uint8array_computed_string_key_uses_complete_set_dispatch() {
 }
 
 fn native_arena_owner_let(id: u32, name: &str, byte_length: Expr, mutable: bool) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -663,7 +670,8 @@ fn native_pod_view_let(
     byte_offset: Expr,
     count: Expr,
 ) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -687,7 +695,8 @@ fn native_arena_view_let(
     byte_offset: Expr,
     length: Expr,
 ) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -703,7 +712,8 @@ fn native_arena_view_let(
 }
 
 fn number_array_let(id: u32, name: &str, values: Vec<i64>) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -714,7 +724,8 @@ fn number_array_let(id: u32, name: &str, values: Vec<i64>) -> Stmt {
 }
 
 fn int32_array_let(id: u32, name: &str, values: Vec<i64>) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -725,7 +736,8 @@ fn int32_array_let(id: u32, name: &str, values: Vec<i64>) -> Stmt {
 }
 
 fn u32_array_let(id: u32, name: &str, values: Vec<i64>) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -951,7 +963,8 @@ fn local_type_hints_never_answer_truthiness() {
     let body = vec![
         // Erased declarations can lie at the initializer without any later
         // LocalSet for the reassignment collector to find.
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "declared_number_holds_string".to_string(),
@@ -960,7 +973,8 @@ fn local_type_hints_never_answer_truthiness() {
             init: Some(Expr::String("truthy".to_string())),
         },
         truthiness_probe(local(1)),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 2,
             name: "declared_boolean_holds_number".to_string(),
@@ -970,7 +984,8 @@ fn local_type_hints_never_answer_truthiness() {
         },
         truthiness_probe(local(2)),
         // Initializer refinement is equally stale after a write.
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 3,
             name: "refined_number_reassigned".to_string(),
@@ -997,7 +1012,8 @@ fn local_type_hints_never_answer_truthiness() {
 #[test]
 fn array_isarray_reassigned_local_uses_runtime_predicate() {
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "number_to_array".to_string(),
@@ -1007,7 +1023,8 @@ fn array_isarray_reassigned_local_uses_runtime_predicate() {
         },
         Stmt::Expr(Expr::LocalSet(1, Box::new(Expr::Array(vec![int(1)], None)))),
         Stmt::Expr(Expr::ArrayIsArray(Box::new(local(1)))),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 2,
             name: "array_to_number".to_string(),
@@ -1017,7 +1034,8 @@ fn array_isarray_reassigned_local_uses_runtime_predicate() {
         },
         Stmt::Expr(Expr::LocalSet(2, Box::new(int(0)))),
         Stmt::Expr(Expr::ArrayIsArray(Box::new(local(2)))),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 3,
             name: "unchanged_array".to_string(),
@@ -2272,7 +2290,8 @@ fn scalar_replaced_raw_f64_field_store_keeps_numeric_array_fallback_boxed() {
         vec![param(3, "values", Type::Array(Box::new(Type::Number)))],
         Type::Number,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "packet".to_string(),
@@ -2494,7 +2513,8 @@ fn representation_first_numeric_reassignment_keeps_a_by_construction_f64_proof()
         right: Box::new(number(0.75)),
     };
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "total".to_string(),
@@ -2503,7 +2523,8 @@ fn representation_first_numeric_reassignment_keeps_a_by_construction_f64_proof()
             init: Some(number(1.5)),
         },
         Stmt::Expr(Expr::LocalSet(1, Box::new(add_total))),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 2,
             name: "scaled".to_string(),
@@ -2589,7 +2610,8 @@ fn representation_first_boolean_reassignment_drops_local_i1_proof() {
         operand: Box::new(local(3)),
     };
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "flag".to_string(),
@@ -2598,7 +2620,8 @@ fn representation_first_boolean_reassignment_drops_local_i1_proof() {
             init: Some(Expr::Bool(true)),
         },
         Stmt::Expr(Expr::LocalSet(1, Box::new(not_flag))),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 2,
             name: "cmp".to_string(),
@@ -2606,7 +2629,8 @@ fn representation_first_boolean_reassignment_drops_local_i1_proof() {
             mutable: false,
             init: Some(numeric_cmp),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 3,
             name: "same".to_string(),
@@ -2695,7 +2719,8 @@ fn representation_first_boolean_reassignment_drops_local_i1_proof() {
 #[test]
 fn artifact_records_uint8array_buffer_alloc_length_as_native_buffer_len() {
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "bytes".to_string(),
@@ -2960,7 +2985,8 @@ fn bigint_binary_result_live_across_collection_keeps_a_precise_root() {
         Vec::new(),
         Type::BigInt,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "value".to_string(),
@@ -3197,7 +3223,8 @@ fn packed_f64_loop_store_update_versions_with_side_exit() {
 /// guard; a declared `number[]` array literal is declined earlier, at
 /// `store_not_fact_eligible`, so it cannot carry this regression.
 fn untyped_array_let(id: u32, name: &str, len: i64) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -3236,7 +3263,8 @@ fn untyped_array_let(id: u32, name: &str, len: i64) -> Stmt {
 /// This body is transcribed from a `--print-hir` dump of the source, not
 /// guessed.
 fn compound_alias_body(array_id: u32, counter_id: u32, base_temp: u32, key_temp: u32) -> Vec<Stmt> {
-    let alias = |id: u32, name: &str, init: Expr| Stmt::Let { lexical: false,
+    let alias = |id: u32, name: &str, init: Expr| Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -4155,7 +4183,8 @@ fn map_string_number_set_has_use_string_key_specialization() {
         vec![
             string_let(2, "key", "key"),
             number_let(3, "value", false, number(7.0)),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4236,7 +4265,8 @@ fn map_number_key_set_get_has_delete_use_guarded_number_key_specialization() {
         ],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4249,7 +4279,8 @@ fn map_number_key_set_get_has_delete_use_guarded_number_key_specialization() {
                 key: Box::new(local(2)),
                 value: Box::new(local(3)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "present".to_string(),
@@ -4323,7 +4354,8 @@ fn map_number_key_string_value_set_uses_string_ref_until_slot() {
         Type::Boolean,
         vec![
             string_let(3, "value", "value"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4419,7 +4451,8 @@ fn map_number_key_string_value_rejects_unproven_value() {
         vec![param(2, "key", Type::Number), param(3, "value", Type::Any)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4486,7 +4519,8 @@ fn map_string_key_has_delete_specialize_independent_of_value_type() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4499,7 +4533,8 @@ fn map_string_key_has_delete_specialize_independent_of_value_type() {
                 key: Box::new(local(2)),
                 value: Box::new(Expr::Bool(true)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "present".to_string(),
@@ -4562,7 +4597,8 @@ fn map_string_boolean_param_without_native_i1_proof_uses_generic_value_helper() 
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4610,7 +4646,8 @@ fn map_string_int32_set_uses_typed_i32_value_helper() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4665,7 +4702,8 @@ fn map_string_int32_param_without_native_i32_proof_uses_f64_helper() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4735,7 +4773,8 @@ fn map_string_u32_set_uses_typed_u32_value_helper() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4790,7 +4829,8 @@ fn map_string_u32_param_without_native_u32_proof_uses_generic_value_helper() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4834,7 +4874,8 @@ fn map_string_f32_set_uses_typed_f32_value_helper() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4889,7 +4930,8 @@ fn map_string_f32_param_without_native_f32_proof_uses_generic_value_helper() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4934,7 +4976,8 @@ fn map_string_string_set_uses_typed_string_value_helper() {
         vec![
             string_let(2, "key", "key"),
             string_let(3, "value", "value"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -4985,7 +5028,8 @@ fn map_string_any_set_uses_generic_value_string_key_helper() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5035,7 +5079,8 @@ fn map_unproven_number_key_keeps_generic_fallback() {
         vec![param(2, "key", Type::Any), param(3, "value", Type::Boolean)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5048,7 +5093,8 @@ fn map_unproven_number_key_keeps_generic_fallback() {
                 key: Box::new(local(2)),
                 value: Box::new(local(3)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "present".to_string(),
@@ -5119,7 +5165,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5132,7 +5179,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
                 key: Box::new(local(2)),
                 value: Box::new(Expr::Bool(true)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "present".to_string(),
@@ -5228,7 +5276,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5287,7 +5336,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5353,7 +5403,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5419,7 +5470,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5486,7 +5538,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         vec![
             string_let(2, "key", "key"),
             string_let(3, "value", "value"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5552,7 +5605,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         Type::Boolean,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5595,7 +5649,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         vec![
             string_let(2, "key", "key"),
             number_let(3, "value", false, number(7.0)),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5653,7 +5708,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         ],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5666,7 +5722,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
                 key: Box::new(local(2)),
                 value: Box::new(local(3)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "present".to_string(),
@@ -5749,7 +5806,8 @@ fn artifact_records_map_string_key_helper_selection_and_rejection() {
         ],
         Type::Number,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5809,7 +5867,8 @@ fn artifact_records_map_number_key_helper_selection_and_rejection() {
         vec![param(2, "key", Type::Number)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5822,7 +5881,8 @@ fn artifact_records_map_number_key_helper_selection_and_rejection() {
                 key: Box::new(local(2)),
                 value: Box::new(Expr::Bool(true)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "present".to_string(),
@@ -5920,7 +5980,8 @@ fn artifact_records_map_number_key_helper_selection_and_rejection() {
         vec![param(2, "key", Type::Any)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "m".to_string(),
@@ -5964,7 +6025,8 @@ fn set_string_add_has_delete_use_string_specialization() {
         Type::Boolean,
         vec![
             string_let(2, "value", "value"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -5976,7 +6038,8 @@ fn set_string_add_has_delete_use_string_specialization() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -6035,7 +6098,8 @@ fn set_number_add_has_delete_use_guarded_number_specialization() {
         vec![param(2, "value", Type::Number)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6047,7 +6111,8 @@ fn set_number_add_has_delete_use_guarded_number_specialization() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -6103,7 +6168,8 @@ fn set_number_specialization_rejects_unproven_value() {
         vec![param(2, "value", Type::Any)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6151,7 +6217,8 @@ fn set_int32_add_has_delete_use_i32_specialization() {
         Vec::new(),
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6163,7 +6230,8 @@ fn set_int32_add_has_delete_use_i32_specialization() {
                 set_id: 1,
                 value: Box::new(Expr::Integer(42)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "present".to_string(),
@@ -6218,7 +6286,8 @@ fn set_int32_param_without_native_i32_proof_uses_generic_helpers() {
         vec![param(2, "value", Type::Int32)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6230,7 +6299,8 @@ fn set_int32_param_without_native_i32_proof_uses_generic_helpers() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -6313,7 +6383,8 @@ fn set_u32_add_has_delete_use_u32_specialization() {
         Vec::new(),
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6325,7 +6396,8 @@ fn set_u32_add_has_delete_use_u32_specialization() {
                 set_id: 1,
                 value: Box::new(Expr::Integer(4_000_000_000)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "present".to_string(),
@@ -6380,7 +6452,8 @@ fn set_u32_param_without_native_u32_proof_uses_generic_helpers() {
         vec![param(2, "value", Type::Named("PerryU32".to_string()))],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6392,7 +6465,8 @@ fn set_u32_param_without_native_u32_proof_uses_generic_helpers() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -6447,7 +6521,8 @@ fn set_f32_add_has_delete_use_f32_specialization() {
         Vec::new(),
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6459,7 +6534,8 @@ fn set_f32_add_has_delete_use_f32_specialization() {
                 set_id: 1,
                 value: Box::new(Expr::Number(1.5)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "present".to_string(),
@@ -6514,7 +6590,8 @@ fn set_f32_param_without_native_f32_proof_uses_generic_helpers() {
         vec![param(2, "value", Type::Named("PerryF32".to_string()))],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6526,7 +6603,8 @@ fn set_f32_param_without_native_f32_proof_uses_generic_helpers() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -6581,7 +6659,8 @@ fn set_boolean_add_has_delete_use_bool_specialization() {
         Vec::new(),
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6593,7 +6672,8 @@ fn set_boolean_add_has_delete_use_bool_specialization() {
                 set_id: 1,
                 value: Box::new(Expr::Bool(true)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "present".to_string(),
@@ -6648,7 +6728,8 @@ fn set_boolean_param_without_native_i1_proof_uses_generic_helpers() {
         vec![param(2, "value", Type::Boolean)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6660,7 +6741,8 @@ fn set_boolean_param_without_native_i1_proof_uses_generic_helpers() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -6716,7 +6798,8 @@ fn artifact_records_set_string_key_helper_selection_and_rejection() {
         Type::Boolean,
         vec![
             string_let(2, "value", "value"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6728,7 +6811,8 @@ fn artifact_records_set_string_key_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -6826,7 +6910,8 @@ fn artifact_records_set_string_key_helper_selection_and_rejection() {
         vec![param(2, "value", Type::Number)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6838,7 +6923,8 @@ fn artifact_records_set_string_key_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -6902,7 +6988,8 @@ fn artifact_records_set_number_value_helper_selection_and_rejection() {
         vec![param(2, "value", Type::Number)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -6914,7 +7001,8 @@ fn artifact_records_set_number_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -7015,7 +7103,8 @@ fn artifact_records_set_number_value_helper_selection_and_rejection() {
         vec![param(2, "value", Type::Any)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7064,7 +7153,8 @@ fn artifact_records_set_int32_value_helper_selection_and_rejection() {
         Vec::new(),
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7076,7 +7166,8 @@ fn artifact_records_set_int32_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(Expr::Integer(7)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "present".to_string(),
@@ -7139,7 +7230,8 @@ fn artifact_records_set_int32_value_helper_selection_and_rejection() {
         vec![param(2, "value", Type::Int32)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7151,7 +7243,8 @@ fn artifact_records_set_int32_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -7219,7 +7312,8 @@ fn artifact_records_set_u32_value_helper_selection_and_rejection() {
         Vec::new(),
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7231,7 +7325,8 @@ fn artifact_records_set_u32_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(Expr::Integer(4_000_000_000)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "present".to_string(),
@@ -7294,7 +7389,8 @@ fn artifact_records_set_u32_value_helper_selection_and_rejection() {
         vec![param(2, "value", Type::Named("PerryU32".to_string()))],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7306,7 +7402,8 @@ fn artifact_records_set_u32_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -7374,7 +7471,8 @@ fn artifact_records_set_f32_value_helper_selection_and_rejection() {
         Vec::new(),
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7386,7 +7484,8 @@ fn artifact_records_set_f32_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(Expr::Number(1.5)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "present".to_string(),
@@ -7449,7 +7548,8 @@ fn artifact_records_set_f32_value_helper_selection_and_rejection() {
         vec![param(2, "value", Type::Named("PerryF32".to_string()))],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7461,7 +7561,8 @@ fn artifact_records_set_f32_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -7529,7 +7630,8 @@ fn artifact_records_set_boolean_value_helper_selection_and_rejection() {
         Vec::new(),
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7541,7 +7643,8 @@ fn artifact_records_set_boolean_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(Expr::Bool(true)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "present".to_string(),
@@ -7604,7 +7707,8 @@ fn artifact_records_set_boolean_value_helper_selection_and_rejection() {
         vec![param(2, "value", Type::Boolean)],
         Type::Boolean,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -7616,7 +7720,8 @@ fn artifact_records_set_boolean_value_helper_selection_and_rejection() {
                 set_id: 1,
                 value: Box::new(local(2)),
             }),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "present".to_string(),
@@ -8084,7 +8189,8 @@ fn artifact_records_direct_i1_to_js_value_bits_for_write_barrier() {
         Type::Number,
         vec![
             string_let(2, "key", "key"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "value".to_string(),
@@ -8179,7 +8285,8 @@ fn boxed_local_capture_module(name: &str) -> Module {
     module(
         name,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "cell".to_string(),
@@ -8187,7 +8294,8 @@ fn boxed_local_capture_module(name: &str) -> Module {
                 mutable: true,
                 init: Some(Expr::Array(Vec::new(), None)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 11,
                 name: "writer".to_string(),
@@ -8224,7 +8332,8 @@ fn boxed_local_storage_module(name: &str, init: Expr, replacement: Expr) -> Modu
     module(
         name,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "cell".to_string(),
@@ -8232,7 +8341,8 @@ fn boxed_local_storage_module(name: &str, init: Expr, replacement: Expr) -> Modu
                 mutable: true,
                 init: Some(init),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 11,
                 name: "writer".to_string(),
@@ -8649,7 +8759,8 @@ fn tdz_numeric_const_read_is_not_constant_folded() {
     fixture.init = vec![
         Stmt::PreallocateTdzBoxes(vec![9]),
         Stmt::Expr(Expr::LocalGet(9)),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 9,
             name: "value".to_string(),
@@ -8697,7 +8808,8 @@ fn module_tdz_check_reads_the_sentinel_seeded_global_not_the_folded_constant() {
         0,
     )];
     let mut fixture = module("module_tdz_check.ts", body);
-    fixture.init = vec![Stmt::Let { lexical: false,
+    fixture.init = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 9,
         name: "value".to_string(),
@@ -8887,7 +8999,8 @@ fn artifact_records_boxed_local_slot_as_js_value_bits() {
 fn compiler_private_async_control_body() -> Vec<Stmt> {
     vec![
         Stmt::PreallocateBoxes(vec![10, 11, 12]),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "__gen_state".to_string(),
@@ -8895,7 +9008,8 @@ fn compiler_private_async_control_body() -> Vec<Stmt> {
             mutable: true,
             init: Some(Expr::Number(0.0)),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 11,
             name: "__gen_done".to_string(),
@@ -8903,7 +9017,8 @@ fn compiler_private_async_control_body() -> Vec<Stmt> {
             mutable: true,
             init: Some(Expr::Bool(false)),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 12,
             name: "__gen_executing".to_string(),
@@ -8936,7 +9051,8 @@ fn compiler_private_async_control_body() -> Vec<Stmt> {
 fn compiler_private_async_iter_result_f64_body() -> Vec<Stmt> {
     vec![
         Stmt::Expr(Expr::IterResultSet(Box::new(Expr::Number(41.5)), false)),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "__step_value".to_string(),
@@ -8951,7 +9067,8 @@ fn compiler_private_async_iter_result_f64_body() -> Vec<Stmt> {
 fn compiler_private_async_iter_result_i1_body() -> Vec<Stmt> {
     vec![
         Stmt::Expr(Expr::IterResultSet(Box::new(Expr::Bool(true)), false)),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 21,
             name: "__step_bool".to_string(),
@@ -9437,7 +9554,8 @@ fn typed_f64_clone_test_module(use_any_param: bool) -> Module {
                 ],
                 return_type: Type::Number,
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 5,
                         name: "denom".to_string(),
@@ -9598,7 +9716,8 @@ fn typed_f64_i32_local_clone_test_module() -> Module {
     module.name = "typed_f64_i32_local_function_abi.ts".to_string();
     module.functions[0].params = vec![param(1, "a", Type::Number), param(2, "b", Type::Int32)];
     module.functions[0].body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 5,
             name: "mask".to_string(),
@@ -9656,7 +9775,8 @@ fn typed_i1_clone_test_module_named(name: &str) -> Module {
                 params: vec![param(1, "a", Type::Boolean), param(2, "b", Type::Boolean)],
                 return_type: Type::Boolean,
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 5,
                         name: "not_b".to_string(),
@@ -9776,7 +9896,8 @@ fn typed_string_clone_test_module(case: &str) -> Module {
                 params: vec![param(1, "s", Type::String)],
                 return_type: Type::String,
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 5,
                         name: "copy".to_string(),
@@ -9903,7 +10024,8 @@ fn typed_i1_numeric_predicate_module() -> Module {
                 params: vec![param(1, "a", Type::Number), param(2, "b", Type::Number)],
                 return_type: Type::Boolean,
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 5,
                         name: "delta".to_string(),
@@ -10101,7 +10223,8 @@ fn typed_i32_return_module(case: &str) -> Module {
             vec![param(1, "a", Type::Int32), param(2, "b", Type::Int32)],
             Type::Int32,
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 5,
                     name: "mixed".to_string(),
@@ -10320,7 +10443,8 @@ fn typed_f64_method_clone_module() -> Module {
         params: vec![param(21, "a", Type::Number), param(22, "b", Type::Number)],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 25,
                 name: "denom".to_string(),
@@ -10391,7 +10515,8 @@ fn typed_f64_i32_local_method_clone_module() -> Module {
         params: vec![param(21, "a", Type::Number), param(22, "b", Type::Int32)],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 25,
                 name: "mask".to_string(),
@@ -10575,7 +10700,8 @@ fn typed_f64_receiver_method_positive_module() -> Module {
     point.methods.push(typed_f64_receiver_method_function(
         2110,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 25,
                 name: "sum".to_string(),
@@ -10785,7 +10911,8 @@ fn typed_f64_closure_clone_module(case: &str) -> Module {
             params[0].ty = Type::Any;
         }
         "capture" => {
-            prefix.push(Stmt::Let { lexical: false,
+            prefix.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "scale".to_string(),
@@ -10802,7 +10929,8 @@ fn typed_f64_closure_clone_module(case: &str) -> Module {
             };
         }
         "mutable_capture" => {
-            prefix.push(Stmt::Let { lexical: false,
+            prefix.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "scale".to_string(),
@@ -10824,7 +10952,8 @@ fn typed_f64_closure_clone_module(case: &str) -> Module {
 
     let mut body = prefix;
     body.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "adder".to_string(),
@@ -10845,7 +10974,8 @@ fn typed_f64_closure_clone_module(case: &str) -> Module {
                 params,
                 return_type: Type::Number,
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 33,
                         name: "sum".to_string(),
@@ -10921,7 +11051,8 @@ fn typed_i32_closure_clone_module(case: &str) -> Module {
     match case {
         "eligible" => {}
         "capture" => {
-            prefix.push(Stmt::Let { lexical: false,
+            prefix.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "mask".to_string(),
@@ -10971,7 +11102,8 @@ fn typed_i32_closure_clone_module(case: &str) -> Module {
             };
         }
         "mutable_capture" => {
-            prefix.push(Stmt::Let { lexical: false,
+            prefix.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "mask".to_string(),
@@ -10996,7 +11128,8 @@ fn typed_i32_closure_clone_module(case: &str) -> Module {
 
     let mut body = prefix;
     body.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "mix_i32".to_string(),
@@ -11009,7 +11142,8 @@ fn typed_i32_closure_clone_module(case: &str) -> Module {
                 params,
                 return_type: return_type.clone(),
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 33,
                         name: "mixed".to_string(),
@@ -11077,7 +11211,8 @@ fn typed_i1_method_clone_module(case: &str) -> Module {
         params,
         return_type: Type::Boolean,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 25,
                 name: "not_b".to_string(),
@@ -11187,7 +11322,8 @@ fn typed_i32_method_clone_module(case: &str) -> Module {
         params,
         return_type,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 25,
                 name: "mixed".to_string(),
@@ -11249,7 +11385,8 @@ fn typed_string_method_clone_module(case: &str) -> Module {
     let mut params = vec![param(21, "s", Type::String)];
     let mut return_type = Type::String;
     let mut body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 25,
             name: "copy".to_string(),
@@ -11347,7 +11484,8 @@ fn typed_i1_numeric_predicate_method_module() -> Module {
         params: vec![param(21, "a", Type::Number), param(22, "b", Type::Number)],
         return_type: Type::Boolean,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 25,
                 name: "delta".to_string(),
@@ -11465,7 +11603,8 @@ fn typed_i1_closure_clone_module(case: &str) -> Module {
             call_args = vec![number(7.0), number(3.0)];
         }
         "capture" => {
-            prefix.push(Stmt::Let { lexical: false,
+            prefix.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "enabled".to_string(),
@@ -11482,7 +11621,8 @@ fn typed_i1_closure_clone_module(case: &str) -> Module {
             };
         }
         "mutable_capture" => {
-            prefix.push(Stmt::Let { lexical: false,
+            prefix.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "enabled".to_string(),
@@ -11507,7 +11647,8 @@ fn typed_i1_closure_clone_module(case: &str) -> Module {
 
     let mut body = prefix;
     body.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "pred".to_string(),
@@ -11520,7 +11661,8 @@ fn typed_i1_closure_clone_module(case: &str) -> Module {
                 params,
                 return_type: Type::Boolean,
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 33,
                         name: "pred_base".to_string(),
@@ -11581,7 +11723,8 @@ fn typed_string_closure_clone_module(case: &str) -> Module {
             params[0].ty = Type::Any;
         }
         "capture" => {
-            prefix.push(Stmt::Let { lexical: false,
+            prefix.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "captured".to_string(),
@@ -11593,7 +11736,8 @@ fn typed_string_closure_clone_module(case: &str) -> Module {
             body_expr = local(30);
         }
         "mutable_capture" => {
-            prefix.push(Stmt::Let { lexical: false,
+            prefix.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "captured".to_string(),
@@ -11613,7 +11757,8 @@ fn typed_string_closure_clone_module(case: &str) -> Module {
 
     let mut body = prefix;
     body.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "id".to_string(),
@@ -11626,7 +11771,8 @@ fn typed_string_closure_clone_module(case: &str) -> Module {
                 params,
                 return_type: Type::String,
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 33,
                         name: "copy".to_string(),
@@ -11754,7 +11900,8 @@ fn scalar_method_summary_module() -> Module {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "p".to_string(),
@@ -11799,7 +11946,8 @@ fn scalar_field_initializer_module() -> Module {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "holder".to_string(),
@@ -11917,7 +12065,8 @@ fn scalar_method_field_write_module() -> Module {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "counter".to_string(),
@@ -11982,7 +12131,8 @@ fn scalar_method_numeric_local_temp_module(case: &str, mutable_temp: bool) -> Mo
         params: vec![param(12, "scale", Type::Number)],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 130,
                 name: "shifted".to_string(),
@@ -12000,7 +12150,8 @@ fn scalar_method_numeric_local_temp_module(case: &str, mutable_temp: bool) -> Mo
                     right: Box::new(local(12)),
                 }),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 131,
                 name: "scaled".to_string(),
@@ -12031,7 +12182,8 @@ fn scalar_method_numeric_local_temp_module(case: &str, mutable_temp: bool) -> Mo
         construct_only: false,
     });
     module.functions[0].body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "p".to_string(),
@@ -12084,7 +12236,8 @@ fn scalar_method_boolean_predicate_module() -> Module {
     module.name = "scalar_method_boolean_predicate.ts".to_string();
     module.functions[0].return_type = Type::Boolean;
     module.functions[0].body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "p".to_string(),
@@ -12142,7 +12295,8 @@ fn scalar_method_boolean_public_numeric_arg_module(case: &str, arg_ty: Type) -> 
     module.name = format!("scalar_method_boolean_guarded_{case}_arg.ts");
     module.functions[0].params = vec![param(70, "limit", arg_ty)];
     module.functions[0].body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "p".to_string(),
@@ -12184,7 +12338,8 @@ fn scalar_method_boolean_public_numeric_expr_arg_module() -> Module {
         param(71, "delta", Type::Int32),
     ];
     module.functions[0].body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "p".to_string(),
@@ -12333,7 +12488,8 @@ fn scalar_method_int32_bitwise_module(case: &str, field_ty: Type, arg_ty: Type) 
         params,
         Type::Int32,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "flags".to_string(),
@@ -12400,7 +12556,8 @@ fn scalar_method_int32_unsigned_shift_module() -> Module {
 fn scalar_method_int32_bitwise_local_temp_module() -> Module {
     let mut module = scalar_method_int32_bitwise_module("local_temp", Type::Int32, Type::Int32);
     module.classes[0].methods[0].body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 130,
             name: "mixed".to_string(),
@@ -12418,7 +12575,8 @@ fn scalar_method_int32_bitwise_local_temp_module() -> Module {
                 right: Box::new(local(12)),
             }),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 131,
             name: "shifted".to_string(),
@@ -12603,7 +12761,8 @@ fn scalar_method_boolean_negative_module(case: &str) -> Module {
         "any_arg" => {
             module.functions[0].params = vec![param(70, "limit", Type::Any)];
             module.functions[0].body = vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 20,
                     name: "p".to_string(),
@@ -12638,7 +12797,8 @@ fn scalar_method_boolean_negative_module(case: &str) -> Module {
         "any_arg_expr" => {
             module.functions[0].params = vec![param(70, "limit", Type::Any)];
             module.functions[0].body = vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 20,
                     name: "p".to_string(),
@@ -16726,7 +16886,8 @@ fn put_value_set_index_keeps_the_numeric_array_fast_path() {
         0,
     );
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: arr,
             name: "arr".to_string(),
@@ -16750,7 +16911,8 @@ fn put_value_set_index_keeps_the_numeric_array_fast_path() {
             byte_offset: 0,
         }),
         Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: i,
                 name: "i".to_string(),
@@ -16905,7 +17067,8 @@ fn immutable_string_key_reuses_static_write_pic() {
         ],
         Type::Any,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: key,
                 name: "key".to_string(),
@@ -16947,7 +17110,8 @@ fn module_global_immutable_string_key_reuses_static_write_pic() {
         vec![Stmt::Return(Some(Expr::LocalGet(key)), 0)],
     );
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: key,
             name: "key".to_string(),
@@ -16955,7 +17119,8 @@ fn module_global_immutable_string_key_reuses_static_write_pic() {
             mutable: false,
             init: Some(Expr::String("x".to_string())),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: object,
             name: "object".to_string(),
@@ -16996,7 +17161,8 @@ fn mutable_string_key_rejects_static_write_pic() {
         ],
         Type::Any,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: key,
                 name: "key".to_string(),
@@ -17136,7 +17302,8 @@ fn nested_same_shape_object_writes_version_one_through_four_fields() {
     };
 
     let loop_body = |field_count: usize| {
-        let mut inner_body = vec![Stmt::Let { lexical: false,
+        let mut inner_body = vec![Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: object,
             name: "object".to_string(),
@@ -17163,7 +17330,8 @@ fn nested_same_shape_object_writes_version_one_through_four_fields() {
             ));
         }
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: objects,
                 name: "objects".to_string(),
@@ -17172,7 +17340,8 @@ fn nested_same_shape_object_writes_version_one_through_four_fields() {
                 init: Some(Expr::Array(vec![], None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: outer,
                     name: "outer".to_string(),
@@ -17192,7 +17361,8 @@ fn nested_same_shape_object_writes_version_one_through_four_fields() {
                     prefix: false,
                 }),
                 body: vec![Stmt::For {
-                    init: Some(Box::new(Stmt::Let { lexical: false,
+                    init: Some(Box::new(Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: inner,
                         name: "inner".to_string(),
@@ -17452,7 +17622,8 @@ fn element_to_element_numeric_store_takes_the_inline_guard_tier() {
     // arr[0] = arr[2];
     let arr = 1u32;
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: arr,
             name: "arr".to_string(),
@@ -17739,7 +17910,8 @@ fn packed_clone_reads_a_foreign_counter_without_the_feedback_call() {
     };
     let body = vec![
         number_array_let(1, "arr", vec![1, 2, 3, 4, 5, 6, 7, 8]),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 2,
             name: "sum".to_string(),

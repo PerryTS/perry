@@ -538,13 +538,17 @@ impl RealmManifest {
                     (Some(_), _) => {}
                     (None, Some(get)) => {
                         let Some(g) = decl(get) else {
-                            return Err(format!("namespace member {member}: undeclared getter {get}"));
+                            return Err(format!(
+                                "namespace member {member}: undeclared getter {get}"
+                            ));
                         };
                         let returns = g.effects.iter().any(|e| matches!(e, E::Returns(_)));
                         let open = g.effects.iter().any(|e| matches!(e, E::Open));
                         let unknown_operand = g.effects.iter().any(|e| match e {
                             E::Returns(o) => unknown(o),
-                            E::Calls { this, args, .. } => unknown(this) || args.iter().any(unknown),
+                            E::Calls { this, args, .. } => {
+                                unknown(this) || args.iter().any(unknown)
+                            }
                             _ => false,
                         });
                         if !returns || open || unknown_operand {
@@ -556,7 +560,9 @@ impl RealmManifest {
                         }
                     }
                     (None, None) => {
-                        return Err(format!("namespace member {member} has no value and no getter"));
+                        return Err(format!(
+                            "namespace member {member} has no value and no getter"
+                        ));
                     }
                 }
             }

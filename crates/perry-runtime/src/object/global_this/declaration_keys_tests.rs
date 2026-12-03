@@ -169,11 +169,16 @@ fn live_builtin_accessor_functions_and_proxy_own_keys_equal_the_realm_declaratio
         assert!(checked.iter().any(|c| c == must), "{must} was not reached");
     }
     let declared = proxy.expect("the realm declares Proxy");
-    assert!(!declared.contains("prototype"), "Proxy declares an own prototype");
+    assert!(
+        !declared.contains("prototype"),
+        "Proxy declares an own prototype"
+    );
     let ctor = field(crate::object::js_get_global_this(), "Proxy");
     let (live, described) = function_keys(ctor);
     if live != declared || described {
-        mismatches.push(format!("Proxy: live {live:?} (descriptor: {described}), declared {declared:?}"));
+        mismatches.push(format!(
+            "Proxy: live {live:?} (descriptor: {described}), declared {declared:?}"
+        ));
     }
     assert!(
         mismatches.is_empty(),

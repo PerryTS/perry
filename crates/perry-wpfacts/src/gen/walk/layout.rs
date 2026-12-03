@@ -404,7 +404,11 @@ impl<'a> Gen<'a> {
     /// constructors return no value (`super()` binds `this` to the object
     /// the parent constructed). `only`: these classes (parents first) instead
     /// of every derived one.
-    pub(super) fn ctor_phase_present(&mut self, modules: &[(&str, &'a Module)], only: Option<&[TmplId]>) {
+    pub(super) fn ctor_phase_present(
+        &mut self,
+        modules: &[(&str, &'a Module)],
+        only: Option<&[TmplId]>,
+    ) {
         let mut by_tm: FxHashMap<TmplId, (usize, &'a Class)> = FxHashMap::default();
         for mi in 0..modules.len() {
             for c in self.classes_of(mi) {

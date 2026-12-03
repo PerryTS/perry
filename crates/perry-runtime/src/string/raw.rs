@@ -99,7 +99,8 @@ fn native_string_raw(call_site: f64, substitutions: f64) -> *mut StringHeader {
         let scope = RuntimeHandleScope::new();
         let owner = scope.root_nanbox_f64(owner);
         let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
-            name.as_ptr(), name.len() as u32,
+            name.as_ptr(),
+            name.len() as u32,
         ));
         crate::proxy::js_reflect_get_with_explicit_receiver(
             owner.get_nanbox_f64(),
@@ -113,7 +114,10 @@ fn native_string_raw(call_site: f64, substitutions: f64) -> *mut StringHeader {
         let header = (string.get_nanbox_u64() & crate::value::POINTER_MASK) as *const StringHeader;
         // No collection point while this exact rooted payload is borrowed.
         unsafe {
-            bytes.extend_from_slice(std::slice::from_raw_parts(string_data(header), (*header).byte_len as usize));
+            bytes.extend_from_slice(std::slice::from_raw_parts(
+                string_data(header),
+                (*header).byte_len as usize,
+            ));
         }
     }
     let scope = RuntimeHandleScope::new();
@@ -141,7 +145,10 @@ fn native_string_raw(call_site: f64, substitutions: f64) -> *mut StringHeader {
             break;
         }
         if index < substitution_count {
-            append(&mut bytes, get(substitutions.get_nanbox_f64(), &index.to_string()));
+            append(
+                &mut bytes,
+                get(substitutions.get_nanbox_f64(), &index.to_string()),
+            );
         }
         index += 1;
     }

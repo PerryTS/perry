@@ -1,9 +1,9 @@
 //! Call, spread-call and function-value expressions.
 
+use super::build::ArgItem;
 use crate::model::*;
 use crate::r#gen::{Fx, Gen};
 use perry_hir::{CallArg, Expr};
-use super::build::ArgItem;
 
 impl<'a> Gen<'a> {
     /// A call with a spread argument list `items`: `call` makes the call(s)

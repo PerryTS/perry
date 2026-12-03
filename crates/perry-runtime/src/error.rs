@@ -1139,7 +1139,9 @@ pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) 
     crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
     if key == "stack" {
         crate::gc::runtime_store_gc_heap_word_slot(
-            error as usize, std::ptr::addr_of_mut!((*error).frames) as usize, 0,
+            error as usize,
+            std::ptr::addr_of_mut!((*error).frames) as usize,
+            0,
         );
     }
 }

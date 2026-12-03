@@ -149,14 +149,8 @@ fn date_store_under_a_c_key_is_its_own_field() {
 fn date_store_under_a_c_key_sinks_once_date_escapes() {
     let mut bad = Vec::new();
     for (store, interp) in [
-        (
-            "(Date as any)[`c${k}`] = n; external(Date);",
-            false,
-        ),
-        (
-            "external(Date); (Date as any)[`c${k}`] = n;",
-            false,
-        ),
+        ("(Date as any)[`c${k}`] = n; external(Date);", false),
+        ("external(Date); (Date as any)[`c${k}`] = n;", false),
     ] {
         let (p, _) = v_proven(&program(store), interp);
         if p {

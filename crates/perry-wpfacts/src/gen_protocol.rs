@@ -292,8 +292,11 @@ impl<'a> Gen<'a> {
         self.m.edge(it, out);
         let vals = self.iterate_closed(v);
         let settled = self.awaited(vals);
-        let wrapper =
-            self.new_iter_from(mi, crate::builtins::ASYNC_FROM_SYNC_ITERATOR_KIND, &[settled]);
+        let wrapper = self.new_iter_from(
+            mi,
+            crate::builtins::ASYNC_FROM_SYNC_ITERATOR_KIND,
+            &[settled],
+        );
         self.m.edge(wrapper, out);
         out
     }

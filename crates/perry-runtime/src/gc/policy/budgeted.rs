@@ -527,7 +527,10 @@ fn gc_budgeted_step_work_units_inner_with_progress(
     automatic: bool,
 ) -> GcStepReport {
     #[cfg(feature = "external-gc")]
-    assert!(!super::host_active(), "external-GC foundation: budgeted collector is not ported");
+    assert!(
+        !super::host_active(),
+        "external-GC foundation: budgeted collector is not ported"
+    );
     match gc_budgeted_poll(work_units, start_progress_kind, automatic) {
         BudgetedPoll::Stepped(report) => report,
         BudgetedPoll::NothingDue => gc_idle_step_result(),
@@ -791,7 +794,10 @@ pub(crate) fn gc_boundary_safepoint_poll() -> bool {
 
 fn gc_runtime_safepoint_report() -> GcStepReport {
     #[cfg(feature = "external-gc")]
-    assert!(!super::host_active(), "external-GC foundation: budgeted safepoint API is not ported");
+    assert!(
+        !super::host_active(),
+        "external-GC foundation: budgeted safepoint API is not ported"
+    );
     let budget = gc_progress_contract().budget_for(GcProgressKind::NormalIncremental);
     let Some(work_units) = budget.work_units else {
         return gc_budgeted_status_result();

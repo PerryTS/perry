@@ -108,7 +108,8 @@ fn setter() -> Function {
         }],
         return_type: Type::Void,
         body: vec![Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: IDX_ID,
                 name: "i".to_string(),
@@ -188,7 +189,8 @@ fn probe_module() -> Module {
     m.classes = vec![bag_class()];
     // The class method is what carries the subject; the init only has to make
     // the class reachable, so it allocates one instance and nothing else.
-    m.init = vec![Stmt::Let { lexical: false,
+    m.init = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: RECV_ID,
         name: "b".to_string(),

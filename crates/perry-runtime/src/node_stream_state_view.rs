@@ -276,11 +276,17 @@ fn state_get(kind: usize, closure: *const ClosureHeader, this: crate::closure::J
     }
 }
 
-extern "C" fn readable_state_get(closure: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+extern "C" fn readable_state_get(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
     state_get(READABLE_KIND, closure, this)
 }
 
-extern "C" fn writable_state_get(closure: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+extern "C" fn writable_state_get(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
     state_get(WRITABLE_KIND, closure, this)
 }
 
@@ -327,14 +333,24 @@ fn state_proto(kind: usize) -> f64 {
     }
     ensure_state_proto_scanner();
     let proto_obj = if kind == READABLE_KIND {
-        unsafe { crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(crate::object::runtime_layouts::READABLE_STATE_PROTO::desc(), 0); realm { "%ReadableStatePrototype%", members = { objectMode = accessor(get = "%ReadableStatePrototype%.objectMode.<get>", set = "%ReadableStatePrototype%.objectMode.<set>"); pipesCount = accessor(get = "%ReadableStatePrototype%.pipesCount.<get>", set = "%ReadableStatePrototype%.pipesCount.<set>"); flowing = accessor(get = "%ReadableStatePrototype%.flowing.<get>", set = "%ReadableStatePrototype%.flowing.<set>"); ended = accessor(get = "%ReadableStatePrototype%.ended.<get>", set = "%ReadableStatePrototype%.ended.<set>"); endEmitted = accessor(get = "%ReadableStatePrototype%.endEmitted.<get>", set = "%ReadableStatePrototype%.endEmitted.<set>"); readableListening = accessor(get = "%ReadableStatePrototype%.readableListening.<get>", set = "%ReadableStatePrototype%.readableListening.<set>"); resumeScheduled = accessor(get = "%ReadableStatePrototype%.resumeScheduled.<get>", set = "%ReadableStatePrototype%.resumeScheduled.<set>"); errorEmitted = accessor(get = "%ReadableStatePrototype%.errorEmitted.<get>", set = "%ReadableStatePrototype%.errorEmitted.<set>"); emitClose = accessor(get = "%ReadableStatePrototype%.emitClose.<get>", set = "%ReadableStatePrototype%.emitClose.<set>"); autoDestroy = accessor(get = "%ReadableStatePrototype%.autoDestroy.<get>", set = "%ReadableStatePrototype%.autoDestroy.<set>"); destroyed = accessor(get = "%ReadableStatePrototype%.destroyed.<get>", set = "%ReadableStatePrototype%.destroyed.<set>"); closed = accessor(get = "%ReadableStatePrototype%.closed.<get>", set = "%ReadableStatePrototype%.closed.<set>"); closeEmitted = accessor(get = "%ReadableStatePrototype%.closeEmitted.<get>", set = "%ReadableStatePrototype%.closeEmitted.<set>"); dataEmitted = accessor(get = "%ReadableStatePrototype%.dataEmitted.<get>", set = "%ReadableStatePrototype%.dataEmitted.<set>"); errored = accessor(get = "%ReadableStatePrototype%.errored.<get>", set = "%ReadableStatePrototype%.errored.<set>"); encoding = accessor(get = "%ReadableStatePrototype%.encoding.<get>", set = "%ReadableStatePrototype%.encoding.<set>"); readingMore = accessor(get = "%ReadableStatePrototype%.readingMore.<get>", set = "%ReadableStatePrototype%.readingMore.<set>"); }; } } }
+        unsafe {
+            crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(crate::object::runtime_layouts::READABLE_STATE_PROTO::desc(), 0); realm { "%ReadableStatePrototype%", members = { objectMode = accessor(get = "%ReadableStatePrototype%.objectMode.<get>", set = "%ReadableStatePrototype%.objectMode.<set>"); pipesCount = accessor(get = "%ReadableStatePrototype%.pipesCount.<get>", set = "%ReadableStatePrototype%.pipesCount.<set>"); flowing = accessor(get = "%ReadableStatePrototype%.flowing.<get>", set = "%ReadableStatePrototype%.flowing.<set>"); ended = accessor(get = "%ReadableStatePrototype%.ended.<get>", set = "%ReadableStatePrototype%.ended.<set>"); endEmitted = accessor(get = "%ReadableStatePrototype%.endEmitted.<get>", set = "%ReadableStatePrototype%.endEmitted.<set>"); readableListening = accessor(get = "%ReadableStatePrototype%.readableListening.<get>", set = "%ReadableStatePrototype%.readableListening.<set>"); resumeScheduled = accessor(get = "%ReadableStatePrototype%.resumeScheduled.<get>", set = "%ReadableStatePrototype%.resumeScheduled.<set>"); errorEmitted = accessor(get = "%ReadableStatePrototype%.errorEmitted.<get>", set = "%ReadableStatePrototype%.errorEmitted.<set>"); emitClose = accessor(get = "%ReadableStatePrototype%.emitClose.<get>", set = "%ReadableStatePrototype%.emitClose.<set>"); autoDestroy = accessor(get = "%ReadableStatePrototype%.autoDestroy.<get>", set = "%ReadableStatePrototype%.autoDestroy.<set>"); destroyed = accessor(get = "%ReadableStatePrototype%.destroyed.<get>", set = "%ReadableStatePrototype%.destroyed.<set>"); closed = accessor(get = "%ReadableStatePrototype%.closed.<get>", set = "%ReadableStatePrototype%.closed.<set>"); closeEmitted = accessor(get = "%ReadableStatePrototype%.closeEmitted.<get>", set = "%ReadableStatePrototype%.closeEmitted.<set>"); dataEmitted = accessor(get = "%ReadableStatePrototype%.dataEmitted.<get>", set = "%ReadableStatePrototype%.dataEmitted.<set>"); errored = accessor(get = "%ReadableStatePrototype%.errored.<get>", set = "%ReadableStatePrototype%.errored.<set>"); encoding = accessor(get = "%ReadableStatePrototype%.encoding.<get>", set = "%ReadableStatePrototype%.encoding.<set>"); readingMore = accessor(get = "%ReadableStatePrototype%.readingMore.<get>", set = "%ReadableStatePrototype%.readingMore.<set>"); }; } }
+        }
     } else {
-        unsafe { crate::realm_decl! { birth crate::object::layout_desc::perry_alloc_layout(crate::object::runtime_layouts::WRITABLE_STATE_PROTO::desc()); realm { "%WritableStatePrototype%", members = { objectMode = accessor(get = "%WritableStatePrototype%.objectMode.<get>", set = "%WritableStatePrototype%.objectMode.<set>"); finalCalled = accessor(get = "%WritableStatePrototype%.finalCalled.<get>", set = "%WritableStatePrototype%.finalCalled.<set>"); needDrain = accessor(get = "%WritableStatePrototype%.needDrain.<get>", set = "%WritableStatePrototype%.needDrain.<set>"); ending = accessor(get = "%WritableStatePrototype%.ending.<get>", set = "%WritableStatePrototype%.ending.<set>"); ended = accessor(get = "%WritableStatePrototype%.ended.<get>", set = "%WritableStatePrototype%.ended.<set>"); finished = accessor(get = "%WritableStatePrototype%.finished.<get>", set = "%WritableStatePrototype%.finished.<set>"); destroyed = accessor(get = "%WritableStatePrototype%.destroyed.<get>", set = "%WritableStatePrototype%.destroyed.<set>"); decodeStrings = accessor(get = "%WritableStatePrototype%.decodeStrings.<get>", set = "%WritableStatePrototype%.decodeStrings.<set>"); errorEmitted = accessor(get = "%WritableStatePrototype%.errorEmitted.<get>", set = "%WritableStatePrototype%.errorEmitted.<set>"); emitClose = accessor(get = "%WritableStatePrototype%.emitClose.<get>", set = "%WritableStatePrototype%.emitClose.<set>"); autoDestroy = accessor(get = "%WritableStatePrototype%.autoDestroy.<get>", set = "%WritableStatePrototype%.autoDestroy.<set>"); closed = accessor(get = "%WritableStatePrototype%.closed.<get>", set = "%WritableStatePrototype%.closed.<set>"); closeEmitted = accessor(get = "%WritableStatePrototype%.closeEmitted.<get>", set = "%WritableStatePrototype%.closeEmitted.<set>"); errored = accessor(get = "%WritableStatePrototype%.errored.<get>", set = "%WritableStatePrototype%.errored.<set>"); defaultEncoding = accessor(get = "%WritableStatePrototype%.defaultEncoding.<get>", set = "%WritableStatePrototype%.defaultEncoding.<set>"); writable = accessor(get = "%WritableStatePrototype%.writable.<get>", set = "%WritableStatePrototype%.writable.<set>"); }; } } }
+        unsafe {
+            crate::realm_decl! { birth crate::object::layout_desc::perry_alloc_layout(crate::object::runtime_layouts::WRITABLE_STATE_PROTO::desc()); realm { "%WritableStatePrototype%", members = { objectMode = accessor(get = "%WritableStatePrototype%.objectMode.<get>", set = "%WritableStatePrototype%.objectMode.<set>"); finalCalled = accessor(get = "%WritableStatePrototype%.finalCalled.<get>", set = "%WritableStatePrototype%.finalCalled.<set>"); needDrain = accessor(get = "%WritableStatePrototype%.needDrain.<get>", set = "%WritableStatePrototype%.needDrain.<set>"); ending = accessor(get = "%WritableStatePrototype%.ending.<get>", set = "%WritableStatePrototype%.ending.<set>"); ended = accessor(get = "%WritableStatePrototype%.ended.<get>", set = "%WritableStatePrototype%.ended.<set>"); finished = accessor(get = "%WritableStatePrototype%.finished.<get>", set = "%WritableStatePrototype%.finished.<set>"); destroyed = accessor(get = "%WritableStatePrototype%.destroyed.<get>", set = "%WritableStatePrototype%.destroyed.<set>"); decodeStrings = accessor(get = "%WritableStatePrototype%.decodeStrings.<get>", set = "%WritableStatePrototype%.decodeStrings.<set>"); errorEmitted = accessor(get = "%WritableStatePrototype%.errorEmitted.<get>", set = "%WritableStatePrototype%.errorEmitted.<set>"); emitClose = accessor(get = "%WritableStatePrototype%.emitClose.<get>", set = "%WritableStatePrototype%.emitClose.<set>"); autoDestroy = accessor(get = "%WritableStatePrototype%.autoDestroy.<get>", set = "%WritableStatePrototype%.autoDestroy.<set>"); closed = accessor(get = "%WritableStatePrototype%.closed.<get>", set = "%WritableStatePrototype%.closed.<set>"); closeEmitted = accessor(get = "%WritableStatePrototype%.closeEmitted.<get>", set = "%WritableStatePrototype%.closeEmitted.<set>"); errored = accessor(get = "%WritableStatePrototype%.errored.<get>", set = "%WritableStatePrototype%.errored.<set>"); defaultEncoding = accessor(get = "%WritableStatePrototype%.defaultEncoding.<get>", set = "%WritableStatePrototype%.defaultEncoding.<set>"); writable = accessor(get = "%WritableStatePrototype%.writable.<get>", set = "%WritableStatePrototype%.writable.<set>"); }; } }
+        }
     };
     let fields: Vec<(&str, u8)> = if kind == READABLE_KIND {
-        READABLE_FIELDS.iter().map(|(n, f)| (*n, *f as u8)).collect()
+        READABLE_FIELDS
+            .iter()
+            .map(|(n, f)| (*n, *f as u8))
+            .collect()
     } else {
-        WRITABLE_FIELDS.iter().map(|(n, f)| (*n, *f as u8)).collect()
+        WRITABLE_FIELDS
+            .iter()
+            .map(|(n, f)| (*n, *f as u8))
+            .collect()
     };
     let proto_bits = crate::value::js_nanbox_pointer(proto_obj as i64).to_bits();
     // Publish before the accessor installs allocate: from here on the cache
@@ -402,8 +418,7 @@ fn state_proto(kind: usize) -> f64 {
     // its accessors are the runtime's (`native_instance_layout::sealed_chain`,
     // [`set_reading_more_on_sealed_state`]). `%WritableStatePrototype%` is
     // named only.
-    let proto_obj =
-        crate::value::js_nanbox_get_pointer(proto) as *mut crate::object::ObjectHeader;
+    let proto_obj = crate::value::js_nanbox_get_pointer(proto) as *mut crate::object::ObjectHeader;
     unsafe {
         if kind == READABLE_KIND {
             crate::object::runtime_layouts::NodePrototype::of(

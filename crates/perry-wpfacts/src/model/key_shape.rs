@@ -617,7 +617,8 @@ impl Model {
             Key::Any(s) => match name {
                 ELEM | NUM_KEY => self.key_shapes[s as usize].may_be_numeric(),
                 n if n.starts_with('#') || n.starts_with('\u{1}') => true,
-                n if n.starts_with(crate::builtins::WK_PREFIX) || n.starts_with(SF_PREFIX) => self.key_shapes[s as usize]
+                n if n.starts_with(crate::builtins::WK_PREFIX) || n.starts_with(SF_PREFIX) => self
+                    .key_shapes[s as usize]
                     .globs
                     .iter()
                     .any(|g| g.len() == 1 && (g[0] == n || g[0] == SYM_ANY)),
@@ -655,10 +656,18 @@ impl Model {
         // Rule KEY-SYM: the any-Symbol shape meets a shape that may be a
         // Symbol (a well-known or registry symbol's exact name), never a
         // String glob.
-        let sym = |x: KeyShapeId| self.key_shapes[x as usize].globs.iter().any(|g| g.len() == 1 && g[0] == SYM_ANY);
+        let sym = |x: KeyShapeId| {
+            self.key_shapes[x as usize]
+                .globs
+                .iter()
+                .any(|g| g.len() == 1 && g[0] == SYM_ANY)
+        };
         if sym(a) || sym(b) {
             let o = if sym(a) { b } else { a };
-            return self.key_shapes[o as usize].globs.iter().any(|g| symbol_glob(g));
+            return self.key_shapes[o as usize]
+                .globs
+                .iter()
+                .any(|g| symbol_glob(g));
         }
         self.key_shapes[a as usize].meets(&self.key_shapes[b as usize])
     }

@@ -27,10 +27,10 @@ pub(crate) mod operations;
 mod read_barrier;
 pub(crate) mod storage;
 pub use operations::{js_weakmap_delete, js_weakmap_get, js_weakmap_has, js_weakmap_set};
-pub(crate) mod sliced;
 /// Weak holders (WeakRef, finalization record and registry) on a host heap.
 #[cfg(feature = "external-gc")]
 pub(crate) mod host_holders;
+pub(crate) mod sliced;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]

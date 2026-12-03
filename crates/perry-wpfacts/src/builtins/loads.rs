@@ -289,12 +289,7 @@ pub(crate) fn family_proto_tok(m: &mut Model, fam: Family, what: Option<&str>) -
     }
     match fam {
         Family::Object => return None,
-        Family::Box
-            if !matches!(
-                what.map(members::box_chain),
-                Some(members::BoxChain::Array)
-            ) =>
-        {
+        Family::Box if !matches!(what.map(members::box_chain), Some(members::BoxChain::Array)) => {
             return None
         }
         _ => {}
@@ -1329,12 +1324,19 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     }
     if let TokKind::Builtin(BuiltinNs::Module(module)) = m.toks[t as usize] {
         let module = module.strip_prefix("node:").unwrap_or(module);
-        for &(from, property, ctor_module, ctor_member, slot) in perry_realm_table::NAMESPACE_FORWARDS {
+        for &(from, property, ctor_module, ctor_member, slot) in
+            perry_realm_table::NAMESPACE_FORWARDS
+        {
             if from == module && m.key_may_name_str(key, property) {
                 let ns = node_module_ns(ctor_module).expect("forwarded constructor's module");
-                let identity = m.namespace_property(ns, ctor_member)
-                    .and_then(|p| p.native).expect("forwarded constructor's realm identity");
-                let ctor = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                let identity = m
+                    .namespace_property(ns, ctor_member)
+                    .and_then(|p| p.native)
+                    .expect("forwarded constructor's realm identity");
+                let ctor = m.tok(TokKind::BuiltinFn(Native::Member {
+                    identity,
+                    holder: None,
+                }));
                 let a = m.atom(slot);
                 let value = m.member_value(ctor, Key::Named(a));
                 m.edge(value, dst);
@@ -2404,11 +2406,19 @@ fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: No
 /// not own reads its prototype %Function.prototype%: that chain's member,
 /// `undefined` where none has the key, the opaque member once written. A
 /// computed key reads the own members above it may spell and that chain.
-fn require_function_member(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: NodeId) -> bool {
+fn require_function_member(
+    m: &mut Model,
+    t: Tok,
+    key: Key,
+    name: Option<&str>,
+    dst: NodeId,
+) -> bool {
     if m.unit_mode {
         return false;
     }
-    let Some(proto) = members::realm_entry("Function.prototype") else { return false };
+    let Some(proto) = members::realm_entry("Function.prototype") else {
+        return false;
+    };
     match key {
         Key::Named(a) => hostval_member(m, t, proto, a, name.expect("named"), true, dst),
         Key::Any(_) => {
@@ -2432,7 +2442,9 @@ fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool
     if !crate::model::OBJECT_TAG_KEYS.contains(&name.as_str()) {
         return false;
     }
-    let Some(proto) = members::realm_entry("Function.prototype") else { return false };
+    let Some(proto) = members::realm_entry("Function.prototype") else {
+        return false;
+    };
     if !hostval_member(m, t, proto, a, &name, true, dst) {
         return false;
     }
@@ -2600,7 +2612,9 @@ fn worker_descriptor_data(m: &mut Model, key: Key, dst: NodeId) {
     let realm = crate::native_effects::realm();
     let first = realm.partition_point(|entry| entry.name < WORKER_GLOBAL_PREFIX);
     for entry in &realm[first..] {
-        let Some(name) = entry.name.strip_prefix(WORKER_GLOBAL_PREFIX) else { break };
+        let Some(name) = entry.name.strip_prefix(WORKER_GLOBAL_PREFIX) else {
+            break;
+        };
         if m.key_may_name_str(key, name) {
             worker_global_member(m, name, dst);
         }
@@ -2638,13 +2652,14 @@ pub fn worker_global_member(m: &mut Model, n: &str, dst: NodeId) {
             m.add_tok(dst, t);
         }
         (K::Alias, _) if e.births == ["%Global%"] => m.add_tok(dst, g),
-        (K::Constant, Some(v)) => {
-            match realm_value_prim(v) {
-                Some(p) => m.add_prim(dst, p),
-                None => unreachable!("REALMVAL: {} holds no primitive ({v:?})", e.name),
-            }
-        }
-        _ => unreachable!("REALMVAL: Worker global member {} has no modelled value", e.name),
+        (K::Constant, Some(v)) => match realm_value_prim(v) {
+            Some(p) => m.add_prim(dst, p),
+            None => unreachable!("REALMVAL: {} holds no primitive ({v:?})", e.name),
+        },
+        _ => unreachable!(
+            "REALMVAL: Worker global member {} has no modelled value",
+            e.name
+        ),
     }
 }
 

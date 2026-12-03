@@ -293,8 +293,10 @@ pub extern "C" fn perry_ffi_gc_request_handle_collection() {
 // mark/ephemeron adapter and must never run against standalone ValidPointerSet.
 #[cfg(feature = "external-gc")]
 pub(super) fn external_foundation_begin() {
-    assert!(FETCH_TRACE.with(Cell::get).is_none() && POOL_TRACE.with(Cell::get).is_none(),
-        "external-GC foundation: native handle trace providers are not ported");
+    assert!(
+        FETCH_TRACE.with(Cell::get).is_none() && POOL_TRACE.with(Cell::get).is_none(),
+        "external-GC foundation: native handle trace providers are not ported"
+    );
     begin_full_trace();
 }
 

@@ -10,7 +10,10 @@ impl Model {
     /// rest array does, below.)
     fn args_unknown(&mut self, fi: &FuncInfo, why: impl Fn(&Self) -> String + Copy) {
         self.add_top(fi.args_all, why);
-        if let Some((o, _)) = fi.arguments.filter(|a| fi.has_arguments && fi.rest != Some(a.0)) {
+        if let Some((o, _)) = fi
+            .arguments
+            .filter(|a| fi.has_arguments && fi.rest != Some(a.0))
+        {
             let d = self.rest_elem_node(o, None);
             self.add_top(d, why);
             self.add_prim(d, prim::ALL);
@@ -555,7 +558,12 @@ impl Model {
         self.esc_writer_bits[w] |= 1 << (t & 63);
         if fresh
             && self.stop_top.is_some()
-            && super::escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+            && super::escaped_beside_top(
+                &self.esc_writer_bits,
+                &self.param_marker,
+                &self.arg_bits,
+                t,
+            )
         {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
@@ -1151,7 +1159,8 @@ impl Model {
         if self.props_escaped.insert(t, reason).is_some() {
             return;
         }
-        let published = self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
+        let published =
+            self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
         let pa = self.atom("prototype");
         let keys: Vec<Atom> = self.field_keys.get(&t).cloned().unwrap_or_default();
         for a in keys {
@@ -1302,7 +1311,10 @@ impl Model {
         // beyond any contract too (DECISIONS 203), its contract functions
         // included (`escape`).
         let reason = self.beyond_contract(reason);
-        if matches!(self.toks[t as usize], TokKind::BuiltinFn(Native::StackGetter(_))) {
+        if matches!(
+            self.toks[t as usize],
+            TokKind::BuiltinFn(Native::StackGetter(_))
+        ) {
             builtins::stack_hook_escape(self, reason);
         }
         self.mark_escape_why(t, &|m: &Self| match m
