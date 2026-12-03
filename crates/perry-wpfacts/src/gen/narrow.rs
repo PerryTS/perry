@@ -2192,11 +2192,13 @@ fn da_half(s: &Stmt, x: u32) -> Option<bool> {
     // always leaves (`x = e; continue;`) is rule DA's vacuous case, and its
     // writes do not reach the reads after the `if` ("Writes on a leaving
     // path"; the early-exit guard after the `if` narrows those reads).
+    // `may_complete` counts a `break` or `continue` as reaching the end (a
+    // function body's view); an arm that ends in one still leaves the `if`
+    // (`always_exits`).
+    let reaches = |ss: &[Stmt]| may_complete(ss) && !always_exits(ss);
     match (a, b) {
-        (Da::Assigns, Da::Through) if may_complete(then_branch) => Some(false),
-        (Da::Through, Da::Assigns) if else_branch.as_deref().is_some_and(may_complete) => {
-            Some(true)
-        }
+        (Da::Assigns, Da::Through) if reaches(then_branch) => Some(false),
+        (Da::Through, Da::Assigns) if else_branch.as_deref().is_some_and(reaches) => Some(true),
         _ => None,
     }
 }
