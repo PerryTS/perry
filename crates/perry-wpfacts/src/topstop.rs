@@ -452,6 +452,34 @@ impl Model {
         out
     }
 
+    /// `PERRY_FACTS_ANYKEY_TRACE=1` (with `PERRY_FACTS_STOP_ON_TOP=1`, which
+    /// records the positions): a write of EVERY key of the runtime object
+    /// `t` first recorded, with the operation and its program position.
+    /// Such a write makes each member read of `t` opaque.
+    pub(crate) fn anykey_trace(&self, t: crate::model::Tok, what: &str) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON
+            .get_or_init(|| std::env::var_os("PERRY_FACTS_ANYKEY_TRACE").is_some_and(|v| v == "1"))
+        {
+            return;
+        }
+        let Some(s) = self.stop_top.as_ref() else {
+            return;
+        };
+        let mut b = format!("ANYKEY {what} on {}\n", self.tok_words(t));
+        let rule = match &s.rule {
+            Some((rn, c)) => format!(
+                "rule {} on node {}",
+                c.kind_name(),
+                self.node_words_short(*rn)
+            ),
+            None => "generation".into(),
+        };
+        self.push_op_where(&mut b, s.cur_pos(), &rule);
+        b.push_str(&format!("  by:      {rule}\n"));
+        eprint!("{b}");
+    }
+
     /// `where:` / `source:` of the operation running at the stop: its
     /// program position; a shared operation's callers; a position-less one
     /// is a bug named by the line that attached it.
