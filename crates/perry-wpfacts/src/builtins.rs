@@ -20,6 +20,8 @@ mod collections;
 mod constructors;
 mod effects;
 mod gen_members;
+mod global_copy;
+pub(crate) use global_copy::{global_copy_declared, global_own_copy, global_tokens};
 mod intrinsic;
 mod loads;
 pub(crate) mod members;
