@@ -6,6 +6,36 @@
 
 use super::*;
 
+impl WasmModuleEmitter {
+    pub(super) fn emit_exc_propagate_helpers(&self, code_section: &mut CodeSection) {
+        let rt = self.rt.as_ref().unwrap();
+        let prop_id = self
+            .string_map
+            .get("propagate_exception")
+            .copied()
+            .unwrap_or(0);
+        let mut prop_void = Function::new(vec![]);
+        prop_void.instruction(&Instruction::GlobalGet(self.nan_temp_global));
+        prop_void.instruction(&Instruction::LocalGet(0));
+        prop_void.instruction(&Instruction::I32Sub);
+        prop_void.instruction(&Instruction::GlobalSet(self.nan_temp_global));
+        prop_void.instruction(&f64_const(prop_id as f64));
+        prop_void.instruction(&f64_const(0.0));
+        prop_void.instruction(&Instruction::GlobalGet(self.nan_temp_global));
+        prop_void.instruction(&Instruction::Call(rt.mem_call));
+        prop_void.instruction(&Instruction::Drop);
+        prop_void.instruction(&Instruction::End);
+        code_section.function(&prop_void);
+
+        let mut prop_i64 = Function::new(vec![]);
+        prop_i64.instruction(&Instruction::LocalGet(0));
+        prop_i64.instruction(&Instruction::Call(self.exc_propagate_void_fn));
+        prop_i64.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
+        prop_i64.instruction(&Instruction::End);
+        code_section.function(&prop_i64);
+    }
+}
+
 impl<'a> FuncEmitCtx<'a> {
     pub(super) fn rt(&self) -> &RuntimeImports {
         self.emitter.rt.as_ref().unwrap()
@@ -28,25 +58,27 @@ impl<'a> FuncEmitCtx<'a> {
             .exception_handlers
             .last()
             .map(|(depth, bytes, _)| (*depth, *bytes));
-        func.instruction(&Instruction::Call(self.rt().has_exception));
+        func.instruction(&Instruction::GlobalGet(self.emitter.has_exc_global));
         func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
-        // Abandon unfinished argument frames before transferring to the handler.
         let unwind_bytes = self.frame_bytes() - handler.map_or(0, |(_, bytes)| bytes);
-        if unwind_bytes > 0 {
-            let sp = self.emitter.nan_temp_global;
-            func.instruction(&Instruction::GlobalGet(sp));
-            func.instruction(&Instruction::I32Const(unwind_bytes as i32));
-            func.instruction(&Instruction::I32Sub);
-            func.instruction(&Instruction::GlobalSet(sp));
-        }
         if let Some((depth, _)) = handler {
+            // Abandon unfinished argument frames before transferring to the handler.
+            if unwind_bytes > 0 {
+                let sp = self.emitter.nan_temp_global;
+                func.instruction(&Instruction::GlobalGet(sp));
+                func.instruction(&Instruction::I32Const(unwind_bytes as i32));
+                func.instruction(&Instruction::I32Sub);
+                func.instruction(&Instruction::GlobalSet(sp));
+            }
             func.instruction(&Instruction::Br(self.block_depth - depth + 1));
         } else {
-            self.emit_frame_begin(func, 0);
-            self.emit_memcall_void(func, "propagate_exception", 0);
-            if self.returns_value {
-                func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
-            }
+            let helper = if self.returns_value {
+                self.emitter.exc_propagate_i64_fn
+            } else {
+                self.emitter.exc_propagate_void_fn
+            };
+            func.instruction(&Instruction::I32Const(unwind_bytes as i32));
+            func.instruction(&Instruction::Call(helper));
             func.instruction(&Instruction::Return);
         }
         func.instruction(&Instruction::End);
