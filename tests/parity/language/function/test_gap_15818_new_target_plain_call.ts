@@ -152,3 +152,28 @@ m.UsesTemporal = UsesTemporal;
 console.log("temporal", new m[k("UsesTemporal")]().r);
 const BoundPlainDate = (Temporal as any).PlainDate.bind(null, 2020);
 console.log("temporal bound", String(new BoundPlainDate(1, 2)), String(Reflect.construct(BoundPlainDate, [3, 4])));
+
+// A Temporal subclass's super call is the parent's [[Construct]].
+class ExplicitDate extends (Temporal as any).PlainDate {
+    constructor(y: number, mo: number, d: number) {
+        super(y, mo, d);
+    }
+}
+class SpreadDate extends (Temporal as any).PlainDate {
+    constructor(...a: number[]) {
+        super(...a);
+    }
+}
+class ImplicitDate extends (Temporal as any).PlainDate {}
+for (const make of [
+    () => new ExplicitDate(2020, 1, 2),
+    () => new SpreadDate(2020, 3, 4),
+    () => new ImplicitDate(2020, 5, 6),
+]) {
+    try {
+        const d = make();
+        console.log("temporal subclass", d instanceof (Temporal as any).PlainDate, d.constructor.name);
+    } catch (e) {
+        console.log("temporal subclass", (e as Error).constructor.name);
+    }
+}
