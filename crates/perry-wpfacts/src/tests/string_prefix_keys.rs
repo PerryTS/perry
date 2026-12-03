@@ -49,7 +49,7 @@ fn only_a(body: &str) -> Vec<String> {
 fn literal_prefix_keys_are_apart() {
     let v =
         only_a("reg['c:' + n] = new A(); reg['d:' + n] = new B(); const x: any = reg['c:' + n];");
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn local_prefix_keys_are_apart() {
         "const k1 = 'c:' + n; reg[k1] = new A(); const k2 = 'd:' + n; reg[k2] = new B();
          const k3 = 'c:' + n; const x: any = reg[k3];",
     );
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn concatenated_constant_prefix_keys_are_apart() {
         "const c = 'c'; const d = 'd'; const k1 = c + ':' + n; reg[k1] = new A();
          const k2 = d + ':' + n; reg[k2] = new B(); const k3 = c + ':' + n; const x: any = reg[k3];",
     );
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn registry_functions_split_by_prefix() {
     let v = only_a(&format!(
         "{FUNS}\n put('a', n, new A()); put('b', n, new B()); const x: any = get('a', n);"
     ));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn prefix_read_names_a_member_only_under_its_prefix() {
     let v = only_a(
         "const k1 = 'c:' + n; reg[k1] = new A(); const k3 = 'c:' + n; const x: any = reg[k3];",
     );
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
     // `'to' + s` may be `toString`: the read holds Object.prototype members.
     let v = only_a(
         "const k1 = 'to' + n; reg[k1] = new A(); const k3 = 'to' + process.argv[2]; const x: any = reg[k3];",
@@ -136,7 +136,7 @@ fn registry_methods_split_by_prefix() {
     let v = only_a(&format!(
         "{REG_CLASS}\n save('a', n, new A()); save('b', n, new B()); const x: any = load('a', n);"
     ));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -145,4 +145,22 @@ fn control_registry_methods_unknown_key_merges() {
         "{REG_CLASS}\n save('a', n, new A()); cache.add(process.argv[2], new B()); const x: any = load('a', n);"
     ));
     assert!(v.contains(&"A".into()) && v.contains(&"B".into()), "{v:?}");
+}
+
+/// KNOWN GAP (flow sensitivity), not correct by design: a read right after
+/// a store of the same key in the same function still holds the absent
+/// key's `undefined` (ECMA-262 10.1.8.1 OrdinaryGet), because the model
+/// does not order the store before the read. At run time `o.foo` is the A.
+/// This test pins the current result; when the model orders a store before
+/// a read in straight-line code, it changes to `["A"]`.
+#[test]
+fn straight_line_store_then_read_keeps_undefined_known_gap() {
+    let pf = facts(
+        "class A { p = 1; }
+         const o: any = {};
+         o.foo = new A();
+         console.log(o.foo.p);",
+    );
+    let v = recv(&pf);
+    assert_eq!(v, vec!["A", "undefined (TypeError)"], "{v:?}");
 }

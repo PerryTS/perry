@@ -481,6 +481,18 @@ fn mark_foreign(hir: &mut perry_hir::Module, relative: bool) {
     }
 }
 
+/// The object receivers of a read: `recv` tokens without the
+/// `undefined (TypeError)` arm. A read under a key the model cannot show
+/// present may read `undefined` (ECMA-262 10.1.8.1 OrdinaryGet: an absent
+/// key reads `undefined`; the model is flow-insensitive), and the member
+/// read on it throws: tests that pin the objects a read sees allow that arm.
+fn objects_of(v: &[String]) -> Vec<String> {
+    v.iter()
+        .filter(|r| r.as_str() != "undefined (TypeError)")
+        .cloned()
+        .collect()
+}
+
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
     pf.templates
         .iter()
