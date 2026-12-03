@@ -218,6 +218,7 @@ mod interp_from_facts;
 mod iter_close;
 mod iter_realm_value;
 mod json_callbacks;
+mod json_replacer_operand;
 mod json_object_proto_members;
 mod json_positions;
 mod json_protocol;
