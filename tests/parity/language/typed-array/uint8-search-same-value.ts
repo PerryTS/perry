@@ -18,3 +18,23 @@ console.log("borrowed", indexOf.call(plain, 257), indexOf.call(plain, "1"));
 
 const buf: any = Buffer.from([49, 1, 2]);
 console.log("Buffer", buf.indexOf("1"), buf.indexOf(257), buf.includes(257), buf.indexOf(1.5), buf.lastIndexOf("1"));
+
+// Non-empty receiver converts `fromIndex` before rejecting an unmatched needle;
+// an empty receiver short-circuits before converting `fromIndex`.
+const throwingOffset = { valueOf() { throw "offset"; } };
+const one: any = new Uint8Array([1]);
+const empty: any = new Uint8Array(0);
+for (const [label, fn] of [
+  ["indexOf", () => one.indexOf(257, throwingOffset)],
+  ["lastIndexOf", () => one.lastIndexOf(257, throwingOffset)],
+  ["includes", () => one.includes(257, throwingOffset)],
+  ["empty indexOf", () => empty.indexOf(257, throwingOffset)],
+  ["empty lastIndexOf", () => empty.lastIndexOf(257, throwingOffset)],
+  ["empty includes", () => empty.includes(257, throwingOffset)],
+] as const) {
+  try {
+    console.log("order", label, "ret", fn());
+  } catch (e) {
+    console.log("order", label, "threw", e);
+  }
+}
