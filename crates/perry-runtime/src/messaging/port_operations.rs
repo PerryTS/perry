@@ -11,6 +11,8 @@ pub enum MessagePortOperation {
     Ref,
     Unref,
     HasRef,
+    /// The EventTarget `message` listener count changed to (count).
+    ListenersChanged,
 }
 
 type MessagePortDispatch =
@@ -55,11 +57,11 @@ fn receiver_id(this: JsThis) -> u64 {
     message_port_id(this.as_f64()).unwrap_or_else(|| invalid_receiver())
 }
 
-fn dispatch(operation: MessagePortOperation, this: JsThis, data: f64, transfer: f64) -> f64 {
+pub(super) fn dispatch(operation: MessagePortOperation, this: JsThis, data: f64, transfer: f64) -> f64 {
     dispatch_validated(operation, this, receiver_id(this), data, transfer)
 }
 
-fn dispatch_validated(
+pub(super) fn dispatch_validated(
     operation: MessagePortOperation,
     this: JsThis,
     id: u64,
@@ -96,6 +98,7 @@ fn dispatch_validated(
             map.get(&ptr)
                 .is_some_and(|state| port_transport::alive(state.lease) && state.refed)
         })),
+        operation => runtime_node_operation(operation, ptr, data, transfer),
     }
 }
 

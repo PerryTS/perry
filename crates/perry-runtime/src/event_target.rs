@@ -643,6 +643,15 @@ fn listener_record_once(record: f64) -> bool {
     crate::value::js_is_truthy(js_object_get_field_by_name_f64(record_ptr, key(b"_once"))) != 0
 }
 
+/// A node-style (`on`/`once`) record: its callback gets the dispatch's node
+/// value instead of the event (node's kIsNodeStyleListener).
+fn listener_record_node(record: f64) -> bool {
+    let Some(record_ptr) = listener_record_object(record) else {
+        return false;
+    };
+    crate::value::js_is_truthy(js_object_get_field_by_name_f64(record_ptr, key(b"_node"))) != 0
+}
+
 fn listener_record_matches(record: f64, listener: f64, capture: bool) -> bool {
     listener_record_callback(record).to_bits() == listener.to_bits()
         && listener_record_capture(record) == capture
@@ -661,11 +670,12 @@ fn remove_listener_record(record: f64) {
     }
 }
 
-fn make_listener_record(listener: f64, capture: bool, once: bool) -> f64 {
+fn make_listener_record(listener: f64, capture: bool, once: bool, node: bool) -> f64 {
     let record = js_object_alloc(0, 0);
     js_object_set_field_by_name(record, key(b"_callback"), listener);
     js_object_set_field_by_name(record, key(b"_capture"), bool_value(capture));
     js_object_set_field_by_name(record, key(b"_once"), bool_value(once));
+    js_object_set_field_by_name(record, key(b"_node"), bool_value(node));
     boxed_ptr(record)
 }
 
@@ -695,11 +705,22 @@ unsafe fn remove_event_listener_value_with_capture(
         result = js_array_push_f64(result, current);
     }
     if changed {
-        crate::map::js_map_set(
-            bag.cast(),
-            crate::value::js_nanbox_string(event_name_ptr as i64),
-            boxed_ptr(result),
-        );
+        store_event_array(bag, event_name_ptr, result);
+    }
+}
+
+/// Store a type's records; an empty list removes the type, as node deletes its
+/// kEvents entry (eventNames() order: a later add appends the type again).
+unsafe fn store_event_array(
+    bag: *mut ObjectHeader,
+    event_name_ptr: *const StringHeader,
+    records: *mut ArrayHeader,
+) {
+    let name = crate::value::js_nanbox_string(event_name_ptr as i64);
+    if js_array_length(records) == 0 {
+        crate::map::js_map_delete(bag.cast(), name);
+    } else {
+        crate::map::js_map_set(bag.cast(), name, boxed_ptr(records));
     }
 }
 
@@ -793,28 +814,9 @@ pub unsafe extern "C" fn js_event_target_add_event_listener_with_options(
     let target = target_h.get_raw_mut_ptr();
     let event_name_ptr = name_h.get_raw_const_ptr();
     let callback_ptr = callback_h.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as i64;
-    let Some(bag) = listeners_bag(target) else {
-        return;
-    };
-    let Some(arr) = event_array(bag, event_name_ptr, true) else {
-        return;
-    };
     let listener = boxed_ptr(callback_ptr as *mut u8);
-    let len = js_array_length(arr);
-    for i in 0..len {
-        let current = f64::from_bits(js_array_get(arr, i).bits());
-        if !listener_record_removed(current) && listener_record_matches(current, listener, capture)
-        {
-            return;
-        }
-    }
-    let updated = js_array_push_f64(arr, make_listener_record(listener, capture, once));
-    if updated != arr {
-        crate::map::js_map_set(
-            bag.cast(),
-            crate::value::js_nanbox_string(event_name_ptr as i64),
-            boxed_ptr(updated),
-        );
+    if !push_listener_record(target, event_name_ptr, listener, capture, once, false) {
+        return;
     }
     if let Some(signal) = signal_h {
         let signal = signal.get_raw_mut_ptr();
@@ -832,6 +834,174 @@ pub unsafe extern "C" fn js_event_target_add_event_listener_with_options(
             boxed_ptr(abort_listener),
         );
     }
+}
+
+/// Append a record unless a live one has the same (callback, capture), for
+/// web and node-style listeners alike (node keeps both in one list).
+/// The caller suppresses collection. Returns whether a record was added.
+unsafe fn push_listener_record(
+    target: *mut ObjectHeader,
+    event_name_ptr: *const StringHeader,
+    listener: f64,
+    capture: bool,
+    once: bool,
+    node: bool,
+) -> bool {
+    let Some(bag) = listeners_bag(target) else {
+        return false;
+    };
+    let Some(arr) = event_array(bag, event_name_ptr, true) else {
+        return false;
+    };
+    let len = js_array_length(arr);
+    for i in 0..len {
+        let current = f64::from_bits(js_array_get(arr, i).bits());
+        if !listener_record_removed(current) && listener_record_matches(current, listener, capture)
+        {
+            return false;
+        }
+    }
+    let updated = js_array_push_f64(arr, make_listener_record(listener, capture, once, node));
+    if updated != arr {
+        crate::map::js_map_set(
+            bag.cast(),
+            crate::value::js_nanbox_string(event_name_ptr as i64),
+            boxed_ptr(updated),
+        );
+    }
+    notify_message_listeners(target, event_name_ptr);
+    true
+}
+
+/// `NodeEventTarget.prototype.on/once(type, listener)`: a node-style record in
+/// the target's one listener list, in registration order.
+pub(crate) fn add_node_style_listener(target: *mut ObjectHeader, type_value: f64, listener: f64, once: bool) {
+    // A function or a handleEvent object (the caller validated it).
+    if !JSValue::from_bits(listener.to_bits()).is_pointer() {
+        return;
+    }
+    let _gc = crate::gc::GcSuppressScope::new();
+    let name = string_from_value(type_value);
+    unsafe {
+        push_listener_record(target, name, listener, false, once, true);
+    }
+}
+
+/// `NodeEventTarget.prototype.off(type, listener)`: removes the matching
+/// (non-capture) record, node-style or not (node's Listener.same).
+pub(crate) fn remove_listener_value(target: *mut ObjectHeader, type_value: f64, listener: f64) {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let name = string_from_value(type_value);
+    unsafe {
+        remove_event_listener_value_with_capture(target, name, listener, false);
+        notify_message_listeners(target, name);
+    }
+}
+
+/// Live listeners of a type; an `on<type>` handler slot counts only while it
+/// holds a callable (node's kEvents size).
+pub(crate) fn listener_count(target: *mut ObjectHeader, type_value: f64) -> usize {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let name = string_from_value(type_value);
+    let live = unsafe {
+        let Some(bag) = listeners_bag(target) else {
+            return 0;
+        };
+        let Some(arr) = event_array(bag, name, false) else {
+            return 0;
+        };
+        (0..js_array_length(arr))
+            .filter(|&i| !listener_record_removed(f64::from_bits(js_array_get(arr, i).bits())))
+            .count()
+    };
+    let text = crate::value::boxed_text::get_string_content(type_value);
+    live.saturating_sub(prototype::inert_handler_count(target, text.as_bytes()))
+}
+
+/// `eventNames()`: the types that hold records, in first-registration order.
+pub(crate) fn event_names(target: *mut ObjectHeader) -> f64 {
+    let keys = unsafe { listeners_bag(target) }
+        .map(|bag| crate::map::js_map_keys(bag.cast()))
+        .unwrap_or_else(|| js_array_alloc(0));
+    boxed_ptr(keys)
+}
+
+/// `removeAllListeners(type)`: drop the type's records (all types when
+/// `type` is undefined), as node deletes or clears kEvents.
+pub(crate) fn remove_all_listeners(target: *mut ObjectHeader, type_value: f64) {
+    let _gc = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let Some(bag) = listeners_bag(target) else {
+            return;
+        };
+        let names: Vec<f64> = if is_undefined(type_value) {
+            let keys = crate::map::js_map_keys(bag.cast());
+            (0..js_array_length(keys))
+                .map(|i| f64::from_bits(js_array_get(keys, i).bits()))
+                .collect()
+        } else {
+            vec![crate::value::js_nanbox_string(string_from_value(type_value) as i64)]
+        };
+        for name in names {
+            let name_ptr = crate::value::js_get_string_pointer_unified(name) as *const StringHeader;
+            if let Some(arr) = event_array(bag, name_ptr, false) {
+                for i in 0..js_array_length(arr) {
+                    remove_listener_record(f64::from_bits(js_array_get(arr, i).bits()));
+                }
+            }
+            crate::map::js_map_delete(bag.cast(), name);
+            notify_message_listeners(target, name_ptr);
+        }
+    }
+}
+
+/// Node's kHybridDispatch: the listeners of `type` in registration order;
+/// node-style ones get `node_value`, the others an event made only when one
+/// of them is registered. Returns whether any listener was registered.
+pub(crate) fn hybrid_dispatch(
+    target: *mut ObjectHeader,
+    type_value: f64,
+    node_value: f64,
+    make_event: &dyn Fn() -> f64,
+) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target_h = scope.root_raw_mut_ptr(target);
+    let node_value = scope.root_nanbox_f64(node_value);
+    let type_h = scope.root_nanbox_f64(type_value);
+    let (any, any_web) = {
+        let _gc = crate::gc::GcSuppressScope::new();
+        let name = string_from_value(type_h.get_nanbox_f64());
+        let mut any = false;
+        let mut any_web = false;
+        unsafe {
+            if let Some(arr) = listeners_bag(target_h.get_raw_mut_ptr())
+                .and_then(|bag| event_array(bag, name, false))
+            {
+                for i in 0..js_array_length(arr) {
+                    let record = f64::from_bits(js_array_get(arr, i).bits());
+                    if !listener_record_removed(record) {
+                        any = true;
+                        any_web |= !listener_record_node(record);
+                    }
+                }
+            }
+        }
+        (any, any_web)
+    };
+    if !any {
+        return false;
+    }
+    let event = any_web.then(|| scope.root_nanbox_f64(make_event()));
+    let name_h = scope.root_string_ptr(string_from_value(type_h.get_nanbox_f64()));
+    unsafe {
+        dispatch_records(
+            target_h.get_raw_mut_ptr(),
+            name_h.get_raw_const_ptr(),
+            event.as_ref().map(|event| event.get_nanbox_f64()),
+            Some(node_value.get_nanbox_f64()),
+        );
+    }
+    true
 }
 
 /// `target.removeEventListener(type, listener)`.
@@ -875,6 +1045,30 @@ pub unsafe extern "C" fn js_event_target_remove_event_listener_with_options(
             })
         })
     });
+    target.with_mut_ptr(|target_ptr| {
+        name.with_const_ptr(|name_ptr| notify_message_listeners(target_ptr, name_ptr))
+    });
+}
+
+/// A `message` listener added to or removed from a MessagePort references and
+/// starts it, or unreferences it (node: `setupPortReferencing`).
+unsafe fn notify_message_listeners(target: *mut ObjectHeader, name: *const StringHeader) {
+    if name.is_null() {
+        return;
+    }
+    let is_message = crate::node_submodules::diagnostics::decode_string_value(
+        crate::value::js_nanbox_string(name as i64),
+    )
+    .is_some_and(|name| name == "message");
+    if is_message {
+        crate::messaging_hook_slots::message_listeners_changed(target);
+    }
+}
+
+/// Live `message` listeners, counting the `onmessage` handler slot only while
+/// it holds a callable (node's kEvents size).
+pub(crate) fn message_listener_count(target: *mut ObjectHeader) -> usize {
+    listener_count(target, string_value(b"message"))
 }
 
 fn event_type_ptr(event: f64) -> Option<*const StringHeader> {
@@ -904,11 +1098,7 @@ unsafe fn compact_removed_listeners(target: *mut ObjectHeader, name: *const Stri
             live = js_array_push_f64(live, record);
         }
     }
-    crate::map::js_map_set(
-        bag.cast(),
-        crate::value::js_nanbox_string(name as i64),
-        boxed_ptr(live),
-    );
+    store_event_array(bag, name, live);
 }
 
 /// `target.dispatchEvent(event)`.
@@ -943,17 +1133,49 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
     let Some(event_name) = event_type_ptr(event_h.get_nanbox_f64()) else {
         return bool_value(true);
     };
+    dispatch_records(
+        target_h.get_raw_mut_ptr(),
+        event_name,
+        Some(event_h.get_nanbox_f64()),
+        None,
+    );
+    bool_value(
+        !(event_bool_field(
+            crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
+            state::CANCELABLE,
+        ) && event_bool_field(
+            crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
+            state::DEFAULT_PREVENTED,
+        )),
+    )
+}
+
+
+/// Run the listeners of one type in registration order. With an event it is
+/// marked target/dispatched for the run; node-style records get `node_value`
+/// (the event when there is none). A thrown listener error is rethrown after.
+unsafe fn dispatch_records(
+    target: *mut ObjectHeader,
+    event_name: *const StringHeader,
+    event: Option<f64>,
+    node_value: Option<f64>,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target_h = scope.root_raw_mut_ptr(target);
     let name_h = scope.root_string_ptr(event_name);
-    set_event_field(
-        crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
-        state::TARGET,
-        target_h.with_mut_ptr::<ObjectHeader, _>(|target_h_ptr| boxed_ptr(target_h_ptr)),
-    );
-    set_event_field(
-        crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
-        state::DISPATCHED,
-        bool_value(true),
-    );
+    let event_h = event.map(|event| scope.root_nanbox_f64(event));
+    let node_value = node_value.map(|value| scope.root_nanbox_f64(value));
+    let event_object = |event: &crate::gc::RuntimeHandle<'_>| {
+        crate::value::js_nanbox_get_pointer(event.get_nanbox_f64()) as *mut ObjectHeader
+    };
+    if let Some(event) = event_h.as_ref() {
+        set_event_field(
+            event_object(event),
+            state::TARGET,
+            target_h.with_mut_ptr::<ObjectHeader, _>(|target_h_ptr| boxed_ptr(target_h_ptr)),
+        );
+        set_event_field(event_object(event), state::DISPATCHED, bool_value(true));
+    }
     let mut result = Ok(());
     // Native callback checkpoints must not report errors inside this dispatch.
     crate::node_submodules::diagnostics::suppress_uncaught_drain(|| {
@@ -974,13 +1196,14 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
                                 scope.root_nanbox_f64(record),
                                 scope.root_nanbox_f64(listener_record_callback(record)),
                                 listener_record_once(record),
+                                listener_record_node(record),
                             ));
                         }
                     }
                 }
                 callbacks
             };
-            for (record, callback, once) in callbacks {
+            for (record, callback, once, node) in callbacks {
                 {
                     let _gc = crate::gc::GcSuppressScope::new();
                     if listener_record_removed(record.get_nanbox_f64()) {
@@ -990,6 +1213,15 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
                     if once {
                         remove_listener_record(record.get_nanbox_f64());
                     }
+                }
+                // node removes a once listener (and recounts the port's
+                // references) before calling it.
+                if once {
+                    target_h.with_mut_ptr::<ObjectHeader, _>(|target| {
+                        name_h.with_const_ptr::<StringHeader, _>(|name| {
+                            notify_message_listeners(target, name)
+                        })
+                    });
                 }
                 let invocation = crate::exception::catch_thrown(|| {
                     let listener = callback.get_nanbox_f64();
@@ -1015,7 +1247,12 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
                     };
                     let function = scope.root_nanbox_f64(function);
                     let receiver = scope.root_nanbox_f64(receiver);
-                    let args = [event_h.get_nanbox_f64()];
+                    let arg = if node {
+                        node_value.as_ref().or(event_h.as_ref())
+                    } else {
+                        event_h.as_ref()
+                    };
+                    let args = [arg.map_or_else(undefined_value, |arg| arg.get_nanbox_f64())];
                     crate::closure::js_native_call_value(
                         function.get_nanbox_f64(),
                         crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
@@ -1028,11 +1265,9 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
                         crate::node_submodules::diagnostics::UncaughtError::Caught(error),
                     );
                 }
-                if event_bool_field(
-                    crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64())
-                        as *mut ObjectHeader,
-                    state::IMMEDIATE_STOPPED,
-                ) {
+                if event_h.as_ref().is_some_and(|event| {
+                    event_bool_field(event_object(event), state::IMMEDIATE_STOPPED)
+                }) {
                     break;
                 }
             }
@@ -1047,23 +1282,12 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
                 .with_const_ptr::<StringHeader, _>(|name| compact_removed_listeners(target, name));
         });
     }
-    set_event_field(
-        crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
-        state::DISPATCHED,
-        bool_value(false),
-    );
+    if let Some(event) = event_h.as_ref() {
+        set_event_field(event_object(event), state::DISPATCHED, bool_value(false));
+    }
     if let Some(error) = error {
         crate::exception::rethrow_caught(error.caught());
     }
-    bool_value(
-        !(event_bool_field(
-            crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
-            state::CANCELABLE,
-        ) && event_bool_field(
-            crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
-            state::DEFAULT_PREVENTED,
-        )),
-    )
 }
 
 /// Runtime predicate used by the Node `events` module helpers.
@@ -1270,11 +1494,9 @@ unsafe fn bound_listener_call(
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target_handle = scope.root_raw_mut_ptr(bound_event_target(closure, this));
-    let listener_value = JSValue::from_bits(listener.to_bits());
-    if !listener_value.is_pointer() {
-        // Node ignores a nullish listener and rejects a non-object one; a
-        // non-pointer here is neither a closure nor a handler object, so there
-        // is nothing to register or remove.
+    // Node ignores a nullish listener (warning when added) and rejects a
+    // non-object one.
+    if !crate::validators::validate_event_listener(listener, add) {
         return undefined_value();
     }
     let listener_handle = scope.root_nanbox_f64(listener);
