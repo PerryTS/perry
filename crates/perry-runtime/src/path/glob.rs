@@ -25,12 +25,15 @@ pub(crate) enum GlobError<E> {
     /// minimatch's `assertValidPattern`: a pattern longer than 65536 UTF-16 units.
     PatternTooLong,
     /// A segment's regular expression grew past `MAX_SOURCE` (each negative extglob
-    /// repeats its continuation; Node fails such patterns with a SyntaxError from V8).
+    /// repeats its continuation; Node fails such patterns with a SyntaxError from V8), or
+    /// brace groups nest past `MAX_BRACE_DEPTH` (Node overflows its stack on them).
     TooLarge,
 }
 
 const MAX_PATTERN_LENGTH: usize = 65536;
 const MAX_SOURCE: usize = 1 << 20;
+// Brace expansion recurses once per nesting level, so the depth bounds its stack.
+const MAX_BRACE_DEPTH: usize = 1000;
 // brace-expansion's limits: at most 100000 expansions, 4000000 UTF-16 units in all.
 const EXPANSION_MAX: usize = 100_000;
 const EXPANSION_MAX_LENGTH: usize = 4_000_000;
@@ -94,6 +97,9 @@ pub(crate) fn matches<P, E>(
             Some(rest) => format!("{ESC_OPEN}{ESC_CLOSE}{rest}"),
             None => escaped,
         };
+        if brace_depth(&source) > MAX_BRACE_DEPTH {
+            return Err(GlobError::TooLarge);
+        }
         expand_braces(&source, true)
             .iter()
             .map(|s| unescape_braces(s))
@@ -357,6 +363,8 @@ fn brace_sequence(body: &str, alpha: bool) -> Vec<String> {
 fn js_integer_string(v: f64) -> String {
     if v == 0.0 {
         "0".into()
+    } else if v.is_infinite() {
+        if v > 0.0 { "Infinity" } else { "-Infinity" }.into()
     } else if v.abs() < 1e21 {
         // Display prints the shortest round-trip digits, as JavaScript does.
         format!("{v}")
@@ -418,6 +426,34 @@ fn is_alpha_sequence(body: &str) -> bool {
 }
 
 /// brace-expansion's `expand_`.
+/// How deeply the balanced `{...}` pairs of `s` nest; an unmatched brace adds nothing.
+fn brace_depth(s: &str) -> usize {
+    let b = s.as_bytes();
+    let (mut matched, mut open) = (vec![false; b.len()], Vec::new());
+    for (i, &c) in b.iter().enumerate() {
+        if c == b'{' {
+            open.push(i);
+        } else if c == b'}' {
+            if let Some(j) = open.pop() {
+                matched[i] = true;
+                matched[j] = true;
+            }
+        }
+    }
+    let (mut depth, mut max) = (0usize, 0);
+    for (i, &c) in b.iter().enumerate() {
+        if matched[i] {
+            if c == b'{' {
+                depth += 1;
+                max = max.max(depth);
+            } else {
+                depth -= 1;
+            }
+        }
+    }
+    max
+}
+
 fn expand_braces(input: &str, mut is_top: bool) -> Vec<String> {
     let mut s = input.to_string();
     let mut acc = vec![String::new()];
@@ -542,18 +578,23 @@ fn is_extglob(segment: &[char], i: usize) -> bool {
 /// three levels deep, and deeper only where the outer type adopts the inner one (its
 /// adoptionAnyMap), which costs no level.
 fn extglob_depth(outer: Option<char>, depth: usize, c: char) -> Option<usize> {
-    let adopts = match outer {
-        Some('!' | '?' | '@') => "?@".contains(c),
-        Some('*') => "*+?@".contains(c),
-        Some('+') => "+@?*".contains(c),
-        _ => false,
-    };
-    if adopts {
+    if adopts(outer, c) {
         Some(depth)
     } else if depth <= 2 {
         Some(depth + 1)
     } else {
         None
+    }
+}
+
+/// minimatch's adoptionAnyMap: whether flatten merges an extglob of type `c` that is the
+/// whole arm of one of type `outer` into that outer group.
+fn adopts(outer: Option<char>, c: char) -> bool {
+    match outer {
+        Some('!' | '?' | '@') => "?@".contains(c),
+        Some('*') => "*+?@".contains(c),
+        Some('+') => "+@?*".contains(c),
+        _ => false,
     }
 }
 
@@ -716,6 +757,8 @@ fn glob_source(
     let no_empty =
         own_start && place.end && !segment.is_empty() && segment.iter().all(|&c| c == '*');
     let mut lead = place.start;
+    // A `[` with no `]` after it is a literal, found without scanning the rest.
+    let last_close = segment.iter().rposition(|&c| c == ']');
     let mut i = 0;
     while i < segment.len() {
         if src.len() > MAX_SOURCE {
@@ -804,6 +847,13 @@ fn glob_source(
                 });
                 parts.push(part.src);
             }
+            // An outer group that adopts this whole arm takes its arms, so with every arm
+            // dropped the arm is empty and the outer group drops it in turn.
+            if whole && c != '!' && i == 0 && parts.is_empty() && adopts(outer, c) {
+                magic = true;
+                i = g.close + 1;
+                continue;
+            }
             let neg_guard = c == '!' && lead && place.nodot;
             lead &= c == '!';
             if !dot_iterations {
@@ -855,7 +905,10 @@ fn glob_source(
                 src.push_str("[^/]");
                 magic = true;
             }
-            '[' => match glob_class(segment, i) {
+            '[' => match last_close
+                .filter(|&close| close > i)
+                .and_then(|_| glob_class(segment, i))
+            {
                 Some((class_src, class_literal, consumed, needs_unicode)) => {
                     src.push_str(&class_src);
                     match class_literal {

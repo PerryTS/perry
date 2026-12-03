@@ -5,8 +5,8 @@
 // classes and astral class members, unfinished and nested negative extglobs at a
 // leading dot, globstar sections, NUL text around braces, extreme brace ranges and
 // the brace length limit, `//?/C:` drive roots and duplicate folded alternatives, one
-// UTF-16 unit per `?`, lone surrogates, and the errors for an over-long pattern and a
-// regular expression too large.
+// UTF-16 unit per `?`, lone surrogates, an infinite range, and the errors for an
+// over-long pattern, a regular expression too large and braces nested too deep.
 import * as path from "node:path";
 
 for (const [subject, pattern] of [
@@ -57,6 +57,8 @@ for (const [subject, pattern] of [
   ["a", "@(!(?|))"],
   ["a", "!(!(@(a)))"],
   ["aa", "!(!()*)@(!(+())?()*)"],
+  ["", "@(@(|)|a)"],
+  ["a", "@(@(|)|a)"],
 ] as const) {
   console.log(JSON.stringify(subject), JSON.stringify(pattern), path.posix.matchesGlob(subject, pattern));
 }
@@ -67,3 +69,12 @@ const nuls = "\0".repeat(30000);
 console.log("brace UTF-16 limit", path.posix.matchesGlob(wide + "100", wide + "{1..100}"), path.posix.matchesGlob(nuls + "100", nuls + "{1..100}"));
 try { path.posix.matchesGlob("a", "x".repeat(65537)); } catch (e: any) { console.log("long:", e.name, e.message); }
 try { path.posix.matchesGlob("bbb", "!(a)".repeat(16)); } catch (e: any) { console.log("large:", e.name); }
+const nines = "9".repeat(310);
+console.log("infinite range", path.posix.matchesGlob("Infinity", `{${nines}..${nines}}`));
+// Node overflows its stack and Perry stops at its depth bound; both throw.
+try {
+  path.posix.matchesGlob("a", "{".repeat(12000) + "a,b" + "}".repeat(12000));
+  console.log("deep braces: matched");
+} catch {
+  console.log("deep braces: threw");
+}

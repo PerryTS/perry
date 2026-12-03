@@ -219,6 +219,8 @@ fn matches_glob_answers_like_minimatch() {
         (false, "a", "@(!(?|))", false),
         (false, "a", "!(!(@(a)))", true),
         (false, "aa", "!(!()*)@(!(+())?()*)", true),
+        (false, "", "@(@(|)|a)", false),
+        (false, "a", "@(@(|)|a)", true),
     ] {
         let (subject_ptr, pattern_ptr) = (string_to_js(subject), string_to_js(pattern));
         let got = if win32 {
@@ -240,10 +242,24 @@ fn matches_glob_answers_like_minimatch() {
             1
         );
     }
-    // A run of classes compiles in linear time.
+    // A run of classes, or of unclosed `[`, compiles in linear time.
     let classes = "[a]".repeat(20000);
     assert_eq!(
         js_path_posix_matches_glob(string_to_js(&"a".repeat(20000)), string_to_js(&classes)),
+        1
+    );
+    let unclosed = "[a".repeat(30000);
+    assert_eq!(
+        js_path_posix_matches_glob(string_to_js(&unclosed), string_to_js(&unclosed)),
+        1
+    );
+    // A range past f64's maximum expands to `Infinity`, as JavaScript prints it.
+    let nines = "9".repeat(310);
+    assert_eq!(
+        js_path_posix_matches_glob(
+            string_to_js("Infinity"),
+            string_to_js(&format!("{{{nines}..{nines}}}"))
+        ),
         1
     );
     // Lone surrogates as WTF-8 (U+D800 is `ED A0 80`) stay distinct from U+E000.
