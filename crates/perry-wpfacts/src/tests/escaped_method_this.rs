@@ -71,6 +71,28 @@ fn rank(v: &crate::Verdict) -> u8 {
     }
 }
 
+/// Whole program sees the other receiver: another unit's literal is among
+/// the read's receivers (or the read is unproven), so no T0 claim on `C`
+/// alone. Both receivers hold `raw` as own data, so the read may be decided
+/// over the two of them (OwnDataOrAbsent) or behind the entry guard (E0).
+fn whole_sees_other(sw: &crate::SiteFacts, w: &ProgramFacts) {
+    assert!(
+        matches!(sw.verdict, crate::Verdict::No(_))
+            || sw.top
+            || sw.receivers.iter().any(|r| !r.starts_with("a.ts:")),
+        "whole program sees the other receiver: {:?} {:?}\n{}",
+        sw.receivers,
+        sw.verdict,
+        w.dump_text()
+    );
+    assert!(
+        !matches!(sw.verdict, crate::Verdict::T0Mono | crate::Verdict::T0Set),
+        "whole program claims T0 over two layouts: {:?}\n{}",
+        sw.verdict,
+        w.dump_text()
+    );
+}
+
 /// Per unit claims what whole program claims of the read `this.<key>` in
 /// `a.ts`: never more (the owner's rule), and not less (the receivers the
 /// units publish keep it): both prove it behind the entry guard only,
@@ -79,12 +101,7 @@ fn same_claim(mods: &[(&str, &str)], key: &str) {
     let h = hirs(mods);
     let (u, w) = (run(&h, true), run(&h, false));
     let (su, sw) = (read_site(&u, key), read_site(&w, key));
-    assert_eq!(
-        sw.verdict,
-        crate::Verdict::E0,
-        "whole program sees the other receiver:\n{}",
-        w.dump_text()
-    );
+    whole_sees_other(sw, &w);
     assert!(
         rank(&su.verdict) <= rank(&sw.verdict),
         "per unit stronger: {:?} vs whole {:?}\nper unit:\n{}",
@@ -209,7 +226,7 @@ fn never_stronger(mods: &[(&str, &str)], key: &str) {
     let h = hirs(mods);
     let (u, w) = (run(&h, true), run(&h, false));
     let (su, sw) = (read_site(&u, key), read_site(&w, key));
-    assert_eq!(sw.verdict, crate::Verdict::E0, "{}", w.dump_text());
+    whole_sees_other(sw, &w);
     assert!(
         rank(&su.verdict) <= rank(&sw.verdict),
         "per unit stronger: {:?} vs whole {:?}\nper unit:\n{}",
