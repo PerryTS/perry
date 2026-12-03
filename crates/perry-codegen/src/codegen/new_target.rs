@@ -6,7 +6,7 @@
 //! binding. Every other body that reads `new.target` binds it once at entry
 //! ([`bind_own`]); an inlined `new` pushes its own target above that.
 
-use super::FnCtx;
+use crate::expr::FnCtx;
 use crate::nanbox::{double_literal, TAG_UNDEFINED};
 use crate::types::{DOUBLE, PTR};
 
@@ -30,7 +30,7 @@ pub(crate) fn bind_own(ctx: &mut FnCtx<'_>, published: Option<&str>) {
         Some(body) => {
             let info = ctx.block().fn_info_ref(body);
             ctx.func.entry_allocas_push_store(DOUBLE, &undefined, &slot);
-            super::root_entry_alloca(ctx, &slot);
+            crate::expr::root_entry_alloca(ctx, &slot);
             ctx.block()
                 .call(DOUBLE, "js_new_target_own", &[(PTR, &info)])
         }

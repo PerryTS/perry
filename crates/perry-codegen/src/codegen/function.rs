@@ -1748,7 +1748,7 @@ pub(super) fn compile_function(
     if perry_hir::analysis::body_reads_new_target(&f.body) {
         let constructible = !f.is_async && !f.is_generator;
         let published = constructible.then_some(wrapper_name.as_str());
-        crate::expr::new_target::bind_own(&mut ctx, published);
+        crate::codegen::new_target::bind_own(&mut ctx, published);
     }
     super::arguments::materialize_arguments_object(
         &mut ctx,

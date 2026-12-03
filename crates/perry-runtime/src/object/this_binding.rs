@@ -280,8 +280,10 @@ pub(crate) fn own_new_target(closure: *const crate::closure::ClosureHeader) -> f
 static KEEP_JS_NEW_TARGET_OWN: extern "C" fn(*const crate::closure::JsFunctionInfo) -> f64 =
     js_new_target_own;
 
-/// Entry of a compiled body with its own `new.target` binding (any non-arrow
-/// function): this activation's `new.target`. It is the cell's only when the
+/// Entry of a constructible compiled body that reads `new.target` (a function or
+/// closure that is neither async nor a generator; methods, accessors, static
+/// methods, async functions and generators bind `undefined` at compile time):
+/// this activation's `new.target`. It is the cell's only when the
 /// activation is the `[[Construct]]` a runtime path just entered, named by the
 /// body's static `info`; every other activation, a plain call made inside a
 /// constructor body included, has `undefined`.

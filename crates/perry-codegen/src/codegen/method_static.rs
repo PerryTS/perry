@@ -597,7 +597,7 @@ pub(in crate::codegen) fn compile_static_method(
         buffer_alias_scopes,
     };
     if perry_hir::analysis::body_reads_new_target(&f.body) {
-        crate::expr::new_target::bind_own(&mut ctx, None);
+        crate::codegen::new_target::bind_own(&mut ctx, None);
     }
     crate::codegen::arguments::materialize_arguments_object(
         &mut ctx,

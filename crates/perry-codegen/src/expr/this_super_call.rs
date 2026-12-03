@@ -208,7 +208,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 Ok(crate::expr::body_call::unbound_this_value(ctx))
             }
         }
-        Expr::NewTarget => Ok(crate::expr::new_target::current(ctx)),
+        Expr::NewTarget => Ok(crate::codegen::new_target::current(ctx)),
 
         // `super(args…)` — Phase C.2 inheritance. Look up the current
         // class's parent and inline the parent's constructor body

@@ -381,7 +381,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 singleton_identity_safe && !no_capture_singleton && !writes_unboxed_capture;
 
             let new_target_value_for_cache = if captured_singleton && *captures_new_target {
-                Some(crate::expr::new_target::current(ctx))
+                Some(crate::codegen::new_target::current(ctx))
             } else {
                 None
             };
@@ -672,7 +672,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
             if *captures_new_target {
                 let new_target_idx = new_target_capture_idx.to_string();
-                let new_target_value = crate::expr::new_target::current(ctx);
+                let new_target_value = crate::codegen::new_target::current(ctx);
                 let blk = ctx.block();
                 let new_target_bits = blk.bitcast_double_to_i64(&new_target_value);
                 blk.call_void(

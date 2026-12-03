@@ -1093,7 +1093,7 @@ pub(super) fn compile_method(
     if method.name != format!("{}_constructor", class.name)
         && perry_hir::analysis::body_reads_new_target(method_body)
     {
-        crate::expr::new_target::bind_own(&mut ctx, None);
+        crate::codegen::new_target::bind_own(&mut ctx, None);
     }
     super::arguments::materialize_arguments_object(
         &mut ctx,

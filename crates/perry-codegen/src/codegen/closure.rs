@@ -1505,7 +1505,7 @@ pub(super) fn compile_closure(
     if !is_arrow && perry_hir::analysis::body_reads_new_target(body) {
         let constructible = !is_async && !is_generator && !private_resume_frame;
         let published = constructible.then_some(public_llvm_name.as_str());
-        crate::expr::new_target::bind_own(&mut ctx, published);
+        crate::codegen::new_target::bind_own(&mut ctx, published);
     }
     super::arguments::materialize_arguments_object(
         &mut ctx,
