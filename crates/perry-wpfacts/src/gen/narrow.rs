@@ -2163,6 +2163,38 @@ fn da_switch(cases: &[perry_hir::SwitchCase], x: u32) -> Da {
     }
 }
 
+/// Rule DA-G: an `if` one arm of which writes `x` on every normal
+/// completion (`Da::Assigns`) while the other (or the missing `else`)
+/// may complete normally without writing it (`Da::Through`), and whose
+/// test does not write `x`. The arm that may leave `x` unwritten runs only
+/// when the test has the outcome that selects it (ECMA-262 14.6.2: `if`
+/// evaluates the test once, ToBoolean, and runs the arm it selects), so
+/// on that path `x` after the `if` holds what the test leaves it (the
+/// guard's narrowing, `narrow_guard`) or a write in that arm. `Some(p)`:
+/// the outcome `p` of the test that selects the arm that may not write.
+fn da_half(s: &Stmt, x: u32) -> Option<bool> {
+    let Stmt::If {
+        condition,
+        then_branch,
+        else_branch,
+    } = s
+    else {
+        return None;
+    };
+    if expr_has(condition, &mut |e| writes(e, x)) {
+        return None;
+    }
+    let a = da_list(then_branch, x, false);
+    let b = else_branch
+        .as_deref()
+        .map_or(Da::Through, |e| da_list(e, x, false));
+    match (a, b) {
+        (Da::Assigns, Da::Through) => Some(false),
+        (Da::Through, Da::Assigns) => Some(true),
+        _ => None,
+    }
+}
+
 impl<'a> Gen<'a> {
     /// Rule DA (definite assignment). ECMA-262 14.2.2: the statement after
     /// `s` in a statement list runs only when `s` completes normally (14.6
@@ -2196,7 +2228,9 @@ impl<'a> Gen<'a> {
             }
             false
         });
-        ids.retain(|&x| da_stmt(s, x, false) == Da::Assigns);
+        // Rule DA-G (`da_half`): an `if` that writes `x` on one arm only,
+        // its other arm narrowed by the test's outcome.
+        ids.retain(|&x| da_stmt(s, x, false) == Da::Assigns || da_half(s, x).is_some());
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         for &x in &ids {
             let c = self.tmp("defassign");
@@ -2210,9 +2244,35 @@ impl<'a> Gen<'a> {
     /// After `s` (`def_assign_begin` pushed `k`): each collector becomes
     /// the start of a version of its local for the rest of the list, as an
     /// assignment's (`narrow_assigned`). How many it pushed.
-    pub(crate) fn def_assign_end(&mut self, fx: &Fx, k: usize) -> usize {
+    ///
+    /// Rule DA-G (`da_half`): the collector of a local the `if` writes on
+    /// one arm only also holds what a read of it sees under the outcome of
+    /// the test that selects the other arm (`narrow_guard`): the value the
+    /// local held before the `if`, less what that outcome excludes, which
+    /// is what it holds when that arm completes without writing it. A write
+    /// in that arm reaches the collector itself (`narrowed_write`).
+    pub(crate) fn def_assign_end(&mut self, fx: &Fx, s: &Stmt, k: usize) -> usize {
         let at = self.def_collect.len() - k;
         let done: Vec<_> = self.def_collect.drain(at..).collect();
+        if let Stmt::If { condition, .. } = s {
+            for &(mi, id, f, start) in &done {
+                if da_stmt(s, id, false) == Da::Assigns {
+                    continue;
+                }
+                let Some(positive) = da_half(s, id) else {
+                    continue;
+                };
+                let g = self.narrow_guard(fx, condition, positive);
+                let prev = std::mem::replace(&mut self.m.cur_fn, f);
+                let src = match self.narrowed_read(mi, id) {
+                    Some(n) => n,
+                    None => self.local(mi, id),
+                };
+                self.m.edge(src, start);
+                self.m.cur_fn = prev;
+                self.narrow_pop(g);
+            }
+        }
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         for &(mi, id, f, start) in &done {
             let end = self.tmp("defassign-end");
