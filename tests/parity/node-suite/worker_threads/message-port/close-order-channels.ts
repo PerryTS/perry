@@ -12,6 +12,7 @@ function run(
   name: string,
   closes: number,
   body: (ports: Ports) => void,
+  settleMs = 0,
 ): Promise<void> {
   return new Promise((resolve) => {
     const first = new MessageChannel();
@@ -25,13 +26,22 @@ function run(
       log,
     };
     let seen = 0;
+    let finishing = false;
     for (const id of ["a", "b", "c", "d"]) {
       ports[id].on("close", () => {
         log.push(id);
         seen += 1;
-        if (seen === closes) {
-          console.log(`${name}: ${log.join(" ")}`);
-          resolve();
+        if (seen === closes && !finishing) {
+          finishing = true;
+          const finish = () => {
+            console.log(`${name}: ${log.join(" ")}`);
+            resolve();
+          };
+          if (settleMs > 0) {
+            setTimeout(finish, settleMs);
+          } else {
+            finish();
+          }
         }
       });
     }
@@ -144,11 +154,16 @@ async function main() {
     a.close();
     c.close();
   });
-  await run("queued message, peer not listening", 3, ({ a, c }) => {
-    a.postMessage(1);
-    a.close();
-    c.close();
-  });
+  await run(
+    "queued message, peer not listening",
+    3,
+    ({ a, c }) => {
+      a.postMessage(1);
+      a.close();
+      c.close();
+    },
+    50,
+  );
   await run("read between close and its event", 2, ({ a, b, log }) => {
     b.postMessage("queued");
     a.close();

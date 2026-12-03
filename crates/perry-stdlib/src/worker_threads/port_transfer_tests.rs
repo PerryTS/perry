@@ -596,8 +596,62 @@ fn close_events_run_last_closed_first_and_peers_follow_in_the_next_pump() {
             js_worker_threads_channels_process_pending();
             assert_eq!(CLOSE_ORDER.load(Ordering::Relaxed), first, "{closes:?}");
             js_worker_threads_channels_process_pending();
+            assert_eq!(CLOSE_ORDER.load(Ordering::Relaxed), both, "{closes:?}");
             js_worker_threads_channels_process_pending();
             assert_eq!(CLOSE_ORDER.load(Ordering::Relaxed), both, "{closes:?}");
         }
+    });
+}
+
+#[test]
+fn close_after_observed_peer_close_closes_lease_and_rejects_transfer() {
+    isolated(|| {
+        CLOSE_ORDER.store(0, Ordering::Relaxed);
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let (sender, _receiver) = channel();
+        let sender = scope.root_nanbox_f64(sender);
+        let (a, b) = channel();
+        let a = scope.root_nanbox_f64(a);
+        let b = scope.root_nanbox_f64(b);
+        let b_id = port_id_from_object(b.get_nanbox_f64()).unwrap();
+        let b_lease = perry_runtime::messaging::port_transfer::lookup(b.get_nanbox_f64()).unwrap();
+
+        let callback = scope.root_raw_mut_ptr(perry_runtime::closure::js_closure_alloc(
+            perry_runtime::fn_info!(record_close_order, 0; with_declared(0)),
+            1,
+        ));
+        perry_runtime::closure::js_closure_set_capture_f64(callback.get_raw_mut_ptr(), 0, 2.0);
+        call(
+            b.get_nanbox_f64(),
+            "on",
+            &[
+                string_value("close"),
+                object_value(callback.get_raw_mut_ptr::<ClosureHeader>().cast()),
+            ],
+        );
+
+        call(a.get_nanbox_f64(), "close", &[]);
+        js_worker_threads_channels_process_pending();
+
+        // Observing the peer's close queues `b`'s close event and sets `close_seen`.
+        // Calling `b.close()` before that event fires still closes the live lease so
+        // transfer admission rejects `b`, without queueing a second close event.
+        assert!(super::message_port::observe_peer_close(b_id));
+        call(b.get_nanbox_f64(), "close", &[]);
+        assert!(!port_transport::alive(b_lease));
+
+        let list = scope.root_nanbox_f64(transfer_list(b.get_nanbox_f64(), None));
+        let thrown = perry_runtime::exception::catch_js_throw(|| {
+            call(
+                sender.get_nanbox_f64(),
+                "postMessage",
+                &[b.get_nanbox_f64(), list.get_nanbox_f64()],
+            )
+        });
+        assert!(thrown.is_err(), "closed port must be rejected by transfer");
+
+        js_worker_threads_channels_process_pending();
+        js_worker_threads_channels_process_pending();
+        assert_eq!(CLOSE_ORDER.load(Ordering::Relaxed), 2);
     });
 }

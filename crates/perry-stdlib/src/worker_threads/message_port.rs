@@ -293,7 +293,7 @@ pub(super) fn close_port(port_id: u64) -> f64 {
         let mut ports = ports.borrow_mut();
         let closing = ports
             .get_mut(&port_id)
-            .filter(|state| !state.close_seen && port_transport::begin_close(state.lease));
+            .filter(|state| port_transport::begin_close(state.lease) && !state.close_seen);
         if let Some(state) = closing {
             queue_close_event(port_id, state);
         }
