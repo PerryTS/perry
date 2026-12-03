@@ -1,6 +1,6 @@
 //! Iteration: what iterating a value yields and the builtin iterators.
 
-use super::calls::cb_call;
+use super::calls::{cb_call, to_prim};
 use crate::builtins::*;
 
 /// The values iterating `v` yields, as `Gen::iterate` models them for
@@ -295,6 +295,24 @@ pub(in crate::builtins) fn iterator_method(
             m.edge(r, acc);
             m.edge(acc, c.ret);
         }
+        // `Iterator.prototype.join(separator)`, which the runtime installs
+        // (iterator_helpers `join`): a separator other than `undefined`
+        // and each yielded value other than `undefined` or `null` are made
+        // strings (ToString: ToPrimitive, where a program `toString` or
+        // `valueOf` runs); the result is a string. No operand is handed on.
+        Some("join") => {
+            to_prim(m, elems, "iterator join (element ToString)");
+            if let Some(&sep) = c.arg(0) {
+                to_prim(m, sep, "iterator join separator");
+            }
+            ret_prim(m, call, prim::STR);
+        }
+        // `Iterator.prototype.includes(search, skippedElements)`, which the
+        // runtime installs (iterator_helpers `includes`): each yielded value
+        // is compared with `search` by SameValueZero; `skippedElements` must
+        // be `undefined` or an integral number (a TypeError otherwise, no
+        // coercion). The result is a boolean. No operand is handed on.
+        Some("includes") => ret_prim(m, call, prim::BOOL),
         Some("hasOwnProperty") => ret_prim(m, call, prim::BOOL),
         Some(n) => undescribed_method(
             m,
