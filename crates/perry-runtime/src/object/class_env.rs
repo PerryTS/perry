@@ -162,6 +162,11 @@ fn member_evaluation(receiver: f64, cid: u32) -> Option<u64> {
 }
 
 fn recorded_evaluation(candidate: f64, cid: u32) -> Option<f64> {
+    // The template's own class value is its first evaluation: the owner.
+    if super::class_ref_id(candidate) == Some(cid) {
+        return Some(f64::from_bits(with_env(cid, |env| env.owner)))
+            .filter(|owner| owner.to_bits() != 0);
+    }
     if super::class_registry::is_class_object_value(candidate)
         || super::class_ref_id(candidate).is_some()
     {
