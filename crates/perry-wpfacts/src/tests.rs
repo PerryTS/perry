@@ -83,6 +83,7 @@ mod closed_methods;
 mod closed_world;
 mod closure_context;
 mod code_unit_lanes;
+mod collection_read;
 mod collection_this;
 mod computed_delete_absent;
 pub(crate) mod computed_key_members;
