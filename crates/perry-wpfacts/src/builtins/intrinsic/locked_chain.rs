@@ -52,10 +52,7 @@ pub(crate) fn native_chain(holder: &str) -> Vec<String> {
         .strip_suffix(".prototype")
         .unwrap_or(holder)
         .to_string()];
-    let own = loads::view_chain(Some(holder)).or_else(|| match holder.ends_with(".prototype") {
-        true => members::realm_entry(holder),
-        false => members::realm_entry(&format!("{holder}.prototype")),
-    });
+    let own = native_chain_start(holder);
     let mut at = own.and_then(|e| e.proto).and_then(members::realm_entry);
     while let Some(e) = at {
         if e.name == "Object.prototype" {
@@ -68,6 +65,15 @@ pub(crate) fn native_chain(holder: &str) -> Vec<String> {
         at = e.proto.and_then(members::realm_entry);
     }
     out
+}
+
+pub(in crate::builtins) fn native_chain_start(
+    holder: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    loads::view_chain(Some(holder)).or_else(|| match holder.ends_with(".prototype") {
+        true => members::realm_entry(holder),
+        false => members::realm_entry(&format!("{holder}.prototype")),
+    })
 }
 
 /// The own prototype a lookup on builtin receiver `t` passes before
