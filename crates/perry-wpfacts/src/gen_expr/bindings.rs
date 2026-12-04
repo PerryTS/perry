@@ -55,6 +55,15 @@ impl<'a> Gen<'a> {
                 self.prim_node(prim::UNDEF)
             }
             Expr::LocalSet(id, v) => {
+                // A method's home binding written apart from its declaration
+                // (the generator transform splits `let __perry_method_home =
+                // ClassMethodHome` of an async or generator method into a
+                // hoisted box and this write): `super` in the step closure
+                // names the same home as in the method (ECMA-262 10.2.5
+                // MakeMethod, 13.3.7.1).
+                if let (Expr::ClassMethodHome { .. }, Some(tm)) = (v.as_ref(), fx.class) {
+                    self.class_homes.insert((mi, *id), tm);
+                }
                 if matches!(v.as_ref(), Expr::Array(x, _) if x.is_empty()) {
                     self.direct_arr = Some(crate::records::ArrBirth::Local(mi, *id));
                 }
