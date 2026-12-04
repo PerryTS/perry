@@ -133,53 +133,33 @@ fn object_prototype_method_value_runs_on_its_receiver() {
     assert!(tmpl(&pf, "D").escape.is_some(), "{}", pf.dump_text());
 }
 
-/// The family a chain's `ObjectProto` stands for answers with that
-/// family's members (`members`) and the written-key rule beside them: a
-/// store into ⊤ under `constructor`, or under any key for a computed read,
-/// may have replaced the member, before or after the read in the solve.
-/// A literal has no own `constructor` (its shape class's prototype does not
-/// declare one; was: the lookup stopped there and read nothing, a wrong
-/// proof); a class instance's is its class's own, which no store into ⊤
-/// replaces.
+/// DEC 250 leaves the intrinsic constructor writable. A real unseen module
+/// can replace it before any program store. A class prototype supplies its
+/// own constructor instead (OrdinaryGet, 10.1.8.1).
 #[test]
 fn a_store_into_top_reaches_the_seeded_chains() {
     let f = "function (o: any) { o.y = 'x'; }";
     let named = format!("t.constructor = {f};");
     let computed = format!("declare const kk: string; t[kk] = {f};");
     let elsewhere = format!("t.unrelated = {f};");
-    let cases = |recv: &str, read: &str| {
-        let r = format!("const o: any = {recv}; {read}");
-        let mut v = Vec::new();
-        for (w, by_name) in [(&named, true), (&computed, true), (&elsewhere, false)] {
-            v.push((format!("{TOP}{w} {r}"), by_name));
-            v.push((format!("{TOP}{r} {w}"), by_name));
-        }
-        v
-    };
-    for recv in ["[1]", "{ a: 1 }", "{}", "{ f() { return 1; } }"] {
-        for read in ["o.constructor(d);", "const C = o.constructor; C(d);"] {
-            assert_eq!(
-                d_escape(&format!("{TOP}const o: any = {recv}; {read}")),
-                None
-            );
-            for (body, want) in cases(recv, read) {
-                assert_eq!(d_escape(&body).is_some(), want, "{body}");
+    for (recv, inherited) in [
+        ("[1]", true), ("{ a: 1 }", true), ("{}", true),
+        ("{ f() { return 1; } }", true), ("new (class P {})()", false),
+    ] {
+        for read in [
+            "o.constructor(d);", "const C = o.constructor; C(d);",
+            "o[key](d);", "const C = o[key]; C(d);",
+        ] {
+            let r = format!("const o: any = {recv}; {read}");
+            let start = format!("{TOP}{CTOR_OR_FINAL}");
+            let check = |body: String| {
+                assert_eq!(d_escape(&body).is_some(), inherited, "{body}");
+            };
+            check(format!("{start}{r}"));
+            for write in [&named, &computed, &elsewhere] {
+                check(format!("{start}{write}{r}"));
+                check(format!("{start}{r}{write}"));
             }
-        }
-    }
-    for (body, _) in cases("new (class P {})()", "o.constructor(d);") {
-        assert_eq!(d_escape(&body), None, "{body}");
-    }
-    for recv in ["{ a: 1 }", "new (class P {})()"] {
-        assert_eq!(
-            d_escape(&format!("{TOP}const o: any = {recv}; o[k](d);")),
-            None
-        );
-        // DEC 250: a store under `constructor` or an unknown key may replace
-        // the exempt `constructor` a computed read can name; a store under
-        // another constant key is an add on the locked chain, refused.
-        for (body, want) in cases(recv, "o[k](d);") {
-            assert_eq!(d_escape(&body).is_some(), want, "{body}");
         }
     }
 }
@@ -233,5 +213,105 @@ fn a_store_through_a_literals_prototype_reaches_every_object() {
     assert!(sees_e("Object.prototype", "constructor"));
     for get in ["o.__proto__", "o['__proto__']", "Object.getPrototypeOf(o)"] {
         assert!(sees_e(get, "constructor"), "{get}");
+    }
+}
+
+const OPEN_CTOR_REALM: &str = r#"import "unseen-host";"#;
+const CTOR_OR_FINAL: &str =
+    r#"const key = Math.random() < 0.5 ? "constructor" : "toString";"#;
+
+#[test]
+fn an_extracted_array_member_observes_its_writable_holder() {
+    for name in ["constructor", "extension"] {
+        for call in [format!("o.{name}(d);"), format!("const C = o.{name}; C(d);")] {
+            for (realm, want) in [(OPEN_CTOR_REALM, true), ("", false)] {
+                let body = format!("{realm} const o: any = [1]; {call}");
+                assert_eq!(d_escape(&body).is_some(), want, "{body}");
+            }
+        }
+    }
+}
+
+fn check_computed_array_read(call: &str) {
+    for array in ["[1]", "Object.keys({ a: 1 })"] {
+        for (name, writable) in [("constructor", true), ("extension", true), ("values", false)] {
+            for (realm, want) in [(OPEN_CTOR_REALM, writable), ("", false)] {
+                let body = format!(
+                    r#"{realm} const o: any = {array}; const key = Math.random() < 0.5 ? "{name}" : "toString"; {call}"#
+                );
+                assert_eq!(d_escape(&body).is_some(), want, "{body}");
+            }
+        }
+        let body = format!("{OPEN_CTOR_REALM} declare function supply(): string;
+            const key = supply(); const o: any = {array}; {call}");
+        assert!(d_escape(&body).is_some(), "{body}");
+    }
+}
+
+#[test]
+fn computed_array_calls_consult_only_possible_member_names() {
+    check_computed_array_read("o[key](d);");
+}
+
+#[test]
+fn extracted_computed_array_members_consult_only_possible_names() {
+    check_computed_array_read("const C = o[key]; C(d);");
+}
+
+#[test]
+fn a_class_constructor_stops_only_its_own_computed_alternative() {
+    for call in ["o[key](d);", "const C = o[key]; C(d);"] {
+        for key in [
+            CTOR_OR_FINAL,
+            "declare function sourceKey(): string; const key = sourceKey();",
+            "declare function sourceKey(): string; const key = 'con' + sourceKey();",
+        ] {
+            let body = format!("{OPEN_CTOR_REALM} class P {{}} const o: any = new P(); {key} {call}");
+            assert_eq!(d_escape(&body), None, "{body}");
+        }
+        // A known retaining value stored on the parent reaches an ordinary
+        // literal through the same key. The class's nearer descriptor stops it.
+        for (object, inherited) in [("{}", true), ("new P()", false)] {
+            let body = format!("declare function hand(x: any): void; class P {{}}
+                Object.prototype.constructor = function(x: any) {{ hand(x); }};
+                const o: any = {object}; {CTOR_OR_FINAL} {call}");
+            assert_eq!(d_escape(&body).is_some(), inherited, "{body}");
+        }
+        let other = r#"const key = Math.random() < 0.5 ? "constructor" : "handoff";"#;
+        let body = format!("{OPEN_CTOR_REALM} declare function hand(x: any): void;
+            class Parent {{ handoff(x: any) {{ hand(x); }} }} class P extends Parent {{}}
+            const o: any = new P(); {other} {call}");
+        assert!(d_escape(&body).is_some(), "{body}");
+    }
+}
+
+#[test]
+fn removing_the_class_descriptor_reopens_the_constructor_lookup() {
+    for change_first in [true, false] {
+        let start = format!("{OPEN_CTOR_REALM} class P {{}} const o: any = new P(); {CTOR_OR_FINAL}");
+        let change = "delete (P.prototype as any).constructor;";
+        let read = "const C = o[key]; C(d);";
+        let body = if change_first { format!("{start}{change}{read}") } else { format!("{start}{read}{change}") };
+        assert!(d_escape(&body).is_some(), "{body}");
+    }
+}
+
+#[test]
+fn calling_a_stored_array_constructor_runs_the_known_body() {
+    for recv in ["o.constructor(d);", "const C = o.constructor; C(d);",
+                 "o[key](d);", "const C = o[key]; C(d);"] {
+        for (effect, want) in [("x.y = 'x';", false), ("hand(x);", true)] {
+            let store = format!("Array.prototype.constructor = function(x: any) {{ x.reached; {effect} }};");
+            for after in [true, false] {
+                let mut body = format!("declare function hand(x: any): void; const o: any = [1]; {CTOR_OR_FINAL}");
+                for part in if after { [recv, &store] } else { [&store, recv] } {
+                    body.push_str(part);
+                }
+                let pf = facts(&format!("{PRELUDE}{body} console.log(d.y);"));
+                let reached = site(&pf, "reached");
+                assert!(reached.receivers.iter().any(|r| r == "t.ts:D"), "{body}: {reached:?}");
+                assert_eq!(tmpl(&pf, "D").escape.is_some(), want, "{body}");
+            }
+        }
     }
 }

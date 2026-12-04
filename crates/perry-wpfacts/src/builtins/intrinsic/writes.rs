@@ -49,7 +49,13 @@ pub(in crate::builtins) fn intrinsic_unwritten(
     a: Atom,
     miss: NativeMiss,
 ) -> bool {
-    let holder = what.or((fam == Family::Error).then_some("Error"));
+    let holder = if fam == Family::Array
+        || (fam == Family::Box && what.map(members::box_chain) == Some(members::BoxChain::Array))
+    {
+        Some(NativeFamily::Array.chain_holder())
+    } else {
+        what.or((fam == Family::Error).then_some("Error"))
+    };
     members::locked_read(fam, what, &m.atoms[a as usize]) || intrinsic_miss_on(m, holder, a, miss)
 }
 

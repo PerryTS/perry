@@ -74,10 +74,12 @@ pub(crate) fn native_chain(holder: &str) -> Vec<String> {
 /// `Object.prototype`, by its kind: a builtin object's (`BObj::what`), an
 /// array's `Array.prototype`.
 pub(crate) fn chain_holder(m: &Model, t: Tok) -> Option<&'static str> {
+    if array_chain(m, t) {
+        return Some(NativeFamily::Array.chain_holder());
+    }
     match &m.toks[t as usize] {
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::BObj { what, .. } => Some(*what),
-            TmplKind::Arr { .. } => Some("Array"),
             _ => None,
         },
         _ => None,
