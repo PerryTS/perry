@@ -601,8 +601,13 @@ fn n9_a_stale_resolve_leaves_the_new_plan_and_backlog_alone() {
         pump_until(|| count(NET_CONNECT, link) == 1),
         "new resolver must connect despite the old terminal completion"
     );
+    // The kernel takes the write whole at connect; its completion runs as a
+    // tick.
     assert!(
-        pump_until(|| count(crate::turnloop_net::NET_WROTE, link) == 1),
+        pump_until(|| {
+            crate::promise::js_promise_run_microtasks();
+            count(crate::turnloop_net::NET_WROTE, link) == 1
+        }),
         "pre-connect write must leave the backlog"
     );
     let (mut peer, _) = listener
