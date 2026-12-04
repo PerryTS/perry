@@ -1502,6 +1502,13 @@ pub(super) fn compile_closure(
         buffer_alias_scopes,
     };
 
+    // An async arrow lowers to a non-arrow step closure that captures the
+    // enclosing `new.target`; its own binding would shadow that capture.
+    if !is_arrow && !captures_new_target && perry_hir::analysis::body_reads_new_target(body) {
+        let constructible = !is_async && !is_generator && !private_resume_frame;
+        let published = constructible.then_some(public_llvm_name.as_str());
+        crate::codegen::new_target::bind_own(&mut ctx, published);
+    }
     super::arguments::materialize_arguments_object(
         &mut ctx,
         params,

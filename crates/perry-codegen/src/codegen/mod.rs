@@ -150,6 +150,7 @@ mod native_class_image;
 pub(crate) mod native_compiled_module;
 pub(crate) mod native_module_token;
 mod native_namespace_exports;
+pub(crate) mod new_target;
 #[cfg(test)]
 mod number_exactness_tests;
 mod opts;

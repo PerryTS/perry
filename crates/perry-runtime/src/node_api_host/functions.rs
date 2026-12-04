@@ -40,6 +40,7 @@ extern "C" fn napi_callback_thunk(
     this: crate::closure::JsThis,
     arguments: f64,
 ) -> f64 {
+    let constructing = crate::object::take_construct_callee(closure);
     let env = current_env();
     let callback_index = crate::closure::js_closure_get_capture_ptr(closure, 0).max(0) as usize;
     let Some(callback) = current_callback_record(callback_index) else {
@@ -69,11 +70,11 @@ extern "C" fn napi_callback_thunk(
     }
     let this_bits = this.as_f64().to_bits();
     let this_value = add_handle(env, this_bits).unwrap_or(std::ptr::null_mut());
-    let new_target_bits = crate::object::js_new_target_get().to_bits();
-    let new_target = if JSValue::from_bits(new_target_bits).is_undefined() {
-        std::ptr::null_mut()
+    let new_target = if constructing {
+        add_handle(env, crate::object::js_new_target_get().to_bits())
+            .unwrap_or(std::ptr::null_mut())
     } else {
-        add_handle(env, new_target_bits).unwrap_or(std::ptr::null_mut())
+        std::ptr::null_mut()
     };
 
     let mut info = Box::new(CallbackInfoRecord {
