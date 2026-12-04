@@ -12,7 +12,8 @@
 //! lines starting with `!`: known differences where Perry follows Node, the
 //! shipped default's oracle, instead of Electron. Chromium trims ICU data that
 //! Node keeps, so Electron's `DisplayNames` has no name for currency XXX and
-//! prints the code where Node prints `Unknown Currency`. The
+//! prints the code where Node prints `Unknown Currency`. A `!` row holds only
+//! the differing input, so the rest of Electron's row stays checked. The
 //! complete Electron reference (`out/js-semantics-intl-full-electron-20261101-1/
 //! electron-lines.txt`, ~5,700 lines) runs through the ignored
 //! `electron_reference_report` test with `INTL_FULL_REFERENCE=<path>`.
