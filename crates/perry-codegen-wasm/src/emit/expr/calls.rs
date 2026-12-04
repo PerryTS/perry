@@ -143,6 +143,27 @@ impl<'a> FuncEmitCtx<'a> {
                     }
                 }
 
+                // `obj[key](args)`: read the method before evaluating arguments so side effects
+                // in arguments cannot replace the callee, and keep `obj` as its receiver.
+                if let Expr::IndexGet { object, index, .. } = callee.as_ref() {
+                    self.emit_frame_begin(func, 2);
+                    self.emit_frame_begin(func, 2);
+                    self.emit_store_arg(func, 0, object);
+                    self.emit_store_arg(func, 1, index);
+                    self.emit_memcall(func, "method_ref", 2);
+                    func.instruction(&Instruction::LocalSet(self.temp_store_local));
+                    self.emit_slot_addr(func, 0);
+                    func.instruction(&Instruction::LocalGet(self.temp_store_local));
+                    func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                        offset: 0,
+                        align: 3,
+                        memory_index: 0,
+                    }));
+                    self.emit_store_arg(func, 1, &Expr::Array(args.to_vec(), None));
+                    self.emit_memcall(func, "method_ref_call", 2);
+                    return true;
+                }
+
                 // Built-in timer globals (setTimeout/setInterval/clearTimeout/
                 // clearInterval). These resolve to `Expr::ExternFuncRef` with no
                 // entry in `func_name_map`, so without this intercept they fall
