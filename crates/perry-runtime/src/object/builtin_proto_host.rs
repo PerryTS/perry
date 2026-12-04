@@ -33,6 +33,14 @@
 //! throws its `TypeError` before anything changes; a write the lock admits
 //! (an added member where adds are allowed, `constructor`) sets the object's
 //! shadow bit, and the next checked entry takes the generic path.
+//!
+//! Publication also binds the thread realm's intrinsic cells (`%Object%`,
+//! `%Object.prototype%`, `%Array.prototype%`) to the realm's
+//! ([`bind_thread_realm_cells`]). While the realm is the thread's only one
+//! (state 1) a default prototype link is that cell; before publication and
+//! after withdrawal a default link resolves through the object's creation
+//! realm (the host's allocation metadata). Withdrawal leaves the cells naming
+//! the first realm, whose objects keep linking there.
 
 use super::builtin_proto::{seal_object_family, BuiltinProto, FAMILIES};
 use super::ObjectHeader;
@@ -40,8 +48,15 @@ use super::ObjectHeader;
 crate::perry_thread_local! {
     /// 0: nothing published on this thread; 1: one realm published;
     /// 2: withdrawn (every slot patched, for the rest of the thread's life).
+    /// [`CELLS_BOUND`] is set with 1 when the thread realm's cells name the
+    /// published realm's intrinsics ([`bind_thread_realm_cells`]).
     static HOST_REALM_PRISTINE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
+
+/// Bit of [`HOST_REALM_PRISTINE`]: the one published realm's `%Object%` pair
+/// is the thread realm's (state 1 only; withdrawal clears it).
+const CELLS_BOUND: u8 = 4;
+const STATE: u8 = 3;
 
 fn withdraw_all() {
     for family in 0..FAMILIES {
@@ -115,7 +130,7 @@ pub unsafe extern "C" fn perry_host_realm_publish_pristine_v1(protos: *const u64
     if protos.is_null() || (count != FAMILIES && count != BuiltinProto::REALM_INTRINSICS) {
         return 0;
     }
-    match HOST_REALM_PRISTINE.with(|state| state.get()) {
+    match HOST_REALM_PRISTINE.with(|state| state.get()) & STATE {
         0 => {}
         1 => {
             withdraw_all();
@@ -130,7 +145,12 @@ pub unsafe extern "C" fn perry_host_realm_publish_pristine_v1(protos: *const u64
             publish_one(family, words.get(family).copied().unwrap_or(0));
         }
     });
-    HOST_REALM_PRISTINE.with(|state| state.set(1));
+    // The thread's realm cells become this realm's: from here on, while it is
+    // the only realm, a default prototype link is the cell (no host call). A
+    // realm that publishes no `%Object.prototype%` keeps the creation-realm
+    // resolution.
+    let bound = if bind_thread_realm_cells(words) { CELLS_BOUND } else { 0 };
+    HOST_REALM_PRISTINE.with(|state| state.set(1 | bound));
     1
 }
 
@@ -140,10 +160,66 @@ pub extern "C" fn perry_host_realm_withdraw_pristine_v1() {
     withdraw_all();
 }
 
+/// One realm is published on this thread (state 1) and the thread realm's
+/// cells name that realm's intrinsics ([`bind_thread_realm_cells`]); every
+/// object on the thread was born in it, so a default prototype link is the
+/// cell. While the realm is under construction (0) and once a second realm
+/// exists (2), a default link resolves through the object's creation realm.
+#[inline(always)]
+pub(crate) fn host_realm_cells_bound() -> bool {
+    HOST_REALM_PRISTINE.with(|state| state.get()) == 1 | CELLS_BOUND
+}
+
+/// Bind this thread realm's intrinsic record to the published realm: the
+/// `%Object%` / `%Object.prototype%` pair (its roots and the prototype-address
+/// row) and the `%Array.prototype%` row (the array itself, not its bag). The
+/// cells are the thread realm's one record; a host-built realm fills them here
+/// (a runtime-built pair that existed before is no longer the thread's). False
+/// when the Object word is not an ordinary object whose own `constructor` is
+/// a function: default links then keep resolving through the creation realm.
+unsafe fn bind_thread_realm_cells(words: &[u64]) -> bool {
+    use crate::value::{POINTER_MASK, POINTER_TAG};
+    let word = |family: BuiltinProto| words.get(family as usize).copied().unwrap_or(0);
+    let object = word(BuiltinProto::Object);
+    if object & !POINTER_MASK != POINTER_TAG {
+        return false;
+    }
+    let proto = (object & POINTER_MASK) as usize;
+    if !matches!(
+        crate::value::addr_class::try_read_gc_header(proto).map(|h| h.obj_type),
+        Some(crate::gc_object_type_pat!())
+    ) {
+        return false;
+    }
+    let ctor = crate::object::js_object_get_field_by_name(
+        proto as *const ObjectHeader,
+        crate::string::static_key_atom(b"constructor"),
+    )
+    .bits();
+    if ctor & !POINTER_MASK != POINTER_TAG
+        || !crate::closure::is_closure_ptr((ctor & POINTER_MASK) as usize)
+    {
+        return false;
+    }
+    crate::object::OBJECT_INTRINSIC_PTR
+        .store((ctor & POINTER_MASK) as i64, std::sync::atomic::Ordering::Release);
+    crate::object::OBJECT_INTRINSIC_PROTO_PTR.store(proto as i64, std::sync::atomic::Ordering::Release);
+    crate::array::note_object_prototype_intrinsic(proto);
+    let array = word(BuiltinProto::Array);
+    let array_addr = (array & POINTER_MASK) as usize;
+    if array & !POINTER_MASK == POINTER_TAG
+        && crate::value::addr_class::try_read_gc_header(array_addr)
+            .is_some_and(|h| h.obj_type == crate::gc::GC_TYPE_ARRAY)
+    {
+        crate::array::note_array_prototype_intrinsic(array_addr);
+    }
+    true
+}
+
 /// Test view: 0 unpublished, 1 published, 2 withdrawn.
 #[cfg(test)]
 pub(crate) fn host_realm_pristine_state() -> u8 {
-    HOST_REALM_PRISTINE.with(|state| state.get())
+    HOST_REALM_PRISTINE.with(|state| state.get()) & STATE
 }
 
 #[cfg(test)]

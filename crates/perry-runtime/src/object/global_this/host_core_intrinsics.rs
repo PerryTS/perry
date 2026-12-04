@@ -629,6 +629,41 @@ pub(crate) fn is_intrinsic_code(code: *const u8) -> bool {
         .contains(&code)
 }
 
+/// `%Object.prototype%` of a host-owned object's creation realm (the host's
+/// immutable allocation metadata), for a shape's `PROTO_ID_DEFAULT`. `None`
+/// while the thread realm's cell names it ([`default_link_is_the_cell`]: off
+/// host, and under a host while one realm is published), without a provider,
+/// for a payload the host does not own, and for one born outside any realm:
+/// the thread realm's cell answers those.
+#[inline(always)]
+pub(crate) fn creation_realm_object_prototype(owner: usize) -> Option<usize> {
+    if default_link_is_the_cell() {
+        return None;
+    }
+    creation_realm_object_prototype_called(owner)
+}
+
+#[inline(never)]
+fn creation_realm_object_prototype_called(owner: usize) -> Option<usize> {
+    if owner == 0
+        || PROTOTYPE_PROVIDER.load(Ordering::Acquire).is_null()
+    {
+        return None;
+    }
+    let value = intrinsic_default_prototype(crate::value::js_nanbox_pointer(owner as i64), 0)?;
+    Some((value.to_bits() & crate::value::POINTER_MASK) as usize)
+}
+
+/// Whether a `PROTO_ID_DEFAULT` link is the thread realm's
+/// `%Object.prototype%` cell: off host, and under a host while exactly one
+/// realm is published (state 1, the cells bound to it). One per-thread byte;
+/// it is also when a shape-keyed cache may pin the object a DEFAULT hop
+/// reaches (every object reaching it was born in that realm).
+#[inline(always)]
+pub(crate) fn default_link_is_the_cell() -> bool {
+    crate::object::builtin_proto_host::host_realm_cells_bound() || !crate::gc::host_active()
+}
+
 /// Host default selection reads immutable allocation creation-realm metadata.
 /// Before provider installation ordinary foundation bootstrap keeps main's path.
 pub(crate) fn default_prototype_for_owner(owner: usize, kind: u32) -> Option<u64> {

@@ -458,7 +458,7 @@ unsafe fn try_data_lookup_key(
         } else if proto_id == shapes::PROTO_ID_DEFAULT {
             // A resolved realm prototype is an existing shape-held link's
             // default endpoint. The borrowed walk never initializes it.
-            let prototype = crate::array::object_prototype_addr_if_resolved();
+            let prototype = crate::object::prototype_chain::realm_default_prototype_addr(object as usize);
             if prototype == 0 {
                 return None;
             }

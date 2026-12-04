@@ -441,17 +441,17 @@ fn ordinary_has_instance_prototype_walk_rooted(
 /// the evaluated RHS prototype, never recovered from a writable global name.
 #[inline]
 fn terminal_prototype_matches(value: f64, target: f64) -> Option<bool> {
-    terminal_prototype_matches_id(terminal_prototype_id(value)?, target)
+    terminal_prototype_matches_id(terminal_prototype_id(value)?, target, value)
 }
 
 /// The same comparison when the caller already proved the terminal identity
 /// and nothing since that proof can allocate or run JavaScript.
 #[inline]
-fn terminal_prototype_matches_id(identity: u64, target: f64) -> Option<bool> {
+fn terminal_prototype_matches_id(identity: u64, target: f64, value: f64) -> Option<bool> {
     match identity {
         crate::object::shapes::PROTO_ID_NULL => Some(false),
         crate::object::shapes::PROTO_ID_DEFAULT => {
-            let object_prototype = crate::array::object_prototype_addr_if_resolved();
+            let object_prototype = crate::object::prototype_chain::realm_default_prototype_addr(proto_identity_addr(value));
             (object_prototype != 0).then(|| proto_identity_addr(target) == object_prototype)
         }
         _ => unreachable!(),

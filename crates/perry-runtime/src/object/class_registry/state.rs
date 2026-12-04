@@ -1840,7 +1840,7 @@ pub(crate) fn static_parent_prototype_bits(class_id: u32) -> Option<u64> {
             // `EventEmitter.prototype`.
             reserved_native_parent_prototype_bits(parent_id)
         });
-    parent_proto.or_else(global_object_prototype_bits)
+    parent_proto.or_else(|| creation_realm_object_prototype_bits(class_realm_owner(class_id)))
 }
 
 pub(crate) fn class_decl_prototype_value_for_instance_class(class_id: u32) -> Option<f64> {
@@ -1853,6 +1853,28 @@ pub(crate) fn class_decl_prototype_value_for_instance_class(class_id: u32) -> Op
 
 pub(crate) fn global_object_prototype_bits() -> Option<u64> {
     crate::object::object_prototype_intrinsic_bits()
+}
+
+/// `%Object.prototype%` of `owner`'s creation realm, as NaN-boxed bits: the
+/// default parent of a class prototype `owner` (or of class `owner`'s
+/// prototype). The thread realm's (`global_object_prototype_bits`) off host
+/// and while one host realm is published; otherwise the host's allocation
+/// metadata names the realm, as for a `PROTO_ID_DEFAULT` link.
+pub(crate) fn creation_realm_object_prototype_bits(owner: usize) -> Option<u64> {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(addr) =
+        crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(owner)
+    {
+        return Some(crate::value::js_nanbox_pointer(addr as i64).to_bits());
+    }
+    let _ = owner;
+    global_object_prototype_bits()
+}
+
+/// The creation-realm owner of class `class_id`'s prototype: its minted class
+/// function (0 while none is minted: the thread realm answers).
+pub(crate) fn class_realm_owner(class_id: u32) -> usize {
+    crate::object::class_value::class_value_if_minted(class_id).map_or(0, |p| p as usize)
 }
 
 #[cfg(test)]

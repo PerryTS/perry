@@ -54,12 +54,16 @@ pub(super) unsafe fn walk_to_key(
         depth: 0,
     };
     let object_prototype = crate::array::object_prototype_addr_if_resolved();
+    // The `%Object.prototype%` a DEFAULT hop reached: the creation realm's of
+    // the object that hop left (the thread's off-host).
+    let mut default_reached = object_prototype;
     let mut current = recv;
     for depth in 1..=max_depth {
         // `%Object.prototype%` is an immutable-prototype exotic object: its
         // [[Prototype]] is null for its whole life, whatever its shape's
         // identity word says, so reaching it ends the chain.
-        let terminal = depth > 1 && current as usize == object_prototype;
+        let terminal = depth > 1
+            && (current as usize == object_prototype || current as usize == default_reached);
         // `current`'s recorded word, once read for its identity check.
         let mut word = None;
         let pid = if terminal {
@@ -89,7 +93,9 @@ pub(super) unsafe fn walk_to_key(
         let next = if depth == 1 && class_first {
             class_link(recv)?
         } else if pid == PROTO_ID_DEFAULT {
-            object_prototype as *const ObjectHeader
+            default_reached =
+                crate::object::prototype_chain::realm_default_prototype_addr(current as usize);
+            default_reached as *const ObjectHeader
         } else {
             match word {
                 Some(w) => next_from_word(current, w),

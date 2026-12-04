@@ -298,6 +298,8 @@ pub use self::numeric_range::{
     js_array_fill_range_strided_tagged, js_array_numeric_range_add, js_array_numeric_range_add_len,
 };
 pub use self::prototype_addr::scan_prototype_addr_cache_roots_mut;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use self::prototype_addr::note_array_prototype_intrinsic;
 pub(crate) use self::prototype_addr::{
     array_prototype_addr, array_prototype_addr_if_resolved, forget_object_prototype_intrinsic,
     function_prototype_addr, intrinsic_constructor_addr, intrinsic_constructor_addr_if_bound,
