@@ -2002,28 +2002,28 @@ pub use composition::*;
 // (see project_auto_optimize_keepalive_3320 / PR #3320).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_UNION: extern "C" fn(*const SetHeader, f64) -> *mut SetHeader = js_set_union;
+static KEEP_SET_UNION: extern "C-unwind" fn(*const SetHeader, f64) -> *mut SetHeader = js_set_union;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_INTERSECTION: extern "C" fn(*const SetHeader, f64) -> *mut SetHeader =
+static KEEP_SET_INTERSECTION: extern "C-unwind" fn(*const SetHeader, f64) -> *mut SetHeader =
     js_set_intersection;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_DIFFERENCE: extern "C" fn(*const SetHeader, f64) -> *mut SetHeader =
+static KEEP_SET_DIFFERENCE: extern "C-unwind" fn(*const SetHeader, f64) -> *mut SetHeader =
     js_set_difference;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_SYMDIFF: extern "C" fn(*const SetHeader, f64) -> *mut SetHeader =
+static KEEP_SET_SYMDIFF: extern "C-unwind" fn(*const SetHeader, f64) -> *mut SetHeader =
     js_set_symmetric_difference;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_IS_SUBSET: extern "C" fn(*const SetHeader, f64) -> i32 = js_set_is_subset_of;
+static KEEP_SET_IS_SUBSET: extern "C-unwind" fn(*const SetHeader, f64) -> i32 = js_set_is_subset_of;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_IS_SUPERSET: extern "C" fn(*const SetHeader, f64) -> i32 = js_set_is_superset_of;
+static KEEP_SET_IS_SUPERSET: extern "C-unwind" fn(*const SetHeader, f64) -> i32 = js_set_is_superset_of;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_IS_DISJOINT: extern "C" fn(*const SetHeader, f64) -> i32 = js_set_is_disjoint_from;
+static KEEP_SET_IS_DISJOINT: extern "C-unwind" fn(*const SetHeader, f64) -> i32 = js_set_is_disjoint_from;
 
 #[cfg(test)]
 mod tests {

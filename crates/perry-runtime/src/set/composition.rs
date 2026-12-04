@@ -118,7 +118,7 @@ fn backing<'a>(scope: &'a RuntimeHandleScope, set: *const SetHeader) -> RuntimeH
 
 /// Union in insertion order, including new keys from the other iterator.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_set_union(set: *const SetHeader, other: f64) -> *mut SetHeader {
+pub extern "C-unwind" fn js_set_union(set: *const SetHeader, other: f64) -> *mut SetHeader {
     let scope = RuntimeHandleScope::new();
     let set = backing(&scope, set);
     let other = SetRecord::read(&scope, other);
@@ -132,7 +132,7 @@ pub extern "C" fn js_set_union(set: *const SetHeader, other: f64) -> *mut SetHea
 
 /// Intersection in the iteration order of the smaller set-like operand.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_set_intersection(set: *const SetHeader, other: f64) -> *mut SetHeader {
+pub extern "C-unwind" fn js_set_intersection(set: *const SetHeader, other: f64) -> *mut SetHeader {
     let scope = RuntimeHandleScope::new();
     let set = backing(&scope, set);
     let other = SetRecord::read(&scope, other);
@@ -159,7 +159,7 @@ pub extern "C" fn js_set_intersection(set: *const SetHeader, other: f64) -> *mut
 
 /// Difference from a snapshot of the receiver taken after GetSetRecord.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_set_difference(set: *const SetHeader, other: f64) -> *mut SetHeader {
+pub extern "C-unwind" fn js_set_difference(set: *const SetHeader, other: f64) -> *mut SetHeader {
     let scope = RuntimeHandleScope::new();
     let set = backing(&scope, set);
     let other = SetRecord::read(&scope, other);
@@ -184,7 +184,7 @@ pub extern "C" fn js_set_difference(set: *const SetHeader, other: f64) -> *mut S
 
 /// Symmetric difference, comparing each yielded key with the live receiver.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_set_symmetric_difference(set: *const SetHeader, other: f64) -> *mut SetHeader {
+pub extern "C-unwind" fn js_set_symmetric_difference(set: *const SetHeader, other: f64) -> *mut SetHeader {
     let scope = RuntimeHandleScope::new();
     let set = backing(&scope, set);
     let other = SetRecord::read(&scope, other);
@@ -202,7 +202,7 @@ pub extern "C" fn js_set_symmetric_difference(set: *const SetHeader, other: f64)
 
 /// Whether the other set-like object contains each entry of the receiver.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_set_is_subset_of(set: *const SetHeader, other: f64) -> i32 {
+pub extern "C-unwind" fn js_set_is_subset_of(set: *const SetHeader, other: f64) -> i32 {
     let scope = RuntimeHandleScope::new();
     let set = backing(&scope, set);
     let other = SetRecord::read(&scope, other);
@@ -220,7 +220,7 @@ pub extern "C" fn js_set_is_subset_of(set: *const SetHeader, other: f64) -> i32 
 
 /// Whether every key from the other set-like object belongs to the receiver.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_set_is_superset_of(set: *const SetHeader, other: f64) -> i32 {
+pub extern "C-unwind" fn js_set_is_superset_of(set: *const SetHeader, other: f64) -> i32 {
     let scope = RuntimeHandleScope::new();
     let set = backing(&scope, set);
     let other = SetRecord::read(&scope, other);
@@ -239,7 +239,7 @@ pub extern "C" fn js_set_is_superset_of(set: *const SetHeader, other: f64) -> i3
 
 /// Whether the two operands have no common entry.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_set_is_disjoint_from(set: *const SetHeader, other: f64) -> i32 {
+pub extern "C-unwind" fn js_set_is_disjoint_from(set: *const SetHeader, other: f64) -> i32 {
     let scope = RuntimeHandleScope::new();
     let set = backing(&scope, set);
     let other = SetRecord::read(&scope, other);
