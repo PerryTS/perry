@@ -113,7 +113,8 @@ fn declared_class<'a>(module: &'a Module, name: &str) -> Option<&'a perry_hir::C
 /// it returns a value, which could be a RegExp. A dynamic, native or
 /// shadowed parent can construct anything.
 fn constructs_own_instance<'a>(module: &'a Module, mut name: &'a str) -> bool {
-    loop {
+    // A chain longer than the class list is a cycle, which never constructs.
+    for _ in 0..=module.classes.len() {
         let Some(class) = declared_class(module, name) else {
             return false;
         };
@@ -135,6 +136,7 @@ fn constructs_own_instance<'a>(module: &'a Module, mut name: &'a str) -> bool {
             None => return class.extends.is_none(),
         }
     }
+    false
 }
 
 /// A value that can be neither a RegExp nor inherit from one. An instance of
@@ -340,20 +342,18 @@ fn local_facts(module: &Module) -> (HashSet<LocalId>, HashSet<LocalId>) {
         writes(e, &mut open, &mut defs);
         false
     });
-    let mut key_reads: HashSet<LocalId> = defs
-        .iter()
-        .filter(|(_, source)| source.is_none())
-        .map(|(id, _)| *id)
-        .collect();
-    loop {
-        let before = key_reads.len();
-        for (id, source) in &defs {
-            if source.is_some_and(|source| key_reads.contains(&source)) {
-                key_reads.insert(*id);
-            }
+    let mut copies: std::collections::HashMap<LocalId, Vec<LocalId>> = Default::default();
+    let mut work = Vec::new();
+    for (id, source) in &defs {
+        match source {
+            Some(source) => copies.entry(*source).or_default().push(*id),
+            None => work.push(*id),
         }
-        if key_reads.len() == before {
-            break;
+    }
+    let mut key_reads = HashSet::new();
+    while let Some(id) = work.pop() {
+        if key_reads.insert(id) {
+            work.extend(copies.get(&id).into_iter().flatten().copied());
         }
     }
     (&fresh - &open, key_reads)
@@ -670,6 +670,8 @@ mod tests {
     #[test]
     fn regex_unicode_selection_covers_protocol_receivers() {
         for source in [
+            r"class A extends (B as any) {} class B extends A {} function F() {} F.prototype = new B(); console.log(1);",
+            r"class A extends B {} class B extends A {} function F() {} F.prototype = new B(); console.log(1);",
             r"const r: any = /a/; const f = r[process.argv[2]]; const box: any = { m: f }; console.log(box.m('\\p{L}', 'u').test('é'));",
             r"const r: any = /a/; const f = r[process.argv[2]]; const g = f; const box: any = {}; box.m = g; console.log(box.m('\\p{L}', 'u').test('é'));",
             r"function mk(n: string) { const v = (String.prototype as any)[n]; return { v }; } console.log(mk(process.argv[2]).v.call('xa', '(?<α>a)'));",
