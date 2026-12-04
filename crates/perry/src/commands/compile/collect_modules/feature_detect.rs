@@ -1873,8 +1873,6 @@ class C {
         ));
     }
 
-    /// Same corpus for every gate: a class-body-only use of another token-grep
-    /// gate that used to scan init+functions only.
     #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn intl_display_names_and_segmenter_gates_cover_computed_keys() {
@@ -1882,6 +1880,8 @@ class C {
             "const k = 'DisplayNames'; console.log(new (Intl as any)[k](['en'], { type: 'region' }).of('US'));\n",
             "const C = Reflect.get(Intl, 'DisplayNames'); console.log(new C(['en'], { type: 'region' }).of('US'));\n",
             "const { DisplayNames } = Intl; console.log(new DisplayNames(['en'], { type: 'region' }).of('US'));\n",
+            // Deliberate over-approximation: the name alone selects the data.
+            "console.log('DisplayNames');\n",
         ] {
             assert!(detect_for_source(source).uses_intl_display_names, "{source}");
         }
@@ -1892,6 +1892,8 @@ class C {
         assert!(!ctx.uses_intl_display_names && !ctx.uses_intl_segmenter);
     }
 
+    /// Same corpus for every gate: a class-body-only use of another token-grep
+    /// gate that used to scan init+functions only.
     #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn temporal_use_only_inside_a_class_body_enables_the_gate() {
