@@ -1022,6 +1022,11 @@ pub enum Cons {
     /// permuted in place (`reverse`, `copyWithin`): once the length is not
     /// a point it is ⊤ (`Model::arr_len_permuted`).
     LenPermuted { t: Tok },
+    /// The node is a source Array's length node, and token `out` is a copy
+    /// of its indices (rule COPY-LEN, `slice()`, a default-species copy):
+    /// the copy's length follows the source's later growth
+    /// (`Model::arr_copy_len`).
+    CopyLen { out: Tok },
     /// The node is an operand of `+`: `str` ⊇ String when the value may be
     /// a String (or an object, whose ToPrimitive may return one); `num` ⊇
     /// the numeric kinds of its other values (Number for a Number, Boolean,
@@ -1264,6 +1269,7 @@ impl Cons {
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
                 | Cons::LenPermuted { .. }
+                | Cons::CopyLen { .. }
                 | Cons::ElemUndef { .. }
                 | Cons::StoreIndexed { .. }
                 | Cons::RetInto { .. }
@@ -1407,6 +1413,7 @@ impl Cons {
             Cons::Range { .. } => "range",
             Cons::LenIndex { .. } => "lenindex",
             Cons::LenPermuted { .. } => "lenpermuted",
+            Cons::CopyLen { .. } => "copylen",
             Cons::Plus { .. } => "plus",
             Cons::ArrayLenArg { .. } => "arraylenarg",
             Cons::CaseMap { .. } => "casemap",
@@ -1497,6 +1504,7 @@ impl Cons {
             | Cons::IdxOwnKey { .. }
             | Cons::LenIndex { .. }
             | Cons::LenPermuted { .. }
+            | Cons::CopyLen { .. }
             | Cons::IndexHole
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept

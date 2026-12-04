@@ -440,6 +440,7 @@ mod tests {
             of: this(),
             args: Cow::Borrowed(&[]),
             elems: Cow::Borrowed(&[]),
+            indices: false,
         });
         assert!(violations(&[made], true, true).is_empty());
     }

@@ -268,7 +268,7 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
                 .chain(reject.iter())
                 .map(|v| operand(v))
                 .fold(0, |a, b| a | b),
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species { of, args, elems, .. } => {
                 slot(of)
                     | args
                         .iter()
@@ -323,7 +323,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
                 .any(|v| operand(v, slot, this_tok)),
             RealmOperand::Native(_) | RealmOperand::Namespace(_) => false,
             // A species slot names `this` (`interpretable`).
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species { of, args, elems, .. } => {
                 this_tok
                     || slot(of)
                     || args.iter().any(|a| operand(a, slot, this_tok))
@@ -691,7 +691,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmEffect::Escapes(s) => slot(s),
             RealmEffect::AsyncResource(s) => slot(s),
             RealmEffect::Returns(RealmOperand::Bound) => true,
-            RealmEffect::Returns(RealmOperand::Species { of, args, elems }) => {
+            RealmEffect::Returns(RealmOperand::Species { of, args, elems, .. }) => {
                 of.root == RealmSlotRoot::This
                     && of.steps.is_empty()
                     && args.iter().all(operand)
@@ -1525,10 +1525,36 @@ impl Run {
             // builtin's array holds `elems`; a program species constructor
             // is constructed with `args` and takes them as well. A species
             // slot names `this`, so a constructor declaration has no t.
-            RealmOperand::Species { args, elems, .. } => {
+            RealmOperand::Species {
+                args,
+                elems,
+                indices,
+                ..
+            } => {
                 let elems: Vec<RealmOperand> =
                     elems.iter().cloned().map(RealmOperand::Slot).collect();
-                let out = self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], true);
+                // `indices` (`map`, 23.1.3.21) on an Array: the default
+                // result is ArrayCreate(len) with an element at each index
+                // the receiver has, so it is born dense with the receiver's
+                // holes and length (rule COPY-LEN).
+                let out = match self.t.filter(|&t| *indices && m.is_arr(t)) {
+                    Some(t) => {
+                        let out = site_dense_arr_result(m, self.call, self.need);
+                        let ofa = m.field_any(out);
+                        for e in &elems {
+                            let v = self.operand(m, e);
+                            m.edge(v, ofa);
+                        }
+                        if !m.copy_holes_sabotage {
+                            let src_holes = m.hole(t);
+                            let out_holes = m.hole(out);
+                            m.edge(src_holes, out_holes);
+                        }
+                        m.arr_copy_len(out, t);
+                        out
+                    }
+                    None => self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], true),
+                };
                 if let Some(t) = self.t {
                     let args = args.iter().map(|a| self.operand(m, a)).collect();
                     super::collections::species_from(m, out, t, self.call, Some(args));

@@ -167,6 +167,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ElemUndef { .. }
         | Cons::LenIndex { .. }
         | Cons::LenPermuted { .. }
+        | Cons::CopyLen { .. }
         | Cons::ArrayLenArg { .. }
         | Cons::CaseMap { .. }
         | Cons::ConsoleFormat { .. }
