@@ -1094,6 +1094,14 @@ impl Model {
                 }
                 self.given_prototype(t, src);
             }
+            // Rule PROTO-SET: a computed key known to spell `"__proto__"`
+            // makes an own property only where the setter may not run, as
+            // the named store does (`realm_set_skip`); its shaped store
+            // writes no `__proto__` field (`key_store_node`).
+            if key.is_any() {
+                let pk = Key::Named(self.atom("__proto__"));
+                self.store_into(t, pk, src, site);
+            }
         }
         if t == TOP {
             // DECISIONS 149b: ⊤ reached from the receiver is the reader's.

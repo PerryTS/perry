@@ -210,8 +210,15 @@ impl Model {
             let numeric = self.numeric_field(t);
             self.edge(n, numeric);
         }
+        // Rule PROTO-SET: a [[Set]] under `"__proto__"` runs the
+        // `%Object.prototype%` setter and makes no own property (ECMA-262
+        // B.2.2.1.2); where it may make one, the key is known to spell it
+        // and `store_into` stores under the name (`realm_set_skip`).
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
-            if self.key_may_name(key, a) && !self.final_class_proto(t, a) {
+            if self.key_may_name(key, a)
+                && !self.final_class_proto(t, a)
+                && !self.is_proto_key(Key::Named(a))
+            {
                 let f = self.field(t, a);
                 self.edge(n, f);
             }
@@ -241,7 +248,8 @@ impl Model {
         let Some(v) = self.shaped_of.get(&t).cloned() else {
             return;
         };
-        let fixed = self.final_class_proto(t, a);
+        // Rule PROTO-SET (`key_store_node`): no shaped store writes `__proto__`.
+        let fixed = self.final_class_proto(t, a) || self.is_proto_key(Key::Named(a));
         for (s, w, store) in v {
             if self.key_may_name(Key::Any(s), a) {
                 match store {
