@@ -309,8 +309,7 @@ pub extern "C" fn js_node_stream_method_raw_listeners(stream_handle: i64, event:
 }
 
 pub(super) fn is_callable_value(value: f64) -> bool {
-    let raw = super::raw_ptr_from_value(value);
-    raw >= 0x10000 && !crate::closure::get_valid_func_ptr(raw as *const ClosureHeader).is_null()
+    crate::proxy_hooks::proxy_wraps_callable(value)
 }
 
 pub(super) fn add_stream_listener_for_event(stream: f64, event: f64, cb: f64) {

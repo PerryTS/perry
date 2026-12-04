@@ -126,3 +126,22 @@ for (const [register, insert] of [["on", "push"], ["prependListener", "unshift"]
     assert.equal(assigned.event, cb);
     assert.equal(ee._eventsCount, 1);
 }
+
+// A callable Proxy in the live event map selects the function pair arm.
+{
+    const ee: any = new EventEmitter();
+    let sets = 0;
+    let pushes = 0;
+    const previous = new Proxy(function previous() {}, {
+        get(target, key, receiver) {
+            if (key === 'push') return () => { pushes++; };
+            return Reflect.get(target, key, receiver);
+        },
+    });
+    Object.defineProperty(ee._events, 'socket', {
+        get() { return previous; },
+        set(value) { sets++; },
+    });
+    ee.on('socket', () => {});
+    if (sets !== 1 || pushes !== 0) throw new Error('callable proxy registration');
+}
