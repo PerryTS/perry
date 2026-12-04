@@ -10,9 +10,9 @@ use super::*;
 
 /// Returns the app's Documents directory path as a NaN-boxed string.
 /// Used by hone-ide's paths.ts for persistent storage on iOS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_get_documents_dir() -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
         fn js_nanbox_string(ptr: i64) -> f64;
     }
@@ -42,7 +42,7 @@ pub extern "C" fn hone_get_documents_dir() -> f64 {
 }
 
 /// Wrapper for Perry codegen (some declare functions use __wrapper_ prefix).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_get_documents_dir() -> f64 {
     hone_get_documents_dir()
 }
@@ -51,7 +51,7 @@ pub extern "C" fn __wrapper_hone_get_documents_dir() -> f64 {
 // Native iOS WebSocket (bypasses tokio which doesn't work on iOS)
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_connect(url_ptr: i64) -> f64 {
     // Log to file for debugging (Perry GUI apps don't show stderr)
     use std::io::Write;
@@ -71,7 +71,7 @@ pub extern "C" fn hone_ws_connect(url_ptr: i64) -> f64 {
     }
     websocket::connect(url_ptr as *const u8)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_connect(url_nanboxed: f64) -> f64 {
     // Wrapper called with f64 NaN-boxed string — extract pointer
     let ptr = perry_runtime::js_get_string_pointer_unified(url_nanboxed);
@@ -90,48 +90,48 @@ pub extern "C" fn __wrapper_hone_ws_connect(url_nanboxed: f64) -> f64 {
     hone_ws_connect(ptr)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_is_open(handle: f64) -> f64 {
     websocket::is_open(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_is_open(handle: f64) -> f64 {
     websocket::is_open(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_send(handle: f64, msg_ptr: i64) {
     websocket::send(handle, msg_ptr as *const u8)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_send(handle: f64, msg_nanboxed: f64) {
     let ptr = perry_runtime::js_get_string_pointer_unified(msg_nanboxed);
     hone_ws_send(handle, ptr)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_receive(handle: f64) -> f64 {
     websocket::receive(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_receive(handle: f64) -> f64 {
     websocket::receive(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_message_count(handle: f64) -> f64 {
     websocket::message_count(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_message_count(handle: f64) -> f64 {
     websocket::message_count(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_close(handle: f64) {
     websocket::close(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_close(handle: f64) {
     websocket::close(handle)
 }

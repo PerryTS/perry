@@ -2,7 +2,7 @@
 //! crate.
 //!
 //! The one-shot codecs (`gzipSync`/`deflateSync`/…) live in `perry-ext-zlib`
-//! (a `#[no_mangle]` C-ABI crate, see `well_known_bindings.toml`). That crate
+//! (a `#[unsafe(no_mangle)]` C-ABI crate, see `well_known_bindings.toml`). That crate
 //! has no access to Perry's by-name object reader or the RangeError-throwing
 //! machinery, so it calls back into this helper to resolve + validate the
 //! `level` option (#2935). Keeping validation here means an invalid `level`
@@ -17,7 +17,7 @@
 /// default level (`6`) is returned. Node's `Z_DEFAULT_COMPRESSION` (`-1`) maps
 /// to the same default. A `level` outside `-1..=9` throws
 /// `RangeError [ERR_OUT_OF_RANGE]` before any compression runs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_resolve_level(opts: f64) -> i32 {
     const DEFAULT_LEVEL: i32 = 6;
 
@@ -73,7 +73,7 @@ pub extern "C" fn js_zlib_resolve_level(opts: f64) -> i32 {
 ///
 /// The ext-zlib crate can't reach Perry's number/string typing or the
 /// `js_throw` machinery, so it calls back here just like `js_zlib_resolve_level`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_validate_params(level: f64, strategy: f64) -> i32 {
     const DEFAULT_LEVEL: i32 = 6;
 
@@ -216,13 +216,13 @@ fn validate_option_chunk_size(value: f64) -> f64 {
 /// A present `dictionary` must have a public Buffer/TypedArray/DataView or
 /// ArrayBuffer brand. Valid dictionaries still follow the deferred-application
 /// warning path; validation does not apply a preset dictionary to the codec.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_validate_options(opts: f64, min_window_bits: i32) {
     validate_codec_options(opts, min_window_bits, true);
 }
 
 /// Validate once and retain the dictionary selected by that property read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_deflate_options(opts: f64, min_window_bits: i32) -> f64 {
     validate_codec_options(opts, min_window_bits, false)
 }
@@ -283,7 +283,7 @@ fn validate_codec_options(opts: f64, min_window_bits: i32, warn_dictionary: bool
 
 /// Zstd one-shot calls previously ignored other codec options. Read only the
 /// dictionary here; do not impose DEFLATE ranges or extra property reads.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_zstd_dictionary(opts: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -293,7 +293,7 @@ pub extern "C" fn js_zlib_zstd_dictionary(opts: f64) -> f64 {
 }
 
 /// Capture Brotli's dictionary without applying DEFLATE option ranges.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_brotli_dictionary(opts: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -303,7 +303,7 @@ pub extern "C" fn js_zlib_brotli_dictionary(opts: f64) -> f64 {
 }
 
 /// Resolve the encoder quality after the caller has copied dictionary bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_brotli_quality(opts: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -321,7 +321,7 @@ pub extern "C" fn js_zlib_brotli_quality(opts: f64) -> i32 {
 /// Whether a Brotli decoder accepts large-window streams (window up to 1 GiB).
 /// RFC 7932 caps the window at 16 MiB; like Node, only an explicit nonzero
 /// `params[BROTLI_DECODER_PARAM_LARGE_WINDOW]` (parameter 1) opts out of that cap.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_brotli_large_window(opts: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -387,7 +387,7 @@ fn gzip_range(value: f64, name: &str, min: i64, max: i64, default: f64) -> f64 {
 
 /// Snapshot only the synchronous decoder's completion policy. The caller roots
 /// data/options across these getter reads and copies dictionaries beforehand.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_decode_completion_options(opts: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -413,7 +413,7 @@ pub extern "C" fn js_zlib_decode_completion_options(opts: f64) -> i32 {
 }
 
 /// Resolve only Brotli one-shot output policy; do not reorder shared validators.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_brotli_max_output_length(opts: f64) -> usize {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -448,7 +448,7 @@ fn gzip_option_record(entries: &[(&str, f64)]) -> f64 {
 
 /// Sync DEFLATE captures codec values before the real Transform spread.
 /// The caller copies the selected dictionary before any later getter runs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_sync_codec_options(opts: f64, min_window_bits: i32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -491,7 +491,7 @@ pub extern "C" fn js_zlib_sync_codec_options(opts: f64, min_window_bits: i32) ->
 
 /// Complete the actual option spread, then retain the last info read once.
 /// Internal records contain data fields only; copying them cannot invoke JS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_sync_finish_options(opts: f64, codec: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -529,7 +529,7 @@ static KEEP_JS_ZLIB_SYNC_FINISH_OPTIONS: extern "C" fn(f64, f64) -> f64 =
 /// Capture FIRST validated codec values before native codec initialization.
 /// The returned traced record also retains the selected dictionary; accepting
 /// it still does not apply a preset dictionary to the compression backend.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_gzip_codec_options(opts: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -573,7 +573,7 @@ pub extern "C" fn js_zlib_gzip_codec_options(opts: f64) -> f64 {
 }
 
 /// Enter ZlibBase only AFTER the same codec has a traced engine owner.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_gzip_base_options(opts: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -608,7 +608,7 @@ pub extern "C" fn js_zlib_gzip_base_options(opts: f64) -> f64 {
 /// spread. No fixed getter schedule or cached simulation of CopyDataProperties.
 /// Phase zero returns the (possibly normalized) source for post-Transform reads;
 /// phase one returns the real `{ autoDestroy: true, ...opts }` argument.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_gzip_transform_options(opts: f64, phase: i32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -689,7 +689,7 @@ static KEEP_JS_ZLIB_GZIP_TRANSFORM_OPTIONS: extern "C" fn(f64, i32) -> f64 =
 /// already perform this check inside `codec_bytes`; this shared helper lets the
 /// out-of-tree `perry-ext-zlib` codecs (used by the auto-optimize build) reject
 /// the same inputs without duplicating the runtime's value typing.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_validate_buffer_arg(data_bits: i64) {
     let value = f64::from_bits(data_bits as u64);
     let jv = crate::value::JSValue::from_bits(value.to_bits());
@@ -719,7 +719,7 @@ pub extern "C" fn js_zlib_validate_buffer_arg(data_bits: i64) {
 
 /// Validate CRC32's data before its optional uint32 seed, without copying data.
 /// Unlike the other codecs, CRC32 accepts views but not an ArrayBuffer itself.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_validate_crc32_args(data: f64, seed: f64) -> u32 {
     // CRC32 accepts public view brands, not every BufferHeader storage cell.
     if !crate::value::JSValue::from_bits(data.to_bits()).is_any_string()
@@ -742,7 +742,7 @@ pub extern "C" fn js_zlib_validate_crc32_args(data: f64, seed: f64) -> u32 {
 /// (`gzip(data, cb)`, `gunzip(data, cb)`, `brotliDecompress(data, cb)`, ...).
 /// Node throws synchronously before queuing codec work when the callback is
 /// missing or not callable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_validate_callback(callback: f64) -> i64 {
     crate::fs::validate::validate_required_callback("callback", callback) as i64
 }
@@ -780,7 +780,7 @@ static KEEP_JS_ZLIB_VALIDATE_CALLBACK: extern "C" fn(f64) -> i64 = js_zlib_valid
 
 /// Read a stream sizing option before entering the external codec's mutex.
 /// This helper also validates the Readable/Writable high-water marks.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_stream_option(opts: f64, which: i32) -> usize {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -839,7 +839,7 @@ pub extern "C" fn js_zlib_stream_option(opts: f64, which: i32) -> usize {
 #[used(compiler)]
 static KEEP_JS_ZLIB_STREAM_OPTION: extern "C" fn(f64, i32) -> usize = js_zlib_stream_option;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_stream_error(
     message: *const u8,
     len: usize,
@@ -861,7 +861,7 @@ pub unsafe extern "C" fn js_zlib_stream_error(
 static KEEP_JS_ZLIB_STREAM_ERROR: unsafe extern "C" fn(*const u8, usize, i32) -> f64 =
     js_zlib_stream_error;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_is_callback(value: f64) -> i32 {
     let addr = crate::value::addr_class::object_ref_addr(value);
     (crate::value::addr_class::is_above_handle_band(addr)

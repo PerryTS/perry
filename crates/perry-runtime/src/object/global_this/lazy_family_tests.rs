@@ -324,10 +324,13 @@ const B2_LAZY: &[&str] = &[
     "ReadableByteStreamController",
     "ReadableStreamBYOBReader",
     "ReadableStreamBYOBRequest",
+    "WritableStreamDefaultController",
+    "WritableStreamDefaultWriter",
+    "TransformStreamDefaultController",
 ];
 
-/// RSTREAM A2: every Web Streams readable family, the byte-stream ones
-/// included, is an external family: its members are the streams provider's,
+/// RSTREAM A2: every Web Streams family, the byte-stream, writable and
+/// transform ones included, is an external family: its members are the streams provider's,
 /// so no stream code is linked into a program that never reaches one.
 #[test]
 fn readable_stream_families_are_external() {
@@ -338,6 +341,11 @@ fn readable_stream_families_are_external() {
         "ReadableByteStreamController",
         "ReadableStreamBYOBReader",
         "ReadableStreamBYOBRequest",
+        "WritableStream",
+        "WritableStreamDefaultController",
+        "WritableStreamDefaultWriter",
+        "TransformStream",
+        "TransformStreamDefaultController",
     ] {
         let declaration = crate::object::BuiltinConstructorIdentity::for_name(name)
             .unwrap_or_else(|| panic!("{name} is not a builtin constructor"))
@@ -470,6 +478,55 @@ fn lazy_interface_children_link_to_their_parent_in_their_birth() {
             "{child} inherits the {parent} constructor"
         );
     }
+}
+
+/// `Object.getPrototypeOf` of an unborn lazy interface child births it, so it
+/// answers the parent constructor the birth links.
+#[test]
+fn unborn_lazy_child_constructor_reports_its_parent() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    js_get_global_this();
+    for (child, parent) in [("CustomEvent", "Event"), ("MessageEvent", "Event")] {
+        let child_id = crate::object::BuiltinConstructorIdentity::for_name(child).unwrap();
+        assert_eq!(
+            crate::array::intrinsic_prototype_addr_if_bound(child_id),
+            0,
+            "{child} is unborn"
+        );
+        let ctor = js_get_global_this_builtin_value(child.as_ptr(), child.len());
+        let parent_ctor = js_get_global_this_builtin_value(parent.as_ptr(), parent.len());
+        assert_eq!(
+            crate::object::js_object_get_prototype_of(ctor).to_bits(),
+            parent_ctor.to_bits(),
+            "Object.getPrototypeOf({child}) === {parent}"
+        );
+    }
+}
+
+/// An unborn lazy interface child's `__proto__` and its parent's statics read
+/// through the link its birth makes, as `Object.getPrototypeOf` does.
+#[test]
+fn unborn_lazy_child_reads_reach_its_parent() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    js_get_global_this();
+    let read = |name: &str, key: &str| {
+        let ctor = js_get_global_this_builtin_value(name.as_ptr(), name.len());
+        js_object_get_field_by_name_f64(
+            crate::value::js_nanbox_get_pointer(ctor) as *const ObjectHeader,
+            crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32),
+        )
+    };
+    let event = js_get_global_this_builtin_value("Event".as_ptr(), 5);
+    assert_eq!(
+        read("CustomEvent", "AT_TARGET"),
+        2.0,
+        "CustomEvent.AT_TARGET"
+    );
+    assert_eq!(
+        read("MessageEvent", "__proto__").to_bits(),
+        event.to_bits(),
+        "MessageEvent.__proto__ === Event"
+    );
 }
 
 /// Two-phase realm, stage 1: the "realm complete" predicate is false on a

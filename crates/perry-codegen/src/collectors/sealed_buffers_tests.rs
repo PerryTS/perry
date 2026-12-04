@@ -13,7 +13,7 @@ fn stmt_may_expose(stmt: &Stmt, id: u32) -> bool {
 }
 
 fn let_stmt(id: u32, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -347,6 +347,7 @@ fn an_exposure_in_a_closure_or_another_function_is_remote() {
     // const a = ...; a.buffer;           (own body: late)
     // const b = ...; () => b.buffer;     (closure: remote)
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 99,
         params: vec![],

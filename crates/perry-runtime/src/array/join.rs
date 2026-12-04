@@ -777,7 +777,7 @@ fn join_values(
 
 /// Join array elements into one GC-managed StringHeader, writing pieces
 /// directly into its payload instead of assembling a Rust String first.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_join(
     arr: *const ArrayHeader,
     separator: *const StringHeader,
@@ -824,7 +824,7 @@ pub extern "C" fn js_array_join(
     join_values(arr, separator, length, exotic)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_join_value(
     arr: *const ArrayHeader,
     separator_value: f64,

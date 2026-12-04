@@ -387,7 +387,7 @@ fn private_evaluation_brand_matches(
     Some(private_evaluation_brand_is(obj, expected))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_brand_check(
     obj: f64,
     brand_owner: f64,
@@ -563,7 +563,7 @@ mod instance_ancestor_evaluation_brand_tests {
 // brand. Capture that environment at creation, with the receiver fallback used
 // by directly compiled method calls. The existing stack scanner and exception
 // savepoints root and unwind restored environments.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_lexical_brand_capture(receiver: f64, is_static: i32) -> f64 {
     // Static dispatch keeps its lexical owner separately from explicit this.
     // Prefer it only for static members: an instance generator created from a
@@ -583,14 +583,14 @@ pub extern "C" fn js_private_lexical_brand_capture(receiver: f64, is_static: i32
 /// Compiled code (a generator continuation's prologue) opens the lexical
 /// environment for its whole body; the entry belongs to the caller's frame
 /// (`caller_frame_mark`), which pops it in a `finally`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_private_lexical_brand_push(brand: f64) -> f64 {
     private_lexical_brand_push_at(crate::exception::caller_frame_mark(), brand);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_lexical_brand_pop() -> f64 {
     private_lexical_brand_pop();
     f64::from_bits(crate::value::TAG_UNDEFINED)

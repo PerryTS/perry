@@ -342,20 +342,8 @@ pub(in crate::emit) fn path_operands(expr: &Expr) -> Option<(&'static str, Vec<&
         operands
     }
     match expr {
-        Expr::PathJoin(..) => Some((
-            "path_join",
-            chain(expr, |e| match e {
-                Expr::PathJoin(a, b) => Some((a, b)),
-                _ => None,
-            }),
-        )),
-        Expr::PathWin32Join(..) => Some((
-            "path_win32_join",
-            chain(expr, |e| match e {
-                Expr::PathWin32Join(a, b) => Some((a, b)),
-                _ => None,
-            }),
-        )),
+        Expr::PathJoin(args) => Some(("path_join", args.iter().collect())),
+        Expr::PathWin32Join(args) => Some(("path_win32_join", args.iter().collect())),
         Expr::PathResolve(p) => Some((
             "path_resolve",
             chain(p, |e| match e {

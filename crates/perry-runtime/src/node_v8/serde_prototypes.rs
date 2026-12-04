@@ -26,7 +26,7 @@ fn receiver(this: JsThis, serializer: bool) -> f64 {
 }
 
 macro_rules! method {
-    ($name:ident, $helper:ident, $serializer:expr $(, $arg:ident)*) => {
+    ($name:ident, $helper:ident, $serializer:expr_2021 $(, $arg:ident)*) => {
         unsafe extern "C-unwind" fn $name(_: *const ClosureHeader, this: JsThis $(, $arg: f64)*) -> f64 {
             super::$helper(receiver(this, $serializer) $(, $arg)*)
         }
@@ -49,6 +49,25 @@ method!(
     v8_deserializer_read_raw_bytes,
     false,
     length
+);
+method!(
+    serializer_transfer_array_buffer,
+    v8_serializer_transfer_array_buffer,
+    true,
+    id,
+    buffer
+);
+method!(
+    deserializer_transfer_array_buffer,
+    v8_deserializer_transfer_array_buffer,
+    false,
+    id,
+    buffer
+);
+method!(
+    get_wire_format_version,
+    v8_deserializer_get_wire_format_version,
+    false
 );
 
 pub(super) unsafe fn attach(name: &str, constructor: f64) -> f64 {
@@ -91,6 +110,11 @@ pub(super) unsafe fn attach(name: &str, constructor: f64) -> f64 {
                 crate::fn_info!(unwind write_raw_bytes, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
+            (
+                "transferArrayBuffer",
+                crate::fn_info!(unwind serializer_transfer_array_buffer, 2; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                0,
+            ),
         ],
         "Deserializer" => vec![
             (
@@ -122,6 +146,16 @@ pub(super) unsafe fn attach(name: &str, constructor: f64) -> f64 {
                 "readRawBytes",
                 crate::fn_info!(unwind read_raw_bytes, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
+            ),
+            (
+                "transferArrayBuffer",
+                crate::fn_info!(unwind deserializer_transfer_array_buffer, 2; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                0,
+            ),
+            (
+                "getWireFormatVersion",
+                crate::fn_info!(unwind get_wire_format_version, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                0,
             ),
         ],
         "DefaultSerializer" | "DefaultDeserializer" => {

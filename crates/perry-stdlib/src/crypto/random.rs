@@ -2,155 +2,31 @@ use super::*;
 
 use perry_runtime::validators::{validate_integer, validate_string};
 
-/// Issue #2013 — Node throws on `crypto.randomBytes` for the same
-/// bad-input shapes the fs/process surface already covers: a
-/// non-number (`{}`, `'abc'`, `true`) raises `TypeError
-/// [ERR_INVALID_ARG_TYPE]`, and any number outside `[0, 2^31 - 1]`
-/// (negative, fractional, NaN/Infinity) raises `RangeError
-/// [ERR_OUT_OF_RANGE]`. The codegen passes the full NaN-boxed bits
-/// as f64, so a JS pointer-tagged `{}` arrives here as a NaN that
-/// the legacy `size as usize` silently truncated to 0 — making the
-/// call return an empty buffer instead of throwing.
+/// The `crypto.randomBytes` size check (perry-runtime
+/// `random_bytes_size`), shared by the hex form.
 fn validate_random_bytes_size(size: f64) -> usize {
-    let jv = JSValue::from_bits(size.to_bits());
-    if !jv.is_number() {
-        let message = format!(
-            "The \"size\" argument must be of type number. Received {}",
-            perry_runtime::fs::validate::describe_received(size)
-        );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    }
-    let n = size;
-    // Node truncates a fractional `randomBytes(1.5)` to 1 (no throw)
-    // but rejects NaN/Infinity/negative/out-of-range with
-    // ERR_OUT_OF_RANGE — fractional integers are NOT in the reject set.
-    if !n.is_finite() || n < 0.0 || n > i32::MAX as f64 {
-        let received = if n.is_nan() {
-            "NaN".to_string()
-        } else if n.is_infinite() {
-            if n.is_sign_negative() {
-                "-Infinity".to_string()
-            } else {
-                "Infinity".to_string()
-            }
-        } else {
-            format!("{}", n)
-        };
-        let message = format!(
-            "The value of \"size\" is out of range. It must be >= 0 && <= 2147483647. Received {}",
-            received
-        );
-        perry_runtime::fs::validate::throw_range_error_with_code(&message);
-    }
-    n as usize
+    perry_runtime::object::native_module_crypto_random::random_bytes_size(size)
 }
 
 /// Generate random bytes and return as a Buffer
-/// crypto.randomBytes(size) -> Buffer
-#[no_mangle]
-#[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
+/// crypto.randomBytes(size) -> Buffer (perry-runtime `random_bytes_buffer`)
+#[unsafe(no_mangle)]
 pub extern "C" fn js_crypto_random_bytes_buffer(
     size: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    perry_runtime::census_inputs! {
-        return perry_runtime::snap_census::input_call(
-            "random.crypto.bytes",
-            &format!("{:?}", (size,)),
-            || {
-                perry_runtime::effect!(host_read, random);
-                let size = validate_random_bytes_size(size);
-                let (value, pin) = perry_runtime::buffer::bytes::new_bytes(
-                    perry_runtime::buffer::bytes::Brand::Buffer,
-                    size,
-                    perry_runtime::buffer::bytes::Init::Uninit,
-                );
-                unsafe {
-                    rand::rng()
-                        .fill_bytes(std::slice::from_raw_parts_mut(pin.as_mut_ptr(), pin.len()));
-                    perry_runtime::census_inputs! {
-                    perry_runtime::snap_census::record_input_value(
-                        "crypto.random.bytes",
-                        &std::slice::from_raw_parts(pin.as_ptr(), pin.len()).to_vec(),
-                    ); }
-                }
-                JSValue::from_bits(value.to_bits())
-                    .as_pointer::<perry_runtime::buffer::BufferHeader>()
-                    .cast_mut()
-            },
-        );
-    }
-
-    // On the linux instrumented cohort the census arm above returns, leaving
-    // this tail unreachable there; on every other configuration it is the only
-    // live path. Both states are intentional.
-    #[allow(unreachable_code)]
-    #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
-    {
-        perry_runtime::effect!(host_read, random);
-        let size = validate_random_bytes_size(size);
-        let (value, pin) = perry_runtime::buffer::bytes::new_bytes(
-            perry_runtime::buffer::bytes::Brand::Buffer,
-            size,
-            perry_runtime::buffer::bytes::Init::Uninit,
-        );
-        unsafe {
-            rand::rng().fill_bytes(std::slice::from_raw_parts_mut(pin.as_mut_ptr(), pin.len()));
-            perry_runtime::census_inputs! {
-            perry_runtime::snap_census::record_input_value(
-                "crypto.random.bytes",
-                &std::slice::from_raw_parts(pin.as_ptr(), pin.len()).to_vec(),
-            ); }
-        }
-        JSValue::from_bits(value.to_bits())
-            .as_pointer::<perry_runtime::buffer::BufferHeader>()
-            .cast_mut()
-    }
+    perry_runtime::object::native_module_crypto_random::random_bytes_buffer(size)
 }
 
-/// `crypto.randomBytes(size, callback)` — callback form.
-///
-/// Node runs `randomBytes` on the libuv threadpool, so the `(err, buffer)`
-/// callback fires on a LATER event-loop iteration (one macrotask hop), never
-/// synchronously. Perry generates the bytes synchronously but must preserve
-/// that timing: schedule the callback via `setImmediate` instead of calling it
-/// inline. Resolving it synchronously let an `await`ing caller continue a
-/// macrotask early — e.g. Auth.js generates its CSRF token with async
-/// `randomBytes`, so a Next.js Server Component's `await auth()` completed one
-/// event-loop iteration ahead of Node, reordering the React Flight (RSC) rows
-/// of the streamed response. The bytes are still produced eagerly; only the
-/// callback dispatch is deferred.
-#[no_mangle]
+/// `crypto.randomBytes(size, callback)`, the callback form (perry-runtime
+/// `random_bytes_async`: the callback is scheduled, never called inline).
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_random_bytes_async(size: f64, callback_bits: f64) -> f64 {
-    perry_runtime::effect!(host_read, random);
-    let buf = js_crypto_random_bytes_buffer(size);
-    let value = if buf.is_null() {
-        f64::from_bits(JSValue::undefined().bits())
-    } else {
-        f64::from_bits(JSValue::pointer(buf as *const u8).bits())
-    };
-    // Only a genuine closure is a schedulable callback. The timer queue
-    // reinterprets the i64 as `*const ClosureHeader` and calls it with no
-    // validation, so a bare `is_pointer()` check is not enough: a non-function
-    // POINTER value (a plain object or array passed as the callback —
-    // `randomBytes(n, {})`, which Node rejects with ERR_INVALID_CALLBACK) would
-    // pass it and be miscast as a closure, then dereferenced when the timer
-    // fires. Gate on `is_closure_ptr` (the CLOSURE_MAGIC + heap-range probe used
-    // by every other node-style-callback site) so a non-callable argument is a
-    // safe no-op instead. `is_closure_ptr` self-rejects the whole handle band
-    // and any non-heap address, so a primitive/undefined callback is covered
-    // without a separate magnitude floor.
-    let cb_ptr = perry_runtime::value::js_nanbox_get_pointer(callback_bits);
-    if perry_runtime::closure::is_closure_ptr(cb_ptr as usize) {
-        let err = f64::from_bits(JSValue::null().bits());
-        let args = [err, value];
-        perry_runtime::timer::schedule_native_callback(cb_ptr, &args, "RANDOMBYTESREQUEST");
-    }
-    f64::from_bits(JSValue::undefined().bits())
+    perry_runtime::object::native_module_crypto_random::random_bytes_async(size, callback_bits)
 }
 
 /// Generate random bytes and return as hex string
 /// crypto.randomBytes(size).toString('hex') -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub extern "C" fn js_crypto_random_bytes_hex(size: f64) -> *mut StringHeader {
     perry_runtime::census_inputs! {
@@ -197,7 +73,7 @@ pub extern "C" fn js_crypto_random_bytes_hex(size: f64) -> *mut StringHeader {
 /// #10523: served from the crypto uuid module's per-thread entropy cache (one
 /// `getrandom` per 128 UUIDs, like Node) unless the caller passes
 /// `{ disableEntropyCache: true }`, which draws fresh OS entropy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub unsafe extern "C" fn js_crypto_random_uuid(options_bits: f64) -> *mut StringHeader {
     perry_runtime::census_inputs! {
@@ -251,7 +127,7 @@ pub unsafe extern "C" fn js_crypto_random_uuid(options_bits: f64) -> *mut String
 /// per spec. `crypto.randomUUIDv7([options])` -> string (#2550). The
 /// optional `options` object (Node's `{ disableEntropyCache }`) is
 /// accepted for shape parity but does not change the generated value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub extern "C" fn js_crypto_random_uuidv7() -> *mut StringHeader {
     perry_runtime::census_inputs! {
@@ -374,7 +250,7 @@ fn validate_random_int_arg(value: f64, arg_name: &str) -> i64 {
 
 /// `crypto.randomInt(max)` / `crypto.randomInt(min, max)` synchronous form.
 /// Returns a uniformly distributed integer in `[min, max)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub extern "C" fn js_crypto_random_int(min_bits: f64, max_bits: f64) -> f64 {
     perry_runtime::census_inputs! {
@@ -469,7 +345,7 @@ unsafe fn crypto_hash_one_shot(alg_ptr: i64, data: f64, encoding: Option<f64>) -
 /// # Safety
 /// `method_ptr`/`args_ptr` must be valid for their stated lengths (the runtime
 /// passes the live method name and call-arg buffer).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_native_dispatch(
     method_ptr: *const u8,
     method_len: usize,
@@ -508,8 +384,13 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         }
     };
     match method {
-        "__adopt_hash_prototype" | "__adopt_hmac_prototype" => {
-            super::hash_handles::adopt_digest_prototype(method == "__adopt_hmac_prototype", arg(0));
+        "__adopt_hash_prototype" | "__adopt_hmac_prototype" | "__adopt_mac_prototype" => {
+            let family = match method {
+                "__adopt_hash_prototype" => &super::hash_handles::HASH_FAMILY,
+                "__adopt_hmac_prototype" => &super::hash_handles::HMAC_FAMILY,
+                _ => &super::hash_handles::MAC_FAMILY,
+            };
+            super::hash_handles::adopt_digest_prototype(family, arg(0));
             undefined
         }
         "convertKey" => js_crypto_ecdh_convert_key(arg(0), arg(1), arg(2), arg(3), arg(4)),
@@ -550,17 +431,13 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "decapsulate" => pointer_value(js_crypto_decapsulate(arg(0), arg(1)) as *mut u8),
         "randomUUID" => f64::from_bits(JSValue::string_ptr(js_crypto_random_uuid(arg(0))).bits()),
         "randomUUIDv7" => f64::from_bits(JSValue::string_ptr(js_crypto_random_uuidv7()).bits()),
-        // `crypto.randomBytes(size[, callback])`. Reached as a VALUE (named
-        // import / `util.promisify(crypto.randomBytes)`). The 2-arg async form
-        // must invoke `(err, buf)`; without the callback branch the
-        // promisified call returned the buffer synchronously and never
-        // settled, so the awaiting Promise hung. The 1-arg sync form returns
-        // the Buffer directly, matching Node.
-        "randomBytes" if args_len >= 2 => js_crypto_random_bytes_async(arg(0), arg(1)),
-        "randomBytes" => {
-            let buf = js_crypto_random_bytes_buffer(arg(0));
-            f64::from_bits(JSValue::pointer(buf as *const u8).bits())
-        }
+        // `crypto.randomBytes(size[, callback])` reached as a VALUE: the
+        // runtime's body, which its namespace dispatch arm calls.
+        "randomBytes" => perry_runtime::object::native_module_crypto_random::random_bytes_call(
+            arg(0),
+            arg(1),
+            args_len as usize,
+        ),
         "generateKeyPair" => js_crypto_generate_key_pair_async(str_ptr(0), arg(1), arg(2)),
         "generateKeyPairSync" => {
             let pair = js_crypto_generate_key_pair_sync_named(str_ptr(0), arg(1));
@@ -624,6 +501,9 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // object. Without these arms they fell to `_ => undefined`, and
         // undici's `cryptoHashes.length` threw at module init.
         "getHashes" => pointer_value(js_crypto_get_hashes() as *mut u8),
+        "getMacs" => pointer_value(super::mac::js_crypto_get_macs() as *mut u8),
+        "createMac" => super::hash_handles::js_crypto_create_mac(arg(0), arg(1), arg(2)),
+        "parsePKCS12" => super::pkcs12::js_crypto_parse_pkcs12(arg(0), arg(1)),
         "getCiphers" => pointer_value(js_crypto_get_ciphers() as *mut u8),
         "getCurves" => pointer_value(js_crypto_get_curves() as *mut u8),
         "getCipherInfo" => js_crypto_get_cipher_info(arg(0), arg(1)),
@@ -736,7 +616,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
 
 /// `crypto.randomInt(min, max, callback)` callback form. The random value is
 /// generated through the synchronous helper and delivered as `(err, n)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_random_int_async(
     min_bits: f64,
     max_bits: f64,
@@ -765,7 +645,7 @@ pub unsafe extern "C" fn js_crypto_random_int_async(
 ///
 /// Required by axios (#? jose / axios native compile) — axios's
 /// `generateString` passes a `Uint32Array`; jose can pass a `Buffer`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_crypto_random_fill_sync(
     buf_bits: f64,
     offset_bits: f64,
@@ -889,7 +769,7 @@ fn validate_random_fill_range(total: usize, offset_bits: f64, size_bits: f64) ->
 /// `crypto.randomFill(buffer[, offset][, size], callback)` — async callback
 /// form. Fills in-place using the same implementation as `randomFillSync`,
 /// then invokes `(err, buffer)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_random_fill_async(
     buf_bits: f64,
     offset_bits: f64,

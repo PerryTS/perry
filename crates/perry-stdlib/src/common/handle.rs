@@ -327,7 +327,7 @@ pub fn handle_exists(handle: Handle) -> bool {
 
 /// Diagnostic: total number of registered handles.
 /// Useful for detecting handle leaks in long-running services.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_handle_count() -> i64 {
     HANDLES.len() as i64
 }

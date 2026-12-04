@@ -25,7 +25,7 @@ mod keys_array;
 mod prototype;
 pub(crate) use prototype::structural_prototype_link_of;
 
-// `#[no_mangle] pub extern "C"` FFI entry points keep their `pub` visibility so
+// `#[unsafe(no_mangle)] pub extern "C"` FFI entry points keep their `pub` visibility so
 // the parent's `pub use object_ops::*` glob re-exports them crate-publicly.
 pub use accessors::{
     js_object_define_getter, js_object_define_setter, js_object_get_own_field_or_undef,

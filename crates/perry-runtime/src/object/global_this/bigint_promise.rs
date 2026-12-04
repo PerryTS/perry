@@ -208,17 +208,32 @@ pub(crate) extern "C" fn object_from_entries_thunk(
     super::super::js_object_from_entries(value)
 }
 
-pub(crate) extern "C" fn object_assign_thunk(
+/// `Object.assign(target, ...sources)`: takes its arguments in place
+/// (`FN_REST_NATIVE_ARGS`). ToObject of the target and every source's getters
+/// can collect, so the arguments are rooted before the first of them and each
+/// source is read from its handle when its turn comes.
+pub(crate) unsafe extern "C" fn object_assign_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    target: f64,
-    rest: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    let validated = unsafe { super::super::js_object_assign_validate_target(target) };
-    for source in global_this_rest_array_values(rest) {
-        unsafe { super::super::js_object_assign_one(validated, source) };
+    let args = unsafe { super::array_error::native_args(args, len) };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let roots = scope.root_nanbox_f64_slice(args);
+    let target = roots
+        .first()
+        .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |root| {
+            root.get_nanbox_f64()
+        });
+    let validated =
+        scope.root_nanbox_f64(unsafe { super::super::js_object_assign_validate_target(target) });
+    for source in roots.iter().skip(1) {
+        unsafe {
+            super::super::js_object_assign_one(validated.get_nanbox_f64(), source.get_nanbox_f64())
+        };
     }
-    validated
+    validated.get_nanbox_f64()
 }
 
 /// `Object.hasOwn(obj, key)` (ES2022) reified as a callable value so the
@@ -395,13 +410,13 @@ pub(crate) fn bigint_as_n_dispatch(bits_arg: f64, value_arg: f64, signed: bool) 
 }
 
 /// FFI entry for the codegen-lowered `BigInt.asIntN(bits, x)` direct call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_as_int_n_call(bits: f64, value: f64) -> f64 {
     bigint_as_n_dispatch(bits, value, true)
 }
 
 /// FFI entry for the codegen-lowered `BigInt.asUintN(bits, x)` direct call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_as_uint_n_call(bits: f64, value: f64) -> f64 {
     bigint_as_n_dispatch(bits, value, false)
 }
@@ -632,23 +647,26 @@ pub(crate) extern "C" fn number_is_safe_integer_thunk(
 }
 
 // #4627: reified `String.fromCharCode(...units)` / `fromCodePoint(...points)`.
-// Both collect all arguments into `rest` (call-arity 0), so `rest` is already
-// the array-like the array-form runtime helpers expect.
-pub(crate) extern "C" fn string_from_char_code_static(
+// Both take the call's arguments in place (`FN_REST_NATIVE_ARGS`).
+pub(crate) unsafe extern "C" fn string_from_char_code_static(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    rest: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    let s = crate::string::js_string_from_char_code_array(rest);
+    let args = unsafe { super::array_error::native_args(args, len) };
+    let s = crate::string::js_string_from_char_code_values(args);
     crate::value::js_nanbox_string(s as i64)
 }
 
-pub(crate) extern "C" fn string_from_code_point_static(
+pub(crate) unsafe extern "C" fn string_from_code_point_static(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    rest: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    let s = crate::string::js_string_from_code_point_array(rest);
+    let args = unsafe { super::array_error::native_args(args, len) };
+    let s = crate::string::js_string_from_code_point_values(args);
     crate::value::js_nanbox_string(s as i64)
 }
 
@@ -766,12 +784,22 @@ pub(crate) extern "C" fn number_parse_int_thunk(
 }
 
 pub(crate) extern "C" fn typed_array_from_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     source: f64,
     map_fn: f64,
     this_arg: f64,
 ) -> f64 {
+    // In a native-host realm the constructors, the source's iterators and the
+    // mapper are the realm's: a compiled `Uint16Array.from(...)` reaches this
+    // standalone algorithm through the static chain, which reads neither
+    // (a string source read as length 0, a realm closure mapper failed as
+    // "value is not a function"). The realm's own %TypedArray%.from does.
+    #[cfg(feature = "native-host-objects")]
+    if typed_array_from_of_uses_host(this) {
+        return super::host_binary_intrinsics::host_typed_from(closure, this, source, map_fn, this_arg);
+    }
+    let _ = closure;
     // §%TypedArray%.from step 1-2: `C` is the `this` value; if `IsConstructor(C)`
     // is false, throw a TypeError — BEFORE the source is read. Invoked as a plain
     // function (`var from = TA.from; from([])`) the sloppy `this` is `globalThis`
@@ -846,6 +874,14 @@ pub(crate) extern "C" fn typed_array_from_thunk(
         unsafe { crate::typedarray_props::species_result_store(addr, k, m) };
     }
     target
+}
+
+/// `%TypedArray%.from`/`.of` run the realm's algorithm on a native-host
+/// thread: there every constructor (named `Uint16Array` or not), iterator and
+/// callback is the realm's, which the standalone algorithm cannot read.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn typed_array_from_of_uses_host(_this: crate::closure::JsThis) -> bool {
+    crate::gc::host_active()
 }
 
 /// `%TypedArray%.from`/`.of` step "If IsConstructor(`this`) is false, throw a
@@ -937,10 +973,15 @@ fn typed_array_create_from_values(
 }
 
 pub(crate) extern "C" fn typed_array_of_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if typed_array_from_of_uses_host(this) {
+        return super::host_binary_intrinsics::host_typed_of(closure, this, rest);
+    }
+    let _ = closure;
     let kind_opt = typed_array_constructor_this_kind(this);
     if kind_opt.is_none() {
         require_typed_array_from_of_constructor(this);

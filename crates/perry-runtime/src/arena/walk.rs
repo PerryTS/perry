@@ -460,6 +460,7 @@ pub(crate) struct ArenaRegionTelemetry {
 }
 
 #[derive(Clone, Copy, Default)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(crate) struct ArenaTelemetrySnapshot {
     pub(crate) arena: ArenaRegionTelemetry,

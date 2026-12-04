@@ -135,7 +135,7 @@ fn matches_glob_answers_like_minimatch() {
         (true, r#"c:\a\b.ts"#, "C:/a/*.ts", true),
         (true, r#"\\srv\share\x"#, "//srv/share/*", true),
         (true, r#"foo\bar\baz"#, "foo/*", false),
-        // Review cases (#15325), answers measured with Node 26.12.1.
+        // Answers measured with Node 26.12.1.
         (false, "a|b", "@(a[|]b|c)", true),
         (false, "|", "@([|]|x)", true),
         (true, "//?/C:/a.txt", "c:/*.txt", true),
@@ -160,6 +160,71 @@ fn matches_glob_answers_like_minimatch() {
         (false, "[ab", "[@(a|b)b", false),
         (true, r#"x.ts/..\c:/b"#, "C:/{a,b}", true),
         (true, r#"x.ts/..\c:/b"#, "C:/b", false),
+        (false, "a", "!(a)*", true),
+        (false, "ab", "!(a)*", false),
+        (false, "a", "!(a|b)*", true),
+        (false, "ab", "!(a|b)*", false),
+        (false, "b", "!(a)b", true),
+        (false, "ab", "!(a)b", false),
+        (false, "x", "x!(a)*", true),
+        (false, "xa", "x!(a)*", false),
+        (false, "x", "!(*)x", true),
+        (false, "ax", "!(*)x", false),
+        (false, "a", "@(!(a)*)", true),
+        (false, "a", "!(b)!(a)*", true),
+        (false, "a.js", "!(a)*.js", false),
+        (false, "\u{1F600}", "[\u{1F600}]", false),
+        (false, "\u{1F600}", "[a-\u{1F600}]", false),
+        (false, "b", "[a-\u{1F600}]", true),
+        (false, "a\u{1F600}", "[[:alpha:]]?", true),
+        (false, ".(", "?(", false),
+        (false, ".(", "*(", false),
+        (false, "x/a/b/c/d", "**/a/b/**/c/**/d", false),
+        (false, "a/b/c/d", "**/a/b/**/c/**/d", false),
+        (false, "a/b/c/x/d", "**/a/b/**/c/**/d", true),
+        (true, "x/../c:/b", "C:/{./b,b}", false),
+        (true, "x/../c:/b", "C:/{a,b}", true),
+        (
+            false,
+            "1000000000000000100",
+            "{1000000000000000128..1000000000000000128}",
+            true,
+        ),
+        (
+            false,
+            "1000000000000000128",
+            "{1000000000000000128..1000000000000000128}",
+            false,
+        ),
+        (false, ".x", "@(!(a)x|z)", false),
+        (false, ".x", "@(.x|z)", true),
+        (false, ".x", "+(!(a)x|z)", false),
+        (false, "z.x", "+(!(a)x|z)", true),
+        (false, "", "@(a|)", false),
+        (false, "", "+(|a)", false),
+        (false, "", "?(a|)", true),
+        (false, "b", "@(a|)b", true),
+        (false, ".x", "@(@(*)|z)", false),
+        (false, "x", "@(@(*)|z)", true),
+        (false, ".x", "@(@(.x)|z)", true),
+        (false, ".x", "+(@(*))", false),
+        (false, "..", "@(@(*)|z)", false),
+        (false, "", "@(*)", false),
+        (false, "a/", "a/@(*)", false),
+        (false, "x", "@(*)", true),
+        (false, "a", "**()", true),
+        (false, "a", "!(a|)", true),
+        (false, "b", "!(@(b))", true),
+        (false, "", "!(@(b))", false),
+        (false, "a", "@(!(?|))", false),
+        (false, "a", "!(!(@(a)))", true),
+        (false, "aa", "!(!()*)@(!(+())?()*)", true),
+        (false, "", "@(@(|)|a)", false),
+        (false, "a", "@(@(|)|a)", true),
+        (false, "", "@(?(a)|b)", false),
+        (false, "a", "@(?(a)|b)", true),
+        (false, "c", "@(?(a)|b)c", true),
+        (false, "", "*(?(a)|b)", true),
     ] {
         let (subject_ptr, pattern_ptr) = (string_to_js(subject), string_to_js(pattern));
         let got = if win32 {
@@ -172,6 +237,44 @@ fn matches_glob_answers_like_minimatch() {
             expected,
             "win32={win32} {subject:?} ~ {pattern:?}"
         );
+    }
+    // brace-expansion's length limit counts UTF-16 units, not UTF-8 bytes or escapes.
+    for wide in ["\u{E9}".repeat(30000), "\0".repeat(30000)] {
+        let (subject, pattern) = (format!("{wide}100"), format!("{wide}{{1..100}}"));
+        assert_eq!(
+            js_path_posix_matches_glob(string_to_js(&subject), string_to_js(&pattern)),
+            1
+        );
+    }
+    // A run of classes, or of unclosed `[`, compiles in linear time.
+    let classes = "[a]".repeat(20000);
+    assert_eq!(
+        js_path_posix_matches_glob(string_to_js(&"a".repeat(20000)), string_to_js(&classes)),
+        1
+    );
+    let unclosed = "[a".repeat(30000);
+    assert_eq!(
+        js_path_posix_matches_glob(string_to_js(&unclosed), string_to_js(&unclosed)),
+        1
+    );
+    // A range past f64's maximum expands to `Infinity`, as JavaScript prints it.
+    let nines = "9".repeat(310);
+    assert_eq!(
+        js_path_posix_matches_glob(
+            string_to_js("Infinity"),
+            string_to_js(&format!("{{{nines}..{nines}}}"))
+        ),
+        1
+    );
+    // Lone surrogates as WTF-8 (U+D800 is `ED A0 80`) stay distinct from U+E000.
+    let wtf8 = |b: &[u8]| crate::string::js_string_from_wtf8_bytes(b.as_ptr(), b.len() as u32);
+    for (subject, pattern, expected) in [
+        (&b"\xEE\x80\x80"[..], &b"\xED\xA0\x80"[..], false),
+        (b"\xED\xA0\x80", b"\xED\xA0\x80", true),
+        (b"\xED\xA0\x80", b"\xEE\x80\x80", false),
+    ] {
+        let got = js_path_posix_matches_glob(wtf8(subject), wtf8(pattern));
+        assert_eq!(got == 1, expected, "{subject:x?} ~ {pattern:x?}");
     }
 }
 
@@ -413,13 +516,25 @@ mod posix_pinned_tests {
         string_to_js(text)
     }
 
+    fn join(win32: bool, a: *mut StringHeader, b: *mut StringHeader) -> *mut StringHeader {
+        let args = [
+            crate::value::js_nanbox_string(a as i64),
+            crate::value::js_nanbox_string(b as i64),
+        ];
+        if win32 {
+            super::super::join::win32_join_values(&args)
+        } else {
+            super::super::join::posix_join_values(&args)
+        }
+    }
+
     fn read(ptr: *mut StringHeader) -> String {
         unsafe { string_from_header(ptr) }.expect("result is a string")
     }
 
     #[test]
     fn posix_family_is_host_independent() {
-        assert_eq!(read(js_path_posix_join(s("a"), s("b"))), "a/b");
+        assert_eq!(read(join(false, s("a"), s("b"))), "a/b");
         assert_eq!(read(js_path_posix_normalize(s("a/b/../c"))), "a/c");
         assert_eq!(read(js_path_posix_dirname(s("/a/b"))), "/a");
         assert_eq!(read(js_path_posix_basename(s("/a/b.txt"))), "b.txt");
@@ -456,6 +571,18 @@ mod platform_default_tests {
         string_to_js(text)
     }
 
+    fn join(win32: bool, a: *mut StringHeader, b: *mut StringHeader) -> *mut StringHeader {
+        let args = [
+            crate::value::js_nanbox_string(a as i64),
+            crate::value::js_nanbox_string(b as i64),
+        ];
+        if win32 {
+            super::super::join::win32_join_values(&args)
+        } else {
+            super::super::join::posix_join_values(&args)
+        }
+    }
+
     fn read(ptr: *mut StringHeader) -> String {
         unsafe { string_from_header(ptr) }.expect("result is a string")
     }
@@ -474,8 +601,8 @@ mod platform_default_tests {
         assert_eq!(read(js_path_sep_get()), "\\");
         assert_eq!(read(js_path_delimiter_get()), ";");
 
-        assert_eq!(read(js_path_join(s("a"), s("b"))), "a\\b");
-        assert_eq!(read(js_path_join(s("C:\\a"), s("..\\b"))), "C:\\b");
+        assert_eq!(read(join(true, s("a"), s("b"))), "a\\b");
+        assert_eq!(read(join(true, s("C:\\a"), s("..\\b"))), "C:\\b");
         assert_eq!(read(js_path_normalize(s("C:/a/b/../c"))), "C:\\a\\c");
         assert_eq!(read(js_path_dirname(s("C:\\a\\b"))), "C:\\a");
         assert_eq!(read(js_path_basename(s("C:\\a\\b.txt"))), "b.txt");
@@ -514,7 +641,7 @@ mod platform_default_tests {
         assert_eq!(read(js_path_sep_get()), "/");
         assert_eq!(read(js_path_delimiter_get()), ":");
 
-        assert_eq!(read(js_path_join(s("a"), s("b"))), "a/b");
+        assert_eq!(read(join(false, s("a"), s("b"))), "a/b");
         assert_eq!(read(js_path_normalize(s("a/b/../c"))), "a/c");
         assert_eq!(read(js_path_dirname(s("/a/b"))), "/a");
         assert_eq!(read(js_path_basename(s("/a/b.txt"))), "b.txt");

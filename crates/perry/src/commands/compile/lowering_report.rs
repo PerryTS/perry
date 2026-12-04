@@ -39,9 +39,9 @@ impl ExplainLoweringRun {
         let old_native_reps = std::env::var_os("PERRY_NATIVE_REPS");
         let old_native_reps_dir = std::env::var_os("PERRY_NATIVE_REPS_DIR");
         let old_all_typed_clone_rejections = std::env::var_os(ALL_TYPED_CLONE_REJECTIONS_ENV);
-        std::env::set_var("PERRY_NATIVE_REPS", "1");
-        std::env::set_var("PERRY_NATIVE_REPS_DIR", &artifact_dir);
-        std::env::set_var(ALL_TYPED_CLONE_REJECTIONS_ENV, "1");
+        unsafe { std::env::set_var("PERRY_NATIVE_REPS", "1") };
+        unsafe { std::env::set_var("PERRY_NATIVE_REPS_DIR", &artifact_dir) };
+        unsafe { std::env::set_var(ALL_TYPED_CLONE_REJECTIONS_ENV, "1") };
 
         Ok(Self {
             report_path: artifact_dir.join("explain-lowering.json"),
@@ -77,16 +77,16 @@ impl ExplainLoweringRun {
 impl Drop for ExplainLoweringRun {
     fn drop(&mut self) {
         match &self.old_native_reps {
-            Some(value) => std::env::set_var("PERRY_NATIVE_REPS", value),
-            None => std::env::remove_var("PERRY_NATIVE_REPS"),
+            Some(value) => unsafe { std::env::set_var("PERRY_NATIVE_REPS", value) },
+            None => unsafe { std::env::remove_var("PERRY_NATIVE_REPS") },
         }
         match &self.old_native_reps_dir {
-            Some(value) => std::env::set_var("PERRY_NATIVE_REPS_DIR", value),
-            None => std::env::remove_var("PERRY_NATIVE_REPS_DIR"),
+            Some(value) => unsafe { std::env::set_var("PERRY_NATIVE_REPS_DIR", value) },
+            None => unsafe { std::env::remove_var("PERRY_NATIVE_REPS_DIR") },
         }
         match &self.old_all_typed_clone_rejections {
-            Some(value) => std::env::set_var(ALL_TYPED_CLONE_REJECTIONS_ENV, value),
-            None => std::env::remove_var(ALL_TYPED_CLONE_REJECTIONS_ENV),
+            Some(value) => unsafe { std::env::set_var(ALL_TYPED_CLONE_REJECTIONS_ENV, value) },
+            None => unsafe { std::env::remove_var(ALL_TYPED_CLONE_REJECTIONS_ENV) },
         }
     }
 }
@@ -1452,9 +1452,9 @@ mod tests {
         let old_native_reps = std::env::var_os("PERRY_NATIVE_REPS");
         let old_native_reps_dir = std::env::var_os("PERRY_NATIVE_REPS_DIR");
         let old_all_rejections = std::env::var_os(ALL_TYPED_CLONE_REJECTIONS_ENV);
-        std::env::set_var("PERRY_NATIVE_REPS", "old-reps");
-        std::env::set_var("PERRY_NATIVE_REPS_DIR", "old-reps-dir");
-        std::env::set_var(ALL_TYPED_CLONE_REJECTIONS_ENV, "old-all");
+        unsafe { std::env::set_var("PERRY_NATIVE_REPS", "old-reps") };
+        unsafe { std::env::set_var("PERRY_NATIVE_REPS_DIR", "old-reps-dir") };
+        unsafe { std::env::set_var(ALL_TYPED_CLONE_REJECTIONS_ENV, "old-all") };
 
         let cache_root = std::env::temp_dir().join(format!(
             "perry_explain_lowering_env_test_{}",
@@ -1486,16 +1486,16 @@ mod tests {
         );
 
         match old_native_reps {
-            Some(value) => std::env::set_var("PERRY_NATIVE_REPS", value),
-            None => std::env::remove_var("PERRY_NATIVE_REPS"),
+            Some(value) => unsafe { std::env::set_var("PERRY_NATIVE_REPS", value) },
+            None => unsafe { std::env::remove_var("PERRY_NATIVE_REPS") },
         }
         match old_native_reps_dir {
-            Some(value) => std::env::set_var("PERRY_NATIVE_REPS_DIR", value),
-            None => std::env::remove_var("PERRY_NATIVE_REPS_DIR"),
+            Some(value) => unsafe { std::env::set_var("PERRY_NATIVE_REPS_DIR", value) },
+            None => unsafe { std::env::remove_var("PERRY_NATIVE_REPS_DIR") },
         }
         match old_all_rejections {
-            Some(value) => std::env::set_var(ALL_TYPED_CLONE_REJECTIONS_ENV, value),
-            None => std::env::remove_var(ALL_TYPED_CLONE_REJECTIONS_ENV),
+            Some(value) => unsafe { std::env::set_var(ALL_TYPED_CLONE_REJECTIONS_ENV, value) },
+            None => unsafe { std::env::remove_var(ALL_TYPED_CLONE_REJECTIONS_ENV) },
         }
         let _ = std::fs::remove_dir_all(&cache_root);
     }

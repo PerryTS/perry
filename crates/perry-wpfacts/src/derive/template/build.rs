@@ -1,0 +1,456 @@
+use super::*;
+
+pub(in crate::derive) fn template_facts(
+    m: &mut Model,
+    tm: TmplId,
+    global: &Option<String>,
+    objproto_hard: &Option<String>,
+) -> TemplateFacts {
+    // The template's own token and every birth-site token: one layout.
+    m.tok(TokKind::Obj(tm, NO_CTX));
+    let ts = m.tmpl_toks(tm);
+    let tpl = m.tmpls[tm as usize].clone();
+    // Only code that may write a token beyond a builtin contract changes
+    // its layout; a contract writes only what it states (Phase B).
+    let escape = ts.iter().find_map(|&t| m.writer_escape_why(t));
+    let hard = ts
+        .iter()
+        .find_map(|t| m.hard.get(t))
+        .map(|(k, r)| format!("{} {}", k.code(), m.reasons[*r as usize]))
+        .or_else(|| {
+            ts.iter().find_map(|&t| layout_exit(m, tm, t)).map(|a| {
+                format!(
+                    "accessor defined on the layout key {} (layout exit)",
+                    m.atoms[a as usize]
+                )
+            })
+        });
+    // The prototype chain must be stable: no HARD op or escape on any
+    // prototype object, no accessor named after a birth key, no computed
+    // accessor anywhere.
+    let chain = chain_tokens(m, tm);
+    let mut chain_problem: Option<String> = None;
+    // DECISIONS 242(2,3): an accessor under any key on `Object.prototype`
+    // reaches an object only through a key it does not own definitely
+    // (`Template::chain_miss`), or through keys made by [[Set]] (a
+    // constructor's `this.k =`). A literal's birth keys are defined
+    // (CreateDataProperty): no prototype accessor runs for them.
+    let star = m.atom(crate::STAR_KEY);
+    let set_born = match &tpl.kind {
+        TmplKind::Lit { .. }
+        | TmplKind::Class {
+            literal_shape: true,
+            ..
+        } => false,
+        _ => !tpl.birth_keys.is_empty(),
+    };
+    // DEC 250 (Q2): where the chain's collapsed prototype token is
+    // `Object.prototype` only, an accessor under any key there stands under
+    // `constructor` (the one key a program may define on it): only an open
+    // miss, or a [[Set]]-born `constructor`, reaches it.
+    let chain_miss = if plain_chain(m, tm) {
+        tpl.chain_miss_open
+            || set_born
+                && tpl
+                    .birth_keys
+                    .iter()
+                    .any(|&k| !crate::builtins::object_final_read(&m.atoms[k as usize]))
+    } else {
+        tpl.chain_miss || set_born
+    };
+    let objproto_tok = m.tok_index.get(&TokKind::ObjectProto).copied();
+    let mut accessor_keys: Vec<Atom> = tpl.accessor_keys.clone();
+    for t in &ts {
+        if let Some(ks) = m.accessor_keys.get(t) {
+            accessor_keys.extend(ks.iter().copied());
+        }
+    }
+    for &p in &chain {
+        if p == TOP {
+            chain_problem.get_or_insert_with(|| "prototype from unmodeled code".into());
+            continue;
+        }
+        if let Some((k, r)) = m.hard.get(&p) {
+            chain_problem.get_or_insert_with(|| {
+                format!(
+                    "prototype {} {} {}",
+                    m.tok_name(p),
+                    k.code(),
+                    m.reasons[*r as usize]
+                )
+            });
+        }
+        if p != m.tok_index[&TokKind::ObjectProto] {
+            if let Some(r) = m.writer_escape_why(p) {
+                chain_problem
+                    .get_or_insert_with(|| format!("prototype {} escapes: {r}", m.tok_name(p)));
+            }
+        }
+        if let Some(ks) = m.accessor_keys.get(&p) {
+            let unreached = Some(p) == objproto_tok && !chain_miss;
+            accessor_keys.extend(ks.iter().copied().filter(|&k| !(unreached && k == star)));
+        }
+    }
+    if let Some(r) = objproto_hard {
+        chain_problem.get_or_insert_with(|| format!("Object.prototype {r}"));
+    }
+    if let Some(r) = global {
+        chain_problem.get_or_insert_with(|| r.clone());
+    }
+    // This obligation affects every receiver sharing the chain, even when
+    // a site's own token has not escaped (DEC220).
+    if accessor_keys.contains(&star) {
+        chain_problem.get_or_insert_with(|| "accessor under a computed key on the chain".into());
+    }
+    let escape = if accessor_keys.contains(&star) && escape.is_none() {
+        // A computed-key accessor on the chain runs as unknown code with
+        // the receiver: treat the template as escaped (kills readonly and
+        // kinds, not just the layout facts).
+        Some("accessor under a computed key on the chain".to_string())
+    } else {
+        escape
+    };
+    if tpl.has_computed_members
+        && tpl.birth_keys.is_empty()
+        && !matches!(tpl.kind, TmplKind::FnInst { .. })
+    {
+        chain_problem.get_or_insert_with(|| "computed accessor/layout on the chain".into());
+    }
+    if let Some(r) = native_root(m, tm) {
+        chain_problem.get_or_insert(r);
+    }
+    let escape = global.clone().or(escape);
+    if chain_problem.is_none() {
+        chain_problem = rule_m_problem(m, tm, &ts);
+    }
+    let prefix_stable = escape.is_none() && hard.is_none() && chain_problem.is_none();
+    // A named store the solve counted as a key add while the class had only
+    // its own birth keys is no add when the settled layout (the parent unit's
+    // class as its prefix) holds the key from birth.
+    let settled_stores: u32 = m
+        .adds_named
+        .iter()
+        .filter(|((t, a), _)| *t == tm && tpl.birth_keys.contains(a))
+        .map(|(_, n)| *n)
+        .sum();
+    let adds = m
+        .adds_keys
+        .get(&tm)
+        .copied()
+        .unwrap_or(0)
+        .saturating_sub(settled_stores);
+    // Slots: birth order, valid up to the first non-definite / accessor key.
+    let mut fields = Vec::new();
+    let mut slot_ok = true;
+    // A private field's entry is a birth key at its declaration
+    // (`compute_birth_keys`, #8969): present wherever a read finds a value (a
+    // read before the claim throws the brand check).
+    let mut keys: Vec<Atom> = tpl.birth_keys.clone();
+    // Fields written later (non-birth) are reported too.
+    for t in &ts {
+        if let Some(fk) = m.field_keys.get(t) {
+            for &a in fk {
+                if !keys.contains(&a) {
+                    keys.push(a);
+                }
+            }
+        }
+    }
+    let mut fixed_layout = prefix_stable && adds == 0;
+    // Who can make each key present: a writer that runs after construction
+    // (or one of a computed key, which can be any key), and any writer at
+    // all.
+    let any = m.any_writers.get(&tm).cloned().unwrap_or_default();
+    let any_key_written = !any.ctor.is_empty() || !any.post.is_empty();
+    let written: Vec<(bool, bool)> = keys
+        .iter()
+        .map(|&a| {
+            let w = m.writers.get(&(tm, a));
+            let post = w.is_some_and(|w| !w.post.is_empty());
+            let ever = post || w.is_some_and(|w| !w.ctor.is_empty());
+            (post, ever)
+        })
+        .collect();
+    // RPG1b: a declared key whose every add runs before any later key can be
+    // present (`ordered_declared_adds`): the h4 rule below cannot see write
+    // order.
+    let ordered = if any_key_written || tpl.declared.is_empty() {
+        vec![false; keys.len()]
+    } else {
+        ordered_declared_adds(m, tm, &keys)
+    };
+    // A key a birth store defines (a field definition): it is added at its
+    // place in the chain's definition order, and a constructor body's
+    // stores run after its class's definitions.
+    let defined = |a: Atom| {
+        m.writers
+            .get(&(tm, a))
+            .is_some_and(|w| w.ctor.iter().any(|&s| m.stores[s as usize].birth))
+    };
+    for (i, &a) in keys.iter().enumerate() {
+        let birth = i < tpl.birth_keys.len();
+        let is_accessor = accessor_keys.contains(&a);
+        // A class evaluated more than once (`Expr::ClassExprFresh`) is
+        // constructed through its class object: the runtime allocates the
+        // declared width empty and appends each key when it is stored, so
+        // its birth keys are reserved, never owned at birth. A key the
+        // construction always adds keeps the template's order; a later key
+        // keeps its slot only while every earlier one is such a key.
+        // R9STORE3: a key rule I keeps present from birth on (`inert_sure`:
+        // the construction phase stores it before `this` is observed, its
+        // chain reads run no code) is definite like a `CtorPhase::definite` key.
+        let def_a = tpl.definite.contains(&a) || m.inert_sure(tm, a);
+        let added = birth && def_a && !is_accessor;
+        let owned = birth && !tpl.per_evaluation && !is_accessor;
+        let definite = owned && def_a;
+        let declared = owned && tpl.declared.contains(&a);
+        let reserved =
+            birth && (tpl.per_evaluation || tpl.reserved.contains(&a)) && !definite && !is_accessor;
+        if birth && !definite && !declared && !reserved {
+            slot_ok = false;
+            fixed_layout = false;
+        }
+        // A reserved key keeps its slot, but an instance can be observed
+        // while the slot still holds the hole: its presence is not the
+        // complete birth layout's, so code compiled for that layout (the
+        // `$pshape` clones) keeps its keys recheck.
+        if reserved {
+            fixed_layout = false;
+        }
+        // A key that may be absent while the instance is observable keeps
+        // its birth slot only when no later key can be present by the time
+        // it is added: the runtime then appends it after them, in
+        // enumeration order (`later_late_key_present`), and its birth slot
+        // stays the hole for life. A defined key comes after every later
+        // key that only construction writes; any other such key can be
+        // added at any time, after any later key that is ever written.
+        let in_order = added || ordered[i] || {
+            let def = defined(a);
+            !any_key_written
+                && written[i + 1..]
+                    .iter()
+                    .all(|&(post, ever)| if def { !post } else { !ever })
+        };
+        if !in_order {
+            fixed_layout = false;
+        }
+        let slot = (birth && (definite || declared || reserved) && slot_ok && in_order)
+            .then_some(i as u32);
+        if tpl.per_evaluation && birth && !added {
+            slot_ok = false;
+        }
+        let w = m.writers.get(&(tm, a)).cloned().unwrap_or_default();
+        // R9BIRTH1 rule A: a computed-key store after birth writes key `a`
+        // only when its key may be `a` (ToPropertyKey of a value of the
+        // key's shape, ECMA-262 13.15.2 / 10.1.9.2: OrdinarySet creates or
+        // changes only property P); a key of unknown content (shape 0) may
+        // be any key.
+        let any_post = any
+            .post
+            .iter()
+            .filter(|&&(w, k)| m.any_store_may_name(tm, w, k, a))
+            .count();
+        let readonly = escape.is_none()
+            && hard.is_none()
+            && w.post.is_empty()
+            && any_post == 0
+            && !is_accessor;
+        let mut kind = field_kind(m, &ts, a, definite);
+        if escape.is_some() {
+            kind.top = true;
+        }
+        let ta_stable = readonly && definite && ta_only_sealed(m, &ts, a);
+        let ta_kind = if ta_stable {
+            ta_one_kind(m, &ts, a)
+        } else {
+            None
+        };
+        let fns = if slot.is_some() && !is_accessor && escape.is_none() {
+            field_bodies(m, &ts, a)
+        } else {
+            Vec::new()
+        };
+        let whole_life =
+            m.array_fields && definite && !is_accessor && escape.is_none() && hard.is_none();
+        let rep = if whole_life {
+            // The field nodes of the tokens that have one, as `field_kind`
+            // reads them.
+            let nodes: Vec<NodeId> = ts
+                .iter()
+                .filter_map(|t| m.fields.get(&(*t, a)).copied())
+                .collect();
+            let ignored = if m.arr_field_sabotage {
+                prim::NULL | prim::UNDEF
+            } else {
+                0
+            };
+            crate::bindings::arr_rep_beside(m, &nodes, ignored)
+                .map_or(crate::bindings::Rep::Boxed, crate::bindings::Rep::Arr)
+        } else {
+            crate::bindings::Rep::Boxed
+        };
+        // I32 at rest (`internals/representation.md` §7, PR A): a whole-life field that holds only
+        // Numbers has the Number representation of its joined nodes.
+        let mut zero_tol = false;
+        let rep = if rep == crate::bindings::Rep::Boxed
+            && definite
+            && !is_accessor
+            && escape.is_none()
+            && hard.is_none()
+            && crate::demand::at_rest_demand()
+        {
+            let nodes: Vec<NodeId> = ts
+                .iter()
+                .filter_map(|t| m.fields.get(&(*t, a)).copied())
+                .collect();
+            zero_tol = nodes.iter().any(|&n| m.nodes[n as usize].zs_tol);
+            crate::bindings::number_rep_of_nodes(m, &nodes)
+        } else {
+            rep
+        };
+        let field_nodes = || -> Vec<NodeId> {
+            ts.iter()
+                .filter_map(|t| m.fields.get(&(*t, a)).copied())
+                .collect()
+        };
+        let literal_strings =
+            !kind.top && !is_accessor && crate::literal_strings::holds(m, &field_nodes());
+        let booleans = !kind.top
+            && definite
+            && !is_accessor
+            && escape.is_none()
+            && hard.is_none()
+            && crate::booleans::holds(m, &field_nodes());
+        let nullish_booleans = !kind.top
+            && definite
+            && !is_accessor
+            && escape.is_none()
+            && hard.is_none()
+            && crate::booleans::holds_or_nullish(m, &field_nodes());
+        let absent = !birth
+            && !is_accessor
+            && escape.is_none()
+            && hard.is_none()
+            && w.ctor.is_empty()
+            && w.post.is_empty()
+            && any_post == 0
+            && !ts.is_empty()
+            && class_absent(m, &tpl.kind, &ts, a);
+        fields.push(FieldFacts {
+            rep,
+            zero_tol,
+            rest: false,
+            absent,
+            literal_strings,
+            booleans,
+            nullish_booleans,
+            fns,
+            ta_stable,
+            ta_kind,
+            key: m.atoms[a as usize].clone(),
+            private: m.is_private_atom(a),
+            slot,
+            definite,
+            declared,
+            reserved,
+            data_field: !is_accessor,
+            readonly,
+            writers_ctor: w.ctor.len(),
+            writers_post: w.post.len() + any_post,
+            kind,
+        });
+    }
+    // RAYBOX15: an absent row needs the whole layout fixed for life.
+    if !fixed_layout {
+        for f in &mut fields {
+            f.absent = false;
+        }
+    }
+    let (kind, module, class_id) = match &tpl.kind {
+        TmplKind::Class {
+            module,
+            class_id,
+            literal_shape,
+            ..
+        } => (
+            if *literal_shape { "litclass" } else { "class" },
+            Some(*module),
+            Some(*class_id),
+        ),
+        TmplKind::Lit { module, .. } => ("lit", Some(*module), None),
+        TmplKind::FnInst { func } => ("fninst", Some(m.funcs[*func as usize].module), None),
+        _ => ("other", None, None),
+    };
+    TemplateFacts {
+        id: tm,
+        display: tpl.display.clone(),
+        kind,
+        module,
+        class_id,
+        escape,
+        hard,
+        chain: chain_problem,
+        prefix_stable,
+        fixed_layout,
+        adds_keys: adds,
+        birth_keys: tpl
+            .birth_keys
+            .iter()
+            .map(|a| m.atoms[*a as usize].clone())
+            .collect(),
+        fields,
+        statics: constant_statics(m, tm),
+        proto_consts: constant_proto_members(m, tm),
+        sabotaged: false,
+        record: Err(crate::records::Rejected::off()),
+        record_elems: Vec::new(),
+        ancestors: {
+            let mut v = Vec::new();
+            let mut cur = tpl.parent;
+            while let Some(p) = cur {
+                if let TmplKind::Class { class_id, .. } = m.tmpls[p as usize].kind {
+                    v.push(class_id);
+                }
+                cur = m.tmpls[p as usize].parent;
+            }
+            v
+        },
+    }
+}
+
+/// An accessor defined on a key the object's layout holds leaves the layout.
+/// A literal's layout holds its birth keys and every key a program store
+/// writes (an optional slot, the hole until the store runs); the runtime
+/// gives an object that is defined an accessor under such a key its
+/// overflow, and it leaves its layout for good (class id 0:
+/// `layout_desc::prepare_hole_define`, `object_ops::define_property`), so no
+/// layout claim of the template survives it. (An accessor on a birth key is
+/// E5 HARD at the definition already: `Cons::DefineKey`.)
+pub(in crate::derive) fn layout_exit(m: &Model, tm: TmplId, t: Tok) -> Option<Atom> {
+    m.accessor_keys.get(&t)?.iter().copied().find(|&a| {
+        m.writers
+            .get(&(tm, a))
+            .is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty())
+    })
+}
+
+fn field_bodies(m: &Model, ts: &[Tok], a: Atom) -> Vec<crate::bindings::BodyRef> {
+    let mut out = Vec::new();
+    for &t in ts {
+        let Some(&n) = m.fields.get(&(t, a)) else {
+            continue;
+        };
+        let nd = &m.nodes[n as usize];
+        if nd.pts.is_empty() && nd.prim == 0 {
+            continue;
+        }
+        let b = crate::bindings::bodies_of(m, n);
+        if b.is_empty() {
+            return Vec::new();
+        }
+        out.extend(b);
+    }
+    out.sort();
+    out.dedup();
+    out
+}

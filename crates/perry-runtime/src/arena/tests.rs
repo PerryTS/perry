@@ -1628,7 +1628,7 @@ fn every_cycle_constructor_routes_through_the_flush_point() {
     for (file, what) in [
         ("mod.rs", "non-moving / copying minor"),
         ("cycle.rs", "full mark-sweep (GcCycleState::new_full)"),
-        ("policy.rs", "budgeted minor"),
+        ("policy/budgeted.rs", "budgeted minor"),
     ] {
         let src = std::fs::read_to_string(root.join(file))
             .unwrap_or_else(|e| panic!("cannot read gc/{file}: {e}"));

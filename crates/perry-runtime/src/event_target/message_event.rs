@@ -20,7 +20,7 @@ fn receiver(this: JsThis) -> *mut ObjectHeader {
     crate::fs::validate::throw_type_error_with_code("Illegal invocation", "ERR_INVALID_THIS")
 }
 
-fn option(value: f64, name: &[u8]) -> f64 {
+pub(super) fn option(value: f64, name: &[u8]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     let name = key(name);
@@ -29,11 +29,13 @@ fn option(value: f64, name: &[u8]) -> f64 {
     })
 }
 
-fn dom_string(value: f64, field: &str) -> *mut StringHeader {
+/// WebIDL `DOMString` conversion for `interface`'s constructor argument or
+/// dictionary member `field`: a Symbol is a TypeError.
+pub(super) fn dom_string(value: f64, interface: &str, field: &str) -> *mut StringHeader {
     let raw = crate::value::js_nanbox_get_pointer(value) as usize;
     if JSValue::from_bits(value.to_bits()).is_pointer() && crate::symbol::is_registered_symbol(raw)
     {
-        throw_type_error(&format!("MessageEvent constructor: {field} is a symbol, which cannot be converted to a DOMString."));
+        throw_type_error(&format!("{interface} constructor: {field} is a symbol, which cannot be converted to a DOMString."));
     }
     crate::builtins::js_template_string_coerce(value)
 }
@@ -133,7 +135,8 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
         .get(1)
         .map_or(undefined_value(), |v| v.get_nanbox_f64());
     let options = scope.root_nanbox_f64(options);
-    let event_type = scope.root_string_ptr(dom_string(args[0].get_nanbox_f64(), "type"));
+    let event_type =
+        scope.root_string_ptr(dom_string(args[0].get_nanbox_f64(), "MessageEvent", "type"));
     if !crate::collection_iter::is_null_or_undefined(options.get_nanbox_f64())
         && !is_entry_object(options.get_nanbox_f64())
     {
@@ -156,7 +159,7 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
         strings.push(scope.root_string_ptr(if is_undefined(value) {
             key(b"")
         } else {
-            dom_string(value, std::str::from_utf8(name).unwrap())
+            dom_string(value, "MessageEvent", std::str::from_utf8(name).unwrap())
         }));
     }
     let ports = option(options.get_nanbox_f64(), b"ports");
@@ -297,7 +300,7 @@ extern "C" fn init(_: *const ClosureHeader, this: JsThis, args: f64) -> f64 {
 }
 
 macro_rules! getter {
-    ($name:ident, $slot:expr) => {
+    ($name:ident, $slot:expr_2021) => {
         extern "C" fn $name(_: *const ClosureHeader, this: JsThis) -> f64 {
             state::get(receiver(this), $slot)
         }
@@ -312,10 +315,10 @@ getter!(ports, state::MESSAGE_PORTS);
 pub(super) fn install(proto: *mut ObjectHeader) {
     for (name, info) in [
         ("data", crate::fn_info!(#[realm("MessageEvent.prototype.data.<get>", effects = { returns(islot(this, data)) })] export crate::event_target::message_event::data, 0; with_name("get data"), with_flags(crate::closure::FN_BUILTIN))),
-        ("origin", crate::fn_info!(#[realm("MessageEvent.prototype.origin.<get>")] export crate::event_target::message_event::origin, 0; with_name("get origin"), with_flags(crate::closure::FN_BUILTIN))),
-        ("lastEventId", crate::fn_info!(#[realm("MessageEvent.prototype.lastEventId.<get>")] export crate::event_target::message_event::last_event_id, 0; with_name("get lastEventId"), with_flags(crate::closure::FN_BUILTIN))),
-        ("source", crate::fn_info!(#[realm("MessageEvent.prototype.source.<get>")] export crate::event_target::message_event::source, 0; with_name("get source"), with_flags(crate::closure::FN_BUILTIN))),
-        ("ports", crate::fn_info!(#[realm("MessageEvent.prototype.ports.<get>")] export crate::event_target::message_event::ports, 0; with_name("get ports"), with_flags(crate::closure::FN_BUILTIN))),
+        ("origin", crate::fn_info!(#[realm("MessageEvent.prototype.origin.<get>", effects = { returns(prim(str)) })] export crate::event_target::message_event::origin, 0; with_name("get origin"), with_flags(crate::closure::FN_BUILTIN))),
+        ("lastEventId", crate::fn_info!(#[realm("MessageEvent.prototype.lastEventId.<get>", effects = { returns(prim(str)) })] export crate::event_target::message_event::last_event_id, 0; with_name("get lastEventId"), with_flags(crate::closure::FN_BUILTIN))),
+        ("source", crate::fn_info!(#[realm("MessageEvent.prototype.source.<get>", effects = { returns(islot(this, source)) })] export crate::event_target::message_event::source, 0; with_name("get source"), with_flags(crate::closure::FN_BUILTIN))),
+        ("ports", crate::fn_info!(#[realm("MessageEvent.prototype.ports.<get>", effects = { returns(islot(this, ports)) })] export crate::event_target::message_event::ports, 0; with_name("get ports"), with_flags(crate::closure::FN_BUILTIN))),
     ] {
         prototype::accessor(proto, name, info, None, true);
     }

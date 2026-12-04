@@ -200,6 +200,22 @@ fn register_assignment_native_instance(
 }
 
 pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) -> Result<Expr> {
+    if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ident)) = &assign.left {
+        if let Some(id) = ctx
+            .native_completion_locals
+            .get(ident.id.sym.as_ref())
+            .copied()
+        {
+            anyhow::ensure!(
+                assign.op == ast::AssignOp::Assign,
+                "Invalid private completion update"
+            );
+            return Ok(Expr::LocalSet(
+                id,
+                Box::new(lower_expr(ctx, &assign.right)?),
+            ));
+        }
+    }
     // #11797: a compound / logical member assignment used as a value
     // (`(levels[depth++] ??= new Set()).add(x)`) reaches here, not the
     // statement-level hoist below, and lowered its target twice.
@@ -221,12 +237,17 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
             };
             // Check for NativeModule.method() call (e.g., MongoClient.connect(uri))
             if let ast::Expr::Call(call_expr) = inner_rhs {
-                // Socket factories must agree with declarations and chains.
-                // Register before lowering the RHS so its callbacks see the
-                // same LocalId-scoped identity as later reads of the binding.
-                let socket_factory = super::native_factory::factory_call_class(ctx, call_expr)
-                    .filter(|result| *result == ("net", "Socket"));
-                if let Some((module_name, class_name)) = socket_factory {
+                // Socket and ClientRequest factories must agree with
+                // declarations and chains: under the catch-all `Instance` tag a
+                // zero-argument call such as `req.end()` reads as the bound
+                // method instead of calling it. Register before lowering the
+                // RHS so its callbacks see the same LocalId-scoped identity as
+                // later reads of the binding.
+                let factory =
+                    super::native_factory::factory_call_class(ctx, call_expr).filter(|result| {
+                        matches!(*result, ("net", "Socket") | ("http", "ClientRequest"))
+                    });
+                if let Some((module_name, class_name)) = factory {
                     register_assignment_native_instance(
                         ctx,
                         var_name.clone(),
@@ -523,6 +544,9 @@ pub(crate) fn lower_ident_assignment(
     value: Box<Expr>,
     byte_offset: u32,
 ) -> Result<Expr> {
+    if let Some(&id) = ctx.native_completion_locals.get(&name) {
+        return Ok(Expr::LocalSet(id, value));
+    }
     let with_envs = ctx.active_with_envs_for_ident(&name);
     if !with_envs.is_empty()
         && !ctx.current_strict
@@ -574,11 +598,7 @@ pub(crate) fn lower_ident_assignment(
             strict: ctx.current_strict,
         });
     }
-    let targets_class_inner = ctx.current_class_inner_name.as_deref() == Some(name.as_str())
-        && !ctx
-            .local_decl_scope_depth(&name)
-            .zip(ctx.current_class_scope_depth)
-            .is_some_and(|(local_depth, class_depth)| local_depth > class_depth);
+    let targets_class_inner = ctx.resolve_class_inner_binding(&name).is_some();
     if targets_class_inner {
         Ok(Expr::Sequence(vec![
             *value,
@@ -1258,24 +1278,28 @@ fn array_assignment_iife(
     })
 }
 
-/// `await` and `yield` cannot move into the arrow; such a pattern keeps the
-/// element-read lowering.
-fn suspends(pat: &ast::AssignTargetPat) -> bool {
-    use swc_ecma_visit::{Visit, VisitWith};
-    struct Scan(bool);
-    impl Visit for Scan {
-        fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
-            self.0 = true;
-        }
-        fn visit_yield_expr(&mut self, _: &ast::YieldExpr) {
-            self.0 = true;
-        }
-        fn visit_function(&mut self, _: &ast::Function) {}
-        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
-    }
-    let mut scan = Scan(false);
-    pat.visit_with(&mut scan);
+/// `node` holds an `await` or `yield` of the function being lowered (not of
+/// a nested function). Only statements order a suspension against the code
+/// around it: an assignment pattern keeps the element-read lowering, and a
+/// spread object literal keeps the builder, whose statements the suspension
+/// passes replay in the enclosing function (`perry_transform::suspending_iife`).
+pub(super) fn suspends<N: swc_ecma_visit::VisitWith<SuspendScan>>(node: &N) -> bool {
+    let mut scan = SuspendScan(false);
+    node.visit_with(&mut scan);
     scan.0
+}
+
+pub(super) struct SuspendScan(bool);
+
+impl swc_ecma_visit::Visit for SuspendScan {
+    fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
+        self.0 = true;
+    }
+    fn visit_yield_expr(&mut self, _: &ast::YieldExpr) {
+        self.0 = true;
+    }
+    fn visit_function(&mut self, _: &ast::Function) {}
+    fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
 }
 
 /// #5437: prepend a once-evaluated object prelude (`LocalSet(tmp, object)`)
@@ -1518,7 +1542,7 @@ pub(crate) fn hoist_compound_member_assign(
                 _ => Type::Any,
             };
             let id = ctx.fresh_local();
-            stmts.push(Stmt::Let {
+            stmts.push(Stmt::Let { lexical: false,
                 byte_offset: assign.span.lo.0,
                 id,
                 name: format!("__cmpd_{}_{}", tag, id),

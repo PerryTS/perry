@@ -382,12 +382,12 @@ fn coff_archive_dedup_drops_only_fully_provided_members() {
     let unique_source = temp.path().join("ui.rs");
     std::fs::write(
         &duplicate_source,
-        "#[no_mangle]\npub extern \"C\" fn runtime_canonical() {}\n",
+        "#[unsafe(no_mangle)]\npub extern \"C\" fn runtime_canonical() {}\n",
     )
     .unwrap();
     std::fs::write(
         &unique_source,
-        "#[no_mangle]\npub extern \"C\" fn ui_only_symbol() {}\n",
+        "#[unsafe(no_mangle)]\npub extern \"C\" fn ui_only_symbol() {}\n",
     )
     .unwrap();
 
@@ -480,8 +480,8 @@ fn coff_well_known_wrapper_strips_forced_symbols() {
     let source = temp.path().join("wrapper.rs");
     std::fs::write(
         &source,
-        "#[no_mangle]\npub extern \"C\" fn __rust_alloc() {}\n\
-         #[no_mangle]\npub extern \"C\" fn wrapper_entry() { __rust_alloc(); }\n",
+        "#[unsafe(no_mangle)]\npub extern \"C\" fn __rust_alloc() {}\n\
+         #[unsafe(no_mangle)]\npub extern \"C\" fn wrapper_entry() { __rust_alloc(); }\n",
     )
     .unwrap();
     let object = temp.path().join("wrapper.obj");
@@ -553,19 +553,19 @@ fn stdlib_evidence_gate_keeps_members_when_stdlib_is_not_linked() {
     let unique_source = temp.path().join("ui.rs");
     std::fs::write(
         &stdlib_only_source,
-        "#[no_mangle]\npub extern \"C\" fn stdlib_provided_symbol() {}\n",
+        "#[unsafe(no_mangle)]\npub extern \"C\" fn stdlib_provided_symbol() {}\n",
     )
     .unwrap();
     std::fs::write(
         &unique_source,
-        "#[no_mangle]\npub extern \"C\" fn ui_unique_symbol() {}\n",
+        "#[unsafe(no_mangle)]\npub extern \"C\" fn ui_unique_symbol() {}\n",
     )
     .unwrap();
 
     let runtime_source = temp.path().join("runtime.rs");
     std::fs::write(
         &runtime_source,
-        "#[no_mangle]\npub extern \"C\" fn runtime_canonical_symbol() {}\n",
+        "#[unsafe(no_mangle)]\npub extern \"C\" fn runtime_canonical_symbol() {}\n",
     )
     .unwrap();
 

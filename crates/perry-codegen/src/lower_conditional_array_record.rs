@@ -398,7 +398,7 @@ mod tests {
                 .collect(),
                 else_branch: None,
             }];
-            let mut body = vec![Stmt::Let {
+            let mut body = vec![Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: flag,
                 name: "__finally_exited_99".into(),
@@ -419,7 +419,7 @@ mod tests {
                 (6, Type::Any, Expr::Undefined),
                 (7, Type::Any, Expr::Undefined),
             ] {
-                body.push(Stmt::Let {
+                body.push(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id,
                     name: format!("record_{id}"),
@@ -437,7 +437,13 @@ mod tests {
                 finally: Some(finally),
                 forof_completion: None,
             });
-            let ir = crate::temp_root_coverage::main_ir_for("outlined_record", body);
+            // The abrupt completion is outlined on x86_64 Linux only
+            // (`unregistered_iterator_cleanup`).
+            let ir = crate::temp_root_coverage::main_ir_for_target(
+                "outlined_record",
+                body,
+                "x86_64-unknown-linux-gnu",
+            );
             assert_eq!(
                 ir.lines()
                     .filter(|l| l.contains("call void @js_array_record_abrupt("))

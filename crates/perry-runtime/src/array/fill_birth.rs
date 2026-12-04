@@ -61,7 +61,7 @@ fn final_word(bits: u64, rest: bool) -> Option<u64> {
 /// the capacity an at-rest birth reserves (0: none); `rest != 0` stores the
 /// elements as I32 words. Returns the born array's head. May collect (the
 /// allocation).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_fill_birth(
     length: u32,
     reserve: u32,

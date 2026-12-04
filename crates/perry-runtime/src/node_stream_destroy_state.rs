@@ -38,9 +38,11 @@ extern "C" fn ns_destroy_option_done(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = js_closure_get_capture_f64(closure, 0);
-    let original_err = js_closure_get_capture_f64(closure, 1);
-    let destroy_err = if err.to_bits() == TAG_UNDEFINED || err.to_bits() == TAG_NULL {
-        original_err
+    // node's `onDestroy(err)`: the error `_destroy` hands its callback is
+    // the outcome; `cb()` destroys without an error, whatever `destroy(err)`
+    // was given (IncomingMessage's `onError` relies on it).
+    let destroy_err = if err.to_bits() == TAG_NULL {
+        f64::from_bits(TAG_UNDEFINED)
     } else {
         err
     };
@@ -125,13 +127,13 @@ pub(super) extern "C" fn ns_destroy1(
 }
 
 /// `stream.destroyed` property getter on typed stream instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_destroyed(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     get_hidden_value(stream, Slot::Destroyed).unwrap_or(f64::from_bits(TAG_FALSE))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_destroy(stream_handle: i64, err: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if let Some(result) = crate::fs_hook_slots::utf8_stream_destroy_value(stream) {

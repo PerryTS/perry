@@ -75,7 +75,7 @@ fn new_c() -> Expr {
 }
 
 fn let_c(id: u32, name: &str) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -193,6 +193,7 @@ fn escape_kinds_are_discriminated() {
     let captured = vec![
         let_c(1, "captured"),
         Stmt::Expr(Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id: 99,
             params: Vec::new(),
@@ -450,7 +451,7 @@ fn alloc_rows(entries: &[crate::opt_report::Entry]) -> Vec<&crate::opt_report::E
 #[test]
 fn a_nested_object_literal_is_not_filed_as_a_constructor_argument() {
     let classes = HashMap::new();
-    let stmts = vec![Stmt::Let {
+    let stmts = vec![Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "outer".to_string(),
@@ -482,7 +483,7 @@ fn a_real_constructor_argument_keeps_its_own_bucket() {
     let mut classes = HashMap::new();
     classes.insert("C".to_string(), &c);
     classes.insert("Box".to_string(), &boxc);
-    let stmts = vec![Stmt::Let {
+    let stmts = vec![Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "b".to_string(),

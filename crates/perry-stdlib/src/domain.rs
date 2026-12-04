@@ -263,7 +263,7 @@ unsafe fn emit_domain_event(domain: f64, event: &str, args: &[f64]) -> bool {
         != 0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_domain_emit_error(
     receiver: i64,
     error: f64,
@@ -308,9 +308,9 @@ unsafe fn call_with_domain(domain: f64, callback: f64, args: &[f64]) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_domain_create() -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_nm_install_domain();
     }
     unsafe { js_nm_install_domain() };
@@ -336,7 +336,7 @@ pub extern "C" fn js_domain_create() -> f64 {
     domain.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_domain_run(
     receiver: i64,
     callback: f64,
@@ -349,7 +349,7 @@ pub unsafe extern "C" fn js_domain_run(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_domain_bind(receiver: i64, callback: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let domain = scope.root_nanbox_f64(receiver_value(receiver));
@@ -363,7 +363,7 @@ pub unsafe extern "C" fn js_domain_bind(receiver: i64, callback: f64) -> f64 {
     js_nanbox_pointer(closure as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_domain_intercept(receiver: i64, callback: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let domain = scope.root_nanbox_f64(receiver_value(receiver));
@@ -377,7 +377,7 @@ pub unsafe extern "C" fn js_domain_intercept(receiver: i64, callback: f64) -> f6
     js_nanbox_pointer(closure as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_domain_add(receiver: i64, member: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let domain = scope.root_nanbox_f64(receiver_value(receiver));
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn js_domain_add(receiver: i64, member: f64) -> f64 {
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_domain_remove(receiver: i64, member: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let domain = scope.root_nanbox_f64(receiver_value(receiver));
@@ -442,12 +442,12 @@ pub unsafe extern "C" fn js_domain_remove(receiver: i64, member: f64) -> f64 {
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_domain_enter(receiver: i64) -> f64 {
     enter_domain(receiver_value(receiver));
     undefined()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_domain_exit(receiver: i64) -> f64 {
     exit_domain(receiver_value(receiver));
     undefined()
@@ -560,7 +560,7 @@ extern "C" fn domain_intercept_wrapper(
     ));
     proto.data("members", undefined(), true, true, true);
     macro_rules! method {
-        ($name:literal, $info:expr, $n:tt) => {
+        ($name:literal, $info:expr_2021, $n:tt) => {
             proto.method($name, $info,
                 // The call site owns the function info and its realm facts.
                 $n)
@@ -622,7 +622,7 @@ pub fn domain_module_property(property: &str) -> Option<f64> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_domain_native_dispatch(
     method_ptr: *const u8,
     method_len: usize,

@@ -289,7 +289,7 @@ pub(crate) fn proven_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
         // `Symbol.for()` identities are process-lifetime `Box` allocations.
         // Recording the constructor provenance (rather than trusting a
         // `symbol` annotation) lets strict equality use raw identity safely.
-        Expr::SymbolNew(_) | Expr::SymbolFor(_) => Some(HirType::Symbol),
+        Expr::SymbolNew(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_) => Some(HirType::Symbol),
         Expr::Array(_, _) | Expr::ArraySpread(_) => Some(HirType::Array(Box::new(HirType::Any))),
         Expr::MapNew | Expr::MapNewFromArray(_) => Some(HirType::Generic {
             base: "Map".to_string(),
@@ -970,7 +970,6 @@ pub(crate) fn crypto_digest_call_result(
     }
 }
 
-#[allow(dead_code)]
 fn crypto_digest_chain_has_string_encoding(callee: &Expr) -> Option<bool> {
     let Expr::PropertyGet {
         property: p1,

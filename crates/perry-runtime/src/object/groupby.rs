@@ -37,7 +37,7 @@ use crate::gc::{RootedValues, RuntimeHandle, RuntimeHandleScope};
 ///
 /// Throws `TypeError` for nullish `items` or a non-callable `callback`.
 /// Returns the result object as a NaN-boxed POINTER_TAG f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_group_by(items_value: f64, callback: f64) -> f64 {
     unsafe {
         let scope = RuntimeHandleScope::new();
@@ -135,7 +135,7 @@ pub extern "C" fn js_object_group_by(items_value: f64, callback: f64) -> f64 {
 ///
 /// Throws `TypeError` for nullish `items` or a non-callable `callback`.
 /// Returns the result Map as a NaN-boxed POINTER_TAG f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_group_by(items_value: f64, callback: f64) -> f64 {
     unsafe {
         let scope = RuntimeHandleScope::new();
@@ -180,9 +180,9 @@ pub extern "C" fn js_map_group_by(items_value: f64, callback: f64) -> f64 {
     }
 }
 
-/// Keepalive anchors: these `#[no_mangle]` helpers are only called from
+/// Keepalive anchors: these `#[unsafe(no_mangle)]` helpers are only called from
 /// codegen-emitted `.o`. The auto-optimize whole-program LLVM rebuild
-/// dead-strips unreferenced `#[no_mangle]` symbols (see #3320), so pin them.
+/// dead-strips unreferenced `#[unsafe(no_mangle)]` symbols (see #3320), so pin them.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_OBJECT_GROUP_BY: extern "C" fn(f64, f64) -> f64 = js_object_group_by;

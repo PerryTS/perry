@@ -56,7 +56,7 @@ impl IteratorRecordPlan {
                 format!("__iterator_record_{id}")
             };
             ctx.locals.push((name.clone(), id, ty.clone()));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name,
@@ -128,7 +128,7 @@ impl IteratorRecordPlan {
             let id = ctx.fresh_local();
             let name = format!("__iterator_literal_{id}");
             ctx.locals.push((name.clone(), id, Type::Any));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset,
                 id,
                 name,
@@ -141,7 +141,7 @@ impl IteratorRecordPlan {
         let use_iter = ctx.fresh_local();
         let name = format!("__iterator_record_{use_iter}");
         ctx.locals.push((name.clone(), use_iter, Type::Boolean));
-        out.push(Stmt::Let {
+        out.push(Stmt::Let { lexical: false,
             byte_offset,
             id: use_iter,
             name,
@@ -152,7 +152,7 @@ impl IteratorRecordPlan {
         let source = ctx.fresh_local();
         let name = format!("__iterator_record_{source}");
         ctx.locals.push((name.clone(), source, Type::Any));
-        out.push(Stmt::Let {
+        out.push(Stmt::Let { lexical: false,
             byte_offset,
             id: source,
             name,
@@ -177,7 +177,7 @@ impl IteratorRecordPlan {
         let index = ctx.fresh_local();
         let name = format!("__idx_{index}");
         ctx.locals.push((name.clone(), index, Type::Number));
-        out.push(Stmt::Let {
+        out.push(Stmt::Let { lexical: false,
             byte_offset,
             id: index,
             name,
@@ -210,7 +210,16 @@ impl IteratorRecordPlan {
         }
     }
 
-    fn element(&self) -> Expr {
+    /// The record's own Get of the cursor's index. `position` is the
+    /// literal position of an array pattern's element pull (rule DESTR-POS):
+    /// `arrayRecordIndex(c, i)`. When that pull runs on the array arm the
+    /// cursor equals i (ECMA-262 8.6.2 IteratorBindingInitialization, 23.1.5.1
+    /// %ArrayIteratorPrototype%.next: the pattern pulls positions 0, 1, ... in
+    /// order, each pull either advanced the cursor once or marked the pattern
+    /// done, which skips every later pull), so the read is `array[i]`. The
+    /// second argument only names that index for the analyses; lowering reads
+    /// the cursor (`arrayRecordIndex(c)` is `c`).
+    fn element(&self, position: Option<usize>) -> Expr {
         if let Some(values) = &self.scalars {
             // Read only below the count: the last scalar needs no test.
             let Some((last, init)) = values.split_last() else {
@@ -238,7 +247,9 @@ impl IteratorRecordPlan {
             object: Box::new(Expr::LocalGet(self.array)),
             index: Box::new(runtime(
                 "arrayRecordIndex",
-                vec![Expr::LocalGet(self.index)],
+                std::iter::once(Expr::LocalGet(self.index))
+                    .chain(position.map(|i| Expr::Integer(i as i64)))
+                    .collect(),
                 self.byte_offset,
             )),
         }
@@ -366,7 +377,7 @@ impl IteratorRecordPlan {
             op: UpdateOp::Increment,
             prefix: false,
         };
-        let element = self.element();
+        let element = self.element(literal_index);
         // Elisions discard the result value, but ArrayIterator.next still
         // performs Get(i), including an inherited getter.
         let mut success = if read_value {
@@ -549,7 +560,7 @@ impl IteratorRecordPlan {
                     vec![
                         self.iterator_mode(),
                         Expr::LocalGet(value_id),
-                        self.element(),
+                        self.element(None),
                     ],
                     self.byte_offset,
                 )),
@@ -568,7 +579,7 @@ impl IteratorRecordPlan {
             else_branch: None,
         });
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: self.byte_offset,
                 id: next,
                 name,
@@ -576,7 +587,7 @@ impl IteratorRecordPlan {
                 mutable: false,
                 init: Some(self.next_init(iter_id)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: self.byte_offset,
                 id: value_id,
                 name: format!("__iterator_value_{value_id}"),
@@ -588,7 +599,7 @@ impl IteratorRecordPlan {
             Stmt::Try {
                 byte_offset: self.byte_offset,
                 body: vec![Stmt::For {
-                    init: Some(Box::new(Stmt::Let {
+                    init: Some(Box::new(Stmt::Let { lexical: false,
                         byte_offset: self.byte_offset,
                         id: self.index,
                         name: format!("__idx_{}", self.index),
@@ -1056,7 +1067,7 @@ mod tests {
             vec![Stmt::Try {
                 byte_offset: 0,
                 body: vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: state,
                         name: "completion".into(),

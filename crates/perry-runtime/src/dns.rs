@@ -763,6 +763,7 @@ fn dns_query_error_value(
     hostname: &str,
 ) -> crate::error::CoreError {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    crate::node_submodules::register_error_errno_undefined(msg);
     crate::node_submodules::register_error_code_pub(msg, code);
     crate::node_submodules::register_error_syscall(msg, syscall);
     crate::node_submodules::register_error_hostname(msg, hostname.to_string());
@@ -1000,7 +1001,7 @@ fn lookup_addresses(
 #[cfg(target_os = "wasi")]
 fn wasi_lookup_addresses(hostname: &str, family: i32) -> Result<Vec<SocketAddr>, i32> {
     use core::ffi::{c_char, c_void};
-    extern "C" {
+    unsafe extern "C" {
         fn perry_wasi_resolve(
             hostname: *const c_char,
             family: i32,

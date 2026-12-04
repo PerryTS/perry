@@ -299,7 +299,7 @@ unsafe fn span<'a>(pointer: *const u8, len: usize) -> &'a [u8] {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_component_frame_new() -> *mut c_void {
     Box::into_raw(Box::new(Frame::allocate_guest_frame())).cast()
 }
@@ -311,7 +311,7 @@ pub extern "C" fn perry_component_frame_new() -> *mut c_void {
 /// A non-null initializer must be a C ABI callback taking `*mut c_void`;
 /// Perry exceptions are caught here. `data` must remain valid until the
 /// callback returns. No callback or data is retained.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_bootstrap(
     initializer: *const c_void,
     data: *mut c_void,
@@ -332,7 +332,7 @@ pub unsafe extern "C" fn perry_component_frame_bootstrap(
     }
     Box::into_raw(Box::new(frame)).cast()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_drop(pointer: *mut c_void) {
     drop(Box::from_raw(pointer.cast::<Frame>()));
 }
@@ -342,7 +342,7 @@ pub unsafe extern "C" fn perry_component_frame_drop(pointer: *mut c_void) {
 /// # Safety
 /// `pointer` is an open frame on its creating agent. No canonical suspension
 /// or concurrent frame access is permitted while this function executes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_resource_scope_end(pointer: *mut c_void) -> i32 {
     let owner = frame(pointer);
     owner.end_resource_scope();
@@ -352,11 +352,11 @@ pub unsafe extern "C" fn perry_component_frame_resource_scope_end(pointer: *mut 
         0
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_failed(pointer: *mut c_void) -> i32 {
     i32::from(frame(pointer).is_failed())
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_initialize(
     pointer: *mut c_void,
     initializer: *const c_void,
@@ -369,7 +369,7 @@ pub unsafe extern "C" fn perry_component_frame_initialize(
         initializer();
     });
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_fail(
     pointer: *mut c_void,
     message: *const u8,
@@ -379,15 +379,15 @@ pub unsafe extern "C" fn perry_component_frame_fail(
         fail(std::str::from_utf8(span(message, len)).unwrap_or("Invalid component value"))
     });
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_number(pointer: *mut c_void, value: f64) -> u32 {
     frame(pointer).guard(|frame| frame.add(f64::from_bits(JSValue::number(value).bits())))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_bool(pointer: *mut c_void, value: i32) -> u32 {
     frame(pointer).guard(|frame| frame.add(f64::from_bits(JSValue::bool(value != 0).bits())))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_s64(pointer: *mut c_void, value: i64) -> u32 {
     frame(pointer).guard(|frame| {
         frame.add(crate::value::js_nanbox_bigint(
@@ -395,7 +395,7 @@ pub unsafe extern "C" fn perry_component_frame_s64(pointer: *mut c_void, value: 
         ))
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_u64(pointer: *mut c_void, value: u64) -> u32 {
     frame(pointer).guard(|frame| {
         frame.add(crate::value::js_nanbox_bigint(
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn perry_component_frame_u64(pointer: *mut c_void, value: 
         ))
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_string(
     pointer: *mut c_void,
     bytes: *const u8,
@@ -416,7 +416,7 @@ pub unsafe extern "C" fn perry_component_frame_string(
         ))
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_char(pointer: *mut c_void, value: u32) -> u32 {
     frame(pointer).guard(|frame| {
         let value = char::from_u32(value).unwrap_or_else(|| fail("Invalid WIT character"));
@@ -427,7 +427,7 @@ pub unsafe extern "C" fn perry_component_frame_char(pointer: *mut c_void, value:
         ))
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_bytes(
     pointer: *mut c_void,
     bytes: *const u8,
@@ -454,7 +454,7 @@ pub unsafe extern "C" fn perry_component_frame_bytes(
         slot
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_array(pointer: *mut c_void, len: u32) -> u32 {
     frame(pointer).guard(|frame| {
         frame.add(crate::value::js_nanbox_pointer(
@@ -462,7 +462,7 @@ pub unsafe extern "C" fn perry_component_frame_array(pointer: *mut c_void, len: 
         ))
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_object(pointer: *mut c_void) -> u32 {
     frame(pointer).guard(|frame| {
         frame.add(crate::value::js_nanbox_pointer(
@@ -470,7 +470,7 @@ pub unsafe extern "C" fn perry_component_frame_object(pointer: *mut c_void) -> u
         ))
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_set(
     pointer: *mut c_void,
     object: u32,
@@ -480,7 +480,7 @@ pub unsafe extern "C" fn perry_component_frame_set(
 ) {
     frame(pointer).guard(|frame| set_field(frame.get(object), span(key, len), frame.get(value)));
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_get(
     pointer: *mut c_void,
     object: u32,
@@ -496,7 +496,7 @@ pub unsafe extern "C" fn perry_component_frame_get(
 fn array(value: f64) -> *mut crate::array::ArrayHeader {
     array_pointer(value).unwrap_or_else(|| fail("Expected a WIT list or tuple"))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_array_set(
     pointer: *mut c_void,
     list: u32,
@@ -507,7 +507,7 @@ pub unsafe extern "C" fn perry_component_frame_array_set(
         crate::array::js_array_set_f64(array(frame.get(list)), index, frame.get(value))
     });
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_array_get(
     pointer: *mut c_void,
     list: u32,
@@ -518,7 +518,7 @@ pub unsafe extern "C" fn perry_component_frame_array_get(
         frame.add(value)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_array_len(pointer: *mut c_void, list: u32) -> u32 {
     frame(pointer).guard(|frame| crate::array::js_array_length(array(frame.get(list))))
 }
@@ -529,7 +529,7 @@ pub unsafe extern "C" fn perry_component_frame_array_len(pointer: *mut c_void, l
 /// # Safety
 /// Both pointers are open frames on this agent, with no outstanding borrows.
 /// They may be equal. The slot belongs to source; errors belong to destination.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_copy(
     destination: *mut c_void,
     source: *mut c_void,
@@ -547,7 +547,7 @@ pub unsafe extern "C" fn perry_component_frame_copy(
         destination.add(value)
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_get_number(pointer: *mut c_void, slot: u32) -> f64 {
     frame(pointer).guard(|frame| {
         let value = JSValue::from_bits(frame.get(slot).to_bits());
@@ -557,7 +557,7 @@ pub unsafe extern "C" fn perry_component_frame_get_number(pointer: *mut c_void, 
         value.as_number()
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_get_integer(
     pointer: *mut c_void,
     slot: u32,
@@ -576,7 +576,7 @@ pub unsafe extern "C" fn perry_component_frame_get_integer(
         value
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_get_bool(pointer: *mut c_void, slot: u32) -> i32 {
     frame(pointer).guard(|frame| {
         let value = JSValue::from_bits(frame.get(slot).to_bits());
@@ -606,18 +606,18 @@ fn bigint_bits(value: f64, signed: bool) -> u64 {
     }
     low
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_get_u64(pointer: *mut c_void, slot: u32) -> u64 {
     frame(pointer).guard(|frame| bigint_bits(frame.get(slot), false))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_get_s64(pointer: *mut c_void, slot: u32) -> i64 {
     frame(pointer).guard(|frame| bigint_bits(frame.get(slot), true) as i64)
 }
 
 // Keep converted native strings outside the trap so invalid values and a
 // caller's undersized destination cannot leak scratch allocations.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_string_len(
     pointer: *mut c_void,
     slot: u32,
@@ -630,7 +630,7 @@ pub unsafe extern "C" fn perry_component_frame_string_len(
     drop(text);
     result
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_string_copy(
     pointer: *mut c_void,
     slot: u32,
@@ -649,7 +649,7 @@ pub unsafe extern "C" fn perry_component_frame_string_copy(
     });
     drop(text);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_get_char(pointer: *mut c_void, slot: u32) -> u32 {
     let mut text = String::new();
     let result = frame(pointer).guard(|frame| {
@@ -667,7 +667,7 @@ pub unsafe extern "C" fn perry_component_frame_get_char(pointer: *mut c_void, sl
     result
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_bytes_len(pointer: *mut c_void, slot: u32) -> usize {
     frame(pointer).guard(|frame| {
         crate::buffer::bytes::no_gc(|scope| {
@@ -676,7 +676,7 @@ pub unsafe extern "C" fn perry_component_frame_bytes_len(pointer: *mut c_void, s
         .unwrap_or_else(|_| fail("Expected a component byte list"))
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_bytes_copy(
     pointer: *mut c_void,
     slot: u32,
@@ -700,7 +700,7 @@ pub unsafe extern "C" fn perry_component_frame_bytes_copy(
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_call(
     pointer: *mut c_void,
     interface: u32,

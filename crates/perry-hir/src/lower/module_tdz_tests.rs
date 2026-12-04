@@ -9,7 +9,7 @@ const X: LocalId = 7;
 const Y: LocalId = 8;
 
 fn let_stmt(id: LocalId, name: &str, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -42,6 +42,7 @@ fn function(id: FuncId, name: &str, body: Vec<Stmt>) -> Function {
 
 fn closure(func_id: FuncId, body: Vec<Stmt>) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id,
         params: Vec::new(),
@@ -386,7 +387,7 @@ fn a_var_binding_is_never_touched() {
 }
 
 fn var_stmt(id: LocalId, name: &str, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

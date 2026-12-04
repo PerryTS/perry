@@ -258,7 +258,6 @@ fn native_manifest_exports_reach_the_ffi_router() {
         ctx.native_libraries
             .push(super::super::types::NativeLibraryManifest {
                 module: "foo".into(),
-                package_dir: PathBuf::from("/repo/node_modules/foo"),
                 abi_version: None,
                 functions: vec![super::super::types::NativeFunctionDecl {
                     name: "js_foo_do_thing".into(),

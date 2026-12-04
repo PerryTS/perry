@@ -223,7 +223,7 @@ const FAST_ARM_ATTRS: PropertyAttrs = PropertyAttrs::new(true, true, false);
 /// `Object.defineProperty(obj, key, { get: getter, enumerable: true })`,
 /// without the descriptor allocation on the admissible path. Returns the
 /// object (NaN-boxed), like `js_object_define_property`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_define_get_accessor(
     obj_value: f64,
     key_value: f64,

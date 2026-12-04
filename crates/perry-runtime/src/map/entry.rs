@@ -23,6 +23,73 @@ pub(super) unsafe fn identical_entry(map: *const MapHeader, key: f64) -> Option<
     None
 }
 
+/// A string key into a map past the small extent: the owned string index
+/// decides it (a miss is definitive), and the key needs no zero/NaN
+/// normalization. None for a small map or any other key type.
+#[inline(always)]
+pub(super) unsafe fn indexed_string_entry(map: *const MapHeader, key: f64) -> Option<i32> {
+    let tag = key.to_bits() >> 48;
+    if (*map).used > SIDE_TABLE_THRESHOLD
+        && (tag == crate::value::SHORT_STRING_TAG >> 48 || tag == crate::value::STRING_TAG >> 48)
+    {
+        return Some(string_key::find_indexed(map, key.to_bits()));
+    }
+    None
+}
+
+/// `Map.prototype.get` on a resolved collection: bit identity answers a small
+/// map hit, a string key into a large map goes straight to the string index,
+/// everything else takes the out-of-line general lookup.
+#[inline(always)]
+pub(super) unsafe fn get_resolved(map: *const MapHeader, key: f64) -> f64 {
+    if let Some(index) = identical_entry(map, key) {
+        return map_read_entry_value(map, index);
+    }
+    if let Some(index) = indexed_string_entry(map, key) {
+        return if index >= 0 {
+            map_read_entry_value(map, index)
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        };
+    }
+    map_get_resolved_fallback(map, key)
+}
+
+/// The operations below serve a receiver the caller already proved to be a
+/// plain `Map` cell (`object::builtin_method::map_ok`: Map header type, no
+/// meta), so the brand probe `js_map_get`/`js_map_set`/`js_map_has` open with
+/// is not repeated.
+///
+/// # Safety
+/// `map` is the untagged address of a live `GC_TYPE_MAP` cell.
+pub(crate) unsafe fn js_map_get_proven(map: *const MapHeader, key: f64) -> f64 {
+    get_resolved(map, key)
+}
+
+/// See [`js_map_get_proven`].
+///
+/// # Safety
+/// As [`js_map_get_proven`].
+pub(crate) unsafe fn js_map_set_proven(
+    map: *mut MapHeader,
+    key: f64,
+    value: f64,
+) -> *mut MapHeader {
+    set_resolved(map, key, value)
+}
+
+/// See [`js_map_get_proven`].
+///
+/// # Safety
+/// As [`js_map_get_proven`].
+pub(crate) unsafe fn js_map_has_proven(map: *const MapHeader, key: f64) -> bool {
+    let index = match identical_entry(map, key) {
+        Some(index) => index,
+        None => find_entry_after_identity_miss(map, key),
+    };
+    index >= 0
+}
+
 #[inline(always)]
 unsafe fn find_entry(map: *const MapHeader, key: f64) -> i32 {
     if let Some(index) = identical_entry(map, key) {
@@ -38,6 +105,9 @@ unsafe fn find_entry(map: *const MapHeader, key: f64) -> i32 {
 /// lookup owns the decision.
 #[inline(always)]
 pub(super) unsafe fn find_entry_after_identity_miss(map: *const MapHeader, key: f64) -> i32 {
+    if let Some(index) = indexed_string_entry(map, key) {
+        return index;
+    }
     let key = normalize_zero(key);
     if (*map).used <= SIDE_TABLE_THRESHOLD {
         if is_plain_nonzero_number_bits(key.to_bits()) {
@@ -65,7 +135,7 @@ fn set_receiver_fallback(map: *mut MapHeader, key: f64, value: f64) -> *mut MapH
 }
 
 #[inline(always)]
-fn set_resolved(map: *mut MapHeader, key: f64, value: f64) -> *mut MapHeader {
+pub(super) fn set_resolved(map: *mut MapHeader, key: f64, value: f64) -> *mut MapHeader {
     unsafe {
         let index = find_entry(map, key);
         if index >= 0 {

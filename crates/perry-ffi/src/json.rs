@@ -19,7 +19,7 @@
 
 use crate::{JsValue, StringHeader};
 
-extern "C" {
+unsafe extern "C" {
     /// Serialize a NaN-boxed `JsValue` to a JSON string.
     ///
     /// `type_hint` is a perry-codegen optimization — pass `0` to

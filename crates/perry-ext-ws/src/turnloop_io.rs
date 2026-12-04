@@ -85,6 +85,11 @@ struct Client {
     /// An error has been reported for this connection; the terminal close must
     /// not report a second one.
     failed: bool,
+    /// The payload bytes of the frame the next wire write carries.
+    next_payload: usize,
+    /// The payload bytes of each submitted write, in submission order: a
+    /// `NET_WROTE` completion retires the front one from `bufferedAmount`.
+    written_payloads: std::collections::VecDeque<usize>,
 }
 
 fn clients() -> &'static Mutex<HashMap<i64, Client>> {
@@ -166,9 +171,10 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
         tl::NET_CONNECT => on_connect(c.id),
         // SAFETY: same call; the pooled lease outlives it.
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
+        tl::NET_WROTE => on_wrote(c.id),
         tl::NET_EOF => on_eof(c.id),
         tl::NET_SHUTDOWN => on_shutdown(c.id),
-        tl::NET_CLOSED => on_closed(c.id),
+        tl::NET_CLOSED => on_closed(c.id, c.flags & tl::NET_FLAG_TEARDOWN != 0),
         tl::NET_ERROR => {
             // SAFETY: the runtime builds these from `&'static str`s.
             let code = unsafe { c.code() }.unwrap_or("EPIPE");
@@ -290,10 +296,10 @@ fn receive_upgrade(id: i64, plaintext: &[u8]) {
         };
         upgrade
             .receive(plaintext)
-            .map(|done| done.map(|u| u.leftover))
+            .map(|done| done.map(|u| (u.leftover, u.protocol)))
     });
     match outcome {
-        Some(Ok(Some(leftover))) => adopt(id, leftover),
+        Some(Ok(Some((leftover, protocol)))) => adopt(id, leftover, protocol),
         Some(Ok(None)) => {}
         Some(Err(e)) => fail(id, &e.message),
         None => {}
@@ -301,7 +307,7 @@ fn receive_upgrade(id: i64, plaintext: &[u8]) {
 }
 
 /// The handshake succeeded: hand the connection to the protocol layer.
-fn adopt(id: i64, leftover: Vec<u8>) {
+fn adopt(id: i64, leftover: Vec<u8>, protocol: Option<String>) {
     let ws_id = with_client(id, |client| {
         client.upgrade = None;
         client.adopted = true;
@@ -311,7 +317,11 @@ fn adopt(id: i64, leftover: Vec<u8>) {
     // `register_turnloop_client` would allocate a *second* JS id; this
     // connection already has one, handed out synchronously by `connect` so
     // listeners could be registered while it was still connecting.
-    let queued = crate::attach_turnloop_client(ws_id, id);
+    let Some(queued) = crate::attach_turnloop_client(ws_id, id) else {
+        destroy(id);
+        return;
+    };
+    crate::connection_protocol(ws_id, protocol);
     // `'open'` is queued BEFORE the leftover is decoded: a message the server
     // pipelined behind its `101` would otherwise reach the pump ahead of the
     // event that says the socket is open.
@@ -366,11 +376,30 @@ fn write_plain(id: i64, bytes: &[u8]) {
     }
 }
 
+/// The data frame written next for `id` carries `payload` bytes.
+pub(crate) fn expect_payload(id: i64, payload: usize) {
+    with_client(id, |client| client.next_payload = payload);
+}
+
+fn on_wrote(id: i64) {
+    let written = with_client(id, |client| {
+        let payload = client.written_payloads.pop_front().unwrap_or(0);
+        (client.ws_id, payload)
+    });
+    if let Some((ws_id, payload)) = written {
+        crate::account_buffered(ws_id, payload, false);
+    }
+}
+
 /// Put bytes on the wire exactly as given.
 fn write_wire(id: i64, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
+    with_client(id, |client| {
+        let payload = std::mem::take(&mut client.next_payload);
+        client.written_payloads.push_back(payload);
+    });
     if tl::write(id, bytes, 0).is_err() {
         // `on_error`, not `fail`: an adopted connection's failure belongs to
         // the protocol layer, which owes JS an `'error'` and a `'close'`.
@@ -443,13 +472,14 @@ fn on_shutdown(id: i64) {
     let _ = tl::close(id);
 }
 
-fn on_closed(id: i64) {
+/// During agent teardown only the id and its record go: no JS runs.
+fn on_closed(id: i64, teardown: bool) {
     let adopted = with_client(id, |client| client.adopted) == Some(true);
-    if adopted {
+    if adopted && !teardown {
         crate::turnloop_link::on_closed(id);
     }
     if let Some(mut client) = forget(id) {
-        if !adopted {
+        if !adopted && !teardown {
             settle_pending(&mut client, "socket hang up");
         }
     }
@@ -514,7 +544,7 @@ pub(crate) fn connect(
     mut token: Option<JsNativeAsyncCompletion>,
 ) -> Result<i64, String> {
     macro_rules! refuse {
-        ($message:expr) => {{
+        ($message:expr_2021) => {{
             let message: String = $message;
             let text = format!("WebSocket connect error: {message}");
             crate::connection_failed(ws_id, &text);
@@ -558,6 +588,8 @@ pub(crate) fn connect(
             token: token.take(),
             adopted: false,
             failed: false,
+            next_payload: 0,
+            written_payloads: std::collections::VecDeque::new(),
         },
     );
     // Submitted last: the completion can arrive before this call returns (a

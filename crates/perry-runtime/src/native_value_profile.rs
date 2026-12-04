@@ -106,7 +106,7 @@ fn convert_or_throw(value: f64, conversion: ScalarConversion) -> f64 {
 
 macro_rules! scalar_conversion {
     ($function:ident, $conversion:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $function(value: f64) -> f64 {
             convert_or_throw(value, ScalarConversion::$conversion)
         }

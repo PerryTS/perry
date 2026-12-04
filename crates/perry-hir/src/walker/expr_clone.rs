@@ -645,11 +645,13 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::RefreshClassExprCaptures {
             class_value,
             captures,
+            template,
             env_class,
             byte_offset,
         } => Expr::RefreshClassExprCaptures {
             class_value: Shallow::shallow(class_value, n),
             captures: Shallow::shallow(captures, n),
+            template: template.clone(),
             env_class: env_class.clone(),
             byte_offset: *byte_offset,
         },
@@ -963,6 +965,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::ObjectGetOwnPropertySymbols { .. }
         | Expr::SymbolNew { .. }
         | Expr::SymbolFor { .. }
+        | Expr::WellKnownSymbol { .. }
         | Expr::SymbolKeyFor { .. }
         | Expr::SymbolDescription { .. }
         | Expr::RegExpEscape { .. }

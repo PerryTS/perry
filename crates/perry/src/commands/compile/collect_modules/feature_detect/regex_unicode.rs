@@ -266,6 +266,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn regex_unicode_selection_omits_closed_ascii_literals() {
         for source in [

@@ -1,0 +1,1 @@
+- **Deferred fs writes keep their options.** `fs.writeFile` / `fs.appendFile`, in callback and promise form, use the `flag`, `mode`, `encoding`, `flush` and `signal` they were called with, as Node does: changing the options object after the call no longer alters the write, whether it runs on a later turn or at the end of the process.

@@ -110,7 +110,7 @@ fn array_numeric_range_add_impl(receiver: f64, start: f64, end: Option<f64>, del
     i64::from(end)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_numeric_range_add(
     receiver: f64,
     start: f64,
@@ -120,7 +120,7 @@ pub extern "C" fn js_array_numeric_range_add(
     array_numeric_range_add_impl(receiver, start, Some(end), delta)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_numeric_range_add_len(receiver: f64, start: f64, delta: f64) -> i64 {
     array_numeric_range_add_impl(receiver, start, None, delta)
 }
@@ -156,7 +156,7 @@ static KEEP_ARRAY_NUMERIC_RANGE_ADD_LEN: extern "C" fn(f64, f64, f64) -> i64 =
 /// There is no partial return: every slot in the window is overwritten with
 /// the same constant, so there is no per-slot failure mode once the receiver
 /// qualifies.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_array_fill_range_strided_tagged(
     receiver: f64,
     start: f64,

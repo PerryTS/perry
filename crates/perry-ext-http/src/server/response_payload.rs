@@ -1,7 +1,7 @@
 //! Standalone responses are ordinary objects; only Rust response data lives
 //! in their payload. The hidden JS state owns sockets and callback arrays.
 use super::response::ResponseState;
-use super::types::{PTR_MASK, TAG_UNDEFINED};
+use super::types::{PTR_MASK, TAG_TRUE, TAG_UNDEFINED};
 use perry_ffi::{native_payload as payload, native_stream, JsValue, TransientRootScope};
 static VTABLE: native_stream::PayloadVTable = native_stream::payload_vtable::<ResponseState>(None);
 static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<ResponseState>(
@@ -10,12 +10,13 @@ static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<ResponseSt
     false,
     &VTABLE,
 );
-extern "C" {
+unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
     fn js_node_http_response_state_get(owner: f64) -> f64;
     fn js_node_http_response_state_set(owner: f64, state: f64);
     fn js_array_from_jsvalue(elements: *const u64, count: u32) -> *mut perry_ffi::ArrayHeader;
     fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64;
+    fn js_node_http_response_enter_shape_mode(response: f64);
     fn js_node_http_server_response_init(this: f64, req: f64);
 }
 fn value(handle: i64) -> f64 {
@@ -29,38 +30,46 @@ pub(crate) fn is_response(handle: i64) -> bool {
         && payload::has_attached(value(handle), &VTABLE)
 }
 pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut ResponseState> {
-    if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
-        return None;
+    unsafe {
+        if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
+            return None;
+        }
+        payload::get_attached(value(handle), &VTABLE)
     }
-    payload::get_attached(value(handle), &VTABLE)
 }
 /// `new ServerResponse(req)`: born on node's response layout with node's
 /// constructor fields (`js_node_http_server_response_birth`), then the
 /// native state attached.
 pub(crate) unsafe fn alloc(state: ResponseState, req: f64) -> i64 {
-    let scope = TransientRootScope::enter();
-    let req = scope.root_nanbox(req);
-    let proto = payload::prototype(&FAMILY, "http");
-    let owner = scope.root_nanbox(js_node_http_server_response_birth(proto, req.get()));
-    let bytes = retained_bytes(&state);
-    if !payload::attach(owner.get(), &FAMILY, state, bytes) {
-        return 0;
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let req = scope.root_nanbox(req);
+        let proto = payload::prototype(&FAMILY, "http");
+        let owner = scope.root_nanbox(js_node_http_server_response_birth(proto, req.get()));
+        let bytes = retained_bytes(&state);
+        if !payload::attach(owner.get(), &FAMILY, state, bytes) {
+            return 0;
+        }
+        js_node_http_response_enter_shape_mode(owner.get());
+        (owner.get().to_bits() & PTR_MASK) as i64
     }
-    (owner.get().to_bits() & PTR_MASK) as i64
 }
 /// `ServerResponse.call(this, req)` / `super(req)`: node's constructor runs
 /// on `this`, so the native state is attached to `this` itself and node's
 /// fields are stored on it.
 pub(crate) unsafe fn attach_to(this: f64, state: ResponseState, req: f64) -> bool {
-    let scope = TransientRootScope::enter();
-    let this = scope.root_nanbox(this);
-    let req = scope.root_nanbox(req);
-    let bytes = retained_bytes(&state);
-    if !payload::attach(this.get(), &FAMILY, state, bytes) {
-        return false;
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let this = scope.root_nanbox(this);
+        let req = scope.root_nanbox(req);
+        let bytes = retained_bytes(&state);
+        if !payload::attach(this.get(), &FAMILY, state, bytes) {
+            return false;
+        }
+        js_node_http_server_response_init(this.get(), req.get());
+        js_node_http_response_enter_shape_mode(this.get());
+        true
     }
-    js_node_http_server_response_init(this.get(), req.get());
-    true
 }
 fn retained_bytes(s: &ResponseState) -> usize {
     std::mem::size_of::<ResponseState>()
@@ -117,6 +126,9 @@ pub(crate) enum Key {
     /// `end(cb)` callbacks: run when the response finishes, or at its
     /// `close` when it never does (node's `kEndCallbacks`).
     EndCallbacks,
+    /// Set when the response finished (node's `kWritableFinished`): the socket
+    /// took the last chunk, so `'finish'` is being emitted.
+    WritableFinished,
     /// Lowercase header directory retained when the native payload closes.
     HeaderNames,
 }
@@ -292,7 +304,8 @@ pub(crate) fn add_listener(handle: i64, method: &'static [u8], event: &str, call
     unsafe { perry_ffi::runtime_call(owner.get(), method, &[event.get(), cb.get()]) };
     owner.get()
 }
-/// node's `emitCloseNT`: `'close'` fires once, latched by `_closed`.
+/// node's `emitCloseNT`: `'close'` fires once, latched by `_closed`, on a
+/// response marked `destroyed`.
 pub(crate) fn emit_close(handle: i64) {
     // Each property operation can run JS and move the response: re-read it.
     let roots = TransientRootScope::enter();
@@ -301,8 +314,39 @@ pub(crate) fn emit_close(handle: i64) {
     if field(h(), b"_closed").is_some_and(truthy) {
         return;
     }
+    set_field(h(), b"destroyed", bool_value(true));
     set_field(h(), b"_closed", bool_value(true));
     emit(h(), "close");
+}
+/// `this.emit('finish')`.
+pub(crate) fn emit_finish(handle: i64) {
+    emit(handle, "finish");
+}
+/// node's `resOnFinish`, which the server registers as each response's first
+/// `'finish'` listener: an unread request body is dumped.
+extern "C" fn res_on_finish(
+    closure: *const perry_ffi::RawClosureHeader,
+    _this: perry_ffi::JsThis,
+) -> f64 {
+    let owner = unsafe { perry_ffi::closure_capture_f64(closure.cast(), 0) };
+    if let Some(req) = field((owner.to_bits() & PTR_MASK) as i64, b"req") {
+        let req = (req.to_bits() & PTR_MASK) as i64;
+        if super::request_payload::is_request(req) {
+            super::request_payload::dump_unread(req);
+        }
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+/// `res.on('finish', resOnFinish)`, as node's server does before the program
+/// sees the response.
+pub(crate) fn listen_res_on_finish(handle: i64) {
+    let roots = TransientRootScope::enter();
+    let owner = roots.root_nanbox(value(handle));
+    let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(res_on_finish, 0), 1);
+    unsafe { perry_ffi::set_closure_capture_f64(listener, 0, owner.get()) };
+    let listener = roots.root_nanbox(f64::from_bits(JsValue::from_object_ptr(listener).bits()));
+    let event = roots.root_nanbox(string_value("finish"));
+    unsafe { perry_ffi::runtime_call(owner.get(), b"on", &[event.get(), listener.get()]) };
 }
 /// Whether the response's `'close'` has fired.
 pub(crate) fn close_emitted(handle: i64) -> bool {
@@ -456,6 +500,7 @@ pub(crate) fn relay_socket_close(handle: i64, socket: f64) {
 extern "C" fn flushed(
     closure: *const perry_ffi::RawClosureHeader,
     _this: perry_ffi::JsThis,
+    error: f64,
 ) -> f64 {
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure.cast(), 0) });
@@ -465,8 +510,13 @@ extern "C" fn flushed(
     if field(h(), b"destroyed").is_some_and(truthy) {
         return f64::from_bits(TAG_UNDEFINED);
     }
+    // A write that failed never finished the response.
+    let error = JsValue::from_bits(error.to_bits());
+    if error.is_undefined() || error.is_null() {
+        set(h(), Key::WritableFinished, f64::from_bits(TAG_TRUE));
+    }
     run_end_callbacks(h());
-    emit(h(), "finish");
+    emit_finish(h());
     f64::from_bits(TAG_UNDEFINED)
 }
 /// The heap response's final socket write: node finishes (the queued write
@@ -491,7 +541,7 @@ pub(crate) fn finish_on_flush(handle: i64, socket: f64, write_cbs: &[i64], end_c
             end_cb,
         );
     }
-    let done = perry_ffi::alloc_closure(perry_ffi::js_function_info!(flushed, 0), 1);
+    let done = perry_ffi::alloc_closure(perry_ffi::js_function_info!(flushed, 1), 1);
     unsafe { perry_ffi::set_closure_capture_f64(done, 0, owner.get()) };
     let done = roots.root_nanbox(f64::from_bits(JsValue::from_object_ptr(done).bits()));
     let empty = roots.root_nanbox(string_value(""));

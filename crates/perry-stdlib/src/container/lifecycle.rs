@@ -37,7 +37,7 @@ fn container_handle_to_js(handle: ContainerHandle) -> u64 {
 
 /// Run a container from the given spec
 /// FFI: js_container_run(spec_json: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_run(spec_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -81,7 +81,7 @@ pub unsafe extern "C" fn js_container_run(spec_ptr: *const StringHeader) -> *mut
 
 /// Create a container from the given spec without starting it
 /// FFI: js_container_create(spec_json: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_create(spec_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn js_container_create(spec_ptr: *const StringHeader) -> *
 
 /// Start a previously created container
 /// FFI: js_container_start(id: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_start(id_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn js_container_start(id_ptr: *const StringHeader) -> *mut
 
 /// Stop a running container
 /// FFI: js_container_stop(id: *const StringHeader, timeout: i32) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_stop(
     id_ptr: *const StringHeader,
     timeout: i32,
@@ -189,7 +189,7 @@ pub unsafe extern "C" fn js_container_stop(
 
 /// Remove a container
 /// FFI: js_container_remove(id: *const StringHeader, force: i32) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_remove(
     id_ptr: *const StringHeader,
     force: i32,
@@ -237,7 +237,7 @@ pub unsafe extern "C" fn js_container_remove(
 /// ```
 ///
 /// FFI: `js_container_downByProject(project: *const StringHeader, opts_json: *const StringHeader) -> *mut Promise`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_downByProject(
     project_ptr: *const StringHeader,
     opts_ptr: *const StringHeader,
@@ -281,7 +281,7 @@ pub unsafe extern "C" fn js_container_downByProject(
 /// running in.
 ///
 /// FFI: `js_container_downAll(opts_json: *const StringHeader) -> *mut Promise`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_downAll(opts_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let opts_json = string_from_header(opts_ptr);
@@ -309,7 +309,7 @@ pub unsafe extern "C" fn js_container_downAll(opts_ptr: *const StringHeader) -> 
 /// container was found and removed, `"false"` if it didn't exist.
 ///
 /// FFI: `js_container_removeIfExists(id: *const StringHeader, force: i32) -> *mut Promise`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_removeIfExists(
     id_ptr: *const StringHeader,
     force: i32,
@@ -373,7 +373,7 @@ pub(crate) fn parse_cleanup_options(
 ///
 /// Resolves with a JSON-encoded `ContainerInfo[]` string. User code does
 /// `JSON.parse(await list(true))` to recover the array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_list(all: i32) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -395,7 +395,7 @@ pub unsafe extern "C" fn js_container_list(all: i32) -> *mut Promise {
 
 /// Inspect a container
 /// FFI: js_container_inspect(id: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_inspect(id_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 

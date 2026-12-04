@@ -10,7 +10,7 @@ use crate::*;
 
 use perry_ffi::copy_string_from_raw as keychain_str_from_header;
 
-extern "C" {
+unsafe extern "C" {
     fn SecItemAdd(attributes: *const std::ffi::c_void, result: *mut *const std::ffi::c_void)
         -> i32;
     fn SecItemCopyMatching(
@@ -40,7 +40,7 @@ unsafe fn keychain_make_query(key: &str) -> objc2::rc::Retained<objc2::runtime::
     dict
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     let value = unsafe { keychain_str_from_header(value_ptr as *const u8) };
@@ -71,7 +71,7 @@ pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     unsafe {
@@ -88,7 +88,7 @@ pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
             let data = result as *const objc2::runtime::AnyObject;
             let bytes: *const u8 = objc2::msg_send![data, bytes];
             let length: usize = objc2::msg_send![data, length];
-            extern "C" {
+            unsafe extern "C" {
                 fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
                 fn js_nanbox_string(ptr: i64) -> f64;
             }
@@ -100,7 +100,7 @@ pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     unsafe {
@@ -113,17 +113,17 @@ pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
 // Notifications
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_send(title_ptr: i64, body_ptr: i64) {
     notifications::send(title_ptr as *const u8, body_ptr as *const u8);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_register_remote(callback: f64) {
     notifications::register_remote(callback);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_receive(callback: f64) {
     notifications::on_receive(callback);
 }
@@ -131,12 +131,12 @@ pub extern "C" fn perry_system_notification_on_receive(callback: f64) {
 /// Background-delivery handler (#98). The closure registered here fires from
 /// `application:didReceiveRemoteNotification:fetchCompletionHandler:`; iOS's
 /// completion handler is invoked once the user's returned Promise settles.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_background_receive(callback: f64) {
     notifications::on_background_receive(callback);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_interval(
     id_ptr: i64,
     title_ptr: i64,
@@ -153,7 +153,7 @@ pub extern "C" fn perry_system_notification_schedule_interval(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_calendar(
     id_ptr: i64,
     title_ptr: i64,
@@ -168,7 +168,7 @@ pub extern "C" fn perry_system_notification_schedule_calendar(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_location(
     id_ptr: i64,
     title_ptr: i64,
@@ -187,19 +187,19 @@ pub extern "C" fn perry_system_notification_schedule_location(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_cancel(id_ptr: i64) {
     notifications::cancel(id_ptr as *const u8);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_tap(callback: f64) {
     notifications::set_on_tap(callback);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_locale() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     }
     unsafe {

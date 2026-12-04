@@ -10,7 +10,7 @@ use std::sync::{LazyLock, Mutex};
 
 type Completion = unsafe extern "C" fn(i64, bool, *const u8, i32);
 
-extern "C" {
+unsafe extern "C" {
     fn perry_swift_foundation_model_availability() -> i32;
     fn perry_swift_foundation_model_session_create(bytes: *const u8, len: i32) -> i64;
     fn perry_swift_foundation_model_session_destroy(session: i64);
@@ -41,7 +41,7 @@ fn runtime_string(value: &str) -> i64 {
     unsafe { js_string_from_bytes(value.as_ptr(), value.len() as u32) as i64 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_foundation_model_availability() -> i64 {
     let value = unsafe {
         match perry_swift_foundation_model_availability() {
@@ -55,7 +55,7 @@ pub extern "C" fn perry_ios_foundation_model_availability() -> i64 {
     runtime_string(value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_foundation_model_session_create(instructions_ptr: i64) -> i64 {
     let instructions = if instructions_ptr == 0 {
         String::new()
@@ -70,7 +70,7 @@ pub extern "C" fn perry_ios_foundation_model_session_create(instructions_ptr: i6
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_foundation_model_session_destroy(session: f64) {
     if session.is_finite() && session > 0.0 {
         unsafe { perry_swift_foundation_model_session_destroy(session as i64) };
@@ -93,7 +93,7 @@ unsafe extern "C" fn response_completion(context: i64, success: bool, bytes: *co
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_foundation_model_respond(session: f64, prompt_ptr: i64) -> i64 {
     let prompt = if prompt_ptr == 0 {
         String::new()

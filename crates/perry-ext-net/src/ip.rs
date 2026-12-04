@@ -6,13 +6,13 @@
 use crate::string_from_header_i64;
 use perry_ffi::JsValue;
 
-extern "C" {
+unsafe extern "C" {
     fn js_net_validate_default_auto_select_family(value: f64) -> i32;
     fn js_net_validate_default_auto_select_family_attempt_timeout(value: f64) -> i32;
 }
 
 /// Issue #811 — `net.isIP(s)` returns 0/4/6 (number).
-fn classify_ip(s: &str) -> i32 {
+pub(crate) fn classify_ip(s: &str) -> i32 {
     if is_ipv4_str(s) {
         4
     } else if is_ipv6_str(s) {
@@ -47,31 +47,37 @@ fn is_ipv6_str(s: &str) -> bool {
     address.parse::<std::net::Ipv6Addr>().is_ok()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_is_ip(s_ptr: i64) -> f64 {
-    let kind = match string_from_header_i64(s_ptr) {
-        Some(s) => classify_ip(&s),
-        None => 0,
-    };
-    f64::from_bits(JsValue::from_number(kind as f64).0)
+    unsafe {
+        let kind = match string_from_header_i64(s_ptr) {
+            Some(s) => classify_ip(&s),
+            None => 0,
+        };
+        f64::from_bits(JsValue::from_number(kind as f64).0)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_is_ipv4(s_ptr: i64) -> f64 {
-    let is = match string_from_header_i64(s_ptr) {
-        Some(s) => is_ipv4_str(&s),
-        None => false,
-    };
-    f64::from_bits(JsValue::from_bool(is).0)
+    unsafe {
+        let is = match string_from_header_i64(s_ptr) {
+            Some(s) => is_ipv4_str(&s),
+            None => false,
+        };
+        f64::from_bits(JsValue::from_bool(is).0)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_is_ipv6(s_ptr: i64) -> f64 {
-    let is = match string_from_header_i64(s_ptr) {
-        Some(s) => is_ipv6_str(&s),
-        None => false,
-    };
-    f64::from_bits(JsValue::from_bool(is).0)
+    unsafe {
+        let is = match string_from_header_i64(s_ptr) {
+            Some(s) => is_ipv6_str(&s),
+            None => false,
+        };
+        f64::from_bits(JsValue::from_bool(is).0)
+    }
 }
 
 // Happy-Eyeballs (auto-select-family) defaults. Process-wide globals
@@ -82,26 +88,35 @@ static AUTO_SELECT_FAMILY: std::sync::atomic::AtomicBool = std::sync::atomic::At
 static AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS: std::sync::atomic::AtomicI32 =
     std::sync::atomic::AtomicI32::new(500);
 
-#[no_mangle]
-pub unsafe extern "C" fn js_net_get_default_auto_select_family() -> f64 {
-    let v = AUTO_SELECT_FAMILY.load(std::sync::atomic::Ordering::Relaxed);
-    f64::from_bits(JsValue::from_bool(v).0)
+pub(crate) fn auto_select_family_default() -> bool {
+    AUTO_SELECT_FAMILY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_net_get_default_auto_select_family() -> f64 {
+    f64::from_bits(JsValue::from_bool(auto_select_family_default()).0)
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_set_default_auto_select_family(val_f64: f64) -> f64 {
     let val = unsafe { js_net_validate_default_auto_select_family(val_f64) } != 0;
     AUTO_SELECT_FAMILY.store(val, std::sync::atomic::Ordering::Relaxed);
     f64::from_bits(JsValue::UNDEFINED.0)
 }
 
-#[no_mangle]
+pub(crate) fn auto_select_family_attempt_timeout_default() -> u32 {
+    AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .max(10) as u32
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_get_default_auto_select_family_attempt_timeout() -> f64 {
     let v = AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS.load(std::sync::atomic::Ordering::Relaxed);
     f64::from_bits(JsValue::from_number(v as f64).0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_set_default_auto_select_family_attempt_timeout(ms_f64: f64) -> f64 {
     let ms = unsafe { js_net_validate_default_auto_select_family_attempt_timeout(ms_f64) };
     AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS.store(ms, std::sync::atomic::Ordering::Relaxed);

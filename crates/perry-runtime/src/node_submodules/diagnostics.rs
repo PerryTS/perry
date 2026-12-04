@@ -456,8 +456,13 @@ pub(crate) fn diagnostics_channel_is_channel_instance_value(value: f64) -> bool 
 #[derive(Default)]
 pub(crate) struct ErrorDiagnostics {
     code: Option<&'static str>,
+    /// Node raises the error from its JavaScript layer, whose errors print
+    /// `Name [CODE]: message`.
+    node_internal: bool,
     syscall: Option<&'static str>,
-    errno: Option<i32>,
+    /// A number, or `undefined` for an error Node gives an `errno` key it
+    /// cannot fill (c-ares).
+    errno: Option<f64>,
     path: Option<String>,
     dest: Option<String>,
     hostname: Option<String>,
@@ -465,18 +470,11 @@ pub(crate) struct ErrorDiagnostics {
 
 thread_local! {
     /// Diagnostics staged by the freshly allocated message until `alloc_error`
-    /// can attach them to the Error that owns them. Registration historically
-    /// precedes construction at the runtime/stdlib call sites; `alloc_error`
-    /// drains this entry before doing any GC-capable allocation, so a message
-    /// relocation can never strand a pending record.
+    /// writes them onto the Error that owns them. Registration precedes
+    /// construction at the runtime/stdlib call sites; `alloc_error` drains this
+    /// entry before doing any GC-capable allocation, so a message relocation
+    /// can never strand a pending record.
     static PENDING_ERROR_DIAGNOSTICS: RefCell<HashMap<usize, ErrorDiagnostics>> =
-        RefCell::new(HashMap::new());
-
-    /// The live Node diagnostic record, keyed by ErrorHeader address. Errors
-    /// have one existing move/finalize hook, so all six fields now rekey and die
-    /// together with their owner instead of following six message addresses
-    /// that the Error hook never receives.
-    pub(crate) static ERROR_DIAGNOSTICS: RefCell<HashMap<usize, ErrorDiagnostics>> =
         RefCell::new(HashMap::new());
 }
 
@@ -503,20 +501,48 @@ pub(crate) fn take_pending_error_diagnostics(
     PENDING_ERROR_DIAGNOSTICS.with(|m| m.borrow_mut().remove(&(message_ptr as usize)))
 }
 
-/// Attach a staged diagnostic record to the newly allocated Error.
-pub(crate) fn install_error_diagnostics(
-    error_ptr: *const crate::error::ErrorHeader,
+/// Write a staged diagnostic record onto its Error as ordinary own properties,
+/// in the order Node's `uvException` installs them.
+///
+/// # Safety
+/// `error` roots a live `ErrorHeader`.
+pub(crate) unsafe fn install_error_diagnostics(
+    error: &crate::gc::RuntimeHandle<'_>,
     diagnostics: Option<ErrorDiagnostics>,
 ) {
     let Some(diagnostics) = diagnostics else {
         return;
     };
-    if error_ptr.is_null() {
-        return;
+    let put = |key: &str, value: f64| {
+        error.with_mut_ptr(|error: *mut u8| set_error_user_prop(error as usize, key, value));
+    };
+    let put_str = |key: &str, text: &str| {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let text = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        let value = scope.root_nanbox_f64(crate::value::js_nanbox_string(text as i64));
+        put(key, value.get_nanbox_f64());
+    };
+    if let Some(errno) = diagnostics.errno {
+        put("errno", errno);
     }
-    ERROR_DIAGNOSTICS.with(|m| {
-        m.borrow_mut().insert(error_ptr as usize, diagnostics);
-    });
+    if let Some(code) = diagnostics.code {
+        put_str("code", code);
+        if diagnostics.node_internal {
+            error.with_mut_ptr(|error| crate::error::error_mark_node_internal(error));
+        }
+    }
+    if let Some(syscall) = diagnostics.syscall {
+        put_str("syscall", syscall);
+    }
+    for (key, value) in [
+        ("path", &diagnostics.path),
+        ("dest", &diagnostics.dest),
+        ("hostname", &diagnostics.hostname),
+    ] {
+        if let Some(value) = value {
+            put_str(key, value);
+        }
+    }
 }
 
 pub(crate) fn register_error_code(message_ptr: *const StringHeader, code: &'static str) {
@@ -527,77 +553,64 @@ pub(crate) fn register_error_code(message_ptr: *const StringHeader, code: &'stat
 ///
 /// Registration must immediately precede construction of the Error that owns
 /// `message_ptr`. `alloc_error` drains this construction-stage record before
-/// its first GC point and installs it under the resulting ErrorHeader address.
+/// its first GC point and writes it onto the resulting Error.
 pub fn register_error_code_pub(message_ptr: *const StringHeader, code: &'static str) {
+    with_pending_error_diagnostics(message_ptr, |diagnostics| {
+        diagnostics.code = Some(code);
+        diagnostics.node_internal = code.starts_with("ERR_");
+    });
+}
+
+/// Register `code` for an error Node raises from its C++ layer: a plain error
+/// that carries the code but prints no `[CODE]` header.
+pub fn register_native_layer_error_code(message_ptr: *const StringHeader, code: &'static str) {
     with_pending_error_diagnostics(message_ptr, |diagnostics| diagnostics.code = Some(code));
 }
 
-/// Returns the explicit `ERR_*` code registered for an Error, if any. Called
-/// from the `.code` property getter and uncaught-error reporter.
-pub fn error_code_for_error(error_ptr: *const crate::error::ErrorHeader) -> Option<&'static str> {
-    if error_ptr.is_null() {
+/// The Error's own `code` when it is one of Node's internal errors: the code
+/// Node prints in an `Error [CODE]: message` header.
+pub fn error_code_for_error(error_ptr: *const crate::error::ErrorHeader) -> Option<String> {
+    // SAFETY: a non-null `error_ptr` names a live ErrorHeader.
+    if error_ptr.is_null() || !unsafe { crate::error::error_is_node_internal(error_ptr) } {
         return None;
     }
-    ERROR_DIAGNOSTICS.with(|m| {
-        m.borrow()
-            .get(&(error_ptr as usize))
-            .and_then(|diagnostics| diagnostics.code)
+    error_own_string(error_ptr, "code")
+}
+
+/// The Error's own string-valued property `key`.
+pub fn error_own_string(error_ptr: *const crate::error::ErrorHeader, key: &str) -> Option<String> {
+    crate::string::with_string_value_bytes(error_user_prop(error_ptr as usize, key)?, |bytes| {
+        String::from_utf8_lossy(bytes).into_owned()
     })
 }
 
 /// Stage a Node-style `syscall` string for the Error constructed from this
-/// message. Read back from the `.syscall` getter in `field_get_set`.
+/// message.
 pub fn register_error_syscall(message_ptr: *const StringHeader, syscall: &'static str) {
     with_pending_error_diagnostics(message_ptr, |diagnostics| {
         diagnostics.syscall = Some(syscall)
     });
 }
 
-pub fn error_syscall_for_error(
-    error_ptr: *const crate::error::ErrorHeader,
-) -> Option<&'static str> {
-    if error_ptr.is_null() {
-        return None;
-    }
-    ERROR_DIAGNOSTICS.with(|m| {
-        m.borrow()
-            .get(&(error_ptr as usize))
-            .and_then(|diagnostics| diagnostics.syscall)
-    })
-}
-
 /// Stage a Node-style negative libuv errno for the Error constructed from this
-/// message. Read back from the `.errno` getter in `field_get_set`.
+/// message.
 pub fn register_error_errno(message_ptr: *const StringHeader, errno: i32) {
-    with_pending_error_diagnostics(message_ptr, |diagnostics| diagnostics.errno = Some(errno));
+    with_pending_error_diagnostics(message_ptr, |diagnostics| {
+        diagnostics.errno = Some(errno as f64)
+    });
 }
 
-pub fn error_errno_for_error(error_ptr: *const crate::error::ErrorHeader) -> Option<i32> {
-    if error_ptr.is_null() {
-        return None;
-    }
-    ERROR_DIAGNOSTICS.with(|m| {
-        m.borrow()
-            .get(&(error_ptr as usize))
-            .and_then(|diagnostics| diagnostics.errno)
-    })
+/// Stage an `errno` key whose value is `undefined`, as on Node's c-ares errors.
+pub fn register_error_errno_undefined(message_ptr: *const StringHeader) {
+    with_pending_error_diagnostics(message_ptr, |diagnostics| {
+        diagnostics.errno = Some(f64::from_bits(JSValue::undefined().bits()))
+    });
 }
 
 /// Stage a Node-style `path` string for the Error constructed from this
-/// message. The value is owned (paths are runtime data, not static).
+/// message.
 pub fn register_error_path(message_ptr: *const StringHeader, path: String) {
     with_pending_error_diagnostics(message_ptr, |diagnostics| diagnostics.path = Some(path));
-}
-
-pub fn error_path_for_error(error_ptr: *const crate::error::ErrorHeader) -> Option<String> {
-    if error_ptr.is_null() {
-        return None;
-    }
-    ERROR_DIAGNOSTICS.with(|m| {
-        m.borrow()
-            .get(&(error_ptr as usize))
-            .and_then(|diagnostics| diagnostics.path.clone())
-    })
 }
 
 /// Stage a Node-style `hostname` string for the Error constructed from this
@@ -609,47 +622,11 @@ pub fn register_error_hostname(message_ptr: *const StringHeader, hostname: Strin
     });
 }
 
-pub fn error_hostname_for_error(error_ptr: *const crate::error::ErrorHeader) -> Option<String> {
-    if error_ptr.is_null() {
-        return None;
-    }
-    ERROR_DIAGNOSTICS.with(|m| {
-        m.borrow()
-            .get(&(error_ptr as usize))
-            .and_then(|diagnostics| diagnostics.hostname.clone())
-    })
-}
-
 /// Stage a Node-style `dest` string for the Error constructed from this
 /// message. Node sets `dest` on two-path fs errors (rename/copyFile/link/
 /// symlink) alongside `path`.
 pub fn register_error_dest(message_ptr: *const StringHeader, dest: String) {
     with_pending_error_diagnostics(message_ptr, |diagnostics| diagnostics.dest = Some(dest));
-}
-
-pub fn error_dest_for_error(error_ptr: *const crate::error::ErrorHeader) -> Option<String> {
-    if error_ptr.is_null() {
-        return None;
-    }
-    ERROR_DIAGNOSTICS.with(|m| {
-        m.borrow()
-            .get(&(error_ptr as usize))
-            .and_then(|diagnostics| diagnostics.dest.clone())
-    })
-}
-
-/// A user-assigned own property value on an `Error` object. String values are
-/// stored as an owned `String` (GC-safe — reconstructed into a fresh
-/// `StringHeader` on read, exactly like diagnostic `path` values); everything
-/// else is stored as raw NaN-box bits. Immediates (number/bool/null/undefined)
-/// carry no live heap reference so this is fully safe for the common cases
-/// (`err.code = "X"`, `err.errno = -2`). Heap-object-valued props are stored
-/// by bits as a best-effort and may not survive a GC move of the referent;
-/// errors rarely carry object-valued own properties.
-#[derive(Clone)]
-pub enum ErrUserProp {
-    Str(String),
-    Bits(u64),
 }
 
 mod user_props;
@@ -726,17 +703,6 @@ pub(crate) fn method_id(closure: *const ClosureHeader) -> i64 {
 
 pub(crate) fn catch_js<F: FnOnce() -> f64>(f: F) -> Result<f64, crate::exception::Caught> {
     crate::exception::catch_thrown(f)
-}
-
-// #854: diagnostics_channel captured-error helper retained for the subsystem
-#[allow(dead_code)]
-pub(crate) extern "C" fn throw_captured_error(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let err = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
-    // A captured diagnostic error may originate in program code or native error construction.
-    crate::exception::throw_open(err)
 }
 
 pub(crate) fn schedule_uncaught(err: UncaughtError) {
@@ -919,7 +885,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "subscribe",
         method_closure(
-            crate::fn_info!(diag_channel_subscribe, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelSubscribe%", provider = closure, effects = { stores(arg(0) -> pool("node:diagnostics_channel:subscribers")); returns(prim(undefined)) } })] export crate::node_submodules::diagnostics::diag_channel_subscribe, 1; with_declared(1)),
             id,
         ),
     );
@@ -927,7 +893,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "unsubscribe",
         method_closure(
-            crate::fn_info!(diag_channel_unsubscribe, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelUnsubscribe%", provider = closure, effects = { identity(arg(0)); returns(prim(bool)) } })] export crate::node_submodules::diagnostics::diag_channel_unsubscribe, 1; with_declared(1)),
             id,
         ),
     );
@@ -935,7 +901,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "publish",
         method_closure(
-            crate::fn_info!(diag_channel_publish, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelPublish%", provider = closure, effects = { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [arg(0), prim(str | symbol)]); returns(prim(undefined)) } })] export crate::node_submodules::diagnostics::diag_channel_publish, 1; with_declared(1)),
             id,
         ),
     );
@@ -943,7 +909,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "bindStore",
         method_closure(
-            crate::fn_info!(diag_channel_bind_store, 2; with_declared(2)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelBindStore%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_bind_store, 2; with_declared(2)),
             id,
         ),
     );
@@ -951,7 +917,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "unbindStore",
         method_closure(
-            crate::fn_info!(diag_channel_unbind_store, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelUnbindStore%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_unbind_store, 1; with_declared(1)),
             id,
         ),
     );
@@ -960,7 +926,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "withStoreScope",
         method_closure(
-            crate::fn_info!(super::diagnostics_tail::diag_channel_with_store_scope, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelWithStoreScope%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics_tail::diag_channel_with_store_scope, 1; with_declared(1)),
             id,
         ),
     );
@@ -1278,11 +1244,16 @@ pub(crate) extern "C" fn diag_channel_unbind_store(
 }
 
 pub(crate) fn call_store_run(store: f64, context: f64, next: f64) -> f64 {
+    // The store is left on return and on a throw (`AsyncLocalStorage#run`).
     fn run_als(handle: i64, context: f64, next: f64) -> f64 {
         crate::async_context::push_store(handle, context);
-        let result = js_closure_call0(closure_ptr(next), crate::closure::plain_call_receiver());
+        let result =
+            catch_js(|| js_closure_call0(closure_ptr(next), crate::closure::plain_call_receiver()));
         crate::async_context::pop_store(handle);
-        result
+        match result {
+            Ok(v) => v,
+            Err(err) => crate::exception::rethrow_caught(err),
+        }
     }
     if let Some(token) = crate::async_context::token_from_storage_value(store) {
         return run_als(token, context, next);
@@ -1334,7 +1305,7 @@ pub(crate) extern "C" fn store_chain_thunk(
 /// the forwarded callback arguments at two.
 pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(
-        crate::fn_info!(diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+        crate::fn_info!(#[realm(realm_decl! { "%DiagChannelRunStores%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
         1,
     );
     crate::closure::closure_set_capture_word(c, 0, id);
@@ -1349,7 +1320,7 @@ pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
 /// previously ignored `position` and dropped extra arguments.
 pub(crate) fn trace_callback_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(
-        crate::fn_info!(diag_trace_callback, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+        diagnostics_trace::diag_trace_callback_info(),
         1,
     );
     crate::closure::closure_set_capture_word(c, 0, id);
@@ -1403,6 +1374,19 @@ pub(crate) extern "C" fn diag_channel_run_stores(
     } else {
         Vec::new()
     };
+    run_stores(id, data, fn_value, this_arg, &cb_args)
+}
+
+/// Whether channel `id` has a bound store (`bindStore`).
+pub(crate) fn channel_has_stores(id: i64) -> bool {
+    DIAG_CHANNELS.with(|m| m.borrow().get(&id).is_some_and(|c| !c.stores.is_empty()))
+}
+
+/// `channel.runStores(data, fn, thisArg, ...args)` of channel `id`: enter
+/// every bound store with its (transformed) context, then publish `data`
+/// and call `fn` with `thisArg` and `args` inside them (Node's
+/// `Channel#runStores`).
+pub(crate) fn run_stores(id: i64, data: f64, fn_value: f64, this_arg: f64, cb_args: &[f64]) -> f64 {
     let stores = DIAG_CHANNELS.with(|m| {
         m.borrow()
             .get(&id)
@@ -1410,13 +1394,13 @@ pub(crate) extern "C" fn diag_channel_run_stores(
             .unwrap_or_default()
     });
     if stores.is_empty() {
-        return run_store_wrapped(id, data, fn_value, this_arg, &cb_args);
+        return run_store_wrapped(id, data, fn_value, this_arg, cb_args);
     }
     // Re-bundle the trailing callback arguments into a JS array so the chained
     // store-`run` thunk can forward the full list (closure captures are
     // fixed-width scalar slots, so the variadic tail rides in a single array
     // handle).
-    let cb_args_arr = unsafe { build_arg_array(&cb_args) };
+    let cb_args_arr = unsafe { build_arg_array(cb_args) };
     let next = js_closure_alloc(crate::fn_info!(store_next_thunk, 0; with_declared(0)), 5);
     crate::closure::closure_set_capture_word(next, 0, id);
     js_closure_set_capture_ptr(next, 1, data.to_bits() as i64);
@@ -1563,7 +1547,7 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
         obj,
         "subscribe",
         method_closure(
-            crate::fn_info!(diag_trace_subscribe, 1; with_declared(1)),
+            diagnostics_trace::diag_trace_subscribe_info(),
             id,
         ),
     );
@@ -1571,19 +1555,25 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
         obj,
         "unsubscribe",
         method_closure(
-            crate::fn_info!(diag_trace_unsubscribe, 1; with_declared(1)),
+            diagnostics_trace::diag_trace_unsubscribe_info(),
             id,
         ),
     );
     set_field_value(
         obj,
         "traceSync",
-        method_closure(crate::fn_info!(diag_trace_sync, 4; with_declared(4)), id),
+        method_closure(
+            diagnostics_trace::diag_trace_sync_info(),
+            id,
+        ),
     );
     set_field_value(
         obj,
         "tracePromise",
-        method_closure(crate::fn_info!(diag_trace_promise, 3; with_declared(3)), id),
+        method_closure(
+            diagnostics_trace::diag_trace_promise_info(),
+            id,
+        ),
     );
     set_field_value(obj, "traceCallback", trace_callback_method_closure(id));
     DIAG_TRACES.with(|m| {
@@ -1601,20 +1591,6 @@ thread_local! {
     pub(crate) static DIAG_NOOP_CLOSURE: RefCell<Option<*mut ClosureHeader>> = const { RefCell::new(None) };
 }
 
-// #854: diagnostics_channel noop-closure helper retained for the subsystem
-#[allow(dead_code)]
-pub(crate) fn ensure_diag_noop_closure() -> *mut ClosureHeader {
-    DIAG_NOOP_CLOSURE.with(|slot| {
-        if let Some(ptr) = *slot.borrow() {
-            return ptr;
-        }
-        let allocated = js_closure_alloc(crate::fn_info!(thunk_diag_noop, 1), 0);
-        *slot.borrow_mut() = Some(allocated);
-        ANY_SINGLETON_ALLOCATED.store(1, Ordering::Release);
-        allocated
-    })
-}
-
 #[cfg(test)]
 #[path = "diagnostics_tests.rs"]
 mod diagnostics_tests;
@@ -1622,6 +1598,5 @@ mod diagnostics_tests;
 #[path = "diagnostics_trace.rs"]
 mod diagnostics_trace;
 pub(crate) use diagnostics_trace::{
-    call_fn_value, channel_from_object_property, diag_trace_callback, diag_trace_promise,
-    diag_trace_subscribe, diag_trace_sync, diag_trace_unsubscribe, tracing_event_name,
+    call_fn_value, channel_from_object_property, tracing_event_name,
 };

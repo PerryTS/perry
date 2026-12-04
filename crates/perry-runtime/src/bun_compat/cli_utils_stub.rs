@@ -11,42 +11,42 @@ fn feature_disabled() -> ! {
     crate::exception::throw_core(crate::error::CoreError::error(message))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_deep_equals(_left: f64, _right: f64, _strict: f64) -> f64 {
     feature_disabled()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_strip_ansi(_input: f64) -> f64 {
     feature_disabled()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_wrap_ansi(_input: f64, _columns: f64, _options: f64) -> f64 {
     feature_disabled()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_which(_command: f64, _options: f64) -> f64 {
     feature_disabled()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_zstd_decompress(_input: f64) -> f64 {
     feature_disabled()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_zstd_decompress_sync(_input: f64) -> f64 {
     feature_disabled()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_gc(_full: f64) -> f64 {
     feature_disabled()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_generate_heap_snapshot(_format: f64, _encoding: f64) -> f64 {
     feature_disabled()
 }

@@ -142,7 +142,7 @@ unsafe fn template_args(args_arr: *const ArrayHeader) -> (String, Vec<f64>) {
 /// Compile the template on the store's database (recording it in the LRU)
 /// and bind its values positionally.
 #[rustfmt::skip] macro_rules! with_template {
-    ($this:expr, $rest:expr, |$stepper:ident| $body:expr) => {{
+    ($this:expr_2021, $rest:expr_2021, |$stepper:ident| $body:expr_2021) => {{
         let scope = RuntimeHandleScope::new();
         let this = scope.root_nanbox_f64($this);
         store_payload(this.get_nanbox_f64());

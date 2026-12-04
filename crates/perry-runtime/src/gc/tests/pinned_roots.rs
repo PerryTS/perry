@@ -256,7 +256,7 @@ fn assert_child_survives(birth: Birth, collection: Collection) {
 }
 
 macro_rules! birth_matrix {
-    ($($name:ident: $birth:expr, $collection:expr;)*) => {$(
+    ($($name:ident: $birth:expr_2021, $collection:expr_2021;)*) => {$(
         #[test]
         fn $name() {
             assert_child_survives($birth, $collection);

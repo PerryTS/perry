@@ -188,12 +188,13 @@ fn call0(callee: u32) -> Expr {
 fn closure_module() -> Module {
     let mut m = Module::new("p6_closure.ts");
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 30,
         params: vec![param(20, Type::Any)],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 21,
                 name: "flags".into(),
@@ -201,7 +202,7 @@ fn closure_module() -> Module {
                 mutable: true,
                 init: Some(Expr::Integer(0)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 22,
                 name: "any".into(),

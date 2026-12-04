@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;
@@ -84,6 +84,11 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
             }
 
             let handle = register_widget(hwnd, WidgetKind::SecureField, control_id);
+            // Same face as Text instead of the dialog font (textfieldSetFontSize replaces it).
+            let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
+            if !font.is_invalid() {
+                SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
+            }
             SECUREFIELD_CALLBACKS.with(|cb| {
                 cb.borrow_mut().insert(handle, callback_ptr);
             });

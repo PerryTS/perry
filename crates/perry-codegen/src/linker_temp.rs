@@ -127,6 +127,12 @@ impl TempPathGuard {
     pub(super) fn push(&mut self, path: &Path) {
         self.paths.push(path.to_path_buf());
     }
+
+    /// Stop owning `released`; another owner removes them.
+    #[cfg(not(target_os = "windows"))]
+    pub(super) fn release(&mut self, released: &[std::path::PathBuf]) {
+        self.paths.retain(|path| !released.contains(path));
+    }
 }
 
 impl Drop for TempPathGuard {
@@ -240,7 +246,7 @@ fn process_is_alive(pid: u32) -> bool {
     if pid > c_int::MAX as u32 {
         return false;
     }
-    extern "C" {
+    unsafe extern "C" {
         fn kill(pid: c_int, signal: c_int) -> c_int;
     }
     // Signal 0 performs permission/existence checks without sending a signal.

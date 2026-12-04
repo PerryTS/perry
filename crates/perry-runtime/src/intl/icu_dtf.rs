@@ -18,6 +18,12 @@ use icu_locale_core::Locale;
 use writeable::{Part, PartsWrite, Writeable};
 
 mod default_numeric_patterns;
+#[cfg(feature = "intl-full-data")]
+mod compose;
+#[cfg(feature = "intl-full-data")]
+mod full_time;
+#[cfg(feature = "intl-full-data")]
+pub(crate) use compose::{default_hour_cycle, format_parts, resolve_hour_cycle, zone_name, FullReq};
 use default_numeric_patterns::YMD_PATTERNS;
 
 /// dateStyle / timeStyle length.
@@ -126,7 +132,7 @@ pub(crate) fn format(req: &Req) -> Option<String> {
     // the entire `DateTimeMarkers` where-clause. Only one arm runs, so moving
     // `prefs` into each is fine.
     macro_rules! go {
-        ($fs:expr, $input:expr) => {{
+        ($fs:expr_2021, $input:expr_2021) => {{
             let dtf = DateTimeFormatter::try_new(prefs, $fs).ok()?;
             Some(normalize(&dtf.format($input).to_string()))
         }};

@@ -14,7 +14,7 @@ use super::*;
 /// signalling backpressure so producer loops terminate.
 const DEFAULT_HIGH_WATER_MARK: usize = 16 * 1024;
 
-extern "C" {
+unsafe extern "C" {
     fn js_value_is_closure(value_bits: i64) -> i32;
     fn js_buffer_is_buffer(ptr: i64) -> i32;
 }
@@ -48,20 +48,22 @@ pub(crate) fn pick_trailing_callback(arg2: i64, arg3: i64) -> i64 {
 /// `extract_string_value` would misread its `BufferHeader` as a
 /// `StringHeader` (the same layout confusion as #1124).
 pub(crate) unsafe fn chunk_to_bytes(value: f64) -> Option<Vec<u8>> {
-    let bits = value.to_bits();
-    if bits == TAG_UNDEFINED || bits == TAG_NULL {
-        return None;
-    }
-    if bits >> 48 == 0x7FFD {
-        let raw = (bits & PTR_MASK) as i64;
-        if js_buffer_is_buffer(raw) != 0 {
-            return perry_ffi::bytes::no_gc(|scope| {
-                perry_ffi::read_buffer_bytes(raw as *const perry_ffi::BufferHeader, scope)
-                    .map(|b| b.to_vec())
-            });
+    unsafe {
+        let bits = value.to_bits();
+        if bits == TAG_UNDEFINED || bits == TAG_NULL {
+            return None;
         }
+        if bits >> 48 == 0x7FFD {
+            let raw = (bits & PTR_MASK) as i64;
+            if js_buffer_is_buffer(raw) != 0 {
+                return perry_ffi::bytes::no_gc(|scope| {
+                    perry_ffi::read_buffer_bytes(raw as *const perry_ffi::BufferHeader, scope)
+                        .map(|b| b.to_vec())
+                });
+            }
+        }
+        extract_string_value(value).map(String::into_bytes)
     }
-    extract_string_value(value).map(String::into_bytes)
 }
 
 /// `req.write(chunk[, encoding][, callback])` — the full Node surface
@@ -73,28 +75,30 @@ pub(crate) unsafe fn chunk_to_bytes(value: f64) -> Option<Vec<u8>> {
 /// # Safety
 ///
 /// FFI entry; `handle` must be a live `ClientRequestHandle` (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_write_full(
     handle: Handle,
     chunk: f64,
     arg2: i64,
     arg3: i64,
 ) -> f64 {
-    let callback = pick_trailing_callback(arg2, arg3);
-    let bytes = chunk_to_bytes(chunk);
-    let mut below_hwm = true;
-    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        if !req.ended {
-            if let Some(b) = &bytes {
-                req.body.extend_from_slice(b);
+    unsafe {
+        let callback = pick_trailing_callback(arg2, arg3);
+        let bytes = chunk_to_bytes(chunk);
+        let mut below_hwm = true;
+        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            if !req.ended {
+                if let Some(b) = &bytes {
+                    req.body.extend_from_slice(b);
+                }
+                if callback != 0 {
+                    req.pending_write_callbacks.push(callback);
+                }
+                below_hwm = req.body.len() <= DEFAULT_HIGH_WATER_MARK;
             }
-            if callback != 0 {
-                req.pending_write_callbacks.push(callback);
-            }
-            below_hwm = req.body.len() <= DEFAULT_HIGH_WATER_MARK;
-        }
-    });
-    f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE })
+        });
+        f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE })
+    }
 }
 
 /// `req.end([chunk][, encoding][, callback])` — the full Node surface
@@ -107,34 +111,36 @@ pub unsafe extern "C" fn js_http_client_request_write_full(
 /// # Safety
 ///
 /// FFI entry; `handle` must be a live `ClientRequestHandle` (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_end_full(
     handle: Handle,
     chunk: f64,
     arg2: i64,
     arg3: i64,
 ) -> Handle {
-    let first_cb = callback_from_bits(chunk.to_bits() as i64);
-    let (real_chunk, callback) = if first_cb != 0 {
-        (f64::from_bits(TAG_UNDEFINED), first_cb)
-    } else {
-        (chunk, pick_trailing_callback(arg2, arg3))
-    };
-    if let Some(b) = chunk_to_bytes(real_chunk) {
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            if !req.ended {
-                req.body.extend_from_slice(&b);
-            }
-        });
+    unsafe {
+        let first_cb = callback_from_bits(chunk.to_bits() as i64);
+        let (real_chunk, callback) = if first_cb != 0 {
+            (f64::from_bits(TAG_UNDEFINED), first_cb)
+        } else {
+            (chunk, pick_trailing_callback(arg2, arg3))
+        };
+        if let Some(b) = chunk_to_bytes(real_chunk) {
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                if !req.ended {
+                    req.body.extend_from_slice(&b);
+                }
+            });
+        }
+        if callback != 0 {
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                if !req.ended {
+                    req.end_callback = callback;
+                }
+            });
+        }
+        client_request_end_impl(handle, f64::from_bits(TAG_UNDEFINED))
     }
-    if callback != 0 {
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            if !req.ended {
-                req.end_callback = callback;
-            }
-        });
-    }
-    client_request_end_impl(handle, f64::from_bits(TAG_UNDEFINED))
 }
 
 /// `req.setTimeout(msecs[, callback])` — the full Node surface. The
@@ -148,28 +154,30 @@ pub unsafe extern "C" fn js_http_client_request_end_full(
 /// # Safety
 ///
 /// FFI entry; `handle` must be a live `ClientRequestHandle` (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_timeout_full(
     handle: Handle,
     ms: f64,
     callback_bits: i64,
 ) -> Handle {
-    let cb = callback_from_bits(callback_bits);
-    if cb != 0 {
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            req.listeners
-                .entry("timeout".to_string())
-                .or_default()
-                .push(ClientEventListener::persistent(cb));
-        });
+    unsafe {
+        let cb = callback_from_bits(callback_bits);
+        if cb != 0 {
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                req.listeners
+                    .entry("timeout".to_string())
+                    .or_default()
+                    .push(ClientEventListener::persistent(cb));
+            });
+        }
+        client_request_set_timeout_impl(handle, ms);
+        let effective =
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.timeout_ms).flatten();
+        if let Some(ms) = effective {
+            arm_client_timeout(handle, ms);
+        }
+        handle
     }
-    client_request_set_timeout_impl(handle, ms);
-    let effective =
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.timeout_ms).flatten();
-    if let Some(ms) = effective {
-        arm_client_timeout(handle, ms);
-    }
-    handle
 }
 
 /// Arm a one-shot timer that pushes `PendingHttpEvent::Timeout` after

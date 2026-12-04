@@ -80,7 +80,8 @@ fn parsed_json_receiver_has_json_domain_and_all_primitives() {
 fn unmodeled_global_receiver_is_explicit_top() {
     // `unknownThing` is an unseen module's global.
     let src = &unseen(
-        r#"const recv: any = (globalThis as any).unknownThing;
+        r#"
+        declare function external(x?: unknown): any;const recv: any = external();
         const key: any = "value"; console.log(recv[key]);"#,
     );
     let pf = facts(src);
@@ -165,8 +166,8 @@ fn string_key_variable_does_not_invent_a_constant_set() {
 
 #[test]
 fn an_aborted_solve_publishes_no_element_proofs() {
-    // Past the bound a whole-program solve widens; it aborts only past
-    // 1000 times the bound, so the program is padded beyond that.
+    // A zero wall-clock budget interrupts the graph before the element proof settles.
+    // (The points-to bound switches to the finite fallback instead.)
     let pad: String = (0..400)
         .map(|i| format!("const o{i} = {{ a: {i} }}; console.log(o{i}.a);\n"))
         .collect();
@@ -177,12 +178,12 @@ fn an_aborted_solve_publishes_no_element_proofs() {
     let pf = facts_with(
         src,
         FactsConfig {
-            max_work: Some(1),
+            budget_secs: Some(0),
             ..Default::default()
         },
     );
     assert!(
-        pf.stats.aborted && pf.stats.widened_stop,
+        pf.stats.aborted && !pf.stats.widened,
         "work {}",
         pf.stats.work
     );

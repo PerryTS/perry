@@ -4,7 +4,7 @@
 use perry_gc_effects::*;
 use std::path::Path;
 
-const DECL: &str = "crate::fn_info!(#[realm(throws = passes(0))] declare #[no_mangle] pub extern \"C\" fn fixture_passes(value: f64) -> f64 { value });";
+const DECL: &str = "crate::fn_info!(#[realm(throws = passes(0))] declare #[unsafe(no_mangle)] pub extern \"C\" fn fixture_passes(value: f64) -> f64 { value });";
 const RULES: &str = "js exact fixture_js -- only the indirect edge enters program code\njs exact fixture_js_validate -- the validation arm is native, only its indirect edge enters program code\nprogram exact fixture_program -- the whole body is interpreted program execution\nthrow prefix perry_runtime::exception::throw_leaf:: -- each seeded cold leaf uses the shared exception transport\n";
 const FIXTURES: [(&str, &[u8], &[u8]); 3] = [
     (
@@ -88,7 +88,7 @@ fn scratch_removed_passes_declaration_fails_with_the_entry_name() {
     );
     std::fs::write(
         root.join("crates/perry-runtime/src/lib.rs"),
-        "#[no_mangle] pub extern \"C\" fn fixture_passes(value:f64)->f64 { value }",
+        "#[unsafe(no_mangle)] pub extern \"C\" fn fixture_passes(value:f64)->f64 { value }",
     )
     .unwrap();
     std::fs::remove_file(root.join("table.tsv")).unwrap();

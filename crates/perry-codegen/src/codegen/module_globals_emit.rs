@@ -46,7 +46,7 @@ fn module_global_runtime_type(
         Expr::String(_) | Expr::WtfString(_) | Expr::I18nString { .. } | Expr::TypeOf(_) => {
             Some(Type::String)
         }
-        Expr::SymbolNew(_) | Expr::SymbolFor(_) => Some(Type::Symbol),
+        Expr::SymbolNew(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_) => Some(Type::Symbol),
         // Compiler-owned allocation HIR establishes these runtime classes
         // independently of the erased binding annotation. Keep module-global
         // facts aligned with `proven_type_from_init`; otherwise a value that
@@ -802,7 +802,7 @@ mod tests {
     #[test]
     fn shared_array_buffer_provenance_rejects_let_and_function_bindings() {
         let mut let_module = Module::new("sab_let_shadow.ts");
-        let_module.init.push(Stmt::Let {
+        let_module.init.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "SharedArrayBuffer".to_string(),

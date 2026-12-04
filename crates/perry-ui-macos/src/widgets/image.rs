@@ -157,7 +157,7 @@ pub fn create_url(url_ptr: *const u8, alt_ptr: *const u8) -> i64 {
 /// std::thread for the off-main-thread hop and `dispatch_async_f` to
 /// the main queue for the apply.
 fn load_remote(handle: i64, url: String) {
-    extern "C" {
+    unsafe extern "C" {
         static _dispatch_main_q: std::ffi::c_void;
         fn dispatch_async_f(
             queue: *const std::ffi::c_void,

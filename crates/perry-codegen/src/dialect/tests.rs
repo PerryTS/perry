@@ -216,7 +216,7 @@ fn cell_loop_module() -> Module {
     m.classes = vec![cell_class()];
     m.init = vec![Stmt::While {
         condition: Expr::Bool(false),
-        body: vec![Stmt::Let {
+        body: vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 4001,
             name: "c".to_string(),
@@ -725,7 +725,7 @@ use inkwell::values::AnyValue;
 fn emitted_constant_forms() -> Vec<(LlvmType, String)> {
     let mut forms: Vec<(LlvmType, String)> = Vec::new();
     macro_rules! push {
-        ($ty:expr, $toks:expr $(,)?) => {
+        ($ty:expr_2021, $toks:expr_2021 $(,)?) => {
             forms.extend($toks.iter().map(|t: &&str| ($ty, t.to_string())))
         };
     }
@@ -951,7 +951,7 @@ fn wide_bigint_literal_words_survive_native_construction() {
     m.init = literals
         .iter()
         .enumerate()
-        .map(|(i, v)| Stmt::Let {
+        .map(|(i, v)| Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 4100 + i as u32,
             name: format!("b{i}"),

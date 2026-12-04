@@ -1,10 +1,10 @@
-//! WebIDL URL accessors. The URL's numbered fields are private storage;
-//! property lookup and reflection use these descriptors on URL.prototype.
+//! WebIDL URL accessors. The URL's numbered fields are private storage (its
+//! href and component boundaries, `super::href`); property lookup and
+//! reflection use these descriptors on URL.prototype.
 
 // Only reached through the `global-url` member-table install (see
 // `global_this::web_hooks`); a program that never installs it links none of it.
 
-use super::parse::*;
 use super::url_class::*;
 use super::*;
 
@@ -21,17 +21,31 @@ fn require_url_receiver(name: &str, this: crate::closure::JsThis) -> *mut Object
 }
 
 macro_rules! url_getter {
-    ($fn_name:ident, $name:literal, $slot:expr) => {
+    ($fn_name:ident, $name:literal, $read:expr_2021) => {
         extern "C" fn $fn_name(
             _closure: *const crate::closure::ClosureHeader,
             this: crate::closure::JsThis,
         ) -> f64 {
             let obj = require_url_receiver($name, this);
-            crate::object::js_object_get_field_f64(obj, $slot)
+            $read(obj)
         }
     };
 }
 
+use super::href::Component;
+
+fn component(c: Component) -> impl Fn(*mut ObjectHeader) -> f64 {
+    move |obj| super::href::component_value(obj, c)
+}
+
+// A setter (WHATWG URL 6.1: href, protocol, username, password, host,
+// hostname, port, pathname, search, hash) converts its argument to a
+// USVString (WebIDL 3.2.10: ToString, which runs the program's
+// toString/valueOf on an object) and writes only the URL's own record and
+// its URLSearchParams list, both strings: it keeps nothing of the argument
+// and calls no other program code. That is its realm declaration,
+// `coerce(arg(0), ToPrimitive); returns(prim(undefined))`. href's TypeError
+// on a parse failure is a realm error.
 macro_rules! url_setter {
     ($fn_name:ident, $name:literal, $setter:path) => {
         extern "C" fn $fn_name(
@@ -46,18 +60,22 @@ macro_rules! url_setter {
     };
 }
 
-url_getter!(get_href, "href", URL_HREF);
-url_getter!(get_protocol, "protocol", URL_PROTOCOL);
-url_getter!(get_host, "host", URL_HOST);
-url_getter!(get_hostname, "hostname", URL_HOSTNAME);
-url_getter!(get_port, "port", URL_PORT);
-url_getter!(get_pathname, "pathname", URL_PATHNAME);
-url_getter!(get_search, "search", URL_SEARCH);
-url_getter!(get_hash, "hash", URL_HASH);
-url_getter!(get_origin, "origin", URL_ORIGIN);
-url_getter!(get_search_params, "searchParams", URL_SEARCH_PARAMS);
-url_getter!(get_username, "username", URL_USERNAME);
-url_getter!(get_password, "password", URL_PASSWORD);
+url_getter!(get_href, "href", component(Component::Href));
+url_getter!(get_protocol, "protocol", component(Component::Protocol));
+url_getter!(get_host, "host", component(Component::Host));
+url_getter!(get_hostname, "hostname", component(Component::Hostname));
+url_getter!(get_port, "port", component(Component::Port));
+url_getter!(get_pathname, "pathname", component(Component::Pathname));
+url_getter!(get_search, "search", component(Component::Search));
+url_getter!(get_hash, "hash", component(Component::Hash));
+url_getter!(get_origin, "origin", super::href::origin_value);
+url_getter!(
+    get_search_params,
+    "searchParams",
+    super::search_params::url_search_params
+);
+url_getter!(get_username, "username", component(Component::Username));
+url_getter!(get_password, "password", component(Component::Password));
 url_setter!(set_href, "href", js_url_set_href);
 url_setter!(set_protocol, "protocol", js_url_set_protocol);
 url_setter!(set_host, "host", js_url_set_host);
@@ -75,7 +93,7 @@ pub(crate) fn install_url_prototype_accessors(proto: *mut ObjectHeader) {
         (
             "href",
             crate::fn_info!(#[realm("URL.prototype.href.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_href, 0; with_name("get href"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.href.<set>")] export crate::url::prototype::set_href, 1; with_name("set href"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.href.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_href, 1; with_name("set href"), with_declared(1))),
         ),
         (
             "origin",
@@ -85,42 +103,42 @@ pub(crate) fn install_url_prototype_accessors(proto: *mut ObjectHeader) {
         (
             "protocol",
             crate::fn_info!(#[realm("URL.prototype.protocol.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_protocol, 0; with_name("get protocol"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.protocol.<set>")] export crate::url::prototype::set_protocol, 1; with_name("set protocol"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.protocol.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_protocol, 1; with_name("set protocol"), with_declared(1))),
         ),
         (
             "username",
             crate::fn_info!(#[realm("URL.prototype.username.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_username, 0; with_name("get username"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.username.<set>")] export crate::url::prototype::set_username, 1; with_name("set username"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.username.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_username, 1; with_name("set username"), with_declared(1))),
         ),
         (
             "password",
             crate::fn_info!(#[realm("URL.prototype.password.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_password, 0; with_name("get password"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.password.<set>")] export crate::url::prototype::set_password, 1; with_name("set password"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.password.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_password, 1; with_name("set password"), with_declared(1))),
         ),
         (
             "host",
             crate::fn_info!(#[realm("URL.prototype.host.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_host, 0; with_name("get host"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.host.<set>")] export crate::url::prototype::set_host, 1; with_name("set host"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.host.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_host, 1; with_name("set host"), with_declared(1))),
         ),
         (
             "hostname",
             crate::fn_info!(#[realm("URL.prototype.hostname.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_hostname, 0; with_name("get hostname"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.hostname.<set>")] export crate::url::prototype::set_hostname, 1; with_name("set hostname"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.hostname.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_hostname, 1; with_name("set hostname"), with_declared(1))),
         ),
         (
             "port",
             crate::fn_info!(#[realm("URL.prototype.port.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_port, 0; with_name("get port"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.port.<set>")] export crate::url::prototype::set_port, 1; with_name("set port"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.port.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_port, 1; with_name("set port"), with_declared(1))),
         ),
         (
             "pathname",
             crate::fn_info!(#[realm("URL.prototype.pathname.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_pathname, 0; with_name("get pathname"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.pathname.<set>")] export crate::url::prototype::set_pathname, 1; with_name("set pathname"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.pathname.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_pathname, 1; with_name("set pathname"), with_declared(1))),
         ),
         (
             "search",
             crate::fn_info!(#[realm("URL.prototype.search.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_search, 0; with_name("get search"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.search.<set>")] export crate::url::prototype::set_search, 1; with_name("set search"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.search.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_search, 1; with_name("set search"), with_declared(1))),
         ),
         (
             "searchParams",
@@ -130,7 +148,7 @@ pub(crate) fn install_url_prototype_accessors(proto: *mut ObjectHeader) {
         (
             "hash",
             crate::fn_info!(#[realm("URL.prototype.hash.<get>", effects = { returns(prim(str)) })] export crate::url::prototype::get_hash, 0; with_name("get hash"), with_declared(0)),
-            Some(crate::fn_info!(#[realm("URL.prototype.hash.<set>")] export crate::url::prototype::set_hash, 1; with_name("set hash"), with_declared(1))),
+            Some(crate::fn_info!(#[realm("URL.prototype.hash.<set>", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::url::prototype::set_hash, 1; with_name("set hash"), with_declared(1))),
         ),
     ];
     let scope = crate::gc::RuntimeHandleScope::new();

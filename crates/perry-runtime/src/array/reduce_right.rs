@@ -15,7 +15,7 @@ unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Optio
 }
 
 /// `arr.reduceRight(callback, initial?)` — reduce from right to left
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_reduce_right(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,

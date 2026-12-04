@@ -99,7 +99,6 @@ pub(crate) fn plan(body: &[Stmt]) -> HashSet<u32> {
 pub(crate) fn materialize(ctx: &mut FnCtx<'_>, id: u32) -> Result<()> {
     if !ctx.int32_shadow_plan.contains(&id)
         || ctx.wpfacts_off
-        || ctx.wpfacts.interp_guard
         || !ctx.wpfacts.undef_number_inputs.contains(&id)
         || ctx.boxed_vars.contains(&id)
         || ctx.module_globals.contains_key(&id)

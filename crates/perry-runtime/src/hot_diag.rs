@@ -50,7 +50,7 @@ pub(crate) fn sink_from_env(name: &str) -> Option<Sink> {
 /// `HOT_DIAG_KNOBS` in the compiler's `optimized_libs/freshness.rs` (pinned by
 /// `hot_diag_knobs_match_the_runtime`).
 // Read only by the feature-off startup check below.
-#[cfg_attr(perry_hot_diag, allow(dead_code))]
+#[cfg(not(perry_hot_diag))]
 pub(crate) const HOT_DIAG_KNOBS: &[&str] = &[
     "PERRY_REGEX_DIAG",
     "PERRY_ENUM_DIAG",
@@ -832,7 +832,7 @@ pub(crate) fn recv_route_note_runtime(route: u32) {
 /// Emitted ONLY by a build compiled with `PERRY_RECV_ROUTE_COUNT=1` — a
 /// COMPILE-time knob, so a product build contains no call and pays nothing.
 /// Reported once, on stderr, at exit, as one `PERRY_RECV_ROUTES` line.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_recv_route_note(route: u32) {
     RECV_ROUTES_REPORT.call_once(|| unsafe {
         RECV_ROUTES_ARMED.store(true, Ordering::Relaxed);

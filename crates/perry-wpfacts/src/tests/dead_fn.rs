@@ -38,19 +38,6 @@ fn run(h: &[(String, Module)], unit: bool) -> ProgramFacts {
     }
 }
 
-#[allow(dead_code)]
-/// The read `this.<key>` in module `a.ts`.
-fn read_site<'a>(pf: &'a ProgramFacts, key: &str) -> &'a crate::SiteFacts {
-    let mi = pf
-        .module_paths
-        .iter()
-        .position(|p| p == "a.ts")
-        .expect("a.ts") as u32;
-    pf.sites
-        .iter()
-        .find(|s| s.module == mi && s.key == key && !s.is_call)
-        .unwrap_or_else(|| panic!("a.ts .{key} in\n{}", pf.dump_text()))
-}
 const WARN: &str = "class A { constructor() { this.v = 1; } toJSON() { return this.w.z; } }
 function warn(...p) { const m = 'X.' + p.shift(); console.warn(m, ...p); }
 const a = new A();
@@ -228,7 +215,7 @@ console.warn('X.' + new C(), new A());
 #[test]
 fn escaped_instance_is_any_string() {
     let body = "const b = new B();
-(globalThis as any).sink(b);
+external(b);
 console.warn('X.' + b, new A());
 ";
     assert_ne!(ots(body), crate::Verdict::Dead);

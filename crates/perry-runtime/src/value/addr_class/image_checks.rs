@@ -10,7 +10,6 @@ use super::*;
 use crate::{gc::GcHeader, string::StringHeader};
 
 #[repr(C, align(8))]
-#[allow(dead_code)]
 pub(super) struct Image {
     pub(super) gc: GcHeader,
     pub(super) string: StringHeader,
@@ -41,11 +40,14 @@ pub(super) const fn literal_image() -> Image {
 }
 
 #[used]
-#[cfg_attr(target_vendor = "apple", link_section = "__TEXT,__perry_strings")]
-#[cfg_attr(target_os = "windows", link_section = ".perrystr$m")]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    link_section = "perry_strings"
+    unsafe(link_section = "perry_strings")
 )]
 pub(super) static IMAGE: Image = literal_image();
 

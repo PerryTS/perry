@@ -36,7 +36,7 @@ pub use sink::{
 pub use transport::{TransportCore, TransportPayload, TRANSPORT_CORE_WORDS};
 type NetResult<T> = Result<T, NodeError>;
 
-extern "C" {
+unsafe extern "C" {
     fn perry_wasi_tcp_open(
         host: *const i8,
         port: u16,

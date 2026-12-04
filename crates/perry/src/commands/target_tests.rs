@@ -391,17 +391,17 @@ fn fetch_kind_with(
     triple: &str,
 ) -> Option<PackageFetch> {
     match mirror {
-        Some(m) => std::env::set_var(RELEASE_MIRROR_ENV, m),
-        None => std::env::remove_var(RELEASE_MIRROR_ENV),
+        Some(m) => unsafe { std::env::set_var(RELEASE_MIRROR_ENV, m) },
+        None => unsafe { std::env::remove_var(RELEASE_MIRROR_ENV) },
     }
     if no_fetch {
-        std::env::set_var(NO_AUTO_FETCH_ENV, "1");
+        unsafe { std::env::set_var(NO_AUTO_FETCH_ENV, "1") };
     } else {
-        std::env::remove_var(NO_AUTO_FETCH_ENV);
+        unsafe { std::env::remove_var(NO_AUTO_FETCH_ENV) };
     }
-    let out = fetch_package(kind, triple, ME, exe, home, test_keys);
-    std::env::remove_var(RELEASE_MIRROR_ENV);
-    std::env::remove_var(NO_AUTO_FETCH_ENV);
+    let out = fetch_package(kind, triple, "", ME, exe, home, test_keys);
+    unsafe { std::env::remove_var(RELEASE_MIRROR_ENV) };
+    unsafe { std::env::remove_var(NO_AUTO_FETCH_ENV) };
     out
 }
 
@@ -727,16 +727,16 @@ fn an_unreachable_release_host_is_named_and_the_npm_command_leads() {
 fn only_a_missing_status_is_unreachable() {
     let (_t, root) = tree();
     let dir = tempfile::tempdir_in(&root).unwrap();
-    std::env::set_var(RELEASE_MIRROR_ENV, "https://127.0.0.1:1");
+    unsafe { std::env::set_var(RELEASE_MIRROR_ENV, "https://127.0.0.1:1") };
     let err =
         download_release_asset(PackageKind::Ext, EXT_TRIPLE, ME.version, dir.path()).unwrap_err();
-    std::env::remove_var(RELEASE_MIRROR_ENV);
+    unsafe { std::env::remove_var(RELEASE_MIRROR_ENV) };
     assert!(err.downcast_ref::<Unreachable>().is_some(), "{err:#}");
     // A mirror directory without the asset is a different failure.
-    std::env::set_var(RELEASE_MIRROR_ENV, &root);
+    unsafe { std::env::set_var(RELEASE_MIRROR_ENV, &root) };
     let err =
         download_release_asset(PackageKind::Ext, EXT_TRIPLE, ME.version, dir.path()).unwrap_err();
-    std::env::remove_var(RELEASE_MIRROR_ENV);
+    unsafe { std::env::remove_var(RELEASE_MIRROR_ENV) };
     assert!(err.downcast_ref::<Unreachable>().is_none(), "{err:#}");
 }
 
@@ -898,4 +898,59 @@ fn each_host_kind_refusal_names_its_package_and_manual_command() {
         );
         assert!(message.contains(NO_AUTO_FETCH_ENV), "{message}");
     }
+}
+
+/// The refusal of a perry built without update keys, which can install no
+/// package.
+fn keyless_refusal(no_fetch: bool, exe: Option<&Path>) -> String {
+    let (_t, root) = tree();
+    let home = root.join("home");
+    if no_fetch {
+        unsafe { std::env::set_var(NO_AUTO_FETCH_ENV, "1") };
+    } else {
+        unsafe { std::env::remove_var(NO_AUTO_FETCH_ENV) };
+    }
+    let out = fetch_package(
+        PackageKind::Ui,
+        HOST_TRIPLE,
+        "cargo build --release -p perry-ui-fixture",
+        ME,
+        exe,
+        Some(&home),
+        || bail!("no trusted keys"),
+    );
+    unsafe { std::env::remove_var(NO_AUTO_FETCH_ENV) };
+    let Some(PackageFetch::Refused(message)) = out else {
+        panic!("a perry without keys refuses")
+    };
+    assert!(!home.join(".perry").exists(), "nothing was fetched");
+    message
+}
+
+#[test]
+fn a_perry_without_update_keys_names_the_source_build() {
+    for no_fetch in [false, true] {
+        let message = keyless_refusal(no_fetch, None);
+        assert!(
+            message.contains("  cargo build --release -p perry-ui-fixture\n"),
+            "{message}"
+        );
+        assert!(!message.contains("perry target add"), "{message}");
+    }
+}
+
+#[test]
+fn an_npm_perry_without_update_keys_keeps_the_npm_install() {
+    let (_t, root) = tree();
+    let exe = root.join(
+        "prefix/lib/node_modules/@perryts/perry/node_modules/@perryts/perry-linux-x64/bin/perry",
+    );
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, b"").unwrap();
+    let message = keyless_refusal(false, Some(&exe));
+    assert!(
+        message.contains("npm install -g @perryts/perry-ui-"),
+        "{message}"
+    );
+    assert!(!message.contains("cargo build"), "{message}");
 }

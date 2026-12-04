@@ -303,7 +303,7 @@ unsafe fn install_template_raw_property(
 
 /// Register the (cooked, raw) pair for a tagged-template call. Returns
 /// `cooked` (so the codegen can chain it inline into the call args).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tagged_template_register_raw(
     cooked: *mut ArrayHeader,
     raw: *mut ArrayHeader,
@@ -318,7 +318,7 @@ pub extern "C" fn js_tagged_template_register_raw(
 
 /// Return the frozen template-strings object for a tagged-template call site,
 /// initializing the per-site cooked/raw pair on first evaluation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tagged_template_get_or_init(
     site_id: u64,
     cooked: *mut ArrayHeader,
@@ -371,7 +371,7 @@ static KEEP_TAGGED_TEMPLATE_GET_OR_INIT: extern "C" fn(
 
 /// Read the raw-strings array for a cooked array, or 0 if not a
 /// tagged-template strings array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_template_raw(cooked: *const ArrayHeader) -> i64 {
     let cleaned = clean_arr_ptr(cooked);
     if cleaned.is_null() {
@@ -946,7 +946,7 @@ pub(crate) use numeric_values::canonical_raw_f64;
 pub(crate) use numeric_values::value_bits_are_numeric;
 pub(crate) use numeric_values::value_bits_to_number;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_numeric_value_to_raw_f64(value: f64) -> f64 {
     value_bits_to_number(value.to_bits()).unwrap_or(f64::NAN)
 }
@@ -1118,7 +1118,7 @@ pub(crate) unsafe fn mark_array_as_arguments_object(arr: *const ArrayHeader) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_mark_arguments_object(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     unsafe {
         mark_array_as_arguments_object(arr as *const ArrayHeader);
@@ -1634,7 +1634,7 @@ pub(crate) unsafe fn refresh_array_numeric_layout_resolved(arr: *mut ArrayHeader
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_mark_numeric_f64_layout(arr: *mut ArrayHeader) -> i32 {
     let arr = clean_arr_ptr_mut(arr);
     if arr.is_null() {
@@ -1650,7 +1650,7 @@ pub extern "C" fn js_array_mark_numeric_f64_layout(arr: *mut ArrayHeader) -> i32
     1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_clear_numeric_layout(arr: *mut ArrayHeader) {
     let arr = clean_arr_ptr_mut(arr);
     unsafe {
@@ -1672,7 +1672,7 @@ unsafe fn demote_probed_raw_f64_array(arr: *mut ArrayHeader) {
     crate::typed_feedback::invalidate_representation_change(arr as usize);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_note_numeric_write(arr: *mut ArrayHeader, value_bits: u64) {
     // A Number never downgrades the raw-f64 layout: nothing to clear, so do
     // not pay the receiver resolver for it.
@@ -1719,7 +1719,7 @@ pub extern "C" fn js_array_note_numeric_write(arr: *mut ArrayHeader, value_bits:
 /// while the kind still holds (a Number: an `INT32` box), the value itself once
 /// the note has cleared it. `arr` is the store's validated array handle; the
 /// kind is the same `_reserved` half-word the emitted fast test reads.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_note_numeric_write_value(arr: *mut ArrayHeader, value: f64) -> f64 {
     js_array_note_numeric_write(arr, value.to_bits());
     let raw_bits = crate::gc::GC_ARRAY_RAW_F64_LAYOUT | crate::gc::GC_ARRAY_RAW_F64_HOLES;
@@ -1786,7 +1786,7 @@ pub extern "C" fn js_array_note_numeric_write_value(arr: *mut ArrayHeader, value
 /// had, and the codegen header test then declines the elided store and routes
 /// the push through `js_array_push_f64`, which notes every slot as it always
 /// did.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_declare_all_pointer_elements(arr: *mut ArrayHeader) {
     let arr = clean_arr_ptr_mut(arr);
     if arr.is_null() {
@@ -1809,7 +1809,7 @@ pub extern "C" fn js_array_declare_all_pointer_elements(arr: *mut ArrayHeader) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_is_numeric_f64_layout(arr: *const ArrayHeader) -> i32 {
     let arr = clean_arr_ptr(arr);
     if arr.is_null() {
@@ -1864,7 +1864,7 @@ pub(crate) unsafe fn js_array_is_numeric_f64_layout_resolved(arr: *const ArrayHe
 }
 
 // These raw numeric-array helpers are called from generated code, so release/LTO
-// builds may otherwise internalize and strip the `#[no_mangle]` exports.
+// builds may otherwise internalize and strip the `#[unsafe(no_mangle)]` exports.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_ARRAY_NUMERIC_VALUE_TO_RAW_F64: extern "C" fn(f64) -> f64 =

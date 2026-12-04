@@ -26,7 +26,7 @@ extern "C" fn zlib_closed_getter(
     let scope = crate::gc::RuntimeHandleScope::new();
     let proto = scope.root_nanbox_f64(proto);
     let getter = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-        crate::fn_info!(#[realm("node:zlib.Deflate.prototype.<prototype>.<prototype>._closed.<get>", constructible = true, spec = {name = "get"}, emit = metadata(realm_zlib_closed_get_name))] export crate::object::native_module::constructor_shapes::zlib_closed_getter, 0; with_declared(0)),
+        crate::fn_info!(#[realm("node:zlib.Deflate.prototype.<prototype>.<prototype>._closed.<get>", spec = {name = "get"}, emit = metadata(realm_zlib_closed_get_name), effects = { returns(prim(bool)) })] export crate::object::native_module::constructor_shapes::zlib_closed_getter, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
         0,
     ));
     getter.with_mut_ptr(|p| callable_exports::set_bound_native_closure_name(p, realm_zlib_closed_get_name!(name)));
@@ -79,7 +79,7 @@ fn native_parent(module: &str, name: &str) -> Option<fn() -> f64> {
         ("fs", "WriteStream") | ("crypto", "Sign" | "Verify") => {
             || super::static_exports::js_native_export_73747265616d_5772697461626c65(0)
         }
-        ("crypto", "Cipheriv" | "Decipheriv" | "#Hash" | "#Hmac") => || {
+        ("crypto", "Cipheriv" | "Decipheriv" | "#Hash" | "#Hmac" | "#Mac") => || {
             private_parent_value("crypto", crate::realm_decl! { native_key "#LazyTransform"; realm { "node:crypto.Cipheriv.<prototype>", receiver = "%NativeNamespace:crypto%", kind = prototype, instance = "node:crypto.Cipheriv.prototype.<prototype>", extends = "node:stream.Transform"; } })
         },
         ("crypto", "Hash") => || {
@@ -279,7 +279,7 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         _ => {}
     }
     if module == "repl" && name == "Recoverable" {
-        let parent = crate::object::builtin_value_core("SyntaxError");
+        let parent = crate::object::builtin_constructor_value("SyntaxError");
         return link_parent(ctor.get_nanbox_f64(), parent);
     }
     if let Some(parent_value) = native_parent(module, name) {
@@ -296,8 +296,8 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         }
         link_parent(ctor.get_nanbox_f64(), parent.get_nanbox_f64());
     }
-    if module == "crypto" && matches!(name, "#Hash" | "#Hmac") {
-        // The internal Hash / Hmac constructors own the family prototype:
+    if module == "crypto" && matches!(name, "#Hash" | "#Hmac" | "#Mac") {
+        // The internal Hash / Hmac / Mac constructors own the family prototype:
         // install its methods when the constructor is created, so reading
         // `crypto.Hash.prototype` before any `createHash` sees them.
         let proto = scope.root_nanbox_f64(prototype(ctor.get_nanbox_f64()));
@@ -305,10 +305,10 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         if !ptr.is_null() {
             let dispatch: crate::value::JsNativeCryptoDispatchFn = std::mem::transmute(ptr);
             let args = [proto.get_nanbox_f64()];
-            let method: &[u8] = if name == "#Hash" {
-                b"__adopt_hash_prototype"
-            } else {
-                b"__adopt_hmac_prototype"
+            let method: &[u8] = match name {
+                "#Hash" => b"__adopt_hash_prototype",
+                "#Hmac" => b"__adopt_hmac_prototype",
+                _ => b"__adopt_mac_prototype",
             };
             dispatch(method.as_ptr(), method.len(), args.as_ptr(), args.len());
         }
@@ -1130,12 +1130,12 @@ pub(crate) fn install_event_emitter_statics(value: f64) -> f64 {
         (
             "defaultMaxListeners",
             10.0,
-            crate::fn_info!(#[realm("node:events.EventEmitter.defaultMaxListeners.<set>", provider = closure, capture = [ref("node:events.EventEmitter.defaultMaxListeners.<get>")])] export crate::object::native_module::constructor_shapes::default_max_listeners_set, 1; with_name("set defaultMaxListeners"), with_declared(1)),
+            crate::fn_info!(#[realm("node:events.EventEmitter.defaultMaxListeners.<set>", provider = closure, capture = [ref("node:events.EventEmitter.defaultMaxListeners.<get>")])] export crate::object::native_module::constructor_shapes::default_max_listeners_set, 1; with_name("set defaultMaxListeners"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
         ),
         (
             "captureRejections",
             f64::from_bits(crate::value::TAG_FALSE),
-            crate::fn_info!(#[realm("node:events.EventEmitter.captureRejections.<set>", provider = closure, capture = [ref("node:events.EventEmitter"), symbol(NP_SYMBOL_K_CAPTURE)])] export crate::object::native_module::constructor_shapes::capture_rejections_set, 1; with_name("set captureRejections"), with_declared(1)),
+            crate::fn_info!(#[realm("node:events.EventEmitter.captureRejections.<set>", provider = closure, capture = [ref("node:events.EventEmitter"), symbol(NP_SYMBOL_K_CAPTURE)])] export crate::object::native_module::constructor_shapes::capture_rejections_set, 1; with_name("set captureRejections"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
         ),
     ] {
         // node's `kCapture`: the key `EventEmitter.prototype`'s layout lists

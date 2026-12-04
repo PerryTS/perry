@@ -247,7 +247,7 @@ unsafe fn define_one(
     Ok(())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_define_properties(
     env: NapiEnv,
     object: NapiValue,
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn napi_define_properties(
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_define_class(
     env: NapiEnv,
     utf8name: *const c_char,
@@ -392,7 +392,7 @@ unsafe fn descriptor_matches_filter(
     Ok(true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_all_property_names(
     env: NapiEnv,
     object: NapiValue,

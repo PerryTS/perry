@@ -78,7 +78,7 @@ fn parse_css_color(s: &str) -> Option<(f64, f64, f64, f64)> {
 /// Codegen calls this 4 times per dynamic color use (one per channel)
 /// — per-channel call lets LLVM IR stay trivial without needing
 /// stack-alloca-of-array machinery.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_color_parse_channel(value: f64, channel: i32) -> f64 {
     let s_ptr_i64 = js_get_string_pointer_unified(value);
     if s_ptr_i64 == 0 {

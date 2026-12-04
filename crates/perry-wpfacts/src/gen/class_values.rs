@@ -676,7 +676,7 @@ impl<'a> Gen<'a> {
     ) -> Option<Tok> {
         use crate::units::OwnAccessor;
         let a = self.m.atom(key);
-        crate::gen::push_unique(&mut self.m.tmpls[tm as usize].accessor_keys, a);
+        crate::r#gen::push_unique(&mut self.m.tmpls[tm as usize].accessor_keys, a);
         match acc {
             OwnAccessor::SetterOnly => None,
             OwnAccessor::Getter(n) => {

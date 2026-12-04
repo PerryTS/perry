@@ -19,7 +19,7 @@ mod watch_fsevents;
 pub use opendir::js_fs_opendir_sync;
 pub(crate) use opendir::js_fs_opendir_value_with_path;
 
-// Re-export the glob machinery: the `#[no_mangle]` FFI sync symbols are `pub`,
+// Re-export the glob machinery: the `#[unsafe(no_mangle)]` FFI sync symbols are `pub`,
 // while the run/value helpers and match types are consumed by the `watch`
 // sibling (glob iterator) and stay `pub(crate)`.
 pub(crate) use glob::{

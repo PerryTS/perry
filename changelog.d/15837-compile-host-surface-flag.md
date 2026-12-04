@@ -1,0 +1,1 @@
+Compile: `--host-surface <PATH>` (repeatable) names the target runtime's host-surface manifest for a native browser compile with whole-program facts; manifests of linked native libraries are read too. The new HostMember/HostGet/HostSet verdicts are handled in the driver.

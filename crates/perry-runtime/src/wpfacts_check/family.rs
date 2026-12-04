@@ -46,7 +46,7 @@ crate::perry_thread_local! {
 /// The claim of one compiled image: `never` holds a bit per family in table
 /// order. With several images a family is claimed only if every image
 /// claims it (their installs are a union).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_families(never: i64, site: i64, site_len: i64) {
     if SITE.load(Relaxed) == 0 {
         SITE_LEN.store(site_len, Relaxed);
@@ -101,7 +101,7 @@ pub(crate) fn byte_cell_born(brand: u8, len: u32) {
 
 /// Compiled code reads a global of a family the facts say is never created
 /// or observed (the site's metadata names the global and the family).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_family_observed(site: i64, site_len: i64) {
     Witness::raw(site, site_len).fail("family", "the global is observed".into())
 }

@@ -71,7 +71,7 @@ pub(crate) fn nm_dispatch_lookup(name: &str) -> Option<NmDispatchFn> {
     None
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_assert() {
     super::native_module::constant_getters::assert();
     nm_register_attach(
@@ -101,7 +101,7 @@ pub extern "C" fn js_nm_install_assert() {
 /// bucket itself, or the mint is published without its statics and prototype
 /// (`AsyncLocalStorage.snapshot()` threw "value is not a function", and
 /// `AsyncLocalStorage.bind` fell through to `Function.prototype.bind`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_globalthis_seed_async_local_storage() {
     js_nm_install_async_hooks();
     // #7497 (same shape as the proven site in `js_get_global_this_builtin_value`):
@@ -125,7 +125,7 @@ pub extern "C" fn js_globalthis_seed_async_local_storage() {
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_async_hooks() {
     super::native_module::constant_getters::async_hooks();
     crate::async_hook_slots::install();
@@ -138,14 +138,14 @@ pub extern "C" fn js_nm_install_async_hooks() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_bigint() {
     NM_DISPATCH_REGISTRY[NmBucket::Bigint as usize].store(
         nm_dispatch_bigint as NmDispatchFn as *mut (),
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_buffer() {
     super::native_module::constant_getters::buffer();
     NM_DISPATCH_REGISTRY[NmBucket::Buffer as usize].store(
@@ -154,7 +154,7 @@ pub extern "C" fn js_nm_install_buffer() {
     );
 }
 /// bun:ffi (#6562).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_bun_ffi() {
     super::native_module::constant_getters::bun_ffi();
     NM_DISPATCH_REGISTRY[NmBucket::BunFfi as usize].store(
@@ -162,14 +162,14 @@ pub extern "C" fn js_nm_install_bun_ffi() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_bun() {
     NM_DISPATCH_REGISTRY[NmBucket::Bun as usize].store(
         nm_dispatch_bun as NmDispatchFn as *mut (),
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_child_process() {
     crate::feature_hooks::install_json_engine();
     js_nm_install_events();
@@ -183,7 +183,7 @@ pub extern "C" fn js_nm_install_child_process() {
     );
     nm_register_ctor(NmBucket::ChildProcess, nm_ctor_child_process);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_cluster() {
     crate::cluster::install_default_value();
     crate::feature_hooks::install_json_engine();
@@ -202,14 +202,14 @@ pub extern "C" fn js_nm_install_cluster() {
     );
     nm_register_ctor(NmBucket::Cluster, nm_ctor_cluster);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_console() {
     NM_DISPATCH_REGISTRY[NmBucket::Console as usize].store(
         nm_dispatch_console as NmDispatchFn as *mut (),
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_crypto() {
     super::native_module::constant_getters::crypto();
     js_nm_install_stream();
@@ -222,7 +222,7 @@ pub extern "C" fn js_nm_install_crypto() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_dgram() {
     js_nm_install_events();
     nm_register_attach(
@@ -234,7 +234,7 @@ pub extern "C" fn js_nm_install_dgram() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_dns() {
     super::native_module::constant_getters::dns();
     NM_DISPATCH_REGISTRY[NmBucket::Dns as usize].store(
@@ -242,7 +242,7 @@ pub extern "C" fn js_nm_install_dns() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_domain() {
     super::native_module::constant_getters::domain();
     js_nm_install_events();
@@ -255,7 +255,7 @@ pub extern "C" fn js_nm_install_domain() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_events() {
     super::native_module::constant_getters::events();
     js_nm_install_async_hooks();
@@ -271,7 +271,7 @@ pub extern "C" fn js_nm_install_events() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_fs() {
     super::native_module::constant_getters::fs();
     crate::fs::install_roots();
@@ -284,7 +284,7 @@ pub extern "C" fn js_nm_install_fs() {
         .store(nm_dispatch_fs as NmDispatchFn as *mut (), Ordering::Relaxed);
     nm_register_ctor(NmBucket::Fs, nm_ctor_fs);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_http() {
     js_nm_install_stream();
     js_nm_install_net();
@@ -302,7 +302,7 @@ pub extern "C" fn js_nm_install_http() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_inspector() {
     js_nm_install_events();
     nm_register_attach(
@@ -318,7 +318,7 @@ pub extern "C" fn js_nm_install_inspector() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_module() {
     super::native_module::constant_getters::module();
     crate::feature_hooks::install_url_values();
@@ -332,7 +332,7 @@ pub extern "C" fn js_nm_install_module() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_net() {
     super::native_module::constant_getters::net();
     #[cfg(not(target_arch = "wasm32"))]
@@ -348,20 +348,20 @@ pub extern "C" fn js_nm_install_net() {
     );
     nm_register_ctor(NmBucket::Net, super::native_module_dispatch::nm_ctor_net);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_node_pty() {
     NM_DISPATCH_REGISTRY[NmBucket::NodePty as usize].store(
         nm_dispatch_node_pty as NmDispatchFn as *mut (),
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_os() {
     super::native_module::constant_getters::os();
     NM_DISPATCH_REGISTRY[NmBucket::Os as usize]
         .store(nm_dispatch_os as NmDispatchFn as *mut (), Ordering::Relaxed);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_path() {
     super::native_module::constant_getters::path();
     NM_DISPATCH_REGISTRY[NmBucket::Path as usize].store(
@@ -369,7 +369,7 @@ pub extern "C" fn js_nm_install_path() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_perf() {
     super::native_module::constant_getters::perf();
     nm_register_attach(
@@ -381,7 +381,7 @@ pub extern "C" fn js_nm_install_perf() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_process() {
     NM_DISPATCH_REGISTRY[NmBucket::Process as usize].store(
         nm_dispatch_process as NmDispatchFn as *mut (),
@@ -403,13 +403,13 @@ pub extern "C" fn js_nm_install_process() {
 /// the per-module installer) at every such value site; the dyn-eval and
 /// `node:vm` entry points call it because interpreted code can reach either
 /// global by name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_install_global_value_surfaces() {
     js_nm_install_process();
     js_nm_install_console();
     js_nm_install_perf();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_punycode() {
     super::native_module::constant_getters::punycode();
     NM_DISPATCH_REGISTRY[NmBucket::Punycode as usize].store(
@@ -417,7 +417,7 @@ pub extern "C" fn js_nm_install_punycode() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_querystring() {
     super::native_module::constant_getters::querystring();
     NM_DISPATCH_REGISTRY[NmBucket::Querystring as usize].store(
@@ -437,7 +437,7 @@ pub(crate) fn install_readline_constructor_metadata() {
     nm_register_ctor(NmBucket::Readline, nm_ctor_readline);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_readline() {
     super::native_module::constant_getters::readline();
     js_nm_install_events();
@@ -453,7 +453,7 @@ pub extern "C" fn js_nm_install_readline() {
     // `readline.promises` resolves through the readline/promises registry.
     crate::node_submodules::arm_readline_promises();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_repl() {
     super::native_module::constant_getters::repl();
     js_nm_install_events();
@@ -468,14 +468,14 @@ pub extern "C" fn js_nm_install_repl() {
     );
     nm_register_ctor(NmBucket::Repl, nm_ctor_repl);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_sea() {
     NM_DISPATCH_REGISTRY[NmBucket::Sea as usize].store(
         nm_dispatch_sea as NmDispatchFn as *mut (),
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_sqlite() {
     super::native_module::constant_getters::sqlite();
     nm_register_attach(
@@ -487,7 +487,7 @@ pub extern "C" fn js_nm_install_sqlite() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_stream() {
     super::native_module::constant_getters::stream();
     js_nm_install_events();
@@ -517,7 +517,7 @@ pub(crate) fn install_stream_constructor_metadata() {
     );
     NM_STREAM_SUBCLASS_INIT.store(init as *mut (), Ordering::Relaxed);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_timers() {
     super::native_module::constant_getters::timers();
     // `timers.promises` resolves through the timers/promises registry.
@@ -527,7 +527,7 @@ pub extern "C" fn js_nm_install_timers() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_tls() {
     js_nm_install_stream();
     js_nm_install_net();
@@ -542,7 +542,7 @@ pub extern "C" fn js_nm_install_tls() {
     );
     nm_register_ctor(NmBucket::Tls, nm_ctor_tls);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_tty() {
     js_nm_install_stream();
     js_nm_install_net();
@@ -556,7 +556,7 @@ pub extern "C" fn js_nm_install_tty() {
     );
     nm_register_ctor(NmBucket::Tty, nm_ctor_tty);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_url() {
     super::native_module::constant_getters::url();
     crate::feature_hooks::install_url_values();
@@ -567,7 +567,7 @@ pub extern "C" fn js_nm_install_url() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_util() {
     super::native_module::constant_getters::util();
     nm_register_attach(
@@ -583,7 +583,7 @@ pub(crate) fn nm_register_v8_constructor_hooks() {
     nm_register_ctor(NmBucket::V8, crate::node_v8::serde_constructor);
     nm_register_attach(NmBucket::V8, crate::node_v8::attach_v8_constructor);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_v8() {
     nm_register_v8_constructor_hooks();
     super::native_module::constant_getters::v8();
@@ -591,14 +591,14 @@ pub extern "C" fn js_nm_install_v8() {
     NM_DISPATCH_REGISTRY[NmBucket::V8 as usize]
         .store(nm_dispatch_v8 as NmDispatchFn as *mut (), Ordering::Relaxed);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_vm() {
     super::native_module::constant_getters::vm();
     NM_DISPATCH_REGISTRY[NmBucket::Vm as usize]
         .store(nm_dispatch_vm as NmDispatchFn as *mut (), Ordering::Relaxed);
     nm_register_ctor(NmBucket::Vm, nm_ctor_vm);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_wasi() {
     super::native_module::constant_getters::wasi();
     crate::wasi_hook_slots::install();
@@ -612,7 +612,7 @@ pub extern "C" fn js_nm_install_wasi() {
     );
     nm_register_ctor(NmBucket::Wasi, nm_ctor_wasi);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_zlib() {
     js_nm_install_stream();
     nm_register_attach(
@@ -629,7 +629,7 @@ pub extern "C" fn js_nm_install_zlib() {
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_worker_threads() {
     super::native_module::constant_getters::worker_threads();
     js_nm_install_events();
@@ -645,7 +645,7 @@ pub extern "C" fn js_nm_install_worker_threads() {
 
 /// Dynamic-require fallback: register every bucket. Emitted by codegen only when
 /// a native module is imported under an unanalyzable (dynamic) name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_all() {
     js_nm_install_constants();
     js_nm_install_assert();
@@ -703,7 +703,7 @@ static NM_INSTALL_ALL_HOOK: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut())
 
 /// Arm the install-all fallback. Sole static reference to `js_nm_install_all`.
 /// Emitted by codegen at dynamic require / getBuiltinModule lowering sites.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_enable_install_all() {
     // `black_box` hides that the stored value is `js_nm_install_all`. Without it,
     // whole-program optimization proves this is the only value ever written to
@@ -1020,7 +1020,7 @@ mod tests {
 }
 
 /// The legacy aggregate constants module has no method-dispatch bucket.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_constants() {
     super::native_module::constant_getters::constants();
 }

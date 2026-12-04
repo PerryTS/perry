@@ -8,7 +8,7 @@
 /// Return from the hub with the arm's value when the slot is filled and the
 /// arm claims the call.
 macro_rules! try_arm {
-    ($hook:expr, $($arg:expr),+ $(,)?) => {
+    ($hook:expr_2021, $($arg:expr_2021),+ $(,)?) => {
         if let Some(arm) = $hook.get() {
             if let Some(value) = arm($($arg),+) {
                 return value;
@@ -25,7 +25,7 @@ mod sqlite;
 
 // Re-export the no_mangle FFI entry points and helper dispatchers that the
 // rest of the crate (and the linker) reach by their original paths. The
-// `#[no_mangle]` symbols are already exported objects; the explicit
+// `#[unsafe(no_mangle)]` symbols are already exported objects; the explicit
 // re-exports keep `crate::common::dispatch::<name>` resolving for in-crate
 // callers and keep the sub-module dispatchers visible to each other.
 pub use init::{

@@ -120,7 +120,7 @@ unsafe fn current_cg_context() -> *mut std::ffi::c_void {
     msg_send![cur, CGContext]
 }
 
-extern "C" {
+unsafe extern "C" {
     fn CGContextAddArc(
         c: *mut std::ffi::c_void,
         x: CGFloat,

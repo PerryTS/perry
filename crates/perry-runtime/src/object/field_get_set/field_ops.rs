@@ -113,7 +113,7 @@ pub(crate) fn debug_assert_one_number_encoding(bits: u64) {
 }
 
 /// Set a field on an object by index
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_field(obj: *mut ObjectHeader, field_index: u32, value: JSValue) {
     #[cfg(debug_assertions)]
     debug_assert_one_number_encoding(value.bits());
@@ -246,7 +246,7 @@ pub extern "C" fn js_object_set_field(obj: *mut ObjectHeader, field_index: u32, 
 /// Perry heap, poll its collector, invoke generated JavaScript, or throw. This
 /// is `extern "C"` (not `C-unwind`) and has no explicit panic/throw path, so it
 /// cannot unwind back into generated code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_class_id(obj: *const ObjectHeader) -> u32 {
     if crate::value::addr_class::is_handle_band(obj as usize) {
         return 0;
@@ -266,26 +266,26 @@ pub extern "C" fn js_object_get_class_id(obj: *const ObjectHeader) -> u32 {
 }
 
 /// Free an object (for manual memory management / testing)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_free(_obj: *mut ObjectHeader) {
     // No-op: GC handles deallocation of arena-allocated objects
 }
 
 /// Convert an object pointer to a JSValue
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_to_value(obj: *const ObjectHeader) -> JSValue {
     JSValue::pointer(obj as *const u8)
 }
 
 /// Extract an object pointer from a JSValue
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_to_object(value: JSValue) -> *mut ObjectHeader {
     value.as_pointer::<ObjectHeader>() as *mut ObjectHeader
 }
 
 /// Get a field as f64 (returns raw JSValue bits as f64)
 /// This preserves NaN-boxing for strings and other pointer types
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field_f64(obj: *const ObjectHeader, field_index: u32) -> f64 {
     let value = js_object_get_field(obj, field_index);
     f64::from_bits(value.bits())
@@ -293,7 +293,7 @@ pub extern "C" fn js_object_get_field_f64(obj: *const ObjectHeader, field_index:
 
 /// Set a field from f64 (interprets raw bits as JSValue)
 /// This preserves NaN-boxing for strings and other pointer types
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_field_f64(obj: *mut ObjectHeader, field_index: u32, value: f64) {
     // Check frozen flag — frozen objects reject all writes
     if !obj.is_null() && (obj as usize) > 0x10000 {
@@ -313,7 +313,7 @@ pub extern "C" fn js_object_set_field_f64(obj: *mut ObjectHeader, field_index: u
 /// Honors `Object.freeze` and per-key `writable: false` descriptors so codegen
 /// paths that resolve property writes to a field index still respect the JS
 /// invariants set up by `Object.defineProperty`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_field_by_index(
     obj: *mut ObjectHeader,
     key: *const crate::string::StringHeader,
@@ -377,7 +377,7 @@ pub extern "C" fn js_object_set_field_by_index(
 /// the same-content fixture came from here — and that is the whole argument
 /// for a census over a perf gate: a producer outside the funnel costs a
 /// duplicate LAYOUT, which no timing and no parity row can see.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_keys(obj: *mut ObjectHeader, keys_array: *mut ArrayHeader) {
     unsafe {
         let scope = crate::gc::RuntimeHandleScope::new();

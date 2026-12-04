@@ -37,7 +37,7 @@ pub(super) fn ml_dsa_algorithm_name(algo: KeyAlgo) -> Option<&'static str> {
 
 /// Run `$body` with `$P` bound to the parameter set of `$algo`.
 macro_rules! with_ml_dsa_params {
-    ($algo:expr, $P:ident => $body:expr) => {
+    ($algo:expr_2021, $P:ident => $body:expr_2021) => {
         match $algo {
             KeyAlgo::MlDsa44 => {
                 type $P = ml_dsa::MlDsa44;
@@ -272,7 +272,7 @@ impl PqAlgorithm {
     /// A fresh key pair as `(private PEM, public PEM)`.
     pub(crate) fn generate_pem_pair(self) -> Option<(String, String)> {
         let mut seed = [0u8; 64];
-        rand_core_06::RngCore::fill_bytes(&mut rand_core_06::OsRng, &mut seed);
+        getrandom::fill(&mut seed).expect("OS RNG");
         let (private_der, public_der) =
             akp_der_pair_from_seed(self.0, &seed[..akp_seed_len(self.0)])?;
         Some((

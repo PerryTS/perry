@@ -22,6 +22,8 @@ pub(crate) use boxed_primitives::{
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
     boxed_string_wrapper_utf16_len,
 };
+#[cfg(feature = "native-host-objects")]
+pub(crate) use boxed_primitives::{native_boolean_object, native_number_object, native_string_object};
 pub use boxed_primitives::{
     js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new, js_boxed_string_new,
     js_boxed_symbol_new,
@@ -1784,7 +1786,7 @@ mod deep_equal;
 pub use deep_equal::*;
 
 /// Print an array in the format [element1, element2, ...]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_print(arr_ptr: *const crate::array::ArrayHeader) {
     if arr_ptr.is_null() {
         println!("null");

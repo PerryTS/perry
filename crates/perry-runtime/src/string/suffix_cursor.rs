@@ -26,13 +26,13 @@ fn length(source: f64) -> u32 {
 }
 
 /// The compiler guards `source` as a string and supplies live stack storage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_suffix_length(source: f64, cursor: *const SuffixCursor) -> f64 {
     length(source).saturating_sub((*cursor).consumed) as f64
 }
 
 /// Advance by a nonnegative, already-coerced UTF-16 count, clamped to the tail.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_suffix_advance(
     source: f64,
     cursor: *mut SuffixCursor,
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn js_string_suffix_advance(
 }
 
 /// Read a UTF-16 code unit relative to the current suffix without materializing it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_suffix_char_code_at(
     source: f64,
     cursor: *const SuffixCursor,

@@ -15,7 +15,7 @@ const fn layout_digest() -> u64 {
         | (offset_of!(PerryBytes, pin) as u64) << 16
         | 1
 }
-extern "C" {
+unsafe extern "C" {
     #[cfg(debug_assertions)]
     fn js_perry_bytes_scope_enter();
     #[cfg(debug_assertions)]
@@ -147,7 +147,9 @@ pub fn from_slice(brand: Brand, input: &[u8]) -> JsValue {
     )
 }
 unsafe extern "C" fn free_vec(ptr: *mut u8, len: usize, cap: usize) {
-    drop(Vec::from_raw_parts(ptr, len, cap));
+    unsafe {
+        drop(Vec::from_raw_parts(ptr, len, cap));
+    }
 }
 /// Consume Rust bytes using the runtime placement rule.
 pub fn from_vec(brand: Brand, mut input: Vec<u8>) -> JsValue {

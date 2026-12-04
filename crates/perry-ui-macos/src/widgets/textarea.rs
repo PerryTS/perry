@@ -21,7 +21,7 @@ pub(crate) fn scan_macos_textarea_gc_roots(visitor: &mut perry_ffi::GcRootVisito
     });
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;
@@ -184,6 +184,20 @@ pub fn set_string(handle: i64, text_ptr: *const u8) {
                 let _: () = msg_send![tv, setString: &*ns_string];
             }
         }
+    }
+}
+
+/// The NSTextView of a TextArea, whose widget is the enclosing NSScrollView.
+pub(crate) fn text_view(view: &NSView) -> Option<Retained<NSView>> {
+    unsafe {
+        let scroll_cls = AnyClass::get(c"NSScrollView").unwrap();
+        let text_cls = AnyClass::get(c"NSTextView").unwrap();
+        let is_scroll: bool = msg_send![view, isKindOfClass: scroll_cls];
+        if !is_scroll {
+            return None;
+        }
+        let document: Option<Retained<NSView>> = msg_send![view, documentView];
+        document.filter(|doc| msg_send![&**doc, isKindOfClass: text_cls])
     }
 }
 

@@ -109,7 +109,7 @@ impl Claim {
 /// blob (`perry-codegen` `emit_contract_section`), so a contract build
 /// linked against a runtime without `contract-checks` is a link error that
 /// names the feature, not a binary that silently checks nothing.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[used]
 pub static perry_contract_build_needs_runtime_feature_contract_checks: u8 = 1;
 

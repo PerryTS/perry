@@ -6,7 +6,7 @@ use super::types::TAG_UNDEFINED;
 use perry_ffi::TransientRootScope;
 use perry_ffi::{JsFunctionInfo, JsThis, RawClosureHeader};
 
-extern "C" {
+unsafe extern "C" {
     fn js_node_http_response_layout_receiver(receiver: f64) -> i32;
     fn js_node_http_method_fallback(
         c: *const RawClosureHeader,
@@ -18,7 +18,7 @@ extern "C" {
 }
 
 macro_rules! method {
-    ($body:ident, $op:ident, $min:expr, $server_only:expr) => {
+    ($body:ident, $op:ident, $min:expr_2021, $server_only:expr_2021) => {
         extern "C" fn $body(
             c: *const RawClosureHeader,
             this: JsThis,
@@ -56,58 +56,177 @@ method!(write_body, write, 1, false);
 method!(end_body, end, 0, false);
 #[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static END = crate::server::response_methods::end_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.end", capture = property_key, constructible = true; } }
 
+// The header family, each its own body as node has them on
+// `OutgoingMessage.prototype`: a call never names the method again.
+method!(get_header_body, get_header, 1, false);
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static GET_HEADER = crate::server::response_methods::get_header_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.getHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_http_get_header_public); } }
+method!(has_header_body, has_header, 1, false);
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static HAS_HEADER = crate::server::response_methods::has_header_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.hasHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_http_has_header_public); } }
+method!(remove_header_body, remove_header, 1, false);
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static REMOVE_HEADER = crate::server::response_methods::remove_header_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.removeHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_http_remove_header_public); } }
+method!(append_header_body, append_header, 1, false);
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static APPEND_HEADER = crate::server::response_methods::append_header_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.appendHeader", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_http_append_header_public); } }
+method!(get_headers_body, get_headers, 0, false);
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static GET_HEADERS = crate::server::response_methods::get_headers_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.getHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_http_get_headers_public); } }
+method!(get_header_names_body, get_header_names, 0, false);
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static GET_HEADER_NAMES = crate::server::response_methods::get_header_names_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.getHeaderNames", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_http_get_header_names_public); } }
+method!(set_headers_body, set_headers, 1, false);
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static SET_HEADERS = crate::server::response_methods::set_headers_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.setHeaders", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_http_set_headers_public); } }
+method!(flush_headers_body, flush_headers, 0, false);
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static FLUSH_HEADERS = crate::server::response_methods::flush_headers_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.flushHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_http_flush_headers_public); } }
+
 /// Whether `value` is the intrinsic `ServerResponse.prototype.writeHead` body
 /// (a closure whose info is [`WRITE_HEAD`]), not a program's replacement.
 pub(super) unsafe fn is_intrinsic_write_head(value: f64) -> bool {
-    if super::types::js_value_is_closure(value.to_bits() as i64) == 0 {
-        return false;
+    unsafe {
+        if super::types::js_value_is_closure(value.to_bits() as i64) == 0 {
+            return false;
+        }
+        let closure = (value.to_bits() & super::types::PTR_MASK) as *const perry_ffi::ClosureHeader;
+        (*closure).info as usize == &WRITE_HEAD as *const JsFunctionInfo as usize
     }
-    let closure = (value.to_bits() & super::types::PTR_MASK) as *const perry_ffi::ClosureHeader;
-    (*closure).info as usize == &WRITE_HEAD as *const JsFunctionInfo as usize
 }
 
 /// Cold prototype construction protocol of the existing HTTP export provider.
 /// The result is immutable image metadata, never a JS value or a heap edge.
+/// node's `IncomingMessage.prototype._addHeaderLine(field, value, dest)`, its
+/// own body: `matchKnownFields` on `dest`, whatever the receiver.
+extern "C" fn add_header_line_body(
+    _c: *const RawClosureHeader,
+    _this: JsThis,
+    field: f64,
+    value: f64,
+    dest: f64,
+) -> f64 {
+    unsafe { super::request::js_node_http_im_add_header_line(0, field, value, dest) };
+    f64::from_bits(TAG_UNDEFINED)
+}
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static ADD_HEADER_LINE = crate::server::response_methods::add_header_line_body, 3; with_declared(3)); realm { "node:http.IncomingMessage.prototype._addHeaderLine", capture = property_key, constructible = true; } }
+
 pub(super) fn info(name: &str) -> f64 {
     let info = match name {
+        "_addHeaderLine" => &ADD_HEADER_LINE,
         "setHeader" => &SET_HEADER,
         "writeHead" => &WRITE_HEAD,
         "write" => &WRITE,
         "end" => &END,
+        "getHeader" => &GET_HEADER,
+        "hasHeader" => &HAS_HEADER,
+        "removeHeader" => &REMOVE_HEADER,
+        "appendHeader" => &APPEND_HEADER,
+        "getHeaders" => &GET_HEADERS,
+        "getHeaderNames" => &GET_HEADER_NAMES,
+        "setHeaders" => &SET_HEADERS,
+        "flushHeaders" => &FLUSH_HEADERS,
         _ => return f64::from_bits(TAG_UNDEFINED),
     };
     f64::from_bits(info as *const JsFunctionInfo as u64)
 }
 
 pub(super) unsafe fn set_header(handle: i64, args: &[f64]) -> f64 {
+    unsafe {
+        let response_scope = TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+
+        let value = response_scope.root_nanbox(
+            args.get(1)
+                .copied()
+                .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
+        );
+        let name = string_value_arg(args[0]);
+        if !name.is_null() {
+            // Pass the raw JSValue so array values (Set-Cookie) keep their
+            // per-element structure for one-line-per-element wire output.
+            super::response::js_node_http_res_set_header(response_root.get(), name, value.get());
+        }
+        handle_to_pointer_f64(response_root.get())
+    }
+}
+
+/// The header name argument as the string the header store reads; `None`
+/// for a non-string name, which every header method answers as a no-op.
+unsafe fn header_name(name: f64) -> Option<*const perry_ffi::StringHeader> {
+    let name = string_value_arg(name);
+    (!name.is_null()).then_some(name)
+}
+
+pub(super) unsafe fn get_header(handle: i64, args: &[f64]) -> f64 {
+    unsafe {
+        match header_name(args[0]) {
+            Some(name) => super::response::js_node_http_res_get_header(handle, name),
+            None => f64::from_bits(TAG_UNDEFINED),
+        }
+    }
+}
+
+pub(super) unsafe fn has_header(handle: i64, args: &[f64]) -> f64 {
+    unsafe {
+        bool_value(
+            header_name(args[0]).is_some_and(|name| {
+                super::response::js_node_http_res_has_header(handle, name) != 0
+            }),
+        )
+    }
+}
+
+pub(super) unsafe fn remove_header(handle: i64, args: &[f64]) -> f64 {
+    unsafe {
+        if let Some(name) = header_name(args[0]) {
+            super::response::js_node_http_res_remove_header(handle, name);
+        }
+        f64::from_bits(TAG_UNDEFINED)
+    }
+}
+
+pub(super) unsafe fn append_header(handle: i64, args: &[f64]) -> f64 {
+    unsafe {
+        let response_scope = TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let value = response_scope.root_nanbox(
+            args.get(1)
+                .copied()
+                .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
+        );
+        if let Some(name) = header_name(args[0]) {
+            super::response::js_node_http_res_append_header(response_root.get(), name, value.get());
+        }
+        handle_to_pointer_f64(response_root.get())
+    }
+}
+
+pub(super) unsafe fn get_headers(handle: i64, _args: &[f64]) -> f64 {
+    super::response::js_node_http_res_get_headers(handle)
+}
+
+pub(super) unsafe fn get_header_names(handle: i64, _args: &[f64]) -> f64 {
+    super::response::js_node_http_res_get_header_names(handle)
+}
+
+pub(super) unsafe fn set_headers(handle: i64, args: &[f64]) -> f64 {
     let response_scope = TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-
-    let value = response_scope.root_nanbox(
-        args.get(1)
-            .copied()
-            .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
-    );
-    let name = string_value_arg(args[0]);
-    if !name.is_null() {
-        // Pass the raw JSValue so array values (Set-Cookie) keep their
-        // per-element structure for one-line-per-element wire output.
-        super::response::js_node_http_res_set_header(response_root.get(), name, value.get());
-    }
+    super::response::js_node_http_res_set_headers(response_root.get(), args[0]);
     handle_to_pointer_f64(response_root.get())
 }
 
-pub(super) unsafe fn write_head(handle: i64, args: &[f64]) -> f64 {
-    let response_scope = TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
+pub(super) unsafe fn flush_headers(handle: i64, _args: &[f64]) -> f64 {
+    super::response::js_node_http_res_flush_headers(handle);
+    f64::from_bits(TAG_UNDEFINED)
+}
 
-    super::response::js_node_http_res_write_head(
-        response_root.get(),
-        number_arg(Some(args[0]), 200.0),
-        raw_arg(args.get(1).copied()),
-        raw_arg(args.get(2).copied()),
-    );
-    handle_to_pointer_f64(response_root.get())
+pub(super) unsafe fn write_head(handle: i64, args: &[f64]) -> f64 {
+    unsafe {
+        let response_scope = TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+
+        super::response::js_node_http_res_write_head(
+            response_root.get(),
+            number_arg(Some(args[0]), 200.0),
+            raw_arg(args.get(1).copied()),
+            raw_arg(args.get(2).copied()),
+        );
+        handle_to_pointer_f64(response_root.get())
+    }
 }
 
 pub(super) unsafe fn write(handle: i64, args: &[f64]) -> f64 {
@@ -136,29 +255,31 @@ pub(super) unsafe fn write(handle: i64, args: &[f64]) -> f64 {
 }
 
 pub(super) unsafe fn end(handle: i64, args: &[f64]) -> f64 {
-    let response_scope = TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let undef = f64::from_bits(TAG_UNDEFINED);
+    unsafe {
+        let response_scope = TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let undef = f64::from_bits(TAG_UNDEFINED);
 
-    // `end([chunk][, encoding][, callback])` — `end(cb)` passes the
-    // callback first (#4904).
-    let first = args.first().copied().unwrap_or(undef);
-    let first_cb = closure_arg(Some(first));
-    let (chunk, cb) = if first_cb != 0 {
-        (undef, first_cb)
-    } else {
-        let cb = args
-            .get(1..)
-            .unwrap_or(&[])
-            .iter()
-            .rev()
-            .map(|a| closure_arg(Some(*a)))
-            .find(|c| *c != 0)
-            .unwrap_or(0);
-        (first, cb)
-    };
-    crate::server::response_end::js_node_http_res_end_with_cb(response_root.get(), chunk, cb);
-    handle_to_pointer_f64(response_root.get())
+        // `end([chunk][, encoding][, callback])` — `end(cb)` passes the
+        // callback first (#4904).
+        let first = args.first().copied().unwrap_or(undef);
+        let first_cb = closure_arg(Some(first));
+        let (chunk, cb) = if first_cb != 0 {
+            (undef, first_cb)
+        } else {
+            let cb = args
+                .get(1..)
+                .unwrap_or(&[])
+                .iter()
+                .rev()
+                .map(|a| closure_arg(Some(*a)))
+                .find(|c| *c != 0)
+                .unwrap_or(0);
+            (first, cb)
+        };
+        crate::server::response_end::js_node_http_res_end_with_cb(response_root.get(), chunk, cb);
+        handle_to_pointer_f64(response_root.get())
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +319,14 @@ mod tests {
                     ("writeHead", &WRITE_HEAD),
                     ("write", &WRITE),
                     ("end", &END),
+                    ("getHeader", &GET_HEADER),
+                    ("hasHeader", &HAS_HEADER),
+                    ("removeHeader", &REMOVE_HEADER),
+                    ("appendHeader", &APPEND_HEADER),
+                    ("getHeaders", &GET_HEADERS),
+                    ("getHeaderNames", &GET_HEADER_NAMES),
+                    ("setHeaders", &SET_HEADERS),
+                    ("flushHeaders", &FLUSH_HEADERS),
                 ] {
                     let method = get(receiver(), name);
                     let c = (method.to_bits() & super::super::types::PTR_MASK)

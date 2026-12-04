@@ -534,7 +534,7 @@ fn collect_param_string_literal_union_from_type_alias() {
 #[test]
 fn collect_consts_skips_mutated() {
     let mut m = Module::new("t");
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "stable".into(),
@@ -542,7 +542,7 @@ fn collect_consts_skips_mutated() {
         mutable: false,
         init: Some(Expr::String("./a.ts".into())),
     });
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 2,
         name: "mutated".into(),
@@ -564,7 +564,7 @@ fn collect_includes_unreassigned_let_but_drops_reassigned() {
     // #1674: a `let` (mutable) that is never reassigned resolves like a
     // const; a reassigned one still falls back to Unresolved.
     let mut m = Module::new("t");
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "stableLet".into(),
@@ -572,7 +572,7 @@ fn collect_includes_unreassigned_let_but_drops_reassigned() {
         mutable: true,
         init: Some(Expr::String("./a.ts".into())),
     });
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 2,
         name: "reassignedLet".into(),
@@ -593,7 +593,7 @@ fn collect_includes_unreassigned_let_but_drops_reassigned() {
 fn resolve_unreassigned_let_ternary_union() {
     // The #1674 acceptance shape: `let p = cond ? './a.ts' : './b.ts'`.
     let mut m = Module::new("t");
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "p".into(),
@@ -620,7 +620,7 @@ fn resolve_unreassigned_let_ternary_union() {
 #[test]
 fn resolve_reassigned_local_literal_candidates() {
     let mut m = Module::new("t");
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "p".into(),
@@ -669,16 +669,16 @@ fn resolve_path_join_over_replaced_dirname() {
     // `__dirname` is already lowered to a string by the parser; the path
     // resolver still needs to fold the replace + join chain to a single
     // deterministic worker module.
-    let expr = Expr::PathJoin(
-        Box::new(Expr::StringReplace {
+    let expr = Expr::PathJoin(vec![
+        Expr::StringReplace {
             string: Box::new(Expr::String(
                 "D:/tmp/probe/node_modules/node-pty/lib".to_string(),
             )),
             pattern: Box::new(Expr::String("node_modules.asar".to_string())),
             replacement: Box::new(Expr::String("node_modules.asar.unpacked".to_string())),
-        }),
-        Box::new(Expr::String("worker/conoutSocketWorker.js".to_string())),
-    );
+        },
+        Expr::String("worker/conoutSocketWorker.js".to_string()),
+    ]);
 
     let mut visiting = HashSet::new();
     match resolve_import_path_with_context(
@@ -699,7 +699,7 @@ fn resolve_path_join_over_replaced_dirname() {
 #[test]
 fn resolve_cjs_path_default_join_over_replaced_dirname_local() {
     let mut module = Module::new("node-pty-windows-conout");
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 81,
         name: "scriptPath".into(),
@@ -760,10 +760,10 @@ fn resolve_cjs_path_default_join_over_replaced_dirname_local() {
 
 #[test]
 fn resolve_path_join_normalizes_relative_segments() {
-    let expr = Expr::PathJoin(
-        Box::new(Expr::String("/project/src/lib".to_string())),
-        Box::new(Expr::String("../worker.js".to_string())),
-    );
+    let expr = Expr::PathJoin(vec![
+        Expr::String("/project/src/lib".to_string()),
+        Expr::String("../worker.js".to_string()),
+    ]);
 
     let mut visiting = HashSet::new();
     match resolve_import_path_with_context(
@@ -782,6 +782,7 @@ fn resolve_path_join_normalizes_relative_segments() {
 fn worker_new_visitor_descends_into_closure_bodies() {
     let mut module = Module::new("worker-closure");
     module.init.push(Stmt::Expr(Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 1,
         params: vec![],
@@ -836,6 +837,7 @@ fn dynamic_import_visitors_keep_closure_and_toplevel_order_in_lockstep() {
 
     let mut module = Module::new("dynamic-import-order");
     module.init.push(Stmt::Expr(Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 1,
         params: vec![],
@@ -896,7 +898,7 @@ fn resolve_web_worker_url_relative_to_import_meta() {
 #[test]
 fn reassigned_local_candidates_drop_mixed_dynamic_defs() {
     let mut m = Module::new("t");
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "p".into(),
@@ -928,11 +930,12 @@ fn resolve_closure_local_const_specifier() {
     // specifier resolves instead of erroring "not a module-level const".
     let mut m = Module::new("t");
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 0,
         params: vec![],
         return_type: Type::Any,
-        body: vec![Stmt::Let {
+        body: vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 9,
             name: "cfWorkers".into(),
@@ -971,7 +974,7 @@ fn collect_consts_invalidates_closure_mutation() {
     // Soundness: a binding reassigned inside a closure body must be dropped
     // from the const map (the mutation scan descends into closures, #1725).
     let mut m = Module::new("t");
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "p".into(),
@@ -980,6 +983,7 @@ fn collect_consts_invalidates_closure_mutation() {
         init: Some(Expr::String("./a.ts".into())),
     });
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 0,
         params: vec![],
@@ -1246,7 +1250,7 @@ fn flatten_explicit_reexport_through_export_all_reaches_ultimate_owner() {
     // core/index makes codegen ask that pure barrel for a getter it never
     // emits, so the dependency corpus fails at link time.
     let mut leaf = Module::new("leaf");
-    leaf.init.push(Stmt::Let {
+    leaf.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "NEVER".into(),
@@ -1258,7 +1262,7 @@ fn flatten_explicit_reexport_through_export_all_reaches_ultimate_owner() {
         local: "NEVER".into(),
         exported: "NEVER".into(),
     });
-    leaf.init.push(Stmt::Let {
+    leaf.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 2,
         name: "_null".into(),
@@ -1445,6 +1449,7 @@ fn tla_skips_await_inside_closure() {
     // Build a closure body containing an Await — the module-level
     // detector must NOT descend into the closure.
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 0,
         params: vec![],

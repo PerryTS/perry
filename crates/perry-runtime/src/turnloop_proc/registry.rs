@@ -62,7 +62,7 @@ pub(crate) enum StreamEvent {
     Error {
         user: u64,
         error: NodeError,
-        #[cfg_attr(unix, allow(dead_code))]
+        #[cfg_attr(unix, allow(dead_code))] // not read on unix
         terminal: bool,
     },
 }

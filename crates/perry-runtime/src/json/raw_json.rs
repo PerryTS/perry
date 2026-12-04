@@ -233,7 +233,7 @@ fn raw_json_key() -> *const StringHeader {
 /// input (non-scalar, surrounding whitespace, empty, etc.).
 ///
 /// Returns a NaN-boxed pointer to the wrapper object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_raw_json(text: f64) -> f64 {
     let bits = text.to_bits();
     let s: String = {
@@ -293,7 +293,7 @@ pub unsafe extern "C" fn js_json_raw_json(text: f64) -> f64 {
 }
 
 /// `JSON.isRawJSON(value)` — returns a NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_is_raw_json(value: f64) -> f64 {
     let true_val = f64::from_bits(crate::value::TAG_TRUE);
     let false_val = f64::from_bits(crate::value::TAG_FALSE);
@@ -321,7 +321,7 @@ fn throw_raw_json_syntax_error() -> ! {
     crate::exception::throw_core(crate::error::CoreError::syntax_error(s))
 }
 
-// Keepalive anchors: these `#[no_mangle]` entry points are called only from
+// Keepalive anchors: these `#[unsafe(no_mangle)]` entry points are called only from
 // generated `.o`; the auto-optimize whole-program bitcode rebuild would
 // otherwise dead-strip them (see project_auto_optimize_keepalive_3320).
 #[cfg(feature = "keepalive-anchors")]

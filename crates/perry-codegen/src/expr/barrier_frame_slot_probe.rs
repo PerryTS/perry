@@ -13,7 +13,7 @@ fn runtime(method: &str, args: Vec<Expr>) -> Expr {
 }
 
 pub(super) fn ir() -> String {
-    let let_any = |id, init| Stmt::Let {
+    let let_any = |id, init| Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("frame{id}"),
@@ -43,6 +43,7 @@ pub(super) fn ir() -> String {
         Stmt::Return(Some(Expr::LocalGet(7)), 0),
     ];
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 1,
         params,

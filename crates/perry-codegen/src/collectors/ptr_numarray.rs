@@ -570,7 +570,7 @@ impl<'a> UseWalk<'a> {
     /// tracked array itself" (number|undefined — valid exactly where a
     /// ToNumber/short-circuit context absorbs the undefined).
     fn value_or_element_is_numeric(&self, tracked: u32, e: &Expr) -> bool {
-        if let (Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }) = e {
+        if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = e {
             if let Expr::LocalGet(id) = object.as_ref() {
                 if *id == tracked && self.key_is_provably_numeric(index) {
                     return true;
@@ -921,7 +921,7 @@ mod tests {
     }
 
     fn let_with(id: u32, ty: HirType, init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: "a".to_string(),
@@ -987,6 +987,7 @@ mod tests {
 
     fn capturing_closure(captures: Vec<u32>) -> Expr {
         Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id: 0,
             params: vec![],

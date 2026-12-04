@@ -497,9 +497,16 @@ pub(crate) unsafe fn reserve_in<const META: bool>(owner: usize) -> *mut Table {
     for i in 0..(*next).length {
         place(next, i);
     }
-    visit_slots(next, |slot| {
-        crate::gc::runtime_write_barrier_slot(next as usize, slot as usize, *slot)
-    });
+    // `next` is fresh and no safepoint lies between its allocation and here:
+    // a young arena table holds no old-to-young edge, so its copied words owe
+    // a barrier only as `newborn_parent_needs_barrier` says (an active
+    // incremental mark shades them; an old or malloc birth remembers them),
+    // one header test for the whole copy, as bulk births do.
+    if crate::gc::newborn_parent_needs_barrier(next as usize) {
+        visit_slots(next, |slot| {
+            crate::gc::runtime_write_barrier_slot(next as usize, slot as usize, *slot)
+        });
+    }
     Home::<META>::install(home.with_mut_ptr::<u8, _>(|home| home as usize), next);
     next
 }
@@ -511,6 +518,8 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
     value: u64,
     attrs: u8,
 ) -> u32 {
+    // See `store_index_in`.
+    crate::string::addref_heap_string_bits(value);
     let scope = crate::gc::RuntimeHandleScope::new();
     let home = scope.root_raw_mut_ptr(owner as *mut u8);
     let val = scope.root_nanbox_f64(f64::from_bits(value));
@@ -739,6 +748,9 @@ pub(crate) unsafe fn own_get_key_in<const META: bool>(
 /// owner's fixed slot, an owned value the entry. `false` past the end.
 #[inline(always)]
 pub(crate) unsafe fn store_index_in<const META: bool>(owner: usize, slot: u32, value: u64) -> bool {
+    // A Table entry is a second holder of a string: it ends the sole-owner
+    // state `js_string_append` mutates in place.
+    crate::string::addref_heap_string_bits(value);
     let t = Home::<META>::table(owner);
     if t.is_null() || slot >= (*t).length {
         return false;

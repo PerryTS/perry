@@ -59,7 +59,7 @@ pub(crate) fn may_have_methods(word: u32) -> bool {
 /// # Safety
 /// `dir` is this agent's ordinary directory; `recv` a heap receiver biased by
 /// `RECEIVER_HANDLE_FLOOR`; `key` is a live string atom, `hash` its byte hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_family_method(
     dir: *const u8,
     recv: i64,

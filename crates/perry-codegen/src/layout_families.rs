@@ -38,7 +38,7 @@
 //! for an instance only when the instance's class id, its runtime parent and
 //! its prototype identity are the ones the layout was built for.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use perry_hir::{Class, ClassFieldOrigin, Expr, Module as HirModule, Stmt};
 
@@ -985,7 +985,8 @@ fn own_keys(
     // an unchecked initialization then.
     let mut open = !ctor.params.iter().any(|p| p.default.is_some());
     let params: BTreeSet<u32> = ctor.params.iter().map(|p| p.id).collect();
-    let mut body = ctor.body.as_slice();
+    let flat = split_sequences(&ctor.body);
+    let mut body: &[Stmt] = &flat;
     let mut super_inert = true;
     if has_parent {
         while let Some(s) = body.first() {
@@ -1032,9 +1033,6 @@ fn own_keys(
     // key is then a plain family key, and a definition with attributes
     // leaves the layout at run time, as before).
     let mut defined_attrs: HashMap<&str, Option<u8>> = HashMap::new();
-    // The keys a definition statement adds (HIR reserves only the keys
-    // `[[Set]]` stores create, `settle_reservations`).
-    let mut define_keys: BTreeSet<&str> = BTreeSet::new();
     for s in body {
         // A statement that never names the receiver (the class-capture
         // reloads the compiler puts first, a static counter bump) cannot
@@ -1066,7 +1064,6 @@ fn own_keys(
                         }
                     })
                     .or_insert((attrs != 0).then_some(attrs));
-                define_keys.insert(k);
                 if !stored.iter().any(|(x, _)| *x == k) {
                     stored.push((k, open));
                 }
@@ -1111,24 +1108,20 @@ fn own_keys(
     };
     // The reservations in the class's order: the order of the constructor's
     // first stores, a store in a branch, `switch` case, loop body or `try`
-    // at its place in the text (`constructor_store_keys`), the order the
-    // facts' birth lists them in. A stored key that is no reservation (one
-    // HIR leaves to the chain: an inherited field, a method or accessor
-    // name, a computed string key) follows them, as an execution that adds
-    // it after every reservation orders it (one that adds it earlier gets
-    // the object's overflow). A reservation the walk sees in no statement
+    // at its place in the text (`constructor_store_keys`). Every other key
+    // the walk stores (a definition, a class capture's stash, a key HIR
+    // leaves to the chain: an inherited field, a method or accessor name, a
+    // computed string key) goes where the constructor stores it: before the
+    // first reservation stored after it, so an execution adds the keys in
+    // layout order (the facts' birth, `compute_birth_keys`, merges the
+    // constructor's first-store order the same way). One stored after every
+    // reservation follows them. A reservation the walk sees in no statement
     // position (stored inside another store's value) is no initialization.
     let open_at = |k: &str| stored.iter().any(|(x, open)| *x == k && *open);
     for k in &reserved {
-        // A key a definition adds goes where the definition runs: before the
-        // first reservation stored after it, so the execution adds the keys
-        // in layout order.
         if let Some(at) = stored.iter().position(|(x, _)| *x == k.as_str()) {
             for (d, open) in &stored[..at] {
-                if define_keys.contains(d)
-                    && !reserved.iter().any(|r| r == d)
-                    && !keys.iter().any(|(x, _)| x == *d)
-                {
+                if !reserved.iter().any(|r| r == d) && !keys.iter().any(|(x, _)| x == *d) {
                     keys.push((key_of(d), *open));
                 }
             }
@@ -1153,6 +1146,34 @@ fn own_keys(
     })
 }
 
+/// `body` with each comma expression statement (`this.a = x, this.b = y;`,
+/// the form minifiers emit) split into one expression statement per operand,
+/// in order: the same evaluation, so [`own_keys`] sees each store at its
+/// place in the constructor, a class capture's stash ahead of the stores it
+/// precedes included. Borrowed when no statement is a sequence.
+fn split_sequences(body: &[Stmt]) -> std::borrow::Cow<'_, [Stmt]> {
+    fn push(e: &Expr, out: &mut Vec<Stmt>) {
+        match e {
+            Expr::Sequence(items) => items.iter().for_each(|i| push(i, out)),
+            e => out.push(Stmt::Expr(e.clone())),
+        }
+    }
+    if !body
+        .iter()
+        .any(|s| matches!(s, Stmt::Expr(Expr::Sequence(_))))
+    {
+        return std::borrow::Cow::Borrowed(body);
+    }
+    let mut out = Vec::with_capacity(body.len());
+    for s in body {
+        match s {
+            Stmt::Expr(e @ Expr::Sequence(_)) => push(e, &mut out),
+            s => out.push(s.clone()),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// The `this.k = v` keys statement `s` stores in its own body, in source
 /// order: through blocks, branches, `switch` cases, loop bodies and `try`
 /// arms, not into closures (an arrow's stores run whenever it is called).
@@ -1163,19 +1184,7 @@ fn nested_this_stores<'a>(s: &'a Stmt, out: &mut Vec<&'a str>) {
         }
     };
     match s {
-        Stmt::Expr(Expr::PropertySet {
-            object, property, ..
-        }) if matches!(object.as_ref(), Expr::This) => out.push(property.as_str()),
-        Stmt::Expr(Expr::PutValueSet {
-            target,
-            key,
-            receiver,
-            ..
-        }) if matches!(target.as_ref(), Expr::This) && matches!(receiver.as_ref(), Expr::This) => {
-            if let Expr::String(k) = key.as_ref() {
-                out.push(k.as_str());
-            }
-        }
+        Stmt::Expr(e) => expr_this_stores(e, out),
         Stmt::If {
             then_branch,
             else_branch,
@@ -1209,6 +1218,28 @@ fn nested_this_stores<'a>(s: &'a Stmt, out: &mut Vec<&'a str>) {
                 all(&c.body, out);
             }
         }
+        _ => {}
+    }
+}
+
+/// The `this.k = v` key expression statement `e` stores, or the keys of a
+/// comma sequence of such stores, in order ([`nested_this_stores`]).
+fn expr_this_stores<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
+    match e {
+        Expr::PropertySet {
+            object, property, ..
+        } if matches!(object.as_ref(), Expr::This) => out.push(property.as_str()),
+        Expr::PutValueSet {
+            target,
+            key,
+            receiver,
+            ..
+        } if matches!(target.as_ref(), Expr::This) && matches!(receiver.as_ref(), Expr::This) => {
+            if let Expr::String(k) = key.as_ref() {
+                out.push(k.as_str());
+            }
+        }
+        Expr::Sequence(items) => items.iter().for_each(|i| expr_this_stores(i, out)),
         _ => {}
     }
 }
@@ -1427,6 +1458,49 @@ fn fresh_template_ids<'a>(modules: impl Iterator<Item = &'a HirModule>) -> BTree
         .collect()
 }
 
+/// The locals that only ever hold a function: declared by a `let`/`var`
+/// whose initializer is a function expression, `undefined` (a hoisted
+/// `var` slot) or absent, and written by no other value
+/// (`var Fake = function () {}`). A parameter, an `Update` or a
+/// `ScopedTemp` rebinding, or any other write excludes the local. Such a
+/// binding is `undefined` or a function object, never a class.
+fn function_bindings(hir: &HirModule) -> HashSet<u32> {
+    let mut declared: HashSet<u32> = HashSet::new();
+    let mut other: HashSet<u32> = HashSet::new();
+    for body in module_bodies(hir) {
+        let mut lets: Vec<(u32, bool)> = Vec::new();
+        let mut writes: Vec<(u32, bool)> = Vec::new();
+        visit_stmts(
+            body,
+            &mut |s| {
+                if let Stmt::Let { id, init, .. } = s {
+                    lets.push((
+                        *id,
+                        matches!(init, None | Some(Expr::Undefined | Expr::Closure { .. })),
+                    ));
+                }
+            },
+            &mut |e| match e {
+                Expr::LocalSet(id, value) => {
+                    writes.push((*id, matches!(**value, Expr::Closure { .. })));
+                }
+                Expr::Update { id, .. } | Expr::ScopedTemp { id, .. } => writes.push((*id, false)),
+                _ => {}
+            },
+        );
+        for (id, function) in lets {
+            if function {
+                declared.insert(id);
+            } else {
+                other.insert(id);
+            }
+        }
+        other.extend(writes.into_iter().filter(|(_, f)| !f).map(|(id, _)| id));
+    }
+    declared.retain(|id| !other.contains(id));
+    declared
+}
+
 /// Every class chain is resolved over the whole program, with the owning
 /// module retained at every step (local ids and names are module scoped).
 /// The classes that are not families because `Reflect.construct(Q, args, P)`
@@ -1439,14 +1513,16 @@ fn fresh_template_ids<'a>(modules: impl Iterator<Item = &'a HirModule>) -> BTree
 /// `Reflect.construct` of the program is in its HIR. When the newTarget may
 /// be a class this cannot name, every class the program uses as a value is
 /// not a family. Without a newTarget, with the same class twice, or with a
-/// function expression as the newTarget (the object is the target's own,
-/// prototype relinked) the target stays a family.
+/// function as the newTarget (a function expression or declaration, or a
+/// local only ever holding one, `function_bindings`: the object is the
+/// target's own, prototype relinked) the target stays a family.
 fn reflect_construct_classes(modules: &[(&str, &HirModule)]) -> BTreeSet<String> {
     let mut named: BTreeSet<String> = BTreeSet::new();
     let mut values: BTreeSet<String> = BTreeSet::new();
     let mut unbounded = false;
     for (_, hir) in modules {
         let bindings = class_bindings(hir);
+        let functions = function_bindings(hir);
         let class_of = |e: &Expr| match e {
             Expr::ClassRef(n) => Some(n.clone()),
             Expr::LocalGet(id) => bindings.get(id).cloned(),
@@ -1460,7 +1536,11 @@ fn reflect_construct_classes(modules: &[(&str, &HirModule)]) -> BTreeSet<String>
                 Expr::ReflectConstruct {
                     target, new_target, ..
                 } => {
-                    if matches!(**new_target, Expr::Undefined | Expr::Closure { .. }) {
+                    if matches!(
+                        **new_target,
+                        Expr::Undefined | Expr::Closure { .. } | Expr::FuncRef(_)
+                    ) || matches!(**new_target, Expr::LocalGet(id) if functions.contains(&id))
+                    {
                         return;
                     }
                     let t = class_of(target);
@@ -1742,6 +1822,12 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
     // reads needs its colour as much as a read key does.
     let mut stores: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut layouts: Vec<Vec<String>> = Vec::new();
+    // Static reads of a declared data global (DYNP2 step 5 rule 1): the realm
+    // global holds the name at its declared position
+    // (`perry_abi::realm_data_global`), a layout of this program that weighs
+    // as many layouts as the program has such reads, so the key's colour is
+    // that position unless more of the program's own layouts hold it elsewhere.
+    let mut global_reads: HashMap<String, u32> = HashMap::new();
     let mut by_id: HashMap<u32, &Class> = HashMap::new();
     for hir in modules {
         for c in &hir.classes {
@@ -1751,8 +1837,29 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
     for hir in modules {
         for body in module_bodies(hir) {
             visit_stmts(body, &mut |_| {}, &mut |e| match e {
-                Expr::PropertyGet { property, .. } => {
+                Expr::PropertyGet {
+                    object, property, ..
+                } => {
                     *reads.entry(property.clone()).or_default() += 1;
+                    if matches!(object.as_ref(), Expr::GlobalGet(_)) {
+                        *global_reads.entry(property.clone()).or_default() += 1;
+                    }
+                }
+                Expr::Call { callee, args, .. }
+                    if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
+                        if name == "js_global_get_optional"
+                            || name == "js_global_get_or_throw_unresolved") =>
+                {
+                    if let [Expr::String(key)] = args.as_slice() {
+                        *reads.entry(key.clone()).or_default() += 1;
+                        *global_reads.entry(key.clone()).or_default() += 1;
+                    }
+                }
+                Expr::ExternFuncRef { name, .. }
+                    if perry_abi::realm_data_global(name).is_some() =>
+                {
+                    *reads.entry(name.clone()).or_default() += 1;
+                    *global_reads.entry(name.clone()).or_default() += 1;
                 }
                 Expr::PropertySet { property, .. } | Expr::PropertyUpdate { property, .. } => {
                     stores.insert(property.clone());
@@ -1821,6 +1928,22 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
                 .or_default()
                 .entry(pos as u32)
                 .or_default() += 1;
+        }
+    }
+    // A prototype contributes one layout for each of its named own reads.
+    // The usual site ranking and slot vote also account for user layouts.
+    for key in reads.keys() {
+        if let Some(slot) = perry_abi::realm_own_member_slot(key) {
+            *positions.entry(key).or_default().entry(slot).or_default() += 1;
+        }
+    }
+    for (k, n) in &global_reads {
+        if let Some(pos) = perry_abi::realm_data_global(k) {
+            *positions
+                .entry(k.as_str())
+                .or_default()
+                .entry(pos)
+                .or_default() += n;
         }
     }
     let candidates = colour_candidates(&positions, &reads);

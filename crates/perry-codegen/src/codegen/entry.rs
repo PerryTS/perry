@@ -25,6 +25,7 @@ use event_loop::emit_event_loop_liveness;
 mod async_module;
 mod module_frame;
 mod module_init;
+mod ns_populate;
 mod shims;
 use shims::{collect_entry_env_literals, emit_plugin_abi_shim};
 
@@ -136,6 +137,9 @@ pub(super) fn compile_module_entry(
     closure_rest_params: &HashMap<u32, usize>,
     cross_module: &CrossModuleCtx,
     output_type: &str,
+    // [`super::CompileOptions::permanent_image`]: whether the namespace has a
+    // layout (`layout_desc::namespace_layout`).
+    permanent_image: bool,
     // Issue #100: parallel-to-`cross_module.namespace_entries` list of
     // `(string_constant_global_name, byte_len)` for each export-key.
     // The populator emits one `getelementptr` per key into the stack
@@ -146,6 +150,32 @@ pub(super) fn compile_module_entry(
     // R: the entry's `main` carries the runtime layouts it reaches.
     realm_reach: Option<&perry_hir::realm_reach::RealmReach>,
 ) -> Result<()> {
+    let browser_eval = hir.browser_code_type.is_some();
+    if browser_eval {
+        anyhow::ensure!(
+            cfg!(feature = "native-frontend-host"),
+            "Browser eval V2 requires native-frontend-host"
+        );
+        anyhow::ensure!(
+            matches!(output_type, "staticlib" | "dylib"),
+            "Browser eval V2 requires library output"
+        );
+        // The V2 entry calls each dependency's `__eval_v2` directly: no entry
+        // runs inside the guarded initializer (worker, top-level await) and no
+        // module is reached through a lazy `__init` (dynamic or deferred import).
+        anyhow::ensure!(
+            !llmod.program_has_worker
+                && !cross_module.program_has_tla
+                && !cross_module.is_dynamic_import_target
+                && cross_module.dynamic_import_path_to_prefix.is_empty()
+                && cross_module.deferred_module_prefixes.is_empty(),
+            "Browser eval V2 does not support worker/top-level-await/dynamic-import/deferred-import entry ABI"
+        );
+        anyhow::ensure!(
+            is_entry || hir.browser_code_type == Some(perry_hir::BrowserCodeType::Module),
+            "A browser Script cannot be a dependency module"
+        );
+    }
     let strings_init_name = format!("__perry_init_strings_{}", module_prefix);
 
     // #1088 — staticlib output is functionally identical to dylib at the
@@ -186,6 +216,7 @@ pub(super) fn compile_module_entry(
             closure_rest_params,
             cross_module,
             output_type,
+            permanent_image,
             namespace_key_globals,
         )?;
     }
@@ -196,7 +227,11 @@ pub(super) fn compile_module_entry(
         // lives in the OTHER module's compiled .o file; the linker
         // resolves the symbols at link time.
         for prefix in non_entry_module_prefixes {
-            llmod.declare_function(&format!("{}__init", prefix), VOID, &[]);
+            if browser_eval {
+                llmod.declare_function(&format!("{prefix}__eval_v2"), DOUBLE, &[I64]);
+            } else {
+                llmod.declare_function(&format!("{}__init", prefix), VOID, &[]);
+            }
             llmod.declare_function(&format!("__perry_prepare_literals_{}", prefix), VOID, &[]);
         }
         if is_entry && snap_image {
@@ -227,11 +262,15 @@ pub(super) fn compile_module_entry(
         // tail of `main` (when `cross_module.namespace_entries` is
         // non-empty) is what makes the entry observable through the
         // dynamic-import namespace; the stub does no work.
-        if !entry_in_init {
-            let stub_name = format!("{}__init", module_prefix);
-            let stub = llmod.define_function(&stub_name, VOID, vec![]);
-            let _ = stub.create_block("entry");
-            stub.block_mut(0).unwrap().ret_void();
+        if !entry_in_init && !browser_eval {
+            for stub_name in [
+                format!("{module_prefix}__init"),
+                format!("{module_prefix}__ns_populate"),
+            ] {
+                let stub = llmod.define_function(&stub_name, VOID, vec![]);
+                let _ = stub.create_block("entry");
+                stub.block_mut(0).unwrap().ret_void();
+            }
         }
 
         // Two-phase realm (the default; `PERRY_REALM_TWO_PHASE=0` is off):
@@ -506,10 +545,21 @@ pub(super) fn compile_module_entry(
             Vec::new()
         };
         llmod.add_raw_global("@perry_static_seeds = external constant i8".to_string());
+        // A library image names its layout image with a stable external symbol
+        // (`perry_program_layout_image_v1`): a host that initializes the runtime
+        // before `perry_module_init` binds it with `js_gc_init_with_layouts`
+        // before any runtime state exists. An executable keeps it private.
+        let layout_image = if is_dylib {
+            "perry_program_layout_image_v1"
+        } else {
+            "perry_layout_image"
+        };
         llmod.add_raw_global(format!(
-            "@perry_layout_image = private constant {{ i32, i32, i32, i32, ptr }} {}, align 8",
+            "@{layout_image} = {} constant {{ i32, i32, i32, i32, ptr }} {}, align 8",
+            if is_dylib { "" } else { "private" },
             crate::layout_ordinals::current_plan().image_initializer()
         ));
+        let layout_image_ref = format!("@{layout_image}");
         // WRT step 1: the realm image's test fixture (a compile-time knob).
         let realm_fixture = crate::codegen::realm_image::test_fixture_requested()
             .then(|| crate::codegen::realm_image::emit_test_fixture(llmod));
@@ -522,7 +572,9 @@ pub(super) fn compile_module_entry(
             }
             None => Vec::new(),
         };
-        let entry_name = if is_dylib {
+        let entry_name = if browser_eval {
+            super::native_browser_entry::name(module_prefix, true)
+        } else if is_dylib {
             "perry_module_init".to_string()
         } else {
             std::env::var("PERRY_ENTRY_SYMBOL").unwrap_or_else(|_| "main".to_string())
@@ -535,7 +587,13 @@ pub(super) fn compile_module_entry(
                 cross_module.app_metadata.module_source_path.as_deref(),
             );
         }
-        let main = if is_dylib {
+        let main = if browser_eval {
+            llmod.define_function(
+                "perry_module_eval_v2",
+                DOUBLE,
+                vec![(I64, super::native_browser_entry::RECEIVER.into())],
+            )
+        } else if is_dylib {
             llmod.define_function("perry_module_init", VOID, vec![])
         } else {
             // Allow the host build to override the C entry symbol. On arm64_32
@@ -611,7 +669,10 @@ pub(super) fn compile_module_entry(
                 };
                 blk.call_void("js_realm_two_phase", &[(I32, poison)]);
             }
-            blk.call_void("js_gc_init_with_layouts", &[(PTR, "@perry_layout_image")]);
+            blk.call_void(
+                "js_gc_init_with_layouts",
+                &[(PTR, layout_image_ref.as_str())],
+            );
             blk.call_void(
                 "perry_array_iteration_init",
                 &[(
@@ -858,7 +919,13 @@ pub(super) fn compile_module_entry(
                 if let Some(const_name) = debug_init_chain.get(index) {
                     blk.call_void("puts", &[(PTR, &format!("@{}", const_name))]);
                 }
-                if !cross_module.program_has_tla {
+                if browser_eval {
+                    blk.call(
+                        DOUBLE,
+                        &format!("{prefix}__eval_v2"),
+                        &[(I64, &super::native_browser_entry::undefined_bits())],
+                    );
+                } else if !cross_module.program_has_tla {
                     blk.call_void(&format!("{}__init", prefix), &[]);
                 }
             }
@@ -893,6 +960,12 @@ pub(super) fn compile_module_entry(
             main_init,
             &flat_const_ids,
             &cross_module.scope_map,
+            browser_eval,
+        );
+        let browser_this_stack = super::native_browser_entry::receiver_slot(
+            main,
+            hir,
+            main_shadow_slot_map.len() as u32,
         );
         // #10663: module init is the textbook run-once body.
         super::helpers::decide_straight_line_store_outline(main, main_init);
@@ -985,7 +1058,7 @@ pub(super) fn compile_module_entry(
             for_in_facts: Default::default(),
             for_in_snapshots: Default::default(),
             for_in_keys_locals: Default::default(),
-            for_in_lens: Default::default(),
+            for_in: Default::default(),
             numeric_order_functions: cross_module.numeric_order_functions,
             numeric_order_closures: cross_module.numeric_order_closures,
             numeric_order_ready: Default::default(),
@@ -1043,7 +1116,7 @@ pub(super) fn compile_module_entry(
             ctor_receiver: None,
             ctor_receiver_selector: None,
             wpfacts_this: Vec::new(),
-            this_stack: Vec::new(),
+            this_stack: browser_this_stack,
             super_called_stack: Vec::new(),
             shared_super_scope_active: false,
             lexical_this_uses_derived_binding: None,
@@ -1124,7 +1197,6 @@ pub(super) fn compile_module_entry(
             namespace_member_nested: &cross_module.namespace_member_nested,
             cjs_interop_namespaces: &cross_module.cjs_interop_namespaces,
             namespace_member_origin_names: &cross_module.namespace_member_origin_names,
-            imported_async_funcs: &cross_module.imported_async_funcs,
             local_async_funcs: &cross_module.local_async_funcs,
             local_generator_funcs: &cross_module.local_generator_funcs,
             fixed_generator_funcs: &cross_module.fixed_generator_funcs,
@@ -1134,6 +1206,7 @@ pub(super) fn compile_module_entry(
             imported_func_param_counts: &cross_module.imported_func_param_counts,
             imported_func_has_rest: &cross_module.imported_func_has_rest,
             imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
+            imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
             method_param_counts: &cross_module.method_param_counts,
             method_has_rest: &cross_module.method_has_rest,
             method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,
@@ -1435,7 +1508,7 @@ pub(super) fn compile_module_entry(
                     &cross_module.namespace_entries,
                     namespace_key_globals,
                     module_prefix,
-                    output_type,
+                    permanent_image,
                     cross_module.namespace_adopts_cjs_exports,
                 );
             }
@@ -1468,7 +1541,7 @@ pub(super) fn compile_module_entry(
                     &cross_module.namespace_entries,
                     namespace_key_globals,
                     module_prefix,
-                    output_type,
+                    permanent_image,
                     cross_module.namespace_adopts_cjs_exports,
                 );
             }
@@ -1479,7 +1552,10 @@ pub(super) fn compile_module_entry(
                 ctx.block()
                     .store(I8, "2", &format!("@__perry_init_done_{module_prefix}"));
             }
-            if is_dylib {
+            if browser_eval {
+                ctx.block()
+                    .ret(DOUBLE, &super::native_browser_entry::undefined());
+            } else if is_dylib {
                 // Dylib: no event loop — the host manages its own event
                 // loop and calls perry_fn_* entry points as needed. Just
                 // return after running top-level statements (which set up
@@ -1519,6 +1595,10 @@ pub(super) fn compile_module_entry(
                 // guards. See the comment on `body_check` below.
                 let body_check_idx = ctx.new_block("event_loop.body_check");
                 let body_wait_idx = ctx.new_block("event_loop.body_wait");
+                // NXH13: the zero-timeout poll, and the poll-callback + check
+                // half that both poll arms join.
+                let body_poll_now_idx = ctx.new_block("event_loop.body_poll_now");
+                let body_after_poll_idx = ctx.new_block("event_loop.body_after_poll");
                 let exit_idx = ctx.new_block("event_loop.exit");
                 let finalize_idx = ctx.new_block("event_loop.finalize");
                 let header_label = ctx.block_label(header_idx);
@@ -1527,6 +1607,8 @@ pub(super) fn compile_module_entry(
                 let body_label = ctx.block_label(body_idx);
                 let body_check_label = ctx.block_label(body_check_idx);
                 let body_wait_label = ctx.block_label(body_wait_idx);
+                let body_poll_now_label = ctx.block_label(body_poll_now_idx);
+                let body_after_poll_label = ctx.block_label(body_after_poll_idx);
                 let exit_label = ctx.block_label(exit_idx);
                 let finalize_label = ctx.block_label(finalize_idx);
 
@@ -1584,17 +1666,18 @@ pub(super) fn compile_module_entry(
                 ctx.block().cond_br(&cmp, &body_label, &exit_label);
 
                 // loop_body: one event-loop iteration in Node's phase order
-                // (turnloop P3; DESIGN §9). Checkpoint (nextTick + microtasks +
+                // (turnloop P3; DESIGN §9): checkpoint (nextTick + microtasks +
                 // the unhandled-rejection report, which no longer fires
-                // timers), then timers, cron, poll (the I/O pump and the native
-                // completion callbacks it carries), then check (setImmediate).
-                // The park at the end IS the poll block: its deadline is the
-                // timer heap's root, so "park, then run the next iteration's
-                // timers phase" is libuv's "block in poll until the next
-                // deadline, then run timers". Before P3 the drain fired the
-                // timeout AND immediate queues in one batch ahead of the pump,
-                // so an immediate scheduled inside an I/O callback ran before a
-                // `setTimeout(…, 0)` beside it — the reverse of Node.
+                // timers), timers, cron, the stdlib pumps, then POLL — the
+                // turnloop turn that delivers socket and http I/O callbacks —
+                // then the native completion callbacks, then check
+                // (setImmediate). The poll turn sits BETWEEN timers and check,
+                // as libuv's does: an I/O callback's `setImmediate` runs in the
+                // same iteration, ahead of a `setTimeout(…, 0)` scheduled beside
+                // it, which waits for the next iteration's timers phase. Until
+                // NXH13 the turn was the iteration's last block (after check),
+                // so every I/O callback's immediate waited a whole iteration
+                // and ran after that timeout — the reverse of Node.
                 ctx.current_block = body_idx;
                 let _ = ctx
                     .block()
@@ -1605,52 +1688,35 @@ pub(super) fn compile_module_entry(
                     let _ = ctx.block().call(I32, "js_cron_timer_tick", &[]);
                 }
                 ctx.block().call_void("js_run_stdlib_pump", &[]);
-                let _ = ctx.block().call(I32, "js_event_loop_poll_callbacks", &[]);
-                let _ = ctx.block().call(I32, "js_event_loop_check_phase", &[]);
                 ctx.block().br(&body_check_label);
 
-                // #9441 — body_check: ask the liveness question AGAIN, now that
-                // the body has run.
+                // #9441 — body_check: ask the liveness question AGAIN before
+                // the poll wait.
                 //
-                // The body's last act used to be an unconditional
-                // `js_wait_for_event`, which parks for up to `IDLE_CAP_MS`
-                // (1 s) when no timer deadline is nearer. That park happened
-                // even on the iteration that CONSUMED the last event source —
-                // the drain that fired the final timer, or dispatched stdin's
-                // `'end'` — so the header discovered "nothing left to do" a
-                // second after the answer was already known. A program whose
-                // only work was a 20 ms `setTimeout` measured 1082 ms against
-                // node's 132 ms; the same binary exits in 45 ms when
-                // `process.exit(0)` runs in the first tick.
+                // The wait used to be unconditional: `js_wait_for_event` parks
+                // for up to `IDLE_CAP_MS` (1 s) when no timer deadline is
+                // nearer, even on the iteration that CONSUMED the last event
+                // source — the timers phase that fired the final timer — so the
+                // header discovered "nothing left to do" a second after the
+                // answer was already known. A program whose only work was a
+                // 20 ms `setTimeout` measured 1082 ms against node's 132 ms.
                 //
                 // No wake can shorten that sleep, which is why the fix is a
-                // look and not a notify. Every off-main producer in the runtime
-                // already notifies when its source goes away (the stdin
-                // reader's EOF path, the child-process and pty reactors, dgram,
-                // signals), so the removals left unserved are exactly the ones
-                // the MAIN thread performed itself — inside the very iteration
-                // that then parks. For those a wake is not an available shape:
-                // the main thread is the pump. It has to look before it sleeps.
-                //
-                // Asking here rather than inside `js_wait_for_event` is what
-                // makes the question EXACT: `has_cron` is a stdlib symbol the
-                // runtime cannot call (perry-runtime's archive does not define
-                // it), so a runtime-side predicate would have had to omit cron
-                // and would then spin on a cron-only program instead of
-                // parking. Here the predicate is literally the header's, by
-                // construction.
-                //
-                // Branching to the header rather than to the exit block keeps
-                // the host-driven return (`js_event_loop_host_driven`) and the
-                // exit epilogue on exactly one path each; the header re-runs a
-                // cheap predicate and leaves.
+                // look and not a notify: the removals left unserved are the ones
+                // the MAIN thread performed itself, inside the very iteration
+                // that then parks. Asking here rather than inside
+                // `js_wait_for_event` is what makes the question EXACT:
+                // `has_cron` is a stdlib symbol the runtime cannot call, so a
+                // runtime-side predicate would omit cron and spin on a
+                // cron-only program instead of parking. Here the predicate is
+                // literally the header's, by construction.
                 ctx.current_block = body_check_idx;
-                // The park is taken only when something is still live AND
-                // nothing must run on the very next turn. The second condition
-                // is a queued immediate, or a native completion callback
-                // awaiting its poll phase: Node computes a zero poll timeout
-                // while the immediate queue is non-empty, and a park here would
-                // cost up to the next timer deadline (or the 1 s idle cap).
+                // The wait is taken only when something is still live AND
+                // nothing must run in this iteration's check phase. A queued
+                // immediate (or a native completion awaiting the poll-callback
+                // half) makes Node compute a ZERO poll timeout: it still polls,
+                // and still runs the ready I/O callbacks before check, but does
+                // not block. That is `body_poll_now`.
                 let check_queued = ctx.block().call(I32, "js_immediate_has_pending", &[]);
                 let still_live = emit_event_loop_liveness(&mut ctx, cross_module.needs_stdlib);
                 let check_cmp = ctx.block().icmp_ne(I32, &check_queued, &zero);
@@ -1664,15 +1730,32 @@ pub(super) fn compile_module_entry(
                 let no_check_work = ctx.block().xor(I1, &check_cmp, "true");
                 let may_park = ctx.block().and(I1, &no_check_work, &still_live_cmp);
                 ctx.block()
-                    .cond_br(&may_park, &body_wait_label, &header_label);
+                    .cond_br(&may_park, &body_wait_label, &body_poll_now_label);
 
-                // body_wait: something is still live, so park until it moves.
-                // Issue #84: condvar-backed wait. Returns immediately when
-                // a tokio worker (net/ws/http/fetch/redis/spawn) notifies
-                // after pushing to its queue; otherwise blocks until the
-                // next timer/interval deadline or a 1 s safety cap.
+                // body_wait: something is still live, so park until it moves
+                // (the poll phase with a timeout). Issue #84: returns
+                // immediately when a worker notifies after pushing to its
+                // queue; otherwise blocks until the next timer deadline or a
+                // 1 s safety cap. The turn it takes dispatches the ready I/O
+                // callbacks before returning.
                 ctx.current_block = body_wait_idx;
-                ctx.block().call_void("js_wait_for_event", &[]);
+                ctx.block().call_void("js_event_loop_poll_wait", &[]);
+                ctx.block().br(&body_after_poll_label);
+
+                // body_poll_now: the zero-timeout poll — collect and dispatch
+                // the I/O that is already ready, without blocking.
+                ctx.current_block = body_poll_now_idx;
+                ctx.block().call_void("js_event_loop_poll_nowait", &[]);
+                ctx.block().br(&body_after_poll_label);
+
+                // body_after_poll: the native completion callbacks (the rest of
+                // poll), then check (setImmediate), then the next iteration.
+                ctx.current_block = body_after_poll_idx;
+                let _ = ctx.block().call(I32, "js_event_loop_poll_callbacks", &[]);
+                let _ = ctx.block().call(I32, "js_event_loop_check_phase", &[]);
+                // The close phase: the `'close'` callbacks of the handles
+                // whose close this poll received (libuv's closing handles).
+                ctx.block().call_void("js_event_loop_close_phase", &[]);
                 ctx.block().br(&header_label);
 
                 // loop_exit: fire beforeExit with the would-be exit code,
@@ -1752,7 +1835,7 @@ pub(super) fn compile_module_entry(
         drop(ctx);
         llmod.ic_counter = ic_end;
         llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
-        llmod.native_rep_records.extend(native_rep_records);
+        llmod.publish_native_rep_records(native_rep_records);
         for helper in helpers {
             llmod.add_outlined_helper(helper);
         }
@@ -1768,7 +1851,7 @@ pub(super) fn compile_module_entry(
         // Plugin ABI shim — emitted once, from the dylib/staticlib's entry
         // module (this is where the top-level `activate`/`deactivate` exports
         // live). See `emit_plugin_abi_shim` and issue #5273.
-        if is_dylib {
+        if is_dylib && !browser_eval {
             emit_plugin_abi_shim(llmod, hir, module_prefix);
         }
     }

@@ -53,15 +53,16 @@ fn entry_opts() -> CompileOptions {
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
         imported_enums: Vec::new(),
-        imported_async_funcs: std::collections::HashSet::new(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -95,6 +96,12 @@ fn entry_opts() -> CompileOptions {
 
 fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: name.to_string(),
         imports: Vec::new(),
@@ -169,7 +176,7 @@ const DONE: u32 = 2;
 const SENT: u32 = 3;
 
 fn control_let(id: u32, name: &str, ty: Type, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -225,6 +232,7 @@ fn release_boxes_lowers_each_kind_to_its_entry_point() {
 fn release_boxes_lowers_through_closure_captures() {
     let mut body = activation_frame();
     body.push(Stmt::Expr(Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 900,
         params: Vec::new(),
@@ -270,12 +278,14 @@ fn release_boxes_lowers_through_closure_captures() {
 fn escaped_user_closure_inside_step_keeps_its_box_capture_edge() {
     let mut body = activation_frame();
     body.push(Stmt::Expr(Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 900,
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
             Stmt::Expr(Expr::Closure {
+                type_params: Vec::new(),
                 byte_offset: 0,
                 func_id: 901,
                 params: Vec::new(),

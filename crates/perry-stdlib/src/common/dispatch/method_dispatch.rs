@@ -37,8 +37,7 @@ mod receiver_root_tests {
             perry_runtime::gc::gc_init();
             crate::common::dispatch::install_streams();
             let stream = crate::streams::alloc_readable_from_bytes(vec![1, 2, 3]);
-            let reader =
-                crate::streams::js_readable_stream_get_reader(crate::streams::stream_value(stream));
+            let reader = crate::streams::js_readable_stream_get_reader(stream.value());
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let receiver = scope.root_nanbox_f64(super::receiver_root_value(
                 crate::streams::stream_id(reader) as i64,
@@ -50,8 +49,7 @@ mod receiver_root_tests {
                 crate::streams::stream_id(reader)
             ));
             assert_eq!(
-                crate::streams::js_readable_stream_locked(crate::streams::stream_value(stream))
-                    .to_bits(),
+                crate::streams::js_readable_stream_locked(stream.value()).to_bits(),
                 perry_runtime::value::JSValue::bool(true).bits()
             );
             crate::streams::js_reader_release_lock(reader);
@@ -152,7 +150,7 @@ fn static_stream_method_name(handle: i64, name: &[u8]) -> Option<&'static str> {
 }
 
 /// Dispatch a method call on a handle-based object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_handle_method_dispatch(
     handle: i64,
     method_name_ptr: *const u8,
@@ -440,7 +438,7 @@ unsafe fn arm_sqlite(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
     // fetch Response's `headers`, …) reaches this arm too. Claim only handles
     // the sqlite registry owns: since #11919 the sqlite entry points throw
     // "The database connection is not open" for a handle they do not know.
-    extern "C" {
+    unsafe extern "C" {
         fn js_sqlite_is_stmt_handle(handle: i64) -> i32;
         fn js_sqlite_is_db_handle(handle: i64) -> i32;
     }
@@ -807,10 +805,6 @@ unsafe fn arm_fetch(handle: i64, method_name: &str, args: &[f64]) -> Option<f64>
             return Some(v);
         }
         if let Some(v) = crate::fetch::dispatch_blob_method(handle as usize, method_name, &args) {
-            return Some(v);
-        }
-        if let Some(v) = crate::fetch::dispatch_headers_method(handle as usize, method_name, &args)
-        {
             return Some(v);
         }
     }

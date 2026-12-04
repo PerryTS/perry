@@ -63,7 +63,7 @@
 //! for it, so this module counts the SETTINGS frames it sent out of band and
 //! eats exactly that many acks before the core sees them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -304,25 +304,27 @@ fn conns() -> &'static Mutex<HashMap<i64, H2Conn>> {
     CONNS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Ids this module owns, kept separately from [`conns`] so that [`owns`] stays
-/// truthful while a record is checked out by [`with_owned`].
-fn owned_ids() -> &'static Mutex<HashSet<i64>> {
-    static IDS: OnceLock<Mutex<HashSet<i64>>> = OnceLock::new();
-    IDS.get_or_init(|| Mutex::new(HashSet::new()))
+/// Ids this module owns, with the session each carries, kept separately from
+/// [`conns`] so that [`owns`] stays truthful while a record is checked out by
+/// [`with_owned`], and the session is still found at the `NET_CLOSED` of a
+/// connection whose record is gone.
+fn owned_ids() -> &'static Mutex<HashMap<i64, i64>> {
+    static IDS: OnceLock<Mutex<HashMap<i64, i64>>> = OnceLock::new();
+    IDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(crate) fn owns(id: i64) -> bool {
     owned_ids()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .contains(&id)
+        .contains_key(&id)
 }
 
 pub(crate) fn insert(conn: H2Conn) {
     owned_ids()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(conn.id);
+        .insert(conn.id, conn.session_handle);
     conns()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -354,8 +356,8 @@ fn forget(id: i64) -> Option<H2Conn> {
 /// sink, which has never heard of the id: the terminal completion would reach
 /// nobody, the id would never go back to the shared band, and a `perry-ext-http`
 /// process that failed one write would leak a handle id per connection (the
-/// #6441 exhaustion class). [`forget`] is the only release, and [`on_closed`]
-/// is the only caller that can reach it for a live socket.
+/// #6441 exhaustion class). [`release`] is the only release of a live socket:
+/// at its `NET_CLOSED`, or when its close reaches no transport.
 pub(crate) fn with_owned<R>(id: impl Into<Target>, f: impl FnOnce(&mut H2Conn) -> R) -> Option<R> {
     let id = match id.into() {
         Target::Session(session) => return super::native_server::with_session(session, f),
@@ -400,12 +402,12 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
         tl::NET_EOF => on_eof(c.id),
         tl::NET_WROTE => {}
         tl::NET_SHUTDOWN => on_shutdown(c.id),
-        tl::NET_CLOSED => on_closed(c.id),
+        tl::NET_CLOSED => on_closed(c.id, c.flags & tl::NET_FLAG_TEARDOWN != 0),
         tl::NET_TIMER => on_timer(c.id),
         tl::NET_ERROR => {
             // SAFETY: same call; both point at `'static` string data.
-            let code = unsafe { c.code() };
-            on_error(c.id, code);
+            let (code, syscall) = unsafe { (c.code(), c.syscall()) };
+            on_error(c.id, code, syscall);
         }
         _ => {}
     }
@@ -595,7 +597,9 @@ pub(crate) fn connect_client(
         client_tls: tls,
         tls_session: None,
         alpn: None,
-        peer_address: String::new(),
+        // The host until the connect lands and names the real peer; a failed
+        // connect's error reports it.
+        peer_address: host.to_string(),
         peer_port: port,
         buffered: 0,
         // Node's `maxSessionMemory` default, in bytes.
@@ -732,6 +736,14 @@ fn client_transport_ready(id: i64) {
         }
     });
     flush_id(id);
+    // A close() queued before the connect ends an already idle session now.
+    if peek(id, |c| {
+        c.draining && c.core.as_ref().is_some_and(|core| core.is_drained())
+    })
+    .unwrap_or(false)
+    {
+        graceful_close(id);
+    }
 }
 
 // ── Data ────────────────────────────────────────────────────────────────────
@@ -1273,6 +1285,14 @@ pub(super) fn on_eof(id: impl Into<Target>) {
     if already != Some(false) {
         return;
     }
+    if peek(id, |conn| conn.role == Role::Client && conn.handshaking).unwrap_or(false) {
+        // Node's error for a peer that closes before the handshake completes.
+        fail_tls(
+            id,
+            "ECONNRESET: Client network socket disconnected before secure TLS connection was established",
+        );
+        return;
+    }
     // The transport is gone: the core produces one terminal per open stream.
     with_owned(id, |conn| {
         if let Some(core) = conn.core.as_mut() {
@@ -1297,34 +1317,52 @@ pub(super) fn on_eof(id: impl Into<Target>) {
         });
     }
     with_owned(id, |conn| {
+        crate::server::http2_server::mark_turnloop_session_ended(conn.session_handle);
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
     });
     finish_and_close(id);
 }
 
-fn on_closed(id: i64) {
-    // `forget` may find nothing — an earlier failed write dropped the record
-    // and left only the ownership entry — and the cleanup below still has to
-    // run, because it is the ownership entry and the id itself that leak.
-    if let Some(mut conn) = forget(id) {
+/// The connection's terminal completion, delivered in the close-callbacks
+/// phase: the session it carried is destroyed and emits `'close'` here.
+fn on_closed(id: i64, teardown: bool) {
+    let session = release(id, teardown);
+    // No completion can name this id again, so it goes back to the shared
+    // band rather than leaking one per connection.
+    perry_ffi::free_handle_id(id);
+    if !teardown {
+        crate::server::http2_server::emit_session_close(session);
+    }
+}
+
+/// Release a connection whose transport is gone, returning the session it
+/// carried. The ownership entry may be all that is left — an earlier failed
+/// write dropped the record — and it still has to go. During agent teardown
+/// its streams queue no events: no JS may run for them, here or on another
+/// agent's pump.
+pub(super) fn release(id: i64, teardown: bool) -> i64 {
+    let session = owned_ids()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id)
+        .unwrap_or(0);
+    crate::server::http2_server::detach_turnloop_session(session);
+    let record = conns()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+    if let Some(mut conn) = record {
         conn.destroyed = true;
         let live: Vec<u32> = conn.streams.iter().map(|s| s.h2_id).collect();
-        for stream_id in live {
+        for stream_id in live.into_iter().filter(|_| !teardown) {
             stream::terminate(&mut conn, stream_id, Some("ECONNRESET"));
         }
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
         if conn.server_handle != 0 {
             crate::server::server::turnloop_connection_closed(id);
         }
-    } else {
-        owned_ids()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id);
     }
-    // The terminal completion: no completion can name this id again, so it goes
-    // back to the shared band rather than leaking one per connection.
-    perry_ffi::free_handle_id(id);
+    session
 }
 
 pub(super) fn on_timer(id: impl Into<Target>) {
@@ -1348,24 +1386,64 @@ pub(super) fn on_timer(id: impl Into<Target>) {
 
 /// The TLS session failed: a client session's `'error'` carries the cause
 /// before the connection closes, as Node's does.
-fn fail_tls(id: i64, failure: &str) {
+fn fail_tls(id: impl Into<Target>, failure: &str) {
+    let id = id.into();
     if peek(id, |conn| conn.role == Role::Client).unwrap_or(false) {
         let session = peek(id, |conn| conn.session_handle).unwrap_or(0);
+        cancel_queued_opens(id, &perry_ext_net::turnloop_tls::node_failure(failure).1);
         crate::server::http2_server::queue_turnloop_session_tls_error(session, failure);
     }
     destroy_connection(id);
 }
 
-pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>) {
+/// The transport failed before it came up. Each `session.request()` still
+/// waiting for it is cancelled with `ERR_HTTP2_STREAM_CANCEL`, and that stream's
+/// `'error'` comes before the session's, as in Node.
+fn cancel_queued_opens(id: impl Into<Target>, cause: &str) {
+    let queued = with_owned(id, |conn| std::mem::take(&mut conn.queued_opens)).unwrap_or_default();
+    for open in queued {
+        crate::server::http2_server::queue_turnloop_stream_cancel(open.stream_handle, cause);
+    }
+}
+
+/// The socket failed. The session's `'error'` is the `Error` a `net.Socket`
+/// gets for the same failure (`connect ECONNREFUSED 127.0.0.1:1`, with `.code`,
+/// `.errno`, `.syscall`, `.address`, `.port`), and each request still queued
+/// for the transport is cancelled naming that message.
+pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Option<&str>) {
     let id = id.into();
     let session = peek(id, |conn| conn.session_handle).unwrap_or(0);
     if session != 0 {
-        crate::server::http2_server::queue_turnloop_session_error(
-            session,
-            code.unwrap_or("ECONNRESET"),
+        let code = code.unwrap_or("ECONNRESET");
+        let syscall = syscall.unwrap_or("read");
+        let target = match id {
+            Target::Client(client) if syscall == "connect" => connect_target(client),
+            _ => None,
+        };
+        cancel_queued_opens(
+            id,
+            &perry_ext_net::socket_error_message(syscall, code, target.as_ref()),
         );
+        crate::server::http2_server::queue_turnloop_session_error(session, syscall, code, target);
     }
     destroy_connection(id);
+}
+
+/// The peer a failed client connect was attempting: the address the loop
+/// tried, else the host the session was given.
+fn connect_target(id: i64) -> Option<tl::Endpoint> {
+    let port = peek(id, |conn| conn.peer_port)?;
+    let address = tl::peer_address(id)
+        .map(|peer| peer.address)
+        .filter(|address| !address.is_empty())
+        .or_else(|| peek(id, |conn| conn.peer_address.clone()))
+        .filter(|address| !address.is_empty())?;
+    let family = if address.contains(':') { 6 } else { 4 };
+    Some(tl::Endpoint {
+        address,
+        port,
+        family,
+    })
 }
 
 #[cfg(test)]
@@ -1420,6 +1498,69 @@ mod prescan_tests {
         }
     }
 
+    /// A refused client connect errors the session with `net`'s `Error` for the
+    /// same failure, naming the peer, and cancels each request still queued for
+    /// the transport with that message as the cause.
+    #[test]
+    fn a_refused_connect_errors_the_session_with_the_socket_error() {
+        use crate::server::http2_server::{Http2PendingEvent, H2_PENDING_EVENTS};
+        let session =
+            perry_ffi::register_handle(crate::server::http2_server::test_client_session(0));
+        let id = perry_ffi::reserve_handle_id();
+        let mut connection = conn(0, false);
+        connection.id = id;
+        connection.role = Role::Client;
+        connection.session_handle = session;
+        connection.peer_address = "127.0.0.1".to_string();
+        connection.peer_port = 9;
+        connection
+            .queued_opens
+            .push(super::super::stream::QueuedOpen {
+                stream_handle: i64::MAX - 15_400,
+                headers: Vec::new(),
+                body: Vec::new(),
+            });
+        insert(connection);
+
+        on_error(id, Some("ECONNREFUSED"), Some("connect"));
+
+        let events = H2_PENDING_EVENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cancel: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                Http2PendingEvent::ClientError {
+                    handle, message, ..
+                } if *handle == i64::MAX - 15_400 => Some(message.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cancel,
+            vec!["The pending stream has been canceled (caused by: connect ECONNREFUSED 127.0.0.1:9)"]
+        );
+        let session_error: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                Http2PendingEvent::SessionSocketError {
+                    session_handle,
+                    syscall,
+                    code,
+                    target,
+                } if *session_handle == session => Some(format!(
+                    "{syscall} {code} {:?}",
+                    target.as_ref().map(|t| (t.address.as_str(), t.port))
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            session_error,
+            vec![r#"connect ECONNREFUSED Some(("127.0.0.1", 9))"#.to_string()]
+        );
+    }
+
     #[test]
     fn terminal_client_close_retires_ownership_after_early_codec_disposal() {
         for destroyed_early in [false, true] {
@@ -1433,7 +1574,7 @@ mod prescan_tests {
                 assert!(peek(id, |_| ()).is_none());
                 assert!(owns(id));
             }
-            on_closed(id);
+            on_closed(id, false);
             assert!(!owns(id));
             assert!(peek(id, |_| ()).is_none());
         }

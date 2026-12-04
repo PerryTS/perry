@@ -195,7 +195,7 @@ pub(crate) fn builtin_prototype_method(builtin_name: &str, method_name: &str) ->
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_prototype_method_value(
     builtin_ptr: *const u8,
     builtin_len: usize,

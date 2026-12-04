@@ -25,7 +25,7 @@ fn fixture(ty: Type) -> Module {
         construct_only: false,
     });
     m.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 10,
             name: "it".into(),
@@ -70,7 +70,7 @@ fn private_frame_admission_uses_values_and_uses_not_annotations() {
 fn private_frame_escape_and_alias_keep_standalone_record() {
     for escape in [
         Stmt::Return(Some(Expr::LocalGet(10)), 0),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 12,
             name: "alias".into(),
@@ -144,6 +144,7 @@ fn private_frame_lifetime_cannot_cross_its_consumer_scope() {
 fn private_frame_capture_even_without_body_read_is_an_escape() {
     let mut m = fixture(Type::Any);
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 2,
         params: vec![],
@@ -240,6 +241,7 @@ fn private_frame_logging_requires_primitive_writes_not_a_number_annotation() {
         (Expr::Number(1.0), true),
         (
             Expr::Closure {
+                type_params: Vec::new(),
                 byte_offset: 0,
                 func_id: 9,
                 params: vec![],
@@ -260,7 +262,7 @@ fn private_frame_logging_requires_primitive_writes_not_a_number_annotation() {
         ),
     ] {
         let mut m = fixture(Type::Any);
-        m.init.push(Stmt::Let {
+        m.init.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 20,
             name: "logged".into(),

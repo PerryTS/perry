@@ -136,7 +136,7 @@ pub(super) unsafe fn install_birth_layout(arr: *mut ArrayHeader, layout: u16) {
 }
 
 /// Allocate a new array with the given initial capacity
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_alloc(capacity: u32) -> *mut ArrayHeader {
     // Use at least MIN_ARRAY_CAPACITY to reduce reallocations for growing arrays
     let actual_capacity = array_capacity_or_throw(capacity.max(MIN_ARRAY_CAPACITY));
@@ -457,7 +457,7 @@ fn alloc_key_list(
 
 /// Create a new empty array (convenience alias for `js_array_alloc(0)`).
 /// Used by perry-ui audio code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_create() -> i64 {
     js_array_alloc(0) as i64
 }
@@ -477,7 +477,7 @@ pub extern "C" fn js_array_create() -> i64 {
 /// tiny init cost here; the alternative — a separate uninitialized variant —
 /// would silently re-introduce the issue #323 bug class for any future caller
 /// that forgets to overwrite.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_alloc_with_length(capacity: u32) -> *mut ArrayHeader {
     let capacity = array_capacity_or_throw(capacity);
     let actual_capacity = capacity.max(MIN_ARRAY_CAPACITY);
@@ -541,7 +541,7 @@ pub(crate) fn js_array_alloc_with_length_exact(capacity: u32) -> *mut ArrayHeade
 ///
 /// A single Number argument is interpreted as an array length and must be a
 /// finite uint32. Any other single argument is stored as element 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_constructor_single(value: f64) -> *mut ArrayHeader {
     if let Some(number) = value_bits_to_number(value.to_bits()) {
         let length = array_length_from_number_or_throw(number);
@@ -599,7 +599,7 @@ pub extern "C" fn js_array_constructor_single(value: f64) -> *mut ArrayHeader {
 /// contract as `js_array_alloc_with_length`). Uses exact capacity — no
 /// `MIN_ARRAY_CAPACITY` padding — because keys arrays never grow
 /// (shapes are immutable once built).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_alloc_with_length_longlived(capacity: u32) -> *mut ArrayHeader {
     let capacity = array_capacity_or_throw(capacity);
     let ptr = crate::arena::arena_alloc_gc_longlived(
@@ -621,7 +621,7 @@ pub extern "C" fn js_array_alloc_with_length_longlived(capacity: u32) -> *mut Ar
 }
 
 /// Allocate and initialize an array from a list of f64 values
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_f64(elements: *const f64, count: u32) -> *mut ArrayHeader {
     let arr = js_array_alloc(count);
     unsafe {
@@ -701,7 +701,7 @@ unsafe fn js_array_from_arraylike_with_missing(
     // 7.1.20 ToLength( 7.1.4 ToNumber( length ) ): an object `length` runs its
     // `@@toPrimitive` / `valueOf` / `toString` (the receiver stays rooted).
     let (length_val, obj) =
-        super::splice_slice::index_operand_across(obj as *const ArrayHeader, length_val);
+        super::splice_slice::length_operand_across(obj as *const ArrayHeader, length_val);
     let obj = obj as *const crate::object::ObjectHeader;
     let length_bits = length_val.to_bits();
     // ToLength coercion: NaN / undefined / non-finite / negative → 0.
@@ -751,7 +751,7 @@ unsafe fn js_array_from_arraylike_with_missing(
     arr
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_arraylike_holey_value(boxed: f64) -> *mut ArrayHeader {
     let bits = boxed.to_bits();
     let jv = crate::value::JSValue::from_bits(bits);
@@ -937,7 +937,7 @@ pub(crate) unsafe fn js_array_from_string_codepoints(
 /// intervening GC-triggering operation. Between this call and completion of
 /// the stores, the array header reports `length == capacity` but elements are
 /// uninitialized; only pure LLVM stores may execute in that window.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_alloc_literal(capacity: u32) -> *mut ArrayHeader {
     let capacity = array_capacity_or_throw(capacity);
     let ptr = arena_alloc_gc(
@@ -969,7 +969,7 @@ pub extern "C" fn js_array_alloc_literal(capacity: u32) -> *mut ArrayHeader {
 /// the slot layout and emit the write barrier per element. Both GC helpers
 /// no-op for non-pointer values, so the per-element calls are unconditional and
 /// correct for any mix of numbers and heap references.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_values(values: *const f64, n: u32) -> *mut ArrayHeader {
     let arr = js_array_alloc_literal(n);
     if values.is_null() || n == 0 {
@@ -1050,7 +1050,7 @@ const DESC_UNDEFINED: u8 = 5;
 /// lazy-array materializer). The blob is compiler-generated and trusted, but
 /// every read is bounds-checked so a malformed descriptor declines to
 /// `undefined` rather than reading out of bounds.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_from_const_descriptor(ptr: *const u8, len: u32) -> f64 {
     if ptr.is_null() || len == 0 {
         return f64::from_bits(crate::value::JSValue::undefined().bits());

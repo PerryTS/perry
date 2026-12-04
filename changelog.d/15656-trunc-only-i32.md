@@ -1,0 +1,1 @@
+- **TRUNC-ONLY locals.** A local that holds integers below 2^53 and whose every read reaches a bitwise op or `Math.imul` is kept as i32, and each write becomes `L = X|0`. Next.js ETag hashing (FNV) runs in i32 multiplies; fixture fnv2 executes 9.9 percent fewer instructions, nextjs `/` 1.40 percent fewer per request, `/api/hello` 0.45 percent fewer.

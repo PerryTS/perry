@@ -56,7 +56,7 @@ fn consume_function() -> Function {
 }
 
 fn outer_function(direct_literal: bool) -> Function {
-    let mut body = vec![Stmt::Let {
+    let mut body = vec![Stmt::Let { lexical: false,
         byte_offset: 0,
         id: COUNT,
         name: "count".to_string(),
@@ -67,7 +67,7 @@ fn outer_function(direct_literal: bool) -> Function {
     let call_arg = if direct_literal {
         callback()
     } else {
-        body.push(Stmt::Let {
+        body.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: CALLBACK,
             name: "callback".to_string(),
@@ -118,6 +118,7 @@ fn callback_body() -> Vec<Stmt> {
 
 fn callback_with(func_id: u32, params: Vec<Param>, body: Vec<Stmt>) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id,
         params,
@@ -237,6 +238,7 @@ fn emit_with_tdz(direct_literal: bool, tdz: bool) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("fixture compiles"))
@@ -265,6 +267,7 @@ fn emit_versioned_callback_with(callback: Expr) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("fixture compiles"))
@@ -328,7 +331,7 @@ fn erased_captured_closure_ir(reassigned: bool, under_applied: bool) -> String {
     let mut outer = outer_function(false);
     outer.body = vec![
         Stmt::PreallocateBoxes(vec![CALLBACK]),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: CALLBACK,
             name: "target".into(),
@@ -719,7 +722,7 @@ fn captured_scope_callee_resolution_uses_a_decoded_base() {
     outer.params = vec![param(2, "input", callback_type())];
     outer.body = vec![
         Stmt::PreallocateBoxes(vec![COUNT, CALLBACK]),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: COUNT,
             name: "count".into(),
@@ -727,7 +730,7 @@ fn captured_scope_callee_resolution_uses_a_decoded_base() {
             mutable: true,
             init: Some(Expr::Integer(0)),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: CALLBACK,
             name: "callback".into(),
@@ -736,6 +739,7 @@ fn captured_scope_callee_resolution_uses_a_decoded_base() {
             init: Some(Expr::LocalGet(2)),
         },
         Stmt::Expr(Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id: CALLBACK_FUNC,
             params: Vec::new(),
@@ -845,7 +849,7 @@ fn captured_scope_callee_resolution_uses_a_decoded_base() {
 fn captured_array_and_with_writes_decode_the_box_container() {
     let mut outer = outer_function(false);
     outer.body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: COUNT,
             name: "array".into(),

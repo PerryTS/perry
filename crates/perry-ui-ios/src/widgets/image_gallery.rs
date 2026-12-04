@@ -16,7 +16,7 @@ use objc2_ui_kit::UIView;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     static _dispatch_main_q: std::ffi::c_void;

@@ -55,7 +55,7 @@ enum Key {
 /// The read `left` (of `left ?? right`) when the lowering takes it: its
 /// receiver's rep and how its key is lowered.
 fn admit(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<(RepRead, Key, f64)> {
-    if !enabled() || ctx.wpfacts_off || ctx.wpfacts.interp_guard {
+    if !enabled() || ctx.wpfacts_off {
         return None;
     }
     let default = match right {

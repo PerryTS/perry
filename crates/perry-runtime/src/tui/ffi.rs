@@ -22,7 +22,7 @@ use super::tree::{box_add_child, register, Node};
 // the tree id in `ObjectMeta.native_state`.
 //
 // The tree, the Taffy layout pass and the paint pass are untouched: they still
-// speak ids. Only the two directions across the `#[no_mangle]` boundary change,
+// speak ids. Only the two directions across the `#[unsafe(no_mangle)]` boundary change,
 // through the two helpers below. A raw argument is NOT a GC root, so a
 // consumer resolves at entry, before anything that can allocate and move it.
 // ---------------------------------------------------------------------------
@@ -75,7 +75,7 @@ fn current_term_size() -> (u16, u16) {
 /// stays in RAX while the f64 ends up in XMM0 with the same bit
 /// pattern, and the IR's `call i64` reads RAX. But that's a fragile
 /// happenstance; explicit i64 is the canonical contract.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_text(content_ptr: *const StringHeader) -> i64 {
     let content = unsafe { read_string(content_ptr) };
     widget_object(register(Node::Text {
@@ -92,7 +92,7 @@ pub extern "C" fn js_perry_tui_text(content_ptr: *const StringHeader) -> i64 {
 /// default); `style_bits` packs the four boolean style flags into the
 /// existing `Style` u8. Used by the codegen when a Text call has a
 /// trailing options object literal. (#405 Phase 3.5.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_text_styled(
     content_ptr: *const StringHeader,
     fg_ptr: *const StringHeader,
@@ -116,7 +116,7 @@ pub extern "C" fn js_perry_tui_text_styled(
 /// are set via the `js_perry_tui_box_set_*` family below — typically
 /// emitted by the codegen as a follow-up to a Box-with-style call shape
 /// `Box({ flexDirection: "row" }, [children])`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box() -> i64 {
     widget_object(register(Node::Box {
         children: Vec::new(),
@@ -151,7 +151,7 @@ fn with_box_style_mut(handle: i64, f: impl FnOnce(&mut super::style::BoxStyle)) 
 /// each to its raw i64 widget handle before calling `box_add_child`.
 /// (#679 follow-up: pre-fix Box(map_result) silently produced an
 /// empty container.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_add_children_array(parent: i64, children_array: i64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     if children_array == 0 {
@@ -176,7 +176,7 @@ pub extern "C" fn js_perry_tui_box_add_children_array(parent: i64, children_arra
 
 /// `Box.flexDirection = "row" | "column"` — emitted by the codegen
 /// when a Box style object includes `flexDirection`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_flex_direction(
     handle: i64,
     value_ptr: *const StringHeader,
@@ -187,7 +187,7 @@ pub extern "C" fn js_perry_tui_box_set_flex_direction(
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_justify_content(
     handle: i64,
     value_ptr: *const StringHeader,
@@ -198,7 +198,7 @@ pub extern "C" fn js_perry_tui_box_set_justify_content(
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_align_items(
     handle: i64,
     value_ptr: *const StringHeader,
@@ -209,14 +209,14 @@ pub extern "C" fn js_perry_tui_box_set_align_items(
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_gap(handle: i64, gap: f64) -> f64 {
     let g = gap.max(0.0) as u16;
     with_box_style_mut(handle, |style| style.gap = g);
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_padding(handle: i64, padding: f64) -> f64 {
     let p = padding.max(0.0) as u16;
     with_box_style_mut(handle, |style| style.padding = Edges::all(p));
@@ -226,7 +226,7 @@ pub extern "C" fn js_perry_tui_box_set_padding(handle: i64, padding: f64) -> f64
 /// Per-side padding setter — emitted by codegen when the user passes
 /// `padding: { top, right, bottom, left }`. Missing fields default to
 /// 0 cells. (#405 Phase 3.5.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_padding_each(
     handle: i64,
     top: f64,
@@ -244,14 +244,14 @@ pub extern "C" fn js_perry_tui_box_set_padding_each(
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_width(handle: i64, width: f64) -> f64 {
     let w = width.max(0.0) as u16;
     with_box_style_mut(handle, |style| style.width = Some(Length::Cells(w)));
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_height(handle: i64, height: f64) -> f64 {
     let h = height.max(0.0) as u16;
     with_box_style_mut(handle, |style| style.height = Some(Length::Cells(h)));
@@ -260,42 +260,42 @@ pub extern "C" fn js_perry_tui_box_set_height(handle: i64, height: f64) -> f64 {
 
 /// Percentage-of-parent width. `pct` is 0.0..=100.0; out-of-range
 /// values are clamped. (#405 Phase 3.5.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_width_pct(handle: i64, pct: f64) -> f64 {
     let l = Length::percent(pct as f32);
     with_box_style_mut(handle, |style| style.width = Some(l));
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_height_pct(handle: i64, pct: f64) -> f64 {
     let l = Length::percent(pct as f32);
     with_box_style_mut(handle, |style| style.height = Some(l));
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_flex_grow(handle: i64, grow: f64) -> f64 {
     let g = grow.max(0.0) as u16;
     with_box_style_mut(handle, |style| style.flex_grow = g);
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_flex_shrink(handle: i64, shrink: f64) -> f64 {
     let s = shrink.max(0.0) as u16;
     with_box_style_mut(handle, |style| style.flex_shrink = s);
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_flex_basis(handle: i64, cells: f64) -> f64 {
     let n = cells.max(0.0) as u16;
     with_box_style_mut(handle, |style| style.flex_basis = Some(Length::Cells(n)));
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_set_flex_basis_pct(handle: i64, pct: f64) -> f64 {
     let l = Length::percent(pct as f32);
     with_box_style_mut(handle, |style| style.flex_basis = Some(l));
@@ -310,7 +310,7 @@ pub extern "C" fn js_perry_tui_box_set_flex_basis_pct(handle: i64, pct: f64) -> 
 /// pushes siblings apart; in a column layout it pushes them up/down.
 /// Equivalent to `Box({ flexGrow: 1 })` — provided as its own FFI for
 /// the more discoverable name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_spacer() -> i64 {
     let mut s = super::style::BoxStyle::default();
     s.flex_grow = 1;
@@ -326,7 +326,7 @@ pub extern "C" fn js_perry_tui_spacer() -> i64 {
 /// bar. value/max → fraction of `width` cells filled with `=`; the
 /// rest are spaces. Brackets are added at both ends so the widget's
 /// total width is `width + 2`. Returns a Text widget handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_progress_bar(value: f64, max: f64, width: f64) -> i64 {
     let w = width.max(1.0) as usize;
     let frac = if max > 0.0 {
@@ -364,7 +364,7 @@ pub extern "C" fn js_perry_tui_progress_bar(value: f64, max: f64, width: f64) ->
 /// table's NR_PTR contract NaN-boxes the result. Returning f64 here
 /// would mismatch the IR-declared i64 return type and clobber the
 /// value through the System V ABI (i64 in RAX, f64 in XMM0).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_spinner(frame: f64) -> i64 {
     const CHARS: [char; 4] = ['-', '\\', '|', '/'];
     let idx = (frame.max(0.0) as usize) % CHARS.len();
@@ -382,7 +382,7 @@ pub extern "C" fn js_perry_tui_spinner(frame: f64) -> i64 {
 /// own keypress handler (via `useInput`) that mutates a state slot
 /// holding the value; the widget is purely visual. Returns a Text
 /// widget.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_input(value_ptr: *const StringHeader) -> i64 {
     let value = unsafe { read_string(value_ptr) };
     let display = format!("{}_", value);
@@ -403,7 +403,7 @@ pub extern "C" fn js_perry_tui_input(value_ptr: *const StringHeader) -> i64 {
 /// Out-of-range cursor is clamped to `[0, value.chars().count()]`. A
 /// cursor at exactly the value's end renders a trailing reverse-video
 /// space (matching most terminal text editors' end-of-line cursor).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_input_at(value_ptr: *const StringHeader, cursor: f64) -> i64 {
     let value = unsafe { read_string(value_ptr) };
     let chars: Vec<char> = value.chars().collect();
@@ -495,7 +495,7 @@ fn read_string_array(items_ptr: i64) -> Vec<String> {
 /// children. The `selected` index (default -1 = no selection) is
 /// rendered with reverse-video. Returns a Box handle suitable for
 /// adding to a parent layout.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_list(items_ptr: i64, selected: f64) -> i64 {
     let items = read_string_array(items_ptr);
     let sel = selected as i32;
@@ -527,7 +527,7 @@ pub extern "C" fn js_perry_tui_list(items_ptr: i64, selected: f64) -> i64 {
 /// non-negative selection. Caller's state holds the selected index;
 /// this exists as a separate name for readability and so a future
 /// v1.5 can diverge (e.g. add a `>` indicator on the selected row).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_select(items_ptr: i64, selected: f64) -> i64 {
     js_perry_tui_list(items_ptr, selected.max(0.0))
 }
@@ -536,7 +536,7 @@ pub extern "C" fn js_perry_tui_select(items_ptr: i64, selected: f64) -> i64 {
 /// `\n` and emits one Text per line inside a Box (column layout).
 /// Like Input, the widget is purely visual — the user wires keypress
 /// → state.set themselves. Returns a Box handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_text_area(value_ptr: *const StringHeader) -> i64 {
     let value = unsafe { read_string(value_ptr) };
     let parent = super::tree::register(Node::Box {
@@ -558,7 +558,7 @@ pub extern "C" fn js_perry_tui_text_area(value_ptr: *const StringHeader) -> i64 
 }
 
 /// Append a child to a Box. Both args are unboxed POINTER handles.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_box_add_child(parent: i64, child: i64) -> f64 {
     box_add_child(widget_id(parent), widget_id(child));
     f64::from_bits(0x7FFC_0000_0000_0001) // TAG_UNDEFINED
@@ -615,7 +615,7 @@ fn process_elapsed_ms() -> u128 {
 /// guarantees the `run()` loop sees `STATE_DIRTY` and re-renders;
 /// for one-shot `render()` outside `run()`, only the snapshot prints
 /// (no animation — matches `Spinner(0)` static behavior). (#403.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_animated_spinner(interval_ms: f64, frames_ptr: i64) -> i64 {
     ensure_spinner_ticker();
     let interval = if interval_ms > 0.0 {
@@ -733,7 +733,7 @@ fn pad_right(s: &str, width: usize) -> String {
 /// by joining padded cells with two-space gaps. The selected row's
 /// Text widget is rendered with Style::REVERSE. Returns a Box handle.
 /// (#402.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_table(headers_ptr: i64, rows_ptr: i64, selected: f64) -> i64 {
     let headers = read_string_array(headers_ptr);
     let rows = read_string_2d_array(rows_ptr);
@@ -808,7 +808,7 @@ pub extern "C" fn js_perry_tui_table(headers_ptr: i64, rows_ptr: i64, selected: 
 /// widget. `tabs` is the label array, `active` is the 0-based index,
 /// `body` is the parallel array of widget handles (one per tab) — only
 /// the active body is rendered. Returns a Box handle. (#402.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_tabs(tabs_ptr: i64, active: f64, body_ptr: i64) -> i64 {
     let tabs = read_string_array(tabs_ptr);
     let bodies = read_handle_array(body_ptr);
@@ -867,7 +867,7 @@ pub extern "C" fn js_perry_tui_tabs(tabs_ptr: i64, active: f64, body_ptr: i64) -
 
 /// `render(root)` — paint one frame. Phase 3 (#358) routes through
 /// the Taffy layout pass before paint so flexbox styles take effect.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_render(root: i64) -> f64 {
     let root = widget_id(root);
     let (w, h) = current_term_size();
@@ -893,7 +893,7 @@ pub(super) fn paint_root_for_run(root: i64) {
 }
 
 /// Initialize the renderer — clear screen and home the cursor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_enter() -> f64 {
     render::enter();
     f64::from_bits(0x7FFC_0000_0000_0001)

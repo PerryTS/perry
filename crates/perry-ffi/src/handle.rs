@@ -296,7 +296,7 @@ const FFI_ROOT_SLOT_RAW_MUT_PTR: u32 = 3;
 const FFI_ROOT_SLOT_NANBOX_F64: u32 = 4;
 const FFI_ROOT_SLOT_NANBOX_U64: u32 = 5;
 
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_gc_register_root_scanner(scanner: PerryFfiRootScanner);
     fn perry_ffi_gc_root_visitor_is_full_mark(ctx: *mut c_void) -> bool;
     fn perry_ffi_gc_register_mutable_root_scanner_named(
@@ -316,7 +316,7 @@ extern "C" {
 // `runtime-link` is off, where a no-op stub stands in instead (see below) —
 // otherwise the always-present `extern` item and the stub would clash (E0428).
 #[cfg(not(all(test, not(feature = "runtime-link"))))]
-extern "C" {
+unsafe extern "C" {
     fn js_register_ffi_handle_exists_probe(probe: extern "C" fn(handle: i64) -> bool);
 }
 
@@ -335,7 +335,7 @@ extern "C" {
 // throw entry, which this unit-test binary does not link. No test here
 // exhausts the process-wide band; if one ever does, it aborts loudly.
 #[cfg(all(test, not(feature = "runtime-link")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn js_throw_error_with_code(
     _msg_ptr: *const u8,
     _msg_len: usize,
@@ -347,7 +347,7 @@ unsafe extern "C" fn js_throw_error_with_code(
 }
 
 #[cfg(all(test, not(feature = "runtime-link")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn js_register_ffi_handle_exists_probe(
     _probe: extern "C" fn(handle: i64) -> bool,
 ) {

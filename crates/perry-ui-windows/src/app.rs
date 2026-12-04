@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 // LoadLibraryW + GetProcAddress in `crate::dpi_compat`. See
 // `docs/src/platforms/windows-7.md`.
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_callback_timer_tick() -> i32;
@@ -744,7 +744,7 @@ pub fn app_run(app_handle: i64) {
         // Register UI function pointers for geisterhand dispatch
         #[cfg(feature = "geisterhand")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
                 fn perry_geisterhand_register_screenshot_capture(
                     f: extern "C" fn(*mut usize) -> *mut u8,
@@ -864,7 +864,7 @@ pub fn app_run(app_handle: i64) {
                     crate::media_playback::pump_tick();
                     #[cfg(feature = "geisterhand")]
                     {
-                        extern "C" {
+                        unsafe extern "C" {
                             fn perry_geisterhand_pump();
                         }
                         perry_geisterhand_pump();
@@ -990,16 +990,21 @@ fn try_handle_shortcut(vk: u16) -> bool {
             windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x12 /* VK_MENU */)
         } < 0;
 
-        SHORTCUTS.with(|shortcuts| {
-            let shortcuts = shortcuts.borrow();
-            for s in shortcuts.iter() {
-                if s.vk == vk && s.ctrl == ctrl_down && s.shift == shift_down && s.alt == alt_down {
-                    unsafe { js_closure_call0(s.callback_ptr, perry_ffi::JsThis::UNDEFINED) };
-                    return true;
-                }
+        // Call outside the borrow: a shortcut may register shortcuts.
+        let hit = SHORTCUTS.with(|shortcuts| {
+            shortcuts
+                .borrow()
+                .iter()
+                .find(|s| s.vk == vk && s.ctrl == ctrl_down && s.shift == shift_down && s.alt == alt_down)
+                .map(|s| s.callback_ptr)
+        });
+        match hit {
+            Some(ptr) => {
+                unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+                true
             }
-            false
-        })
+            None => false,
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1253,7 +1258,7 @@ pub fn app_set_vibrancy(app_handle: i64, value_ptr: *const u8) {
                     // #[link] so the cargo-test harness link resolves too
                     // (the final app link adds dwmapi.lib itself).
                     #[link(name = "dwmapi")]
-                    extern "system" {
+                    unsafe extern "system" {
                         fn DwmExtendFrameIntoClientArea(
                             hwnd: isize,
                             margins: *const [i32; 4],
@@ -1382,24 +1387,25 @@ pub fn handle_timer(hwnd: HWND, timer_id: usize) {
     }
 
     // Recurring timers (setInterval via Win32 SetTimer / perry_ui_app_set_timer)
-    TIMERS.with(|t| {
+    // Call outside the borrow: the callback may add a timer.
+    let ptr = TIMERS.with(|t| {
         let timers = t.borrow();
         let idx = timer_id - 1;
-        if idx < timers.len() {
-            unsafe { js_closure_call0(timers[idx].callback_ptr, perry_ffi::JsThis::UNDEFINED) };
-        }
+        (idx < timers.len()).then(|| timers[idx].callback_ptr)
     });
+    if let Some(ptr) = ptr {
+        unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+    }
 }
 
 /// Handle WM_ACTIVATEAPP — call on_activate callback.
 #[cfg(target_os = "windows")]
 pub fn handle_activate(activating: bool) {
     if activating {
-        ON_ACTIVATE_CALLBACK.with(|c| {
-            if let Some(ptr) = *c.borrow() {
-                unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
-            }
-        });
+        let ptr = ON_ACTIVATE_CALLBACK.with(|c| *c.borrow());
+        if let Some(ptr) = ptr {
+            unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+        }
     }
 }
 
@@ -1834,7 +1840,7 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
     #[cfg(target_os = "windows")]
     {
         unsafe {
-            extern "system" {
+            unsafe extern "system" {
                 fn RegisterHotKey(hwnd: isize, id: i32, modifiers: u32, vk: u32) -> i32;
             }
             RegisterHotKey(0, id, win_mods, vk as u32);
@@ -1853,7 +1859,7 @@ pub fn get_app_icon(_path_ptr: *const u8) -> i64 {
 // Phase 2 v3.3: cross-platform showToast / setText wiring.
 // ============================================================================
 
-extern "C" {
+unsafe extern "C" {
     /// Defined in `perry-runtime/src/ui_text_registry.rs`. Stores the passed
     /// handler in an AtomicPtr consulted by `perry_arkts_show_toast` on each
     /// call. No-op when `ohos-napi` feature is active.

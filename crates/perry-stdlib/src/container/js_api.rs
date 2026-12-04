@@ -100,27 +100,27 @@ unsafe fn options_arg(value: f64) -> serde_json::Value {
 
 /// `stop(id: string, timeout?: number): Promise<void>` — an omitted timeout
 /// leaves the backend's own default (docker: 10 s) in place.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_api_stop(id: f64, timeout: f64) -> *mut Promise {
     let scope = RuntimeHandleScope::new();
     js_container_stop(str_arg(&scope, id), count_arg(timeout))
 }
 
 /// `remove(id: string, force?: boolean): Promise<void>`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_api_remove(id: f64, force: f64) -> *mut Promise {
     let scope = RuntimeHandleScope::new();
     js_container_remove(str_arg(&scope, id), flag_arg(force))
 }
 
 /// `list(all?: boolean): Promise<string>`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_api_list(all: f64) -> *mut Promise {
     js_container_list(flag_arg(all))
 }
 
 /// `logs(id: string, options?: { tail?: number }): Promise<string>`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_api_logs(id: f64, options: f64) -> *mut Promise {
     let tail = match options_arg(options).get("tail").and_then(|t| t.as_f64()) {
         Some(t) if t.is_finite() && t >= 0.0 => t.min(i32::MAX as f64) as i32,
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn js_container_api_logs(id: f64, options: f64) -> *mut Pr
 }
 
 /// `exec(id: string, cmd: string[], options?: { env?, workdir? }): Promise<string>`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_api_exec(id: f64, cmd: f64, options: f64) -> *mut Promise {
     let opts = options_arg(options);
     let env_json = opts
@@ -154,14 +154,14 @@ pub unsafe extern "C" fn js_container_api_exec(id: f64, cmd: f64, options: f64) 
 }
 
 /// `removeImage(reference: string, force?: boolean): Promise<void>`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_api_removeImage(reference: f64, force: f64) -> *mut Promise {
     let scope = RuntimeHandleScope::new();
     js_container_removeImage(str_arg(&scope, reference), flag_arg(force))
 }
 
 /// `removeIfExists(id: string, force?: boolean): Promise<string>`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_api_removeIfExists(id: f64, force: f64) -> *mut Promise {
     let scope = RuntimeHandleScope::new();
     js_container_removeIfExists(str_arg(&scope, id), flag_arg(force))
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn js_container_api_removeIfExists(id: f64, force: f64) ->
 // ============ perry/compose ============
 
 /// `logs(handle, options?: { service?: string; tail?: number }): Promise<string>`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_compose_api_logs(handle: f64, options: f64) -> *mut Promise {
     let opts = options_arg(options);
     let service = opts
@@ -195,7 +195,7 @@ pub unsafe extern "C" fn js_compose_api_logs(handle: f64, options: f64) -> *mut 
 /// starting any node (as `types/perry/workloads/index.d.ts` documents): every
 /// node reads `"pending"`. Given the handle `runGraph()` resolved with, it
 /// reports the live status of that running graph.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_workload_api_inspectGraph(graph: f64) -> *mut Promise {
     let v = JSValue::from_bits(graph.to_bits());
     if !v.is_string() && !v.is_short_string() {

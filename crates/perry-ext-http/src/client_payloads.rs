@@ -71,7 +71,7 @@ pub(crate) fn handle_capture(id: Handle) -> f64 {
 ///
 /// `closure` must be a live closure with a capture at `index`.
 pub(crate) unsafe fn capture_handle_at(closure: *const RawClosureHeader, index: u32) -> Handle {
-    (perry_ffi::closure_capture_f64(closure, index).to_bits() & PTR_MASK) as Handle
+    unsafe { (perry_ffi::closure_capture_f64(closure, index).to_bits() & PTR_MASK) as Handle }
 }
 
 /// The same slots `scan_http_roots` visits for a native-owned request, plus
@@ -88,7 +88,11 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
         ]
         .map(address_word),
     );
-    out.extend([req.abort_signal_bits, req.abort_listener_bits]);
+    out.extend([
+        req.abort_signal_bits,
+        req.abort_listener_bits,
+        req.connect_options_bits,
+    ]);
     out.extend(
         req.pending_write_callbacks
             .iter()

@@ -238,6 +238,100 @@ pub(crate) fn is_plain_base_shape(id: LayoutWord) -> bool {
     id == function_base_shape(FunctionProtoKind::Function) || id == function_non_constructor_shape()
 }
 
+/// The family rows whose word is the whole shape of a compiled body's
+/// function object: the constructing plain family (0), async (1),
+/// generator (2), async generator (3) and the non-constructing plain family
+/// (arrows and methods). On such a word the family record lists every own
+/// key (`length`, `name`, a constructing family's `prototype`) and names the
+/// [[Prototype]]: an own key added, redefined or deleted moves the function
+/// to a keyed or dictionary word (`refresh_closure_shape`). The dictionary
+/// (4), bound (5-7) and class (8) rows answer from the object.
+const COMPILED_FAMILY_ROWS: u32 = 0b1111 | 1 << crate::codegen_abi::NON_CONSTRUCTOR_FAMILY_INDEX;
+
+/// Is `word` one of the [`COMPILED_FAMILY_ROWS`] words?
+#[inline(always)]
+pub(crate) fn is_compiled_family_word(word: u32) -> bool {
+    let row = word.wrapping_sub(crate::codegen_abi::FUNCTION_LAYOUT_WORD);
+    row <= crate::codegen_abi::NON_CONSTRUCTOR_FAMILY_INDEX && COMPILED_FAMILY_ROWS >> row & 1 != 0
+}
+
+/// The bound family rows: `call` (5), `apply` (6) and every other bound
+/// function (7). Only a bound body (`BOUND_FUNCTION_FUNC_PTR`) is born on
+/// them ([`birth_shape_for_body`]). On such a word the record's `length` and
+/// `name` are the function's whole own shape and the record names its
+/// [[Prototype]]: an own key added, defined or deleted (the lazy `"bound "`
+/// name too) or a target [[Prototype]] other than `%Function.prototype%`
+/// moves it to a keyed, dictionary or linked word (`refresh_closure_shape`,
+/// `closure_link_on_shape`).
+const BOUND_FAMILY_ROWS: u32 = 0b111 << 5;
+
+/// The family rows whose record is the receiver's whole own shape: the
+/// [`COMPILED_FAMILY_ROWS`] and the [`BOUND_FAMILY_ROWS`].
+const OWN_FAMILY_ROWS: u32 = COMPILED_FAMILY_ROWS | BOUND_FAMILY_ROWS;
+
+/// Is `word` one of the [`OWN_FAMILY_ROWS`] words?
+#[inline(always)]
+pub(crate) fn is_own_family_word(word: u32) -> bool {
+    let row = word.wrapping_sub(crate::codegen_abi::FUNCTION_LAYOUT_WORD);
+    row <= crate::codegen_abi::NON_CONSTRUCTOR_FAMILY_INDEX && OWN_FAMILY_ROWS >> row & 1 != 0
+}
+
+/// Is `word` one of the [`BOUND_FAMILY_ROWS`] words?
+#[inline(always)]
+pub(crate) fn is_bound_family_word(word: u32) -> bool {
+    word.wrapping_sub(crate::codegen_abi::FUNCTION_LAYOUT_WORD + 5) < 3
+}
+
+/// Is `closure` a bound function on its family word
+/// ([`is_bound_family_word`])? Its own keys are its family record's
+/// (`length` from its captures, `name`), its [[Prototype]] the record's;
+/// its bag holds no key.
+///
+/// # Safety
+/// `closure` is a live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn closure_on_bound_family(closure: *const ClosureHeader) -> bool {
+    let on = is_bound_family_word((*closure).shape_id.0);
+    debug_assert!(
+        !on || (!(*closure).info.is_null()
+            && (*(*closure).info).code == super::BOUND_FUNCTION_FUNC_PTR
+            && ((*closure).props.is_null()
+                || crate::object::object_keys((*closure).props).count() == 0)),
+        "only a bound body without own bag keys sits on a bound family word"
+    );
+    on
+}
+
+/// Is `closure` a compiled body's function object on its family word
+/// ([`is_compiled_family_word`], `FN_COMPILED_BODY`: never a builtin, bound,
+/// native-module or class function)? Its own keys are its family record's,
+/// with values from its info and its `prototype` slot; its bag holds no key.
+///
+/// # Safety
+/// `closure` is a live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn closure_on_compiled_family(closure: *const ClosureHeader) -> bool {
+    is_compiled_family_word((*closure).shape_id.0) && compiled_body_on_family(closure)
+}
+
+/// The body half of [`closure_on_compiled_family`], for a caller that
+/// already knows `closure` sits on an own family word
+/// ([`is_own_family_word`]): is its body compiled (`FN_COMPILED_BODY`)?
+///
+/// # Safety
+/// `closure` is a live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn compiled_body_on_family(closure: *const ClosureHeader) -> bool {
+    let info = (*closure).info;
+    let on = !info.is_null() && (*info).flags & crate::codegen_abi::FN_COMPILED_BODY != 0;
+    debug_assert!(
+        !on || (*closure).props.is_null()
+            || crate::object::object_keys((*closure).props).count() == 0,
+        "a function on its family word has no key in its bag"
+    );
+    on
+}
+
 /// The base word of `closure`: its body's birth word, or the non-constructing
 /// family for a builtin the runtime marked non-constructable.
 ///

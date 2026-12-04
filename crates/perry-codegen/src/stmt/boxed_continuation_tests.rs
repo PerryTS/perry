@@ -4,7 +4,7 @@ use perry_hir::{Expr, Function, Module, Param, Stmt};
 
 fn branch(initialized: bool) -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 101,
             name: "callback".into(),
@@ -12,13 +12,14 @@ fn branch(initialized: bool) -> Vec<Stmt> {
             mutable: true,
             init: initialized.then_some(Expr::Integer(40)),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 102,
             name: "writer".into(),
             ty: Type::Any,
             mutable: false,
             init: Some(Expr::Closure {
+                type_params: Vec::new(),
                 byte_offset: 0,
                 func_id: 2,
                 params: Vec::new(),

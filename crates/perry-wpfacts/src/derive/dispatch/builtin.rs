@@ -69,7 +69,7 @@ fn numeric_results(g: &Gen<'_>) -> std::collections::HashSet<(u32, u32, u32)> {
 fn pristine_method_tables(m: &crate::model::Model) -> bool {
     use crate::model::TokKind;
     m.native_writes.is_empty()
-        && !m.realm_held
+        && !m.unseen_builtin_writer()
         && !m.objproto_accessor
         && !m.reshaped_any
         && m.reshaped_keys.is_empty()
@@ -509,6 +509,7 @@ mod tests {
             is_static: false,
             kind: perry_hir::ClassComputedMemberKind::Method,
             source_order: 1,
+            names_declaration: false,
         });
         let mut calls = 0;
         module(&hir, &mut |e| {

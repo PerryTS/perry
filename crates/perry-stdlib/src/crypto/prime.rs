@@ -1,6 +1,6 @@
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_prime_sync(size_bits: f64, options_bits: f64) -> f64 {
     let size = match nanboxed_to_usize(size_bits) {
         Some(s) => s,
@@ -21,7 +21,7 @@ pub unsafe extern "C" fn js_crypto_generate_prime_sync(size_bits: f64, options_b
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_check_prime_sync(
     candidate_bits: f64,
     _options_bits: f64,
@@ -33,7 +33,7 @@ pub unsafe extern "C" fn js_crypto_check_prime_sync(
     js_bool(is_prime_biguint(&n))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_prime_async(
     size_bits: f64,
     options_bits: f64,
@@ -49,7 +49,7 @@ pub unsafe extern "C" fn js_crypto_generate_prime_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_check_prime_async(
     candidate_bits: f64,
     options_bits: f64,

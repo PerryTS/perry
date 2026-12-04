@@ -209,7 +209,7 @@ unsafe fn own_or_absent(obj_box: u64, key_bits: u64) -> Prepass {
 ///
 /// `obj_box` is the receiver's NaN-boxed value, which the shape answer reads;
 /// `obj` is the handle the generic entry takes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_object_get_field_by_key_f64(
     site_id: u64,
     obj: *const ObjectHeader,

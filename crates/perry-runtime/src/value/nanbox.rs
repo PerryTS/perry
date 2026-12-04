@@ -31,7 +31,7 @@ const POD_REP_ISIZE: i32 = 14;
 /// materialize back to the same JS-visible number. Otherwise codegen must
 /// materialize the POD as a plain JS object and perform an ordinary property
 /// write so TypeScript annotations cannot coerce dynamic values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_pod_scalar_write_compatible(value: f64, native_rep: i32) -> i32 {
     let js_value = JSValue::from_bits(value.to_bits());
     if !js_value.is_number() {
@@ -98,7 +98,7 @@ fn f32_roundtrips_exact(number: f64) -> bool {
 /// Returns the value as f64 for storage in union-typed variables.
 /// If the value already has a NaN-box tag (JS_HANDLE, STRING, POINTER, etc.),
 /// it is preserved as-is to prevent tag corruption.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_pointer(ptr: i64) -> f64 {
     // The common word, an address above the id band and below the NaN-box
     // tag space, is admitted by ONE unsigned compare; inlined copies carry
@@ -133,7 +133,7 @@ fn box_unusual_pointer_word(bits: u64) -> f64 {
 }
 
 /// Box a native registry id. Zero is the invalid-handle sentinel (null).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_handle(id: i64) -> f64 {
     if id == 0 {
         return f64::from_bits(TAG_NULL);
@@ -142,7 +142,7 @@ pub extern "C" fn js_nanbox_handle(id: i64) -> f64 {
 }
 
 /// Decode only a native registry handle; a number or heap pointer is not an id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_get_handle(value: f64) -> i64 {
     let value = JSValue::from_bits(value.to_bits());
     if value.is_handle() {
@@ -157,7 +157,7 @@ pub extern "C" fn js_nanbox_get_handle(value: f64) -> i64 {
 /// This uses STRING_TAG (0x7FFF) to distinguish from object pointers.
 /// If ptr is null, returns a NaN-boxed empty string to prevent null
 /// dereference when callers access .length on the result.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_string(ptr: i64) -> f64 {
     let actual_ptr = if ptr == 0 {
         // Allocate an empty string instead of boxing null
@@ -185,7 +185,7 @@ pub(crate) fn nanbox_string_key(ptr: *const crate::string::StringHeader) -> f64 
 
 /// Debug checkpoint function: prints checkpoint number to stderr.
 /// Used to narrow down crash locations in generated code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_checkpoint(n: i32) {
     use std::io::Write;
     let mut stderr = std::io::stderr();
@@ -194,7 +194,7 @@ pub extern "C" fn js_checkpoint(n: i32) {
 }
 
 /// Debug: print a value's raw bits to stderr (for diagnosing NaN-boxing issues)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_debug_val(label: i32, val: f64) {
     use std::io::Write;
     let bits = val.to_bits();
@@ -211,14 +211,14 @@ pub extern "C" fn js_debug_val(label: i32, val: f64) {
 /// Create a NaN-boxed BigInt pointer value from an i64 raw pointer.
 /// Returns the value as f64 for storage in union-typed variables.
 /// This uses BIGINT_TAG (0x7FFA) to distinguish from other pointer types.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_bigint(ptr: i64) -> f64 {
     let jsval = JSValue::bigint_ptr(ptr as *mut crate::bigint::BigIntHeader);
     f64::from_bits(jsval.bits())
 }
 
 /// Check if an f64 value (interpreted as NaN-boxed) represents a BigInt.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_is_bigint(value: f64) -> i32 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_bigint() {
@@ -230,7 +230,7 @@ pub extern "C" fn js_nanbox_is_bigint(value: f64) -> i32 {
 
 /// Extract a BigInt pointer from a NaN-boxed f64 value.
 /// Returns the pointer as i64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_get_bigint(value: f64) -> i64 {
     let bits = value.to_bits();
     let jsval = JSValue::from_bits(bits);
@@ -244,7 +244,7 @@ pub extern "C" fn js_nanbox_get_bigint(value: f64) -> i64 {
 }
 
 /// Check if an f64 value (interpreted as NaN-boxed) represents a pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_is_pointer(value: f64) -> i32 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_pointer() {
@@ -264,7 +264,7 @@ pub extern "C" fn js_nanbox_is_pointer(value: f64) -> i32 {
 /// address (a `js_closure_set_capture_ptr` slot, a shape's keys word) is not a
 /// value: its reader takes the word as the address it is and does not come
 /// here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_get_pointer(value: f64) -> i64 {
     let bits = value.to_bits();
     // Decided on the top 16 bits so every inlined copy compares small
@@ -281,7 +281,7 @@ pub extern "C" fn js_nanbox_get_pointer(value: f64) -> i64 {
 }
 
 /// Returns the pointer as i64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_get_string_pointer(value: f64) -> i64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_string() {
@@ -299,7 +299,7 @@ pub extern "C" fn js_nanbox_get_string_pointer(value: f64) -> i64 {
 // otherwise duplicates their allocating arms into unrelated callers when a
 // runtime call graph changes (including bound-function metadata reads).
 #[inline(never)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_string_pointer_unified(value: f64) -> i64 {
     let bits = value.to_bits();
     let jsval = JSValue::from_bits(bits);
@@ -351,7 +351,7 @@ pub extern "C" fn js_get_string_pointer_unified(value: f64) -> i64 {
 /// - number vs number → IEEE `==` after int32 unboxing (NaN ≠ NaN, -0 == +0,
 ///   int32-boxed 1 == raw 1.0)
 /// - everything else (undefined/null/bool/pointers) → bit identity
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_switch_strict_equals(a: f64, b: f64) -> i32 {
     // Raw module-slot object pointers (top16 == 0) must compare identical to
     // their POINTER_TAG'd form — see normalize_raw_object_bits.
@@ -390,7 +390,7 @@ pub extern "C" fn js_switch_strict_equals(a: f64, b: f64) -> i32 {
 static KEEP_JS_SWITCH_STRICT_EQUALS: extern "C" fn(f64, f64) -> i32 = js_switch_strict_equals;
 
 /// Check if a NaN-boxed f64 value represents a string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_is_string(value: f64) -> i32 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_string() {
@@ -448,7 +448,7 @@ crate::perry_thread_local! {
 /// Unbox `value` to the raw pointer a native entry expects, copying an SSO
 /// string into a scratch `StringHeader` first (see [`FFI_SSO_SLOTS`]). Every
 /// other value unboxes exactly as `bits & POINTER_MASK` does.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_arg_ptr(value: f64) -> i64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if !jsval.is_short_string() {

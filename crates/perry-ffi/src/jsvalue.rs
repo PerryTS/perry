@@ -365,7 +365,7 @@ impl std::fmt::Debug for JsValue {
 
 // ── string arguments for `*const StringHeader` natives ───────────
 
-extern "C" {
+unsafe extern "C" {
     fn js_object_record_set_by_bytes(
         obj: *mut ObjectHeader,
         key: *const u8,
@@ -391,7 +391,7 @@ pub fn string_arg_ptr(value: f64) -> *const StringHeader {
 
 // ── object / array allocation primitives ─────────────────────────
 
-extern "C" {
+unsafe extern "C" {
     /// Allocate an empty JS array with the given initial capacity.
     /// Capacity is a hint for the runtime; the array can grow.
     pub fn js_array_alloc(capacity: u32) -> *mut ArrayHeader;
@@ -520,8 +520,11 @@ pub fn object_record_field(value: JsValue, key: &str) -> JsValue {
 /// # Safety
 /// record is a rooted, mutable opaque binding record inaccessible to JS.
 pub unsafe fn object_record_set(record: JsValue, key: &str, value: JsValue) -> bool {
-    record.is_pointer()
-        && js_object_record_set_by_bytes(record.as_pointer(), key.as_ptr(), key.len(), value) != 0
+    unsafe {
+        record.is_pointer()
+            && js_object_record_set_by_bytes(record.as_pointer(), key.as_ptr(), key.len(), value)
+                != 0
+    }
 }
 
 /// Compute `(packed_keys_bytes, shape_id)` for use with

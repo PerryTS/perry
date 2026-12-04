@@ -25,6 +25,7 @@ fn param(id: u32, name: &str) -> Param {
 
 fn closure(func_id: u32, body: Vec<Stmt>, captures: Vec<u32>) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id,
         params: Vec::new(),
@@ -44,7 +45,7 @@ fn closure(func_id: u32, body: Vec<Stmt>, captures: Vec<u32>) -> Expr {
 }
 
 fn let_stmt(id: u32, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

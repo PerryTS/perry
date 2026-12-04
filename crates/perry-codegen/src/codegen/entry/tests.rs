@@ -37,15 +37,16 @@ fn entry_opts(output_type: &str) -> CompileOptions {
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
         imported_enums: Vec::new(),
-        imported_async_funcs: std::collections::HashSet::new(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: output_type.to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -80,6 +81,12 @@ fn entry_opts(output_type: &str) -> CompileOptions {
 
 fn empty_module() -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "gc_exit_teardown.ts".to_string(),
         imports: Vec::new(),
@@ -312,7 +319,10 @@ fn executable_exit_block_emits_the_process_exit_event() {
         "js_event_loop_timers_phase",
         "js_event_loop_poll_callbacks",
         "js_event_loop_check_phase",
+        "js_event_loop_close_phase",
         "js_wait_for_event",
+        "js_event_loop_poll_wait",
+        "js_event_loop_poll_nowait",
         "js_run_stdlib_pump",
     ] {
         assert!(
@@ -344,9 +354,11 @@ fn event_loop_body_emits_nodes_phase_order() {
         .find("\nevent_loop.body.")
         .map(|offset| offset + 1)
         .unwrap_or_else(|| panic!("missing event-loop body block in emitted IR:\n{ir}"));
+    // NXH13: the iteration spans body, body_check, the two poll arms and
+    // body_after_poll; the exit block follows them.
     let body_len = ir[body_start..]
-        .find("\nevent_loop.")
-        .expect("the body block should be followed by another event_loop block");
+        .find("\nevent_loop.exit")
+        .expect("the iteration blocks should be followed by the exit block");
     let body = &ir[body_start..body_start + body_len];
 
     let mut previous = 0usize;
@@ -356,9 +368,15 @@ fn event_loop_body_emits_nodes_phase_order() {
             "@js_promise_run_microtasks_event_loop()",
         ),
         ("timers", "@js_event_loop_timers_phase()"),
-        ("poll: I/O pump", "@js_run_stdlib_pump()"),
+        ("stdlib pumps", "@js_run_stdlib_pump()"),
+        // The poll turn that delivers socket/http I/O callbacks sits between
+        // timers and check, so an I/O callback's immediate runs before a
+        // timeout scheduled beside it (NXH13).
+        ("poll: wait", "@js_event_loop_poll_wait()"),
+        ("poll: zero-timeout turn", "@js_event_loop_poll_nowait()"),
         ("poll: native callbacks", "@js_event_loop_poll_callbacks()"),
         ("check", "@js_event_loop_check_phase()"),
+        ("close", "@js_event_loop_close_phase()"),
     ] {
         let at = body
             .find(call)
@@ -450,9 +468,9 @@ fn event_loop_body_rechecks_liveness_before_parking() {
         "the re-check must branch to the park only when something is still live\n{check_block}"
     );
     assert!(
-        check_block.contains("%event_loop.header"),
-        "the re-check must skip the park and go straight back to the header when \
-         nothing is live\n{check_block}"
+        check_block.contains("%event_loop.body_poll_now"),
+        "the re-check must take the zero-timeout poll instead of the park when \
+         nothing is live or an immediate is queued\n{check_block}"
     );
 
     // The park itself still exists — the fix removes the park on a DEAD loop,
@@ -467,7 +485,7 @@ fn event_loop_body_rechecks_liveness_before_parking() {
         .expect("body_wait should be followed by another event_loop block");
     let wait_block = &ir[wait_start..wait_start + wait_len];
     assert!(
-        wait_block.contains("call void @js_wait_for_event()"),
+        wait_block.contains("call void @js_event_loop_poll_wait()"),
         "a loop with live work must still park\n{wait_block}"
     );
 }
@@ -630,19 +648,20 @@ fn dylib_closures_keep_native_roots() {
     // lowering production never ships.
     let _native = crate::codegen::helpers::NativeRootsPin::native();
     let mut module = empty_module();
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 0,
         name: "parse_query".to_string(),
         ty: Type::Any,
         mutable: false,
         init: Some(Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id: 1,
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "result".to_string(),
@@ -747,6 +766,65 @@ fn deferred_namespace_creation_is_cached_rooted_and_does_not_evaluate() {
     assert!(evaluator.contains("__init()"));
     assert!(evaluator.contains("@js_deferred_namespace_not_ready"));
     assert!(evaluator.contains("__deferred_ready"));
+}
+
+#[test]
+fn a_module_namespace_is_built_once_without_its_body() {
+    // #11826: a static namespace read in an import cycle runs before the
+    // module's body; it builds the namespace and evaluates nothing.
+    let mut opts = entry_opts("executable");
+    opts.is_entry_module = false;
+    opts.is_dynamic_import_target = true;
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+    let defined = |suffix: &str| {
+        ir.split("define ")
+            .find(|body| body.lines().next().is_some_and(|h| h.contains(suffix)))
+            .unwrap_or_else(|| panic!("{suffix}:\n{ir}"))
+    };
+    let populate = defined("__ns_populate()");
+    assert!(populate.contains("@__perry_ns_built_"), "once: {populate}");
+    assert!(populate.contains("@js_create_namespace"), "{populate}");
+    assert!(
+        !populate.contains("__init()"),
+        "evaluates nothing: {populate}"
+    );
+    let body = defined("__init_body()");
+    assert!(
+        body.contains("__ns_populate()"),
+        "the init tail builds it: {body}"
+    );
+    assert!(!body.contains("@js_create_namespace"), "{body}");
+}
+
+#[test]
+fn a_reexported_namespace_entry_reads_its_source_when_read() {
+    // #11826: an import cycle can build this namespace before `x_ts`'s; the
+    // `export * as X` entry is a live accessor, never a snapshot of it.
+    let mut opts = entry_opts("executable");
+    opts.is_entry_module = false;
+    opts.namespace_entries = vec![crate::NamespaceEntry {
+        name: "X".into(),
+        kind: crate::NamespaceEntryKind::NestedNamespace {
+            source_prefix: "x_ts".into(),
+        },
+    }];
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+    let defined = |suffix: &str| {
+        ir.split("define ")
+            .find(|body| body.lines().next().is_some_and(|h| h.contains(suffix)))
+            .unwrap_or_else(|| panic!("{suffix}:\n{ir}"))
+    };
+    let getter = defined("__0(");
+    assert!(
+        getter.contains("call void @x_ts__ns_populate()")
+            && getter.contains("load double, ptr @__perry_ns_x_ts"),
+        "{getter}"
+    );
+    let populate = defined("__ns_populate()");
+    assert!(
+        !populate.contains("@__perry_ns_x_ts"),
+        "no snapshot: {populate}"
+    );
 }
 
 #[test]

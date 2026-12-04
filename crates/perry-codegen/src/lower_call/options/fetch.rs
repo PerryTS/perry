@@ -13,7 +13,7 @@ use super::get_raw_string_ptr;
 use crate::expr::{lower_expr, nanbox_pointer_inline, nanbox_string_inline, FnCtx};
 use crate::nanbox::double_literal;
 use crate::rooting::{any_operand_may_collect, with_rooted_group};
-use crate::types::{DOUBLE, I1, I64};
+use crate::types::{DOUBLE, I64};
 
 /// Dispatch for the Web Fetch API family: Response/Headers/Request
 /// methods and property getters. Called before the generic
@@ -127,133 +127,40 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
     };
 
     // ── Headers method dispatch ──
+    // A Headers is an ordinary GC object: the receiver is lowered TOGETHER
+    // with the arguments and rooted across them, and every operand reaches
+    // the runtime boxed, so the string coercions (user `toString`) run there
+    // with the receiver rooted.
     if module == "Headers" {
-        let h_handle = lower_expr(ctx, recv)?;
-        match method {
-            "set" | "append" => {
-                if args.len() < 2 {
-                    return Ok(Some(double_literal(0.0)));
-                }
-                let (arg_values, arg_group) =
-                    crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
-                let key_ptr = crate::lower_call::raw_string_ptr_of(ctx, &arg_values[0]);
-                let val_ptr = crate::lower_call::raw_string_ptr_of(ctx, &arg_values[1]);
-                let runtime_fn = if method == "append" {
-                    "js_headers_append"
-                } else {
-                    "js_headers_set"
-                };
-                ctx.block().call(
-                    DOUBLE,
-                    runtime_fn,
-                    &[(DOUBLE, &h_handle), (I64, &key_ptr), (I64, &val_ptr)],
-                );
-                let result = Some(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-                arg_group.release(ctx);
-                return Ok(result);
-            }
-            "get" => {
-                if args.is_empty() {
-                    return Ok(Some(double_literal(0.0)));
-                }
-                let key_ptr = get_raw_string_ptr(ctx, &args[0])?;
-                let str_ptr = ctx.block().call(
-                    I64,
-                    "js_headers_get",
-                    &[(DOUBLE, &h_handle), (I64, &key_ptr)],
-                );
-                // `js_headers_get` returns a NULL string pointer for an absent
-                // header. Per WHATWG `Headers.get` must yield `null` — NaN-boxing
-                // the null pointer as a STRING made `typeof h.get(x) === "string"`
-                // and `h.get(x) !== null`, so `h.get("x-forwarded-host") ??
-                // h.get("host")` never fell through (Auth.js v5's trustHost URL
-                // builder then did `new URL("://")` → "Invalid URL", 500 on every
-                // authenticated page). Mirror `UrlSearchParamsGet`: box null as
-                // TAG_NULL. (Same pattern as searchParams.get.)
-                let blk = ctx.block();
-                let is_null = blk.icmp_eq(I64, &str_ptr, "0");
-                let as_string = nanbox_string_inline(blk, &str_ptr);
-                let str_bits = ctx.block().bitcast_double_to_i64(&as_string);
-                let selected =
-                    ctx.block()
-                        .select(I1, &is_null, I64, crate::nanbox::TAG_NULL_I64, &str_bits);
-                return Ok(Some(ctx.block().bitcast_i64_to_double(&selected)));
-            }
-            "getSetCookie" => {
-                let arr =
-                    ctx.block()
-                        .call(DOUBLE, "js_headers_get_set_cookie", &[(DOUBLE, &h_handle)]);
-                return Ok(Some(arr));
-            }
-            "has" => {
-                if args.is_empty() {
-                    return Ok(Some(double_literal(f64::from_bits(
-                        crate::nanbox::TAG_FALSE,
-                    ))));
-                }
-                let key_ptr = get_raw_string_ptr(ctx, &args[0])?;
-                let out = ctx.block().call(
-                    DOUBLE,
-                    "js_headers_has",
-                    &[(DOUBLE, &h_handle), (I64, &key_ptr)],
-                );
-                return Ok(Some(out));
-            }
-            "delete" => {
-                if args.is_empty() {
-                    return Ok(Some(double_literal(f64::from_bits(
-                        crate::nanbox::TAG_UNDEFINED,
-                    ))));
-                }
-                let key_ptr = get_raw_string_ptr(ctx, &args[0])?;
-                ctx.block().call(
-                    DOUBLE,
-                    "js_headers_delete",
-                    &[(DOUBLE, &h_handle), (I64, &key_ptr)],
-                );
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            "forEach" => {
-                if args.is_empty() {
-                    return Ok(Some(double_literal(0.0)));
-                }
-                let cb = lower_expr(ctx, &args[0])?;
-                ctx.block().call(
-                    DOUBLE,
-                    "js_headers_for_each",
-                    &[(DOUBLE, &h_handle), (DOUBLE, &cb)],
-                );
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            // `headers.keys()` / `.values()` / `.entries()` return arrays
-            // sorted by header name (WHATWG Fetch spec). The arrays are
-            // themselves iterable via the array Symbol.iterator, so
-            // `for…of`, spread, and `Array.from` all work for free
-            // (refs #576).
-            "keys" => {
-                let arr = ctx
-                    .block()
-                    .call(DOUBLE, "js_headers_keys", &[(DOUBLE, &h_handle)]);
-                return Ok(Some(arr));
-            }
-            "values" => {
-                let arr = ctx
-                    .block()
-                    .call(DOUBLE, "js_headers_values", &[(DOUBLE, &h_handle)]);
-                return Ok(Some(arr));
-            }
-            "entries" => {
-                let arr = ctx
-                    .block()
-                    .call(DOUBLE, "js_headers_entries", &[(DOUBLE, &h_handle)]);
-                return Ok(Some(arr));
-            }
+        let (runtime_fn, arity, returns_undefined) = match method {
+            "set" => ("js_headers_set", 2, true),
+            "append" => ("js_headers_append", 2, true),
+            "get" => ("js_headers_get", 1, false),
+            "has" => ("js_headers_has", 1, false),
+            "delete" => ("js_headers_delete", 1, true),
+            "forEach" => ("js_headers_for_each", 1, true),
+            "getSetCookie" => ("js_headers_get_set_cookie", 0, false),
+            // `keys()` / `values()` / `entries()` return arrays sorted by
+            // header name (WHATWG Fetch); the arrays are themselves
+            // iterable (refs #576).
+            "keys" => ("js_headers_keys", 0, false),
+            "values" => ("js_headers_values", 0, false),
+            "entries" => ("js_headers_entries", 0, false),
             _ => return Ok(None),
+        };
+        let lowered = &args[..args.len().min(arity)];
+        let (h, values, group) = crate::lower_call::lower_operands_rooted(ctx, recv, lowered)?;
+        let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        let mut operands = vec![h];
+        operands.extend(values);
+        while operands.len() < arity + 1 {
+            operands.push(undefined.clone());
         }
+        let call_args: Vec<(crate::types::LlvmType, &str)> =
+            operands.iter().map(|v| (DOUBLE, v.as_str())).collect();
+        let out = ctx.block().call(DOUBLE, runtime_fn, &call_args);
+        group.release(ctx);
+        return Ok(Some(if returns_undefined { undefined } else { out }));
     }
 
     // ── Request property getters ──
@@ -511,6 +418,24 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                 let out = ctx
                     .block()
                     .call(DOUBLE, "js_response_clone", &[(DOUBLE, &recv_handle)]);
+                return Ok(Some(out));
+            }
+            "textStream" => {
+                // `textStream` takes no arguments, but their side effects still
+                // run, with the receiver rooted across them.
+                let out = with_rooted_group(ctx, 1, |ctx, roots| {
+                    let receiver = roots.adopt(ctx, recv, &recv_value, !args.is_empty());
+                    for arg in args {
+                        lower_expr(ctx, arg)?;
+                    }
+                    let receiver = roots.reread(ctx, receiver)?;
+                    let handle =
+                        ctx.block()
+                            .call(DOUBLE, "js_fetch_unwrap_handle", &[(DOUBLE, &receiver)]);
+                    Ok(ctx
+                        .block()
+                        .call(DOUBLE, "js_response_text_stream", &[(DOUBLE, &handle)]))
+                })?;
                 return Ok(Some(out));
             }
             "arrayBuffer" => {
@@ -780,14 +705,25 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
 
     // ─────────────────────────────────────────────────────────────────
     // Web Streams API (issue #237)
-    // The receivers are numeric registry-id handles carried as f64,
-    // mirroring the Blob/Response handle ABI. Locals are tagged
+    // The writable-side receivers are numeric registry-id handles carried
+    // as f64, mirroring the Blob/Response handle ABI; readable streams and
+    // their readers are GC objects (streams P2a). Locals are tagged
     // (module, class_name) by `register_native_instance` in
     // `destructuring.rs`.
     // ─────────────────────────────────────────────────────────────────
 
     if module == "readable_stream" {
-        let recv_handle_raw = lower_expr(ctx, recv)?;
+        // Streams P2a: a ReadableStream is a GC object, so the receiver is
+        // rooted across the arguments the method lowers after it (an
+        // `options()` call that collects moves it), and each argument across
+        // the ones after it. Read back below the last argument.
+        let lowered = match method {
+            "getReader" | "cancel" => args.len().min(1),
+            "pipeTo" | "pipeThrough" => args.len().min(2),
+            _ => 0,
+        };
+        let (recv_handle_raw, arg_values, arg_group) =
+            crate::lower_call::lower_operands_rooted(ctx, recv, &args[..lowered])?;
         // Issue #562: subclass instances stash the handle id under
         // `__perry_stream_handle__`; bare numeric handles pass through
         // unchanged. Cheap (one runtime call) and applied uniformly so
@@ -797,53 +733,35 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
             "js_stream_unwrap_handle",
             &[(DOUBLE, &recv_handle_raw)],
         );
-        match method {
+        let undefined = || double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        let arg = |i: usize| arg_values.get(i).cloned().unwrap_or_else(undefined);
+        let result = match method {
             "getReader" => {
-                let options = if !args.is_empty() {
-                    lower_expr(ctx, &args[0])?
-                } else {
-                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                };
-                let h = ctx.block().call(
+                let options = arg(0);
+                Some(ctx.block().call(
                     DOUBLE,
                     "js_readable_stream_get_reader_with_options",
                     &[(DOUBLE, &recv_handle), (DOUBLE, &options)],
-                );
-                return Ok(Some(h));
+                ))
             }
             "cancel" => {
-                let reason = if !args.is_empty() {
-                    lower_expr(ctx, &args[0])?
-                } else {
-                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                };
+                let reason = arg(0);
                 let blk = ctx.block();
                 let promise = blk.call(
                     I64,
                     "js_readable_stream_cancel",
                     &[(DOUBLE, &recv_handle), (DOUBLE, &reason)],
                 );
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
+                Some(nanbox_pointer_inline(blk, &promise))
             }
-            "tee" => {
-                let h =
-                    ctx.block()
-                        .call(DOUBLE, "js_readable_stream_tee", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(h));
-            }
+            "tee" => Some(ctx.block().call(
+                DOUBLE,
+                "js_readable_stream_tee",
+                &[(DOUBLE, &recv_handle)],
+            )),
             "pipeTo" => {
-                let (arg_values, arg_group) =
-                    crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
-                let dest_raw = if !args.is_empty() {
-                    arg_values[0].clone()
-                } else {
-                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                };
-                let options = if args.len() >= 2 {
-                    arg_values[1].clone()
-                } else {
-                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                };
+                let dest_raw = arg(0);
+                let options = arg(1);
                 // Issue #562: `dest` may be a subclass instance — unwrap.
                 let dest =
                     ctx.block()
@@ -854,9 +772,7 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                     "js_readable_stream_pipe_to",
                     &[(DOUBLE, &recv_handle), (DOUBLE, &dest), (DOUBLE, &options)],
                 );
-                let result = Some(nanbox_pointer_inline(blk, &promise));
-                arg_group.release(ctx);
-                return Ok(result);
+                Some(nanbox_pointer_inline(blk, &promise))
             }
             "pipeThrough" => {
                 // Preserve the original numeric sequence for a write-stable
@@ -873,16 +789,10 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                         Some(perry_hir::types::Type::Named(name)) if name == "TransformStream"
                     );
                 if numeric_transform {
-                    // Only this path takes the argument from a group; the pair
-                    // path below owns its own rooting and must not see the
-                    // arguments lowered twice (`options()` ran twice).
-                    let (arg_values, arg_group) =
-                        crate::lower_call::lower_call_args_rooted(ctx, &args[..1])?;
-                    let transform_raw = arg_values[0].clone();
                     let transform = ctx.block().call(
                         DOUBLE,
                         "js_stream_unwrap_handle",
-                        &[(DOUBLE, &transform_raw)],
+                        &[(DOUBLE, &arg_values[0])],
                     );
                     let writable = ctx.block().call(
                         DOUBLE,
@@ -894,7 +804,7 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                         "js_transform_stream_readable",
                         &[(DOUBLE, &transform)],
                     );
-                    let options = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                    let options = undefined();
                     let _ = ctx.block().call(
                         DOUBLE,
                         "js_readable_stream_pipe_through_validate",
@@ -916,36 +826,13 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                     );
                     ctx.block()
                         .call_void("js_promise_mark_internally_handled", &[(I64, &pipe)]);
-                    let result = Some(readable);
-                    arg_group.release(ctx);
-                    return Ok(result);
-                }
-                // Evaluate both arguments before the pair getters. The runtime
-                // owns roots across getters; only options evaluation can move
-                // the transform before the call. With no options, no temp root
-                // is emitted (including the numeric TransformStream path).
-                let output = with_rooted_group(ctx, 2, |ctx, roots| {
-                    let transform = if let Some(expr) = args.first() {
-                        let collects = any_operand_may_collect(ctx, args[1..].iter());
-                        Some(roots.lower(ctx, expr, collects)?)
-                    } else {
-                        None
-                    };
-                    let options = if let Some(expr) = args.get(1) {
-                        Some(roots.lower(ctx, expr, false)?)
-                    } else {
-                        None
-                    };
-                    let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                    let transform = match transform {
-                        Some(i) => roots.reread(ctx, i)?,
-                        None => undefined.clone(),
-                    };
-                    let options = match options {
-                        Some(i) => roots.reread(ctx, i)?,
-                        None => undefined,
-                    };
-                    Ok(ctx.block().call(
+                    Some(readable)
+                } else {
+                    // Both arguments are evaluated before the pair getters;
+                    // the runtime owns the roots across those getters.
+                    let transform = arg(0);
+                    let options = arg(1);
+                    Some(ctx.block().call(
                         DOUBLE,
                         "js_readable_stream_pipe_through_pair",
                         &[
@@ -954,68 +841,72 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                             (DOUBLE, &options),
                         ],
                     ))
-                })?;
-                return Ok(Some(output));
+                }
             }
-            "locked" => {
-                let v = ctx.block().call(
-                    DOUBLE,
-                    "js_readable_stream_locked",
-                    &[(DOUBLE, &recv_handle)],
-                );
-                return Ok(Some(v));
-            }
-            _ => return Ok(None),
-        }
+            "locked" => Some(ctx.block().call(
+                DOUBLE,
+                "js_readable_stream_locked",
+                &[(DOUBLE, &recv_handle)],
+            )),
+            _ => None,
+        };
+        arg_group.release(ctx);
+        return Ok(result);
     }
 
     if module == "readable_stream_reader" {
-        let recv_handle = lower_expr(ctx, recv)?;
-        match method {
+        // Streams P2a: a reader is a GC object; rooted across the argument
+        // `read(view)` / `cancel(reason)` lowers after it.
+        let lowered = match method {
+            "read" | "cancel" => args.len().min(1),
+            _ => 0,
+        };
+        let (recv_handle, arg_values, arg_group) =
+            crate::lower_call::lower_operands_rooted(ctx, recv, &args[..lowered])?;
+        let result = match method {
             // #4915: `read(view)` is the BYOB form — the runtime fills the
             // caller-supplied view (default readers ignore the argument).
-            "read" if !args.is_empty() => {
-                let view = lower_expr(ctx, &args[0])?;
+            "read" if !arg_values.is_empty() => {
+                let view = arg_values[0].clone();
                 let blk = ctx.block();
                 let promise = blk.call(
                     I64,
                     "js_reader_read_with_view",
                     &[(DOUBLE, &recv_handle), (DOUBLE, &view)],
                 );
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
+                Some(nanbox_pointer_inline(blk, &promise))
             }
             "read" => {
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_reader_read", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
+                Some(nanbox_pointer_inline(blk, &promise))
             }
-            "releaseLock" => {
-                let v =
-                    ctx.block()
-                        .call(DOUBLE, "js_reader_release_lock", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(v));
-            }
+            "releaseLock" => Some(ctx.block().call(
+                DOUBLE,
+                "js_reader_release_lock",
+                &[(DOUBLE, &recv_handle)],
+            )),
             "cancel" => {
-                let reason = if !args.is_empty() {
-                    lower_expr(ctx, &args[0])?
-                } else {
+                let reason = arg_values.first().cloned().unwrap_or_else(|| {
                     double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                };
+                });
                 let blk = ctx.block();
                 let promise = blk.call(
                     I64,
                     "js_reader_cancel",
                     &[(DOUBLE, &recv_handle), (DOUBLE, &reason)],
                 );
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
+                Some(nanbox_pointer_inline(blk, &promise))
             }
             "closed" => {
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_reader_closed", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
+                Some(nanbox_pointer_inline(blk, &promise))
             }
-            _ => return Ok(None),
-        }
+            _ => None,
+        };
+        arg_group.release(ctx);
+        return Ok(result);
     }
 
     if module == "writable_stream" {

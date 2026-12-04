@@ -77,7 +77,7 @@ fn census_storing(stored: Option<Expr>) -> WriteCensus {
         None => vec![Stmt::Expr(Expr::LocalGet(M))],
     };
     module.functions.push(function(BUMP, Vec::new(), body));
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: M,
         name: "m".into(),
@@ -451,6 +451,7 @@ fn a_read_after_a_store_to_the_argument_local_is_bound_first() {
 #[test]
 fn a_read_inside_a_closure_is_not_scanned_as_early() {
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 77,
         params: Vec::new(),
@@ -513,7 +514,7 @@ fn a_read_in_a_loop_that_runs_code_is_late() {
         left: Box::new(Expr::LocalGet(t)),
         right: Box::new(Expr::LocalGet(A)),
     };
-    let lets = Stmt::Let {
+    let lets = Stmt::Let { lexical: false,
         byte_offset: 0,
         id: t,
         name: "t".into(),

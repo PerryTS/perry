@@ -343,7 +343,7 @@ fn static_shape_seed_ll_impl(
             .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
     )
     .expect("standalone seed plan");
-    static_shape_seed_ll_with_plan(seeds, &plan, allow_constfn, triple, "executable", None)
+    static_shape_seed_ll_with_plan(seeds, &plan, allow_constfn, triple, true, None)
 }
 
 /// `%PerryStaticSeedV1` (perry-abi): rep, request, packed names, keys, list,
@@ -355,7 +355,7 @@ pub fn static_shape_seed_ll_with_plan(
     plan: &crate::ProgramLayoutOrdinals,
     allow_constfn: bool,
     triple: Option<&str>,
-    output_type: &str,
+    permanent_image: bool,
     layouts: Option<&crate::layout_families::ProgramLayouts>,
 ) -> String {
     assert!(
@@ -366,8 +366,8 @@ pub fn static_shape_seed_ll_with_plan(
         .map(str::to_string)
         .unwrap_or_else(crate::codegen::default_target_triple);
     let mut llmod = LlModule::new(triple.as_str());
-    // Image keys need atoms, which only executables carry.
-    let image_keys = crate::layout_desc::layouts_enabled(output_type, &triple);
+    // Image keys are atoms in a permanent image.
+    let image_keys = crate::layout_desc::layouts_enabled(permanent_image, &triple);
     if let Some(layouts) = layouts {
         crate::layout_desc::set_colours(layouts);
     }
@@ -563,7 +563,7 @@ pub fn generate_static_shape_seed_object_with_plan(
     seeds: &[(u32, crate::BirthShape)],
     plan: &crate::ProgramLayoutOrdinals,
     target: Option<&str>,
-    output_type: &str,
+    permanent_image: bool,
     layouts: &crate::layout_families::ProgramLayouts,
 ) -> Result<Vec<u8>> {
     let triple = target.and_then(crate::resolve_target_triple);
@@ -573,7 +573,7 @@ pub fn generate_static_shape_seed_object_with_plan(
             plan,
             true,
             triple.as_deref(),
-            output_type,
+            permanent_image,
             Some(layouts),
         ),
         triple.as_deref(),
@@ -691,7 +691,11 @@ mod tests {
             brands: Vec::new(),
             attrs: Vec::new(),
         };
-        let ll = static_shape_seed_ll(&[(0x1000_0042, shape)]);
+        let ll = static_shape_seed_ll_impl(
+            &[(0x1000_0042, shape)],
+            true,
+            Some("x86_64-unknown-linux-gnu"),
+        );
         assert!(ll.contains("c\"\\75\\00\\76\\00\""), "{ll}");
         // The row: rep, request, names, atoms, list, no bodies, 4 packed
         // bytes, 2 keys, live 3.

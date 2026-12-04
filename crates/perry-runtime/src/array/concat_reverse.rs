@@ -74,7 +74,7 @@ fn throw_fill_nullish_receiver() -> ! {
 
 /// Append all elements from source array to destination array
 /// Returns the (possibly reallocated) destination array pointer
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_concat(
     dest: *mut ArrayHeader,
     src: *const ArrayHeader,
@@ -255,7 +255,7 @@ pub extern "C" fn js_array_concat(
 /// what users get when they call `a.concat(b)`. `js_array_concat` above
 /// mutates its first argument and is reserved for the internal
 /// push-spread desugaring path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_concat_new(
     arr: *const ArrayHeader,
     other: *const ArrayHeader,
@@ -285,7 +285,7 @@ pub extern "C" fn js_array_concat_new(
 }
 
 /// `Array.prototype.reverse` — reverses in place and returns the same pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     // Borrowed array-like receiver (`obj.reverse = Array.prototype.reverse;
     // obj.reverse()`): the thunk hands this dense helper the plain object
@@ -434,7 +434,7 @@ fn reverse_array_spec_delete(arr_handle: &crate::gc::RuntimeHandle<'_>, index: u
 }
 
 /// `Array.prototype.reverse.call(value)` for generic array-like receivers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_reverse_value(receiver: f64) -> f64 {
     let receiver_js = crate::value::JSValue::from_bits(receiver.to_bits());
     if receiver_js.is_null() || receiver_js.is_undefined() {
@@ -571,7 +571,7 @@ unsafe fn fill_through_set(
 
 /// `Array.prototype.fill(value)` — fills every element (0..length) with
 /// `value`. Returns the same array pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_fill(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     // #5552: `fill` writes the same source into every slot — a uniquely-owned
     // (refcount==1) string would alias the source AND every filled slot to each
@@ -665,7 +665,7 @@ unsafe fn fill_slots(
 /// `[start, end)` with `value`. Per ECMA-262: negative indices count from
 /// the end (`len + idx`), then are clamped to `[0, len]`. `end > len`
 /// clamps to `len`, `start > end` yields no-op. Returns the same array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_fill_range(
     arr: *mut ArrayHeader,
     value: f64,
@@ -771,7 +771,7 @@ pub extern "C" fn js_array_fill_range(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_fill_generic(
     receiver: f64,
     value: f64,

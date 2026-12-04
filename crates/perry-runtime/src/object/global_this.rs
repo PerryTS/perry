@@ -32,10 +32,13 @@ pub(crate) fn install_dyn_eval() {
     fetch_globals::install_global_eval();
 }
 mod async_generator_state;
+#[cfg(feature = "native-host-jobs")]
+pub(crate) use async_generator_state::native_promise_internal_shape as async_generator_internal_shape;
 mod generator;
 mod generator_state;
 mod install_static;
 mod math_temporal;
+mod reflect_metadata;
 
 // Complete namespace construction, reached through feature hooks.
 mod builtin_namespace;
@@ -43,7 +46,41 @@ mod json_reflect_namespaces;
 mod math_namespace;
 
 mod object_intrinsic;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod browser_constructor;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_array_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_binary_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_collection_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_core_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_error_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_source;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_language_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_atomics_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_iterator_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_finalization_registry;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_promise_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_reflect_intrinsics;
+#[cfg(all(feature = "native-host-objects", feature = "regex-engine"))]
+pub(crate) mod host_regexp_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_string_intrinsics;
 pub(super) mod phase_rows;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_kind_intrinsics;
+#[cfg(all(feature = "native-host-objects", feature = "intl-namespace"))]
+pub(crate) mod host_intl_intrinsics;
 mod populate;
 pub(crate) use populate::learn_prototype_lanes;
 mod proto_methods;
@@ -106,8 +143,9 @@ pub(crate) use builtin_thunks::{
     ARRAY_CONSTRUCTOR_INFO,
 };
 pub use ctor_thunks::js_webcrypto_illegal_constructor;
+pub use ctor_thunks::builtin_constructor_value;
 pub(crate) use ctor_thunks::{
-    builtin_constructor_value, builtin_prototype_value, is_array_prototype_method_value,
+    builtin_prototype_value, is_array_prototype_method_value,
     is_function_prototype_object_value, normalize_eval_this_body, regexp_constructor_call_thunk,
     subtle_crypto_method_value, typed_array_constructor_call_thunk, webcrypto_method_value,
 };
@@ -125,7 +163,7 @@ pub(crate) use fetch_globals::{
     realm_is_complete,
 };
 pub use fetch_globals::{
-    js_fetch_or_value_super, js_get_global_core, js_get_global_this,
+    js_fetch_or_value_super, js_get_global_binding_object, js_get_global_core, js_get_global_this,
     js_global_or_console_property_by_name, js_module_top_this, js_realm_complete,
     js_realm_family_phase, js_request_subclass_init, js_response_subclass_init,
     perry_realm_complete, perry_realm_core_entry, perry_realm_family_phase,
@@ -178,8 +216,8 @@ pub(crate) use populate::{
     ERROR_CONSTRUCTOR_PTR,
 };
 pub(crate) use proto_methods::{
-    install_builtin_well_known_symbol_method, install_error_prototype_data_properties,
-    populate_builtin_prototype_methods,
+    install_builtin_well_known_symbol_method, install_builtin_well_known_symbol_value,
+    install_error_prototype_data_properties, populate_builtin_prototype_methods,
 };
 pub(crate) use typed_array::{
     ensure_typed_array_intrinsic, install_function_has_instance_symbol,
@@ -213,3 +251,6 @@ pub(crate) fn global_name_key(name: impl AsRef<[u8]>) -> *mut crate::StringHeade
     }
     crate::string::js_string_pool_atom(name.as_ptr(), name.len() as u32, hash, 0)
 }
+#[cfg(feature = "native-host-objects")]
+pub(crate) use array_error::native_function_proto_intrinsic;
+

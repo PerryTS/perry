@@ -47,7 +47,7 @@ fn server_pointer(server: f64) -> *mut c_void {
         .pointer
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_http_server_new(options: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
@@ -106,7 +106,7 @@ pub extern "C" fn js_component_http_server_new(options: f64) -> f64 {
     finish(result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_http_server_close(server: f64) -> f64 {
     if payload::lifecycle(server, &SERVER).is_err() {
         fail("Expected a ComponentHttpServer");
@@ -116,7 +116,7 @@ pub extern "C" fn js_component_http_server_close(server: f64) -> f64 {
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_http_handle(server: f64, component: f64, interface: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let server = scope.root_nanbox_f64(server);

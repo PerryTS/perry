@@ -192,7 +192,9 @@ const C1: &str = r#"
 
 /// C1 (control): a stream handed to unknown code (`new Function`): that code
 /// may read the queue and cancel with any reason, so C escapes and `r.y` is
-/// not proven; the controller the constructor makes stays the program's.
+/// not proven (owner P-EVAL, eval is second-class: the escape leaves the
+/// read unproven, it does not make the reason ⊤); the controller the
+/// constructor makes stays the program's.
 #[test]
 fn c1_stream_given_to_unknown_code() {
     let pf = facts(&format!(
@@ -204,9 +206,11 @@ fn c1_stream_given_to_unknown_code() {
         "the queue of an escaped stream is reachable\n{}",
         pf.dump_text()
     );
+    let y = site(&pf, "y");
     assert!(
-        site(&pf, "y").top,
-        "unknown code may cancel with any reason\n{}",
+        !y.top && matches!(y.verdict, Verdict::No(_)),
+        "unknown code may cancel with any reason: unproven, not ⊤\n{:?}\n{}",
+        y.verdict,
         pf.dump_text()
     );
     assert!(
@@ -216,13 +220,13 @@ fn c1_stream_given_to_unknown_code() {
     );
 }
 
-/// C1 closed: `globalThis.sink` is never written in a closed program, so
+/// C1 closed: `external()` is never written in a closed program, so
 /// `f(s)` has no callee (it throws) and the stream reaches no other code:
 /// the only cancel reason is R.
 #[test]
 fn c1_closed_world_sink() {
     let pf = facts(&format!(
-        "{C1}\nconst f = (globalThis as any).sink;\nf(s);\nexport const keep = 1;\n"
+        "{C1}\nconst f = external();\nf(s);\nexport const keep = 1;\n"
     ));
     show(&pf, &["y"], &["C", "R"]);
     let y = site(&pf, "y");
@@ -335,6 +339,43 @@ fn c3_bytes() {
         "{:?}
 {}",
         e.receivers,
+        pf.dump_text()
+    );
+}
+
+/// Rule CHAN control: `s.cancel()` passes no reason, so the source's
+/// `cancel` gets `undefined` (ECMA-262 18: a missing argument of a built-in
+/// is `undefined`): the store of the missing argument carries it.
+#[test]
+fn c1_cancel_without_a_reason_passes_undefined() {
+    let src = format!("{C1}\ns.cancel();\nexport const keep = 1;\n");
+    let pf = facts(&src);
+    let y = site(&pf, "y");
+    assert!(
+        y.receivers.iter().any(|r| r.contains('R'))
+            && y.receivers.iter().any(|r| r.contains("undefined")),
+        "{:?}\n{}",
+        y.receivers,
+        pf.dump_text()
+    );
+}
+
+/// Rule CHAN sabotage (`nochan`): the cancel reason reads the absent
+/// slot's `undefined` again.
+#[test]
+fn c1_channel_sabotage_reads_the_absent_slot() {
+    let pf = facts_with(
+        &format!("{C1}\nexport const keep = 1;\n"),
+        FactsConfig {
+            sabotage: Some("nochan".into()),
+            ..Default::default()
+        },
+    );
+    let y = site(&pf, "y");
+    assert!(
+        y.receivers.iter().any(|r| r.contains("undefined")),
+        "{:?}\n{}",
+        y.receivers,
         pf.dump_text()
     );
 }

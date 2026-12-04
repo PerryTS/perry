@@ -97,10 +97,7 @@ fn publication_checks_capacity_tags_and_identity_ownership() {
 fn record_abi_offsets_are_target_independent() {
     assert_eq!(std::mem::size_of::<ShapeRecord>(), 128);
     assert_eq!(std::mem::align_of::<ShapeRecord>(), 8);
-    assert_eq!(
-        std::mem::offset_of!(ShapeRecord, family_desc_index_plus_one),
-        76
-    );
+    assert_eq!(std::mem::offset_of!(ShapeRecord, family_and_enum), 76);
     assert_eq!(std::mem::offset_of!(ShapeRecord, shape_id), 120);
     assert_eq!(std::mem::offset_of!(ShapeRecord, layout_word), 124);
 }

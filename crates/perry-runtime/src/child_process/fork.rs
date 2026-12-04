@@ -23,7 +23,7 @@ use std::time::Duration;
 /// `child_process.fork(modulePath[, args][, options])`. `module_val` stays
 /// raw string/array pointers; `opts_ptr` is a raw heap pointer (or 0). The
 /// codegen boundary string-coerces a URL module path before calling this.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_fork(module_ptr: i64, args_ptr: i64, opts_ptr: i64) -> f64 {
     cp_require_process_support();
     let module_raw = unsafe { cp_read_string_header(module_ptr) };

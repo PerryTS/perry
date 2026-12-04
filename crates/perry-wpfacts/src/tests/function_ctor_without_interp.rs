@@ -46,7 +46,6 @@ fn y_proven(pf: &ProgramFacts) -> bool {
 fn linked_cfg() -> FactsConfig {
     FactsConfig {
         dynamic_code: Some("E14 test: new Function(...) @ t.ts".into()),
-        interpreted_sources: true,
         ..Default::default()
     }
 }
@@ -55,7 +54,7 @@ fn linked_cfg() -> FactsConfig {
 fn without_an_interpreter_the_function_constructor_runs_nothing() {
     let pf = facts(&program("", "d"));
     assert!(y_proven(&pf), "{:?}\n{}", y_reads(&pf), pf.dump_text());
-    assert!(pf.interp_guard.is_none(), "{:?}", pf.interp_guard);
+    assert!(pf.interp.is_none(), "{:?}", pf.interp);
     // `new` of it, and `Function.call` on the rest, likewise.
     let pf = facts(&program("new holder.m(d);", "d"));
     assert!(y_proven(&pf), "{:?}\n{}", y_reads(&pf), pf.dump_text());

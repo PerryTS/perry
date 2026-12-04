@@ -34,6 +34,35 @@ pub(crate) fn construct_message_event(args: &[f64]) -> f64 {
         |run| run(args),
     )
 }
+static CONSTRUCT_CLOSE_EVENT: Hook<fn(&[f64]) -> f64> = Hook::empty();
+pub(crate) fn construct_close_event(args: &[f64]) -> f64 {
+    CONSTRUCT_CLOSE_EVENT.get().map_or_else(
+        || f64::from_bits(crate::value::TAG_UNDEFINED),
+        |run| run(args),
+    )
+}
+static CONSTRUCT_ERROR_EVENT: Hook<fn(&[f64]) -> f64> = Hook::empty();
+pub(crate) fn construct_error_event(args: &[f64]) -> f64 {
+    CONSTRUCT_ERROR_EVENT.get().map_or_else(
+        || f64::from_bits(crate::value::TAG_UNDEFINED),
+        |run| run(args),
+    )
+}
+static ERROR_EVENT: Hook<fn() -> f64> = Hook::empty();
+/// The `error` event a WebSocket dispatches when its connection fails.
+pub fn error_event() -> f64 {
+    ERROR_EVENT
+        .get()
+        .map_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED), |run| run())
+}
+static CLOSE_EVENT: Hook<fn(bool, u16, f64) -> f64> = Hook::empty();
+/// The `close` event a WebSocket dispatches.
+pub fn close_event(was_clean: bool, code: u16, reason: f64) -> f64 {
+    CLOSE_EVENT.get().map_or_else(
+        || f64::from_bits(crate::value::TAG_UNDEFINED),
+        |run| run(was_clean, code, reason),
+    )
+}
 static MESSAGE_EVENT: Hook<fn(f64) -> f64> = Hook::empty();
 pub fn message_event(data: f64) -> f64 {
     MESSAGE_EVENT.get().map_or_else(
@@ -106,7 +135,7 @@ pub(crate) extern "C" fn js_dom_exception_subclass_init(
     )
 }
 static JS_EVENT_NEW: Hook<extern "C" fn(f64, f64, u32) -> *mut ObjectHeader> = Hook::empty();
-pub(crate) extern "C" fn js_event_new(
+pub extern "C" fn js_event_new(
     type_value: f64,
     options: f64,
     argc: u32,
@@ -170,7 +199,7 @@ pub unsafe extern "C" fn js_event_target_is_event_target(target: *const ObjectHe
         .map_or_else(|| 0, |run| unsafe { run(target) })
 }
 static INITIALIZE_TARGET: Hook<fn(*mut ObjectHeader, bool)> = Hook::empty();
-pub(crate) fn initialize_target(target: *mut ObjectHeader, signal: bool) {
+pub fn initialize_target(target: *mut ObjectHeader, signal: bool) {
     if let Some(run) = INITIALIZE_TARGET.get() {
         run(target, signal);
     }
@@ -367,9 +396,69 @@ fn register_roots() {
     );
 }
 
+static MESSAGE_LISTENER_COUNT: Hook<fn(*mut ObjectHeader) -> usize> = Hook::empty();
+/// Live `message` listeners of an EventTarget (0 when EventTarget is not installed).
+pub fn message_listener_count(target: *mut ObjectHeader) -> usize {
+    MESSAGE_LISTENER_COUNT.get().map_or(0, |run| run(target))
+}
+// NodeEventTarget over the one EventTarget listener list (node-style records).
+static ADD_NODE_STYLE_LISTENER: Hook<fn(*mut ObjectHeader, f64, f64, bool)> = Hook::empty();
+pub fn add_node_style_listener(target: *mut ObjectHeader, type_value: f64, listener: f64, once: bool) {
+    if let Some(run) = ADD_NODE_STYLE_LISTENER.get() {
+        run(target, type_value, listener, once);
+    }
+}
+static REMOVE_LISTENER_VALUE: Hook<fn(*mut ObjectHeader, f64, f64)> = Hook::empty();
+pub fn remove_listener_value(target: *mut ObjectHeader, type_value: f64, listener: f64) {
+    if let Some(run) = REMOVE_LISTENER_VALUE.get() {
+        run(target, type_value, listener);
+    }
+}
+static LISTENER_COUNT: Hook<fn(*mut ObjectHeader, f64) -> usize> = Hook::empty();
+pub fn listener_count(target: *mut ObjectHeader, type_value: f64) -> usize {
+    LISTENER_COUNT.get().map_or(0, |run| run(target, type_value))
+}
+static EVENT_NAMES: Hook<fn(*mut ObjectHeader) -> f64> = Hook::empty();
+pub fn event_names(target: *mut ObjectHeader) -> f64 {
+    EVENT_NAMES.get().map_or_else(
+        || crate::value::js_nanbox_pointer(crate::array::js_array_alloc(0) as i64),
+        |run| run(target),
+    )
+}
+static REMOVE_ALL_LISTENERS: Hook<fn(*mut ObjectHeader, f64)> = Hook::empty();
+pub fn remove_all_listeners(target: *mut ObjectHeader, type_value: f64) {
+    if let Some(run) = REMOVE_ALL_LISTENERS.get() {
+        run(target, type_value);
+    }
+}
+static HYBRID_DISPATCH: Hook<fn(*mut ObjectHeader, f64, f64, &dyn Fn() -> f64) -> bool> =
+    Hook::empty();
+/// Node's kHybridDispatch: node-style listeners get `node_value`, the others
+/// the event `make_event` builds (only when one of them is registered).
+pub fn hybrid_dispatch(
+    target: *mut ObjectHeader,
+    type_value: f64,
+    node_value: f64,
+    make_event: &dyn Fn() -> f64,
+) -> bool {
+    HYBRID_DISPATCH
+        .get()
+        .is_some_and(|run| run(target, type_value, node_value, make_event))
+}
 pub(crate) fn install() {
     crate::perry_install_once!({
+        ADD_NODE_STYLE_LISTENER.set(crate::event_target::add_node_style_listener);
+        REMOVE_LISTENER_VALUE.set(crate::event_target::remove_listener_value);
+        LISTENER_COUNT.set(crate::event_target::listener_count);
+        EVENT_NAMES.set(crate::event_target::event_names);
+        REMOVE_ALL_LISTENERS.set(crate::event_target::remove_all_listeners);
+        HYBRID_DISPATCH.set(crate::event_target::hybrid_dispatch);
+        MESSAGE_LISTENER_COUNT.set(crate::event_target::message_listener_count);
         CONSTRUCT_MESSAGE_EVENT.set(crate::event_target::message_event::construct);
+        CONSTRUCT_CLOSE_EVENT.set(crate::event_target::close_event::construct);
+        CLOSE_EVENT.set(crate::event_target::close_event::delivery);
+        CONSTRUCT_ERROR_EVENT.set(crate::event_target::error_event::construct);
+        ERROR_EVENT.set(crate::event_target::error_event::delivery);
         MESSAGE_EVENT.set(crate::event_target::message_event::delivery);
         MESSAGE_EVENT_WITH_PORTS.set(crate::event_target::message_event::delivery_with_ports);
         NODE_MESSAGE_EVENT.set(crate::event_target::message_event::node_delivery);

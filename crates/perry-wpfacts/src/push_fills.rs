@@ -639,7 +639,7 @@ pub(crate) fn born(m: &mut Model, tm: TmplId, fill: u32) {
 }
 
 /// The literal `e`, whose template is `tm`, is a fill's birth: [`born`].
-pub(crate) fn born_at(g: &mut crate::gen::Gen<'_>, e: &Expr, tm: TmplId) -> bool {
+pub(crate) fn born_at(g: &mut crate::r#gen::Gen<'_>, e: &Expr, tm: TmplId) -> bool {
     let fill = g
         .push_fill
         .births

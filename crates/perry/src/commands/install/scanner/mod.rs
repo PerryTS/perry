@@ -2,7 +2,6 @@
 //! verdict + report. Wired into the install pipeline between the
 //! installer subprocess and any script execution.
 
-use anyhow::Result;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
@@ -162,25 +161,6 @@ pub fn scan_package(pkg: &ScannedPackage) -> Vec<Finding> {
     findings.extend(typosquat::check(pkg));
     findings.extend(obfuscation::check(pkg));
     findings
-}
-
-/// Top-level entry: walk the tree, run rules, build the report.
-/// `allow_risky` / `allow_risky_all` downgrade matching P0 findings to
-/// "overridden" rather than blocking.
-///
-/// Convenience wrapper around [`discover_packages`] + [`scan_packages`]
-/// for callers that don't need the package list afterwards. Phase 9
-/// (lifecycle execution) uses the split form so it can reuse the walk.
-// #854: convenience wrapper over discover_packages + scan_packages; callers
-// currently use the split form, but this is the documented one-shot entry.
-#[allow(dead_code)]
-pub fn scan_tree(
-    node_modules: &Path,
-    allow_risky: &[String],
-    allow_risky_all: bool,
-) -> Result<ScanReport> {
-    let packages = discover_packages(node_modules);
-    Ok(scan_packages(&packages, allow_risky, allow_risky_all))
 }
 
 /// Run rules over a pre-walked package list, producing the report.

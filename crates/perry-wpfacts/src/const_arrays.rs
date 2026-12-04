@@ -46,9 +46,9 @@
 //! nothing: no token is immutable, no binding has constant contents.
 
 use crate::bindings::{ModuleBindings, Rep};
-use crate::gen::Gen;
 use crate::model::{Model, NodeId, TmplKind, Tok, TokKind, TOP};
 use crate::pts::FxHashMap;
+use crate::r#gen::Gen;
 use perry_hir::{Expr, Stmt, UnaryOp};
 
 /// One element of an array literal that may be a constant Number.

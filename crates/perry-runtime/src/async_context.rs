@@ -222,6 +222,51 @@ pub(crate) fn enter_owned_context(mut snapshot: AsyncContextSnapshot) -> AsyncCo
     })
 }
 
+/// The tail of a job that ran in the active context: drop the entries the job
+/// left there (an `enterWith`), as restoring the empty context it found does.
+#[inline]
+pub(crate) fn clear_entries_left_by_job() {
+    ActiveContextCell::resolve().clear_entries_left_by_job();
+}
+
+/// This thread's `ACTIVE_CONTEXT`, resolved once. The microtask runner resolves
+/// it on entry to a drain instead of on every job: a thread-local's address is
+/// fixed for the life of its thread, and the handle never leaves the drain's
+/// frame (it is neither `Send` nor stored).
+#[derive(Clone, Copy)]
+pub(crate) struct ActiveContextCell(*const RefCell<AsyncContextSnapshot>);
+
+impl ActiveContextCell {
+    #[inline(always)]
+    pub(crate) fn resolve() -> Self {
+        Self(ACTIVE_CONTEXT.with(|ctx| ctx as *const RefCell<AsyncContextSnapshot>))
+    }
+
+    #[inline(always)]
+    fn cell(&self) -> &RefCell<AsyncContextSnapshot> {
+        // SAFETY: the address of this thread's ACTIVE_CONTEXT, used on this thread.
+        unsafe { &*self.0 }
+    }
+
+    /// A job whose snapshot has no entries, entered while the active context
+    /// has none either, runs in the active context unchanged:
+    /// `enter_owned_context` would install an empty context carrying the
+    /// active job domain.
+    #[inline(always)]
+    pub(crate) fn job_runs_here(&self, snapshot: &AsyncContextSnapshot) -> bool {
+        snapshot.entries.is_empty() && self.cell().borrow().entries.is_empty()
+    }
+
+    /// See [`clear_entries_left_by_job`].
+    #[inline(always)]
+    pub(crate) fn clear_entries_left_by_job(&self) {
+        let mut active = self.cell().borrow_mut();
+        if !active.entries.is_empty() {
+            active.entries = Vec::new();
+        }
+    }
+}
+
 pub fn restore_context(mut snapshot: AsyncContextSnapshot) {
     ACTIVE_CONTEXT.with(|ctx| {
         let mut active = ctx.borrow_mut();
@@ -252,7 +297,7 @@ pub fn restore_context(mut snapshot: AsyncContextSnapshot) {
 // provider loaded by the host.
 
 /// Enter an `AsyncLocalStorage#run` scope and register its throw-safe restore.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_run_enter(token: i64, store: f64) {
     push_store(token, store);
     push_context_guard(ContextGuardAction::PopStore(AsyncLocalStoragePayload {
@@ -261,7 +306,7 @@ pub extern "C" fn js_async_context_als_run_enter(token: i64, store: f64) {
 }
 
 /// Enter an `AsyncLocalStorage#exit` scope and register its throw-safe restore.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_exit_enter(token: i64) {
     let lease = AsyncLocalStoragePayload {
         token: unsafe { clone_token(token) },
@@ -271,7 +316,7 @@ pub extern "C" fn js_async_context_als_exit_enter(token: i64) {
 }
 
 /// Leave the most recently entered ALS `run`/`exit` scope normally.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_scope_leave() {
     if let Some(action) = pop_context_guard() {
         apply_context_guard(action);
@@ -279,19 +324,19 @@ pub extern "C" fn js_async_context_als_scope_leave() {
 }
 
 /// Return the current store for one ALS instance, or JavaScript `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_get_store(token: i64) -> f64 {
     get_store(token).unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
 /// Implement `AsyncLocalStorage#enterWith` in the runtime-owned context.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_enter_with(token: i64, store: f64) {
     enter_with(token, store);
 }
 
 /// Remove one ALS instance from the runtime-owned active context.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_clear(token: i64) {
     clear_store(token);
 }
@@ -704,7 +749,9 @@ pub(crate) fn test_snapshot_first_store(snapshot: &AsyncContextSnapshot) -> Opti
 }
 
 #[cfg(test)]
-pub(crate) fn test_snapshot_token_lifetime(snapshot: &AsyncContextSnapshot) -> impl Fn() -> bool {
+pub(crate) fn test_snapshot_token_lifetime(
+    snapshot: &AsyncContextSnapshot,
+) -> impl Fn() -> bool + use<> {
     let token = Arc::downgrade(&snapshot.entries[0].token);
     move || token.strong_count() != 0
 }

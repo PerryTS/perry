@@ -10,7 +10,7 @@ use super::*;
 /// `pointer` is an open frame on its creating agent. `output` is null or valid
 /// writable C storage for one slot index; null is recorded as a frame error.
 /// No other operation may simultaneously borrow the frame or output storage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_promise_poll(
     pointer: *mut c_void,
     promise_slot: u32,

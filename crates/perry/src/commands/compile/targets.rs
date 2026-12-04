@@ -398,8 +398,6 @@ pub(super) fn compile_for_ios_widget(
         bundle_id: Some(app_bundle_id.to_string()),
         is_dylib: false,
         codegen_cache_stats: None,
-        link_cache_stats: None,
-        build_cache_stats: None,
     })
 }
 
@@ -752,8 +750,6 @@ pub(super) fn compile_for_watchos_widget(
         bundle_id: Some(app_bundle_id.to_string()),
         is_dylib: false,
         codegen_cache_stats: None,
-        link_cache_stats: None,
-        build_cache_stats: None,
     })
 }
 
@@ -1105,8 +1101,6 @@ pub(super) fn compile_for_android_widget(
         bundle_id: Some(app_package.to_string()),
         is_dylib: false,
         codegen_cache_stats: None,
-        link_cache_stats: None,
-        build_cache_stats: None,
     })
 }
 
@@ -1152,6 +1146,7 @@ mod native_shader_tool_tests {
             }],
             swift_sources: Vec::new(),
             metal_sources: Vec::new(),
+            host_surface: None,
         }
     }
 
@@ -1185,19 +1180,18 @@ mod native_shader_tool_tests {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
             module: "demo".to_string(),
-            package_dir: dir.path().to_path_buf(),
             abi_version: None,
             functions: Vec::<NativeFunctionDecl>::new(),
             target_config: Some(empty_target_config(shader)),
         });
 
         let old = std::env::var_os("PERRY_XCRUN");
-        std::env::set_var("PERRY_XCRUN", &fake_xcrun);
+        unsafe { std::env::set_var("PERRY_XCRUN", &fake_xcrun) };
         let result =
             compile_metallib_for_bundle(&ctx, Some("ios-simulator"), &app_dir, OutputFormat::Json);
         match old {
-            Some(value) => std::env::set_var("PERRY_XCRUN", value),
-            None => std::env::remove_var("PERRY_XCRUN"),
+            Some(value) => unsafe { std::env::set_var("PERRY_XCRUN", value) },
+            None => unsafe { std::env::remove_var("PERRY_XCRUN") },
         }
 
         result.expect("compile metallib");
@@ -1235,7 +1229,6 @@ mod native_shader_tool_tests {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
             module: "demo".to_string(),
-            package_dir: dir.path().to_path_buf(),
             abi_version: None,
             functions: Vec::<NativeFunctionDecl>::new(),
             target_config: Some(empty_target_config(shader)),
@@ -1243,8 +1236,8 @@ mod native_shader_tool_tests {
 
         let old_xcrun = std::env::var_os("PERRY_XCRUN");
         let old_log = std::env::var_os("PERRY_FAKE_XCRUN_LOG");
-        std::env::set_var("PERRY_XCRUN", &fake_xcrun);
-        std::env::set_var("PERRY_FAKE_XCRUN_LOG", &log_path);
+        unsafe { std::env::set_var("PERRY_XCRUN", &fake_xcrun) };
+        unsafe { std::env::set_var("PERRY_FAKE_XCRUN_LOG", &log_path) };
         let result = compile_metallib_for_bundle(
             &ctx,
             Some("visionos-simulator"),
@@ -1252,12 +1245,12 @@ mod native_shader_tool_tests {
             OutputFormat::Json,
         );
         match old_xcrun {
-            Some(value) => std::env::set_var("PERRY_XCRUN", value),
-            None => std::env::remove_var("PERRY_XCRUN"),
+            Some(value) => unsafe { std::env::set_var("PERRY_XCRUN", value) },
+            None => unsafe { std::env::remove_var("PERRY_XCRUN") },
         }
         match old_log {
-            Some(value) => std::env::set_var("PERRY_FAKE_XCRUN_LOG", value),
-            None => std::env::remove_var("PERRY_FAKE_XCRUN_LOG"),
+            Some(value) => unsafe { std::env::set_var("PERRY_FAKE_XCRUN_LOG", value) },
+            None => unsafe { std::env::remove_var("PERRY_FAKE_XCRUN_LOG") },
         }
 
         result.expect("compile visionOS metallib");
@@ -1359,170 +1352,42 @@ pub(super) fn compile_for_wearos_tile(
         bundle_id: Some(app_package.to_string()),
         is_dylib: false,
         codegen_cache_stats: None,
-        link_cache_stats: None,
-        build_cache_stats: None,
     })
 }
 
-/// Compile for web target: emit JavaScript + HTML instead of native code
-// #854: web-target compile path; currently unreferenced from the dispatch
-// but kept as the JS+HTML emission entry point for `--target web`.
-#[allow(dead_code)]
-#[cfg(feature = "backend-js")]
-pub(super) fn compile_for_web(
-    ctx: &CompilationContext,
-    args: &CompileArgs,
-    format: OutputFormat,
-) -> Result<CompileResult> {
-    match format {
-        OutputFormat::Text => println!("Generating JavaScript for web target..."),
-        OutputFormat::Json => {}
-    }
-
-    let entry_path = args
-        .input
-        .canonicalize()
-        .unwrap_or_else(|_| args.input.clone());
-
-    // Build topologically sorted module list (dependencies before dependents)
-    let mut sorted_paths: Vec<PathBuf> = Vec::new();
-    {
-        let mut path_to_deps: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-        for (path, hir_module) in &ctx.native_modules {
-            let mut deps = Vec::new();
-            for import in &hir_module.imports {
-                if let Some(ref resolved) = import.resolved_path {
-                    let resolved_path = PathBuf::from(resolved);
-                    if ctx.native_modules.contains_key(&resolved_path) {
-                        deps.push(resolved_path);
-                    }
-                }
+#[cfg(any(feature = "backend-wasm", test))]
+/// The order the web target initializes modules in: depth-first from the entry, so
+/// an imported module runs before its importer and siblings run in the importer's
+/// source order, as in Node. `deps` lists every module with its imports in source
+/// order; modules the entry does not reach follow in path order.
+fn wasm_init_order(entry: &PathBuf, deps: &HashMap<PathBuf, Vec<PathBuf>>) -> Vec<PathBuf> {
+    fn visit(
+        path: &PathBuf,
+        deps: &HashMap<PathBuf, Vec<PathBuf>>,
+        visited: &mut HashSet<PathBuf>,
+        sorted: &mut Vec<PathBuf>,
+    ) {
+        // A module is marked on entry, so an import cycle stops at the module it
+        // started from, which then runs after the modules it reached.
+        if !visited.insert(path.clone()) {
+            return;
+        }
+        if let Some(module_deps) = deps.get(path) {
+            for dep in module_deps {
+                visit(dep, deps, visited, sorted);
             }
-            path_to_deps.insert(path.clone(), deps);
         }
-
-        let mut visited_set: HashSet<PathBuf> = HashSet::new();
-        let mut visiting_set: HashSet<PathBuf> = HashSet::new();
-
-        fn topo_visit(
-            path: &PathBuf,
-            deps: &HashMap<PathBuf, Vec<PathBuf>>,
-            visited: &mut HashSet<PathBuf>,
-            visiting: &mut HashSet<PathBuf>,
-            sorted: &mut Vec<PathBuf>,
-        ) {
-            if visited.contains(path) || visiting.contains(path) {
-                return;
-            }
-            visiting.insert(path.clone());
-            if let Some(module_deps) = deps.get(path) {
-                for dep in module_deps {
-                    topo_visit(dep, deps, visited, visiting, sorted);
-                }
-            }
-            visiting.remove(path);
-            visited.insert(path.clone());
-            sorted.push(path.clone());
-        }
-
-        let mut all: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
-        all.sort();
-        for path in &all {
-            topo_visit(
-                path,
-                &path_to_deps,
-                &mut visited_set,
-                &mut visiting_set,
-                &mut sorted_paths,
-            );
-        }
+        sorted.push(path.clone());
     }
-
-    // Ensure entry module is last
-    if let Some(pos) = sorted_paths.iter().position(|p| *p == entry_path) {
-        sorted_paths.remove(pos);
+    let mut rest: Vec<&PathBuf> = deps.keys().collect();
+    rest.sort();
+    let mut visited = HashSet::new();
+    let mut sorted = Vec::new();
+    visit(entry, deps, &mut visited, &mut sorted);
+    for path in rest {
+        visit(path, deps, &mut visited, &mut sorted);
     }
-    sorted_paths.push(entry_path.clone());
-
-    // Build module list for JS codegen
-    let modules: Vec<(String, perry_hir::Module)> = sorted_paths
-        .iter()
-        .filter_map(|path| {
-            ctx.native_modules
-                .get(path)
-                .map(|m| (m.name.clone(), m.clone()))
-        })
-        .collect();
-
-    // Determine output title from entry filename
-    let title = args
-        .input
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Perry App");
-
-    // Minify by default for web target (--minify flag is auto-enabled)
-    let minify = true;
-    // Bake `perry/system` app-metadata getters into the emitted JS so web
-    // builds resolve the same values as native — without this the JS emit
-    // path falls through to a `console.warn` for the new APIs.
-    let js_app_metadata = perry_codegen_js::AppMetadata {
-        version: ctx.app_metadata.version.clone(),
-        build_number: ctx.app_metadata.build_number,
-        bundle_id: ctx.app_metadata.bundle_id.clone(),
-    };
-    let html = perry_codegen_js::compile_modules_to_html_with_metadata(
-        &modules,
-        title,
-        minify,
-        js_app_metadata,
-    )?;
-
-    // Determine output path
-    let output_path = if let Some(ref out) = args.output {
-        if out.extension().is_none() {
-            out.with_extension("html")
-        } else {
-            out.clone()
-        }
-    } else {
-        let stem = args
-            .input
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("output");
-        PathBuf::from(format!("{}.html", stem))
-    };
-
-    fs::write(&output_path, &html)?;
-
-    let file_size = fs::metadata(&output_path).map(|m| m.len()).unwrap_or(0);
-    match format {
-        OutputFormat::Text => {
-            println!(
-                "Web output: {} ({:.1} KB)",
-                output_path.display(),
-                file_size as f64 / 1024.0
-            );
-        }
-        OutputFormat::Json => {
-            println!(
-                "{{\"output\": \"{}\", \"size\": {}, \"target\": \"web\"}}",
-                output_path.display(),
-                file_size
-            );
-        }
-    }
-
-    Ok(CompileResult {
-        output_path,
-        target: "web".to_string(),
-        bundle_id: None,
-        is_dylib: false,
-        codegen_cache_stats: None,
-        link_cache_stats: None,
-        build_cache_stats: None,
-    })
+    sorted
 }
 
 /// Compile for WebAssembly target: emit WASM binary + JS runtime bridge
@@ -1543,7 +1408,7 @@ pub(super) fn compile_for_wasm(
         .unwrap_or_else(|_| args.input.clone());
 
     // Build topologically sorted module list (same as web target)
-    let mut sorted_paths: Vec<PathBuf> = Vec::new();
+    let mut sorted_paths: Vec<PathBuf>;
     {
         let mut path_to_deps: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
         for (path, hir_module) in &ctx.native_modules {
@@ -1559,41 +1424,7 @@ pub(super) fn compile_for_wasm(
             path_to_deps.insert(path.clone(), deps);
         }
 
-        let mut visited_set: HashSet<PathBuf> = HashSet::new();
-        let mut visiting_set: HashSet<PathBuf> = HashSet::new();
-
-        fn topo_visit_wasm(
-            path: &PathBuf,
-            deps: &HashMap<PathBuf, Vec<PathBuf>>,
-            visited: &mut HashSet<PathBuf>,
-            visiting: &mut HashSet<PathBuf>,
-            sorted: &mut Vec<PathBuf>,
-        ) {
-            if visited.contains(path) || visiting.contains(path) {
-                return;
-            }
-            visiting.insert(path.clone());
-            if let Some(module_deps) = deps.get(path) {
-                for dep in module_deps {
-                    topo_visit_wasm(dep, deps, visited, visiting, sorted);
-                }
-            }
-            visiting.remove(path);
-            visited.insert(path.clone());
-            sorted.push(path.clone());
-        }
-
-        let mut all: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
-        all.sort();
-        for path in &all {
-            topo_visit_wasm(
-                path,
-                &path_to_deps,
-                &mut visited_set,
-                &mut visiting_set,
-                &mut sorted_paths,
-            );
-        }
+        sorted_paths = wasm_init_order(&entry_path, &path_to_deps);
     }
 
     // Ensure entry module is last
@@ -1671,7 +1502,71 @@ pub(super) fn compile_for_wasm(
         bundle_id: None,
         is_dylib: false,
         codegen_cache_stats: None,
-        link_cache_stats: None,
-        build_cache_stats: None,
     })
+}
+
+#[cfg(test)]
+mod wasm_init_order_tests {
+    use super::*;
+
+    fn deps(edges: &[(&str, &[&str])]) -> HashMap<PathBuf, Vec<PathBuf>> {
+        edges
+            .iter()
+            .map(|(module, imports)| {
+                (
+                    PathBuf::from(module),
+                    imports.iter().map(PathBuf::from).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn order(entry: &str, edges: &[(&str, &[&str])]) -> Vec<String> {
+        wasm_init_order(&PathBuf::from(entry), &deps(edges))
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect()
+    }
+
+    // An entry that sorts after the modules it imports still runs them in its
+    // import order: the edition module that configures the app runs first.
+    #[test]
+    fn imports_run_in_the_entrys_source_order_whatever_their_paths() {
+        assert_eq!(
+            order(
+                "/p/web/main.ts",
+                &[
+                    (
+                        "/p/web/main.ts",
+                        &["/p/web/edition.ts", "/p/src/app/main.ts"]
+                    ),
+                    ("/p/web/edition.ts", &[]),
+                    ("/p/src/app/main.ts", &["/p/src/app/ui.ts"]),
+                    ("/p/src/app/ui.ts", &[]),
+                ],
+            ),
+            [
+                "/p/web/edition.ts",
+                "/p/src/app/ui.ts",
+                "/p/src/app/main.ts",
+                "/p/web/main.ts"
+            ]
+        );
+    }
+
+    // A cycle stops where it closes, and modules the entry never reaches still run.
+    #[test]
+    fn cycles_end_and_unreached_modules_follow() {
+        assert_eq!(
+            order(
+                "/p/z.ts",
+                &[
+                    ("/p/z.ts", &["/p/y.ts"]),
+                    ("/p/y.ts", &["/p/z.ts"]),
+                    ("/p/a.ts", &[]),
+                ],
+            ),
+            ["/p/y.ts", "/p/z.ts", "/p/a.ts"]
+        );
+    }
 }

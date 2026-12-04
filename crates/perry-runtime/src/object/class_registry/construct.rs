@@ -34,7 +34,7 @@ pub(crate) fn scan_current_new_target_root_mut(visitor: &mut crate::gc::RuntimeR
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_new_target_value() -> f64 {
     f64::from_bits(CURRENT_NEW_TARGET.with(|value| value.get()))
 }
@@ -44,6 +44,7 @@ pub(crate) use compiled_function::{
     forget_birth_record_of_class, ordinary_compiled_function_has_instance, OrdinaryInstanceof,
 };
 mod builtin;
+pub(crate) use builtin::construct_stream_family;
 pub(in crate::object) use builtin::{
     web_text_construct, web_url_construct, web_webcrypto_construct, web_webfetch_construct,
 };
@@ -63,7 +64,7 @@ pub(crate) use nm_ctors::{
 /// Issue #838 followup (b): construct an instance from a function value.
 /// Function prototype methods live on the function's actual prototype,
 /// which is also the fresh instance's recorded prototype.
-#[no_mangle]
+#[unsafe(no_mangle)]
 // This is a generated-code boundary whose TypeError paths unwind to the
 // caller's JavaScript catch landing pad. A plain `extern "C"` installs an
 // abort-on-unwind guard in the debug/static runtime, so `new <primitive>()`
@@ -82,6 +83,24 @@ unsafe fn construct_function_impl(
     args_len: usize,
     site: *const std::sync::atomic::AtomicU64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
+        func_value, args_ptr, args_len, func_value,
+    ) {
+        return value;
+    }
+    // #10507: an ordinary compiled function is none of the exotic callees
+    // below — a fact of its body, read once from its info. Decided first: a
+    // builtin constructor is no compiled body (`FN_COMPILED_BODY` is codegen's)
+    // and a class entry's value is an object, never a closure, so the order
+    // changes no answer.
+    if let Some(closure) = compiled_function::ordinary_compiled_function_at_site(func_value, site)
+        && let Some(result) = compiled_function::construct_ordinary_compiled_function(
+            func_value, closure, args_ptr, args_len, site,
+        )
+    {
+        return result;
+    }
     if let Some(identity) = super::super::global_this_tables::constructor_identity(func_value) {
         let args = if args_ptr.is_null() {
             &[][..]
@@ -101,15 +120,6 @@ unsafe fn construct_function_impl(
             Some(entry),
             site::capture_slot(site),
         );
-    }
-    // #10507: an ordinary compiled function is none of the exotic callees
-    // below — a fact of its body, read once from its info.
-    if let Some(closure) = compiled_function::ordinary_compiled_function_at_site(func_value, site) {
-        if let Some(result) = compiled_function::construct_ordinary_compiled_function(
-            func_value, closure, args_ptr, args_len, site,
-        ) {
-            return result;
-        }
     }
     // A class value (its function object, or the legacy immediate) constructs
     // its class: decided first, one closure probe, before the exotic arms.
@@ -421,7 +431,7 @@ const _: unsafe extern "C-unwind" fn(f64, *const f64, usize) -> f64 = js_new_fun
 ///
 /// `args_array` is a NaN-boxed Array JSValue (POINTER_TAG). A null/0 handle is
 /// treated as an empty argument list.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_new_function_construct_apply(func_value: f64, args_array: f64) -> f64 {
     let arr_ptr = (args_array.to_bits() & crate::value::POINTER_MASK) as *const crate::ArrayHeader;
     if arr_ptr.is_null() {
@@ -863,8 +873,31 @@ fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
     }
 }
 
-#[no_mangle]
+#[cfg(not(feature = "native-host-objects"))]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_new_function_construct_with_new_target(
+    func_value: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    new_target: f64,
+) -> f64 {
+    new_function_construct_with_new_target_impl(func_value, args_ptr, args_len, new_target)
+}
+
+// Host callback exceptions may cross this generated-code entry.
+#[cfg(feature = "native-host-objects")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_new_function_construct_with_new_target(
+    func_value: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    new_target: f64,
+) -> f64 {
+    new_function_construct_with_new_target_impl(func_value, args_ptr, args_len, new_target)
+}
+
+#[inline(always)]
+unsafe fn new_function_construct_with_new_target_impl(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,
@@ -892,6 +925,12 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
             (combined_args.as_ptr(), combined_args.len())
         };
         return js_new_function_construct_with_new_target(target, ptr, len, resolved_nt);
+    }
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
+        func_value, args_ptr, args_len, nt,
+    ) {
+        return value;
     }
     if nt.to_bits() == func_value.to_bits() {
         return js_new_function_construct(func_value, args_ptr, args_len);
@@ -951,9 +990,31 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
                 | BuiltinConstructorIdentity::ReadableByteStreamController
                 | BuiltinConstructorIdentity::ReadableStreamBYOBReader
                 | BuiltinConstructorIdentity::ReadableStreamBYOBRequest
+                | BuiltinConstructorIdentity::WritableStreamDefaultController
+                | BuiltinConstructorIdentity::WritableStreamDefaultWriter
+                | BuiltinConstructorIdentity::TransformStreamDefaultController
                 | BuiltinConstructorIdentity::MessagePort
                 | BuiltinConstructorIdentity::Storage
         ) {
+            // A subclass of a constructible stream family: the instance is an
+            // ordinary object born from newTarget (its prototype, its class)
+            // that holds the acquired reader/writer handle.
+            if builtin::is_constructible_stream_family(identity)
+                && nt.to_bits() != func_value.to_bits()
+            {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let nt = scope.root_nanbox_f64(nt);
+                let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+                let proto = new_target_custom_object_prototype(nt.get_nanbox_f64());
+                let receiver = scope
+                    .root_nanbox_f64(ordinary_object_from_new_target(nt.get_nanbox_f64(), proto));
+                let values: Vec<_> = args.iter().map(|h| h.get_nanbox_f64()).collect();
+                return builtin::construct_stream_family(
+                    identity,
+                    &values,
+                    receiver.get_nanbox_f64(),
+                );
+            }
             if let Some(result) = builtin::construct(identity, func_value, args) {
                 return result;
             }
@@ -979,7 +1040,13 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
                     | BuiltinConstructorIdentity::BigInt64Array
                     | BuiltinConstructorIdentity::BigUint64Array
             );
-            let deferred = typed || identity == BuiltinConstructorIdentity::MessageEvent;
+            let deferred = typed
+                || matches!(
+                    identity,
+                    BuiltinConstructorIdentity::MessageEvent
+                        | BuiltinConstructorIdentity::CloseEvent
+                        | BuiltinConstructorIdentity::ErrorEvent
+                );
             let proto = if deferred {
                 None
             } else {
@@ -1079,6 +1146,7 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
     let prev_current_new_target = CURRENT_NEW_TARGET.with(|value| value.replace(nt.to_bits()));
     let prev_current_new_target_handle = scope.root_nanbox_u64(prev_current_new_target);
     let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+    crate::object::set_construct_callee(func_handle.get_nanbox_f64());
     let result = crate::closure::native_call_value_this(
         func_handle.get_nanbox_f64(),
         crate::closure::JsThis::from_f64(inst_handle.get_nanbox_f64()),

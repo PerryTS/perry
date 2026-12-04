@@ -792,6 +792,9 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
         typed_kind
     );
     match (module_name, method_name) {
+        ("crypto", "randomBytes") => {
+            super::native_module_crypto_random::random_bytes_call(arg(0), arg(1), args_len as usize)
+        }
         ("crypto", "randomFillSync") if args_len >= 1 => {
             super::native_module_crypto_random::random_fill_sync(arg(0), arg(1), arg(2))
         }

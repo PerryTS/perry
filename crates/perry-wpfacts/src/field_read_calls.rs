@@ -17,9 +17,9 @@
 //!    (b) every copy of F's element read has only program Array tokens as
 //!    its receiver (no primitive, ⊤ or marker): the base is never nullish or
 //!    a proxy;
-//!    (c) no unit solved a native-prototype or global write, and interpreted
-//!    code cannot run, so no index accessor sits on the arrays' prototype
-//!    chain;
+//!    (c) no unit solved a native-prototype or global write, so no index accessor sits on the
+//!    arrays' prototype chain (interpreted code writes none, owner rule
+//!    2026-11-29);
 //!    (d) no `defineProperty` of an element or named key on those arrays.
 //!
 //! The caller's receivers flow into F's `this` (1), so they are a subset of
@@ -37,8 +37,8 @@
 
 use crate::bindings::{arr_rep, owner_metadata_written, ArrRep, ModuleBindings};
 use crate::derive::{SiteFacts, Verdict};
-use crate::gen::Gen;
 use crate::model::{TokKind, TOP};
+use crate::r#gen::Gen;
 use perry_hir::{Expr, LogicalOp, Stmt};
 
 /// The primitive literal `L` of `?? L`. A Number is its f64 bits.
@@ -162,8 +162,7 @@ fn method(m: &perry_hir::Module, func_id: u32) -> Option<&perry_hir::Function> {
         .find(|f| f.id == func_id)
 }
 
-/// Fill `ModuleBindings::field_read_calls` (module docs). `interpreted`:
-/// interpreted code can run (`ProgramFacts::interp_guard`). `sabotage`: the
+/// Fill `ModuleBindings::field_read_calls` (module docs). `sabotage`: the
 /// negative control `PERRY_FACTS_SABOTAGE=fieldreadcall` drops conditions
 /// 1, 4 and 5 (the shape and argument count still hold). `floor_sabotage`:
 /// the negative control `PERRY_FACTS_SABOTAGE=arrb1` claims `in_floor` for
@@ -172,13 +171,12 @@ pub(crate) fn collect(
     g: &Gen<'_>,
     sites: &[SiteFacts],
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: bool,
     floor_sabotage: bool,
 ) {
     let m = &g.m;
     // 5c.
-    if !sabotage && (m.aborted || interpreted || !m.native_writes.is_empty()) {
+    if !sabotage && (m.aborted || !m.native_writes.is_empty()) {
         return;
     }
     // 4: F's field read, by (module, byte offset, key).

@@ -1,0 +1,1 @@
+Runtime manifest: adds the `host-surface-v1` manifest format (types, loader, validation, JSON Schema, realm operands for replaces, global and spread) describing what a host provides to a program, per provider and per target. No behavior change without a manifest.

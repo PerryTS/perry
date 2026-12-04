@@ -39,6 +39,8 @@ pub(crate) fn lower_let(
             ctx.for_in_keys_locals.insert(id, *recv);
         }
     }
+    // DYNP2 R4: the receiver copy and the loop key a body `o[k]` names.
+    crate::expr::logical_collections::for_in_slot::note_let(ctx, id, init, immutable);
     for state in ctx
         .receiver_descriptors
         .byte_receiver_binding(id, immutable)
@@ -320,7 +322,7 @@ pub(crate) fn lower_let(
                     .then_some(perry_hir::types::Type::Number)
             })
             .unwrap_or_else(|| ty.clone())
-    } else if matches!(ty, perry_hir::types::Type::Array(ref elem) if matches!(**elem, perry_hir::types::Type::Any))
+    } else if matches!(ty, perry_hir::types::Type::Array(elem) if matches!(**elem, perry_hir::types::Type::Any))
     {
         // Also refine Array<Any> when the init provides more
         // specific element type info. Object.keys() returns
@@ -929,6 +931,11 @@ pub(crate) fn lower_let(
                 })?;
                 if let Some(slot) = field_slots.get(key).cloned() {
                     ctx.block().store(DOUBLE, &v, &slot);
+                    // The field slot is a second holder of a string value:
+                    // end its sole-owner state.
+                    if crate::expr::store_may_alias_local_string(ctx, value_expr) {
+                        crate::expr::emit_string_addref_if_heap_string(ctx, &v);
+                    }
                     // #6968: the field alloca is this heap value's only
                     // reference — there is no object for #6951/#6972's
                     // handle rooting to cover — so bind it as a precise root.

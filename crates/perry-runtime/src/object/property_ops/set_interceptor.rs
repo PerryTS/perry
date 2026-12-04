@@ -4,6 +4,21 @@
 use super::*;
 
 pub(crate) fn set_interceptor(target: f64, key: f64, value: f64, receiver: f64) -> Option<bool> {
+    // ChainDesc: an ordinary receiver whose layout proves the key absent asks
+    // its [[Prototype]]'s desc once; what it does not settle walks below.
+    if target.to_bits() == receiver.to_bits() {
+        use crate::object::layout_probe::chain_glue::{
+            inherited_store_answer_for_key, StoreAnswer,
+        };
+        match unsafe { inherited_store_answer_for_key(receiver.to_bits(), key.to_bits()) } {
+            Some(StoreAnswer::Setter(setter_bits)) => {
+                return Some(call_setter_with_receiver(setter_bits, receiver, value));
+            }
+            Some(StoreAnswer::Reject) => return Some(false),
+            Some(StoreAnswer::Add) => return None,
+            Some(StoreAnswer::Walk(_)) | None => {}
+        }
+    }
     let mut current = target;
     // Bounded by the chain, not a hop count: past 64 hops a store on a deep
     // `Object.create` chain was refused (#12698; silent in sloppy code,
@@ -68,8 +83,15 @@ pub(crate) fn set_interceptor(target: f64, key: f64, value: f64, receiver: f64) 
                     // Ordinary key on a TA in the chain: stop the walk (Perry's
                     // TA prototype methods are served natively, not as data
                     // descriptors visible to `own_set_descriptor`) and define
-                    // on the receiver.
+                    // on the receiver. A native typed owner has a real
+                    // creation-realm chain: consult its own/inherited
+                    // descriptors below before defining on the receiver.
                     None => {
+                        #[cfg(feature = "native-host-objects")]
+                        if !crate::gc::host_active() {
+                            return None;
+                        }
+                        #[cfg(not(feature = "native-host-objects"))]
                         return None;
                     }
                 }

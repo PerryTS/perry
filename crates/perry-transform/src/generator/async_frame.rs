@@ -445,7 +445,7 @@ mod tests {
         for alias in [false, true] {
             let mut m = fixture();
             if alias {
-                m.init.push(Stmt::Let {
+                m.init.push(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 90,
                     name: "alias".into(),
@@ -493,6 +493,7 @@ mod tests {
                 }
                 2 => m.functions[0].is_strict = false,
                 _ => m.functions[0].body.push(Stmt::Expr(Expr::Closure {
+                    type_params: Vec::new(),
                     byte_offset: 0,
                     func_id: 9,
                     params: vec![],
@@ -553,7 +554,7 @@ mod tests {
                 unreachable!()
             };
             m.init = vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 90,
                     name: "arbitrary_source_name".into(),
@@ -565,7 +566,7 @@ mod tests {
             ];
             match mode {
                 1 => m.init.push(Stmt::Return(Some(Expr::LocalGet(90)), 0)),
-                2 => m.init.push(Stmt::Let {
+                2 => m.init.push(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 91,
                     name: "alias".into(),

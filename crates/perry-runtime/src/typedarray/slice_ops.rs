@@ -9,7 +9,7 @@ use std::ptr;
 // (reduce/reduceRight/copyWithin/set_from/findIndex live elsewhere — added separately.)
 /// `ta.join(sep?)` — Number→String each element (Node formatting), joined by
 /// `sep` (default ","). Returns a heap StringHeader.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_join(
     ta: *const TypedArrayHeader,
     separator: *const crate::string::StringHeader,
@@ -52,7 +52,7 @@ pub extern "C" fn js_typed_array_join(
 
 /// `ta.join(sepValue)` — NaN-boxed-separator entry point mirroring
 /// `js_array_join_value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_join_value(
     ta: *const TypedArrayHeader,
     separator_value: f64,
@@ -72,7 +72,7 @@ pub extern "C" fn js_typed_array_join_value(
 
 /// `ta.slice(start, end?)` — returns a NEW same-kind TypedArray with the
 /// selected elements. Mirrors `js_array_slice` index normalization.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_slice(
     ta: *const TypedArrayHeader,
     start: i32,
@@ -120,7 +120,7 @@ pub extern "C" fn js_typed_array_slice(
 }
 
 /// `ta.reverse()` — in-place reversal; returns the same typed array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_reverse(ta: *mut TypedArrayHeader) -> *mut TypedArrayHeader {
     let ta = clean_ta_ptr(ta as *const TypedArrayHeader) as *mut TypedArrayHeader;
     if ta.is_null() {
@@ -161,7 +161,7 @@ unsafe fn validate_fill_receiver(ta: *const TypedArrayHeader) {
 /// against the length seen at entry, then the receiver is validated again
 /// and the end is clamped to its current length. The elements are written
 /// in the array's own element width with the one `store_raw` conversion.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_fill(
     ta: *mut TypedArrayHeader,
     value: f64,
@@ -268,7 +268,7 @@ pub extern "C" fn js_typed_array_fill(
 /// COPIES the selected range. (Perry materializes rather than aliasing the
 /// backing store; observationally identical for reads and independent writes
 /// of the common cases #3148 targets.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_subarray(
     ta: *const TypedArrayHeader,
     has_begin: i32,

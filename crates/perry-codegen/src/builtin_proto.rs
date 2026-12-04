@@ -284,7 +284,7 @@ pub(crate) fn lower_namespace_guard(
     // intrinsic is that member's call), else the generic call. No test.
     if ctx.wpfacts.namespace_pair_arms {
         if let Some(callee) = pair_callee(ns, generic) {
-            if !ctx.wpfacts.interp_guard && native_member_proven(ctx, callee) {
+            if native_member_proven(ctx, callee) {
                 return crate::expr::lower_expr(ctx, fast);
             }
             return match compact_generic(ns, generic) {
@@ -354,31 +354,6 @@ pub(crate) fn lower_namespace_guard(
         DOUBLE,
         &[(&generic_val, &generic_after), (&fast_val, &fast_after)],
     ))
-}
-
-/// What a direct-call site has proven about its receiver — the input of the
-/// ONE pristine-receiver guard ([`emit_pristine_receiver`]): its KIND (HIR
-/// fold, type, NaN-box tag, header type byte), so its methods are `family`'s
-/// builtins while `Pristine(family)` holds. The check is one load and one
-/// loads and one compare: Leaf, NoCollect, NoThrow.
-#[allow(dead_code)]
-pub(crate) enum PristineReceiverFact {
-    Intrinsic(BuiltinProto),
-}
-
-/// `i1`: true when the fact HOLDS (the direct body is admitted). Emits no
-/// call besides the `llvm.expect` hint on the intrinsic test.
-#[allow(dead_code)]
-pub(crate) fn emit_pristine_receiver(
-    ctx: &mut crate::expr::FnCtx<'_>,
-    fact: &PristineReceiverFact,
-) -> String {
-    match fact {
-        PristineReceiverFact::Intrinsic(family) => {
-            let patched = emit_patched_test(ctx, *family);
-            ctx.block().xor(I1, &patched, "true")
-        }
-    }
 }
 
 /// Contract mode (decision 129 §4.5): with `PERRY_CHECK_CONTRACTS` set at

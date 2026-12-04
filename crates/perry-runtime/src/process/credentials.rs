@@ -10,7 +10,7 @@ use crate::string::StringHeader;
 use crate::value::JSValue;
 
 /// POSIX credential accessors (#1408). On non-unix targets each returns 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_getuid() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -42,7 +42,7 @@ pub extern "C" fn js_process_getuid() -> f64 {
         }
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_geteuid() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -74,7 +74,7 @@ pub extern "C" fn js_process_geteuid() -> f64 {
         }
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_getgid() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -106,7 +106,7 @@ pub extern "C" fn js_process_getgid() -> f64 {
         }
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_getegid() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -208,7 +208,7 @@ fn validate_credential_id(value: f64) -> Option<u32> {
     Some(n as u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_setuid(uid: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("setuid");
     let id = validate_credential_id(uid);
@@ -226,7 +226,7 @@ pub extern "C" fn js_process_setuid(uid: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_seteuid(uid: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("seteuid");
     let id = validate_credential_id(uid);
@@ -244,7 +244,7 @@ pub extern "C" fn js_process_seteuid(uid: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_setgid(gid: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("setgid");
     let id = validate_credential_id(gid);
@@ -262,7 +262,7 @@ pub extern "C" fn js_process_setgid(gid: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_setegid(gid: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("setegid");
     let id = validate_credential_id(gid);
@@ -284,7 +284,7 @@ pub extern "C" fn js_process_setegid(gid: f64) {
 /// supplementary GID list with the IDs from a JS number array. Each non-
 /// finite / out-of-range / non-numeric entry is silently skipped. On
 /// non-unix targets this is a no-op (#2135).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_setgroups(groups: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("setgroups");
     let arr_jsval = JSValue::from_bits(groups.to_bits());
@@ -324,7 +324,7 @@ pub extern "C" fn js_process_setgroups(groups: f64) {
 /// string + numeric extra_gid form via `libc::initgroups`; numeric user
 /// or non-string first argument silently no-ops. Non-unix targets no-op
 /// entirely (#2135).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_initgroups(user: f64, extra_gid: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("initgroups");
     #[cfg(unix)]
@@ -365,7 +365,7 @@ pub extern "C" fn js_process_initgroups(user: f64, extra_gid: f64) {
 /// targets returns an empty array (Node throws there, but Perry's existing
 /// `getuid`/etc. family already returns `0` rather than throwing on
 /// Windows, so matching that shape keeps the surface consistent). #2135.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_getgroups() -> f64 {
     #[cfg(unix)]
     let gids: Vec<u32> = unsafe {

@@ -16,7 +16,7 @@ static PROP_FETCH: Hook<PropertyArm> = Hook::empty();
 static PROP_CRYPTO: Hook<PropertyArm> = Hook::empty();
 
 /// Dispatch a property access on a handle-based object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_handle_property_dispatch(
     handle: i64,
     property_name_ptr: *const u8,
@@ -418,9 +418,6 @@ unsafe fn prop_fetch(handle: i64, property_name: &str) -> Option<f64> {
             return Some(v);
         }
         if let Some(v) = crate::fetch::dispatch_response_property(handle as usize, property_name) {
-            return Some(v);
-        }
-        if let Some(v) = crate::fetch::dispatch_headers_property(handle as usize, property_name) {
             return Some(v);
         }
         if let Some(v) = crate::fetch::dispatch_form_data_property(handle as usize, property_name) {

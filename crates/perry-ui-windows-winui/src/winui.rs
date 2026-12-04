@@ -150,7 +150,7 @@ pub mod bootstrap {
         type HModule = *mut core::ffi::c_void;
         type FarProc = *const core::ffi::c_void;
 
-        extern "system" {
+        unsafe extern "system" {
             fn LoadLibraryW(name: *const u16) -> HModule;
             fn GetProcAddress(module: HModule, name: *const u8) -> FarProc;
             fn FreeLibrary(module: HModule) -> i32;
@@ -299,7 +299,7 @@ pub mod backend {
 /// when `PERRY_WINUI_DIAG` is set. It must never panic — it runs before `main`.
 #[cfg(target_os = "windows")]
 #[used]
-#[link_section = ".CRT$XCU"]
+#[unsafe(link_section = ".CRT$XCU")]
 static PERRY_WINUI_STARTUP: extern "C" fn() = perry_winui_startup;
 
 #[cfg(target_os = "windows")]

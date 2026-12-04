@@ -286,6 +286,9 @@ pub(crate) fn malloc_state_slot_index() -> u32 {
 }
 
 pub fn gc_malloc(size: usize, obj_type: u8) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    if let Some(payload) = super::host_allocate(size, 8, obj_type) { return payload; }
+
     let total = GC_HEADER_SIZE + size;
     // Checked before anything is reserved: see `gc_header_size_word`.
     let size_word = super::gc_header_size_word(total);
@@ -350,6 +353,11 @@ pub fn gc_malloc(size: usize, obj_type: u8) -> *mut u8 {
 /// `sizes` contains the *payload* size for each object (excluding GcHeader).
 /// Returns a Vec of user pointers (past the header), one per entry.
 pub fn gc_malloc_batch(sizes: &[usize], obj_type: u8) -> Vec<*mut u8> {
+    #[cfg(feature = "external-gc")]
+    if super::host_active() {
+        return sizes.iter().map(|&size| super::host_allocate(size, 8, obj_type).unwrap()).collect();
+    }
+
     gc_check_trigger(); // once, not N times
 
     let n = sizes.len();
@@ -636,6 +644,12 @@ pub(crate) fn gc_malloc_header_is_local(header: *const GcHeader) -> bool {
 /// If the pointer was freed by GC or is arena-allocated, falls back to
 /// fresh allocation to prevent SIGABRT from invalid realloc.
 pub fn gc_realloc(old_user_ptr: *mut u8, new_payload_size: usize) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    if super::host_active() {
+        if old_user_ptr.is_null() { return super::host_allocate(new_payload_size, 8, GC_TYPE_STRING).unwrap(); }
+        return super::host_reallocate(old_user_ptr, new_payload_size).unwrap();
+    }
+
     if old_user_ptr.is_null() {
         // Graceful fallback: allocate fresh instead of panicking
         return gc_malloc(new_payload_size, GC_TYPE_STRING);

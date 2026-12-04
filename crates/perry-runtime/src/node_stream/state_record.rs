@@ -91,6 +91,9 @@ stream_slots! {
     Ended,
     /// An emitter's `captureRejections` flag (node's `this[kCapture]`).
     CaptureRejections,
+    /// node's `kShapeMode`: `EventEmitter.init` found a preset `_events`, so a
+    /// removed listener leaves its key, `undefined`; `removeAllListeners` ends it.
+    ShapeMode,
     Disturbed,
     PipeNoEnd,
     PipeEndPending,
@@ -576,11 +579,11 @@ pub(crate) fn test_read_inert_slot(stream: f64) -> f64 {
 }
 
 /// Binding access to HTTP response state through the existing traced record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_state_get(owner: f64) -> f64 {
     read_slot(owner, Slot::HttpResponseState).unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_state_set(owner: f64, state: f64) {
     write_slot(owner, Slot::HttpResponseState, state);
 }

@@ -24,8 +24,9 @@
 //!    nowhere else — the inliner's default-parameter expansion after a
 //!    supplied argument;
 //! 2. finds `let f = <arrow literal>` where the arrow is synchronous, has
-//!    only plain parameters, none of which the body writes, no mutable
-//!    captures, no `new.target` capture, and a single `return <expr>` body,
+//!    only plain parameters, none of which the body writes, declares no type
+//!    parameters, has no mutable captures and no `new.target` capture, and a
+//!    single `return <expr>` body,
 //!    and where every use of `f` in the rest of the list is a direct call
 //!    with exactly the declared number of stable arguments;
 //! 3. replaces each such call with the arrow's return expression, parameters
@@ -240,6 +241,7 @@ fn arrow_candidate(
 ) -> Option<(LocalId, Vec<LocalId>, Expr)> {
     let Expr::Closure {
         params,
+        type_params,
         body,
         captures,
         mutable_captures,
@@ -253,6 +255,9 @@ fn arrow_candidate(
         return None;
     };
     if !*is_arrow
+        // The inlined body would name the arrow's own `T` where only the
+        // enclosing function's type parameters are in scope.
+        || !type_params.is_empty()
         || *is_async
         || *is_generator
         || *captures_new_target
@@ -814,6 +819,7 @@ mod tests {
 
     fn arrow(func_id: u32, params: Vec<Param>, ret: Expr, captures_this: bool) -> Expr {
         Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id,
             params,
@@ -879,7 +885,7 @@ mod tests {
     #[test]
     fn inlines_a_called_arrow_local_and_drops_its_dead_default_guard() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "exists".into(),
@@ -922,7 +928,7 @@ mod tests {
     #[test]
     fn rewrites_calls_inside_nested_statement_lists() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "exists".into(),
@@ -967,7 +973,7 @@ mod tests {
     fn follows_copy_aliases_of_the_callback_and_removes_them() {
         const ALIAS: LocalId = 20;
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "exists".into(),
@@ -983,7 +989,7 @@ mod tests {
             guard(F, arrow(69, vec![], Expr::Bool(true), false)),
             Stmt::DoWhile {
                 body: vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: ALIAS,
                         name: "exists".into(),
@@ -1022,7 +1028,7 @@ mod tests {
     #[test]
     fn a_non_call_use_keeps_the_closure() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1046,6 +1052,41 @@ mod tests {
         assert_eq!(format!("{stmts:?}"), format!("{before:?}"));
     }
 
+    /// Inlining would leave the arrow's own `T` unbound in the caller, where
+    /// the enclosing function's specialization substitutes its own `T`.
+    #[test]
+    fn a_generic_arrow_keeps_its_type_parameters() {
+        let mut generic = arrow(1, vec![param(P, "x")], Expr::LocalGet(P), false);
+        if let Expr::Closure { type_params, .. } = &mut generic {
+            type_params.push(perry_hir::types::TypeParam {
+                name: "T".into(),
+                constraint: None,
+                default: None,
+            });
+        }
+        let mut stmts = vec![
+            Stmt::Let { lexical: false,
+                byte_offset: 0,
+                id: F,
+                name: "f".into(),
+                ty: Type::Any,
+                mutable: false,
+                init: Some(generic),
+            },
+            Stmt::Expr(Expr::Call {
+                byte_end: 0,
+                callee: Box::new(Expr::LocalGet(F)),
+                args: vec![Expr::Integer(1)],
+                type_args: vec![Type::Number],
+                byte_offset: 0,
+            }),
+        ];
+        let before = stmts.clone();
+        let mut next = 100;
+        reduce(&mut stmts, &mut next);
+        assert_eq!(format!("{stmts:?}"), format!("{before:?}"));
+    }
+
     #[test]
     fn a_forward_capture_keeps_the_later_initializer() {
         let mut earlier = arrow(2, Vec::new(), call_local(F, vec![Expr::Integer(1)]), false);
@@ -1061,7 +1102,7 @@ mod tests {
         let mut stmts = vec![
             Stmt::PreallocateTdzBoxes(vec![F]),
             Stmt::Expr(earlier),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "later".into(),
@@ -1081,7 +1122,7 @@ mod tests {
         let mut stmts = vec![
             Stmt::PreallocateTdzBoxes(vec![F]),
             Stmt::Expr(call_local(F, vec![Expr::Integer(1)])),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "later".into(),
@@ -1100,7 +1141,7 @@ mod tests {
     fn a_non_trivial_argument_or_a_capture_by_a_nested_closure_is_declined() {
         // Non-trivial argument: the arrow would duplicate or reorder effects.
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1117,7 +1158,7 @@ mod tests {
 
         // Captured by a nested closure that calls it later.
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1127,6 +1168,7 @@ mod tests {
             },
             Stmt::Return(
                 Some(Expr::Closure {
+                    type_params: Vec::new(),
                     byte_offset: 0,
                     func_id: 2,
                     params: vec![],
@@ -1155,7 +1197,7 @@ mod tests {
     #[test]
     fn a_guard_on_a_reassigned_binding_stays() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "n".into(),
@@ -1182,7 +1224,7 @@ mod tests {
     #[test]
     fn keeps_the_let_when_a_call_has_a_different_arity() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "e485".into(),
@@ -1202,7 +1244,7 @@ mod tests {
     #[test]
     fn keeps_the_let_when_a_call_passes_fewer_arguments() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1219,7 +1261,7 @@ mod tests {
     }
 
     fn let_f(init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: F,
             name: "f".into(),

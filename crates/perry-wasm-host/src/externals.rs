@@ -4,7 +4,7 @@ use super::*;
 
 /// Return an opaque, store-stable handle for an instance export. It is used
 /// when another WebAssembly instance imports that JS-visible export.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_export_extern(
     inst: *mut WasmInstanceHandle,
     name: *const c_char,
@@ -25,7 +25,7 @@ pub extern "C" fn perry_wasm_host_instance_export_extern(
 
 /// Construct a standalone mutable/immutable numeric WebAssembly.Global in
 /// this worker's shared store.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_global_new(kind: u8, mutable: i32, bits: u64) -> *mut c_void {
     let value = match kind {
         WASM_VAL_KIND_I32 => Val::I32(bits as u32 as i32),
@@ -49,7 +49,7 @@ pub extern "C" fn perry_wasm_host_global_new(kind: u8, mutable: i32, bits: u64) 
     .unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_global_get(
     handle: *mut c_void,
     out_kind: *mut u8,
@@ -74,7 +74,7 @@ pub extern "C" fn perry_wasm_host_global_get(
     .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_global_set(handle: *mut c_void, kind: u8, bits: u64) -> i32 {
     let Some(Extern::Global(global)) = extern_from_handle(handle) else {
         return 0;
@@ -83,7 +83,7 @@ pub extern "C" fn perry_wasm_host_global_set(handle: *mut c_void, kind: u8, bits
     with_host_runtime(|runtime| global.set(&mut runtime.store, value).is_ok() as i32).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_memory_new(initial: u32, maximum: u32) -> *mut c_void {
     let maximum = (maximum != u32::MAX).then_some(maximum);
     let ty = MemoryType::new(initial, maximum);
@@ -95,7 +95,7 @@ pub extern "C" fn perry_wasm_host_memory_new(initial: u32, maximum: u32) -> *mut
     .unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_memory_span(handle: *mut c_void, out_len: *mut usize) -> *mut u8 {
     if !out_len.is_null() {
         unsafe { *out_len = 0 };
@@ -112,7 +112,7 @@ pub extern "C" fn perry_wasm_host_memory_span(handle: *mut c_void, out_len: *mut
     .unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_memory_grow(handle: *mut c_void, delta: u32) -> i64 {
     let Some(Extern::Memory(memory)) = extern_from_handle(handle) else {
         return -1;
@@ -126,7 +126,7 @@ pub extern "C" fn perry_wasm_host_memory_grow(handle: *mut c_void, delta: u32) -
     .unwrap_or(-1)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_table_new(
     element_kind: u8,
     initial: u32,
@@ -175,7 +175,7 @@ pub(crate) fn table_value_for_store(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_table_len(handle: *mut c_void) -> usize {
     let Some(table) = table_from_handle(handle) else {
         return usize::MAX;
@@ -184,7 +184,7 @@ pub extern "C" fn perry_wasm_host_table_len(handle: *mut c_void) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_table_get(
     handle: *mut c_void,
     index: usize,
@@ -225,7 +225,7 @@ pub extern "C" fn perry_wasm_host_table_get(
     .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_table_set(
     handle: *mut c_void,
     index: usize,
@@ -246,7 +246,7 @@ pub extern "C" fn perry_wasm_host_table_set(
     .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_table_grow(
     handle: *mut c_void,
     delta: usize,
@@ -278,7 +278,7 @@ pub extern "C" fn perry_wasm_host_table_grow(
     .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_func_arity(handle: *mut c_void) -> usize {
     let Some(Extern::Func(function)) = extern_from_handle(handle) else {
         return usize::MAX;
@@ -288,7 +288,7 @@ pub extern "C" fn perry_wasm_host_func_arity(handle: *mut c_void) -> usize {
 
 /// Invoke a function obtained from a funcref table. This is the generic
 /// counterpart to the instance-export fast path in `lib.rs`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wasm_host_func_call(
     handle: *mut c_void,

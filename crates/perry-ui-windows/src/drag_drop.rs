@@ -48,7 +48,7 @@ use std::sync::Once;
 // Windows drag/drop implementation; gate them so non-Windows hosts don't warn
 // about unused items.
 #[cfg(target_os = "windows")]
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -699,7 +699,7 @@ mod imp {
 /// Register `widget` as a drop destination. `callback` (a NaN-boxed closure)
 /// is invoked with a `{ text?, files?, urls? }` object describing the payload
 /// when text, files, or URLs are dropped onto the widget.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
     #[cfg(target_os = "windows")]
     {
@@ -719,7 +719,7 @@ pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
 
 /// Register `widget` as a drag source offering plain text. `provider` (a
 /// NaN-boxed closure) returns the text payload when a drag begins.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
     #[cfg(target_os = "windows")]
     {
@@ -739,7 +739,7 @@ pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
 
 /// Register `widget` as a drag source offering a file. `provider` returns the
 /// absolute path of the file to carry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
     #[cfg(target_os = "windows")]
     {
@@ -759,7 +759,7 @@ pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
 
 /// Register `widget` as a drag source offering a web URL. `provider` returns
 /// the URL string to carry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
     #[cfg(target_os = "windows")]
     {

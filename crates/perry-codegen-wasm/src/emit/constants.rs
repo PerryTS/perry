@@ -6,6 +6,9 @@
 
 use super::*;
 
+/// The value of `__platform__` on the web target (docs/src/platforms/overview.md).
+pub(super) const WEB_PLATFORM_ID: f64 = 5.0;
+
 #[derive(Clone)]
 pub(super) enum EnumResolvedValue {
     Number(f64),
@@ -15,12 +18,6 @@ pub(super) enum EnumResolvedValue {
 /// Helper: create an F64Const instruction from raw f64 bits
 pub(super) fn f64_const(val: f64) -> Instruction<'static> {
     Instruction::F64Const(Ieee64::from(val))
-}
-
-/// Helper: create an F64Const instruction from NaN-boxed tag bits (kept for potential future use)
-#[allow(dead_code)]
-pub(super) fn f64_const_bits(bits: u64) -> Instruction<'static> {
-    Instruction::F64Const(Ieee64::from(f64::from_bits(bits)))
 }
 
 // NaN-boxing constants (must match perry-runtime and wasm_runtime.js)

@@ -35,7 +35,7 @@ fn null() -> f64 {
     not(target_os = "android")
 ))]
 fn bind_handle_method(handle: i64, name: &'static [u8]) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,
@@ -281,7 +281,7 @@ pub(crate) unsafe fn dispatch_external_block_list_method(
 
     let result = match method {
         "addAddress" | "addRange" | "addSubnet" | "check" => {
-            extern "C-unwind" {
+            unsafe extern "C-unwind" {
                 fn js_native_call_method(
                     object: f64,
                     method_name: *const i8,

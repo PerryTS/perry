@@ -68,7 +68,7 @@ fn create_hmac(alg: &str) -> Expr {
 }
 
 fn let_h(id: u32, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: "h".into(),
@@ -233,7 +233,7 @@ fn jwa_sequence_shape_is_rewritten() {
     // var hmac = createHmac(alg, key); var sig = (hmac.update(x), hmac.digest('base64'));
     let body = vec![
         let_h(2, create_hmac("sha256")),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "sig".into(),
@@ -303,7 +303,7 @@ fn returned_hash_escapes() {
 fn copy_escapes() {
     let body = vec![
         let_h(2, create_hash("sha1")),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "c".into(),
@@ -332,7 +332,7 @@ fn update_result_used_as_a_value_escapes() {
     // const r = h.update(x) aliases the object.
     let body = vec![
         let_h(2, create_hash("sha1")),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "r".into(),
@@ -348,6 +348,7 @@ fn update_result_used_as_a_value_escapes() {
 #[test]
 fn hash_captured_by_a_closure_escapes() {
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 9,
         params: vec![],
@@ -463,6 +464,7 @@ fn module_init_nested_var_keeps_the_handle() {
 
 fn closure(func_id: u32, params: Vec<Param>, body: Vec<Stmt>, captures: Vec<u32>) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id,
         params,
@@ -482,7 +484,7 @@ fn closure(func_id: u32, params: Vec<Param>, body: Vec<Stmt>, captures: Vec<u32>
 }
 
 fn plain_let(id: u32, name: &str, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.into(),

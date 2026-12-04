@@ -135,7 +135,7 @@ pub(super) unsafe fn wrap_algo_name(algo_bits: u64) -> Option<String> {
 /// Returns a Uint8Array of the wrapped key bytes. Errors (unsupported
 /// format, missing IV for AES-GCM, key-length mismatch) resolve to
 /// undefined so the caller's `await` rejects with a TypeError.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_wrap_key(
     format_bits: f64,
     key_bits: f64,
@@ -346,9 +346,9 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let public_key = match RsaPublicKey::from_public_key_der(&wrapping_key_bytes) {
-            Ok(k) => k,
-            Err(_) => return reject_with_dom_exception("OperationError", "The operation failed"),
+        let public_key = match rsa_public_key_from_spki_der(&wrapping_key_bytes) {
+            Some(k) => k,
+            None => return reject_with_dom_exception("OperationError", "The operation failed"),
         };
         match rsa_oaep_encrypt(wrapping_mat.hash, &public_key, &key_bytes) {
             Some(c) => c,
@@ -368,7 +368,7 @@ pub unsafe extern "C" fn js_webcrypto_wrap_key(
 /// Buffer + registered with `unwrappedKeyAlgorithm` (currently
 /// AES-GCM) so subsequent `encrypt`/`decrypt` calls find the right
 /// `CryptoKeyMaterial`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_unwrap_key(
     format_bits: f64,
     wrapped_key_bits: f64,

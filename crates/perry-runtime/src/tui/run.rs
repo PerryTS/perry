@@ -62,7 +62,7 @@ fn run_frames(mut frame: impl FnMut()) {
 ///      - Otherwise sleep ~16 ms (≈60 fps polling cap).
 ///      - Exit when EXIT_FLAG is set.
 ///   4. Restore cooked-mode termios, cursor and the primary screen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_run(component: i64) -> f64 {
     if component == 0 {
         return f64::from_bits(JSValue::undefined().bits());

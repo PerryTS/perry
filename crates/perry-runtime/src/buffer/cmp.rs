@@ -17,7 +17,7 @@ pub fn unbox_buffer_ptr(bits: u64) -> usize {
 }
 
 /// Compare two buffers for equality
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_equals(
     buf1_ptr: *const BufferHeader,
     buf2_ptr: *const BufferHeader,
@@ -42,7 +42,7 @@ pub extern "C" fn js_buffer_equals(
 
 /// Lexicographic compare of two buffers (Buffer.compare semantics).
 /// Returns -1, 0, or 1 (i32).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_compare(a: *const BufferHeader, b: *const BufferHeader) -> i32 {
     let pa = unbox_buffer_ptr(a as u64) as *const BufferHeader;
     let pb = unbox_buffer_ptr(b as u64) as *const BufferHeader;
@@ -66,7 +66,7 @@ pub extern "C" fn js_buffer_compare(a: *const BufferHeader, b: *const BufferHead
 
 /// Lexicographic compare over Node's range-argument form:
 /// `buf.compare(target, targetStart, targetEnd, sourceStart, sourceEnd)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_compare_range(
     a: *const BufferHeader,
     b: *const BufferHeader,
@@ -156,12 +156,20 @@ fn buffer_last_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i3
         if needle.len() > len {
             return -1;
         }
+        // A negative `start` counts from the end; one below `-len` leaves no
+        // position to search (ECMA-262 %TypedArray%.prototype.lastIndexOf
+        // step 7, and Node's `Buffer#lastIndexOf`). Every candidate clamps to
+        // `max_start` so the needle window stays inside the data.
         let max_start = len - needle.len();
-        let from = if start < 0 {
-            ((len as i32) + start).max(0) as usize
+        let resolved = if start < 0 {
+            len as i64 + start as i64
         } else {
-            (start as usize).min(max_start)
+            start as i64
         };
+        if resolved < 0 {
+            return -1;
+        }
+        let from = (resolved as usize).min(max_start);
         for i in (0..=from).rev() {
             if &data[i..i + needle.len()] == needle {
                 return i as i32;
@@ -246,12 +254,12 @@ fn buffer_search_needle(buf: *const BufferHeader, needle: f64) -> Option<Vec<u8>
 
 /// `buf.indexOf(needle, start?)` where `needle` is a string, buffer,
 /// or numeric byte value (NaN-boxed value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_index_of(buf_ptr: f64, needle: f64, start: i32) -> i32 {
     js_buffer_index_of_enc(buf_ptr, needle, start, 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_index_of_enc(
     buf_ptr: f64,
     needle: f64,
@@ -311,7 +319,7 @@ pub extern "C" fn js_buffer_index_of_enc(
 
 /// `buf.lastIndexOf(needle, start?)` where `needle` is a string, buffer,
 /// or numeric byte value (NaN-boxed value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_last_index_of(buf_ptr: f64, needle: f64, start: i32) -> i32 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     let Some(bytes) = buffer_search_needle(buf, needle) else {
@@ -320,7 +328,7 @@ pub extern "C" fn js_buffer_last_index_of(buf_ptr: f64, needle: f64, start: i32)
     buffer_last_index_of_bytes(buf, &bytes, start)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_last_index_of_enc(
     buf_ptr: f64,
     needle: f64,
@@ -335,7 +343,7 @@ pub extern "C" fn js_buffer_last_index_of_enc(
 }
 
 /// `buf.includes(needle, start?)` — boolean i32.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i32) -> i32 {
     if js_buffer_index_of(buf_ptr, needle, start) >= 0 {
         1
@@ -344,7 +352,7 @@ pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i32) -> i
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_includes_enc(
     buf_ptr: f64,
     needle: f64,
@@ -358,7 +366,7 @@ pub extern "C" fn js_buffer_includes_enc(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_to_json(buf_ptr: f64) -> f64 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     let source = (!buf.is_null()).then(|| {
@@ -400,5 +408,48 @@ fn ordering(order: std::cmp::Ordering) -> i32 {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `[7, 8, 7]` as a registered `Uint8Array`, NaN-boxed as a receiver.
+    fn subject() -> f64 {
+        let values = [7.0, 8.0, 7.0];
+        let arr = crate::array::js_array_from_f64(values.as_ptr(), values.len() as u32);
+        let buf = crate::buffer::js_uint8array_new(crate::value::js_nanbox_pointer(arr as i64));
+        f64::from_bits(crate::value::JSValue::pointer(buf as *const u8).bits())
+    }
+
+    #[test]
+    fn last_index_of_start_below_minus_len_searches_nothing() {
+        let _serialized = crate::array::test_serialize();
+        let buf = subject();
+        assert_eq!(js_buffer_last_index_of(buf, 7.0, -10), -1);
+        assert_eq!(js_buffer_last_index_of(buf, 7.0, -4), -1);
+        assert_eq!(js_buffer_last_index_of(buf, 7.0, i32::MIN), -1);
+        // `-len` is still index 0, and in-range negatives count from the end.
+        assert_eq!(js_buffer_last_index_of(buf, 7.0, -3), 0);
+        assert_eq!(js_buffer_last_index_of(buf, 7.0, -1), 2);
+        assert_eq!(js_buffer_last_index_of(buf, 7.0, 10), 2);
+    }
+
+    #[test]
+    fn last_index_of_multi_byte_needle_clamps_a_negative_start() {
+        let _serialized = crate::array::test_serialize();
+        let buf = buffer_ptr(subject());
+        // `len + start` lands past `len - needle.len()`; the window must not
+        // run off the end of the data.
+        assert_eq!(buffer_last_index_of_bytes(buf, &[7, 8], -1), 0);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[8, 7], -1), 1);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[7, 8], -4), -1);
+        // An empty needle keeps Node's clamp-to-zero answer.
+        assert_eq!(buffer_last_index_of_bytes(buf, &[], -10), 0);
+    }
+
+    fn buffer_ptr(boxed: f64) -> *const BufferHeader {
+        unbox_buffer_ptr(boxed.to_bits()) as *const BufferHeader
     }
 }

@@ -15,7 +15,7 @@ fn nanbox_small_handle(handle: i64) -> f64 {
 ))]
 #[inline]
 unsafe fn bind_class_method(handle: i64, name_bytes: &'static [u8]) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,
@@ -96,7 +96,7 @@ pub(super) unsafe fn bind_net_socket_property(handle: i64, property_name: &str) 
 ))]
 pub(super) unsafe fn register_net_socket_handle_probe() {
     {
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_net_socket_handle_probe(f: unsafe extern "C" fn(i64) -> bool);
         }
         unsafe extern "C" fn external_net_socket_probe(handle: i64) -> bool {

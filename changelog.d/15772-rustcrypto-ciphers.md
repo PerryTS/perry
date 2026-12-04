@@ -1,0 +1,1 @@
+The RustCrypto cipher group moves to aes 0.9, aes-gcm 0.11, ctr 0.10, chacha20poly1305 0.11, argon2 0.6, scrypt 0.12 and x25519-dalek 3. `crypto.scrypt` keeps rejecting `N >= 2^(16r)` with Node's exact "memory limit exceeded" error.

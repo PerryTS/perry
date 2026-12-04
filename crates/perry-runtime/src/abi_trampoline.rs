@@ -349,14 +349,14 @@ unsafe fn call_all_f64_fallback(func_ptr: usize, args: &[f64]) -> f64 {
             .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
     }
     macro_rules! arm {
-        ($($i:expr),*) => {{
+        ($($i:expr_2021),*) => {{
             let f: extern "C" fn($(replace_expr!($i, f64)),*) -> f64 =
                 std::mem::transmute(func_ptr);
             f($(a(args, $i)),*)
         }};
     }
     macro_rules! replace_expr {
-        ($_t:expr, $sub:ty) => {
+        ($_t:expr_2021, $sub:ty) => {
             $sub
         };
     }
@@ -366,7 +366,7 @@ unsafe fn call_all_f64_fallback(func_ptr: usize, args: &[f64]) -> f64 {
     // single place that sets the cap; when it runs out the call fails closed.
     #[cfg(target_family = "wasm")]
     macro_rules! wasm_exact_arity {
-        ($len:expr; [$($done:tt)*]) => {
+        ($len:expr_2021; [$($done:tt)*]) => {
             panic!(
                 "abi_trampoline: unsupported arity {} on this target \
                  (no asm trampoline; wasm fallback caps at {} f64 args)",
@@ -374,7 +374,7 @@ unsafe fn call_all_f64_fallback(func_ptr: usize, args: &[f64]) -> f64 {
                 [$(stringify!($done)),*].len()
             )
         };
-        ($len:expr; [$($done:tt)*] $next:tt $($rest:tt)*) => {
+        ($len:expr_2021; [$($done:tt)*] $next:tt $($rest:tt)*) => {
             if $len == [$(stringify!($done),)* stringify!($next)].len() {
                 arm!($($done,)* $next)
             } else {

@@ -493,6 +493,25 @@ pub(super) unsafe fn dispatch_primitive(
     // `invoke-then.js`). A callable own override wins here; a promise without
     // one falls through to the intrinsic then/catch/finally block below.
     if crate::promise::js_value_is_promise(object_handle.get_nanbox_f64()) != 0 {
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            let method = super::global_this::host_promise_intrinsics::property(
+                object_handle.get_nanbox_f64(),
+                method_name,
+            );
+            if !crate::promise::spec_combinators::is_callable_value(method) {
+                crate::object::object_ops::throw_object_type_error(
+                    b"Promise property is not callable",
+                );
+            }
+            let args = refreshed_args();
+            return Some(crate::closure::native_call_value_this(
+                method,
+                crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
+                args.as_ptr(),
+                args.len(),
+            ));
+        }
         let recv = object_handle.get_nanbox_f64();
         let raw = (recv.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
         if let Some(v) = super::exotic_expando::exotic_get_own_property(
@@ -756,9 +775,9 @@ pub(super) unsafe fn dispatch_primitive(
         }
     }
 
-    // Symbols: Symbol.for() pointers are Box-leaked (no GcHeader), so the
-    // ObjectHeader path below would dereference garbage. Detect symbols
-    // up front via the side-table.
+    // A symbol is answered here: the object probes below would read it as an
+    // ordinary object. Any other name is a `Symbol.prototype` lookup, as for
+    // the other primitives at the end of the dispatcher.
     if jsval.is_pointer() {
         let raw_ptr = (object.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
         if crate::symbol::is_registered_symbol(raw_ptr) {
@@ -772,7 +791,24 @@ pub(super) unsafe fn dispatch_primitive(
                 "description" => {
                     f64::from_bits(crate::symbol::js_symbol_description(sym_f64).to_bits())
                 }
-                _ => f64::from_bits(crate::value::TAG_UNDEFINED),
+                _ => {
+                    let args = refreshed_args();
+                    match super::call_primitive_builtin_prototype_method(
+                        sym_f64,
+                        b"Symbol",
+                        method_name,
+                        args.as_ptr(),
+                        args.len(),
+                    ) {
+                        Some(result) => result,
+                        None => crate::error::js_throw_type_error_not_a_function(
+                            b"symbol".as_ptr(),
+                            b"symbol".len(),
+                            method_name.as_ptr(),
+                            method_name.len(),
+                        ),
+                    }
+                }
             });
         }
     }

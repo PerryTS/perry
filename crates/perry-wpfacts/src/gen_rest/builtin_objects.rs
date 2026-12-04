@@ -66,10 +66,26 @@ impl<'a> Gen<'a> {
                 self.name_fold_call(r, "WeakRef", "deref", vec![], out);
                 out
             }
+            // FR-HOST (ECMA-262 26.2.1.1, 9.13 CleanupFinalizationRegistry;
+            // perry weakref.rs `queue_pending_finalization_callbacks_after_gc`):
+            // the registry keeps the cleanup callback, and the host later
+            // calls it as a tick job (`js_queue_next_tick_args`) with `this`
+            // undefined and one argument: a held value a `register` of this
+            // registry kept (`[[held]]`, the realm declaration of
+            // `FinalizationRegistry.prototype.register`), never a target or a
+            // token. Its throw goes to the host (HostReportErrors), not to the
+            // construct.
             Expr::FinalizationRegistryNew(cb) => {
                 let c = self.expr(fx, cb);
-                self.to_sink(c, "FinalizationRegistry callback");
-                self.bobj(mi, "FinalizationRegistry").1
+                let (t, n) = self.bobj(mi, "FinalizationRegistry");
+                let a = crate::builtins::internal_atom(&mut self.m, "held");
+                let held = self.m.field_r(t, a);
+                let arg = self.tmp("finreg-held");
+                self.m.edge(held, arg);
+                let (id, _) = self.new_call(ThisArg::Undef, vec![arg], vec![]);
+                self.m.calls[id as usize].region = self.m.host_report;
+                self.m.cons(c, Cons::Call { call: id });
+                n
             }
             Expr::FinalizationRegistryRegister {
                 registry,
@@ -82,8 +98,10 @@ impl<'a> Gen<'a> {
                 // (the weak collections' route).
                 let t = self.expr(fx, target);
                 self.m.identity(t, IdentityRoute::Collection);
+                // The held value is the registry's: the fold's call runs the
+                // declared `register` on a registry (it keeps the value in
+                // `[[held]]`) and the receiver's own method on any other.
                 let h = self.expr(fx, held);
-                self.to_sink(h, "FinalizationRegistry held value");
                 let k = match token {
                     Some(k) => {
                         let k = self.expr(fx, k);
@@ -93,6 +111,7 @@ impl<'a> Gen<'a> {
                     None => self.prim_node(prim::UNDEF),
                 };
                 if !self.name_folds {
+                    self.to_sink(h, "FinalizationRegistry held value");
                     return self.prim_node(prim::UNDEF);
                 }
                 let out = self.tmp("finreg-register");
@@ -191,14 +210,16 @@ impl<'a> Gen<'a> {
                 let on = self.expr(fx, o);
                 let kn = self.expr(fx, k);
                 self.to_property_key(kn);
-                let d = self.descriptor_of(mi, on);
+                // A for-in run's key is the one property described.
+                let key = self.for_in_key_of(mi, k).unwrap_or(kn);
+                let d = self.descriptor_of(mi, on, key);
                 // 20.1.2.8 / 28.1.7: an absent property gives `undefined`.
                 self.m.add_prim(d, prim::UNDEF);
                 d
             }
             Expr::ObjectGetOwnPropertyDescriptors(o) => {
                 let on = self.expr(fx, o);
-                let d = self.descriptor_of(mi, on);
+                let d = self.descriptor_of(mi, on, NO_NODE);
                 let (t, n) = self.bobj(mi, "descriptors");
                 let fa = self.m.field_any(t);
                 self.m.edge(d, fa);
@@ -250,13 +271,12 @@ impl<'a> Gen<'a> {
             Expr::ObjectFreeze(o) | Expr::ObjectSeal(o) | Expr::ObjectPreventExtensions(o) => {
                 let on = self.expr(fx, o);
                 let r = self.m.reason("E8 freeze/seal/preventExtensions");
-                self.m.cons(
-                    on,
-                    Cons::Hard {
-                        kind: Hard::E8Freeze,
-                        reason: r,
-                    },
-                );
+                let kind = match e {
+                    Expr::ObjectFreeze(_) => Hard::E8Freeze,
+                    Expr::ObjectSeal(_) => Hard::E8Seal,
+                    _ => Hard::E8PreventExtensions,
+                };
+                self.m.cons(on, Cons::Hard { kind, reason: r });
                 on
             }
             Expr::ReflectPreventExtensions(o) => {
@@ -265,7 +285,7 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     on,
                     Cons::Hard {
-                        kind: Hard::E8Freeze,
+                        kind: Hard::E8PreventExtensions,
                         reason: r,
                     },
                 );
@@ -295,6 +315,45 @@ impl<'a> Gen<'a> {
                 }
                 on
             }
+            // JSON-RT (`solve::json_rt`): the parse of `JSON.stringify(x)`
+            // with no replacer function is a fresh tree mirroring `x`.
+            Expr::JsonParse(text) | Expr::JsonParseTyped { text, .. }
+                if json_rt_operands(text).is_some() =>
+            {
+                let (x, rest) = json_rt_operands(text).unwrap();
+                // The stringify itself, as its own arm makes it.
+                let r = self.m.reason("JSON.stringify value");
+                let v = self.expr(fx, x);
+                self.m.cons(
+                    v,
+                    Cons::Implicit {
+                        reason: r,
+                        proto: Protocol::Json,
+                        region: self.m.thrown,
+                    },
+                );
+                let _ = self.prim_op(
+                    fx,
+                    &rest,
+                    prim::ALL,
+                    "JSON.stringify replacer",
+                    Protocol::Any,
+                );
+                let (obj, _) = self.bobj(mi, "json");
+                let arr = self.new_arr_template(mi, "json");
+                let at = self.m.tok(TokKind::Obj(arr, NO_CTX));
+                let out = self.tmp("json-rt");
+                self.m.cons(
+                    v,
+                    Cons::JsonCopy {
+                        dst: out,
+                        site: obj,
+                        arr: at,
+                        at: crate::solve::json_rt::JSON_AT_ROOT,
+                    },
+                );
+                out
+            }
             Expr::JsonParse(..) | Expr::JsonParseTyped { .. } | Expr::JsonRawJson(..) => {
                 let _ = self.prim_kids(fx, e, prim::STR, "JSON.parse text", Protocol::ToPrimitive);
                 {
@@ -323,7 +382,7 @@ impl<'a> Gen<'a> {
                 let holder = v;
                 let ret = self.call_value(rv, ThisArg::Node(holder), vec![s, vals], vec![]);
                 // Stored under its key (`json_reviver_calls`).
-                self.json_reviver_calls(v, ret);
+                self.json_reviver_calls(v, ret, born);
                 // The reviver's results replace values in the parsed tree.
                 let tmp = self.tmp("revived");
                 self.m.edge(ret, tmp);
@@ -616,33 +675,33 @@ impl<'a> Gen<'a> {
                 // function is never constructed (`new g()` throws), so the
                 // instance template's birth keys are never read. Every token
                 // of the step function (one per closure context) has it.
-                let publish = |gen: &mut Self| {
+                let publish = |r#gen: &mut Self| {
                     let g = fx.f;
-                    let tm = gen.m.fn_inst_template(g);
-                    let p = gen.m.tok(TokKind::Proto(tm));
-                    let gt = gen.m.funcs[g as usize].token;
-                    let pa = gen.m.atom("prototype");
-                    let gf = gen.m.field(gt, pa);
-                    gen.m.add_tok(gf, p);
+                    let tm = r#gen.m.fn_inst_template(g);
+                    let p = r#gen.m.tok(TokKind::Proto(tm));
+                    let gt = r#gen.m.funcs[g as usize].token;
+                    let pa = r#gen.m.atom("prototype");
+                    let gf = r#gen.m.field(gt, pa);
+                    r#gen.m.add_tok(gf, p);
                     // Every token of `g` (one per closure context, made later by
                     // `closure_tok`) feeds its own `prototype` field here.
-                    let gp = match gen.m.funcs[g as usize].gen_fn_protos {
+                    let gp = match r#gen.m.funcs[g as usize].gen_fn_protos {
                         Some(n) => n,
                         None => {
-                            let n = gen.m.node_l("gen-fn-protos");
-                            gen.m.funcs[g as usize].gen_fn_protos = Some(n);
+                            let n = r#gen.m.node_l("gen-fn-protos");
+                            r#gen.m.funcs[g as usize].gen_fn_protos = Some(n);
                             n
                         }
                     };
-                    gen.m.edge(gf, gp);
-                    for t in gen.m.nodes[o as usize].pts.to_sorted() {
-                        if let TokKind::Func(f, _) = gen.m.toks[t as usize] {
-                            gen.m.funcs[f as usize].gen_proto = Some(gp);
-                            gen.m.funcs[f as usize].gen_async = *is_async;
+                    r#gen.m.edge(gf, gp);
+                    for t in r#gen.m.nodes[o as usize].pts.to_sorted() {
+                        if let TokKind::Func(f, _) = r#gen.m.toks[t as usize] {
+                            r#gen.m.funcs[f as usize].gen_proto = Some(gp);
+                            r#gen.m.funcs[f as usize].gen_async = *is_async;
                             // A chain made before this link (`proto_node` seeds
                             // later ones from `gen_proto`).
-                            if let Some(&pn) = gen.m.proto_node.get(&t) {
-                                gen.m.edge(gp, pn);
+                            if let Some(&pn) = r#gen.m.proto_node.get(&t) {
+                                r#gen.m.edge(gp, pn);
                             }
                         }
                     }
@@ -747,8 +806,7 @@ impl<'a> Gen<'a> {
                 self.m.add_tok(p, TOP);
                 p
             }
-            Expr::WebCryptoDigest { .. }
-            | Expr::WebCryptoImportKey { .. }
+            Expr::WebCryptoImportKey { .. }
             | Expr::WebCryptoExportKey { .. }
             | Expr::WebCryptoSign { .. }
             | Expr::WebCryptoVerify { .. }
@@ -795,8 +853,6 @@ impl<'a> Gen<'a> {
             | Expr::ProxySet { .. }
             | Expr::ProxyHas { .. }
             | Expr::ProxyDelete { .. }
-            | Expr::ProxyApply { .. }
-            | Expr::ProxyConstruct { .. }
             | Expr::ReflectDefineMetadata { .. }
             | Expr::ReflectGetMetadata { .. }
             | Expr::ReflectGetOwnMetadata { .. }
@@ -808,6 +864,30 @@ impl<'a> Gen<'a> {
             | Expr::WorkerNew { is_eval: true, .. } => {
                 let name = variant_name(e);
                 self.fail_closed(fx, e, &name)
+            }
+            // CASCADE F3: `crypto.subtle.digest(algorithm, data)`
+            // (perry-stdlib webcrypto/digest.rs `js_webcrypto_digest`). The
+            // algorithm is a String, or an object whose `name` the runtime
+            // reads (`extract_hash_algo`: one [[Get]] of `name`, no
+            // coercion). The data's bytes are copied (`bytes_from_jsvalue`:
+            // a String's, a Buffer's or a typed array's payload; anything
+            // else is no bytes): no key of it is read, nothing of it is
+            // kept. The result is a fresh Promise that settles with a fresh
+            // Uint8Array of the digest (`alloc_uint8array_from_slice`) or
+            // rejects with a fresh DOMException (`reject_with_dom_exception`).
+            // No operand is written or handed to other code.
+            Expr::WebCryptoDigest { algo, data } => {
+                let a = self.expr(fx, algo);
+                let name = self.m.atom("name");
+                let _ = self.load(a, Key::Named(name));
+                let _ = self.expr(fx, data);
+                let (t, n) = self.bobj(mi, "TypedArray");
+                let fa = self.m.field_any(t);
+                self.m.add_prim(fa, prim::NUM);
+                let (p, reason) = self.promise_of_r(mi, n);
+                let (_, ex) = self.bobj(mi, "DOMException");
+                self.m.edge(ex, reason);
+                p
             }
             // `new Worker(filename, options)` (node:worker_threads Worker;
             // an eval-mode Worker runs JS SOURCE and stays unmodeled above:
@@ -1125,6 +1205,97 @@ impl<'a> Gen<'a> {
 }
 
 impl<'a> Gen<'a> {
+    /// W-HOST: the structured clone a message carries (thread/clone_write.rs,
+    /// Message mode; StructuredDeserialize): fresh ordinary objects and
+    /// arrays, Map, Set, Date, RegExp, Error, ArrayBuffer and typed arrays,
+    /// each holding the others and any primitive; never a program object,
+    /// function or program prototype. The tokens of the tree.
+    fn message_clone_tree(&mut self, mi: u32) -> Vec<Tok> {
+        let (obj, _) = self.bobj(mi, "json");
+        let arr = self.new_arr_template(mi, "json");
+        let arr = self.m.tok(TokKind::Obj(arr, NO_CTX));
+        let mut tree = vec![obj, arr];
+        for what in [
+            "Map",
+            "Set",
+            "Date",
+            "RegExp",
+            "Error",
+            "ArrayBuffer",
+            "TypedArray",
+        ] {
+            let (x, _) = self.bobj(mi, what);
+            tree.push(x);
+        }
+        for &o in &tree {
+            let fa = self.m.field_any(o);
+            self.m.add_prim(fa, prim::ALL);
+            for &x in &tree {
+                self.m.add_tok(fa, x);
+            }
+        }
+        tree
+    }
+
+    /// W-HOST: a message's event: a MessageEvent (perry-runtime
+    /// event_target/message_event.rs `delivery`, `delivery_with_ports`),
+    /// [[Prototype]] %MessageEvent.prototype% -> %Event.prototype%, no own
+    /// property; its `data` getter returns its [[data]] slot, the clone
+    /// `tree`. Its `ports` stay the generic MessagePort path.
+    fn message_event(&mut self, mi: u32, tree: &[Tok]) -> Tok {
+        let (mev, _) = self.bobj(mi, "MessageEvent.prototype");
+        let da = crate::builtins::worker_slot_atom(&mut self.m, "data");
+        let data = self.m.field_r(mev, da);
+        self.m.add_prim(data, prim::ALL);
+        for &x in tree {
+            self.m.add_tok(data, x);
+        }
+        mev
+    }
+
+    /// RTREAD14 (owner 2026-11-23 Phase B, 2026-11-24 RUNTIME_GLOBAL_READS):
+    /// what the runtime does with a value it reads from the global object by
+    /// name. Every such read is the Worker global's handler
+    /// `%WorkerGlobal%.<name>` (perry-stdlib worker_threads/worker_surface.rs
+    /// `web_worker_global_handler`), and its one consumer
+    /// (channel_pump.rs, the parent port's message) calls a callable value
+    /// with `this` = the global object and one argument, the MessageEvent
+    /// (`message_event_with_ports`) of the structured clone the parent
+    /// posted; the host reports its throw. A value that is not callable is
+    /// never touched (`callback_bits_from_value`). So the store under such a
+    /// name is the program's field and this call its whole run-time use: no
+    /// escape. One event node per program, one call per name, on the name's
+    /// global field and every any-key global field that can spell it
+    /// (`builtins::runtime_global_call`). The event and its clone are born
+    /// when a value first reaches such a field (`runtime_global_event`), so
+    /// a program that stores no handler births none of their families.
+    pub(crate) fn runtime_global_handlers(&mut self) {
+        let names = perry_realm_table::RUNTIME_GLOBAL_READS;
+        if self.m.unit_mode || self.modules.is_empty() || names.is_empty() {
+            return;
+        }
+        let ev = self.m.node_l("runtime-message-event");
+        self.m.runtime_event = Some(ev);
+        let g = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+        for &name in names {
+            if crate::builtins::members::realm_entry(&format!(
+                "{}{name}",
+                crate::builtins::WORKER_GLOBAL_PREFIX
+            ))
+            .is_none()
+            {
+                unreachable!(
+                    "REALMVAL: the runtime reads global {name} by name, but no \
+                     %WorkerGlobal%.{name} handler declares what it does with it"
+                );
+            }
+            let gn = self.tok_node(g);
+            let (id, _) = self.new_call(ThisArg::Node(gn), vec![ev], vec![]);
+            self.m.calls[id as usize].region = self.m.host_report;
+            crate::builtins::runtime_global_call(&mut self.m, name, id);
+        }
+    }
+
     /// W-HOST (LADDER18): what the runtime does with the host Worker `t`
     /// (node `n`) made at this site (perry-stdlib worker_threads
     /// worker_pump.rs `dispatch_worker_event_with_ports`, worker_threads.rs
@@ -1153,48 +1324,16 @@ impl<'a> Gen<'a> {
     ///   of `emit` on `process`, called with the Worker.
     ///
     /// Listener registration and `postMessage` are the Worker methods of
-    /// `bobj_method` (builtins/collections.rs `worker_method`).
+    /// `bobj_method` (builtins/collections/builtin_objects.rs `worker_method`).
     fn worker_host(&mut self, mi: u32, t: Tok, n: NodeId) {
-        let (obj, _) = self.bobj(mi, "json");
-        let arr = self.new_arr_template(mi, "json");
-        let arr = self.m.tok(TokKind::Obj(arr, NO_CTX));
-        let mut tree = vec![obj, arr];
-        for what in [
-            "Map",
-            "Set",
-            "Date",
-            "RegExp",
-            "Error",
-            "ArrayBuffer",
-            "TypedArray",
-        ] {
-            let (x, _) = self.bobj(mi, what);
-            tree.push(x);
-        }
-        for &o in &tree {
-            let fa = self.m.field_any(o);
-            self.m.add_prim(fa, prim::ALL);
-            for &x in &tree {
-                self.m.add_tok(fa, x);
-            }
-        }
+        let tree = self.message_clone_tree(mi);
         let pa = crate::builtins::worker_slot_atom(&mut self.m, "WorkerPayload");
         let payload = self.m.field_r(t, pa);
         self.m.add_prim(payload, prim::ALL);
         for &x in &tree {
             self.m.add_tok(payload, x);
         }
-        // A message's event: a MessageEvent (message_event.rs `delivery`),
-        // [[Prototype]] %MessageEvent.prototype% -> %Event.prototype%, no
-        // own property; its `data` getter returns its [[data]] slot, the
-        // clone tree. Its `ports` stay the generic MessagePort path.
-        let (mev, _) = self.bobj(mi, "MessageEvent.prototype");
-        let da = crate::builtins::worker_slot_atom(&mut self.m, "data");
-        let data = self.m.field_r(mev, da);
-        self.m.add_prim(data, prim::ALL);
-        for &x in &tree {
-            self.m.add_tok(data, x);
-        }
+        let mev = self.message_event(mi, &tree);
         // HOSTEV: any other event (`error`, `messageerror`, `exit`) is the
         // plain object of perry-stdlib worker_threads.rs `event_object`
         // (Object.prototype): exactly the own data fields `type` (the event
@@ -1248,5 +1387,26 @@ impl<'a> Gen<'a> {
         self.m.calls[emit as usize].region = host;
         self.m.calls[tick as usize].region = host;
         crate::builtins::process_worker_event(&mut self.m, n, emit, tick);
+    }
+}
+
+/// JSON-RT: the value and the other operands of a `JSON.stringify` text
+/// with no replacer function (absent, `null` or `undefined`: 25.5.2.1
+/// step 4 then keeps every key); `None` for a text of any other origin.
+fn json_rt_operands(text: &Expr) -> Option<(&Expr, Vec<&Expr>)> {
+    let nullish = |r: &Expr| matches!(r, Expr::Null | Expr::Undefined);
+    match text {
+        Expr::JsonStringify(x) => Some((x, vec![])),
+        Expr::JsonStringifyPretty {
+            value,
+            replacer,
+            space,
+        } if replacer.as_deref().is_none_or(nullish) => {
+            let mut rest: Vec<&Expr> = replacer.as_deref().into_iter().collect();
+            rest.push(space);
+            Some((value, rest))
+        }
+        Expr::JsonStringifyFull(x, r, s) if nullish(r) => Some((x, vec![&**r, &**s])),
+        _ => None,
     }
 }

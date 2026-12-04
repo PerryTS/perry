@@ -12,7 +12,7 @@
 
 use std::ffi::c_void;
 
-extern "C" {
+unsafe extern "C" {
     fn _perry_user_main() -> i32;
 
     fn UIApplicationMain(
@@ -35,7 +35,7 @@ extern "C" {
 static CONNECTED_SCENE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Check if a scene has connected (returns scene pointer or 0)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_get_connected_scene() -> u64 {
     CONNECTED_SCENE.load(std::sync::atomic::Ordering::Acquire)
 }
@@ -59,7 +59,7 @@ unsafe extern "C" fn fallback_scene_will_connect(
 }
 
 fn register_fallback_scene_delegate() {
-    extern "C" {
+    unsafe extern "C" {
         fn objc_getClass(name: *const u8) -> *const c_void;
         fn objc_allocateClassPair(
             superclass: *const c_void,
@@ -126,7 +126,7 @@ unsafe extern "C" fn did_finish_launching(
 }
 
 fn register_app_delegate() {
-    extern "C" {
+    unsafe extern "C" {
         fn objc_getClass(name: *const u8) -> *const c_void;
         fn objc_allocateClassPair(
             superclass: *const c_void,
@@ -201,14 +201,14 @@ fn wait_for_native_classes() {
 }
 
 /// Called by native libraries after registering their ObjC classes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_classes_registered() {
     NATIVE_CLASSES_REGISTERED.store(true, std::sync::atomic::Ordering::Release);
 }
 
 /// The actual `main` entry point for iOS game loop apps.
 /// Spawns the user's code on a game thread, then enters UIApplicationMain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
     register_app_delegate();
 
@@ -233,7 +233,7 @@ pub extern "C" fn main() -> i32 {
     // PerrySceneDelegate to handle window/scene creation.
     unsafe {
         // Create NSString via CFStringCreateWithCString (toll-free bridged to NSString)
-        extern "C" {
+        unsafe extern "C" {
             fn CFStringCreateWithCString(
                 alloc: *const c_void,
                 cstr: *const u8,
@@ -250,7 +250,7 @@ pub extern "C" fn main() -> i32 {
 
         // Read NSPrincipalClass from Info.plist for custom UIApplication subclass
         // (e.g., BloomApplication on tvOS which overrides sendEvent: for input)
-        extern "C" {
+        unsafe extern "C" {
             fn objc_getClass(name: *const u8) -> *const c_void;
             fn objc_msgSend();
             fn sel_registerName(name: *const u8) -> *const c_void;

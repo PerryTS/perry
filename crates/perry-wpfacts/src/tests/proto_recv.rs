@@ -17,7 +17,7 @@ use super::*;
 fn one(src: &str) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", &path).expect("lowers"));
     crate::compute(&[(path, &hir)], &FactsConfig::default())
 }
 

@@ -27,9 +27,9 @@
 //! record holder are within `undefined`); two literal sites of one interface
 //! are two templates and their join rejects.
 use crate::derive::{SiteFacts, TemplateFacts};
-use crate::gen::Gen;
 use crate::model::*;
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 use std::fmt;
 
 /// The largest record in JSValue words (§8): a fact about the type, in the
@@ -202,7 +202,7 @@ fn sanctioned(p: Protocol) -> bool {
     matches!(
         p,
         Protocol::ToPrimitive
-            | Protocol::Inspect
+            | Protocol::Inspect(_)
             | Protocol::ShallowInspect
             | Protocol::Json
             | Protocol::OwnKeys
@@ -231,8 +231,10 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
     let layout = |k: &Key| matches!(k, Key::Named(a) if keys.contains(a));
     match c {
         // `k in o` (no flow; before PROXY2 it made no constraint at all).
-        Cons::HasProp { .. } => Allowed,
-        Cons::OwnProp { .. } => Allowed,
+        Cons::HasProp { .. } | Cons::Detached => Allowed,
+        // The site node of an eval-like source holds the global object only.
+        Cons::InterpRuns { .. } => Allowed,
+        Cons::OwnProp { .. } | Cons::DeleteIdx { .. } | Cons::Meta { .. } => Allowed,
         Cons::Identity { route } => match route {
             IdentityRoute::JsonReplacer => Reject(R5Protocol("JsonReplacer".into())),
             r => Reject(R4Identity(r.name().into())),
@@ -258,6 +260,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         Cons::IdxLoad { .. }
         | Cons::IdxOwnLoad { .. }
         | Cons::OwnGate { .. }
+        | Cons::MapEntryAt { .. }
         | Cons::EnumLoad { .. } => {
             Reject(R5Load("[computed]".into()))
         }
@@ -268,17 +271,23 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Objects { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
+        | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
+        | Cons::NotError { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
+ | Cons::ArrayRecordEntry { .. }
+ | Cons::SpreadOther { .. }
+ | Cons::SpreadPosSrc { .. }
+ | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }
         | Cons::Defined { .. }
         | Cons::TopIfTop { .. }
-        | Cons::Raise { .. }
+        | Cons::Raise { .. } | Cons::HandRaise { .. }
         // It reads the node's Strings only (rule CONSOLE-PCT).
         | Cons::ConsoleFormat { .. } => Allowed,
         // Arithmetic and coercion: ToPrimitive on the record.
@@ -295,8 +304,10 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         Cons::DefineAll { .. }
         | Cons::DefineDesc { .. }
         | Cons::AddsKeys
+        | Cons::CaptureStack { .. }
         | Cons::AnnexBDefine { .. }
         | Cons::UnnamedSet { .. } => Reject(R2Write(c.kind_name().into())),
+        Cons::ClassBindingGet { .. } | Cons::ClassBindingSet { .. } => Allowed,
         Cons::RuntimeStore { .. } => Reject(R5StoreHeap("realm".into())),
         Cons::IndexHole | Cons::IndexHoleIn { .. } | Cons::IndexKept | Cons::LenIndex { .. } | Cons::LenPermuted { .. } => {
             Reject(R2Write("[index]".into()))
@@ -310,13 +321,16 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::StoreIndexed { .. }
         | Cons::StoreKeyed { .. }
         | Cons::DefineKeyed { .. }
+        | Cons::DeleteKeyed { .. }
         | Cons::DefineAnyKey { .. }
         | Cons::AccessorKeyed { .. } => Reject(R5Protocol("ToPropertyKey".into())),
         // Escape.
         Cons::TopSink { .. }
         | Cons::TopIfAny { .. }
         | Cons::RequireSpec { .. }
+        | Cons::ImportSpec { .. }
         | Cons::Hard { .. }
+        | Cons::DeleteEnum { .. }
         | Cons::Miss { .. }
         | Cons::BoundCall { .. }
         | Cons::ShareBuffer { .. }
@@ -329,7 +343,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Chain { .. }
         | Cons::EnumChain { .. }
         | Cons::ForInAcc { .. }
-        | Cons::OwnDescAcc { .. }
+        | Cons::DescriptorKey { .. }
         | Cons::ForInMeet { .. }
         | Cons::ProtoFrom { .. }
         | Cons::ProtoGiven { .. }
@@ -348,6 +362,11 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::NativeParent { .. }
         | Cons::PlainKey { .. }
         | Cons::StoreTopProto { .. }
+        | Cons::ChainSet { .. }
+        | Cons::ChainRecv { .. }
+        | Cons::FwdLoad { .. }
+        | Cons::FwdStore { .. }
+        | Cons::DefineOwn { .. }
         | Cons::HolderStep { .. }
         | Cons::VisitHolders { .. }
         | Cons::VisitStop { .. }
@@ -378,6 +397,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::CjsPublish { .. } => Reject(R5Contract(c.kind_name().into())),
         // Iteration, spread, enumeration.
         Cons::Spread { .. }
+        | Cons::JsonCopy { .. }
         | Cons::SpreadFrom { .. }
         | Cons::OwnComputedKey { .. }
         | Cons::ProtoKeySet { .. }
@@ -387,10 +407,11 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::ForInKeys { .. }
         | Cons::EnumKeyStore { .. }
         | Cons::EnumKeyAny { .. }
+        | Cons::DeleteEnumWhen { .. }
         | Cons::OwnValues { .. }
         | Cons::OwnKeys { .. }
         | Cons::OwnNames { .. }
-        | Cons::OwnDescValues { .. } => Reject(R5Iterate(c.kind_name().into())),
+        | Cons::OwnDescriptor { .. } => Reject(R5Iterate(c.kind_name().into())),
         // Accessors.
         Cons::Accessor { .. }
         | Cons::AccessorInstall { .. }
@@ -419,25 +440,33 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::Objects { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
+        | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
+        | Cons::NotError { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
+        | Cons::ArrayRecordEntry { .. }
+        | Cons::SpreadOther { .. }
+        | Cons::SpreadPosSrc { .. }
+        | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }
         | Cons::Defined { .. }
         | Cons::TopIfTop { .. }
-        | Cons::Raise { .. } => Use::Allowed,
+        | Cons::Raise { .. }
+        | Cons::HandRaise { .. } => Use::Allowed,
         Cons::ArgInto { call, .. } | Cons::RetInto { call, .. } => Use::TypedCall(*call),
         Cons::MCall { key, .. } | Cons::Load { key, .. } | Cons::FieldTruthy { key, .. } => {
             op(named(key))
         }
         Cons::Fulfil { .. } => op("then".into()),
-        Cons::IdxLoad { .. } | Cons::IdxOwnLoad { .. } | Cons::EnumLoad { .. } => {
-            op("[index]".into())
-        }
+        Cons::IdxLoad { .. }
+        | Cons::IdxOwnLoad { .. }
+        | Cons::EnumLoad { .. }
+        | Cons::MapEntryAt { .. } => op("[index]".into()),
         Cons::IndexHole | Cons::IndexHoleIn { .. } | Cons::IndexKept => {
             Use::Reject(R6Store("hole".into()))
         }
@@ -457,7 +486,9 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         Cons::TopSink { .. }
         | Cons::TopIfAny { .. }
         | Cons::RequireSpec { .. }
-        | Cons::Hard { .. } => Use::Reject(R6ArrayHolder(c.kind_name().into())),
+        | Cons::ImportSpec { .. }
+        | Cons::Hard { .. }
+        | Cons::DeleteEnum { .. } => Use::Reject(R6ArrayHolder(c.kind_name().into())),
         _ => op(c.kind_name().into()),
     }
 }
@@ -471,7 +502,6 @@ fn node_at(m: &Model, n: NodeId) -> String {
 fn static_rules(
     g: &Gen,
     tf: &TemplateFacts,
-    interp_guard: Option<&str>,
     ignore_r2: bool,
 ) -> Option<Result<RecordLayout, Rejected>> {
     use RecordReject::*;
@@ -488,9 +518,6 @@ fn static_rules(
         _ => return None,
     }
     let r = |why| Some(Err(Rejected::new(why, "")));
-    if let Some(i) = interp_guard {
-        return r(R0Interp(i.to_string()));
-    }
     if m.foreign.contains_key(&tf.id) {
         return r(R0Foreign);
     }
@@ -584,7 +611,6 @@ pub(crate) fn derive(
     g: &Gen,
     templates: &mut [TemplateFacts],
     sites: &[SiteFacts],
-    interp_guard: Option<&str>,
     sabotage: Option<&str>,
 ) -> Vec<RecordArray> {
     let m = &g.m;
@@ -596,7 +622,7 @@ pub(crate) fn derive(
     let ignore_r2 = sabotage == Some("vrwrite");
     let mut verdict: FxHashMap<TmplId, Result<RecordLayout, Rejected>> = FxHashMap::default();
     for tf in templates.iter() {
-        if let Some(v) = static_rules(g, tf, interp_guard, ignore_r2) {
+        if let Some(v) = static_rules(g, tf, ignore_r2) {
             verdict.insert(tf.id, v);
         }
     }
@@ -795,7 +821,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 regions.insert(n as NodeId);
             }
             for c in &node.cons {
-                if let Cons::Raise { region } = c {
+                if let Cons::Raise { region } | Cons::HandRaise { region } = c {
                     regions.insert(*region);
                 }
             }
@@ -1356,16 +1382,23 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::Objects { .. }
                                     | Cons::NotNullish { .. }
                                     | Cons::NotBuffer { .. }
+                                    | Cons::StackOverride { .. }
                                     | Cons::NotObjectProto { .. }
+                                    | Cons::NotError { .. }
                                     | Cons::NotRegExp { .. }
                                     | Cons::NotNull { .. }
                                     | Cons::RecordEntry { .. }
+                                    | Cons::ArrayRecordEntry { .. }
+                                    | Cons::SpreadOther { .. }
+                                    | Cons::SpreadPosSrc { .. }
+                                    | Cons::SpreadForeign { .. }
                                     | Cons::TypeIs { .. }
                                     | Cons::NotUndefined { .. }
                                     | Cons::Guard { .. }
                                     | Cons::Defined { .. }
                                     | Cons::TopIfTop { .. }
                                     | Cons::Raise { .. }
+                                    | Cons::HandRaise { .. }
                                     | Cons::BirthField { .. }
                             )
                             || matches!(k, Cons::Implicit { proto, .. } if sanctioned(*proto))
@@ -1924,10 +1957,16 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::Objects { .. }
                 | Cons::NotNullish { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
+                | Cons::NotError { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }
+                | Cons::ArrayRecordEntry { .. }
+                | Cons::SpreadOther { .. }
+                | Cons::SpreadPosSrc { .. }
+                | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::Guard { .. }
@@ -1935,6 +1974,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::Defined { .. }
                 | Cons::TopIfTop { .. }
                 | Cons::Raise { .. }
+                | Cons::HandRaise { .. }
                 | Cons::ArgInto { .. }
                 | Cons::Arith { .. }
                 | Cons::Plus { .. }
@@ -1947,6 +1987,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::DefineDesc { .. }
                 | Cons::AddsKeys
                 | Cons::ProtoFrom { .. }
+                | Cons::CaptureStack { .. }
                 | Cons::AnnexBDefine { .. }
                 | Cons::IndexHole
                 | Cons::IndexHoleIn { .. }
@@ -1955,7 +1996,8 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::TopSink { .. }
                 | Cons::TopIfAny { .. }
                 | Cons::RuntimeStore { .. }
-                | Cons::Hard { .. } => "retain",
+                | Cons::Hard { .. }
+                | Cons::DeleteEnum { .. } => "retain",
                 _ => "call",
             };
             return reject(use_kind);

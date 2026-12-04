@@ -3,7 +3,7 @@
 use gtk4::prelude::*;
 use gtk4::{FileChooserAction, FileChooserDialog, ResponseType, Window};
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
@@ -129,7 +129,7 @@ fn parse_button_labels(ptr: *const u8) -> Vec<String> {
     if ptr.is_null() {
         return vec!["OK".to_string()];
     }
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_get_length(arr: i64) -> i64;
         fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
         fn js_get_string_pointer_unified(value: f64) -> *const u8;

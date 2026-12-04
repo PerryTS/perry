@@ -147,18 +147,20 @@ impl PerryLayoutImageV1 {
     /// # Safety
     /// `program` is null or names a program table.
     pub const unsafe fn valid(self) -> bool {
-        if self.abi_version != LAYOUT_WORD_ABI_VERSION || self.program.is_null() {
-            return false;
-        }
-        let table = &*self.program;
-        self.static_rows >= NATIVE_LAYOUT_ROWS
-            && self.static_rows <= LAYOUT_ROW_LIMIT
-            && if table.lazy_count == 0 {
-                self.family_first == NATIVE_LAYOUT_ROWS
-                    && self.family_count <= self.static_rows - self.family_first
-            } else {
-                table.valid_span(self)
+        unsafe {
+            if self.abi_version != LAYOUT_WORD_ABI_VERSION || self.program.is_null() {
+                return false;
             }
+            let table = &*self.program;
+            self.static_rows >= NATIVE_LAYOUT_ROWS
+                && self.static_rows <= LAYOUT_ROW_LIMIT
+                && if table.lazy_count == 0 {
+                    self.family_first == NATIVE_LAYOUT_ROWS
+                        && self.family_count <= self.static_rows - self.family_first
+                } else {
+                    table.valid_span(self)
+                }
+        }
     }
 }
 
@@ -227,7 +229,7 @@ impl PerryProgramTableV1 {
     /// # Safety
     /// `self` is the program's table: `count` seeds follow the header.
     pub unsafe fn seeds(&self) -> &[PerryStaticSeedV1] {
-        core::slice::from_raw_parts(self.seeds.as_ptr(), self.count as usize)
+        unsafe { core::slice::from_raw_parts(self.seeds.as_ptr(), self.count as usize) }
     }
 
     /// The span's facts under `image` (rows in u64, so no sum wraps): the
@@ -464,6 +466,22 @@ pub const fn intrinsic_function_layout_word(index: u32) -> u32 {
     }
 }
 
+/// Inline slots shared by the realm's prototype declarations and named reads.
+pub const OBJECT_PROTO_HAS_OWN_SLOT: u32 = 3;
+pub const FUNCTION_PROTO_APPLY_SLOT: u32 = 5;
+pub const FUNCTION_PROTO_BIND_SLOT: u32 = 6;
+pub const FUNCTION_PROTO_CALL_SLOT: u32 = 7;
+
+pub fn realm_own_member_slot(key: &str) -> Option<u32> {
+    match key {
+        "hasOwnProperty" => Some(OBJECT_PROTO_HAS_OWN_SLOT),
+        "apply" => Some(FUNCTION_PROTO_APPLY_SLOT),
+        "bind" => Some(FUNCTION_PROTO_BIND_SLOT),
+        "call" => Some(FUNCTION_PROTO_CALL_SLOT),
+        _ => None,
+    }
+}
+
 /// Rows of [`NATIVE_LAYOUT_DESCRIPTORS`] that no runtime layout declares:
 /// kept so that no other runtime word moves (DESIGN §3.2 item 3).
 pub const NATIVE_LAYOUT_RESERVED: &[&str] = &["CJS_MODULE_RECORD"];
@@ -487,6 +505,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "FUNCTION_PROTOTYPE",
     "GLOBAL_OBJECT",
     "IMMEDIATE",
+    "INCOMING_MESSAGE",
     "INCOMING_MESSAGE_PROTOTYPE",
     "ITERATOR_RESULT",
     "ITERATOR_RESULT_DONE_FIRST",
@@ -513,7 +532,6 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "RECORD_F13_0",
     "RECORD_F17_0",
     "RECORD_F20_0",
-    "RECORD_F21_0",
     "RECORD_F28_0",
     "RECORD_F29_0",
     "RECORD_F30_0",
@@ -581,6 +599,11 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "SERVER_RESPONSE_PROTOTYPE",
     "SPAWN_SYNC_RESULT",
     "SQLITE_COLUMN_METADATA",
+    "STREAM_EVENTS_DUPLEX",
+    "STREAM_EVENTS_OUTGOING",
+    "STREAM_EVENTS_READABLE",
+    "STREAM_EVENTS_WRITABLE",
+    "STREAM_ONCE_WRAPPER",
     "STREAM_PROTOTYPE",
     "TIMEOUT",
     "TRANSFORM",
@@ -746,7 +769,7 @@ mod tests {
     #[test]
     fn catalog_is_sorted_and_image_is_bounded() {
         assert!(NATIVE_LAYOUT_DESCRIPTORS.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(NATIVE_LAYOUT_ROWS, 131);
+        assert_eq!(NATIVE_LAYOUT_ROWS, 136);
         assert!(unsafe { PerryLayoutImageV1::RUNTIME.valid() });
         for (i, name) in NATIVE_LAYOUT_DESCRIPTORS.iter().enumerate() {
             assert_eq!(
@@ -789,8 +812,8 @@ const _: () = {
 pub const CLASS_MEMBER_NAME_UTF8: u8 = 4;
 /// `ClassMemberDecl.flags`: the member is keyed by a symbol the compiler knows
 /// (a well-known symbol or `Symbol.for("lit")`); the name bytes are that
-/// symbol's `Symbol.for` spelling (`@@__perry_wk_<name>` or the registry key),
-/// never a string key.
+/// symbol's spelling (`@@__perry_wk_<name>` or a registry key without that
+/// prefix), never a string key.
 pub const CLASS_MEMBER_NAME_SYMBOL: u8 = 8;
 
 /// Explicit dynamic mints: all returns and finalizer carriers are LayoutWords.

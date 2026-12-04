@@ -62,7 +62,7 @@ static FEATURE_INSTALLER: Hook<extern "C" fn()> = Hook::empty();
 /// Called from a static constructor in the object perry's link step generates
 /// for every program that links this archive. Only stores the pointer: it runs
 /// before `main`, and installing happens later from `js_stdlib_init_dispatch`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_register_feature_installer(installer: extern "C" fn()) {
     FEATURE_INSTALLER.set(installer);
 }
@@ -90,7 +90,7 @@ pub(crate) fn run_feature_installer() {
 /// / -zlib) and are installed only by perry's generated installer, for a
 /// program that links the wrapper. A Rust binary linking this crate directly
 /// calls this; perry's link step installs the program's selected features.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_compiled() {
     #[cfg(feature = "bundled-streams")]
     js_stdlib_install_bundled_streams();
@@ -111,7 +111,7 @@ pub extern "C" fn js_stdlib_install_compiled() {
 }
 
 #[cfg(feature = "bundled-streams")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_bundled_streams() {
     install_once!({
         super::dispatch::install_streams();
@@ -119,7 +119,7 @@ pub extern "C" fn js_stdlib_install_bundled_streams() {
 }
 
 #[cfg(feature = "bundled-events")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_events() {
     install_once!({
         super::dispatch::install_events();
@@ -127,7 +127,7 @@ pub extern "C" fn js_stdlib_install_events() {
 }
 
 #[cfg(feature = "database-sqlite")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_database_sqlite() {
     perry_runtime::feature_hooks::js_runtime_install_bigint();
     install_once!({
@@ -136,7 +136,7 @@ pub extern "C" fn js_stdlib_install_database_sqlite() {
 }
 
 #[cfg(feature = "crypto")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_crypto() {
     perry_runtime::feature_hooks::js_runtime_install_bigint();
     install_once!({
@@ -145,7 +145,7 @@ pub extern "C" fn js_stdlib_install_crypto() {
 }
 
 #[cfg(feature = "tls-runtime")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_tls_runtime() {
     install_once!({
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -157,7 +157,7 @@ pub extern "C" fn js_stdlib_install_tls_runtime() {
 }
 
 #[cfg(feature = "compression-gzip")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_compression_gzip() {
     install_once!({
         super::dispatch::install_zlib();
@@ -165,7 +165,7 @@ pub extern "C" fn js_stdlib_install_compression_gzip() {
 }
 
 #[cfg(feature = "external-zlib-pump")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_external_zlib_pump() {
     install_once!({
         super::dispatch::install_external_zlib();
@@ -173,7 +173,7 @@ pub extern "C" fn js_stdlib_install_external_zlib_pump() {
 }
 
 #[cfg(feature = "external-http-client-pump")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_external_http_client_pump() {
     install_once!({
         super::dispatch::install_external_http_client();
@@ -181,7 +181,7 @@ pub extern "C" fn js_stdlib_install_external_http_client_pump() {
 }
 
 #[cfg(feature = "external-http-server-pump")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_external_http_server_pump() {
     install_once!({
         super::dispatch::install_external_http_server();
@@ -189,7 +189,7 @@ pub extern "C" fn js_stdlib_install_external_http_server_pump() {
 }
 
 #[cfg(feature = "external-net-pump")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_external_net_pump() {
     install_once!({
         #[cfg(not(target_arch = "wasm32"))]
@@ -207,7 +207,7 @@ pub extern "C" fn js_stdlib_install_external_net_pump() {
 /// `tls` routed to perry-ext-net: bind `tls.connect` to its `js_tls_connect`
 /// and its client TLSSockets' methods to its socket commands.
 #[cfg(feature = "external-net-tls")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_external_net_tls() {
     install_once!({
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -220,7 +220,7 @@ pub extern "C" fn js_stdlib_install_external_net_tls() {
 
 /// The TLS server / TLSSocket surface beside a perry-ext-net transport.
 #[cfg(feature = "external-tls-server")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_external_tls_server() {
     install_once!({
         #[cfg(all(
@@ -232,7 +232,7 @@ pub extern "C" fn js_stdlib_install_external_tls_server() {
 }
 
 #[cfg(feature = "web-fetch")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_web_fetch() {
     install_once!({
         super::dispatch::install_fetch();
@@ -240,7 +240,7 @@ pub extern "C" fn js_stdlib_install_web_fetch() {
 }
 
 #[cfg(feature = "turnloop-http-client")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_turnloop_http_client() {
     install_once!({
         super::async_bridge::install_turnloop_http_client_active();

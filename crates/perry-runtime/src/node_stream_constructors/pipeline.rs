@@ -116,7 +116,7 @@ fn install_duplex_from_writable(duplex: f64, writable: f64) {
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f64 {
     if object_ptr_from_value(body).is_some() && !is_classic_stream_instance_value(body) {
         // Collecting the readable side runs user code that can collect.
@@ -160,7 +160,7 @@ pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f
 
 /// #1539: `stream.compose(...streams)` chains a sequence of streams or
 /// callable stages into one composite Duplex.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_compose(args: *const crate::array::ArrayHeader) -> f64 {
     js_node_stream_compose_args(args)
 }
@@ -252,7 +252,7 @@ pub(super) fn add_finished_cleanup_completion_listener(stream: f64, callback: f6
 ///   observes the stream's stored error and calls the callback.
 /// - `{ readable: false }`: ignore the readable side and call back when the
 ///   writable side emits `finish`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_finished(args: *const crate::array::ArrayHeader) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let args = rooted_args_copy(&scope, args);
@@ -305,7 +305,7 @@ pub extern "C" fn js_node_stream_finished(args: *const crate::array::ArrayHeader
 
 /// `stream.pipeline(...streams, cb)` wires classic streams end-to-end and
 /// invokes the callback once on success or on the first observed error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader) -> f64 {
     // `Readable.from`, the listener allocations, the `'pipe'`/`'resume'`
     // listeners and each stage's `_read` can all collect, so the stage list is
@@ -444,7 +444,7 @@ fn install_duplex_pair_endpoint(endpoint: f64, peer: f64) {
 /// #1539: `stream.duplexPair([options])` returns a two-element array
 /// `[Duplex, Duplex]` where writes to one show up as reads on the
 /// other and vice versa.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_pair(_opts: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let a = scope.root_nanbox_f64(js_node_stream_duplex_new(f64::from_bits(TAG_UNDEFINED)));

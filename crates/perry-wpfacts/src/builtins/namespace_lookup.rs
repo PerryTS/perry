@@ -1,0 +1,142 @@
+//! Builtin namespaces by name: the NativeError and typed-array
+//! constructor lists, namespace parents and the Node module lookup.
+
+use super::*;
+
+/// The NativeError constructors (ECMA-262 20.5.5.1-6), each its own
+/// namespace ([`BuiltinNs::NativeError`]).
+pub(crate) const NATIVE_ERRORS: [&str; 6] = [
+    "EvalError",
+    "RangeError",
+    "ReferenceError",
+    "SyntaxError",
+    "TypeError",
+    "URIError",
+];
+
+/// The concrete typed-array constructors (ECMA-262 23.2.7 Table 71, with
+/// `Float16Array`), each its own namespace ([`BuiltinNs::TypedArrayKind`]).
+pub(crate) const TYPED_ARRAYS: [&str; 12] = [
+    "Int8Array",
+    "Uint8Array",
+    "Uint8ClampedArray",
+    "Int16Array",
+    "Uint16Array",
+    "Int32Array",
+    "Uint32Array",
+    "Float16Array",
+    "Float32Array",
+    "Float64Array",
+    "BigInt64Array",
+    "BigUint64Array",
+];
+
+/// The builtin constructor that is `ns`'s [[Prototype]] (`Error` for
+/// `TypeError`), as its statics describe it.
+pub(crate) fn ns_parent(ns: BuiltinNs) -> Option<BuiltinNs> {
+    match members::ns_statics(ns).prototype {
+        members::NsProto::Constructor(parent) => Some(parent),
+        _ => None,
+    }
+}
+
+/// Global names the `GlobalGet(0)` sentinel resolves to.
+pub(crate) fn ns_by_name(name: &str) -> Option<BuiltinNs> {
+    Some(match name {
+        "Object" => BuiltinNs::Object,
+        "Reflect" => BuiltinNs::Reflect,
+        "Array" => BuiltinNs::Array,
+        "JSON" => BuiltinNs::Json,
+        "Math" => BuiltinNs::Math,
+        "Promise" => BuiltinNs::Promise,
+        "console" => BuiltinNs::Console,
+        "%Global%" | "globalThis" | "global" | "window" | "self" => BuiltinNs::GlobalThis,
+        "process" => BuiltinNs::Process,
+        "Error" => BuiltinNs::Error,
+        _ if NATIVE_ERRORS.contains(&name) => {
+            BuiltinNs::NativeError(NATIVE_ERRORS.into_iter().find(|n| *n == name)?)
+        }
+        "AggregateError" => BuiltinNs::AggregateError,
+        "Date" => BuiltinNs::Date,
+        "RegExp" => BuiltinNs::RegExp,
+        "%TypedArray%" => BuiltinNs::TypedArray,
+        _ if TYPED_ARRAYS.contains(&name) => {
+            BuiltinNs::TypedArrayKind(TYPED_ARRAYS.into_iter().find(|n| *n == name)?)
+        }
+        "DataView" => BuiltinNs::DataView,
+        "ArrayBuffer" => BuiltinNs::ArrayBuffer,
+        "SharedArrayBuffer" => BuiltinNs::SharedArrayBuffer,
+        "Symbol" => BuiltinNs::Symbol,
+        "Number" => BuiltinNs::Number,
+        "BigInt" => BuiltinNs::BigInt,
+        "String" => BuiltinNs::String,
+        "Boolean" => BuiltinNs::Boolean,
+        "Function" => BuiltinNs::Function,
+        "Map" => BuiltinNs::Map,
+        "Set" => BuiltinNs::Set,
+        "WeakMap" => BuiltinNs::WeakMap,
+        "WeakSet" => BuiltinNs::WeakSet,
+        _ => return node_module(name),
+    })
+}
+
+/// The host object the realm declares as `name`: a realm namespace, a node
+/// module object (`node:fs`) or a global host object (`Intl`,
+/// `performance`). Its token is `BuiltinNs::Module(name)`; its keys read
+/// what its declaration (and its chain's, flattened into the realm rows)
+/// names. An object a declared object holds (`process.stdin`) is not a
+/// global name: only a node module or an undotted global host object is.
+pub(super) fn node_module(name: &str) -> Option<BuiltinNs> {
+    if !name.starts_with("node:") && name.contains('.') {
+        return None;
+    }
+    crate::native_effects::realm()
+        .iter()
+        .find(|e| e.name == name && e.kind == perry_hir::realm_manifest::RealmKind::Namespace)
+        .map(|e| BuiltinNs::Module(e.name))
+}
+
+/// The node module object `require(m)` or a namespace import of `m` names,
+/// when the realm declares it (`fs` and `node:fs` alike).
+pub(crate) fn node_module_ns(m: &str) -> Option<BuiltinNs> {
+    let bare = m.strip_prefix("node:").unwrap_or(m);
+    node_module(&format!("node:{bare}"))
+}
+
+/// The builtin module object `require(name)` returns: the global `process`
+/// for `process` (node: `require("process") === globalThis.process`), else
+/// the namespace the realm declares (`fs` and `node:fs` alike).
+pub(crate) fn builtin_module_tok(m: &mut Model, name: &str) -> Option<Tok> {
+    let bare = name.strip_prefix("node:").unwrap_or(name);
+    let ns = if bare == "process" {
+        BuiltinNs::Process
+    } else {
+        node_module_ns(bare)?
+    };
+    Some(m.tok(TokKind::Builtin(ns)))
+}
+
+/// Every name `require` resolves to a builtin module object: `process` and
+/// the namespaces the realm declares.
+pub(super) fn builtin_module_names() -> impl Iterator<Item = &'static str> {
+    std::iter::once("process").chain(
+        crate::native_effects::realm()
+            .iter()
+            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Namespace)
+            .map(|e| e.name),
+    )
+}
+
+/// `spec` names the builtin `name` (`fs`, `node:fs`).
+pub(super) fn same_builtin(name: &str, spec: &str) -> bool {
+    name.strip_prefix("node:").unwrap_or(name) == spec.strip_prefix("node:").unwrap_or(spec)
+}
+
+/// Does the realm declare `key` as an own member of the `node:vm` module
+/// object (`Script`, `runInNewContext`, ...)?
+pub(super) fn vm_member(m: &Model, key: &str) -> bool {
+    m.declarations
+        .named("node:vm", m)
+        .and_then(|h| m.declarations.property(h, key, m))
+        .is_some()
+}

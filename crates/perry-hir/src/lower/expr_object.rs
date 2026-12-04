@@ -216,6 +216,13 @@ fn lower_method_prop(
     };
     let key: String = key_label.clone();
     let func_id = ctx.fresh_func();
+    super::capture_native_function_source(
+        ctx,
+        func_id,
+        &method.span(),
+        8 | (u32::from(method.function.is_async) << 1)
+            | (u32::from(method.function.is_generator) << 2),
+    );
     // Generator methods already carry their non-constructible body kind,
     // and retain their required own prototype object.
     if !method.function.is_generator {
@@ -240,6 +247,14 @@ fn lower_method_prop(
         .iter()
         .map(|(name, id, _)| (name.clone(), *id))
         .collect();
+
+    let type_params = method
+        .function
+        .type_params
+        .as_ref()
+        .map(|tp| crate::lower_types::extract_type_params(tp))
+        .unwrap_or_default();
+    ctx.enter_type_param_scope(&type_params);
 
     let scope_mark = ctx.enter_scope();
     let class_expr_capture_mark = ctx.body_class_expr_captures.len();
@@ -406,6 +421,7 @@ fn lower_method_prop(
     crate::lower::expr_function::apply_class_expr_capture_refreshes(&mut body, class_expr_entries);
     ctx.exit_strict_mode();
     ctx.exit_scope(scope_mark);
+    ctx.exit_type_param_scope();
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
 
     // #5846: retain the method's own source for `Function.prototype.toString`.
@@ -484,7 +500,7 @@ fn lower_method_prop(
             byte_offset: method.function.span.lo.0,
             id: func_id,
             name: func_name,
-            type_params: Vec::new(),
+            type_params,
             params,
             return_type,
             body,
@@ -515,6 +531,7 @@ fn lower_method_prop(
             byte_offset: method.function.span.lo.0,
             func_id,
             params,
+            type_params,
             return_type,
             body,
             captures,
@@ -545,10 +562,11 @@ fn lower_method_prop(
 fn lower_accessor_prop(
     ctx: &mut LoweringContext,
     key: &ast::PropName,
+    source_span: swc_common::Span,
     setter_param: Option<&ast::Pat>,
     body: Option<&ast::FunctionBody>,
-    byte_offset: u32,
 ) -> Result<Option<(MethodKeyKind, Expr)>> {
+    let byte_offset = source_span.lo.0;
     let accessor_key = match key {
         ast::PropName::Ident(ident) => MethodKeyKind::Static(ident.sym.to_string()),
         ast::PropName::Str(s) => match wtf8_string_key(s) {
@@ -564,6 +582,7 @@ fn lower_accessor_prop(
     };
 
     let func_id = ctx.fresh_func();
+    super::capture_native_function_source(ctx, func_id, &source_span, 8);
     ctx.non_constructor_funcs.insert(func_id);
     // #9468: accessor definitions run SetFunctionName with the `get`/`set`
     // prefix. Class accessors already acquire this name when reflected from a
@@ -714,6 +733,7 @@ fn lower_accessor_prop(
     // way `Object.defineProperty(obj, k, { get(){…} })` already worked), so the
     // closure must NOT capture it.
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: byte_offset,
         func_id,
         params,
@@ -1251,9 +1271,9 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let lowered_getter = lower_accessor_prop(
                             ctx,
                             &getter.key,
+                            getter.span(),
                             None,
                             getter.function.body.as_ref(),
-                            getter.span.lo.0,
                         );
                         ctx.object_super_home_stack.pop();
                         if let Some((gkey, closure)) = lowered_getter? {
@@ -1269,9 +1289,9 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let lowered_setter = lower_accessor_prop(
                             ctx,
                             &setter.key,
+                            setter.span(),
                             setter.function.params.first().map(|param| &param.pat),
                             setter.function.body.as_ref(),
-                            setter.span.lo.0,
                         );
                         ctx.object_super_home_stack.pop();
                         if let Some((skey, closure)) = lowered_setter? {
@@ -1339,11 +1359,14 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         // HIR builder. No hidden home object is needed, so allocating and
         // calling an IIFE merely to build the fresh literal is redundant.
         // Check every op: computed definitions that name their value,
-        // accessors and prototype setters retain the complete builder above.
+        // accessors and prototype setters retain the complete builder above,
+        // as does a literal that suspends: `ObjectSpread` is one expression,
+        // so a hoisted `yield`/`await` would run before its earlier parts.
         // A computed data definition is a `Computed` part: its key is
         // evaluated and converted (ToPropertyKey) before its value.
         let can_emit_spread_object = has_spread
             && !computed_names_value
+            && !super::expr_assign::suspends(obj)
             && ops.iter().all(|op| match op {
                 SpreadOp::Set {
                     key: Expr::String(_),
@@ -1459,7 +1482,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let key_name = format!("__perry_obj_iife_key_{}", body.len());
                         let key_id = ctx.define_local(key_name.clone(), Type::Any);
                         inner_local_ids.push(key_id);
-                        body.push(Stmt::Let {
+                        body.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id: key_id,
                             name: key_name,
@@ -1470,7 +1493,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let prop_key_name = format!("__perry_obj_iife_prop_key_{}", body.len());
                         let prop_key_id = ctx.define_local(prop_key_name.clone(), Type::Any);
                         inner_local_ids.push(prop_key_id);
-                        body.push(Stmt::Let {
+                        body.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id: prop_key_id,
                             name: prop_key_name,
@@ -1484,7 +1507,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let value_name = format!("__perry_obj_iife_value_{}", body.len());
                         let value_id = ctx.define_local(value_name.clone(), Type::Any);
                         inner_local_ids.push(value_id);
-                        body.push(Stmt::Let {
+                        body.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id: value_id,
                             name: value_name,
@@ -1513,7 +1536,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let value_name = format!("__perry_obj_iife_value_{}", body.len());
                         let value_id = ctx.define_local(value_name.clone(), Type::Any);
                         inner_local_ids.push(value_id);
-                        body.push(Stmt::Let {
+                        body.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id: value_id,
                             name: value_name,
@@ -1558,6 +1581,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         let captures = iife_captures(ctx, &body, &inner_local_ids);
         let body_uses_this = body.iter().any(uses_this_stmt);
         let closure = Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: obj.span.lo.0,
             func_id: iife_func_id,
             params: vec![param],
@@ -1719,7 +1743,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                 let key_name = format!("__perry_obj_iife_key_{}", body.len());
                 let key_id = ctx.define_local(key_name.clone(), Type::Any);
                 inner_local_ids.push(key_id);
-                body.push(Stmt::Let {
+                body.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: key_id,
                     name: key_name,
@@ -1730,7 +1754,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                 let prop_key_name = format!("__perry_obj_iife_prop_key_{}", body.len());
                 let prop_key_id = ctx.define_local(prop_key_name.clone(), Type::Any);
                 inner_local_ids.push(prop_key_id);
-                body.push(Stmt::Let {
+                body.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: prop_key_id,
                     name: prop_key_name,
@@ -1744,7 +1768,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                 let value_name = format!("__perry_obj_iife_value_{}", body.len());
                 let value_id = ctx.define_local(value_name.clone(), Type::Any);
                 inner_local_ids.push(value_id);
-                body.push(Stmt::Let {
+                body.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: value_id,
                     name: value_name,
@@ -1783,6 +1807,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
     let body_uses_this = body.iter().any(uses_this_stmt);
     let static_obj = Expr::object_literal(props);
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: obj.span.lo.0,
         func_id: iife_func_id,
         params: vec![param],

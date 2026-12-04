@@ -4,11 +4,11 @@ use super::*;
 
 #[cfg(not(target_family = "wasm"))]
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_atoms")]
-#[cfg_attr(target_os = "windows", link_section = ".perryatm$m")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    link_section = "perry_atoms"
+    unsafe(link_section = "perry_atoms")
 )]
 static mut WRITABLE_ATOM: StaticAtom = StaticAtom {
     hash: 0x12345678,

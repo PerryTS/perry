@@ -141,6 +141,8 @@ def literal_exports(ts):
         if ts[i:i + 2] == ["#", "["]:
             end = closing(ts, i + 1)
             attr = ts[i + 2:end]
+            if attr[:2] == ["unsafe", "("]:
+                attr = attr[2:-1]
             if "no_mangle" in attr:
                 export = True
             if "export_name" in attr:
@@ -616,6 +618,8 @@ def self_test():
     assert list(source_exports({"crates/a/src/lib.rs": prefixed})) == ["perry_atom_*"]
     named = 'macro_rules! img { ($n:ident, $e:literal) => { #[export_name = $e] static $n: u8 = 0; }; } img!(A, "perry_image_literal_0_61"); img!(B, "perry_image_literal_0_62");'
     assert sorted(source_exports({"crates/a/src/lib.rs": named})) == ["perry_image_literal_0_61", "perry_image_literal_0_62"]
+    unsafe_named = named.replace("#[export_name = $e]", "#[unsafe(export_name = $e)]")
+    assert sorted(source_exports({"crates/a/src/lib.rs": unsafe_named})) == ["perry_image_literal_0_61", "perry_image_literal_0_62"]
     second = 'macro_rules! entry { ($first:ident, $second:ident) => { #[no_mangle] pub extern "C" fn $second() {} }; } entry!(a, b);'
     assert set(source_exports({"x": second})) == {"b"}
     try:

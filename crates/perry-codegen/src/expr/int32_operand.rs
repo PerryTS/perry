@@ -86,7 +86,7 @@ fn at_rest_or_read(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// `e` is a word the facts hold (an I32 lane read, an at-rest element, an
 /// int32 element read), with this module on: `int_product`'s leaf.
 pub(super) fn word_read(ctx: &FnCtx<'_>, e: &Expr) -> bool {
-    enabled() && !ctx.wpfacts_off && !ctx.wpfacts.interp_guard && at_rest_or_read(ctx, e)
+    enabled() && !ctx.wpfacts_off && at_rest_or_read(ctx, e)
 }
 
 /// The i32 of a [`word_read`] operand.
@@ -120,7 +120,6 @@ fn admitted(ctx: &FnCtx<'_>, op: BinaryOp, left: &Expr, right: &Expr) -> bool {
         BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr
     ) && enabled()
         && !ctx.wpfacts_off
-        && !ctx.wpfacts.interp_guard
         && (word(ctx, left) || word(ctx, right))
         && proven(ctx, left)
         && proven(ctx, right)

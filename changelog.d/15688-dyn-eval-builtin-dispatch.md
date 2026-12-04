@@ -1,0 +1,1 @@
+A program that installs the dynamic-code interpreter arms the dynamic builtin dispatch: `process.getBuiltinModule(id)` and `require(id)` reached from interpreted source (an aliased `Function`, `eval`, `vm`) return a namespace whose members dispatch, so `getBuiltinModule("module").createRequire` exists there as it does in direct code.

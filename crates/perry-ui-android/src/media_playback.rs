@@ -34,7 +34,7 @@ use crate::jni_bridge;
 /// MPNowPlayingInfoCenter semantics: most recent `setNowPlaying` wins.
 static MEDIA_SESSION: OnceLock<Mutex<Option<GlobalRef>>> = OnceLock::new();
 
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, a: f64, b: f64) -> f64;
@@ -1105,7 +1105,7 @@ fn first_active_player_handle() -> Option<f64> {
 // All four are no-ops if there's no live player.
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessionPlay(
     _env: jni::EnvUnowned,
     _class: JObject,
@@ -1115,7 +1115,7 @@ pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessio
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessionPause(
     _env: jni::EnvUnowned,
     _class: JObject,
@@ -1125,7 +1125,7 @@ pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessio
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessionStop(
     _env: jni::EnvUnowned,
     _class: JObject,
@@ -1135,7 +1135,7 @@ pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessio
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessionSeekTo(
     _env: jni::EnvUnowned,
     _class: JObject,

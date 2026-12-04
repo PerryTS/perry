@@ -583,14 +583,14 @@ pub(crate) fn layout_note_slot_aware(
     layout_note_slot(parent_user, slot_index, value_bits);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_note_slot_layout(parent: u64, slot_index: u32, value_bits: u64) {
     let parent_user = strip_nanbox_user_ptr(parent);
     layout_note_slot(parent_user, slot_index as usize, value_bits);
 }
 
 /// Value-aware ABI used by generated stores until S3 simplifies the funnel.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_note_slot_layout_aware(
     parent: u64,
     slot_index: u32,
@@ -711,5 +711,5 @@ pub(crate) fn layout_visit_pointer_slots_for_user<F: FnMut(usize)>(
 }
 
 /// ABI compatibility until S3 removes the generated declaration.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_forget_object_layout(_obj: u64) {}

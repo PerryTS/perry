@@ -434,7 +434,7 @@ fn build_network_address_object(address: &OsNetworkAddress) -> *mut ObjectHeader
 
 /// Get network interfaces information
 /// Returns an object with interface names as keys
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_network_interfaces() -> *mut ObjectHeader {
     use crate::object::{js_object_alloc, js_object_set_field_by_name};
     use crate::value::JSValue;

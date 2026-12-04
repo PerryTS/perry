@@ -14,7 +14,7 @@ fn runtime(method: &str, args: Vec<Expr>) -> Expr {
 #[test]
 fn private_resume_frame_uses_parent_owner_and_nonzero_offset() {
     crate::temp_root_coverage::under_both_lowerings(|mode| {
-        let let_any = |id, init| Stmt::Let {
+        let let_any = |id, init| Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("frame{id}"),
@@ -44,6 +44,7 @@ fn private_resume_frame_uses_parent_owner_and_nonzero_offset() {
             Stmt::Return(Some(Expr::LocalGet(7)), 0),
         ];
         let closure = Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id: 1,
             params,
@@ -153,6 +154,7 @@ fn async_adapter_queues_the_allocation_owner_and_keeps_managed_slot_barriers() {
             })
             .collect();
         let closure = Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id: 1,
             params,
@@ -191,7 +193,7 @@ fn async_adapter_queues_the_allocation_owner_and_keeps_managed_slot_barriers() {
             is_generator: false,
         };
         let init = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 8,
                 name: "ordinary_spelling".into(),
@@ -199,7 +201,7 @@ fn async_adapter_queues_the_allocation_owner_and_keeps_managed_slot_barriers() {
                 mutable: true,
                 init: Some(Expr::Number(0.0)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 7,
                 name: "pointer".into(),
@@ -207,7 +209,7 @@ fn async_adapter_queues_the_allocation_owner_and_keeps_managed_slot_barriers() {
                 mutable: true,
                 init: Some(Expr::Undefined),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "owner".into(),
@@ -281,7 +283,7 @@ fn async_adapter_queues_the_allocation_owner_and_keeps_managed_slot_barriers() {
 }
 
 fn private_resume_ir(body: Vec<Stmt>) -> String {
-    let let_any = |id, init| Stmt::Let {
+    let let_any = |id, init| Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("frame{id}"),
@@ -303,6 +305,7 @@ fn private_resume_ir(body: Vec<Stmt>) -> String {
         })
         .collect();
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 1,
         params,

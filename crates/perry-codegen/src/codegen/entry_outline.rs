@@ -1324,7 +1324,7 @@ mod tests {
     use perry_hir::{Expr, Module, Stmt};
 
     fn let_stmt(id: u32, name: &str, init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: name.to_string(),
@@ -1336,6 +1336,7 @@ mod tests {
 
     fn empty_closure_with_id(func_id: u32, body: Vec<Stmt>) -> Expr {
         Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id,
             params: vec![],
@@ -1737,6 +1738,7 @@ mod tests {
     /// anonymous IIFE and (by default) its inner `__perry_cjs_factory`.
     fn factory_closure(func_id: u32, body: Vec<Stmt>) -> Expr {
         Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id,
             params: vec![],

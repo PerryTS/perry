@@ -36,7 +36,6 @@ use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
 
 pub(crate) mod diagnostics;
-pub(crate) mod diagnostics_gc;
 pub use diagnostics::*;
 pub(crate) mod diagnostics_tail;
 pub(crate) use diagnostics_tail::*;
@@ -72,7 +71,7 @@ pub(super) struct SubmoduleSpec {
 // mismatch on the receiving side (the value is just ignored).
 
 macro_rules! thunk {
-    ($name:ident, $msg:expr) => {
+    ($name:ident, $msg:expr_2021) => {
         #[allow(non_snake_case)] // thunk name mirrors JS API surface
         pub(crate) extern "C" fn $name(
             _closure: *const crate::closure::ClosureHeader,
@@ -272,28 +271,30 @@ pub(super) const ALL_SUBMODULE_SPECS: &[&SubmoduleSpec] = &[
     &SUBMOD_TEST,
     &SUBMOD_TEST_REPORTERS,
 ];
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_vm() {
     SUBMOD_REGISTRY[SubmodBucket::Vm as usize].store(
         &SUBMOD_VM as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_timers() {
     SUBMOD_REGISTRY[SubmodBucket::Timers as usize].store(
         &SUBMOD_TIMERS as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
+    // `timers.promises` is the `timers/promises` module (both objects).
+    js_node_submod_install_timers_promises();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_timers_promises() {
     SUBMOD_REGISTRY[SubmodBucket::TimersPromises as usize].store(
         &SUBMOD_TIMERS_PROMISES as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_fs_promises() {
     crate::object::native_module::constant_getters::fs();
     SUBMOD_REGISTRY[SubmodBucket::FsPromises as usize].store(
@@ -301,7 +302,7 @@ pub extern "C" fn js_node_submod_install_fs_promises() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_readline_promises() {
     crate::object::install_readline_constructor_metadata();
     arm_readline_promises();
@@ -314,42 +315,42 @@ pub(crate) fn arm_readline_promises() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_stream_promises() {
     SUBMOD_REGISTRY[SubmodBucket::StreamPromises as usize].store(
         &SUBMOD_STREAM_PROMISES as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_stream_consumers() {
     SUBMOD_REGISTRY[SubmodBucket::StreamConsumers as usize].store(
         &SUBMOD_STREAM_CONSUMERS as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_stream_web() {
     SUBMOD_REGISTRY[SubmodBucket::StreamWeb as usize].store(
         &SUBMOD_STREAM_WEB as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_hono_jsx_server() {
     SUBMOD_REGISTRY[SubmodBucket::HonoJsxServer as usize].store(
         &SUBMOD_HONO_JSX_SERVER as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_hono_jsx_streaming() {
     SUBMOD_REGISTRY[SubmodBucket::HonoJsxStreaming as usize].store(
         &SUBMOD_HONO_JSX_STREAMING as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_sys() {
     // `node:sys` is a deprecated alias that delegates to the native `util` module.
     crate::object::js_nm_install_util();
@@ -358,35 +359,35 @@ pub extern "C" fn js_node_submod_install_sys() {
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_diagnostics_channel() {
     SUBMOD_REGISTRY[SubmodBucket::DiagnosticsChannel as usize].store(
         &SUBMOD_DIAGNOSTICS_CHANNEL as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_trace_events() {
     SUBMOD_REGISTRY[SubmodBucket::TraceEvents as usize].store(
         &SUBMOD_TRACE_EVENTS as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_test() {
     SUBMOD_REGISTRY[SubmodBucket::Test as usize].store(
         &SUBMOD_TEST as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_test_reporters() {
     SUBMOD_REGISTRY[SubmodBucket::TestReporters as usize].store(
         &SUBMOD_TEST_REPORTERS as *const SubmoduleSpec as *mut SubmoduleSpec,
         Ordering::Relaxed,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_install_all() {
     js_node_submod_install_vm();
     js_node_submod_install_timers();
@@ -407,7 +408,7 @@ pub extern "C" fn js_node_submod_install_all() {
     }
 }
 static SUBMOD_INSTALL_ALL_HOOK: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_submod_enable_install_all() {
     let f = std::hint::black_box(js_node_submod_install_all as extern "C" fn());
     SUBMOD_INSTALL_ALL_HOOK.store(f as *mut (), Ordering::Relaxed);
@@ -633,10 +634,10 @@ fn special_export_value(submod_key: &str, name: &str) -> Option<f64> {
                     | "DecompressionStream"
             ) =>
         {
-            Some(crate::object::js_get_global_this_builtin_value(
-                name.as_ptr(),
-                name.len(),
-            ))
+            // The realm's original constructor (`%ReadableStream%`), as in
+            // node: replacing `globalThis.ReadableStream` does not change
+            // `require("stream/web").ReadableStream`.
+            Some(crate::object::builtin_constructor_value(name))
         }
         "test" => TEST_SPECIAL_EXPORT.get().and_then(|f| f(name)),
         _ => None,
@@ -893,13 +894,22 @@ fn submodule_default_object_value(submod: &'static SubmoduleSpec) -> Option<f64>
         return Some(f64::from_bits(JSValue::pointer(cached as *const u8).bits()));
     }
 
-    let extra_fields = u32::from(submod.key == "fs_promises");
-    let obj = crate::realm_decl! { birth js_object_alloc(0, submod.exports.len() as u32 + extra_fields); realm { "node:diagnostics_channel.default", kind = namespace, members = { tracingChannel = ref("node:diagnostics_channel.tracingChannel"), attrs = writable | enumerable | configurable; boundedChannel = ref("node:diagnostics_channel.boundedChannel"), attrs = writable | enumerable | configurable; channel = ref("node:diagnostics_channel.channel"), attrs = writable | enumerable | configurable; subscribe = ref("node:diagnostics_channel.subscribe"), attrs = writable | enumerable | configurable; unsubscribe = ref("node:diagnostics_channel.unsubscribe"), attrs = writable | enumerable | configurable; hasSubscribers = ref("node:diagnostics_channel.hasSubscribers"), attrs = writable | enumerable | configurable; Channel = ref("node:diagnostics_channel.Channel"), attrs = writable | enumerable | configurable; BoundedChannel = ref("node:diagnostics_channel.BoundedChannel"), attrs = writable | enumerable | configurable; }; "node:fs.promises", kind = namespace, members = { readFile = ref("node:fs/promises.readFile"), attrs = writable | enumerable | configurable; open = ref("node:fs/promises.open"), attrs = writable | enumerable | configurable; writeFile = ref("node:fs/promises.writeFile"), attrs = writable | enumerable | configurable; appendFile = ref("node:fs/promises.appendFile"), attrs = writable | enumerable | configurable; chmod = ref("node:fs/promises.chmod"), attrs = writable | enumerable | configurable; chown = ref("node:fs/promises.chown"), attrs = writable | enumerable | configurable; lchown = ref("node:fs/promises.lchown"), attrs = writable | enumerable | configurable; lchmod = ref("node:fs/promises.lchmod"), attrs = writable | enumerable | configurable; mkdir = ref("node:fs/promises.mkdir"), attrs = writable | enumerable | configurable; readdir = ref("node:fs/promises.readdir"), attrs = writable | enumerable | configurable; stat = ref("node:fs/promises.stat"), attrs = writable | enumerable | configurable; statfs = ref("node:fs/promises.statfs"), attrs = writable | enumerable | configurable; lstat = ref("node:fs/promises.lstat"), attrs = writable | enumerable | configurable; rm = ref("node:fs/promises.rm"), attrs = writable | enumerable | configurable; rmdir = ref("node:fs/promises.rmdir"), attrs = writable | enumerable | configurable; unlink = ref("node:fs/promises.unlink"), attrs = writable | enumerable | configurable; rename = ref("node:fs/promises.rename"), attrs = writable | enumerable | configurable; copyFile = ref("node:fs/promises.copyFile"), attrs = writable | enumerable | configurable; cp = ref("node:fs/promises.cp"), attrs = writable | enumerable | configurable; truncate = ref("node:fs/promises.truncate"), attrs = writable | enumerable | configurable; utimes = ref("node:fs/promises.utimes"), attrs = writable | enumerable | configurable; lutimes = ref("node:fs/promises.lutimes"), attrs = writable | enumerable | configurable; link = ref("node:fs/promises.link"), attrs = writable | enumerable | configurable; symlink = ref("node:fs/promises.symlink"), attrs = writable | enumerable | configurable; readlink = ref("node:fs/promises.readlink"), attrs = writable | enumerable | configurable; realpath = ref("node:fs/promises.realpath"), attrs = writable | enumerable | configurable; mkdtemp = ref("node:fs/promises.mkdtemp"), attrs = writable | enumerable | configurable; mkdtempDisposable = ref("node:fs/promises.mkdtempDisposable"), attrs = writable | enumerable | configurable; opendir = ref("node:fs/promises.opendir"), attrs = writable | enumerable | configurable; glob = ref("node:fs/promises.glob"), attrs = writable | enumerable | configurable; watch = ref("node:fs/promises.watch"), attrs = writable | enumerable | configurable; access = ref("node:fs/promises.access"), attrs = writable | enumerable | configurable; constants = ref("node:fs.constants"), attrs = writable | enumerable | configurable; }; "node:stream/consumers.default", kind = namespace, members = { text = ref("node:stream/consumers.text"), attrs = writable | enumerable | configurable; json = ref("node:stream/consumers.json"), attrs = writable | enumerable | configurable; buffer = ref("node:stream/consumers.buffer"), attrs = writable | enumerable | configurable; arrayBuffer = ref("node:stream/consumers.arrayBuffer"), attrs = writable | enumerable | configurable; bytes = ref("node:stream/consumers.bytes"), attrs = writable | enumerable | configurable; blob = ref("node:stream/consumers.blob"), attrs = writable | enumerable | configurable; }; "node:stream/web.default", kind = namespace, members = { ReadableStream = ref(ReadableStream), attrs = writable | enumerable | configurable; ReadableStreamDefaultReader = ref("node:stream/web.ReadableStreamDefaultReader"), attrs = writable | enumerable | configurable; ReadableStreamBYOBReader = ref("node:stream/web.ReadableStreamBYOBReader"), attrs = writable | enumerable | configurable; ReadableStreamDefaultController = ref("node:stream/web.ReadableStreamDefaultController"), attrs = writable | enumerable | configurable; ReadableByteStreamController = ref("node:stream/web.ReadableByteStreamController"), attrs = writable | enumerable | configurable; ReadableStreamBYOBRequest = ref("node:stream/web.ReadableStreamBYOBRequest"), attrs = writable | enumerable | configurable; WritableStream = ref(WritableStream), attrs = writable | enumerable | configurable; WritableStreamDefaultWriter = ref("node:stream/web.WritableStreamDefaultWriter"), attrs = writable | enumerable | configurable; WritableStreamDefaultController = ref("node:stream/web.WritableStreamDefaultController"), attrs = writable | enumerable | configurable; TransformStream = ref(TransformStream), attrs = writable | enumerable | configurable; TransformStreamDefaultController = ref("node:stream/web.TransformStreamDefaultController"), attrs = writable | enumerable | configurable; ByteLengthQueuingStrategy = ref("node:stream/web.ByteLengthQueuingStrategy"), attrs = writable | enumerable | configurable; CountQueuingStrategy = ref("node:stream/web.CountQueuingStrategy"), attrs = writable | enumerable | configurable; TextEncoderStream = ref(TextEncoderStream), attrs = writable | enumerable | configurable; TextDecoderStream = ref(TextDecoderStream), attrs = writable | enumerable | configurable; CompressionStream = ref(CompressionStream), attrs = writable | enumerable | configurable; DecompressionStream = ref(DecompressionStream), attrs = writable | enumerable | configurable; }; "node:test/reporters.default", kind = namespace, members = { spec, attrs = writable | enumerable | configurable; tap, attrs = writable | enumerable | configurable; dot, attrs = writable | enumerable | configurable; junit, attrs = writable | enumerable | configurable; lcov, attrs = writable | enumerable | configurable; }; "node:timers.default", kind = namespace, members = { setTimeout, attrs = writable | enumerable | configurable; setInterval, attrs = writable | enumerable | configurable; setImmediate, attrs = writable | enumerable | configurable; clearTimeout, attrs = writable | enumerable | configurable; clearInterval, attrs = writable | enumerable | configurable; clearImmediate, attrs = writable | enumerable | configurable; }; "node:timers.promises", kind = namespace, members = { setTimeout = ref("node:timers/promises.setTimeout"), attrs = writable | enumerable | configurable; setImmediate = ref("node:timers/promises.setImmediate"), attrs = writable | enumerable | configurable; setInterval = ref("node:timers/promises.setInterval"), attrs = writable | enumerable | configurable; scheduler = ref("node:timers/promises.scheduler"), attrs = writable | enumerable | configurable; }; } };
+    let extra_fields = u32::from(matches!(submod.key, "fs_promises" | "timers"));
+    let obj = crate::realm_decl! { birth js_object_alloc(0, submod.exports.len() as u32 + extra_fields); realm { "node:diagnostics_channel.default", kind = namespace, members = { tracingChannel = ref("node:diagnostics_channel.tracingChannel"), attrs = writable | enumerable | configurable; boundedChannel = ref("node:diagnostics_channel.boundedChannel"), attrs = writable | enumerable | configurable; channel = ref("node:diagnostics_channel.channel"), attrs = writable | enumerable | configurable; subscribe = ref("node:diagnostics_channel.subscribe"), attrs = writable | enumerable | configurable; unsubscribe = ref("node:diagnostics_channel.unsubscribe"), attrs = writable | enumerable | configurable; hasSubscribers = ref("node:diagnostics_channel.hasSubscribers"), attrs = writable | enumerable | configurable; Channel = ref("node:diagnostics_channel.Channel"), attrs = writable | enumerable | configurable; BoundedChannel = ref("node:diagnostics_channel.BoundedChannel"), attrs = writable | enumerable | configurable; }; "node:fs.promises", kind = namespace, members = { readFile = ref("node:fs/promises.readFile"), attrs = writable | enumerable | configurable; open = ref("node:fs/promises.open"), attrs = writable | enumerable | configurable; writeFile = ref("node:fs/promises.writeFile"), attrs = writable | enumerable | configurable; appendFile = ref("node:fs/promises.appendFile"), attrs = writable | enumerable | configurable; chmod = ref("node:fs/promises.chmod"), attrs = writable | enumerable | configurable; chown = ref("node:fs/promises.chown"), attrs = writable | enumerable | configurable; lchown = ref("node:fs/promises.lchown"), attrs = writable | enumerable | configurable; lchmod = ref("node:fs/promises.lchmod"), attrs = writable | enumerable | configurable; mkdir = ref("node:fs/promises.mkdir"), attrs = writable | enumerable | configurable; readdir = ref("node:fs/promises.readdir"), attrs = writable | enumerable | configurable; stat = ref("node:fs/promises.stat"), attrs = writable | enumerable | configurable; statfs = ref("node:fs/promises.statfs"), attrs = writable | enumerable | configurable; lstat = ref("node:fs/promises.lstat"), attrs = writable | enumerable | configurable; rm = ref("node:fs/promises.rm"), attrs = writable | enumerable | configurable; rmdir = ref("node:fs/promises.rmdir"), attrs = writable | enumerable | configurable; unlink = ref("node:fs/promises.unlink"), attrs = writable | enumerable | configurable; rename = ref("node:fs/promises.rename"), attrs = writable | enumerable | configurable; copyFile = ref("node:fs/promises.copyFile"), attrs = writable | enumerable | configurable; cp = ref("node:fs/promises.cp"), attrs = writable | enumerable | configurable; truncate = ref("node:fs/promises.truncate"), attrs = writable | enumerable | configurable; utimes = ref("node:fs/promises.utimes"), attrs = writable | enumerable | configurable; lutimes = ref("node:fs/promises.lutimes"), attrs = writable | enumerable | configurable; link = ref("node:fs/promises.link"), attrs = writable | enumerable | configurable; symlink = ref("node:fs/promises.symlink"), attrs = writable | enumerable | configurable; readlink = ref("node:fs/promises.readlink"), attrs = writable | enumerable | configurable; realpath = ref("node:fs/promises.realpath"), attrs = writable | enumerable | configurable; mkdtemp = ref("node:fs/promises.mkdtemp"), attrs = writable | enumerable | configurable; mkdtempDisposable = ref("node:fs/promises.mkdtempDisposable"), attrs = writable | enumerable | configurable; opendir = ref("node:fs/promises.opendir"), attrs = writable | enumerable | configurable; glob = ref("node:fs/promises.glob"), attrs = writable | enumerable | configurable; watch = ref("node:fs/promises.watch"), attrs = writable | enumerable | configurable; access = ref("node:fs/promises.access"), attrs = writable | enumerable | configurable; constants = ref("node:fs.constants"), attrs = writable | enumerable | configurable; }; "node:stream/consumers.default", kind = namespace, members = { text = ref("node:stream/consumers.text"), attrs = writable | enumerable | configurable; json = ref("node:stream/consumers.json"), attrs = writable | enumerable | configurable; buffer = ref("node:stream/consumers.buffer"), attrs = writable | enumerable | configurable; arrayBuffer = ref("node:stream/consumers.arrayBuffer"), attrs = writable | enumerable | configurable; bytes = ref("node:stream/consumers.bytes"), attrs = writable | enumerable | configurable; blob = ref("node:stream/consumers.blob"), attrs = writable | enumerable | configurable; }; "node:stream/web.default", kind = namespace, members = { ReadableStream = ref(ReadableStream), attrs = writable | enumerable | configurable; ReadableStreamDefaultReader = ref("node:stream/web.ReadableStreamDefaultReader"), attrs = writable | enumerable | configurable; ReadableStreamBYOBReader = ref("node:stream/web.ReadableStreamBYOBReader"), attrs = writable | enumerable | configurable; ReadableStreamDefaultController = ref("node:stream/web.ReadableStreamDefaultController"), attrs = writable | enumerable | configurable; ReadableByteStreamController = ref("node:stream/web.ReadableByteStreamController"), attrs = writable | enumerable | configurable; ReadableStreamBYOBRequest = ref("node:stream/web.ReadableStreamBYOBRequest"), attrs = writable | enumerable | configurable; WritableStream = ref(WritableStream), attrs = writable | enumerable | configurable; WritableStreamDefaultWriter = ref("node:stream/web.WritableStreamDefaultWriter"), attrs = writable | enumerable | configurable; WritableStreamDefaultController = ref("node:stream/web.WritableStreamDefaultController"), attrs = writable | enumerable | configurable; TransformStream = ref(TransformStream), attrs = writable | enumerable | configurable; TransformStreamDefaultController = ref("node:stream/web.TransformStreamDefaultController"), attrs = writable | enumerable | configurable; ByteLengthQueuingStrategy = ref("node:stream/web.ByteLengthQueuingStrategy"), attrs = writable | enumerable | configurable; CountQueuingStrategy = ref("node:stream/web.CountQueuingStrategy"), attrs = writable | enumerable | configurable; TextEncoderStream = ref(TextEncoderStream), attrs = writable | enumerable | configurable; TextDecoderStream = ref(TextDecoderStream), attrs = writable | enumerable | configurable; CompressionStream = ref(CompressionStream), attrs = writable | enumerable | configurable; DecompressionStream = ref(DecompressionStream), attrs = writable | enumerable | configurable; }; "node:test/reporters.default", kind = namespace, members = { spec, attrs = writable | enumerable | configurable; tap, attrs = writable | enumerable | configurable; dot, attrs = writable | enumerable | configurable; junit, attrs = writable | enumerable | configurable; lcov, attrs = writable | enumerable | configurable; }; "node:timers.default", kind = namespace, members = { setTimeout, attrs = writable | enumerable | configurable; setInterval, attrs = writable | enumerable | configurable; setImmediate, attrs = writable | enumerable | configurable; clearTimeout, attrs = writable | enumerable | configurable; clearInterval, attrs = writable | enumerable | configurable; clearImmediate, attrs = writable | enumerable | configurable; promises = ref("node:timers.promises"), attrs = writable | enumerable | configurable; }; "node:timers.promises", kind = namespace, members = { setTimeout = ref("node:timers/promises.setTimeout"), attrs = writable | enumerable | configurable; setImmediate = ref("node:timers/promises.setImmediate"), attrs = writable | enumerable | configurable; setInterval = ref("node:timers/promises.setInterval"), attrs = writable | enumerable | configurable; scheduler = ref("node:timers/promises.scheduler"), attrs = writable | enumerable | configurable; }; } };
     for spec in submod.exports {
         set_named_value(obj, spec.name, submodule_export_value(submod, spec));
     }
     if submod.key == "fs_promises" {
         set_named_value(obj, "constants", fs_promises_constants_value());
+    }
+    // `require("timers").promises` is `require("timers/promises")`, as in
+    // the `import * as` namespace (`ensure_namespace_singleton`).
+    if submod.key == "timers" {
+        set_named_value(
+            obj,
+            "promises",
+            crate::object::timers_promises_parent_namespace(),
+        );
     }
 
     with_submod_slots_mut(|slots| slots[bucket].default_object = obj);
@@ -1175,7 +1185,7 @@ pub(crate) fn test_node_submodule_roots() -> (usize, usize, usize, u64) {
 /// The `submod_key_ptr` / `name_ptr` arguments must point to valid UTF-8
 /// byte sequences of the indicated length, and remain alive for the
 /// duration of this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_submodule_export_as_function(
     submod_key_ptr: *const u8,
     submod_key_len: u32,
@@ -1252,7 +1262,7 @@ pub unsafe extern "C" fn js_node_submodule_export_as_function(
 /// fallback behavior still uses the historical `TAG_TRUE` sentinel for
 /// unlisted exports, but namespace property reads must behave like ordinary JS
 /// objects and return `undefined` for absent properties.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_submodule_namespace_member(
     submod_key_ptr: *const u8,
     submod_key_len: u32,
@@ -1342,7 +1352,7 @@ crate::realm_decl! { module_provider /// Returns a NaN-boxed namespace stub obje
 /// # Safety
 ///
 /// Same constraints as `js_node_submodule_export_as_function`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_submodule_namespace(
     submod_key_ptr: *const u8,
     submod_key_len: u32,

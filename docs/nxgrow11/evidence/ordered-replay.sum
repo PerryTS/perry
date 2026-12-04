@@ -1,0 +1,8 @@
+postopen
+NXOPEN target=obj:t.ts:Target source=obj:t.ts:__AnonShape_78f9b3c9f48d67c5 key=cb
+NXOPEN target=obj:t.ts:Target source=obj:t.ts:__AnonShape_78f9b3c9f48d67c5 key=nxUnused
+NXOPEN target=obj:t.ts:Target source=obj:t.ts:__AnonShape_78f9b3c9f48d67c5 key=obj
+postopen_rider
+NXOPEN target=obj:t.ts:Target source=builtin:Object key=cb
+NXOPEN target=obj:t.ts:Target source=builtin:Object key=nxUnused
+NXOPEN target=obj:t.ts:Target source=builtin:Object key=obj

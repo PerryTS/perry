@@ -727,7 +727,7 @@ pub(crate) fn bind_layout_image(image: crate::codegen_abi::PerryLayoutImageV1) {
     });
     assert!(
         stored || *bound == image,
-        "repeated module initialization changed the layout image"
+        "repeated module initialization changed the layout image (a host must bind the program's image with js_gc_init_with_layouts(&perry_program_layout_image_v1) before js_gc_init or any runtime state)"
     );
 }
 pub(crate) fn layout_image() -> crate::codegen_abi::PerryLayoutImageV1 {
@@ -777,9 +777,10 @@ mod multi_image_memo_tests;
 
 /// Logical size of this agent's class tables: every filled table's row count
 /// (image run capture; a word diff cannot see heap growth behind the pointer).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_table_sizes() -> [usize; crate::snap_image::format::CLASS_TABLE_COUNT] {
     macro_rules! n {
-        ($f:expr) => {
+        ($f:expr_2021) => {
             $f.read()
                 .unwrap_or_else(|p| p.into_inner())
                 .as_ref()

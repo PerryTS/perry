@@ -179,7 +179,7 @@ pub(crate) fn store_only_keys(f: &Function) -> Option<Vec<String>> {
 
 /// The (token, key) pairs rule A proves (module doc).
 pub(crate) fn derive(
-    g: &crate::gen::Gen,
+    g: &crate::r#gen::Gen,
     tfs: &[crate::derive::TemplateFacts],
 ) -> crate::pts::FxHashSet<(Tok, Atom)> {
     let m = &g.m;

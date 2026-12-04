@@ -118,11 +118,13 @@ impl Converter<'_> {
 
     fn function(&mut self, function: &wit_parser::Function) -> Result<Function> {
         use wit_parser::FunctionKind as Kind;
-        let kind = match function.kind {
+        let kind = match &function.kind {
             Kind::Freestanding | Kind::AsyncFreestanding => FunctionKind::Function,
-            Kind::Constructor(id) => FunctionKind::Constructor(self.definition(id)?),
-            Kind::Method(id) | Kind::AsyncMethod(id) => FunctionKind::Method(self.definition(id)?),
-            Kind::Static(id) | Kind::AsyncStatic(id) => FunctionKind::Static(self.definition(id)?),
+            Kind::Constructor(id) => FunctionKind::Constructor(self.definition(*id)?),
+            Kind::Method(id) | Kind::AsyncMethod(id) => FunctionKind::Method(self.definition(*id)?),
+            Kind::Static(id) | Kind::AsyncStatic(id) => FunctionKind::Static(self.definition(*id)?),
+            // Property accessors have no counterpart in the Perry schema.
+            other => bail!("unsupported function kind {other:?}"),
         };
         let params = function
             .params

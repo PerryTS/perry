@@ -19,6 +19,7 @@
 pub mod bindings;
 mod booleans;
 mod born_with;
+mod k3_census;
 mod builtins;
 pub mod call_kinds;
 pub mod canonical_numbers;
@@ -36,7 +37,7 @@ mod element_keys;
 pub mod family_reach;
 pub mod field_read_calls;
 mod fill_births;
-mod gen;
+mod r#gen;
 mod gen_call;
 mod gen_cjs;
 mod gen_const;
@@ -46,6 +47,7 @@ mod gen_rest;
 mod gen_sources;
 mod held_lengths;
 mod hold_ledger;
+pub mod host;
 mod ledger;
 pub mod list_caps;
 mod literal_strings;
@@ -63,12 +65,15 @@ pub mod records;
 mod rest_elems;
 mod rest_fields;
 mod rooted;
+mod shadow_writes;
+pub use shadow_writes::ShadowWrites;
 pub mod signatures;
 mod solve;
 mod summary;
 #[cfg(test)]
 mod tests;
 pub mod topstop;
+mod trunc_locals;
 mod units;
 mod unksrc;
 mod zero_sign;
@@ -77,7 +82,7 @@ pub use bindings::{
     ArrRep, BindingFacts, BodyRef, ElemRep, ElementRead, Enc, ModuleBindings, RecRep, Rep,
 };
 pub use derive::dispatch::{elide_enabled, MethodCallCertificate};
-pub use derive::native_calls::native_member_calls_of;
+pub use derive::native_calls::{native_member_calls_of, url_getter_reads_of};
 pub use derive::{
     Access, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts, KindFact,
     ReceiverValue, SiteFacts, TemplateFacts, Verdict,
@@ -91,6 +96,13 @@ pub use signatures::Signature;
 /// Reserved atom for computed-key accessors ("any key").
 pub(crate) const STAR_KEY: &str = "\u{1}*";
 
+/// Reserved atom for a write of the global object under every key the realm
+/// does not declare (`%Global%`): the program's own globals. Interpreted code
+/// holds the global object and writes those, never a realm-declared global
+/// (owner rule 2026-11-29: it writes no builtin member;
+/// `builtins::interpreted_code_runs`).
+pub(crate) const PROGRAM_GLOBAL_KEY: &str = "\u{1}prog";
+
 /// The JS kind of a native-library extern's result as perry's lowering makes
 /// it from the manifest descriptor (perry-codegen `lower_call/extern_func.rs`):
 /// `void` is `undefined`, `string` / `i64_str` a string, `bool` a boolean,
@@ -102,6 +114,13 @@ pub enum NativeResult {
     Boolean,
     Undefined,
 }
+
+/// The precise solve's default work bound (`FactsConfig::max_work`).
+pub const DEFAULT_MAX_WORK: u64 = 1_000_000_000;
+/// The precise solve's default points-to bound (`FactsConfig::max_pts`):
+/// 256M entries (32M nodes); past it the precise solve does not fit a
+/// 40 GB build host (WIDEN24).
+pub const DEFAULT_MAX_PTS: u64 = 256_000_000;
 
 #[derive(Clone, Debug, Default)]
 pub struct FactsConfig {
@@ -186,6 +205,12 @@ pub struct FactsConfig {
     /// (`PERRY_FACTS_JSON_POSITIONS=1`): off, a parse's objects are one
     /// token (BATCHB28: on, the three.js skin solve runs past its bound).
     pub json_positions: bool,
+    /// The program links an approved Node-API addon (the driver's
+    /// `native_addons`): perry installs the runtime's Node-API host
+    /// (`js_runtime_install_node_api_host`) only then, and without it a
+    /// `require` of a `.node` file loads nothing (`node_api_host::hooks::
+    /// load_addon` is `None`).
+    pub node_addons: bool,
     /// Test-only negative control: plant a wrong fact
     /// (`readonly:T.f`, `prefix_stable:T`, `fixed_layout:T`,
     /// `kind:T.f=num|str|bool|obj`, `definite:T.f`).
@@ -195,24 +220,29 @@ pub struct FactsConfig {
     pub budget_secs: Option<u64>,
     /// Per-constraint-kind time profile in the report.
     pub profile: bool,
-    /// Bound on points-to entries (work/memory); past it, no facts.
+    /// Bound on points-to entries (and nodes = entries / 8) of the precise
+    /// solve; past it the finite fallback solves the program instead.
+    /// `None`: [`DEFAULT_MAX_PTS`]; `Some(0)`: no bound.
     pub max_pts: Option<u64>,
     /// Deterministic solve-work bound (token propagations along edges and
-    /// into constraints); past it, no facts. Unlike the wall budget it
-    /// gives the same answer on every machine.
+    /// into constraints); past it the finite fallback solves the program
+    /// instead. Unlike the wall budget it gives the same answer on every
+    /// machine. `None`: [`DEFAULT_MAX_WORK`]; `Some(0)`: no bound.
     pub max_work: Option<u64>,
     /// The driver knows the program can run interpreted code (a deferred
     /// `new Function`/`eval` site or `node:vm`). Not a kill (decision 150):
     /// interpreted code is the ⊤ summary node; see
-    /// [`ProgramFacts::interp_guard`].
+    /// [`ProgramFacts::interp`].
     pub dynamic_code: Option<String>,
-    /// DECISIONS 235: the program holds a real eval-like source site (a
-    /// deferred eval/Function source, `node:vm`, a dynamic import of a
-    /// computed data URL): interpreted code may run from the start. Without
-    /// one, it runs only once the solve finds a call or construct that may
-    /// be the Function constructor (`builtins::interpreted_code_runs`). The
-    /// link decision (`dynamic_code`) does not feed the facts.
-    pub interpreted_sources: bool,
+    /// The program imports a computed `data:text/javascript,` URL
+    /// (`uses_data_url_dynamic_import`): the driver resolves the module
+    /// interpreted, at no site of the model, so interpreted code may run from
+    /// the start. Every other eval-like source site runs it once its body
+    /// runs (DECISIONS 225/235: a direct eval, a `node:vm` function, a call
+    /// or construct that may be the Function constructor:
+    /// `builtins::interpreted_code_runs`). The link decision
+    /// (`dynamic_code`) does not feed the facts.
+    pub data_url_import: bool,
     pub dynamic_code_reach: perry_hir::dynamic_code::DynamicCodeReach,
     /// Diagnostics: name where ⊤ came from in each ⊤ site verdict.
     pub explain: bool,
@@ -241,6 +271,26 @@ pub struct FactsConfig {
     /// the receiver of a missed intrinsic method call). The compiler sets it
     /// from `PERRY_FACTS_BIRTH_CENSUS`. Facts do not depend on it.
     pub birth_census: bool,
+    /// HOSTSURF: the host-surface manifests the link includes for the
+    /// compile target, loaded (`host::load`). `None`: perry's realm alone.
+    pub host: Option<&'static host::HostTable>,
+}
+
+impl FactsConfig {
+    /// The solve's (points-to, work, node) bounds; 0 is none. The fallback
+    /// is finite by construction: no bound selects anything past it (DESIGN,
+    /// WIDEN24). Unset bounds of the precise solve are the driver's defaults:
+    /// every configuration switches to the finite fallback past them, so
+    /// every solve ends (option A: the precise solve may not be finite; the
+    /// fallback is by construction). `Some(0)` means no bound.
+    pub(crate) fn solve_bounds(&self, finite_fallback: bool) -> (u64, u64, usize) {
+        if finite_fallback {
+            return (0, 0, 0);
+        }
+        let max_pts = self.max_pts.unwrap_or(DEFAULT_MAX_PTS);
+        let max_work = self.max_work.unwrap_or(DEFAULT_MAX_WORK);
+        (max_pts, max_work, (max_pts / 8) as usize)
+    }
 }
 
 /// Module path → `export … from` source → the module path it resolves to.
@@ -270,6 +320,8 @@ pub struct Stats {
     pub solver_calls: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
+    /// Rule REQLIT: summary runs of one Number literal.
+    pub num_runs: u64,
     /// Solve work done (see `FactsConfig::max_work`).
     pub work: u64,
     /// The solve hit its budget: no facts were claimed.
@@ -379,22 +431,19 @@ pub struct ProgramFacts {
     /// not publish values whose token/template ids belong to separate solves.
     pub elements: Vec<ElementFacts>,
     pub stats: Stats,
-    /// Interpreted code can run (decision 150), and why. It is no kill: its
-    /// data flow is the ⊤ summary node (everything it can receive already
-    /// escapes there). What the analysis cannot see is interpreted code
-    /// writing an intrinsic prototype (an accessor or method under any key
-    /// on `Object.prototype`, `Array.prototype` …): that runs it with the
-    /// receiver of any lookup reaching that prototype, and a setter there
-    /// keeps a constructor's assignment from defining its birth field. The
-    /// runtime records exactly that (`PERRY_INTERP_PROTO_WRITTEN`, set-only),
-    /// so with this set every proof is GUARDED: the site tests the word and
-    /// takes its complete generic operation once it is set.
-    pub interp_guard: Option<String>,
+    /// Interpreted code can run (decision 150), and why: a report, never a
+    /// gate. Its data flow is the ⊤ summary node (everything it can receive
+    /// already escapes there). Owner rule 2026-11-29: interpreted code is a
+    /// second-class citizen and never a blocker to fact proving; it writes
+    /// no prototype member of any builtin or program class or object, and
+    /// anything else it could do that would break a fact is a program design
+    /// flaw. No fact reads this and no proof is guarded on it.
+    pub interp: Option<String>,
     /// Compiled code may write `%Function.prototype%.bind` (or the
     /// `name`/`length` bind reads), and why; `None`: it is the builtin's own
     /// data property for the whole run as far as compiled code goes (an
-    /// aborted solve answers `Some`). Interpreted code is
-    /// [`ProgramFacts::interp_guard`]'s.
+    /// aborted solve answers `Some`). Interpreted code writes none (owner
+    /// rule 2026-11-29).
     pub fnproto_bind_written: Option<String>,
     /// ASSUMED (`FactsConfig::native_externs`): the extern call sites
     /// (module path, the call's byte offset; `None`: a spread call) modeled
@@ -403,8 +452,20 @@ pub struct ProgramFacts {
     pub native_extern_sites: Vec<(String, Option<u32>)>,
     /// #13645: an array's `@@iterator` may not be the builtin, and why
     /// (`Model::array_iteration_writes`); `None`: compiled code never
-    /// changes it. Interpreted code is [`ProgramFacts::interp_guard`]'s.
+    /// changes it. Interpreted code writes none (owner rule 2026-11-29).
     pub array_iteration_written: Option<String>,
+    /// GUARDS1: compiled code may write a typed view's metadata accessors
+    /// (`length`, `byteLength`, `byteOffset`, `buffer`) on a typed-array or
+    /// Buffer prototype or change such a prototype's [[Prototype]], and why
+    /// (`builtins::typed_metadata_writes`); `None`: it never does, and the
+    /// runtime's `PERRY_TYPED_NAMED_PROPS_INVALIDATED` stays clear for compiled
+    /// code. Interpreted code writes none (owner rule 2026-11-29).
+    pub typed_metadata_written: Option<String>,
+    /// GUARDS1: compiled code may modify `%Array.prototype%` or
+    /// `%Object.prototype%` (any key, or the [[Prototype]]), and why
+    /// (`builtins::array_methods_writes`); `None`: it never does, and the
+    /// runtime's `ARRAY_METHODS_MODIFIED` bit stays clear for compiled code.
+    pub array_methods_written: Option<String>,
     /// #13645: `%ArrayIteratorPrototype%`'s chain may gain or change `next`
     /// or `return`, and why; `None`: compiled code never does.
     pub array_iterator_close_written: Option<String>,
@@ -432,6 +493,10 @@ pub struct ProgramFacts {
     pub bindings: Vec<ModuleBindings>,
     /// No solved native-prototype/global write in any contributing unit.
     pub indexed_metadata_unwritten: bool,
+    /// GUARDS3: per class id, what a program write may give its instances
+    /// or its prototype (`shadow_writes`): the shadow-test proof codegen
+    /// reads. Empty when the solve aborted.
+    pub shadow_writes: std::collections::BTreeMap<u32, ShadowWrites>,
     module_digests: Vec<u64>,
 }
 
@@ -490,17 +555,19 @@ fn generate<'a>(
     view: Option<&'a decl_units::UnitView>,
     act: Option<model::Act>,
     hold: Hold,
+    finite_fallback: bool,
     t0: std::time::Instant,
-) -> (gen::Gen<'a>, f64, std::time::Instant) {
-    let loud = act.as_ref().is_none_or(|a| a.fixed);
+) -> (r#gen::Gen<'a>, f64, std::time::Instant) {
+    let loud = act.as_ref().is_none_or(|a| a.fixed || a.inert);
     // Node IDs name the final observed model. Never apply its diagnostic
     // suppression selector to intermediate liveness models with other IDs.
     let birth_census = cfg.diagnostics && loud && cfg.birth_census;
-    let mut g = gen::Gen::new_observed(
+    let mut g = r#gen::Gen::new_observed(
         sorted.to_vec(),
         cfg.relations && loud,
         cfg.explain && loud,
         birth_census,
+        finite_fallback,
     );
     // DECISIONS 225: a body is walked once its function can run.
     g.m.act = act;
@@ -557,6 +624,7 @@ fn generate<'a>(
     g.m.ns_pairs = cfg.namespace_pairs;
     g.m.record_signatures = cfg.value_records && !cfg.no_record_signatures;
     g.m.array_fields = !cfg.no_array_fields;
+    g.m.k3_held = std::env::var_os("PERRY_K3_CENSUS").map(|_| Default::default());
     g.m.arr_field_sabotage = cfg.sabotage.as_deref() == Some("arrfield");
     g.m.rest_field_sabotage = cfg.sabotage.as_deref() == Some("restfield");
     g.m.rest_elems = rest_elems::enabled();
@@ -570,10 +638,11 @@ fn generate<'a>(
     g.m.key_sign_sabotage = cfg.sabotage.as_deref() == Some("keysign");
     g.m.wide_keys = element_keys::wide_enabled();
     g.m.slice_births = builtins::slice_births_enabled();
-    g.m.inbounds_store = gen::in_bounds::enabled();
+    g.m.inbounds_store = r#gen::in_bounds::enabled();
     g.m.inbounds_sabotage = cfg.sabotage.as_deref() == Some("inbounds");
-    gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
+    r#gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
     g.m.no_hole_sabotage = cfg.sabotage.as_deref() == Some("nohole");
+    g.m.chan_sabotage = cfg.sabotage.as_deref() == Some("nochan");
     g.m.slice_birth_sabotage = cfg.sabotage.as_deref() == Some("slicebirth");
     g.m.wide_key_sabotage = cfg.sabotage.as_deref() == Some("widekey");
     g.m.held_lengths = held_lengths::enabled() && !cfg.unit;
@@ -586,7 +655,7 @@ fn generate<'a>(
     g.m.literal_strings_sabotage = cfg.sabotage.as_deref() == Some("litstr");
     booleans::configure(&mut g.m, cfg.sabotage.as_deref());
     g.m.rest_lane_sabotage = cfg.sabotage.as_deref() == Some("restlane");
-    g.m.exact_rules = !cfg.no_exact_rules;
+    g.m.exact_rules = !cfg.no_exact_rules && !finite_fallback;
     g.m.exact_rule_sabotage = cfg.sabotage.as_deref() == Some("exactrule");
     g.m.zero_sign =
         !cfg.no_zero_sign && !cfg.no_int_ranges && !cfg.unit && demand::at_rest_demand();
@@ -600,6 +669,7 @@ fn generate<'a>(
     g.m.optimistic_json_key = cfg.optimistic_json_key;
     g.m.native_externs = cfg.native_externs.clone();
     g.m.json_positions = cfg.json_positions;
+    g.m.node_addons = cfg.node_addons;
     g.name_folds = reach::name_folds() && cfg.sabotage.as_deref() != Some("noreachfolds");
     g.m.reach_new_target =
         reach::new_target() && cfg.sabotage.as_deref() != Some("noreachnewtarget");
@@ -632,24 +702,22 @@ fn generate<'a>(
     }
     g.m.unit_mode = cfg.unit;
     g.m.family_reach.on = !cfg.unit && family_reach::enabled();
-    g.m.max_pts = cfg.max_pts.unwrap_or(0);
-    g.m.max_work = cfg.max_work.unwrap_or(0);
-    g.m.widen = !cfg.unit;
-    g.m.max_nodes = cfg.max_pts.map(|p| (p / 8) as usize).unwrap_or(0);
+    (g.m.max_pts, g.m.max_work, g.m.max_nodes) = cfg.solve_bounds(finite_fallback);
     g.m.interp_free = cfg.dynamic_code.is_none()
         && !cfg.dynamic_code_reach.globals
         && cfg.dynamic_code_reach.lexical_modules.is_empty()
         && cfg.dynamic_code_reach.sites.is_empty();
     // Interpreted code reads and writes any global (E20; the prototype-write
-    // guard does not cover it) and catches what compiled code throws. A real
-    // source site runs it from the start; otherwise only a solved call that
-    // may be the Function constructor does (DECISIONS 235). Per unit another
-    // unit's solve can be that call, so the link decision stands for it.
+    // guard does not cover it) and catches what compiled code throws. Code
+    // runs only in a body that runs (DECISIONS 225): an eval-like source
+    // site runs it once its body does (`Cons::InterpRuns`, a solved call of
+    // a `node:vm` function or of what may be the Function constructor:
+    // DECISIONS 235). A computed `import(...)` loads compiled modules (the
+    // driver resolves the specifier set) except a `data:` URL, which runs
+    // interpreted at no site: from the start. Per unit another unit's solve
+    // can be any of those, so the link decision stands for it.
     g.m.interp_linked = cfg.dynamic_code.is_some() || cfg.dynamic_code_reach.globals;
-    if cfg.interpreted_sources
-        || cfg.dynamic_code_reach.globals
-        || (cfg.unit && cfg.dynamic_code.is_some())
-    {
+    if cfg.data_url_import || (cfg.unit && cfg.dynamic_code.is_some()) {
         g.m.interp_linked = true;
         builtins::interpreted_code_runs(&mut g.m);
     }
@@ -700,8 +768,8 @@ fn generate<'a>(
         g.m.rel(|| format!("readsite {m0} {o} {k} {r} {c}"));
     }
     g.m.prof_mark(crate::model::NO_NODE, "generation");
-    if !loud {
-        // The activation pass: one body for every call of each function,
+    if !loud && !finite_fallback {
+        // The precise activation pass: one body for every call of each function,
         // the sound coarser analysis, enough to say which bodies can run.
         for f in g.m.funcs.iter_mut() {
             f.no_summary = true;
@@ -775,6 +843,7 @@ fn generate<'a>(
 /// The detector is the activation-identity measurement: the one pass's active
 /// count and key digest equal the facts' own pass over the final HIR.
 pub struct Activation {
+    finite_fallback: bool,
     act: Option<model::Act>,
     /// The module paths the pass's keys index (sorted).
     modules: Vec<String>,
@@ -821,9 +890,13 @@ impl Activation {
 /// run; a body is walked once an active body's transfer solves to its
 /// function or the function escapes, until none is left.
 pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activation {
+    let _host = host::table::install(cfg.host);
     let mut sorted: Vec<(&str, &Module)> = modules.iter().map(|(p, m)| (p.as_str(), *m)).collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
-    let (act, live) = match activation_pass(&sorted, cfg, std::time::Instant::now()) {
+    let t0 = std::time::Instant::now();
+    let mut finite_fallback = false;
+    let result = activation_pass(&sorted, cfg, t0, &mut finite_fallback);
+    let (act, live) = match result {
         Some((a, seen)) => (
             Some(a),
             Some(
@@ -835,6 +908,7 @@ pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activatio
         None => (None, None),
     };
     Activation {
+        finite_fallback,
         act,
         modules: sorted.iter().map(|(p, _)| (*p).to_owned()).collect(),
         live,
@@ -845,6 +919,7 @@ fn activation_pass<'a>(
     sorted: &[(&'a str, &'a Module)],
     cfg: &FactsConfig,
     t0: std::time::Instant,
+    finite_fallback: &mut bool,
 ) -> Option<(model::Act, crate::pts::FxHashSet<(u32, String)>)> {
     let sabotage = cfg
         .sabotage
@@ -855,7 +930,7 @@ fn activation_pass<'a>(
         sabotage,
         ..Default::default()
     };
-    let (mut g, _, _) = generate(sorted, cfg, None, None, Some(act), Hold::Midway, t0);
+    let (mut g, _, _) = generate(sorted, cfg, None, None, Some(act), Hold::Midway, *finite_fallback, t0);
     crate::diagnostics::keysnap_plan(&mut g);
     g.m.solve();
     while !g.m.aborted && g.walk_activated() {
@@ -894,6 +969,11 @@ fn activation_pass<'a>(
             );
         }
     }
+    if g.m.work_exceeded() {
+        drop(g);
+        *finite_fallback = true;
+        return activation_pass(sorted, cfg, t0, finite_fallback);
+    }
     if g.m.aborted {
         return None;
     }
@@ -916,52 +996,116 @@ fn compute_act<'a>(
     // the activation pass; `Some(Some(a))` is the compile's pass, given.
     gate: Option<Option<Activation>>,
 ) -> ProgramFacts {
+    let _host = host::table::install(cfg.host);
     let t0 = std::time::Instant::now();
     let mut sorted: Vec<(&str, &Module)> = modules.iter().map(|(p, m)| (p.as_str(), *m)).collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     // DECISIONS 225 (the whole program): the facts are over the bodies that
     // can run. Per unit every body runs (its published functions are called
     // by units it cannot see).
-    let act = match gate {
+    let new_act = || Some(model::Act {
+        inert: true,
+        sabotage: cfg.sabotage.as_deref()
+            .and_then(|s| s.strip_prefix("activation:"))
+            .map(str::to_string),
+        ..Default::default()
+    });
+    let mut finite_fallback = gate.as_ref().and_then(Option::as_ref)
+        .is_some_and(|given| given.finite_fallback);
+    let whole = gate.is_some();
+    let mut act = match gate {
         None => None,
         Some(Some(given)) => given.over(&sorted),
-        Some(None) => activation_pass(&sorted, cfg, t0).map(|(a, _)| a),
+        Some(None) => new_act(),
     };
-    let activation = act.as_ref().map(|a| a.on.len());
-    let again = act.clone();
-    let (mut g, mut gen_ms, mut t1) = generate(&sorted, cfg, published, view, act, Hold::Once, t0);
-    crate::diagnostics::keysnap_plan(&mut g);
-    let activation = activation.map(|n| format!("active={n} functions={}", g.m.funcs.len()));
-    // The whole program: a hold met in generation or the solve restarts the
-    // analysis with the realm held from the seed (`Model::restart_on_hold`).
-    // Provenance runs (they trace the first hold) keep the one analysis.
-    g.m.solve();
-    if g.m.hold_restart {
-        let why = g.m.hold_why.take();
-        drop(g);
-        let t2 = std::time::Instant::now();
-        let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), t2);
-        g = g2;
-        gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
-        t1 = t3;
+    let (mut g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms) = loop {
+        let activation = act.as_ref().map(|a| a.on.len());
+        let again = act.clone();
+        let (mut g, mut gen_ms, mut t1) = generate(&sorted, cfg, published, view, act.take(), Hold::Once, finite_fallback, t0);
         crate::diagnostics::keysnap_plan(&mut g);
+        let activation = activation.map(|n| format!("active={n} functions={}", g.m.funcs.len()));
+        // The whole program: a hold met in generation or the solve restarts the
+        // analysis with the realm held from the seed (`Model::restart_on_hold`).
+        // Provenance runs (they trace the first hold) keep the one analysis.
         g.m.solve();
+        if g.m.hold_restart && !g.m.work_exceeded() {
+            let why = g.m.hold_why.take();
+            drop(g);
+            let t2 = std::time::Instant::now();
+            let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), finite_fallback, t2);
+            g = g2;
+            gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
+            t1 = t3;
+            crate::diagnostics::keysnap_plan(&mut g);
+            g.m.solve();
+        }
+        let first_solve_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        // A unit must finish checking its contracts in the selected domain.
+        let mut checks = 0u64;
+        while cfg.unit && !g.m.aborted && {
+            checks += 1;
+            // DECISIONS 171: a cell its solve came to consume is seeded first.
+            let woke = g.wake_cells();
+            // What the check added is solved before its results are read
+            // again, whether or not the check counted it as a change.
+            g.contract_check() | woke | g.m.unsolved()
+        } {
+            g.m.solve();
+        }
+        let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
+        if !g.m.work_exceeded() {
+            break (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms);
+        }
+        // Regenerate every slot and every pending notification. Activation
+        // is recomputed from roots, even if an earlier pass fixed its set.
+        finite_fallback = true;
+        act = if whole { new_act() } else { None };
+    };
+    // D2: the set at the fixpoint is final: the walked bodies outside it
+    // were inert.
+    let mut activation = activation;
+    if g.m.act.as_ref().is_some_and(|a| a.inert && !a.fixed) {
+        let a = g.m.act.as_ref().unwrap();
+        let live: Vec<model::FnIdx> = a
+            .walked_fns
+            .iter()
+            .copied()
+            .filter(|&f| a.state.get(f as usize) != Some(&model::FN_INERT))
+            .collect();
+        let walked = live.into_iter().map(|f| g.m.act_key(f)).collect();
+        let seen = (0..g.m.funcs.len() as u32).map(|f| g.m.act_key(f)).collect();
+        // An inert body's sites get no verdict (generic code), as an
+        // unwalked body's never had one.
+        let inert = |m: &model::Model, f: model::FnIdx| m.fn_inert(f);
+        let m = &g.m;
+        g.read_sites.retain(|s| !inert(m, s.func));
+        g.store_sites.retain(|s| !inert(m, s.func));
+        let walks = std::mem::take(&mut g.inert_walks);
+        g.unwalked.extend(
+            walks
+                .into_iter()
+                .filter(|(f, _)| m.fn_inert(*f))
+                .map(|(_, w)| w),
+        );
+        let a = g.m.act.as_mut().unwrap();
+        a.walked = walked;
+        a.seen = seen;
+        a.fixed = true;
+        let inert = a.state.iter().filter(|&&s| s == model::FN_INERT).count();
+        activation = Some(format!(
+            "active={} functions={} inert={inert}",
+            a.on.len(),
+            g.m.funcs.len()
+        ));
+        if cfg.profile {
+            eprintln!(
+                "perry: wpfacts activation (final solve): {} active of {} functions, {} walked, {inert} inert",
+                a.on.len(),
+                g.m.funcs.len(),
+                a.walked.len()
+            );
+        }
     }
-    let first_solve_ms = t1.elapsed().as_secs_f64() * 1000.0;
-    // Past the bound the unit claims nothing (sound): its contracts are
-    // neither checked nor published (113-CWL3).
-    let mut checks = 0u64;
-    while cfg.unit && !g.m.aborted && {
-        checks += 1;
-        // DECISIONS 171: a cell its solve came to consume is seeded first.
-        let woke = g.wake_cells();
-        // What the check added is solved before its results are read
-        // again, whether or not the check counted it as a change.
-        g.contract_check() | woke | g.m.unsolved()
-    } {
-        g.m.solve();
-    }
-    let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
     let escaped_inactive = g.m.act.is_some().then(|| g.m.escaped_inactive());
     g.m.settle_keyed_uses();
     g.settle_parent_layouts();
@@ -975,7 +1119,7 @@ fn compute_act<'a>(
     }
     if cfg.profile || cfg.explain {
         // One count per instance key kind (`Summaries::inst_key`).
-        let mut kinds = [0usize; 9];
+        let mut kinds = [0usize; 10];
         let mut fnkeyed = 0;
         let mut fnval = 0;
         for &(k, l, _, v) in g.m.sum.inst_key.keys() {
@@ -1033,8 +1177,23 @@ fn compute_act<'a>(
         }
     }
     g.m.dump_meta();
+    // Whether the analysis runs beside code it does not see
+    // (`Model::foreign_code`): every rule that keeps a whole-program premise
+    // reads it.
+    if std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1") {
+        eprintln!(
+            "perry: wpfacts: foreign code {} (unit {} unseen module {} interpreter linked {} runs {})",
+            g.m.foreign_code() as u8,
+            g.m.unit_mode as u8,
+            g.m.unseen_module_runs as u8,
+            g.m.interp_linked as u8,
+            g.m.interp_runs as u8
+        );
+    }
     #[cfg(test)]
     tests::delivery_boundaries::record(&g.m);
+    #[cfg(test)]
+    tests::amp_flow::record(&g);
     #[cfg(test)]
     tests::computed_key_members::record(&g.m);
     #[cfg(test)]
@@ -1051,12 +1210,12 @@ fn compute_act<'a>(
     // program-wide kill. Every value it can receive (arguments and results
     // of ⊤ calls, globals (E20), the scope object of a direct eval) already
     // escapes to ⊤; a ⊤ call that may be the Function constructor only
-    // connects already-⊤ values. Its writes to intrinsic prototypes are the
-    // runtime's guard word (`ProgramFacts::interp_guard`).
-    let mut interp_guard = None;
+    // connects already-⊤ values. It writes no prototype member (owner rule
+    // 2026-11-29); `ProgramFacts::interp` only reports that it may run.
+    let mut interp = None;
     if let Some(linked) = &cfg.dynamic_code {
         if g.m.interp_runs || g.m.dyn_eval.is_some() || g.m.top_calls > 0 {
-            interp_guard = Some(format!(
+            interp = Some(format!(
                 "E14 interpreter linked ({linked}) and reachable ({})",
                 g.m.dyn_eval.clone().unwrap_or_else(|| format!(
                     "{} calls of unknown function values",
@@ -1065,7 +1224,7 @@ fn compute_act<'a>(
             ));
         }
     }
-    if cfg.dynamic_code_reach.globals && interp_guard.is_none() {
+    if cfg.dynamic_code_reach.globals && interp.is_none() {
         let first = cfg
             .dynamic_code_reach
             .sites
@@ -1073,7 +1232,7 @@ fn compute_act<'a>(
             .next()
             .cloned()
             .unwrap_or_default();
-        interp_guard = Some(format!("E14 dynamic_code_reach: {first}"));
+        interp = Some(format!("E14 dynamic_code_reach: {first}"));
     }
     let t2 = std::time::Instant::now();
     g.resolve_param_guards();
@@ -1099,6 +1258,7 @@ fn compute_act<'a>(
     } else {
         derive::derive(&mut g)
     };
+    k3_census::write(&g);
     // Value records: a verdict per literal template, after
     // the templates and sites, before any representation reads them.
     g.m.record_array_join_sabotage = cfg.sabotage.as_deref() == Some("vrarrjoin");
@@ -1106,7 +1266,6 @@ fn compute_act<'a>(
         &g,
         &mut templates,
         &sites,
-        interp_guard.as_deref(),
         cfg.sabotage.as_deref(),
     );
     g.m.records = templates
@@ -1136,11 +1295,22 @@ fn compute_act<'a>(
     // I32 at rest (PR B): the at-rest templates, which `ArrRep::at_rest`
     // (`bindings::collect`) reads. After demand: an element rep reads it.
     if !g.m.aborted {
-        let (rest, refused) = rest_elems::admit(&g, interp_guard.is_some());
+        let (rest, refused) = rest_elems::admit(&g);
         (g.m.rest_tmpls, g.m.rest_refused) = (rest, refused);
         rest_elems::mark_fields(&g.m, &mut templates);
     }
     let mut bindings = bindings::collect(&g);
+    // NXETAG1: TRUNC-ONLY locals take the facts of the program whose
+    // writes of them are `| 0` (`trunc_locals`); before every pass that
+    // reads a binding's representation.
+    let mut trunc_probe = Vec::new();
+    if !g.m.aborted && g.int_ranges {
+        trunc_locals::collect(
+            &g.modules,
+            &mut bindings,
+            cfg.diagnostics.then_some(&mut trunc_probe),
+        );
+    }
     rest_elems::export(&g, &mut bindings);
     records::export(&g, &mut bindings);
     fill_births::export(&g.m, &mut bindings);
@@ -1149,12 +1319,13 @@ fn compute_act<'a>(
     let rest_lanes = if g.m.aborted {
         Vec::new()
     } else {
-        rest_fields::admit(&g, &mut templates, interp_guard.is_some())
+        rest_fields::admit(&g, &mut templates)
     };
     rest_fields::export_reads(&g, &templates, &mut bindings);
     let mut rep_probe = if cfg.diagnostics && !g.m.aborted {
         let mut p = bindings::rep_probe(&g);
         p.extend(rest_lanes);
+        p.extend(std::mem::take(&mut trunc_probe));
         p.extend(literal_strings::probe(&g, &templates));
         p.extend(booleans::probe(&g, &templates));
         if g.m.zero_sign {
@@ -1169,7 +1340,6 @@ fn compute_act<'a>(
             &g,
             &sites,
             &mut bindings,
-            interp_guard.is_some(),
             cfg.sabotage.as_deref() == Some("fieldreadcall"),
             cfg.sabotage.as_deref() == Some("arrb1"),
         );
@@ -1201,21 +1371,18 @@ fn compute_act<'a>(
     held_lengths::collect(
         &g,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref() == Some("heldlen"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     named_lengths::collect(
         &g,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref() == Some("namedlen"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     gen_sources::collect(
         &g,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref() == Some("gensrc"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
@@ -1223,28 +1390,25 @@ fn compute_act<'a>(
         &g,
         &sites,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref(),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     method_sites::collect(
         &g,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref(),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     element_keys::collect(&g, &mut bindings);
     element_keys::collect_signs(&g, &mut bindings);
     element_keys::collect_wide(&g, &mut bindings);
-    gen::in_bounds::collect(&g, &mut bindings);
-    gen::in_bounds::collect_reads(&g, &mut bindings);
+    r#gen::in_bounds::collect(&g, &mut bindings);
+    r#gen::in_bounds::collect_reads(&g, &mut bindings);
     if !g.m.aborted && signatures::enabled() {
         signatures::collect(
             &g,
             &sites,
             &mut bindings,
-            interp_guard.is_some(),
             cfg.sabotage.as_deref(),
             cfg.diagnostics.then_some(&mut rep_probe),
         );
@@ -1289,6 +1453,7 @@ fn compute_act<'a>(
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
         contexts: g.m.sum.ctx_nodes.len() as u64,
+        num_runs: g.m.sum.insts.iter().filter(|i| g.m.num_run_of(i.f, i.val).is_some()).count() as u64,
         work: g.m.work.get(),
         aborted: g.m.aborted,
         widened: g.m.widened,
@@ -1318,6 +1483,17 @@ fn compute_act<'a>(
             .collect()
     } else {
         Vec::new()
+    };
+    let (typed_metadata_written, array_methods_written) = if stats.aborted {
+        (
+            Some("solve aborted".to_string()),
+            Some("solve aborted".to_string()),
+        )
+    } else {
+        (
+            builtins::typed_metadata_writes(&g.m),
+            builtins::array_methods_writes(&g.m),
+        )
     };
     let (array_iteration_written, array_iterator_close_written) = if stats.aborted {
         (
@@ -1384,6 +1560,11 @@ fn compute_act<'a>(
             })
             .collect()
     };
+    let shadow_writes = if stats.aborted {
+        Default::default()
+    } else {
+        shadow_writes::shadow_writes(&g.m)
+    };
     let diagnostics = if cfg.diagnostics {
         vec![(view.map_or("<whole>", |v| v.key.as_str()).to_owned(), {
             let rows = diagnostics::collect(&g);
@@ -1403,7 +1584,11 @@ fn compute_act<'a>(
         g.m.act
             .as_ref()
             .map(|a| {
-                let holding = g.read_sites.iter().map(|s| g.m.act_key(s.func));
+                let holding = g
+                    .read_sites
+                    .iter()
+                    .filter(|s| !g.m.fn_inert(s.func))
+                    .map(|s| g.m.act_key(s.func));
                 // `on` is the activate predicate itself; a body it admits is
                 // reached even when generation walked it under no pending entry.
                 a.walked
@@ -1457,7 +1642,7 @@ fn compute_act<'a>(
         .is_some()
         .then(|| family_reach::derive_dispatch(&g, cfg));
     let member_ops = match native_dispatch {
-        Some(_) => derive::member_op_facts(&g, &bindings, interp_guard.is_some()),
+        Some(_) => derive::member_op_facts(&g, &bindings),
         None => Vec::new(),
     };
     let mut pf = ProgramFacts {
@@ -1476,6 +1661,9 @@ fn compute_act<'a>(
         native_extern_sites,
         array_iteration_written,
         array_iterator_close_written,
+        typed_metadata_written,
+        array_methods_written,
+        shadow_writes,
         fnproto_borrow_written,
         module_paths: sorted.iter().map(|(p, _)| p.to_string()).collect(),
         templates,
@@ -1483,7 +1671,7 @@ fn compute_act<'a>(
         sites,
         elements,
         stats,
-        interp_guard,
+        interp,
         dynamic_code_reach: cfg.dynamic_code_reach.clone(),
         sabotage: cfg.sabotage.clone(),
         relations: {
@@ -1547,7 +1735,7 @@ pub fn enabled_from_env() -> bool {
 }
 
 /// A contract function's name and, when it is closed, its closed key.
-pub(crate) fn fn_contract_name(g: &gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
+pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
     let fi = &g.m.funcs[f as usize];
     let fid = fi.func_id;
     let closed = g.view.and_then(|v| {

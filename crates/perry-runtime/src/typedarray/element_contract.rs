@@ -11,7 +11,7 @@
 //! reads only; it neither allocates nor collects.
 use super::{type_for_kind, KIND_UINT8};
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_element_contract(value: f64, kind: i32, index: i64) -> i32 {
     let bits = value.to_bits();
     let admitted = (bits >> 48 == 0x7FFD)

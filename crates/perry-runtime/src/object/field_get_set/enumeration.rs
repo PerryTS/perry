@@ -3,8 +3,11 @@
 
 use super::*;
 
+#[path = "for_in_proxy.rs"]
+mod for_in_proxy;
 #[path = "ordinary_keys.rs"]
 mod ordinary_keys;
+pub use for_in_proxy::js_for_in_key_live;
 
 /// Map/Set receivers: the collection's DATA lives in internal slots (never
 /// own enumerable properties — Node: `Object.keys(new Map([...])) === []`),
@@ -130,8 +133,13 @@ pub(super) unsafe fn native_module_enum(
 /// Without this, the codegen unboxed the argument to a raw pointer and a string
 /// receiver (or an SSO inline value, which isn't a pointer at all) was
 /// dereferenced as an `ObjectHeader` → SIGSEGV.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::enumerable(value, 0) {
+        return (value.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     // process.env is a plain object: its refresh runs first (one latch test
     // when no env object exists).
     let value = crate::process::refresh_process_env(value);
@@ -300,15 +308,17 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
 /// of the chain (language/statements/for-in/12.6.4-2). So at each level we mark
 /// ALL own property names (`js_object_get_own_property_names`, incl
 /// non-enumerable) as "seen" after emitting that level's enumerable subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
     // process.env is a plain object: its refresh runs first, as in
     // `js_object_keys_value` (one latch test when no env object exists).
     let value = crate::process::refresh_process_env(value);
-    if let Some((keys, _, _)) = ordinary_keys::for_in_keys_of_value(value.to_bits(), false) {
+    if let Some((keys, _, _)) =
+        ordinary_keys::for_in_keys_of_value(value.to_bits(), false, std::ptr::null_mut())
+    {
         return keys;
     }
-    for_in_keys_with(value, lazy_shadow_enabled())
+    for_in_keys_with(value, lazy_shadow_enabled(), false)
 }
 
 /// The for-in loop's begin (DYNP E6 step 4): its keys, the loop fact
@@ -319,16 +329,20 @@ pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
 /// (`ordinary_keys::keys_in_place`); otherwise, and on every other path,
 /// they are a snapshot and the bound is its length. The structural path
 /// reads the fact off its copy; the generic walk takes it from the receiver,
-/// rooted across the walk's allocations.
-#[no_mangle]
+/// rooted across the walk's allocations. `mask_out` (with `len_out`): the
+/// loop's own mask slot, written only beside a masked fact
+/// (`ordinary_keys::FACT_MASKED`, DYNP2 R3: in-place keys of a positional
+/// record with non-enumerable or absent optional keys).
+#[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_begin(
     value: f64,
     fact_out: *mut i64,
     len_out: *mut i64,
+    mask_out: *mut i64,
 ) -> *mut ArrayHeader {
     let value = crate::process::refresh_process_env(value);
     if let Some((keys, fact, len)) =
-        ordinary_keys::for_in_keys_of_value(value.to_bits(), !len_out.is_null())
+        ordinary_keys::for_in_keys_of_value(value.to_bits(), !len_out.is_null(), mask_out)
     {
         unsafe {
             *fact_out = fact as i64;
@@ -342,7 +356,7 @@ pub extern "C" fn js_for_in_begin(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
-    let keys = for_in_keys_with(value, lazy_shadow_enabled());
+    let keys = for_in_keys_with(value, lazy_shadow_enabled(), true);
     let fact =
         unsafe { ordinary_keys::for_in_loop_fact(receiver.get_nanbox_f64().to_bits(), keys) };
     unsafe {
@@ -357,42 +371,26 @@ pub extern "C" fn js_for_in_begin(
 
 /// The for-in loop fact (DYNP E3c), taken once at loop start beside the
 /// snapshot `keys`: see [`ordinary_keys::for_in_loop_fact`]. 0 = none.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_loop_fact(obj: f64, keys: *const ArrayHeader) -> i64 {
     unsafe { ordinary_keys::for_in_loop_fact(obj.to_bits(), keys) as i64 }
-}
-
-/// The for-in loop's deletion check `keys[idx] in obj` under the loop fact
-/// `fact` (DYNP E3c). `keys` is the loop's snapshot (an array only the loop
-/// holds) and `idx` the loop counter below its length, so the key is its
-/// element `idx`, read directly. The own key still at its place answers
-/// `true` from a few loads ([`ordinary_keys::key_live_by_fact`]); everything
-/// else is the complete `in` operator.
-#[no_mangle]
-pub extern "C" fn js_for_in_key_live(obj: f64, keys: f64, idx: f64, fact: i64) -> f64 {
-    let pos = idx as u32;
-    let arr = (keys.to_bits() & crate::value::POINTER_MASK) as *const ArrayHeader;
-    let in_range = pos as f64 == idx && !arr.is_null() && unsafe { pos < (*arr).length };
-    let key = if in_range {
-        unsafe { f64::from_bits(*crate::array::array_elements_ptr(arr).add(pos as usize)) }
-    } else {
-        f64::from_bits(crate::value::TAG_UNDEFINED)
-    };
-    if fact != 0
-        && in_range
-        && unsafe {
-            ordinary_keys::key_live_by_fact(obj.to_bits(), key.to_bits(), pos, fact as u64)
-        }
-    {
-        return f64::from_bits(JSValue::bool(true).bits());
-    }
-    crate::object::field_get_set::has_property::js_in_operator(obj, key)
 }
 
 /// The walk itself, with the shadow-set strategy as a parameter so a test can
 /// run BOTH and assert they agree. `js_for_in_keys_value` reads the env once
 /// and delegates here.
-pub(crate) fn for_in_keys_with(value: f64, lazy_shadow: bool) -> *mut ArrayHeader {
+///
+/// `proxy_subject`: the caller checks every key at its visit through
+/// `js_for_in_key_live` (the for-in loop's begin). A Proxy subject then runs
+/// node's order: `ownKeys`, then `getPrototypeOf`; its string keys all go out
+/// and all shadow the rest of the chain, and each key's descriptor is read at
+/// its visit (`for_in_proxy`), not here. Without a per-key check
+/// (`js_for_in_keys_value`) the Proxy level is filtered here, as `Object.keys`.
+pub(crate) fn for_in_keys_with(
+    value: f64,
+    lazy_shadow: bool,
+    proxy_subject: bool,
+) -> *mut ArrayHeader {
     let jv = JSValue::from_bits(value.to_bits());
     let diag = crate::hot_diag::enum_on();
     if diag {
@@ -468,6 +466,25 @@ pub(crate) fn for_in_keys_with(value: f64, lazy_shadow: bool) -> *mut ArrayHeade
         let cv = JSValue::from_bits(current.get_nanbox_u64());
         if cv.is_null() || cv.is_undefined() || (!cv.is_reference()) {
             break;
+        }
+        if proxy_subject
+            && level == 0
+            && crate::proxy_hooks::proxy_is_proxy(current.get_nanbox_f64()) != 0
+        {
+            // Nothing is shadowed at level 0, and every own name shadows the
+            // later levels, so the set is live from here.
+            for_in_proxy::push_proxy_own_keys(
+                current.get_nanbox_f64(),
+                &out,
+                &mut seen,
+                &mut scratch,
+            );
+            shadow_live = true;
+            current.set_nanbox_f64(super::super::object_ops::js_object_get_prototype_of(
+                current.get_nanbox_f64(),
+            ));
+            level += 1;
+            continue;
         }
         // Emit this level's enumerable own keys (OrdinaryOwnPropertyKeys order),
         // skipping any name already shadowed by a closer level.
@@ -556,6 +573,13 @@ pub(crate) fn for_in_keys_with(value: f64, lazy_shadow: bool) -> *mut ArrayHeade
         current.set_nanbox_f64(super::super::object_ops::js_object_get_prototype_of(
             current.get_nanbox_f64(),
         ));
+        // ChainDesc: a prototype whose descriptor proves no enumerable string
+        // key up to the null prototype contributes nothing.
+        if unsafe {
+            crate::object::layout_probe::chain_glue::for_in_proves_empty(current.get_nanbox_f64())
+        } {
+            break;
+        }
         level += 1;
     }
     out.with_mut_ptr(|out: *mut ArrayHeader| out)
@@ -932,8 +956,21 @@ unsafe fn proxy_values_or_entries(value: f64, want_pairs: bool) -> *mut ArrayHea
 /// Tag-dispatching `Object.values(value)` — see [`js_object_keys_value`].
 /// A string yields its characters (`Object.values("hi") === ["h","i"]`);
 /// objects/arrays delegate to `js_object_values`; primitives yield `[]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::enumerable(value, 1) {
+        return (value.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
+    // An ordinary object answers from its structure first (KEYSARR); every
+    // other receiver declines. process.env refreshes before any read.
+    let value = crate::process::refresh_process_env(value);
+    if JSValue::from_bits(value.to_bits()).is_pointer() {
+        if let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), false) {
+            return out;
+        }
+    }
     let jv = JSValue::from_bits(value.to_bits());
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
         return unsafe {
@@ -1045,8 +1082,21 @@ fn handle_own_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
 /// A string yields `[[index, char], …]` (`Object.entries("hi") ===
 /// [["0","h"],["1","i"]]`); objects/arrays delegate to `js_object_entries`;
 /// primitives yield `[]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::enumerable(value, 2) {
+        return (value.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
+    // An ordinary object answers from its structure first (KEYSARR); every
+    // other receiver declines. process.env refreshes before any read.
+    let value = crate::process::refresh_process_env(value);
+    if JSValue::from_bits(value.to_bits()).is_pointer() {
+        if let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), true) {
+            return out;
+        }
+    }
     let jv = JSValue::from_bits(value.to_bits());
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
         return unsafe {
@@ -1254,8 +1304,14 @@ pub(crate) use buffers::registered_buffer_own_keys;
 /// Get the keys of an object as an array of strings.
 /// If any key has a per-property descriptor with `enumerable: false`, that key is filtered out.
 /// Ordinary shapes bulk-copy their bounded key list into a fresh result.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_keys(obj: *const ObjectHeader) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        return (crate::object::host_objects::enumerable_native(target, 0).to_bits()
+            & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     let obj = refresh_env_receiver(obj);
     if let Some(keys) = ordinary_keys::own_enumerable_keys(obj) {
         return keys;
@@ -1807,9 +1863,18 @@ pub(crate) unsafe fn descriptor_marks_non_enumerable(
 }
 
 /// Returns an array of the object's field values
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_values(obj: *const ObjectHeader) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        return (crate::object::host_objects::enumerable_native(target, 1).to_bits()
+            & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     let obj = refresh_env_receiver(obj);
+    if let Some(out) = ordinary_keys::own_enumerable_values(obj, false) {
+        return out;
+    }
     if unsafe { crate::array::subclass_elements::own_elements(obj as usize) }.is_some() {
         return elements_backed_enum(obj, MapSetEnum::Values);
     }
@@ -1904,78 +1969,24 @@ fn js_object_values_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
         } else {
             crate::object::object_live_slot_count(obj) as usize
         };
-        let result = crate::array::js_array_alloc(count as u32);
-
-        // #2438: walk slots in OrdinaryOwnPropertyKeys order so values line up
-        // with the spec key order (and with `Object.keys`/`Object.entries`).
-        let order = ecma_own_key_order(keys_view);
-        let pos = |j: usize| -> u32 {
-            match &order {
-                Some(ord) => ord[j],
-                None => j as u32,
-            }
-        };
-        // Snapshot the own key list before reading values, then read each
-        // through the name-keyed `[[Get]]` so own accessors fire and getter side
-        // effects don't perturb the key set (mirrors `js_object_entries`).
-        //
-        // Two correctness requirements drive this shape:
-        //   * GC safety — a getter fired by `js_object_get_field_by_name` can
-        //     delete a future key and allocate/GC before we visit it. A key kept
-        //     only as a NaN-boxed pointer inside this Rust-heap `Vec` is not a
-        //     stack-visible GC root, so it could dangle. We snapshot the owned
-        //     key *bytes* and rematerialize the string at read time instead.
-        //   * EnumerableOwnProperties — enumerability is determined per key at
-        //     read time, not cached up front: an earlier getter can create a
-        //     descriptor or flip a future key's enumerability, so we defer the
-        //     `descriptor_marks_non_enumerable` check to the read phase.
-        // The shape answers for every key at once: an own key is hidden
-        // only when the receiver is a class instance or its shape has a
-        // private entry (#11791), and no key of this snapshot becomes one.
-        let hide_private = own_keys_may_hide(obj);
-        let mut snapshot_keys: Vec<Vec<u8>> = Vec::with_capacity(count);
-        let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        for j in 0..count {
-            let i = pos(j);
-            if keys.is_null() || i >= keys_view.count() {
-                continue;
-            }
-            let key_val = keys_view.get(i);
-            if hide_private && own_slot_hidden(obj, i, key_val) {
-                continue;
-            }
-            if let Some(bytes) = crate::string::js_string_key_bytes(key_val, &mut key_buf) {
-                snapshot_keys.push(bytes.to_vec());
-            }
-        }
-        for key_bytes in snapshot_keys {
-            let key_str =
-                crate::string::js_string_from_bytes(key_bytes.as_ptr(), key_bytes.len() as u32);
-            if key_str.is_null() {
-                continue;
-            }
-            // Re-check own + enumerable at read time (a prior getter may have
-            // removed/hidden the key, or created a descriptor) — see
-            // `js_object_entries`.
-            if !super::super::own_key_present(obj as *mut ObjectHeader, key_str) {
-                continue;
-            }
-            if descriptor_marks_non_enumerable(obj, JSValue::string_ptr(key_str)) {
-                continue;
-            }
-            let value = js_object_get_field_by_name(obj as *const ObjectHeader, key_str);
-            crate::array::js_array_push_f64(result, f64::from_bits(value.bits()));
-        }
-
-        result
+        super::entries_shape::own_enumerable_by_key_words(obj, count, false)
     }
 }
 
 /// Get the entries of an object as an array of [key, value] pairs
 /// Returns an array where each element is a 2-element array [key, value]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_entries(obj: *const ObjectHeader) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        return (crate::object::host_objects::enumerable_native(target, 2).to_bits()
+            & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     let obj = refresh_env_receiver(obj);
+    if let Some(out) = ordinary_keys::own_enumerable_values(obj, true) {
+        return out;
+    }
     if unsafe { crate::array::subclass_elements::own_elements(obj as usize) }.is_some() {
         return elements_backed_enum(obj, MapSetEnum::Entries);
     }

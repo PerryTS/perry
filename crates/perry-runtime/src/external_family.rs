@@ -20,14 +20,17 @@ use crate::object::ObjectHeader;
 /// The provider's member install for one family prototype (the family is a
 /// `BuiltinConstructorIdentity` discriminant).
 pub type BirthFn = extern "C" fn(u8, *mut ObjectHeader);
-/// The provider's `new F(arg)` for a constructible external family.
-pub type ConstructFn = extern "C" fn(u8, f64) -> f64;
+/// The provider's `new F(arg)` for a constructible external family. The
+/// third argument is the instance to initialize when the construction is a
+/// subclass's (an ordinary object born from `newTarget`), else `undefined`
+/// and the provider returns its own fresh instance.
+pub type ConstructFn = extern "C" fn(u8, f64, f64) -> f64;
 
 static BIRTH: crate::feature_hooks::Hook<BirthFn> = crate::feature_hooks::Hook::empty();
 static CONSTRUCT: crate::feature_hooks::Hook<ConstructFn> = crate::feature_hooks::Hook::empty();
 
 /// Registers the provider of the external families (one per program).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_provide_external_families(birth: BirthFn, construct: ConstructFn) {
     BIRTH.set(birth);
     CONSTRUCT.set(construct);
@@ -43,16 +46,19 @@ pub(crate) fn birth(identity: crate::object::BuiltinConstructorIdentity, proto: 
 }
 
 /// `new F(arg)` by the provider; `None` when no provider is linked.
+/// `receiver` is the subclass instance the provider initializes and returns
+/// (`undefined`: the provider's own instance).
 pub(crate) fn construct(
     identity: crate::object::BuiltinConstructorIdentity,
     args: &[f64],
+    receiver: f64,
 ) -> Option<f64> {
     let construct = CONSTRUCT.peek()?;
     let arg = args
         .first()
         .copied()
         .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
-    Some(construct(identity as u8, arg))
+    Some(construct(identity as u8, arg, receiver))
 }
 
 /// # Safety
@@ -67,7 +73,7 @@ unsafe fn utf8<'a>(ptr: *const u8, len: usize) -> &'a str {
 ///
 /// # Safety
 /// `target` is live; `name_ptr`/`name_len` UTF-8; `info` static.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_define_method(
     target: *mut ObjectHeader,
     name_ptr: *const u8,
@@ -100,7 +106,7 @@ pub unsafe extern "C" fn js_builtin_define_method(
 ///
 /// # Safety
 /// As [`js_builtin_define_method`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_define_getter(
     target: *mut ObjectHeader,
     name_ptr: *const u8,
@@ -117,7 +123,7 @@ pub unsafe extern "C" fn js_builtin_define_getter(
 ///
 /// # Safety
 /// `target` is live; `symbol_ptr`/`symbol_len` UTF-8.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_define_symbol_method(
     target: *mut ObjectHeader,
     symbol_ptr: *const u8,
@@ -155,7 +161,7 @@ pub(crate) fn provide_from_for_tests(info: *const JsFunctionInfo) {
             )
         };
     }
-    extern "C" fn construct(_: u8, _: f64) -> f64 {
+    extern "C" fn construct(_: u8, _: f64, _: f64) -> f64 {
         f64::from_bits(crate::value::TAG_UNDEFINED)
     }
     js_runtime_provide_external_families(birth, construct);

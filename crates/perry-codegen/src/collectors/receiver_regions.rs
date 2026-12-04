@@ -66,11 +66,10 @@
 //! audited predicate rather than against its own restatement.
 
 // `ReceiverDescriptorTable`, the poll boundary algebra and region formation
-// are production consumers. Inventory/lint helpers remain test-only, so keep
-// their allowance central rather than scattering per-item attributes.
-#![allow(dead_code)]
+// are production consumers; the inventory/lint helpers are `cfg(test)`.
 
 use crate::expr::{MaskedWindowArrayFact, PackedF64LoopFact};
+#[cfg(test)]
 use crate::loop_purity;
 use crate::native_value::BufferViewSlot;
 use perry_hir::{CompareOp, Expr, Stmt, UnaryOp};
@@ -131,6 +130,7 @@ impl RegionEnder {
     /// unwind safety is so easy to get accidentally right — and why a fact
     /// that is *written back* at region exit (a loop-carried accumulator) is
     /// not, because the unwind edge skips that exit block.
+    #[cfg(test)]
     pub(crate) fn is_fallthrough(self) -> bool {
         !matches!(self, RegionEnder::UnwindEdge)
     }
@@ -139,6 +139,7 @@ impl RegionEnder {
     /// call is both a fall-through relocation and an implicit unwind edge
     /// (its getter can throw), so a fact written back at region exit must
     /// refuse it.
+    #[cfg(test)]
     pub(crate) fn may_unwind(self) -> bool {
         !matches!(self, RegionEnder::BackEdgePoll)
     }
@@ -168,6 +169,8 @@ pub(crate) enum FactBoundary {
     /// (`ReceiverDescriptorTable::cold_arm_refreshes`).
     ColdArmRefresh,
     /// Nothing removes or downgrades it.
+    #[allow(dead_code)]
+    // claim kind of the receiver-region model (#9254); no table constructs it
     Never,
 }
 
@@ -462,6 +465,11 @@ pub(crate) struct ReceiverDescriptorTable {
     // Scalar SSA captures, owned by the same guarded proof scope. No runtime state.
     numeric_callbacks: Vec<(u32, u32, crate::stmt::numeric_callbacks::Admission)>,
     raw_callback_locals: Vec<(u32, Vec<u32>)>,
+    /// STR-RECV (NXETAG4): the string receivers of one inert guarded clone
+    /// (`stmt::number_local_loop`): each holds, at every read inside it, a
+    /// heap string with a validated ASCII payload, and `Pristine(String)`
+    /// holds for the clone's whole run (its entry test, once).
+    string_receivers: Vec<(u32, Vec<u32>)>,
     /// b2: descriptor reads being lowered by their slow arm (the ordinary
     /// route), by `Expr` address; innermost last.
     cold_arm_bypass: Vec<usize>,
@@ -1059,6 +1067,21 @@ impl ReceiverDescriptorTable {
         before != locals.len()
     }
 
+    /// Open the string-receiver scope of one inert guarded clone (STR-RECV).
+    pub(crate) fn materialize_string_receivers(&mut self, scope_id: u32, locals: &[u32]) {
+        if !locals.is_empty() {
+            self.string_receivers.push((scope_id, locals.to_vec()));
+        }
+    }
+
+    /// Whether an active inert clone proved `local` a pristine ASCII heap
+    /// string (STR-RECV).
+    pub(crate) fn local_is_string_receiver_in_scope(&self, local: u32) -> bool {
+        self.string_receivers
+            .iter()
+            .any(|(_, locals)| locals.contains(&local))
+    }
+
     /// Whether an active clone scope proved `local` a Number.
     pub(crate) fn local_is_number_in_scope(&self, local: u32) -> bool {
         self.number_locals
@@ -1072,6 +1095,8 @@ impl ReceiverDescriptorTable {
     /// of receiver entries removed; the scope's Number-local set ends too.
     pub(crate) fn dematerialize_scope(&mut self, scope_id: u32) -> usize {
         self.number_locals.retain(|(scope, _)| *scope != scope_id);
+        self.string_receivers
+            .retain(|(scope, _)| *scope != scope_id);
         self.raw_callback_locals
             .retain(|(scope, _)| *scope != scope_id);
         self.numeric_callbacks
@@ -1256,27 +1281,6 @@ impl ReceiverDescriptorTable {
         })
     }
 
-    /// Whether any cold-arm entry is active (the call-emission backstop).
-    pub(crate) fn has_cold_arm_entries(&self) -> bool {
-        self.entries.iter().any(|entry| {
-            matches!(&entry.data, ActiveReceiverData::Address { array_validation: Some(v), .. } if v.cold_arm.is_some())
-        })
-    }
-
-    /// The `valid` slots of every active cold-arm entry.
-    pub(crate) fn cold_arm_valid_slots(&self) -> Vec<String> {
-        self.entries
-            .iter()
-            .filter_map(|entry| match &entry.data {
-                ActiveReceiverData::Address {
-                    array_validation: Some(v),
-                    ..
-                } if v.cold_arm.is_some() => Some(v.valid_i1.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// The reload recipes of every active cold-arm entry, whatever else is
     /// active (an inner loop's fact): the slow arm always re-reads their
     /// bindings.
@@ -1319,6 +1323,9 @@ impl ReceiverDescriptorTable {
         };
         if !self.number_locals.is_empty() {
             return scoped("receiver_descriptors[number_locals]");
+        }
+        if !self.string_receivers.is_empty() {
+            return scoped("receiver_descriptors[string_receivers]");
         }
         if !self.numeric_callbacks.is_empty() || !self.raw_callback_locals.is_empty() {
             return scoped("receiver_descriptors[callbacks]");
@@ -1385,6 +1392,7 @@ impl ReceiverDescriptorTable {
 }
 
 /// Check one descriptor against every ender in its region.
+#[cfg(test)]
 pub(crate) fn violations_for(
     desc: &ReceiverDescriptor,
     enders: &[RegionEnder],
@@ -1393,18 +1401,6 @@ pub(crate) fn violations_for(
         .iter()
         .filter_map(|&e| boundary_admits(desc, e).err())
         .collect()
-}
-
-/// Classify a single expression as a region ender.
-///
-/// `is_inert` proves an operand is a non-pointer primitive — the same
-/// injected predicate `loop_purity::loop_may_allocate` takes, so that the two
-/// can be held to the same answer (see the phase-1 equivalence test).
-///
-/// Returns the *first* reason found; an expression can qualify several ways
-/// and the caller only needs to know the region ends.
-pub(crate) fn expr_region_ender(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> Option<RegionEnder> {
-    expr_region_ender_with_trusted_operation(e, is_inert, &|_| None)
 }
 
 fn expr_region_ender_with_trusted_operation(
@@ -1555,6 +1551,7 @@ fn expr_region_ender_with_trusted_operation(
 /// Duplicates are preserved: the count is meaningful to a caller forming
 /// maximal regions, and de-duplicating would hide a second ender of the same
 /// kind at a different point.
+#[cfg(test)]
 pub(crate) fn region_enders_in_stmts(
     stmts: &[Stmt],
     controls: &[&Expr],
@@ -1769,6 +1766,7 @@ fn enders_in_stmt(
 /// collection point. Requiring equality would force this model to inherit
 /// that imprecision and would make a `return` inside a region end it, which is
 /// wrong.
+#[cfg(test)]
 pub(crate) fn model_is_no_weaker_than_loop_purity(
     body: &[Stmt],
     controls: &[&Expr],

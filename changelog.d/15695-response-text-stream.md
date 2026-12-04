@@ -1,0 +1,1 @@
+`Response.prototype.textStream()` returns the body decoded as a `ReadableStream` of strings (the body piped through a `TextDecoderStream`), consuming the body like `text()`; a null body yields an empty stream. `Response.prototype` and `Request.prototype` list their accessors before their methods, as Node does.

@@ -679,7 +679,7 @@ pub fn has_active_work() -> bool {
         || tsfn::has_active_threadsafe_functions()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_last_error_info(
     env: NapiEnv,
     result: *mut *const NapiExtendedErrorInfo,
@@ -699,7 +699,7 @@ pub unsafe extern "C" fn napi_get_last_error_info(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_version(env: NapiEnv, result: *mut u32) -> NapiStatus {
     if result.is_null() {
         return set_status(env, NapiStatus::InvalidArg, "result must not be null");

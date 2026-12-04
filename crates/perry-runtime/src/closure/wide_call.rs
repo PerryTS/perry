@@ -61,10 +61,10 @@ pub(crate) unsafe fn dispatch_wide_abi(
         // `f64` argument per index. The indices are constant expressions into a
         // fixed-size array, so the loads carry no bounds checks.
         macro_rules! padded {
-        ($slots:ident, [$($i:expr),+], $step:expr, + $($more:tt)*) => {
+        ($slots:ident, [$($i:expr_2021),+], $step:expr_2021, + $($more:tt)*) => {
             padded!($slots, [$($i,)+ $($i + $step),+], $step * 2, $($more)*)
         };
-        ($slots:ident, [$($i:expr),+], $step:expr,) => {{
+        ($slots:ident, [$($i:expr_2021),+], $step:expr_2021,) => {{
             crate::closure::body_call::js_body_call_unwind!(func_ptr, closure, this $(, $slots[$i])+)
         }};
     }

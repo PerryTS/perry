@@ -4,7 +4,7 @@ use super::*;
 /// Object.is(a, b) — SameValue algorithm
 /// Like ===, except: NaN === NaN (true) and +0 !== -0 (false).
 /// Returns NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -75,7 +75,7 @@ pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
 /// compares both code identities on every call): that body with `this = o`.
 /// `o` is an object, a function, null or undefined; a primitive `o` takes the
 /// call body in full.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_prototype_has_own_property_call(this: f64, key: f64) -> f64 {
     object_prototype_has_own_property(this, key)
 }
@@ -99,8 +99,17 @@ pub(crate) fn object_prototype_has_own_property(this: f64, key: f64) -> f64 {
 }
 
 /// Object.hasOwn(obj, key) - check if obj has its own property `key`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_has_own(obj_value: f64, key_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get_own_descriptor(obj_value, key_value) {
+        return f64::from_bits(if value.to_bits() == crate::value::TAG_UNDEFINED {
+            crate::value::TAG_FALSE
+        } else {
+            crate::value::TAG_TRUE
+        });
+    }
+
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     // The probe's presence mode (`layout_probe::probe_has`) first: it
@@ -566,8 +575,13 @@ unsafe fn has_own_of_non_ordinary_kind(
 }
 
 /// `Object.prototype.propertyIsEnumerable.call(obj, key)` (#2891).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::property_is_enumerable(obj_value, key_value) {
+        return value;
+    }
+
     // A Number has no own enumerable property, whichever Number it is: one
     // with clear top 16 bits must not reach the raw-pointer decodes below.
     let obj_value = crate::value::addr_class::number_receiver_for_dispatch(obj_value);

@@ -19,7 +19,7 @@ pub fn enter_resource_scope(ids: AsyncResourceIds) {
 }
 
 static PROVIDER_ENTER_AT: Hook<fn(usize, u64)> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_async_hooks_provider_enter(async_id: u64) {
     let mark = crate::exception::frame_mark();
@@ -229,7 +229,7 @@ pub extern "C" fn js_async_hooks_execution_async_resource() -> f64 {
 }
 
 static JS_ASYNC_HOOKS_OWNED_PROVIDER_DESTROY: Hook<extern "C" fn(f64)> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_owned_provider_destroy(resource: f64) {
     JS_ASYNC_HOOKS_OWNED_PROVIDER_DESTROY
         .get()
@@ -237,7 +237,7 @@ pub extern "C" fn js_async_hooks_owned_provider_destroy(resource: f64) {
 }
 
 static JS_ASYNC_HOOKS_OWNED_PROVIDER_EMIT_INIT: Hook<extern "C" fn(f64)> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_owned_provider_emit_init(resource: f64) {
     JS_ASYNC_HOOKS_OWNED_PROVIDER_EMIT_INIT
         .get()
@@ -246,7 +246,7 @@ pub extern "C" fn js_async_hooks_owned_provider_emit_init(resource: f64) {
 
 static JS_ASYNC_HOOKS_OWNED_PROVIDER_NEW: Hook<unsafe extern "C" fn(*const u8, usize, u64) -> f64> =
     Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_hooks_owned_provider_new(
     type_ptr: *const u8,
     type_len: usize,
@@ -259,7 +259,7 @@ pub unsafe extern "C" fn js_async_hooks_owned_provider_new(
 }
 
 static JS_ASYNC_HOOKS_PROVIDER_DEFER_DESTROY: Hook<extern "C" fn(u64, u32)> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_provider_defer_destroy(async_id: u64, check_turns: u32) {
     JS_ASYNC_HOOKS_PROVIDER_DEFER_DESTROY
         .get()
@@ -267,7 +267,7 @@ pub extern "C" fn js_async_hooks_provider_defer_destroy(async_id: u64, check_tur
 }
 
 static JS_ASYNC_HOOKS_PROVIDER_DESTROY: Hook<extern "C" fn(u64)> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_provider_destroy(async_id: u64) {
     JS_ASYNC_HOOKS_PROVIDER_DESTROY
         .get()
@@ -276,7 +276,7 @@ pub extern "C" fn js_async_hooks_provider_destroy(async_id: u64) {
 
 static JS_ASYNC_HOOKS_PROVIDER_INIT: Hook<unsafe extern "C" fn(*const u8, usize) -> u64> =
     Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_hooks_provider_init(type_ptr: *const u8, type_len: usize) -> u64 {
     JS_ASYNC_HOOKS_PROVIDER_INIT
         .get()
@@ -286,7 +286,7 @@ pub unsafe extern "C" fn js_async_hooks_provider_init(type_ptr: *const u8, type_
 static JS_ASYNC_HOOKS_PROVIDER_INIT_WITH_TRIGGER: Hook<
     unsafe extern "C" fn(*const u8, usize, u64) -> u64,
 > = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_hooks_provider_init_with_trigger(
     type_ptr: *const u8,
     type_len: usize,
@@ -298,7 +298,7 @@ pub unsafe extern "C" fn js_async_hooks_provider_init_with_trigger(
 }
 
 static JS_ASYNC_HOOKS_PROVIDER_LEAVE: Hook<extern "C" fn(u64)> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_provider_leave(async_id: u64) {
     JS_ASYNC_HOOKS_PROVIDER_LEAVE
         .get()
@@ -312,7 +312,7 @@ static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING: Hook<
         *mut std::ffi::c_void,
     ) -> f64,
 > = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_hooks_provider_run_catching(
     async_id: u64,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void) -> f64,
@@ -332,7 +332,7 @@ static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING_DEFERRED_DESTROY: Hook<
         *mut std::ffi::c_void,
     ) -> f64,
 > = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy(
     async_id: u64,
     check_turns: u32,
@@ -355,7 +355,7 @@ static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING_DEFERRED_DESTROY_ON_ERROR: Hook<
         *mut std::ffi::c_void,
     ) -> f64,
 > = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy_on_error(
     async_id: u64,
     check_turns: u32,
@@ -379,7 +379,7 @@ static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING_WITH_THIS: Hook<
         *mut std::ffi::c_void,
     ) -> f64,
 > = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_hooks_provider_run_catching_with_this(
     async_id: u64,
     this_value: f64,
@@ -464,7 +464,7 @@ pub extern "C" fn js_async_resource_new(type_value: f64, options: f64) -> f64 {
 }
 
 static JS_ASYNC_RESOURCE_RUNTIME_ASYNC_ID: Hook<extern "C" fn(i64) -> u64> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_runtime_async_id(handle: i64) -> u64 {
     JS_ASYNC_RESOURCE_RUNTIME_ASYNC_ID
         .get()

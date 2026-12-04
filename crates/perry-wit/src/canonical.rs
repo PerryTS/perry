@@ -64,7 +64,7 @@ pub fn layout(world: &World, ty: &Type) -> Result<Arc<Layout>> {
     };
     let ty = graph.value(ty, 0)?;
     let mut sizes = SizeAlign::default();
-    sizes.fill(&graph.resolve);
+    sizes.fill(&graph.resolve)?;
     describe(&graph.resolve, &sizes, ty, 0)
 }
 

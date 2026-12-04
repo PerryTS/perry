@@ -49,6 +49,7 @@ fn call(callee: Expr, args: Vec<Expr>) -> Expr {
 }
 fn callback(body: Vec<Stmt>) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 99,
         params: [17, 23]
@@ -138,7 +139,7 @@ fn sign_proof_accepts_control_flow_coercions_aliases_and_both_directions() {
         pure_numeric_order(&callback(branches())),
         Some(NumericOrder::Ascending)
     );
-    let mut body = vec![Stmt::Let {
+    let mut body = vec![Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 50,
         name: "d".into(),
@@ -156,6 +157,7 @@ fn sign_proof_accepts_control_flow_coercions_aliases_and_both_directions() {
 fn sign_proof_closes_helpers_and_projection_bodies_transitively() {
     let helper = callback(branches());
     let project = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 100,
         params: vec![Param {
@@ -306,7 +308,7 @@ fn signed_zero_joins_do_not_invent_an_exact_reciprocal_sign() {
         right: Box::new(zero),
     };
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 50,
             name: "scale".into(),

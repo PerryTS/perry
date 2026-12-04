@@ -1,0 +1,68 @@
+//! The last whole-program HIR passes before codegen: native-instance fixups,
+//! i18n, module-level const folding and the HIR trace.
+
+use super::*;
+
+pub(super) fn run(
+    args: &CompileArgs,
+    ctx: &mut CompilationContext,
+    format: OutputFormat,
+    i18n_config: &Option<perry_transform::i18n::I18nConfig>,
+    i18n_translations: &BTreeMap<String, BTreeMap<String, String>>,
+    trace_hir: bool,
+) -> Option<perry_transform::i18n::I18nStringTable> {
+    run_native_instance_fixups(ctx);
+    #[cfg(feature = "backend-arkts")]
+    harvest_harmonyos_index_ets(&args, ctx, format);
+
+    let i18n_table = apply_i18n_pass(ctx, i18n_config.as_ref(), &i18n_translations, format);
+
+    // Module-level const literals fold into their reads only now, after the
+    // whole transform phase: every cross-module harvest has been taken from
+    // the unfolded bodies, so no inlining decision moves, while the typed-ABI
+    // clone rules and the lowering see the literal (a one-line predicate
+    // comparing against an `export const` earns its typed clone). This runs
+    // before the HIR trace and before the object-cache fingerprint, so both
+    // describe exactly what codegen consumes.
+    for hir_module in ctx.native_modules.values_mut() {
+        perry_transform::module_const_fold::run(hir_module);
+    }
+
+    // #9843: the segment-view for-of matcher's hit counter, taken here for
+    // the same reason the HIR trace is taken here — this is the last point
+    // before codegen, so the statements scanned are exactly the statements
+    // codegen consumes. Running it at this point (rather than only inside
+    // `collect_type_facts` on a rayon worker) is what makes "does the tier
+    // fire on the real bundle?" answerable in HIR-lowering time instead of a
+    // full LLVM build. Gated on `PERRY_SEGVIEW_DIAG`; costs nothing otherwise.
+    // #9843: the segment-view lowering. Default OFF (`PERRY_SEGVIEW=1`) because
+    // the runtime's view entry points do not exist yet, so an on-by-default
+    // rewrite would emit calls that fail to link. Runs here, at the same point
+    // as the counter and the HIR trace, so what it rewrites is exactly what
+    // codegen consumes.
+    if perry_codegen::segview_lowering_enabled() {
+        for hir_module in ctx.native_modules.values_mut() {
+            perry_codegen::segview_rewrite_module(hir_module);
+        }
+    }
+
+    if perry_codegen::segview_diag_enabled() {
+        let mut diag = perry_codegen::SegViewDiag::default();
+        for (path, hir_module) in &ctx.native_modules {
+            diag.scan_module(&path.display().to_string(), hir_module);
+        }
+        diag.report();
+    }
+
+    if trace_hir {
+        dump_hir_for_debug(&ctx, args.focus.as_deref());
+    }
+
+    write_i18n_key_registry(&ctx, i18n_table.as_ref());
+
+    match format {
+        OutputFormat::Text => println!("Generating code..."),
+        OutputFormat::Json => {}
+    }
+    i18n_table
+}

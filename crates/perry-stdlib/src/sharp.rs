@@ -48,7 +48,7 @@ pub struct SharpHandle {
 /// sharp(input) -> Sharp
 ///
 /// Create a new Sharp instance from a file path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_from_file(path_ptr: *const StringHeader) -> Handle {
     let path = match string_from_header(path_ptr) {
         Some(p) => p,
@@ -71,7 +71,7 @@ pub unsafe extern "C" fn js_sharp_from_file(path_ptr: *const StringHeader) -> Ha
 /// sharp(buffer) -> Sharp
 ///
 /// Create a new Sharp instance from a buffer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_from_buffer(buffer_ptr: *const StringHeader) -> Handle {
     let buffer = match bytes_from_header(buffer_ptr) {
         Some(b) => b,
@@ -94,7 +94,7 @@ pub unsafe extern "C" fn js_sharp_from_buffer(buffer_ptr: *const StringHeader) -
 /// sharp.resize(width, height?) -> Sharp
 ///
 /// Resize the image.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_resize(handle: Handle, width: f64, height: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let new_width = width as u32;
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn js_sharp_resize(handle: Handle, width: f64, height: f64
 /// sharp.rotate(angle) -> Sharp
 ///
 /// Rotate the image by the given angle (90, 180, 270).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_rotate(handle: Handle, angle: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let rotated = match angle as i32 {
@@ -142,7 +142,7 @@ pub unsafe extern "C" fn js_sharp_rotate(handle: Handle, angle: f64) -> Handle {
 /// sharp.flip() -> Sharp
 ///
 /// Flip the image vertically.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_flip(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let flipped = sharp.image.flipv();
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn js_sharp_flip(handle: Handle) -> Handle {
 /// sharp.flop() -> Sharp
 ///
 /// Flip the image horizontally.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_flop(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let flopped = sharp.image.fliph();
@@ -174,7 +174,7 @@ pub unsafe extern "C" fn js_sharp_flop(handle: Handle) -> Handle {
 /// sharp.grayscale() -> Sharp
 ///
 /// Convert to grayscale.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_grayscale(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let gray = sharp.image.grayscale();
@@ -190,7 +190,7 @@ pub unsafe extern "C" fn js_sharp_grayscale(handle: Handle) -> Handle {
 /// sharp.blur(sigma) -> Sharp
 ///
 /// Apply Gaussian blur.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_blur(handle: Handle, sigma: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let blurred = sharp.image.blur(sigma as f32);
@@ -206,7 +206,7 @@ pub unsafe extern "C" fn js_sharp_blur(handle: Handle, sigma: f64) -> Handle {
 /// sharp.sharpen() -> Sharp
 ///
 /// Apply sharpening filter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_sharpen(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let sharpened = sharp.image.unsharpen(1.0, 1);
@@ -222,7 +222,7 @@ pub unsafe extern "C" fn js_sharp_sharpen(handle: Handle) -> Handle {
 /// sharp.crop(left, top, width, height) -> Sharp
 ///
 /// Extract a region from the image.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_crop(
     handle: Handle,
     left: f64,
@@ -246,7 +246,7 @@ pub unsafe extern "C" fn js_sharp_crop(
 /// sharp.jpeg(options?) -> Sharp
 ///
 /// Set output format to JPEG.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_jpeg(handle: Handle, quality: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -261,7 +261,7 @@ pub unsafe extern "C" fn js_sharp_jpeg(handle: Handle, quality: f64) -> Handle {
 /// sharp.png() -> Sharp
 ///
 /// Set output format to PNG.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_png(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -276,7 +276,7 @@ pub unsafe extern "C" fn js_sharp_png(handle: Handle) -> Handle {
 /// sharp.webp(options?) -> Sharp
 ///
 /// Set output format to WebP.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_webp(handle: Handle, quality: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -291,7 +291,7 @@ pub unsafe extern "C" fn js_sharp_webp(handle: Handle, quality: f64) -> Handle {
 /// sharp.toFile(path) -> Promise<OutputInfo>
 ///
 /// Write the image to a file.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_to_file(
     handle: Handle,
     path_ptr: *const StringHeader,
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn js_sharp_to_file(
 /// sharp.toBuffer() -> Promise<Buffer>
 ///
 /// Get the image as a buffer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_to_buffer(handle: Handle) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn js_sharp_to_buffer(handle: Handle) -> *mut Promise {
 /// sharp.metadata() -> Promise<Metadata>
 ///
 /// Get image metadata.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_metadata(handle: Handle) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -373,7 +373,7 @@ pub unsafe extern "C" fn js_sharp_metadata(handle: Handle) -> *mut Promise {
 }
 
 /// Get image width
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_width(handle: Handle) -> f64 {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         sharp.image.width() as f64
@@ -383,7 +383,7 @@ pub unsafe extern "C" fn js_sharp_width(handle: Handle) -> f64 {
 }
 
 /// Get image height
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_height(handle: Handle) -> f64 {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         sharp.image.height() as f64

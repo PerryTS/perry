@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::{DOUBLE, I1, I32, I64};
 
 /// Select the counter representation once, rather than hoping LLVM unswitches
 /// the dynamic-bound flag past the body's calls / safepoint polls. The entry
@@ -15,6 +16,14 @@ use super::*;
 /// contexts retain their existing storage protocol. The literal initializer
 /// (`let i = 0`, `i = 0`, `i = 0, n = a.length`) also excludes -0, which an
 /// i32 view cannot preserve.
+///
+/// Loop-carried int32 locals (DESIGN-FLOOR C1) ride in the same copy: a
+/// local every write of which inside the loop is an exact int32
+/// ([`carried_int32_locals`]) lives in a scoped i32 slot there, like the
+/// counter. Its value at entry is not proven, so the entry decision tests it
+/// once per loop entry, bit-exactly ([`emit_exact_int32_entry`]); -0, NaN,
+/// fractions, out-of-range values and non-Numbers take the slow copy, which
+/// is the ordinary lowering.
 pub(super) fn lower(
     ctx: &mut FnCtx<'_>,
     init: Option<&Stmt>,
@@ -25,6 +34,11 @@ pub(super) fn lower(
     let Some((counter_id, guard)) = prepare(ctx, init, condition, update, body, false) else {
         return Ok(false);
     };
+    let mut carried = Vec::new();
+    for id in carried_int32_locals(ctx, counter_id, condition, update, body) {
+        let slot = emit_exact_int32_entry(ctx, id, &guard.flag_slot)?;
+        carried.push((id, slot));
+    }
     let fast_idx = ctx.new_block("for.iv.fast.preheader");
     let slow_idx = ctx.new_block("for.iv.slow.preheader");
     let merge_idx = ctx.new_block("for.iv.merge");
@@ -35,7 +49,9 @@ pub(super) fn lower(
     ctx.block().cond_br(&flag, &fast_label, &slow_label);
 
     ctx.current_block = fast_idx;
-    lower_proven(ctx, counter_id, &guard, init, condition, update, body)?;
+    lower_proven(
+        ctx, counter_id, &guard, &carried, init, condition, update, body,
+    )?;
     ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;
@@ -155,6 +171,7 @@ pub(super) fn lower_proven(
     ctx: &mut FnCtx<'_>,
     counter_id: u32,
     guard: &DynamicI32Bound,
+    carried: &[(u32, String)],
     init: Option<&Stmt>,
     condition: Option<&perry_hir::Expr>,
     update: Option<&perry_hir::Expr>,
@@ -178,6 +195,16 @@ pub(super) fn lower_proven(
     } else {
         None
     };
+    // Carried int32 locals: the same scoped protocol. Each has a plain
+    // double slot and no rep outside (`carried_int32_locals`).
+    let carried_doubles: Vec<(u32, String, Option<String>)> = carried
+        .iter()
+        .map(|(id, slot)| {
+            ctx.i32_counter_slots.insert(*id, slot.clone());
+            ctx.local_slot_reps.insert(*id, crate::expr::SlotRep::I32);
+            (*id, slot.clone(), ctx.locals.remove(id))
+        })
+        .collect();
     let lowered = lower_for_after_init_impl(
         ctx,
         init,
@@ -189,6 +216,24 @@ pub(super) fn lower_proven(
         false,
         None,
     );
+    // Write-back at the copy's one exit block (below); `return` / `throw`
+    // leave the frame, where no closure, catch or resumed frame can read
+    // the stale double slot (`carried_int32_locals`, `prepare`).
+    for (id, slot, double_slot) in carried_doubles {
+        if let Some(double_slot) = double_slot {
+            if lowered.is_ok() && !ctx.block().is_terminated() {
+                let value = ctx.block().load(I32, &slot);
+                let value = ctx.block().sitofp(I32, &value, DOUBLE);
+                ctx.block().store(DOUBLE, &value, &double_slot);
+                if let Some(shadow) = ctx.shadow_slot_map.get(&id).copied() {
+                    crate::expr::emit_shadow_slot_clear(ctx, shadow);
+                }
+            }
+            ctx.locals.insert(id, double_slot);
+        }
+        ctx.local_slot_reps.remove(&id);
+        ctx.i32_counter_slots.remove(&id);
+    }
     if let Some(double_slot) = double_slot {
         // The copy's one exit block: the failed cond, `break`, and labels
         // declared in the body all land here (`jumps_stay_in_loop`).
@@ -211,6 +256,102 @@ pub(super) fn lower_proven(
         ctx.i32_counter_slots.remove(&counter_id);
     }
     lowered
+}
+
+/// Loop-carried int32 locals of the counted loop: locals other than the
+/// counter that the loop writes only by `LocalSet`, every value of which is an
+/// exact int32 when the carried set and the counter are i32 slots
+/// (`is_exact_int32_write`, pruned to a fixed point). `++`/`--` (which can
+/// leave int32) and writes from closures are out, and so is any local whose
+/// storage is not one plain double slot: boxed, captured, closure-referenced
+/// (a closure snapshots the double slot), module globals, scope-env and
+/// elided-arguments bindings, locals that already have a representation, and
+/// locals whose int32 fact is witnessed in check mode.
+fn carried_int32_locals(
+    ctx: &FnCtx<'_>,
+    counter_id: u32,
+    condition: Option<&perry_hir::Expr>,
+    update: Option<&perry_hir::Expr>,
+    body: &[Stmt],
+) -> Vec<u32> {
+    use perry_hir::Expr;
+    use std::collections::{BTreeMap, HashMap, HashSet};
+    fn deep<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
+        f(e);
+        perry_hir::walker::walk_expr_children(e, &mut |child| deep(child, f));
+    }
+    let mut writes: BTreeMap<u32, Vec<Expr>> = BTreeMap::new();
+    let mut stepped: HashSet<u32> = HashSet::new();
+    let mut note = |e: &Expr| match e {
+        Expr::LocalSet(id, value) => writes.entry(*id).or_default().push((**value).clone()),
+        Expr::Update { id, .. } => {
+            stepped.insert(*id);
+        }
+        _ => {}
+    };
+    perry_hir::tdz_check::for_each_stmts_expr_shallow(body, &mut note);
+    for e in condition.into_iter().chain(update) {
+        deep(e, &mut note);
+    }
+    let plain = |id: u32| {
+        id != counter_id
+            && !stepped.contains(&id)
+            && ctx.locals.contains_key(&id)
+            && !ctx.local_slot_reps.contains_key(&id)
+            && !ctx.i32_counter_slots.contains_key(&id)
+            && !ctx.boxed_vars.contains(&id)
+            && !ctx.module_globals.contains_key(&id)
+            && !ctx.closure_captures.contains_key(&id)
+            && !ctx.repsel_closure_ref_locals.contains(&id)
+            && !ctx.array_row_aliases.contains_key(&id)
+            && !ctx.unsigned_i32_locals.contains(&id)
+            && !ctx.elided_arguments.contains_key(&id)
+            && crate::scope_env::access::slot(ctx, id).is_none()
+            && !crate::codegen::facts_int32_locals::checked(ctx, id)
+    };
+    let mut set: Vec<u32> = writes.keys().copied().filter(|id| plain(*id)).collect();
+    loop {
+        let slots: HashMap<u32, String> = set
+            .iter()
+            .chain(std::iter::once(&counter_id))
+            .map(|id| (*id, String::new()))
+            .collect();
+        let before = set.len();
+        set.retain(|id| {
+            writes[id]
+                .iter()
+                .all(|value| crate::expr::is_exact_int32_write(ctx, value, &slots))
+        });
+        if set.len() == before {
+            return set;
+        }
+    }
+}
+
+/// The loop-entry representation test of one carried local (DESIGN-FLOOR
+/// C1, owner Q1): its current value is a Number whose bits are exactly
+/// `sitofp(fptosi(v))` with `|v| < 2^31`. A tagged value is a NaN and fails
+/// the ordered compare; `-0` fails the bitwise compare; the conversion only
+/// sees a value the compare admitted (a `select`, so no poison). The result
+/// is ANDed into the copy's entry flag and the i32 seeds the local's slot.
+fn emit_exact_int32_entry(ctx: &mut FnCtx<'_>, id: u32, flag_slot: &str) -> Result<String> {
+    let value = crate::expr::lower_expr(ctx, &perry_hir::Expr::LocalGet(id))?;
+    let blk = ctx.block();
+    let magnitude = blk.call(DOUBLE, "llvm.fabs.f64", &[(DOUBLE, &value)]);
+    let in_range = blk.fcmp("olt", &magnitude, "0x41E0000000000000");
+    let safe = blk.select(I1, &in_range, DOUBLE, &value, "0.0");
+    let int = blk.fptosi(DOUBLE, &safe, I32);
+    let back = blk.sitofp(I32, &int, DOUBLE);
+    let back_bits = blk.bitcast_double_to_i64(&back);
+    let bits = blk.bitcast_double_to_i64(&value);
+    let same = blk.icmp_eq(I64, &back_bits, &bits);
+    let exact = blk.and(I1, &in_range, &same);
+    let flag = blk.load(I1, flag_slot);
+    let flag = blk.and(I1, &flag, &exact);
+    blk.store(I1, &flag, flag_slot);
+    let slot = ctx.func.alloca_entry(I32);
+    ctx.block().store(I32, &int, &slot);
+    Ok(slot)
 }
 
 /// Every labelled `break` / `continue` in `body` (closures excluded: they

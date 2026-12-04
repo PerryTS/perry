@@ -975,7 +975,7 @@ pub(crate) fn birth_literal(
     class_id: u32,
 ) -> Option<anyhow::Result<String>> {
     if !super::static_shape_ids::has_static_final_shapes()
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
         // I32 at rest (PR C): this birth stores raw value words; a class with
         // I32 lanes takes its constructor birth, whose stores encode.
         || crate::expr::rest_fields::lanes_of_rep(base_rep) != 0
@@ -1049,6 +1049,12 @@ pub(crate) fn birth_literal(
                     };
                     ctx.block().bitcast_double_to_i64(&number)
                 } else {
+                    // The slot is a second holder of a string value: end its
+                    // sole-owner state (`js_string_append` mutates in place
+                    // only a refcount-1 string). A leaf call, no collection.
+                    if crate::expr::store_may_alias_local_string(ctx, &props[slot].1) {
+                        crate::expr::emit_string_addref_if_heap_string(ctx, value);
+                    }
                     ctx.block().bitcast_double_to_i64(value)
                 };
                 let ptr = ctx.block().gep(I64, &fields, &[(I64, &slot.to_string())]);

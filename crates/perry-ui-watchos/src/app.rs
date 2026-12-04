@@ -48,7 +48,7 @@ pub fn app_run(_app_handle: i64) {
     install_test_mode_exit_timer();
 }
 
-extern "C" {
+unsafe extern "C" {
     /// Defined in `perry-runtime/src/event_pump.rs`. Tells the generated
     /// entry's event-drain loop that the Swift shell owns the run loop.
     fn js_set_event_loop_host_driven(v: i32);

@@ -4,8 +4,7 @@
 //! Windows hosts; Perry does not, so a wildcard segment matches as Node on Linux does
 //! (`*.ts` does not match `README.TS`). Brace expansion follows the bundled
 //! brace-expansion, limits included; a segment compiles to a regular expression the way
-//! minimatch's AST does; the globstar walk is minimatch's. The web target's `matchGlob`
-//! in `perry-codegen-wasm/src/wasm_runtime.js` is the same algorithm.
+//! minimatch's AST does; the globstar walk is minimatch's.
 //!
 //! Segment patterns are compiled by the caller (`compile`), so this module holds no
 //! regular-expression engine and no heap value.
@@ -26,13 +25,17 @@ pub(crate) enum GlobError<E> {
     /// minimatch's `assertValidPattern`: a pattern longer than 65536 UTF-16 units.
     PatternTooLong,
     /// A segment's regular expression grew past `MAX_SOURCE` (each negative extglob
-    /// repeats its continuation; Node fails such patterns with a SyntaxError from V8).
+    /// repeats its continuation; Node fails such patterns with a SyntaxError from V8), or
+    /// brace or extglob groups nest past `MAX_NESTING` (Node overflows its stack on them).
     TooLarge,
 }
 
 const MAX_PATTERN_LENGTH: usize = 65536;
 const MAX_SOURCE: usize = 1 << 20;
-// brace-expansion's limits: at most 100000 expansions, 4000000 characters in all.
+// Brace expansion and extglob parsing recurse once per nesting level, so the depth
+// bounds their stack.
+const MAX_NESTING: usize = 1000;
+// brace-expansion's limits: at most 100000 expansions, 4000000 UTF-16 units in all.
 const EXPANSION_MAX: usize = 100_000;
 const EXPANSION_MAX_LENGTH: usize = 4_000_000;
 // Literal `{` / `}` and NUL around brace expansion: NUL is escaped first, so a marker
@@ -89,6 +92,9 @@ pub(crate) fn matches<P, E>(
         win32,
     );
     let slashed = pattern.replace('\\', "/");
+    if nesting(&slashed, b'{', b'}') > MAX_NESTING || nesting(&slashed, b'(', b')') > MAX_NESTING {
+        return Err(GlobError::TooLarge);
+    }
     let expanded: Vec<String> = if has_brace_group(&slashed) {
         let escaped = slashed.replace('\0', ESC_NUL);
         let source = match escaped.strip_prefix("{}") {
@@ -115,7 +121,8 @@ pub(crate) fn matches<P, E>(
                 Part::Globstar
             } else {
                 let segment: Vec<char> = s.chars().collect();
-                let source = glob_source(&segment, true, "", 0, None).ok_or(GlobError::TooLarge)?;
+                let source = glob_source(&segment, Place::SEGMENT, Tail::END, 0, None)
+                    .ok_or(GlobError::TooLarge)?;
                 match source.literal {
                     Some(literal) => Part::Literal(literal),
                     None => Part::Pattern(
@@ -183,11 +190,11 @@ fn align_win32_roots<P>(
     } else {
         None
     };
-    if let (Some(fdi), Some(pdi)) = (fdi, pdi) {
-        if literal(compiled, pdi).is_some_and(|l| l.eq_ignore_ascii_case(&raw[fdi])) {
-            compiled[pdi] = Part::Literal(raw[fdi].clone());
-            return (fdi, pdi);
-        }
+    if let (Some(fdi), Some(pdi)) = (fdi, pdi)
+        && literal(compiled, pdi).is_some_and(|l| l.eq_ignore_ascii_case(&raw[fdi]))
+    {
+        compiled[pdi] = Part::Literal(raw[fdi].clone());
+        return (fdi, pdi);
     }
     (0, 0)
 }
@@ -252,11 +259,11 @@ fn balanced_braces(s: &str) -> Option<Balanced<'_>> {
         } else if begs.len() == 1 {
             result = begs.pop().zip(bi);
         } else {
-            if let Some(beg) = begs.pop() {
-                if beg < left {
-                    left = beg;
-                    right = bi;
-                }
+            if let Some(beg) = begs.pop()
+                && beg < left
+            {
+                left = beg;
+                right = bi;
             }
             bi = find('}', at + 1);
         }
@@ -265,10 +272,10 @@ fn balanced_braces(s: &str) -> Option<Balanced<'_>> {
             (_, b) => b,
         };
     }
-    if !begs.is_empty() {
-        if let Some(r) = right {
-            result = Some((left, r));
-        }
+    if !begs.is_empty()
+        && let Some(r) = right
+    {
+        result = Some((left, r));
     }
     result.map(|(a, b)| Balanced {
         pre: &s[..a],
@@ -278,21 +285,26 @@ fn balanced_braces(s: &str) -> Option<Balanced<'_>> {
 }
 
 fn comma_parts(s: &str) -> Vec<String> {
-    if s.is_empty() {
-        return vec![String::new()];
-    }
-    let Some(m) = balanced_braces(s) else {
-        return s.split(',').map(str::to_string).collect();
+    let mut parts = vec![String::new()];
+    let push_split = |parts: &mut Vec<String>, text: &str| {
+        let mut pieces = text.split(',');
+        parts
+            .last_mut()
+            .unwrap()
+            .push_str(pieces.next().unwrap_or(""));
+        parts.extend(pieces.map(str::to_string));
     };
-    let mut p: Vec<String> = m.pre.split(',').map(str::to_string).collect();
-    p.last_mut().unwrap().push_str(&format!("{{{}}}", m.body));
-    let mut post = comma_parts(m.post);
-    if !m.post.is_empty() {
-        let first = post.remove(0);
-        p.last_mut().unwrap().push_str(&first);
-        p.extend(post);
+    let mut rest = s;
+    while let Some(m) = balanced_braces(rest) {
+        push_split(&mut parts, m.pre);
+        parts
+            .last_mut()
+            .unwrap()
+            .push_str(&format!("{{{}}}", m.body));
+        rest = m.post;
     }
-    p
+    push_split(&mut parts, rest);
+    parts
 }
 
 /// brace-expansion's sequence `x..y[..step]`, computed in JavaScript numbers as it is.
@@ -342,10 +354,11 @@ fn brace_sequence(body: &str, alpha: bool) -> Vec<String> {
             }
             c
         };
-        if length + c.len() > EXPANSION_MAX_LENGTH {
+        let units = expansion_units(&c);
+        if length + units > EXPANSION_MAX_LENGTH {
             break;
         }
-        length += c.len();
+        length += units;
         out.push(c);
         i += step;
     }
@@ -356,8 +369,11 @@ fn brace_sequence(body: &str, alpha: bool) -> Vec<String> {
 fn js_integer_string(v: f64) -> String {
     if v == 0.0 {
         "0".into()
+    } else if v.is_infinite() {
+        if v > 0.0 { "Infinity" } else { "-Infinity" }.into()
     } else if v.abs() < 1e21 {
-        format!("{v:.0}")
+        // Display prints the shortest round-trip digits, as JavaScript does.
+        format!("{v}")
     } else {
         let e = format!("{v:e}");
         match e.split_once('e') {
@@ -365,6 +381,12 @@ fn js_integer_string(v: f64) -> String {
             _ => e,
         }
     }
+}
+
+/// A brace expansion's length as brace-expansion measures it: UTF-16 units, an escaped
+/// NUL counting as the one unit it stands for.
+fn expansion_units(s: &str) -> usize {
+    s.encode_utf16().count() - s.matches(ESC_NUL).count()
 }
 
 fn combine(acc: &[String], pre: &str, values: &[String], drop_empties: bool) -> Vec<String> {
@@ -379,10 +401,11 @@ fn combine(acc: &[String], pre: &str, values: &[String], drop_empties: bool) -> 
             if drop_empties && expansion.is_empty() {
                 continue;
             }
-            if length + expansion.len() > EXPANSION_MAX_LENGTH {
+            let units = expansion_units(&expansion);
+            if length + units > EXPANSION_MAX_LENGTH {
                 return out;
             }
-            length += expansion.len();
+            length += units;
             out.push(expansion);
         }
     }
@@ -409,6 +432,35 @@ fn is_alpha_sequence(body: &str) -> bool {
 }
 
 /// brace-expansion's `expand_`.
+/// How deeply the balanced `open`/`close` pairs of `s` nest; an unmatched one adds
+/// nothing.
+fn nesting(s: &str, open_byte: u8, close_byte: u8) -> usize {
+    let b = s.as_bytes();
+    let (mut matched, mut open) = (vec![false; b.len()], Vec::new());
+    for (i, &c) in b.iter().enumerate() {
+        if c == open_byte {
+            open.push(i);
+        } else if c == close_byte {
+            if let Some(j) = open.pop() {
+                matched[i] = true;
+                matched[j] = true;
+            }
+        }
+    }
+    let (mut depth, mut max) = (0usize, 0);
+    for (i, &c) in b.iter().enumerate() {
+        if matched[i] {
+            if c == open_byte {
+                depth += 1;
+                max = max.max(depth);
+            } else {
+                depth -= 1;
+            }
+        }
+    }
+    max
+}
+
 fn expand_braces(input: &str, mut is_top: bool) -> Vec<String> {
     let mut s = input.to_string();
     let mut acc = vec![String::new()];
@@ -484,10 +536,11 @@ fn expand_braces(input: &str, mut is_top: bool) -> Vec<String> {
                     if drops && v.is_empty() {
                         continue;
                     }
-                    if values.len() >= EXPANSION_MAX || length + v.len() > EXPANSION_MAX_LENGTH {
+                    let units = expansion_units(&v);
+                    if values.len() >= EXPANSION_MAX || length + units > EXPANSION_MAX_LENGTH {
                         break 'outer;
                     }
-                    length += v.len();
+                    length += units;
                     values.push(v);
                 }
             }
@@ -532,18 +585,23 @@ fn is_extglob(segment: &[char], i: usize) -> bool {
 /// three levels deep, and deeper only where the outer type adopts the inner one (its
 /// adoptionAnyMap), which costs no level.
 fn extglob_depth(outer: Option<char>, depth: usize, c: char) -> Option<usize> {
-    let adopts = match outer {
-        Some('!' | '?' | '@') => "?@".contains(c),
-        Some('*') => "*+?@".contains(c),
-        Some('+') => "+@?*".contains(c),
-        _ => false,
-    };
-    if adopts {
+    if adopts(outer, c) {
         Some(depth)
     } else if depth <= 2 {
         Some(depth + 1)
     } else {
         None
+    }
+}
+
+/// minimatch's adoptionAnyMap: whether flatten merges an extglob of type `c` that is the
+/// whole arm of one of type `outer` into that outer group.
+fn adopts(outer: Option<char>, c: char) -> bool {
+    match outer {
+        Some('!' | '?' | '@') => "?@".contains(c),
+        Some('*') => "*+?@".contains(c),
+        Some('+') => "+@?*".contains(c),
+        _ => false,
     }
 }
 
@@ -590,25 +648,124 @@ fn extglob_arms(segment: &[char], open: usize, depth: usize, kind: char) -> Opti
     None
 }
 
+/// minimatch's emptyExt: a negative extglob whose last arm ends empty or with a nested
+/// extglob matches any non-empty text, whatever its arms say. A lone arm that flattens to
+/// a negative extglob is usurped instead, and the group reads as `@`.
+fn empty_ext(arms: &[&[char]], depth: usize) -> bool {
+    let last = arms.last().map_or(&[][..], |a| *a);
+    (last.is_empty() || last.last() == Some(&')'))
+        && !(arms.len() == 1 && flattens_to_negative(last, depth))
+}
+
+/// Whether `arm` is one extglob that minimatch's flatten turns into a negative one: a
+/// `!(...)`, or an `@(...)` with one arm that does.
+fn flattens_to_negative(arm: &[char], depth: usize) -> bool {
+    let Some(&kind @ ('!' | '@')) = arm.first() else {
+        return false;
+    };
+    let Some(g) = is_extglob(arm, 0)
+        .then(|| extglob_arms(arm, 1, depth, kind))
+        .flatten()
+        .filter(|g| g.close == arm.len() - 1)
+    else {
+        return false;
+    };
+    kind == '!' || (g.arms.len() == 1 && flattens_to_negative(g.arms[0], depth))
+}
+
 struct Source {
     src: String,
     literal: Option<String>,
     unicode: bool,
 }
 
-/// A segment pattern. `tail` is the source of what follows this pattern up to the end of
-/// the segment, which a negative extglob inside it must also exclude (minimatch's
-/// fillNegs). `None` when the source would exceed `MAX_SOURCE`.
+/// What follows a pattern up to the end of the segment, which a negative extglob inside it
+/// must also exclude (minimatch's fillNegs). `plain` is the same source with each
+/// all-`*` run made non-empty, present only when the continuation holds no extglob.
+#[derive(Clone, Copy)]
+struct Tail<'a> {
+    src: &'a str,
+    plain: Option<&'a str>,
+}
+
+impl Tail<'_> {
+    const END: Tail<'static> = Tail {
+        src: "",
+        plain: Some(""),
+    };
+}
+
+/// Whether minimatch parses an extglob somewhere in `segment`, finished or not.
+fn has_extglob(segment: &[char], depth: usize, outer: Option<char>) -> bool {
+    let mut i = 0;
+    while i < segment.len() {
+        if segment[i] == '[' {
+            match glob_class(segment, i) {
+                Some((.., consumed, _)) => i += consumed,
+                None => return false,
+            }
+            continue;
+        }
+        if is_extglob(segment, i) && extglob_depth(outer, depth, segment[i]).is_some() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// minimatch's starNoEmpty: an all-`*` string part of a negative extglob that starts the
+/// segment and holds no extglob must match at least one character.
+fn non_empty(segment: &[char], src: String) -> String {
+    if !segment.is_empty() && segment.iter().all(|&c| c == '*') {
+        "[^/]+?".to_string()
+    } else {
+        src
+    }
+}
+
+/// Where a pattern sits in its segment, as minimatch's AST sees it. `start` is isStart:
+/// nothing but negative extglobs precedes it. `end` is isEnd: nothing follows it.
+/// `nodot` is the absence of allowDot: a negative extglob at the start guards a leading
+/// `.`, which a repeated extglob's later iterations do not. `lone` is the only arm of a
+/// `!` or `@` group, whose flatten usurps a negative extglob spanning the arm. `copy` is
+/// fillNegs's clone of a continuation. Neither keeps a negative extglob's emptyExt.
+#[derive(Clone, Copy)]
+struct Place {
+    start: bool,
+    end: bool,
+    nodot: bool,
+    lone: bool,
+    copy: bool,
+}
+
+impl Place {
+    const SEGMENT: Place = Place {
+        start: true,
+        end: true,
+        nodot: true,
+        lone: false,
+        copy: false,
+    };
+}
+
+/// A segment pattern. `None` when the source would exceed `MAX_SOURCE`.
 fn glob_source(
     segment: &[char],
-    at_start: bool,
-    tail: &str,
+    place: Place,
+    tail: Tail,
     depth: usize,
     outer: Option<char>,
 ) -> Option<Source> {
     let (mut src, mut literal) = (String::new(), String::new());
     let (mut magic, mut unicode, mut in_open_class) = (false, false, false);
-    let no_empty = at_start && !segment.is_empty() && segment.iter().all(|&c| c == '*');
+    // A negative extglob's arms are guarded by the group itself (`neg_guard`, `non_empty`).
+    let own_start = place.start && outer != Some('!');
+    let no_empty =
+        own_start && place.end && !segment.is_empty() && segment.iter().all(|&c| c == '*');
+    let mut lead = place.start;
+    // A `[` with no `]` after it is a literal, found without scanning the rest.
+    let last_close = segment.iter().rposition(|&c| c == ']');
     let mut i = 0;
     while i < segment.len() {
         if src.len() > MAX_SOURCE {
@@ -634,35 +791,98 @@ fn glob_source(
             // Only a negative extglob reads the continuation.
             let needs_tail =
                 c == '!' || g.arms.iter().any(|a| a.windows(2).any(|w| w == ['!', '(']));
-            let rest_tail = if needs_tail {
-                format!(
-                    "{}{tail}",
-                    glob_source(rest, false, tail, depth, outer)?.src
-                )
+            let (rest_tail, rest_plain) = if needs_tail {
+                let rest_place = Place {
+                    start: false,
+                    lone: false,
+                    copy: true,
+                    ..place
+                };
+                let r = glob_source(rest, rest_place, tail, depth, outer)?.src;
+                let plain = tail
+                    .plain
+                    .filter(|_| !has_extglob(rest, depth, outer))
+                    .map(|t| format!("{}{t}", non_empty(rest, r.clone())));
+                (format!("{r}{}", tail.src), plain)
             } else {
-                String::new()
+                (String::new(), None)
             };
-            let guarded = at_start && i == 0;
-            let arm_tail = if c == '!' { "" } else { rest_tail.as_str() };
+            let arm_tail = if c == '!' && !rest_tail.is_empty() {
+                Tail {
+                    src: "",
+                    plain: None,
+                }
+            } else {
+                Tail {
+                    src: &rest_tail,
+                    plain: rest_plain.as_deref(),
+                }
+            };
+            let neg_plain = rest_plain.as_deref().filter(|_| c == '!' && lead);
+            let whole = lead && place.end && g.close == segment.len() - 1;
+            let arm_place = Place {
+                start: lead,
+                end: c == '!' || whole,
+                nodot: place.nodot,
+                lone: (c == '!' || c == '@') && g.arms.len() == 1,
+                copy: place.copy,
+            };
+            // A repeated extglob at the start matches its later iterations with allowDot.
+            let dot_iterations = (c == '+' || c == '*') && lead && place.nodot;
             let mut parts = Vec::with_capacity(g.arms.len());
+            let mut open_parts = Vec::new();
+            let mut negs = Vec::with_capacity(g.arms.len());
             for arm in &g.arms {
-                let part = glob_source(arm, false, arm_tail, inner?, Some(c))?;
+                let part = glob_source(arm, arm_place, arm_tail, inner?, Some(c))?;
                 unicode |= part.unicode;
+                // A whole-segment extglob drops its empty arms.
+                if whole && c != '!' && part.src.is_empty() {
+                    continue;
+                }
+                if dot_iterations {
+                    let dot_place = Place {
+                        nodot: false,
+                        ..arm_place
+                    };
+                    open_parts.push(glob_source(arm, dot_place, arm_tail, inner?, Some(c))?.src);
+                }
+                negs.push(match neg_plain {
+                    Some(t) if !has_extglob(arm, inner?, Some(c)) => {
+                        format!("{}{t}", non_empty(arm, part.src.clone()))
+                    }
+                    _ => format!("{}{rest_tail}", part.src),
+                });
                 parts.push(part.src);
             }
-            let open = parts.join("|");
-            let first = if guarded {
-                parts
-                    .iter()
-                    .map(|p| format!("{}{p}", start_guard(p)))
-                    .collect::<Vec<_>>()
-                    .join("|")
-            } else {
-                open.clone()
-            };
+            // An outer group that adopts this whole arm takes its arms, so with every arm
+            // dropped the arm is empty and the outer group drops it in turn.
+            if whole && c != '!' && i == 0 && parts.is_empty() && adopts(outer, c) {
+                magic = true;
+                i = g.close + 1;
+                continue;
+            }
+            let neg_guard = c == '!' && lead && place.nodot;
+            lead &= c == '!';
+            if !dot_iterations {
+                open_parts = parts.clone();
+            }
+            let open = open_parts.join("|");
+            let first = parts.join("|");
+            // adoptionWithSpace: the outer group takes these arms and an empty one, which it
+            // drops as a whole-segment group.
+            let adopted_with_space =
+                whole && i == 0 && matches!((outer, c), (Some('@'), '?') | (Some('+'), '?' | '*'));
             if c == '!' {
-                let guard = if guarded { "(?!\\.)" } else { "" };
-                src.push_str(&format!("(?:(?!(?:{open}){rest_tail}$){guard}[^/]*?)"));
+                let guard = if neg_guard { "(?!\\.)" } else { "" };
+                let usurped = place.lone && i == 0 && g.close == segment.len() - 1;
+                if !place.copy && !usurped && empty_ext(&g.arms, inner?) {
+                    src.push_str(&format!("{guard}[^/]+?"));
+                } else {
+                    let negs = negs.join("|");
+                    src.push_str(&format!("(?:(?!(?:{negs})$){guard}[^/]*?)"));
+                }
+            } else if adopted_with_space {
+                src.push_str(&format!("(?:{first})"));
             } else if (c == '+' || c == '*') && first != open {
                 let opt = if c == '*' { "?" } else { "" };
                 src.push_str(&format!("(?:(?:{first})(?:{open})*?){opt}"));
@@ -678,9 +898,17 @@ fn glob_source(
             i = g.close + 1;
             continue;
         }
+        lead = false;
+        let starts_group = move |j: usize| {
+            !in_open_class
+                && is_extglob(segment, j)
+                && extglob_depth(outer, depth, segment[j])
+                    .and_then(|d| extglob_arms(segment, j + 1, d, segment[j]))
+                    .is_some()
+        };
         match c {
             '*' => {
-                while segment.get(i + 1) == Some(&'*') {
+                while segment.get(i + 1) == Some(&'*') && !starts_group(i + 1) {
                     i += 1;
                 }
                 src.push_str(if no_empty { "[^/]+?" } else { "[^/]*?" });
@@ -690,7 +918,10 @@ fn glob_source(
                 src.push_str("[^/]");
                 magic = true;
             }
-            '[' => match glob_class(segment, i) {
+            '[' => match last_close
+                .filter(|&close| close > i)
+                .and_then(|_| glob_class(segment, i))
+            {
                 Some((class_src, class_literal, consumed, needs_unicode)) => {
                     src.push_str(&class_src);
                     match class_literal {
@@ -716,8 +947,8 @@ fn glob_source(
         i += 1;
     }
     let dots = segment == ['.'] || segment == ['.', '.'];
-    if at_start && !is_extglob(segment, 0) && !dots {
-        src = format!("{}{src}", start_guard(&src));
+    if own_start && !dots {
+        src = format!("{}{src}", start_guard(&src, place.nodot));
     }
     if src.len() > MAX_SOURCE {
         return None;
@@ -747,36 +978,57 @@ const POSIX_CLASSES: &[(&str, &str, bool, bool)] = &[
     ("[:xdigit:]", "A-Fa-f0-9", false, false),
 ];
 
-/// A `[...]` class at `pos`: (source, literal when it is one plain character, chars
-/// consumed, needs Unicode mode). `None` when the class is not closed.
+/// A `[...]` class at `pos`, read by UTF-16 unit as minimatch reads it: (source, literal
+/// when it is one plain character, chars consumed, needs Unicode mode). `None` when the
+/// class is not closed.
 fn glob_class(glob: &[char], pos: usize) -> Option<(String, Option<char>, usize, bool)> {
-    let esc = |c: char| -> String {
-        if matches!(c, '[' | ']' | '\\' | '-') {
-            format!("\\{c}")
-        } else {
-            c.to_string()
+    // Units are encoded as the scan reaches them, at most the longest POSIX class name
+    // ahead, so a run of classes costs linear time.
+    let (mut units, mut next) = (Vec::<u32>::new(), pos);
+    let mut fill = |units: &mut Vec<u32>, upto: usize| {
+        while units.len() < upto && next < glob.len() {
+            let mut b = [0u16; 2];
+            units.extend(
+                glob[next]
+                    .encode_utf16(&mut b)
+                    .iter()
+                    .map(|&u| u32::from(u)),
+            );
+            next += 1;
+        }
+    };
+    // A surrogate half of an astral member is written as an escape, which a Unicode-mode
+    // expression pairs back into the code point.
+    let esc = |u: u32| -> String {
+        match char::from_u32(u) {
+            Some(c @ ('[' | ']' | '\\' | '-')) => format!("\\{c}"),
+            Some(c) => c.to_string(),
+            None => format!("\\u{u:04X}"),
         }
     };
     let (mut ranges, mut negs): (Vec<String>, Vec<&str>) = (Vec::new(), Vec::new());
-    let (mut i, mut saw_start, mut negate, mut end_pos) = (pos + 1, false, false, pos);
-    let mut range_start: Option<char> = None;
+    let (mut i, mut saw_start, mut negate, mut end_pos) = (1, false, false, 0);
+    let mut range_start: Option<u32> = None;
     let mut unicode = false;
-    'scan: while i < glob.len() {
-        let c = glob[i];
-        if (c == '!' || c == '^') && i == pos + 1 {
+    let at = |units: &[u32], i: usize, c: char| units.get(i) == Some(&(c as u32));
+    'scan: while {
+        fill(&mut units, i + 11);
+        i < units.len()
+    } {
+        let c = units[i];
+        if (at(&units, i, '!') || at(&units, i, '^')) && i == 1 {
             negate = true;
             i += 1;
             continue;
         }
-        if c == ']' && saw_start {
+        if at(&units, i, ']') && saw_start {
             end_pos = i + 1;
             break;
         }
         saw_start = true;
-        if c == '[' {
+        if at(&units, i, '[') {
             for &(name, source, negated, needs_unicode) in POSIX_CLASSES {
-                let name: Vec<char> = name.chars().collect();
-                if glob[i..].starts_with(&name) {
+                if name.chars().enumerate().all(|(k, n)| at(&units, i + k, n)) {
                     if range_start.is_some() {
                         return Some(("$.".into(), None, glob.len() - pos, false));
                     }
@@ -798,10 +1050,10 @@ fn glob_class(glob: &[char], pos: usize) -> Option<(String, Option<char>, usize,
                 ranges.push(esc(c));
             }
             i += 1;
-        } else if glob.get(i + 1) == Some(&'-') && glob.get(i + 2) == Some(&']') {
+        } else if at(&units, i + 1, '-') && at(&units, i + 2, ']') {
             ranges.push(format!("{}\\-", esc(c)));
             i += 2;
-        } else if glob.get(i + 1) == Some(&'-') {
+        } else if at(&units, i + 1, '-') {
             range_start = Some(c);
             i += 2;
         } else {
@@ -811,6 +1063,12 @@ fn glob_class(glob: &[char], pos: usize) -> Option<(String, Option<char>, usize,
     }
     if end_pos < i {
         return None;
+    }
+    // `]` is one unit, so the class ends on a char boundary.
+    let (mut consumed, mut seen) = (0, 0);
+    while seen < end_pos {
+        seen += glob[pos + consumed].len_utf16();
+        consumed += 1;
     }
     if ranges.is_empty() && negs.is_empty() {
         return Some(("$.".into(), None, glob.len() - pos, false));
@@ -825,7 +1083,7 @@ fn glob_class(glob: &[char], pos: usize) -> Option<(String, Option<char>, usize,
             if c == '-' {
                 source = "-".into();
             }
-            return Some((source, Some(c), end_pos - pos, false));
+            return Some((source, Some(c), consumed, false));
         }
     }
     let sranges = format!("[{}{}]", if negate { "^" } else { "" }, ranges.concat());
@@ -837,17 +1095,22 @@ fn glob_class(glob: &[char], pos: usize) -> Option<(String, Option<char>, usize,
     } else {
         snegs
     };
-    Some((source, None, end_pos - pos, unicode))
+    Some((source, None, consumed, unicode))
 }
 
-/// minimatch's guard at the start of a segment: a wildcard does not match a leading
-/// `.`, and a pattern starting with `.` and a wildcard does not match `.` or `..`.
-fn start_guard(src: &str) -> &'static str {
+/// minimatch's guard at the start of a pattern: a wildcard does not match a leading `.`
+/// unless dots are allowed, and a pattern starting with `.` and a wildcard, or a wildcard
+/// where dots are allowed, does not match `.` or `..`. The traversal guard only acts at
+/// the segment start, so a later iteration of a repeated extglob passes it.
+fn start_guard(src: &str, nodot: bool) -> &'static str {
     let b = src.as_bytes();
     let wild = |i: usize| b.get(i).is_some_and(|&c| c == b'[' || c == b'.');
-    if (src.starts_with("\\.") && wild(2)) || (src.starts_with("\\.\\.") && wild(4)) {
-        "(?!\\.\\.?$)"
-    } else if wild(0) {
+    if (!nodot && wild(0))
+        || (src.starts_with("\\.") && wild(2))
+        || (src.starts_with("\\.\\.") && wild(4))
+    {
+        "(?!(?:^|\\/)\\.\\.?(?:$|\\/))"
+    } else if nodot && wild(0) {
         "(?!\\.)"
     } else {
         ""
@@ -907,8 +1170,8 @@ fn fold_segments(parts: &mut Vec<String>, win32: bool, is_pattern: bool) -> bool
     changed
 }
 
-/// minimatch's first preprocessing phase: collapse `**/**`, and split `**/../a/b`
-/// into `../a/b` and `**/a/b`.
+/// minimatch's preprocessing at optimizationLevel 2: collapse `**/**`, split `**/../a/b`
+/// into `../a/b` and `**/a/b`, then merge alternatives (its second phase).
 fn preprocess(mut patterns: Vec<Vec<String>>, win32: bool) -> Vec<Vec<String>> {
     let named = |s: Option<&String>| s.is_some_and(|s| !s.is_empty() && s != "." && s != "..");
     let mut changed = true;
@@ -948,7 +1211,65 @@ fn preprocess(mut patterns: Vec<Vec<String>>, win32: bool) -> Vec<Vec<String>> {
             k += 1;
         }
     }
+    // The second phase: a pattern that `parts_match` merges into a later one is dropped,
+    // and the later one becomes the merge. Without a `*` or `**` segment, only equal
+    // patterns merge, so dropping duplicates answers the same in linear time.
+    if patterns.iter().flatten().all(|s| s != "*" && s != "**") {
+        let mut seen = HashSet::new();
+        let mut unique: Vec<_> = patterns
+            .into_iter()
+            .rev()
+            .filter(|p| seen.insert(p.clone()))
+            .collect();
+        unique.reverse();
+        return unique;
+    }
+    for i in 0..patterns.len().saturating_sub(1) {
+        for j in i + 1..patterns.len() {
+            if let Some(merged) = parts_match(&patterns[i], &patterns[j]) {
+                patterns[i].clear();
+                patterns[j] = merged;
+                break;
+            }
+        }
+    }
+    patterns.retain(|p| !p.is_empty());
     patterns
+}
+
+/// minimatch's partsMatch with empty-globstar matching: the one pattern that matches
+/// everything `a` and `b` do, when they differ only by `*` against a name or by a `**`
+/// that may match nothing.
+fn parts_match(a: &[String], b: &[String]) -> Option<Vec<String>> {
+    let (mut ai, mut bi, mut which) = (0, 0, None);
+    let mut result = Vec::new();
+    let star_takes = |s: &String| !s.is_empty() && !s.starts_with('.') && s != "**";
+    while ai < a.len() && bi < b.len() {
+        if a[ai] == b[bi] {
+            result.push(a[ai].clone());
+            ai += 1;
+            bi += 1;
+        } else if a[ai] == "**" && a.get(ai + 1) == Some(&b[bi]) {
+            result.push(a[ai].clone());
+            ai += 1;
+        } else if b[bi] == "**" && b.get(bi + 1) == Some(&a[ai]) {
+            result.push(b[bi].clone());
+            bi += 1;
+        } else if a[ai] == "*" && star_takes(&b[bi]) && which != Some('b') {
+            which = Some('a');
+            result.push(a[ai].clone());
+            ai += 1;
+            bi += 1;
+        } else if b[bi] == "*" && star_takes(&a[ai]) && which != Some('a') {
+            which = Some('b');
+            result.push(b[bi].clone());
+            ai += 1;
+            bi += 1;
+        } else {
+            return None;
+        }
+    }
+    (a.len() == b.len()).then_some(result)
 }
 
 fn hidden(segment: Option<&String>) -> bool {
@@ -1029,14 +1350,16 @@ fn match_parts<P, E>(
             start = i + 1;
         }
     }
-    let total: usize = sections.iter().map(|s| s.len()).sum();
-    let mut after = end as isize - total as isize;
+    // minimatch bounds section `k` by the lengths of the sections *before* section
+    // `n - 1 - k`, its prefix sums read in reverse, not by the sections after it.
+    let mut before = vec![0isize];
+    for s in &sections[..sections.len() - 1] {
+        before.push(before.last().unwrap() + s.len() as isize);
+    }
     let bounds: Vec<isize> = sections
         .iter()
-        .map(|s| {
-            after += s.len() as isize;
-            after - s.len() as isize
-        })
+        .zip(before.iter().rev())
+        .map(|(s, b)| end as isize - b - s.len() as isize)
         .collect();
     Ok(match_sections(file, &sections, &bounds, fi, 0, tail_match > 0, test)? == Some(true))
 }

@@ -13,7 +13,7 @@ use std::io::Read;
 /// (#4915): both strategy params accept a plain highWaterMark number, a
 /// strategy object (`{ highWaterMark, size }`, e.g. a
 /// ByteLengthQueuingStrategy), or undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_transform_stream_new(
     start_bits: f64,
     transform_bits: f64,
@@ -21,21 +21,30 @@ pub unsafe extern "C" fn js_transform_stream_new(
     writable_strategy: f64,
     readable_strategy: f64,
 ) -> f64 {
-    let start_cb = closure_from_bits(start_bits.to_bits());
-    let transform_cb = closure_from_bits(transform_bits.to_bits());
-    let flush_cb = closure_from_bits(flush_bits.to_bits());
-    let writable = parse_strategy_value(writable_strategy);
-    let readable = if readable_strategy.to_bits() == TAG_UNDEFINED {
+    // The strategy getters are JS: the callbacks, the readable strategy and
+    // the writable size() are rooted across them.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let callbacks =
+        [start_bits, transform_bits, flush_bits].map(|bits| scope.root_nanbox_f64(bits));
+    let readable_strategy = scope.root_nanbox_f64(readable_strategy);
+    let (writable_hwm, writable_size) = parse_strategy_value(writable_strategy);
+    let writable_size = scope.root_raw_mut_ptr(writable_size as *mut ClosureHeader);
+    let readable = if readable_strategy.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
         (0.0, 0)
     } else {
-        parse_strategy_value(readable_strategy)
+        parse_strategy_value(readable_strategy.get_nanbox_f64())
     };
+    let [start_cb, transform_cb, flush_cb] =
+        callbacks.map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
     alloc_transform_stream_with_strategies(
         start_cb,
         transform_cb,
         flush_cb,
         None,
-        writable,
+        (
+            writable_hwm,
+            writable_size.get_raw_mut_ptr::<ClosureHeader>() as i64,
+        ),
         readable,
     )
 }
@@ -66,13 +75,14 @@ unsafe fn alloc_transform_stream_with_strategies(
     (r_hwm, r_size_cb): (f64, i64),
 ) -> f64 {
     ensure_gc_registered();
-    ensure_streams_thread_exit_hook();
 
     // Allocate the readable side empty (controller is its own handle).
-    let readable_id = alloc_readable_with_strategy(0, 0, 0, r_hwm, false, r_size_cb);
+    // The transform's id comes first: its readable side is born owned by it
+    // (its controller is a TransformStreamDefaultController).
+    let id = next_stream_id();
+    let readable_id = alloc_readable_owned(0, 0, 0, r_hwm, false, r_size_cb, Some(id));
     {
-        let mut g = READABLE_STREAMS.lock().unwrap();
-        if let Some(s) = g.get_mut(&readable_id) {
+        if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut() {
             s.started = true;
             s.high_water_mark = if r_hwm.is_nan() { 0.0 } else { r_hwm.max(0.0) };
         }
@@ -84,49 +94,39 @@ unsafe fn alloc_transform_stream_with_strategies(
     let ready = internal_promise();
     let closed = internal_promise();
     js_promise_resolve(ready, f64::from_bits(TAG_UNDEFINED));
-    WRITABLE_STREAMS.lock().unwrap().insert(
-        writable_id,
-        WritableStreamData {
-            props: Default::default(),
-            state: WritableState::Writable,
-            // Sentinel: write_cb=0, close_cb=0 — the dispatcher checks
-            // TRANSFORM_PAIRS first and routes through the user transform_cb /
-            // flush_cb instead.
-            write_cb: 0,
-            close_cb: 0,
-            abort_cb: 0,
-            strategy_size_cb: w_size_cb,
-            write_queue: VecDeque::new(),
-            in_flight_size: 0.0,
-            in_flight: false,
-            high_water_mark: if w_hwm.is_nan() || w_hwm <= 0.0 {
-                1.0
-            } else {
-                w_hwm
-            },
-            writer_handle: None,
-            error_value: 0,
-            ready_promise: ready,
-            closed_promise: closed,
-            close_request_promise: std::ptr::null_mut(),
-            close_started: false,
+    // Sentinel: write_cb=0, close_cb=0 — the dispatcher checks the writable's
+    // `owner_transform` first and routes through the user transform_cb /
+    // flush_cb instead.
+    let mut writable = WritableStreamData::new(
+        0,
+        0,
+        0,
+        w_size_cb,
+        if w_hwm.is_nan() || w_hwm <= 0.0 {
+            1.0
+        } else {
+            w_hwm
         },
+        ready,
+        closed,
     );
 
-    let id = next_stream_id();
-    TRANSFORM_STREAMS.lock().unwrap().insert(
-        id,
+    writable.owner_transform = Some(id);
+    insert_ws(WsRef(writable_id), writable);
+    insert_ts(
+        TsRef(id),
         TransformStreamData {
             props: Default::default(),
-            readable_handle: readable_id,
+            readable: stream_value(readable_id).to_bits(),
             writable_handle: writable_id,
             transform_cb,
             flush_cb,
             native,
             backpressure: r_hwm <= 0.0,
+            expando: Vec::new(),
+            controller_expando: Vec::new(),
         },
     );
-    TRANSFORM_PAIRS.lock().unwrap().insert(writable_id, id);
 
     // #1644: TransformStream `start(controller)` fires synchronously at
     // construction. The controller is the readable-side handle (same value the
@@ -142,53 +142,75 @@ unsafe fn alloc_transform_stream_with_strategies(
     stream_value(id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_transform_stream_new_from_transformer_object(
     transformer: f64,
     writable_strategy: f64,
     readable_strategy: f64,
 ) -> f64 {
     ensure_gc_registered();
+    // Every field read may run a getter (JS): the transformer, the strategies
+    // and each value already read are rooted across the later reads.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let transformer = scope.root_nanbox_f64(transformer);
+    let writable_strategy = scope.root_nanbox_f64(writable_strategy);
+    let readable_strategy = scope.root_nanbox_f64(readable_strategy);
+    let field = |name: &[u8]| {
+        scope.root_nanbox_f64(stream_object_field(transformer.get_nanbox_f64(), name))
+    };
+    let (start, transform, flush) = (field(b"start"), field(b"transform"), field(b"flush"));
     js_transform_stream_new(
-        stream_object_field(transformer, b"start"),
-        stream_object_field(transformer, b"transform"),
-        stream_object_field(transformer, b"flush"),
-        writable_strategy,
-        readable_strategy,
+        start.get_nanbox_f64(),
+        transform.get_nanbox_f64(),
+        flush.get_nanbox_f64(),
+        writable_strategy.get_nanbox_f64(),
+        readable_strategy.get_nanbox_f64(),
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_transform_stream_readable(handle: f64) -> f64 {
     let id = stream_id(handle);
-    TRANSFORM_STREAMS
-        .lock()
-        .unwrap()
-        .get(&id)
-        .map(|t| stream_value(t.readable_handle))
+    ts_rec(TsRef(id))
+        .as_deref()
+        .map(|t| stream_value(t.readable_handle()))
         .unwrap_or(f64::from_bits(TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_transform_stream_writable(handle: f64) -> f64 {
     let id = stream_id(handle);
-    TRANSFORM_STREAMS
-        .lock()
-        .unwrap()
-        .get(&id)
+    ts_rec(TsRef(id))
+        .as_deref()
         .map(|t| stream_value(t.writable_handle))
         .unwrap_or(f64::from_bits(TAG_UNDEFINED))
 }
 
-pub(super) static TRANSFORM_PAIRS: std::sync::LazyLock<Mutex<HashMap<usize, usize>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-
 pub(super) fn transform_writable_for_readable(readable_id: usize) -> Option<usize> {
-    TRANSFORM_STREAMS
-        .lock()
-        .unwrap()
-        .values()
-        .find_map(|t| (t.readable_handle == readable_id).then_some(t.writable_handle))
+    let transform = transform_of_readable(RsRef(readable_id))?;
+    with_ts(transform, |t| t.writable_handle)
+}
+
+/// The transform behind `writable_id`: its callback `cb`, its readable side,
+/// and its native codec taken out of the record. The codec runs outside the
+/// registry guard (its enqueue resolves the readable through the transform's
+/// controller, which reads this registry, and it allocates); the caller puts
+/// it back after the step.
+fn transform_parts(
+    writable_id: usize,
+    cb: impl FnOnce(&TransformStreamData) -> i64,
+) -> (i64, usize, Option<(TsRef, NativeTransformKind)>) {
+    let Some(t_id) = transform_of_writable(WsRef(writable_id)) else {
+        return (0, 0, None);
+    };
+    match ts_rec(t_id).as_deref_mut() {
+        Some(t) => (
+            cb(t),
+            t.readable_handle(),
+            t.native.take().map(|native| (t_id, native)),
+        ),
+        None => (0, 0, None),
+    }
 }
 
 /// Replacement `writer.write` for the writable side of a TransformStream
@@ -198,8 +220,7 @@ pub(super) fn transform_writable_for_readable(readable_id: usize) -> Option<usiz
 pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Promise {
     let promise = js_promise_new();
     {
-        let g = WRITABLE_STREAMS.lock().unwrap();
-        match g.get(&writable_id) {
+        match ws_rec(WsRef(writable_id)).as_deref() {
             Some(s) if s.state == WritableState::Writable => {}
             Some(s) if s.state == WritableState::Errored => {
                 js_promise_reject(promise, f64::from_bits(s.error_value));
@@ -212,43 +233,30 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
             }
         }
     }
-    let mut handled_native = false;
-    let mut native_error = None;
-    let (transform_cb, readable_id) = {
-        let pairs = TRANSFORM_PAIRS.lock().unwrap();
-        match pairs.get(&writable_id) {
-            Some(t_id) => {
-                let mut g = TRANSFORM_STREAMS.lock().unwrap();
-                match g.get_mut(t_id) {
-                    Some(t) => {
-                        if let Some(native) = t.native.as_mut() {
-                            handled_native = true;
-                            if let Err(error_bits) =
-                                native_transform_write(native, t.readable_handle, chunk)
-                            {
-                                native_error = Some(error_bits);
-                            }
-                        }
-                        (t.transform_cb, t.readable_handle)
-                    }
-                    None => (0, 0),
-                }
-            }
-            None => (0, 0),
-        }
-    };
-    if let Some(error_bits) = native_error {
+    let (transform_cb, readable_id, native) = transform_parts(writable_id, |t| t.transform_cb);
+    // The coercion and every allocation below can move the promise and the
+    // readable: both are read back from roots.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise_root = scope.root_raw_mut_ptr(promise);
+    let held = state::Held::new(&scope, readable_id);
+    if let Some((t_id, mut native)) = native {
+        let error = native_transform_write(&mut native, readable_id, chunk)
+            .err()
+            .map(|bits| scope.root_nanbox_u64(bits));
+        with_ts(t_id, |t| t.native = Some(native));
+        let promise = promise_root.get_raw_mut_ptr();
+        let Some(error) = error else {
+            js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
+            return promise;
+        };
         if readable_id != 0 {
             js_readable_stream_controller_error(
-                controller_value(readable_id),
-                f64::from_bits(error_bits),
+                controller_value(held.id()),
+                f64::from_bits(error.get_nanbox_u64()),
             );
         }
-        js_promise_reject(promise, f64::from_bits(error_bits));
-        return promise;
-    }
-    if handled_native {
-        js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
+        let promise = promise_root.get_raw_mut_ptr();
+        js_promise_reject(promise, f64::from_bits(error.get_nanbox_u64()));
         return promise;
     }
     // Spec/Node tick parity: the transformer's `transform()` runs as a promise
@@ -258,29 +266,29 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
     // cadence (teepipe2.js) — which let a tee sibling's reader outrun the
     // pipeline (Next.js cold-start head reorder). Queue the invocation; the
     // write promise resolves in the job, after the transform enqueues.
+    let cb_root = scope.root_raw_mut_ptr(transform_cb as *mut u8);
+    let chunk_root = scope.root_nanbox_f64(chunk);
+    let writable = state::Held::new(&scope, writable_id);
     let job = perry_runtime::closure::js_closure_alloc(
         perry_runtime::fn_info!(transform_write_job, 0; with_declared(0)),
         5,
     );
-    perry_runtime::closure::closure_set_capture_ref(job, 0, transform_cb);
-    perry_runtime::closure::closure_set_capture_word(job, 1, readable_id as i64);
-    perry_runtime::closure::js_closure_set_capture_ptr(job, 2, chunk.to_bits() as i64);
+    let (readable_id, writable_id) = (held.id(), writable.id());
+    let promise = promise_root.get_raw_mut_ptr();
+    perry_runtime::closure::closure_set_capture_ref(job, 0, cb_root.get_raw_mut_ptr::<u8>() as i64);
+    super::capture_stream(job, 1, readable_id);
+    perry_runtime::closure::js_closure_set_capture_ptr(
+        job,
+        2,
+        chunk_root.get_nanbox_f64().to_bits() as i64,
+    );
     perry_runtime::closure::closure_set_capture_ref(job, 3, promise as i64);
-    perry_runtime::closure::closure_set_capture_word(job, 4, writable_id as i64);
+    super::capture_stream(job, 4, writable_id);
     // #6607: a `writer.close()` in the same synchronous run must not close the
     // readable ahead of this queued job — count it so transform_close defers.
-    *TRANSFORM_PENDING_WRITES
-        .lock()
-        .unwrap()
-        .entry(writable_id)
-        .or_insert(0) += 1;
+    with_ws(WsRef(writable_id), |s| s.transform_pending_writes += 1);
     if transform_initial_backpressure(readable_id) {
-        TRANSFORM_BACKPRESSURED_JOBS
-            .lock()
-            .unwrap()
-            .entry(readable_id)
-            .or_default()
-            .push(job as usize);
+        with_rs(RsRef(readable_id), |s| s.defer_job(job));
     } else {
         perry_runtime::builtins::js_queue_microtask(job as i64);
     }
@@ -318,11 +326,16 @@ extern "C" fn transform_write_job2(
 ) -> f64 {
     unsafe {
         let transform_cb = perry_runtime::closure::closure_capture_ref(closure, 0);
-        let readable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 1) as usize;
+        let readable_id = super::captured_stream(closure, 1);
         let chunk_bits = perry_runtime::closure::js_closure_get_capture_ptr(closure, 2) as u64;
         let promise = perry_runtime::closure::closure_capture_ref(closure, 3) as *mut Promise;
-        let writable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 4) as usize;
+        let writable_id = super::captured_stream(closure, 4);
         let chunk = f64::from_bits(chunk_bits);
+        // transform() is JS: the readable and the write promise are rooted
+        // across it and read back.
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let held = super::state::Held::new(&scope, readable_id);
+        let promise_root = scope.root_raw_mut_ptr(promise);
         if transform_cb != 0 && readable_id != 0 {
             let ret = js_closure_call2(
                 transform_cb as *const ClosureHeader,
@@ -330,6 +343,8 @@ extern "C" fn transform_write_job2(
                 chunk,
                 controller_value(readable_id),
             );
+            let readable_id = held.id();
+            let promise = promise_root.get_raw_mut_ptr::<Promise>();
             // Spec PerformTransform: `Promise.resolve(transformer.transform(
             // chunk, controller))` — an async transform's returned promise
             // gates the write's settlement. Next's buffered transform returns
@@ -342,23 +357,40 @@ extern "C" fn transform_write_job2(
                         perry_runtime::fn_info!(transform_write_settle_fulfilled, 1; with_declared(1)),
                         3,
                     );
-                    perry_runtime::closure::closure_set_capture_word(fc, 0, readable_id as i64);
+                    super::capture_stream(fc, 0, readable_id);
                     perry_runtime::closure::closure_set_capture_ref(fc, 1, promise as i64);
-                    perry_runtime::closure::closure_set_capture_word(fc, 2, writable_id as i64);
+                    super::capture_stream(fc, 2, writable_id);
                     let rc = perry_runtime::closure::js_closure_alloc(
                         perry_runtime::fn_info!(transform_write_settle_rejected, 1; with_declared(1)),
                         3,
                     );
-                    perry_runtime::closure::closure_set_capture_word(rc, 0, readable_id as i64);
+                    super::capture_stream(rc, 0, readable_id);
                     perry_runtime::closure::closure_set_capture_ref(rc, 1, promise as i64);
-                    perry_runtime::closure::closure_set_capture_word(rc, 2, writable_id as i64);
+                    super::capture_stream(rc, 2, writable_id);
                     let _ = perry_runtime::promise::js_promise_then(inner, fc, rc);
                     return f64::from_bits(TAG_UNDEFINED);
                 }
             }
         } else if readable_id != 0 {
-            // Identity transform — pass-through.
-            js_readable_stream_controller_enqueue(controller_value(readable_id), chunk);
+            // A codec's coercion is JS that can write to its own writer while
+            // the codec is out of the record: that write queues here, behind
+            // the outer chunk, and is encoded once the codec is back.
+            match transform_parts(writable_id, |_| 0).2 {
+                Some((t_id, mut native)) => {
+                    let error = native_transform_write(&mut native, held.id(), chunk).err();
+                    with_ts(t_id, |t| t.native = Some(native));
+                    if let Some(error_bits) = error {
+                        js_readable_stream_controller_error(
+                            controller_value(held.id()),
+                            f64::from_bits(error_bits),
+                        );
+                    }
+                }
+                // Identity transform — pass-through.
+                None => {
+                    js_readable_stream_controller_enqueue(controller_value(readable_id), chunk);
+                }
+            }
         }
         // Spec backpressure (TransformStreamDefaultSinkWriteAlgorithm): the
         // readable side's default highWaterMark is 0, so any chunk sitting
@@ -370,7 +402,7 @@ extern "C" fn transform_write_job2(
         // racing the stream (Next.js cold-start head reorder: node's pipe is
         // stalled here, so the flight branch's read #3 stays pending while
         // the module-require chain finishes).
-        settle_transform_write(readable_id, promise);
+        settle_transform_write(held.id(), promise_root.get_raw_mut_ptr());
         transform_write_job_done(writable_id);
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -387,9 +419,8 @@ unsafe fn settle_transform_write(readable_id: usize, promise: *mut Promise) {
     }
     let initial_backpressure = transform_initial_backpressure(readable_id);
     let settle = {
-        let g = super::READABLE_STREAMS.lock().unwrap();
-        match g.get(&readable_id) {
-            Some(s) if s.state == ReadableState::Errored => Settle::Errored(s.error_value),
+        match rs_rec(RsRef(readable_id)).as_deref() {
+            Some(s) if s.state == ReadableState::Errored => Settle::Errored(s.error_value()),
             Some(s) if transform_has_backpressure(s, initial_backpressure) => Settle::Park,
             _ => Settle::Resolve,
         }
@@ -397,141 +428,34 @@ unsafe fn settle_transform_write(readable_id: usize, promise: *mut Promise) {
     match settle {
         Settle::Errored(reason) => js_promise_reject(promise, f64::from_bits(reason)),
         Settle::Park => {
-            TRANSFORM_WRITE_RELEASES
-                .lock()
-                .unwrap()
-                .entry(readable_id)
-                .or_default()
-                .push(promise as usize);
+            with_rs(RsRef(readable_id), |s| s.park_write(promise));
         }
         Settle::Resolve => js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED)),
     }
-}
-
-/// Transform readable id -> write promises parked on backpressure, released
-/// when the consumer drains the readable (see `transform_release_writes`).
-pub(super) static TRANSFORM_WRITE_RELEASES: std::sync::LazyLock<Mutex<HashMap<usize, Vec<usize>>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-/// #6607: transform writable id -> count of write jobs queued by
-/// `transform_write` whose transformer hasn't finished delivering yet
-/// (async transformers count until their returned promise settles).
-static TRANSFORM_PENDING_WRITES: std::sync::LazyLock<Mutex<HashMap<usize, usize>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-pub(super) static TRANSFORM_BACKPRESSURED_JOBS: std::sync::LazyLock<
-    Mutex<HashMap<usize, Vec<usize>>>,
-> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-/// #6607: transform writable id -> close-request promise (as address)
-/// deferred until the pending write jobs above drain.
-pub(super) static TRANSFORM_PENDING_CLOSE: std::sync::LazyLock<Mutex<HashMap<usize, usize>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// #11471: the transform side tables' part of
-/// `release_web_streams_in_freed_ranges` (streams.rs). A readable id whose
-/// parked write promises or deferred write jobs, or a writable id whose
-/// deferred close promise, lie in the exiting thread's freed blocks is dead;
-/// `TRANSFORM_PAIRS` contributes its writable <-> transform links so deadness
-/// reaches the whole transform.
-pub(super) fn dead_ids_in_freed_ranges(
-    freed: &perry_runtime::arena::thread_exit::FreedRanges,
-    dead: &mut std::collections::HashSet<usize>,
-    links: &mut Vec<(usize, usize)>,
-) {
-    use std::sync::PoisonError;
-    links.extend(
-        TRANSFORM_PAIRS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .map(|(&writable, &transform)| (writable, transform)),
-    );
-    for table in [&TRANSFORM_WRITE_RELEASES, &TRANSFORM_BACKPRESSURED_JOBS] {
-        let g = table.lock().unwrap_or_else(PoisonError::into_inner);
-        for (&readable_id, addrs) in g.iter() {
-            if addrs.iter().any(|&addr| freed.contains(addr)) {
-                dead.insert(readable_id);
-            }
-        }
-    }
-    let g = TRANSFORM_PENDING_CLOSE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    for (&writable_id, &addr) in g.iter() {
-        if freed.contains(addr) {
-            dead.insert(writable_id);
-        }
-    }
-}
-
-/// #11471: drop every transform side-table entry keyed by (or, for
-/// `TRANSFORM_PAIRS`, naming) a dead id. Unlike quarantine eviction this also
-/// clears `TRANSFORM_PENDING_CLOSE` / `TRANSFORM_PENDING_WRITES`: the jobs that
-/// would have drained them lived on the dead thread's microtask queue.
-pub(super) fn evict_dead_ids(dead: &std::collections::HashSet<usize>) {
-    use std::sync::PoisonError;
-    TRANSFORM_PAIRS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(|writable, transform| !dead.contains(writable) && !dead.contains(transform));
-    for table in [&TRANSFORM_WRITE_RELEASES, &TRANSFORM_BACKPRESSURED_JOBS] {
-        table
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|id, _| !dead.contains(id));
-    }
-    for table in [&TRANSFORM_PENDING_CLOSE, &TRANSFORM_PENDING_WRITES] {
-        table
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|id, _| !dead.contains(id));
-    }
-}
-
-/// #11471 test probe: does any transform side table hold an entry for `id`?
-#[cfg(test)]
-pub(crate) fn transform_side_tables_hold_for_test(id: usize) -> bool {
-    TRANSFORM_PAIRS.lock().unwrap().contains_key(&id)
-        || TRANSFORM_PAIRS.lock().unwrap().values().any(|&t| t == id)
-        || TRANSFORM_WRITE_RELEASES.lock().unwrap().contains_key(&id)
-        || TRANSFORM_BACKPRESSURED_JOBS
-            .lock()
-            .unwrap()
-            .contains_key(&id)
-        || TRANSFORM_PENDING_CLOSE.lock().unwrap().contains_key(&id)
-        || TRANSFORM_PENDING_WRITES.lock().unwrap().contains_key(&id)
 }
 
 /// #6607: a queued transform write job finished delivering its chunk. When the
 /// last pending job for the writable drains, run any close request that
 /// arrived while the jobs were still queued (see `transform_close`).
 unsafe fn transform_write_job_done(writable_id: usize) {
-    let drained = {
-        let mut g = TRANSFORM_PENDING_WRITES.lock().unwrap();
-        match g.get_mut(&writable_id) {
-            Some(count) => {
-                *count -= 1;
-                if *count == 0 {
-                    g.remove(&writable_id);
-                    true
-                } else {
-                    false
-                }
-            }
-            None => true,
+    let drained = with_ws(WsRef(writable_id), |s| match s.transform_pending_writes {
+        0 => true,
+        n => {
+            s.transform_pending_writes = n - 1;
+            n == 1
         }
-    };
+    })
+    .unwrap_or(true);
     if !drained {
         return;
     }
-    let deferred = TRANSFORM_PENDING_CLOSE.lock().unwrap().remove(&writable_id);
-    if let Some(promise_addr) = deferred {
-        let promise = promise_addr as *mut Promise;
+    let deferred = with_ws(WsRef(writable_id), |s| s.transform_pending_close.take()).flatten();
+    if let Some(promise) = deferred {
         // The stream may have errored (writer.abort(), controller.error(...))
         // while the close waited on the jobs — settle the close request with
         // that error instead of running flush on an errored stream.
-        let errored = WRITABLE_STREAMS
-            .lock()
-            .unwrap()
-            .get(&writable_id)
+        let errored = ws_rec(WsRef(writable_id))
+            .as_deref()
             .and_then(|s| (s.state == WritableState::Errored).then_some(s.error_value));
         match errored {
             Some(reason) => js_promise_reject(promise, f64::from_bits(reason)),
@@ -548,9 +472,9 @@ extern "C" fn transform_write_settle_fulfilled(
     _value: f64,
 ) -> f64 {
     unsafe {
-        let readable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as usize;
+        let readable_id = super::captured_stream(closure, 0);
         let promise = perry_runtime::closure::closure_capture_ref(closure, 1) as *mut Promise;
-        let writable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 2) as usize;
+        let writable_id = super::captured_stream(closure, 2);
         settle_transform_write(readable_id, promise);
         transform_write_job_done(writable_id);
     }
@@ -566,9 +490,9 @@ extern "C" fn transform_write_settle_rejected(
     reason: f64,
 ) -> f64 {
     unsafe {
-        let readable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as usize;
+        let readable_id = super::captured_stream(closure, 0);
         let promise = perry_runtime::closure::closure_capture_ref(closure, 1) as *mut Promise;
-        let writable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 2) as usize;
+        let writable_id = super::captured_stream(closure, 2);
         if readable_id != 0 {
             js_readable_stream_controller_error(controller_value(readable_id), reason);
         }
@@ -583,21 +507,18 @@ extern "C" fn transform_write_settle_rejected(
 /// backpressure = false). Called from the reader-read paths in `streams.rs`.
 pub(super) unsafe fn transform_release_writes(readable_id: usize) {
     set_transform_initial_backpressure(readable_id, false);
-    if let Some(jobs) = TRANSFORM_BACKPRESSURED_JOBS
-        .lock()
-        .unwrap()
-        .remove(&readable_id)
-    {
-        for job in jobs {
-            perry_runtime::builtins::js_queue_microtask(job as i64);
-        }
+    // Detached arrays below are locals (stack-pinned with their entries).
+    let jobs = with_rs(RsRef(readable_id), |s| s.take_deferred_jobs())
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    for k in 0..objects::array_len(jobs) {
+        let job = closure_of_value(objects::array_get(jobs, k));
+        perry_runtime::builtins::js_queue_microtask(job as i64);
     }
     let (backpressured, errored) = {
-        let g = super::READABLE_STREAMS.lock().unwrap();
-        match g.get(&readable_id) {
+        match rs_rec(RsRef(readable_id)).as_deref() {
             Some(s) => (
                 transform_has_backpressure(s, false),
-                (s.state == ReadableState::Errored).then_some(s.error_value),
+                (s.state == ReadableState::Errored).then_some(s.error_value()),
             ),
             None => (false, None),
         }
@@ -605,70 +526,51 @@ pub(super) unsafe fn transform_release_writes(readable_id: usize) {
     if backpressured && errored.is_none() {
         return;
     }
-    let parked = TRANSFORM_WRITE_RELEASES
-        .lock()
-        .unwrap()
-        .remove(&readable_id);
-    if let Some(promises) = parked {
-        for p in promises {
-            match errored {
-                Some(reason) => js_promise_reject(p as *mut Promise, f64::from_bits(reason)),
-                None => js_promise_resolve(p as *mut Promise, f64::from_bits(TAG_UNDEFINED)),
-            }
+    let parked = with_rs(RsRef(readable_id), |s| s.take_parked_writes())
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    for k in 0..objects::array_len(parked) {
+        let p = state::promise_of(objects::array_get(parked, k));
+        match errored {
+            Some(reason) => js_promise_reject(p, f64::from_bits(reason)),
+            None => js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED)),
         }
     }
 }
 
 pub(super) unsafe fn transform_abort_pending_writes(writable_id: usize, reason: f64) {
-    let readable_id = TRANSFORM_PAIRS
-        .lock()
-        .unwrap()
-        .get(&writable_id)
-        .and_then(|transform_id| {
-            TRANSFORM_STREAMS
-                .lock()
-                .unwrap()
-                .get(transform_id)
-                .map(|stream| stream.readable_handle)
-        });
+    let readable_id = transform_of_writable(WsRef(writable_id))
+        .and_then(|transform| with_ts(transform, |stream| stream.readable_handle()));
     let Some(readable_id) = readable_id else {
         return;
     };
-    if let Some(jobs) = TRANSFORM_BACKPRESSURED_JOBS
-        .lock()
-        .unwrap()
-        .remove(&readable_id)
-    {
-        for job in jobs {
-            let closure = job as *const ClosureHeader;
-            let promise = perry_runtime::closure::closure_capture_ref(closure, 3) as *mut Promise;
-            js_promise_reject(promise, reason);
-            transform_write_job_done(writable_id);
-        }
+    let jobs = with_rs(RsRef(readable_id), |s| s.take_deferred_jobs())
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    for k in 0..objects::array_len(jobs) {
+        let job = closure_of_value(objects::array_get(jobs, k));
+        let promise = perry_runtime::closure::closure_capture_ref(job, 3) as *mut Promise;
+        js_promise_reject(promise, reason);
+        transform_write_job_done(writable_id);
     }
 }
 
+/// A closure value back as its raw pointer.
+fn closure_of_value(value: f64) -> *mut ClosureHeader {
+    state::promise_of(value) as *mut ClosureHeader
+}
+
 fn transform_has_backpressure(stream: &ReadableStreamData, initial: bool) -> bool {
-    initial || (!stream.chunks.is_empty() && stream.queue_total_size >= stream.high_water_mark)
+    initial || (!stream.chunks_empty() && stream.queue_total_size >= stream.high_water_mark)
 }
 
 fn transform_initial_backpressure(readable_id: usize) -> bool {
-    TRANSFORM_STREAMS
-        .lock()
-        .unwrap()
-        .values()
-        .find_map(|stream| (stream.readable_handle == readable_id).then_some(stream.backpressure))
+    transform_of_readable(RsRef(readable_id))
+        .and_then(|transform| with_ts(transform, |stream| stream.backpressure))
         .unwrap_or(false)
 }
 
 fn set_transform_initial_backpressure(readable_id: usize, value: bool) {
-    if let Some(stream) = TRANSFORM_STREAMS
-        .lock()
-        .unwrap()
-        .values_mut()
-        .find(|stream| stream.readable_handle == readable_id)
-    {
-        stream.backpressure = value;
+    if let Some(transform) = transform_of_readable(RsRef(readable_id)) {
+        with_ts(transform, |stream| stream.backpressure = value);
     }
 }
 
@@ -764,25 +666,18 @@ pub(super) unsafe fn transform_close(writable_id: usize) -> *mut Promise {
     // jobs deliver their chunks — controller_enqueue would then silently drop
     // them on a Closed readable. Defer the whole close (flush included)
     // behind the pending jobs; `transform_write_job_done` resumes it.
-    if let Some(&pending) = TRANSFORM_PENDING_CLOSE.lock().unwrap().get(&writable_id) {
-        return pending as *mut Promise;
+    if let Some(pending) = with_ws(WsRef(writable_id), |s| s.transform_pending_close).flatten() {
+        return pending;
     }
     let promise = js_promise_new();
-    let jobs_pending = TRANSFORM_PENDING_WRITES
-        .lock()
-        .unwrap()
-        .get(&writable_id)
-        .copied()
-        .unwrap_or(0)
-        > 0;
+    let jobs_pending = with_ws(WsRef(writable_id), |s| s.transform_pending_writes).unwrap_or(0) > 0;
     if jobs_pending {
-        TRANSFORM_PENDING_CLOSE
-            .lock()
-            .unwrap()
-            .insert(writable_id, promise as usize);
+        with_ws(WsRef(writable_id), |s| {
+            s.transform_pending_close = Some(promise)
+        });
         // Close is requested: writes arriving during the wait must reject
         // ("Stream is closed or closing"), same as the plain-writable path.
-        if let Some(s) = WRITABLE_STREAMS.lock().unwrap().get_mut(&writable_id) {
+        if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
             if s.state == WritableState::Writable {
                 s.state = WritableState::Closing;
             }
@@ -794,39 +689,30 @@ pub(super) unsafe fn transform_close(writable_id: usize) -> *mut Promise {
 }
 
 unsafe fn perform_transform_close(writable_id: usize, promise: *mut Promise) {
+    let (flush_cb, readable_id, native) = transform_parts(writable_id, |t| t.flush_cb);
     let mut handled_native = false;
     let mut native_error = None;
-    let (flush_cb, readable_id) = {
-        let pairs = TRANSFORM_PAIRS.lock().unwrap();
-        match pairs.get(&writable_id) {
-            Some(t_id) => {
-                let mut g = TRANSFORM_STREAMS.lock().unwrap();
-                match g.get_mut(t_id) {
-                    Some(t) => {
-                        if let Some(native) = t.native.as_mut() {
-                            handled_native = true;
-                            if let Err(error_bits) =
-                                native_transform_close(native, t.readable_handle)
-                            {
-                                native_error = Some(error_bits);
-                            }
-                        }
-                        (t.flush_cb, t.readable_handle)
-                    }
-                    None => (0, 0),
-                }
-            }
-            None => (0, 0),
-        }
+    if let Some((t_id, mut native)) = native {
+        handled_native = true;
+        native_error = native_transform_close(&mut native, readable_id).err();
+        with_ts(t_id, |t| t.native = Some(native));
+    }
+    // Writable ProcessClose: the close algorithm (TransformStreamDefaultSink-
+    // CloseAlgorithm: flush, then TransformStreamDefaultControllerClear-
+    // Algorithms) runs, then the writable's ClearAlgorithms.
+    let clear_close_algorithms = || {
+        transform_clear_algorithms(writable_id);
+        writable_clear_algorithms(writable_id);
     };
     if let Some(error_bits) = native_error {
+        clear_close_algorithms();
         if readable_id != 0 {
             js_readable_stream_controller_error(
                 controller_value(readable_id),
                 f64::from_bits(error_bits),
             );
         }
-        if let Some(s) = WRITABLE_STREAMS.lock().unwrap().get_mut(&writable_id) {
+        if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
             s.state = WritableState::Errored;
             s.error_value = error_bits;
             let cp = s.closed_promise;
@@ -845,6 +731,10 @@ unsafe fn perform_transform_close(writable_id: usize, promise: *mut Promise) {
     // chunk (the #5989 Next.js `bytes=0` empty-body bug — the buffered HTML
     // never reached `res.write`). So when flush returns a still-pending
     // promise, defer the readable close until it settles.
+    // flush() is JS: the readable and the close promise are rooted across it.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = super::state::Held::new(&scope, readable_id);
+    let promise_root = scope.root_raw_mut_ptr(promise);
     let flush_result = if !handled_native && flush_cb != 0 && readable_id != 0 {
         Some(js_closure_call1(
             flush_cb as *const ClosureHeader,
@@ -854,6 +744,9 @@ unsafe fn perform_transform_close(writable_id: usize, promise: *mut Promise) {
     } else {
         None
     };
+    let readable_id = held.id();
+    let promise = promise_root.get_raw_mut_ptr::<Promise>();
+    clear_close_algorithms();
 
     if let Some(fv) = flush_result {
         if perry_runtime::promise::js_value_is_promise(fv) != 0 {
@@ -879,27 +772,11 @@ unsafe fn perform_transform_close(writable_id: usize, promise: *mut Promise) {
                             perry_runtime::fn_info!(transform_flush_rejected, 1),
                             3,
                         );
-                        perry_runtime::closure::closure_set_capture_word(
-                            fulfill,
-                            0,
-                            writable_id as i64,
-                        );
-                        perry_runtime::closure::closure_set_capture_word(
-                            fulfill,
-                            1,
-                            readable_id as i64,
-                        );
+                        super::capture_stream(fulfill, 0, writable_id);
+                        super::capture_stream(fulfill, 1, readable_id);
                         perry_runtime::closure::closure_set_capture_ref(fulfill, 2, promise as i64);
-                        perry_runtime::closure::closure_set_capture_word(
-                            reject,
-                            0,
-                            writable_id as i64,
-                        );
-                        perry_runtime::closure::closure_set_capture_word(
-                            reject,
-                            1,
-                            readable_id as i64,
-                        );
+                        super::capture_stream(reject, 0, writable_id);
+                        super::capture_stream(reject, 1, readable_id);
                         perry_runtime::closure::closure_set_capture_ref(reject, 2, promise as i64);
                         let _ = perry_runtime::promise::js_promise_then(inner, fulfill, reject);
                         return;
@@ -925,7 +802,7 @@ unsafe fn finish_transform_close(
     if readable_id != 0 {
         js_readable_stream_controller_close(controller_value(readable_id));
     }
-    if let Some(s) = WRITABLE_STREAMS.lock().unwrap().get_mut(&writable_id) {
+    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
         s.state = WritableState::Closed;
         let cp = s.closed_promise;
         js_promise_resolve(cp, f64::from_bits(TAG_UNDEFINED));
@@ -949,7 +826,7 @@ unsafe fn error_transform_close(
             f64::from_bits(reason_bits),
         );
     }
-    if let Some(s) = WRITABLE_STREAMS.lock().unwrap().get_mut(&writable_id) {
+    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
         s.state = WritableState::Errored;
         s.error_value = reason_bits;
         let cp = s.closed_promise;
@@ -968,8 +845,8 @@ extern "C" fn transform_flush_fulfilled(
         return f64::from_bits(TAG_UNDEFINED);
     }
     unsafe {
-        let writable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as usize;
-        let readable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 1) as usize;
+        let writable_id = super::captured_stream(closure, 0);
+        let readable_id = super::captured_stream(closure, 1);
         let close_promise = perry_runtime::closure::closure_capture_ref(closure, 2) as *mut Promise;
         finish_transform_close(writable_id, readable_id, close_promise);
     }
@@ -985,8 +862,8 @@ extern "C" fn transform_flush_rejected(
         return f64::from_bits(TAG_UNDEFINED);
     }
     unsafe {
-        let writable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 0) as usize;
-        let readable_id = perry_runtime::closure::js_closure_get_capture_ptr(closure, 1) as usize;
+        let writable_id = super::captured_stream(closure, 0);
+        let readable_id = super::captured_stream(closure, 1);
         let close_promise = perry_runtime::closure::closure_capture_ref(closure, 2) as *mut Promise;
         error_transform_close(writable_id, readable_id, close_promise, reason.to_bits());
     }
@@ -1014,62 +891,82 @@ unsafe fn enqueue_string(readable_id: usize, text: &str) {
     );
 }
 
+/// Decodes `pending` as UTF-8 with U+FFFD for each invalid sequence, leaving
+/// a trailing incomplete sequence in `pending` unless `flush`.
+pub(super) fn decode_utf8_lossy_prefix(pending: &mut Vec<u8>, flush: bool) -> String {
+    let mut text = String::new();
+    let mut start = 0;
+    while start < pending.len() {
+        let err = match std::str::from_utf8(&pending[start..]) {
+            Ok(valid) => {
+                text.push_str(valid);
+                start = pending.len();
+                break;
+            }
+            Err(err) => err,
+        };
+        let valid_end = start + err.valid_up_to();
+        text.push_str(std::str::from_utf8(&pending[start..valid_end]).unwrap_or_default());
+        match err.error_len() {
+            Some(len) => {
+                text.push(char::REPLACEMENT_CHARACTER);
+                start = valid_end + len;
+            }
+            None if flush => {
+                text.push(char::REPLACEMENT_CHARACTER);
+                start = pending.len();
+            }
+            None => {
+                start = valid_end;
+                break;
+            }
+        }
+    }
+    pending.drain(..start);
+    text
+}
+
+fn invalid_utf8_error() -> u64 {
+    unsafe {
+        make_type_error_with_code(
+            "The encoded data was not valid for encoding utf-8",
+            "ERR_ENCODING_INVALID_ENCODED_DATA",
+        )
+    }
+}
+
+/// The text `pending` decodes to so far; `fatal` turns any invalid sequence,
+/// and an incomplete one at `flush`, into an error.
+fn decode_pending(pending: &mut Vec<u8>, fatal: bool, flush: bool) -> Result<String, u64> {
+    if !fatal {
+        return Ok(decode_utf8_lossy_prefix(pending, flush));
+    }
+    let (valid_len, incomplete) = split_utf8_prefix(pending).map_err(|_| invalid_utf8_error())?;
+    let text = std::str::from_utf8(&pending[..valid_len])
+        .map_err(|_| invalid_utf8_error())?
+        .to_string();
+    pending.drain(..valid_len);
+    if !pending.is_empty() && (flush || !incomplete) {
+        return Err(invalid_utf8_error());
+    }
+    Ok(text)
+}
+
 unsafe fn native_text_decoder_drain(
-    pending: &mut Vec<u8>,
-    fatal: bool,
+    decoder: &mut TextDecoderState,
     readable_id: usize,
     flush: bool,
 ) -> Result<(), u64> {
-    if pending.is_empty() {
-        return Ok(());
+    let mut text = decode_pending(&mut decoder.pending, decoder.fatal, flush)?;
+    // Only the stream's first character can be a byte order mark.
+    if !decoder.bom_checked && !text.is_empty() {
+        decoder.bom_checked = true;
+        if !decoder.ignore_bom && text.starts_with('\u{FEFF}') {
+            text.drain(..'\u{FEFF}'.len_utf8());
+        }
     }
-    if fatal {
-        let (valid_len, incomplete) = split_utf8_prefix(pending).map_err(|_| {
-            make_type_error_with_code(
-                "The encoded data was not valid for encoding utf-8",
-                "ERR_ENCODING_INVALID_ENCODED_DATA",
-            )
-        })?;
-        if valid_len > 0 {
-            let text = std::str::from_utf8(&pending[..valid_len]).map_err(|_| {
-                make_type_error_with_code(
-                    "The encoded data was not valid for encoding utf-8",
-                    "ERR_ENCODING_INVALID_ENCODED_DATA",
-                )
-            })?;
-            enqueue_string(readable_id, text);
-            pending.drain(..valid_len);
-        }
-        if flush && !pending.is_empty() {
-            return Err(make_type_error_with_code(
-                "The encoded data was not valid for encoding utf-8",
-                "ERR_ENCODING_INVALID_ENCODED_DATA",
-            ));
-        }
-        if !incomplete && !pending.is_empty() {
-            return Err(make_type_error_with_code(
-                "The encoded data was not valid for encoding utf-8",
-                "ERR_ENCODING_INVALID_ENCODED_DATA",
-            ));
-        }
-        return Ok(());
-    }
-
-    if flush {
-        let text = String::from_utf8_lossy(pending).into_owned();
-        pending.clear();
-        if !text.is_empty() {
-            enqueue_string(readable_id, &text);
-        }
-        return Ok(());
-    }
-
-    let (valid_len, incomplete) = split_utf8_prefix(pending).unwrap_or((pending.len(), false));
-    let emit_len = if incomplete { valid_len } else { pending.len() };
-    if emit_len > 0 {
-        let text = String::from_utf8_lossy(&pending[..emit_len]).into_owned();
+    if !text.is_empty() {
         enqueue_string(readable_id, &text);
-        pending.drain(..emit_len);
     }
     Ok(())
 }
@@ -1131,23 +1028,27 @@ unsafe fn native_transform_write(
 ) -> Result<(), u64> {
     match native {
         NativeTransformKind::TextEncoder => {
+            // Coercion runs JS and the chunk allocates: the readable is read
+            // back from its root.
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let held = state::Held::new(&scope, readable_id);
             let text = js_string_value_to_string(chunk, true).unwrap_or_default();
             let bytes = alloc_uint8array_from_bytes(text.as_bytes());
             js_readable_stream_controller_enqueue(
-                controller_value(readable_id),
+                controller_value(held.id()),
                 f64::from_bits(bytes),
             );
             Ok(())
         }
-        NativeTransformKind::TextDecoder { fatal, pending } => {
+        NativeTransformKind::TextDecoder(decoder) => {
             let bytes = read_bytes_from_chunk(chunk.to_bits()).ok_or_else(|| {
                 make_type_error_with_code(
                     "The \"chunk\" argument must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
                     "ERR_INVALID_ARG_TYPE",
                 )
             })?;
-            pending.extend_from_slice(&bytes);
-            native_text_decoder_drain(pending, *fatal, readable_id, false)
+            decoder.pending.extend_from_slice(&bytes);
+            native_text_decoder_drain(decoder, readable_id, false)
         }
         NativeTransformKind::Compression { chunks, .. } => {
             let bytes = read_bytes_from_chunk(chunk.to_bits()).ok_or_else(|| {
@@ -1168,8 +1069,8 @@ unsafe fn native_transform_close(
 ) -> Result<(), u64> {
     match native {
         NativeTransformKind::TextEncoder => Ok(()),
-        NativeTransformKind::TextDecoder { fatal, pending } => {
-            native_text_decoder_drain(pending, *fatal, readable_id, true)
+        NativeTransformKind::TextDecoder(decoder) => {
+            native_text_decoder_drain(decoder, readable_id, true)
         }
         NativeTransformKind::Compression {
             format,
@@ -1285,32 +1186,38 @@ unsafe fn build_native_transform_object(object_value: f64, native: NativeTransfo
     object_value
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stream_web_text_encoder_stream_new() -> f64 {
     let object = perry_runtime::object::js_text_encoder_stream_new();
     attach_stream_string_field(object, b"encoding", b"utf-8");
     build_native_transform_object(object, NativeTransformKind::TextEncoder)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stream_web_text_decoder_stream_new(label: f64, options: f64) -> f64 {
+    // The label's toString and the option getters are JS: the options object
+    // is rooted across them.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
     parse_text_decoder_stream_label(label);
-    let fatal = bool_option(options, b"fatal");
-    let ignore_bom = bool_option(options, b"ignoreBOM");
+    let fatal = bool_option(options.get_nanbox_f64(), b"fatal");
+    let ignore_bom = bool_option(options.get_nanbox_f64(), b"ignoreBOM");
     let object = perry_runtime::object::js_text_decoder_stream_new();
     attach_stream_string_field(object, b"encoding", b"utf-8");
     attach_stream_bool_field(object, b"fatal", fatal);
     attach_stream_bool_field(object, b"ignoreBOM", ignore_bom);
     build_native_transform_object(
         object,
-        NativeTransformKind::TextDecoder {
+        NativeTransformKind::TextDecoder(TextDecoderState {
             fatal,
+            ignore_bom,
+            bom_checked: false,
             pending: Vec::new(),
-        },
+        }),
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stream_web_compression_stream_new(format: f64) -> f64 {
     let format = parse_web_compression_format(format, "CompressionStream");
     let object = perry_runtime::object::js_compression_stream_new();
@@ -1324,7 +1231,7 @@ pub unsafe extern "C" fn js_stream_web_compression_stream_new(format: f64) -> f6
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stream_web_decompression_stream_new(format: f64) -> f64 {
     let format = parse_web_compression_format(format, "DecompressionStream");
     let object = perry_runtime::object::js_decompression_stream_new();

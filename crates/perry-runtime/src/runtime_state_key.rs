@@ -27,7 +27,7 @@ pub(crate) const fn const_key_hash(bytes: &[u8]) -> u64 {
 
 #[macro_export]
 macro_rules! runtime_state_key {
-    ($key:expr) => {{
+    ($key:expr_2021) => {{
         const KEY: &[u8] = $key;
         const HASH: u64 = $crate::runtime_state_key::const_key_hash(KEY);
         fn site_memo() -> *mut $crate::object::layout_probe::site_memo::ReadSiteMemo {
@@ -163,11 +163,23 @@ impl NamedStateKey {
             Some(Some((_, slot))) => slot,
             Some(None) => return false,
             None => {
-                match crate::stream_hooks::instance_layout_slot(obj, self.bytes, Some(self.hash)) {
+                // A request or response the program added keys to keeps its
+                // layout's keys at their slots (its runtime base): the base
+                // answers for them; a program key is in the key list.
+                let lineage = crate::object::native_instance_layout::runtime_base_slot(
+                    obj, self.bytes, self.hash,
+                );
+                let layout_slot = match lineage {
+                    Some(_) => lineage,
+                    None => {
+                        crate::stream_hooks::instance_layout_slot(obj, self.bytes, Some(self.hash))
+                    }
+                };
+                match layout_slot {
                     // A node instance layout's keys are plain writable data.
                     Some(Some(slot)) => slot,
-                    Some(None) => return false,
-                    None => {
+                    Some(None) if lineage.is_none() => return false,
+                    _ => {
                         let Some(position) = crate::object::keys_find_property_slot_by_bytes(
                             shape.keys_view(),
                             shape.logical_key_count,
@@ -288,7 +300,7 @@ pub(crate) fn read_computed(value: f64, key: f64) -> f64 {
 /// # Safety
 /// `key` is the site's fixed name, readable for `len` bytes for the duration
 /// of this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_runtime_state_key_get(
     value: f64,
     key: *const u8,
@@ -311,7 +323,7 @@ pub unsafe extern "C-unwind" fn js_runtime_state_key_get(
 /// ordinary interception walk honor inherited setters and read-only data.
 /// # Safety
 /// As js_runtime_state_key_get; `value` and `v` are live JavaScript values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C-unwind" fn js_runtime_state_key_set(
     value: f64,
@@ -351,7 +363,7 @@ pub unsafe extern "C-unwind" fn js_runtime_state_key_set(
 /// method receivers keep the existing dispatch.
 /// # Safety
 /// As js_runtime_state_key_get; args is readable for argc values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_runtime_state_key_call(
     value: f64,
     key: *const u8,

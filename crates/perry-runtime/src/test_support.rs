@@ -160,13 +160,13 @@ extern "C" fn capture_test_name() {
 #[used]
 #[cfg_attr(
     any(target_os = "linux", target_os = "android", target_os = "freebsd"),
-    link_section = ".init_array"
+    unsafe(link_section = ".init_array")
 )]
 #[cfg_attr(
     any(target_os = "macos", target_os = "ios"),
-    link_section = "__DATA,__mod_init_func"
+    unsafe(link_section = "__DATA,__mod_init_func")
 )]
-#[cfg_attr(target_os = "windows", link_section = ".CRT$XCU")]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".CRT$XCU"))]
 static CAPTURE_TEST_NAME: extern "C" fn() = capture_test_name;
 
 /// The full libtest name of the test this process runs (`module::path::test`).

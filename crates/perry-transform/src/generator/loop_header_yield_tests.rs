@@ -130,7 +130,7 @@ fn nested_header_yield_bodies() -> Vec<(&'static str, Vec<Stmt>)> {
         (
             "if > for init",
             vec![if_global(vec![Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "t".to_string(),
@@ -180,6 +180,7 @@ fn body_contains_yield_sees_nested_loop_headers() {
 fn body_contains_yield_ignores_header_yield_in_nested_closure() {
     // A `yield` inside a closure in the loop condition belongs to that closure.
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 9,
         params: Vec::new(),

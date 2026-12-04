@@ -174,6 +174,7 @@ unsafe fn box_of_word(word: u64) -> Option<*mut crate::r#box::Box> {
 #[inline]
 unsafe fn store_element_word(obj: *mut ObjectHeader, slot: *mut u64, bits: u64) {
     // GC_STORE_AUDIT(BARRIERED): element word of a live object; the slot barrier follows.
+    crate::string::addref_heap_string_bits(bits);
     slot.write(bits);
     crate::gc::runtime_write_barrier_slot(obj as usize, slot as usize, bits);
 }
@@ -348,7 +349,7 @@ pub(super) const THROWER_FROZEN_FLAGS: u16 =
 
 pub(super) fn thrower_closure_value() -> f64 {
     let closure = crate::closure::js_closure_alloc_singleton(
-        crate::fn_info!(#[realm("Function.prototype.arguments.<get>", integrity = frozen, spec = {name = ""}, emit = metadata(realm_thrower_public))] export crate::object::arguments::arguments_throw_type_error, 0; with_name("get arguments"), with_declared(0)),
+        crate::fn_info!(#[realm("%ThrowTypeError%", integrity = frozen, effects = { returns(never) }, spec = {name = ""}, emit = metadata(realm_thrower_public))] export crate::object::arguments::arguments_throw_type_error, 0; with_name("get arguments"), with_declared(0)),
     );
     // #10509: configure the per-thread singleton once, not per strict call.
     // The frozen bits are the last step below and live in the closure's own
@@ -383,7 +384,7 @@ pub(super) fn thrower_closure_value() -> f64 {
 /// The attribute entry of a mapped/sloppy arguments object's `length` and
 /// `callee`: `{ writable: true, enumerable: false, configurable: true }`.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_object_alloc(
     raw_args: f64,
     callee: f64,
@@ -402,7 +403,7 @@ pub extern "C" fn js_arguments_object_alloc(
 /// The room is allocated HERE and never in `map_index`: the prologue holds
 /// the object in a bare register across its `map_index` calls, so those
 /// calls must not be able to collect.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_object_alloc_mapped(
     raw_args: f64,
     callee: f64,
@@ -424,29 +425,33 @@ fn arguments_object_alloc(
         return addr as *mut ObjectHeader;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let raw_args = scope.root_nanbox_f64(raw_args);
-    let callee = scope.root_nanbox_f64(callee);
-    let arr_ptr = crate::array::clean_arr_ptr(crate::value::js_nanbox_get_pointer(
-        raw_args.get_nanbox_f64(),
-    ) as *const ArrayHeader);
+    let arr_ptr = crate::array::clean_arr_ptr(
+        crate::value::js_nanbox_get_pointer(raw_args) as *const ArrayHeader
+    );
+
+    // A plain dense input (no hole, no element descriptor: the call's own
+    // bundle) cannot run code on a read, so its elements are copied once,
+    // straight into the newborn's slots, after the last allocation. The
+    // resolved Array is what stays rooted (a stale forwarded word is not).
+    if !arr_ptr.is_null()
+        && let Some(len) = unsafe { plain_dense_elements(arr_ptr) }
+    {
+        let array = scope.root_raw_mut_ptr(arr_ptr as *mut ArrayHeader);
+        return arguments_object_birth(
+            len,
+            callee,
+            restricted_callee,
+            mapped_count,
+            ArgumentsSource::Array(&array),
+        );
+    }
     let len = if arr_ptr.is_null() {
         0
     } else {
         crate::array::js_array_length(arr_ptr)
     };
-
-    // A plain dense input (no hole, no element descriptor: the call's own
-    // bundle) cannot run code on a read, so its elements are copied once,
-    // straight into the newborn's slots, after the last allocation.
-    if !arr_ptr.is_null() && unsafe { plain_dense_elements(arr_ptr, len) } {
-        return arguments_object_birth(
-            len,
-            callee.get_nanbox_f64(),
-            restricted_callee,
-            mapped_count,
-            ArgumentsSource::Array(&raw_args),
-        );
-    }
+    let raw_args = scope.root_nanbox_f64(raw_args);
+    let callee = scope.root_nanbox_f64(callee);
     // Snapshot before birth: even a descriptor-bearing input Array can run
     // getters. Every earlier value remains rooted across the next read.
     let values: Vec<_> = (0..len)
@@ -493,23 +498,23 @@ enum ArgumentsSource<'a, 'h> {
     Array(&'a crate::gc::RuntimeHandle<'h>),
 }
 
-/// `arr` (a resolved Array) holds `len` plain element words: no element
+/// `arr` (a resolved Array) holds plain element words only: no element
 /// descriptor and no hole, so reading them raw is exactly `[[Get]]` and no
-/// read can run code or allocate.
-unsafe fn plain_dense_elements(arr: *const ArrayHeader, len: u32) -> bool {
-    let Some(header) = crate::value::addr_class::try_read_gc_header(arr as usize) else {
-        return false;
-    };
+/// read can run code or allocate. Answers its length then.
+unsafe fn plain_dense_elements(arr: *const ArrayHeader) -> Option<u32> {
+    let header = crate::value::addr_class::try_read_gc_header(arr as usize)?;
+    let len = (*arr).length;
     if crate::gc_type_is_not_array!(header.obj_type)
         || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
-        || (*arr).length != len
-        || (*arr).length > (*arr).capacity
+        || len > (*arr).capacity
         || crate::array::array_has_element_descriptors_resolved(arr)
     {
-        return false;
+        return None;
     }
     let elements = crate::array::array_elements_ptr(arr) as *const u64;
-    (0..len as usize).all(|i| *elements.add(i) != crate::value::TAG_HOLE)
+    (0..len as usize)
+        .all(|i| *elements.add(i) != crate::value::TAG_HOLE)
+        .then_some(len)
 }
 
 fn arguments_object_birth(
@@ -519,59 +524,71 @@ fn arguments_object_birth(
     _mapped_count: u32,
     source: ArgumentsSource<'_, '_>,
 ) -> *mut ObjectHeader {
+    // The two realm intrinsics a newborn names (slot 2's value, and the strict
+    // `callee` pair) are built before the allocation if they are not yet; both
+    // are realm roots the collector rewrites, so they are READ after it and
+    // need no handle of their own. The only value held across the allocation
+    // is the sloppy `callee`.
+    if crate::array::realm_array_values_unbuilt() {
+        let _ = crate::object::js_get_global_this();
+    }
+    if restricted_callee {
+        let _ = restricted_callee_pair();
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let callee = scope.root_nanbox_f64(callee);
-    // The restricted `callee` pair (built once per realm) and slot 2's value
-    // are ready before the birth: nothing allocates between the allocation
-    // and the initialization of every slot.
-    let pair = restricted_callee.then(|| scope.root_raw_mut_ptr(restricted_callee_pair()));
-    let values = scope.root_nanbox_f64(array_values_intrinsic());
+    let callee = (!restricted_callee).then(|| scope.root_nanbox_f64(callee));
     let slots = 3 + len as usize;
     // The one allocation: the three named slots and the `len` elements, on the
-    // kind's layout (header, holes, descriptor flag from the descriptor).
-    let obj = scope.root_raw_mut_ptr(unsafe {
+    // kind's layout (header and descriptor flag from the descriptor). Every
+    // slot is written below before anything can collect.
+    let obj = unsafe {
         crate::object::layout_desc::alloc_arguments_layout(arguments_desc(restricted_callee), slots)
-    });
-    obj.with_mut_ptr(|obj: *mut ObjectHeader| unsafe {
+    };
+    unsafe {
         let header = crate::gc::header_from_trusted_user_ptr(obj.cast()).cast_mut();
         (*header)._reserved |= crate::gc::OBJ_FLAG_ARGUMENTS;
         let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
+        let callee_bits = match &callee {
+            Some(callee) => callee.get_nanbox_f64().to_bits(),
+            None => crate::value::js_nanbox_pointer(
+                crate::array::realm_restricted_callee_pair_addr() as i64,
+            )
+            .to_bits(),
+        };
+        let values = crate::array::realm_array_values_addr();
         // GC_STORE_AUDIT(INIT): newborn slots; rooted values; stores cannot collect.
         fields.write((len as f64).to_bits());
-        fields.add(1).write(pair.as_ref().map_or_else(
-            || callee.get_nanbox_f64().to_bits(),
-            |pair| {
-                pair.with_mut_ptr::<ArrayHeader, _>(|pair_ptr| {
-                    crate::value::js_nanbox_pointer(pair_ptr as i64)
-                })
-                .to_bits()
-            },
-        ));
-        fields.add(2).write(values.get_nanbox_f64().to_bits());
+        fields.add(1).write(callee_bits);
+        fields.add(2).write(if values == 0 {
+            crate::value::TAG_UNDEFINED
+        } else {
+            crate::value::js_nanbox_pointer(values as i64).to_bits()
+        });
         let elements = fields.add(3);
         match source {
             ArgumentsSource::Handles(values) => {
                 for (i, value) in values.iter().enumerate() {
                     // GC_STORE_AUDIT(INIT): rooted values; stores cannot collect.
+                    // A second holder of a string value ends its sole-owner state.
+                    crate::string::addref_heap_string_bits(value.get_nanbox_f64().to_bits());
                     elements.add(i).write(value.get_nanbox_f64().to_bits());
                 }
             }
             ArgumentsSource::Array(array) => {
-                let arr = crate::array::clean_arr_ptr(crate::value::js_nanbox_get_pointer(
-                    array.get_nanbox_f64(),
-                ) as *const ArrayHeader);
                 // GC_STORE_AUDIT(INIT): the rooted Array's plain element words
                 // (checked before birth; nothing ran since); stores cannot collect.
-                std::ptr::copy_nonoverlapping(
-                    crate::array::array_elements_ptr(arr) as *const u64,
-                    elements,
-                    len as usize,
-                );
+                array.with_mut_ptr::<ArrayHeader, _>(|arr| {
+                    std::ptr::copy_nonoverlapping(
+                        crate::array::array_elements_ptr(arr) as *const u64,
+                        elements,
+                        len as usize,
+                    )
+                });
             }
         }
         crate::object::rebuild_object_field_layout(obj, slots);
-    });
-    obj.with_mut_ptr::<ObjectHeader, _>(|obj_ptr| obj_ptr)
+    }
+    obj
 }
 
 /// #10509: `arguments[key]` in a function whose Arguments object codegen
@@ -586,7 +603,7 @@ fn arguments_object_birth(
 /// out-of-range number, an INT32-tagged value, or a hole element — answers
 /// `TAG_HOLE`, which no JS read produces, and the caller takes
 /// [`js_arguments_bundle_get_slow`]. Cannot allocate, throw, or run user code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_bundle_index_get(raw_args: f64, key: f64) -> f64 {
     let not_own_element = f64::from_bits(crate::value::TAG_HOLE);
     // Only an exact non-negative integer below 2^32 - 1 is an array index. A
@@ -635,7 +652,7 @@ pub extern "C" fn js_arguments_bundle_index_get(raw_args: f64, key: f64) -> f64 
 /// object's `callee`, `length`, `Symbol.iterator` and `Object.prototype`
 /// surface. The object is not kept: codegen only takes this path for a
 /// function that never observes the object's identity.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_bundle_get_slow(
     raw_args: f64,
     key: f64,
@@ -659,7 +676,7 @@ pub extern "C" fn js_arguments_bundle_get_slow(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_object_map_index(
     obj: *mut ObjectHeader,
     index: u32,
@@ -1064,7 +1081,7 @@ pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option
 /// function whose pristine `Function.prototype` holds it; an override returns
 /// the internal miss value and codegen invokes that already-selected value
 /// through its ordinary site.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_arguments_forward_apply(
     method: f64,
     target: f64,
@@ -1107,7 +1124,7 @@ pub extern "C-unwind" fn js_arguments_forward_apply(
 /// cold dispatch. Only the intrinsic call body and the
 /// exact unchanged Arguments layout and intrinsic iterator step admit the
 /// borrowed-list arm. The existing iterator owner shape proves the step.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_arguments_call_spread(
     method: f64,
     target: f64,
@@ -1194,7 +1211,7 @@ pub unsafe extern "C-unwind" fn js_arguments_call_spread(
 /// `call` enters the target as `apply(x, bundle)` does. Any other method or
 /// a patched `next` gets the object the binding stands for, rebuilt here, on
 /// [`js_arguments_call_spread`]'s complete path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_arguments_bundle_call_spread(
     method: f64,
     target: f64,
@@ -1235,7 +1252,7 @@ pub unsafe extern "C-unwind" fn js_arguments_bundle_call_spread(
 
 /// Exact shape admits the length SLOT; a mutated or mistyped receiver keeps
 /// the ordinary Get. Return the JS value, rather than a ToLength conversion.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_arguments_length_value(args: f64) -> f64 {
     let obj = crate::value::js_nanbox_get_pointer(args) as *const ObjectHeader;
     if is_arguments_object(obj) {
@@ -1261,11 +1278,7 @@ pub(crate) unsafe fn arguments_object_length(obj: *const ObjectHeader) -> u32 {
         return 0;
     }
     let value = js_arguments_length_value(crate::value::js_nanbox_pointer(obj as i64));
-    let tagged = JSValue::from_bits(value.to_bits());
-    if tagged.is_bigint() {
-        super::throw_object_type_error(b"Cannot convert a BigInt value to a number");
-    }
-    let value = if tagged.is_number() {
+    let value = if JSValue::from_bits(value.to_bits()).is_number() {
         value
     } else {
         crate::builtins::js_number_coerce(value)
@@ -1312,7 +1325,7 @@ pub(crate) unsafe fn arguments_object_to_array(
 /// ([`crate::array::spread_values`], GetIterator semantics: a non-iterable
 /// operand throws). A proven dense array is returned as is (its readers copy
 /// the elements).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_like_to_array(value: f64) -> *mut ArrayHeader {
     let jsv = JSValue::from_bits(value.to_bits());
     if jsv.is_pointer()

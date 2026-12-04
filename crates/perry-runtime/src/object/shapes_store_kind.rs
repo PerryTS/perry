@@ -517,7 +517,7 @@ pub(crate) mod audit {
         bump(4);
     }
     #[inline(always)]
-    #[cfg_attr(not(feature = "shape-fact-audit"), allow(dead_code))]
+    #[cfg(feature = "shape-fact-audit")]
     pub(crate) fn note_heap_object() {
         bump(5);
     }

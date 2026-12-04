@@ -109,7 +109,7 @@ fn navstack_emits_state_driven_branches() {
     //     {name: "detail", body: Text("Detail")},
     // ])});
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "route".to_string(),
@@ -172,7 +172,7 @@ fn navstack_no_state_falls_back_to_first_route() {
     // registered in state_registry, so emit falls back to rendering
     // the first route only with a developer-facing hint comment.
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 7,
         name: "x".to_string(),
@@ -209,7 +209,7 @@ fn navstack_no_state_falls_back_to_first_route() {
 #[test]
 fn navstack_empty_routes_emits_empty_column_with_comment() {
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "route".to_string(),
@@ -232,7 +232,7 @@ fn navstack_set_in_closure_rewrites_to_settext() {
     // should rewrite via the existing v6 `state.set(v)` → setText
     // path so navigation actually triggers a re-render.
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "route".to_string(),
@@ -245,6 +245,7 @@ fn navstack_set_in_closure_rewrites_to_settext() {
         vec![
             Expr::String("Go".into()),
             Expr::Closure {
+                type_params: Vec::new(),
                 byte_offset: 0,
                 func_id: 0 as perry_hir::types::FuncId,
                 params: vec![],
@@ -311,7 +312,7 @@ fn navstack_set_in_closure_rewrites_to_settext() {
 fn state_text_emits_reactive_text_with_synth_id() {
     // const count = state(0); App({body: count.text()});
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "count".to_string(),
@@ -333,7 +334,7 @@ fn state_set_in_closure_rewrites_to_settext() {
     // const count = state(0);
     // App({body: Button("+", () => count.set(5))});
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "count".to_string(),
@@ -343,6 +344,7 @@ fn state_set_in_closure_rewrites_to_settext() {
     });
     // Closure body: Stmt::Expr(count.set(5))
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 0 as perry_hir::types::FuncId,
         params: vec![],
@@ -390,7 +392,7 @@ fn state_set_in_closure_rewrites_to_settext() {
 #[test]
 fn multiple_state_decls_get_unique_ids() {
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "count".to_string(),
@@ -398,7 +400,7 @@ fn multiple_state_decls_get_unique_ids() {
         mutable: false,
         init: Some(state_call(Expr::Number(0.0))),
     });
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 2,
         name: "name".to_string(),
@@ -535,6 +537,7 @@ fn lazyvstack_with_array_map_emits_lazy_for_each() {
             None,
         )),
         callback: Box::new(Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id: 0 as perry_hir::types::FuncId,
             params: vec![item_param],
@@ -627,6 +630,21 @@ fn wheel_picker_uses_native_looping_text_picker() {
     assert!(r
         .ets_source
         .contains("TextPicker({ range: [], value: '' }).canLoop(true)"));
+    assert!(r
+        .ets_source
+        .contains("perryEntry.invokeCallback1(0, index)"));
+    assert_eq!(r.callbacks.len(), 1);
+}
+
+#[test]
+fn radio_group_falls_back_to_the_wheel_picker() {
+    let mut m = empty_module();
+    m.init
+        .push(app_with_body(nmc("RadioGroup", vec![closure_stub()])));
+    let r = emit_index_ets(&mut m).unwrap().unwrap();
+    assert!(r
+        .ets_source
+        .contains("TextPicker({ range: [], value: '' })"));
     assert!(r
         .ets_source
         .contains("perryEntry.invokeCallback1(0, index)"));
@@ -823,6 +841,19 @@ fn section_with_title_and_children() {
 }
 
 #[test]
+fn disclosure_is_an_expanded_section() {
+    let mut m = empty_module();
+    m.init.push(app_with_body(nmc(
+        "Disclosure",
+        vec![Expr::String("More details".into())],
+    )));
+    let r = emit_index_ets(&mut m).unwrap().unwrap();
+    assert!(r
+        .ets_source
+        .contains("Text('More details').fontSize(14).fontColor('#888888')"));
+}
+
+#[test]
 fn string_literal_escaping() {
     assert_eq!(arkts_string_lit("hi"), "'hi'");
     assert_eq!(arkts_string_lit("he's there"), "'he\\'s there'");
@@ -898,6 +929,7 @@ fn media_call_inside_button_closure_also_triggers_glue() {
     // walker must descend into Closure bodies via stmt_uses → Closure.
     let mut m = empty_module();
     let play_closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 0 as perry_hir::types::FuncId,
         params: vec![],

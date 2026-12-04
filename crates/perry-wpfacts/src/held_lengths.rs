@@ -75,9 +75,9 @@
 //! `front=0|1`, or `refused=<rule>:<detail>`.
 
 use crate::bindings::{ModuleBindings, Rep};
-use crate::gen::Gen;
 use crate::model::{FnIdx, Model, NodeId, ThisArg, Tok, TokKind, NO_FN};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 /// `PERRY_FACTS_HELD_LENGTHS=0` turns the fact off.
 pub fn enabled() -> bool {
@@ -206,12 +206,11 @@ fn module_bodies(g: &Gen<'_>) -> FxHashSet<FnIdx> {
 pub(crate) fn collect(
     g: &Gen<'_>,
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: bool,
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !m.held_lengths || m.aborted || m.unit_mode || interpreted {
+    if !m.held_lengths || m.aborted || m.unit_mode {
         return;
     }
     // A marker stands for values that are not in the node that holds it

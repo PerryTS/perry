@@ -80,7 +80,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         }
         Expr::FsReadFileBinary(a0) => Expr::FsReadFileBinary(Shallow::shallow(a0, n)),
         Expr::FsRmRecursive(a0) => Expr::FsRmRecursive(Shallow::shallow(a0, n)),
-        Expr::PathJoin(a0, a1) => Expr::PathJoin(Shallow::shallow(a0, n), Shallow::shallow(a1, n)),
+        Expr::PathJoin(a0) => Expr::PathJoin(Shallow::shallow(a0, n)),
         Expr::PathDirname(a0) => Expr::PathDirname(Shallow::shallow(a0, n)),
         Expr::PathBasename(a0) => Expr::PathBasename(Shallow::shallow(a0, n)),
         Expr::PathBasenameExt(a0, a1) => {
@@ -104,9 +104,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::PathResolveJoin(a0, a1) => {
             Expr::PathResolveJoin(Shallow::shallow(a0, n), Shallow::shallow(a1, n))
         }
-        Expr::PathWin32Join(a0, a1) => {
-            Expr::PathWin32Join(Shallow::shallow(a0, n), Shallow::shallow(a1, n))
-        }
+        Expr::PathWin32Join(a0) => Expr::PathWin32Join(Shallow::shallow(a0, n)),
         Expr::PathWin32 { method, args } => Expr::PathWin32 {
             method: method.clone(),
             args: Shallow::shallow(args, n),
@@ -166,6 +164,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         }
         Expr::SymbolNew(a0) => Expr::SymbolNew(Shallow::shallow(a0, n)),
         Expr::SymbolFor(a0) => Expr::SymbolFor(Shallow::shallow(a0, n)),
+        Expr::WellKnownSymbol(a0) => Expr::WellKnownSymbol(a0),
         Expr::SymbolKeyFor(a0) => Expr::SymbolKeyFor(Shallow::shallow(a0, n)),
         Expr::SymbolDescription(a0) => Expr::SymbolDescription(Shallow::shallow(a0, n)),
         Expr::RegExpEscape(a0) => Expr::RegExpEscape(Shallow::shallow(a0, n)),

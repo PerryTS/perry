@@ -16,7 +16,7 @@ use perry_runtime::string::{js_string_from_bytes, StringHeader};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{connect, Message, WebSocket};
 
-extern "C" {
+unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
 }
 
@@ -210,7 +210,7 @@ fn start_connection(url: String, promise: Option<SendPromise>) -> usize {
 /// Create a WebSocket connection (Promise-based API).
 /// Called by `new WebSocket(url)` in TypeScript.
 /// Returns a Promise that resolves with the ws_id when connected.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut Promise {
     ws_log("js_ws_connect called");
 
@@ -233,7 +233,7 @@ pub extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut Promise {
 /// Create a WebSocket connection (handle-based API).
 /// Returns a handle (ws_id) immediately.
 /// The connection happens in a background thread. Use `js_ws_is_open` to check.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_connect_start(url_nanboxed: f64) -> f64 {
     ws_log("js_ws_connect_start called");
 
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn js_ws_connect_start(url_nanboxed: f64) -> f64 {
 }
 
 /// Check if a WebSocket connection is open.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_is_open(handle: i64) -> f64 {
     let idx = handle as usize;
     if idx < 1 {
@@ -269,7 +269,7 @@ pub extern "C" fn js_ws_is_open(handle: i64) -> f64 {
 }
 
 /// Send a text message on a WebSocket connection.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_send(handle: i64, message_ptr: *const StringHeader) {
     let idx = handle as usize;
     if idx < 1 || message_ptr.is_null() {
@@ -284,7 +284,7 @@ pub extern "C" fn js_ws_send(handle: i64, message_ptr: *const StringHeader) {
 }
 
 /// Close a WebSocket connection.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_close(handle: i64) {
     let idx = handle as usize;
     if idx < 1 {
@@ -298,7 +298,7 @@ pub extern "C" fn js_ws_close(handle: i64) {
 }
 
 /// Get the number of queued received messages.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_message_count(handle: i64) -> f64 {
     let idx = handle as usize;
     if idx < 1 {
@@ -313,7 +313,7 @@ pub extern "C" fn js_ws_message_count(handle: i64) -> f64 {
 }
 
 /// Dequeue one received message. Returns a Perry StringHeader pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_receive(handle: i64) -> *mut StringHeader {
     let idx = handle as usize;
     if idx < 1 {
@@ -332,13 +332,13 @@ pub extern "C" fn js_ws_receive(handle: i64) -> *mut StringHeader {
 }
 
 /// Wait for a message (not used by sync-transport.ts polling model).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_wait_for_message(_handle: i64, _timeout_ms: f64) -> *mut Promise {
     std::ptr::null_mut()
 }
 
 /// Register an event listener (not used by sync-transport.ts polling model).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_on(
     _handle: i64,
     _event_name_ptr: *const StringHeader,
@@ -348,18 +348,18 @@ pub extern "C" fn js_ws_on(
 }
 
 /// Create a WebSocket server (not needed on Android).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_server_new(_opts_f64: f64) -> i64 {
     0
 }
 
 /// Close a WebSocket server (not needed on Android).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_server_close(_handle: i64) {}
 
 /// Process pending WebSocket events.
 /// Resolves promises for completed connections.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_process_pending() -> i32 {
     let pending: Vec<(SendPromise, f64)> = {
         let mut q = PENDING_RESOLVES.lock().unwrap();
@@ -379,12 +379,12 @@ pub extern "C" fn js_ws_process_pending() -> i32 {
 /// a strong definition here shadowed it — rustc bound the pump's call to this
 /// crate's copy and inlined it, so no fetch promise ever settled on Android.
 /// The pump drains the WebSocket queue itself.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[linkage = "weak"]
 pub extern "C" fn js_stdlib_process_pending() -> i32 {
     js_ws_process_pending()
 }
 
 /// Init dispatch (no-op on Android).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_init_dispatch() {}

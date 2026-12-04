@@ -95,8 +95,15 @@ fn changing_the_receivers_descriptor_or_chain_refuses_the_certificate() {
              const sibling = {{ source: 3, target: 4 }};
              {mutation} console.log(privateRecord.target);"
         ));
+        // A delete leaves `target` absent (OWNABS1): own data or absent, a
+        // claim without a slot certificate.
+        let v = &target(&pf).verdict;
         assert!(
-            matches!(target(&pf).verdict, Verdict::No(_)),
+            if mutation.starts_with("delete") {
+                *v == Verdict::OwnDataOrAbsent
+            } else {
+                matches!(v, Verdict::No(_))
+            },
             "{mutation}\n{}",
             pf.dump_text()
         );

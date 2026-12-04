@@ -2,6 +2,7 @@ use perry_hir::{types::Type, Expr, Function, Module, Stmt};
 
 fn literal(captures: u32) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 100,
         params: Vec::new(),
@@ -29,7 +30,7 @@ fn literal(captures: u32) -> Expr {
 fn compile(captures: u32, target: &str) -> String {
     let mut module = Module::new("fixed_birth_contract");
     let mut body: Vec<_> = (0..captures)
-        .map(|id| Stmt::Let {
+        .map(|id| Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("cap{id}"),
@@ -65,6 +66,7 @@ fn compile(captures: u32, target: &str) -> String {
     String::from_utf8(crate::compile_module(&module, options).unwrap()).unwrap()
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn closure_fast_birth_is_leaf_and_retains_collecting_runtime_fallbacks() {
     for (count, helper) in [
@@ -105,6 +107,7 @@ fn closure_fast_birth_is_leaf_and_retains_collecting_runtime_fallbacks() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn fixed_births_decline_ilp32_and_large_cells() {
     use super::fixed_alloc::eligible;
@@ -119,6 +122,7 @@ fn fixed_births_decline_ilp32_and_large_cells() {
     assert!(!eligible("x86_64-unknown-linux-gnu", 16 * 1024 + 8));
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn layout_birth_initializes_exact_capacity_and_checks_registration() {
     for slots in [2u32, 12] {
@@ -130,6 +134,7 @@ fn layout_birth_initializes_exact_capacity_and_checks_registration() {
             emit_ir_only: true,
             output_type: "executable".into(),
             disable_constfn_shapes: false,
+            unloadable_image: false,
             ..Default::default()
         };
         let births = crate::module_birth_shapes(&module, options.clone()).unwrap();
@@ -154,6 +159,7 @@ fn layout_birth_initializes_exact_capacity_and_checks_registration() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn windows_lp64_birth_keeps_the_same_header_and_slow_abi() {
     let ir = compile(1, "x86_64-pc-windows-msvc");

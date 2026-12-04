@@ -185,7 +185,7 @@ fn wrap_closures(expr: &mut Expr, this_usable: bool, cx: &mut Cx, captures_out: 
             return;
         }
         let brand_id = alloc_local(cx.next_local_id);
-        captures_out.push(Stmt::Let {
+        captures_out.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: brand_id,
             name: "__private_brand".into(),
@@ -269,6 +269,7 @@ mod tests {
 
     fn closure(is_arrow: bool, body: Vec<Stmt>) -> Expr {
         Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id: 40,
             params: vec![],
@@ -510,7 +511,7 @@ fn pop_before_return(stmt: &mut Stmt, next_local_id: &mut u32) {
         let mut sequence = Vec::new();
         let result = value.take().map(|value| {
             let id = alloc_local(next_local_id);
-            sequence.push(Stmt::Let {
+            sequence.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name: "__gen_private_result".into(),

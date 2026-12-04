@@ -80,7 +80,7 @@ fn a_named_store_into_a_maybe_native_leaves_other_keys() {
 }
 
 /// Twin: the store into what may be an anonymous native names `cache`
-/// itself: the value went to the runtime, the read is ⊤.
+/// itself: the read sees the stored value (or is unproven).
 #[test]
 fn twin_the_stored_key_is_read() {
     let src = format!(
@@ -89,7 +89,7 @@ fn twin_the_stored_key_is_read() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-C", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-C"),
         "{}",
         verdicts(&pf, &src, "// SITE-C", "n")
     );
@@ -104,7 +104,7 @@ fn twin_a_computed_key_store_may_name_every_key() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-D", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-D"),
         "{}",
         verdicts(&pf, &src, "// SITE-D", "n")
     );
@@ -124,7 +124,7 @@ fn twin_a_later_store_reaches_an_earlier_read() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-E", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-E"),
         "{}",
         verdicts(&pf, &src, "// SITE-E", "n")
     );
@@ -156,15 +156,23 @@ fn proven_wrong(pf: &ProgramFacts, src: &str, marker: &str, key: &str, class: &s
     })
 }
 
+/// A twin's read: unproven, or proven with the stored array literal `[1]`
+/// among its receivers. A store into a builtin function value is an own
+/// data key of that value (OrdinarySet, 10.1.9.2), so the solver may follow
+/// the stored value to the read instead of giving it to the runtime.
+fn stored_or_unproven(pf: &ProgramFacts, src: &str, marker: &str) -> bool {
+    unproven(pf, src, marker, "n") || !proven_wrong(pf, src, marker, "n", "[lit#")
+}
+
 /// STR2J twins: writes into what may be an anonymous native that are not
 /// plain assignments, or reach the read late. Each names `cache` (or the
-/// key read), so the read must stay unproven.
+/// key read), so the read stays unproven or names the stored value.
 fn twin(case: &str, write: &str, read: &str) {
     let src = format!("{BOX}{NODES}{write}{read} // SITE-{case}\n");
     let pf = facts(&src);
     let m = format!("// SITE-{case}");
     assert!(
-        unproven(&pf, &src, &m, "n"),
+        stored_or_unproven(&pf, &src, &m),
         "{case}: {}",
         verdicts(&pf, &src, &m, "n")
     );
@@ -190,12 +198,21 @@ fn twin_define_property_unknown_key() {
     );
 }
 
+/// G3: a named accessor define writes `cache` alone (rule D3, ECMA-262
+/// 10.1.6.3) and installs its getter under `cache`: the read sees what the
+/// getter returns (the Array literal) beside the Box, so it may be proven,
+/// but never without the getter's value (STR2J).
 #[test]
 fn twin_define_property_accessor() {
-    twin(
-        "G3",
-        "Object.defineProperty(node, \"cache\", { get() { return [1]; } });\n",
-        READ,
+    let src = format!(
+        "{BOX}{NODES}Object.defineProperty(node, \"cache\", {{ get() {{ return [1]; }} }});\n{READ} // SITE-G3\n"
+    );
+    let pf = facts(&src);
+    assert!(
+        unproven(&pf, &src, "// SITE-G3", "n")
+            || !proven_wrong(&pf, &src, "// SITE-G3", "n", "[lit#"),
+        "G3: {}",
+        verdicts(&pf, &src, "// SITE-G3", "n")
     );
 }
 
@@ -266,7 +283,7 @@ fn twin_a_late_store_from_a_callback() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-G13", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-G13"),
         "{}",
         verdicts(&pf, &src, "// SITE-G13", "n")
     );
@@ -396,7 +413,7 @@ fn a_proto_store_reaches_inherited_reads() {
     );
     let pf = facts(&src);
     assert!(
-        !proven_wrong(&pf, &src, "// SITE-G7b", "n", "Array"),
+        !proven_wrong(&pf, &src, "// SITE-G7b", "n", "[lit#"),
         "{}",
         verdicts(&pf, &src, "// SITE-G7b", "n")
     );
@@ -409,7 +426,9 @@ fn a_proto_store_reaches_inherited_reads() {
 /// (20.1.3.7, returns `this`): nothing of the function escapes. Control:
 /// once `Function.prototype` reached unknown code and the program stores
 /// into ⊤, its `toString` may be any function, which then holds the
-/// receiver.
+/// receiver. Only a program store can write it: unknown code (the runtime
+/// and the host, closed world, owner 2026-11-14) never writes an intrinsic
+/// it is handed (owner premise 2026-11-19).
 fn to_primitive_src(control: &str) -> String {
     format!(
         "{BOX}{control}\n\
@@ -429,13 +448,29 @@ fn to_primitive_of_a_builtin_function_calls_the_intrinsic_methods() {
         "{}",
         verdicts(&pf, &src, "// SITE-TP", "n")
     );
-    // A computed store into ⊤ once `Function.prototype` reached unknown
-    // code may write its `toString`: the call then runs an unknown function
-    // with the receiver.
+    // `Function.prototype` handed to unknown code, which does not write it;
+    // a later call of that code with no argument does not give it back (a
+    // realm function holds no state of its own: what a call returns is
+    // reached from its arguments): the program's computed store into that
+    // result writes no `toString` of it.
     let src = to_primitive_src(
         "const u: any = (globalThis as any)[process.argv[2]];\n\
          u(Function.prototype);\n\
          const w: any = u();\n\
+         w[process.argv[3]] = u();",
+    );
+    let pf = facts(&src);
+    assert!(
+        proven(&pf, &src, "// SITE-TP", "n"),
+        "{}",
+        verdicts(&pf, &src, "// SITE-TP", "n")
+    );
+    // Control: unknown code may hand `Function.prototype` back (`Object(x)`
+    // returns `x`): a computed program store into that result may write its
+    // `toString` with an unknown function, which then holds the receiver.
+    let src = to_primitive_src(
+        "const u: any = (globalThis as any)[process.argv[2]];\n\
+         const w: any = u(Function.prototype);\n\
          w[process.argv[3]] = u();",
     );
     let pf = facts(&src);

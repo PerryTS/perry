@@ -78,8 +78,10 @@ pub(crate) use remove_file_unchecked::remove_file_unchecked;
 pub(crate) use rename_unchecked::rename_unchecked;
 pub(crate) use stat_unchecked::stat_unchecked;
 pub(crate) use symlink_unchecked::symlink_unchecked;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub(crate) use times::set_times_follow_unchecked;
 #[allow(unused_imports)]
-pub(crate) use times::{set_times_follow_unchecked, set_times_nofollow_unchecked, to_timespec};
+pub(crate) use times::{set_times_nofollow_unchecked, to_timespec};
 
 // On Linux, there is a limit of 40 symlink expansions.
 // Source: <https://man7.org/linux/man-pages/man7/path_resolution.7.html>

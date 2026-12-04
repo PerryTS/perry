@@ -162,7 +162,7 @@ unsafe fn grow(arr: f64) -> *mut RecordArrayHeader {
 
 /// A new, empty record array of `words`-word records of template `shape`, as
 /// a `POINTER_TAG` JSValue. No buffer yet: the first push allocates it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_record_array_new(words: u32, shape: u32) -> f64 {
     let header = crate::arena::arena_alloc_gc(
         std::mem::size_of::<RecordArrayHeader>(),
@@ -185,7 +185,7 @@ pub extern "C" fn js_record_array_new(words: u32, shape: u32) -> f64 {
 
 /// Append the record at `src` (`words` words in the caller's frame). Returns
 /// the new length. May allocate, so the head may move.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_record_array_push(arr: f64, src: *const u64) -> f64 {
     let mut header = header_of(arr);
     unsafe {
@@ -205,7 +205,7 @@ pub extern "C" fn js_record_array_push(arr: f64, src: *const u64) -> f64 {
 
 /// Remove the last record. Empty: returns `undefined` and leaves `dst` alone.
 /// Otherwise copies the record to `dst` and returns `true`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_record_array_pop(arr: f64, dst: *mut u64) -> f64 {
     let header = header_of(arr);
     unsafe {
@@ -230,7 +230,7 @@ pub extern "C" fn js_record_array_pop(arr: f64, dst: *mut u64) -> f64 {
 /// Read the record at `index`. An integer in `[0, length)` copies the record
 /// to `dst` and returns `true`; any other number (negative, fractional, NaN,
 /// out of bounds) returns `undefined` and leaves `dst` alone.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_record_array_get(arr: f64, index: f64, dst: *mut u64) -> f64 {
     let header = header_of(arr);
     // A saturating conversion: NaN, a negative or a fractional index does not
@@ -250,13 +250,13 @@ pub extern "C" fn js_record_array_get(arr: f64, index: f64, dst: *mut u64) -> f6
 }
 
 /// The number of records.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_record_array_length(arr: f64) -> f64 {
     unsafe { (*header_of(arr)).length as f64 }
 }
 
 /// `length = 0`. Keeps the buffer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_record_array_clear(arr: f64) {
     unsafe { (*header_of(arr)).length = 0 }
 }

@@ -110,7 +110,7 @@ fn finish(result: Result<f64, crate::exception::Caught>) -> f64 {
     result.unwrap_or_else(|error| crate::exception::rethrow_caught(error))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_load(bytes: f64, contract: f64, imports: f64, options: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let bytes = scope.root_nanbox_f64(bytes);
@@ -238,7 +238,7 @@ pub extern "C" fn js_component_load(bytes: f64, contract: f64, imports: f64, opt
     finish(result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_call(owner: f64, interface: f64, function: f64, args: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
@@ -341,7 +341,7 @@ pub extern "C" fn js_component_call(owner: f64, interface: f64, function: f64, a
     cleanup::finish_call(owner.get_nanbox_f64(), result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_dispose(owner: f64) -> f64 {
     if persistent::enabled(owner) {
         return persistent::dispose(owner);

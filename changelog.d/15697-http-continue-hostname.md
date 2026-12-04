@@ -1,0 +1,1 @@
+- **`Expect: 100-continue` to a hostname.** An `http.request` with `Expect: 100-continue` to a hostname such as `localhost` sends its body after `'continue'` again, instead of hanging.

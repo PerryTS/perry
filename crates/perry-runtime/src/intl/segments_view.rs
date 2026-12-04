@@ -236,7 +236,7 @@ use super::segmenter::next_grapheme_boundary as next_boundary;
 /// `toString`/`valueOf` and **throws on a Symbol**, and doing that here would
 /// either run user code twice or move the TypeError out of the spec path.
 /// Nothing before the final step allocates.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_segments_view_open(segmenter: f64, input: f64) -> f64 {
     // 1. a pristine Intl.Segmenter whose `segment` is still the builtin.
     let Some(obj) = (unsafe { crate::object::object_ptr_from_value(segmenter) }) else {
@@ -307,7 +307,7 @@ pub extern "C" fn js_segments_view_open(segmenter: f64, input: f64) -> f64 {
 /// `0.0` at the end. **Allocation-free by contract**: four integer field
 /// writes and a UAX #29 boundary scan, no arena allocation, no owned `String`,
 /// no descriptor insert — which is also why it cannot collect.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_segments_view_next(cursor: f64) -> f64 {
     let Some(c) = cursor_ptr(cursor) else {
         return 0.0;
@@ -341,7 +341,7 @@ pub extern "C" fn js_segments_view_next(cursor: f64) -> f64 {
 /// starts from the cursor's BYTE offset, so `k = 0` is O(1) — calling
 /// `js_string_code_point_at` on the input instead would walk from index 0 on
 /// any non-ASCII string and make the loop quadratic.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_segments_view_code_point_at(cursor: f64, k: f64) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let Some(c) = cursor_ptr(cursor) else {
@@ -384,7 +384,7 @@ pub extern "C" fn js_segments_view_code_point_at(cursor: f64, k: f64) -> f64 {
 
 /// Materialise the current segment. The compiler emits this for a use it
 /// cannot answer from the view — the per-use materialise-on-miss.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_segments_view_segment(cursor: f64) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let Some(c) = cursor_ptr(cursor) else {
@@ -448,7 +448,7 @@ pub extern "C" fn js_segments_view_segment(cursor: f64) -> f64 {
 /// When it accepts, the haystack is a **slice whose bounds are the string's
 /// ends**, so `^`, `$` and lookbehind are segment-local — the same answer the
 /// materialised call would give, not "a match starting at an offset".
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_segments_view_regexp_test(cursor: f64, regex: f64) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let Some(_c) = cursor_ptr(cursor) else {

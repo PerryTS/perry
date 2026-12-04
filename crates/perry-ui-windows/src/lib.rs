@@ -55,7 +55,7 @@ mod crash_handler {
         context_record: *mut Context,
     }
 
-    extern "system" {
+    unsafe extern "system" {
         fn AddVectoredExceptionHandler(
             first: u32,
             handler: unsafe extern "system" fn(*mut ExceptionPointers) -> i32,
@@ -139,7 +139,7 @@ mod crash_handler {
     }
 
     #[used]
-    #[link_section = ".CRT$XCU"]
+    #[unsafe(link_section = ".CRT$XCU")]
     static INSTALL_HANDLER: unsafe extern "C" fn() = {
         unsafe extern "C" fn install() {
             AddVectoredExceptionHandler(1, handler);
@@ -169,7 +169,7 @@ pub mod screenshot;
 #[cfg(feature = "geisterhand")]
 pub mod geisterhand_style;
 
-// FFI exports — split topically into `ffi/*` sub-modules. Each `#[no_mangle]
+// FFI exports — split topically into `ffi/*` sub-modules. Each `#[unsafe(no_mangle)]
 // pub extern "C" fn perry_ui_<...>` symbol is preserved exactly so codegen-
 // generated callsites resolve at link time.
 #[cfg(feature = "ffi-exports")]

@@ -72,8 +72,10 @@ fn the_dump_has_one_line_per_family() {
 
 #[test]
 fn l1_an_unknown_value_makes_every_family_live() {
-    // A member of `process` the realm does not declare: an unknown value.
-    let r = reach("const h = (process as any).noSuchMember;\nconsole.log(typeof h);\n");
+    // The result of a body-less `declare function`: an unknown value. (A
+    // member of `process` the realm does not declare reads undefined under
+    // REALMVAL, cliff 285e2f45a5.)
+    let r = reach("declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n");
     assert_eq!(r.never(), 0, "{:?}", r.dump_lines());
     assert!(
         reason(&r, "regex_engine").starts_with("L1:"),
@@ -81,7 +83,7 @@ fn l1_an_unknown_value_makes_every_family_live() {
         reason(&r, "regex_engine")
     );
     // Twin: a global nothing declares is `undefined`, a known value.
-    let r = reach("const h = (globalThis as any).someHostThing;\nconsole.log(typeof h);\n");
+    let r = reach("const h = external();\nconsole.log(typeof h);\n");
     assert!(!r.live("typedarray"), "{:?}", r.dump_lines());
     assert!(!r.live("regex_engine"), "{:?}", r.dump_lines());
 }
@@ -309,10 +311,18 @@ fn every_generic_mint_site_is_classified() {
     // one to `family_reach::GENERIC_MINTS` once that holds for it.
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = vec![src.join("builtins.rs")];
-    let Ok(dir) = std::fs::read_dir(src.join("builtins")) else {
-        return;
-    };
-    files.extend(dir.flatten().map(|e| e.path()));
+    let mut dirs = vec![src.join("builtins")];
+    while let Some(dir) = dirs.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: cannot scan: {e}", dir.display()));
+        for path in entries.map(|e| e.expect("directory entry").path()) {
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
     let mut seen = 0;
     for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else {

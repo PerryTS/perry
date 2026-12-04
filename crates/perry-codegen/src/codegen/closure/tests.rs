@@ -11,6 +11,7 @@ use perry_hir::{Expr, Function, Module as HirModule, Stmt, UpdateOp};
 /// the read and the write.
 fn one_capture_closure_ir() -> String {
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 1,
         params: Vec::new(),
@@ -44,7 +45,7 @@ fn one_capture_closure_ir() -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "x".to_string(),
@@ -52,7 +53,7 @@ fn one_capture_closure_ir() -> String {
                 mutable: true,
                 init: None,
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "f".to_string(),
@@ -86,6 +87,7 @@ fn one_capture_closure_ir() -> String {
 /// writer (`js_closure_set_capture_bits`) does no bounds check at all.
 fn unboxed_capture_update_ir() -> String {
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 1,
         params: Vec::new(),
@@ -118,7 +120,7 @@ fn unboxed_capture_update_ir() -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "f".to_string(),

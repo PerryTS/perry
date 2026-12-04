@@ -36,6 +36,7 @@
 //! prints one `[perry named len]` line per walk that asked.
 
 use super::*;
+use crate::types::{DOUBLE, I32};
 use perry_hir::Expr;
 
 /// `PERRY_FACTS_NAMED_LENGTHS=0` turns the question off.
@@ -75,7 +76,6 @@ pub(crate) struct Names {
 /// Local `id` has a named length by the facts.
 fn named(ctx: &FnCtx<'_>, id: u32) -> bool {
     !ctx.wpfacts_off
-        && !ctx.wpfacts.interp_guard
         && !crate::expr::typed_feedback_emission_enabled()
         && ctx.wpfacts.named_length_locals.contains(&id)
 }

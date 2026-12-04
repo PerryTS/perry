@@ -22,7 +22,7 @@ fn walk_runs(n: usize) -> usize {
     );
     let module = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
     g.register_all();
     g.link_exports();
     g.walk_all();

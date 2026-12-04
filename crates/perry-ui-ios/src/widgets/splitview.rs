@@ -4,7 +4,7 @@ use objc2::runtime::AnyObject;
 use objc2_ui_kit::UIView;
 
 // Raw ObjC runtime FFI for dynamic class registration
-extern "C" {
+unsafe extern "C" {
     fn objc_allocateClassPair(
         superclass: *const std::ffi::c_void,
         name: *const i8,

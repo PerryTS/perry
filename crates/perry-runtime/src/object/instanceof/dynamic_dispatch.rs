@@ -82,7 +82,7 @@ impl InstanceofRhs {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     // A typed array against the realm's typed-array constructor, answered from
@@ -293,6 +293,7 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
             return super::static_dispatch::instanceof_class_resolved(
                 value,
                 class_id,
+                type_ref,
                 primitive,
                 lhs_non_proxy,
             );
@@ -300,6 +301,7 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
         return super::static_dispatch::instanceof_classified(
             value,
             class_id,
+            type_ref,
             primitive,
             lhs_non_proxy,
         );
@@ -381,6 +383,7 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
                     value,
                     class_id,
                     Some(type_ref),
+                    None,
                 );
             }
             Some(BuiltinInstanceIdentity::Crypto) => {
@@ -441,6 +444,25 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
             return f64::from_bits(TAG_FALSE);
         }
     }
+    // Live http(s) servers are registry handles too: same brand check.
+    if let Some((module, "Server")) = unsafe { bound_native_callable_module_and_method(type_ref) }
+        .as_ref()
+        .map(|(module, method)| (module.as_str(), method.as_str()))
+    {
+        let want = match module {
+            "http" => Some(super::class_handles::HTTP_SERVER_KIND),
+            "https" => Some(super::class_handles::HTTPS_SERVER_KIND),
+            _ => None,
+        };
+        if want.is_some()
+            && small_native_handle_id(value)
+                .zip(super::class_handles::http_server_handle_kind_probe())
+                .map(|(handle, probe)| unsafe { probe(handle) })
+                == want
+        {
+            return f64::from_bits(crate::value::TAG_TRUE);
+        }
+    }
     // #6558: `e instanceof WebAssembly.CompileError` (and LinkError /
     // RuntimeError). These constructors live on the WebAssembly NAMESPACE —
     // not on `globalThis`, so the builtin-name path above never resolves
@@ -474,7 +496,7 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
                 // the class-id chain the same way the EventEmitter branch below
                 // does for its own subclass case.
                 || (method == "Stream"
-                    && super::static_dispatch::instanceof_classified(value, 0xFFFF0070, primitive, lhs_non_proxy).to_bits() == crate::value::TAG_TRUE))
+                    && super::static_dispatch::instanceof_classified(value, 0xFFFF0070, type_ref, primitive, lhs_non_proxy).to_bits() == crate::value::TAG_TRUE))
         {
             return f64::from_bits(crate::value::TAG_TRUE);
         }
@@ -495,6 +517,7 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
                 if super::static_dispatch::instanceof_classified(
                     value,
                     CLASS_ID_EVENT_EMITTER,
+                    type_ref,
                     primitive,
                     lhs_non_proxy,
                 )
@@ -621,6 +644,7 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
             let result = super::static_dispatch::instanceof_classified(
                 value,
                 class_id,
+                type_ref,
                 primitive,
                 lhs_non_proxy,
             );
@@ -649,6 +673,7 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
                 return super::static_dispatch::instanceof_classified(
                     value,
                     class_id,
+                    type_ref,
                     primitive,
                     lhs_non_proxy,
                 );
@@ -659,6 +684,7 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
         return super::static_dispatch::instanceof_classified(
             value,
             crate::buffer::NODE_BUFFER_CLASS_ID,
+            type_ref,
             primitive,
             lhs_non_proxy,
         );

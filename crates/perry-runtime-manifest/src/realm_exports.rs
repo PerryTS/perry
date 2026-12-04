@@ -69,7 +69,7 @@ impl InfoExports {
     pub(super) fn needed(declarations: &[Value]) -> BTreeSet<String> {
         let mut needed: BTreeSet<String> =
             declarations.iter().filter_map(declaration_body).collect();
-        // A bare body is a `#[no_mangle]` link symbol: unique program-wide.
+        // A bare body is a `#[unsafe(no_mangle)]` link symbol: unique program-wide.
         needed.extend(declarations.iter().filter_map(bare_body));
         needed
     }

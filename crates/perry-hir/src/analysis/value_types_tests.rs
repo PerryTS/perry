@@ -51,6 +51,7 @@ fn class_field(name: &str, ty: Type) -> ClassField {
 
 fn closure_returning(return_type: Type) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 99,
         params: Vec::new(),
@@ -563,7 +564,7 @@ fn infers_object_helper_runtime_values() {
 #[test]
 fn seeds_environment_from_module_declarations() {
     let mut module = Module::new("test");
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "value".to_string(),
@@ -643,7 +644,7 @@ fn seeds_contextual_class_and_enum_facts_from_module() {
         computed_members: vec![crate::ClassComputedMember {
             key_expr: Expr::String("values".into()),
             function: Function {
-                body: vec![Stmt::Let {
+                body: vec![Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 99,
                     name: "index".into(),
@@ -656,6 +657,7 @@ fn seeds_contextual_class_and_enum_facts_from_module() {
             is_static: false,
             kind: crate::ClassComputedMemberKind::Method,
             source_order: 0,
+            names_declaration: false,
         }],
         decorators: Vec::new(),
         is_exported: false,

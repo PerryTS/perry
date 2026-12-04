@@ -1,9 +1,14 @@
 //! `ReadableStream.pipeTo` implementation details.
 
+use super::state::{
+    remove_writer, rs_rec, transform_of_writable, with_reader, ws_rec, ReaderRef, RsRef, WriterRef,
+    WsRef,
+};
+use super::writable::acquire_writer;
 use super::{
-    box_promise, idalloc, js_writable_stream_close, maybe_pull, reject_type_error, stream_id,
-    stream_value, transform_close, writable_stream_write, ReadableState, WritableState,
-    READABLE_STREAMS, TAG_UNDEFINED, TRANSFORM_PAIRS, WRITABLE_STREAMS,
+    acquire_reader, box_promise, idalloc, js_writable_stream_close, maybe_pull, reject_type_error,
+    stream_id, stream_value, transform_close, writable_stream_write, AcquireError, ReadableState,
+    WritableState, TAG_UNDEFINED,
 };
 use perry_runtime::{
     js_nanbox_get_pointer, js_object_get_field_by_name, js_promise_new, js_promise_reject,
@@ -26,88 +31,99 @@ struct PipeState {
     abort_listener: f64,
 }
 
+/// pipeTo's AcquireReadableStreamDefaultReader + AcquireWritableStreamDefault-
+/// Writer: the same reader and writer records getReader() / getWriter() mint
+/// lock the pair for the pipe's life (`release_pipe_locks` releases them,
+/// drops the records and retires the ids). A writable that cannot be locked
+/// releases the reader again.
 fn acquire_pipe_locks(readable_id: usize, writable_id: usize) -> Result<PipeLockIds, &'static str> {
-    let reader_id = idalloc::next_pipe_lock_id();
-    let writer_id = idalloc::next_pipe_lock_id();
-    // #6602: on failure the two freshly minted ids were never stamped (or were
-    // just unstamped) — recycle them. Runs after every registry guard in
-    // `try_acquire_pipe_locks` is released; a quarantine overflow inside the
-    // retire takes registry locks for eviction cleanup.
-    if let Err(message) = try_acquire_pipe_locks(readable_id, writable_id, reader_id, writer_id) {
-        retire_pipe_lock_ids(reader_id, writer_id);
-        return Err(message);
-    }
-    Ok(PipeLockIds {
-        reader_id,
-        writer_id,
-    })
-}
-
-fn try_acquire_pipe_locks(
-    readable_id: usize,
-    writable_id: usize,
-    reader_id: usize,
-    writer_id: usize,
-) -> Result<(), &'static str> {
-    {
-        let mut readable = READABLE_STREAMS.lock().unwrap();
-        match readable.get_mut(&readable_id) {
-            Some(s) if s.reader_handle.is_none() => {
-                s.reader_handle = Some(reader_id);
-            }
-            Some(_) => return Err("ReadableStream is locked"),
-            None => return Err("Invalid ReadableStream"),
+    let reader = unsafe { acquire_reader(RsRef(readable_id), false) }.map_err(|e| match e {
+        AcquireError::Locked => "ReadableStream is locked",
+        AcquireError::Missing => "Invalid ReadableStream",
+    })?;
+    match acquire_writer(WsRef(writable_id)) {
+        Ok(writer) => Ok(PipeLockIds {
+            reader_id: reader.0,
+            writer_id: writer.0,
+        }),
+        Err(e) => {
+            release_pipe_reader(readable_id, reader.0);
+            Err(match e {
+                AcquireError::Locked => "WritableStream is locked",
+                AcquireError::Missing => "Invalid WritableStream",
+            })
         }
     }
-    {
-        let mut writable = WRITABLE_STREAMS.lock().unwrap();
-        match writable.get_mut(&writable_id) {
-            Some(s) if s.writer_handle.is_none() => {
-                s.writer_handle = Some(writer_id);
-            }
-            Some(_) => {
-                if let Some(s) = READABLE_STREAMS.lock().unwrap().get_mut(&readable_id) {
-                    if s.reader_handle == Some(reader_id) {
-                        s.reader_handle = None;
-                    }
-                }
-                return Err("WritableStream is locked");
-            }
-            None => {
-                if let Some(s) = READABLE_STREAMS.lock().unwrap().get_mut(&readable_id) {
-                    if s.reader_handle == Some(reader_id) {
-                        s.reader_handle = None;
-                    }
-                }
-                return Err("Invalid WritableStream");
-            }
+}
+
+/// ReadableStreamDefaultReaderRelease for a pipe reader: unlock the readable,
+/// drop the record (no wrapper of it exists, so the quarantine has nothing to
+/// keep) and retire the bare id. A second release finds no record.
+fn release_pipe_reader(readable_id: usize, reader_id: usize) {
+    if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut() {
+        if s.reader_handle() == Some(reader_id) {
+            s.set_reader_handle(None);
         }
     }
-    Ok(())
+    // The pipe's reader is never handed to JS: unlocking the stream drops
+    // the last reference to it.
+    with_reader(ReaderRef(reader_id), |r| r.locked = false);
 }
 
-/// #6602: pipe lock ids are stamped as lock markers but never own a registry
-/// entry, so nothing else retires them — without this every pipeTo burned two
-/// band ids for the life of the process. Retirement keys on the allocator's
-/// ownership mark, so a duplicate release (close-fulfilled then a late
-/// rejection) is a no-op.
-fn retire_pipe_lock_ids(reader_id: usize, writer_id: usize) {
-    idalloc::retire_pipe_lock_id(reader_id);
-    idalloc::retire_pipe_lock_id(writer_id);
-}
-
+/// Release the pipe's reader and writer (ReadableStreamDefaultReaderRelease /
+/// WritableStreamDefaultWriterRelease). Their records are removed at once and
+/// only the ids are retired: no wrapper of a pipe lock exists, so the
+/// quarantine has nothing to keep for them. A duplicate release
+/// (close-fulfilled then a late rejection) finds no record and does nothing.
 fn release_pipe_locks(readable_id: usize, writable_id: usize, locks: PipeLockIds) {
-    if let Some(s) = READABLE_STREAMS.lock().unwrap().get_mut(&readable_id) {
-        if s.reader_handle == Some(locks.reader_id) {
-            s.reader_handle = None;
-        }
-    }
-    if let Some(s) = WRITABLE_STREAMS.lock().unwrap().get_mut(&writable_id) {
+    release_pipe_reader(readable_id, locks.reader_id);
+    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
         if s.writer_handle == Some(locks.writer_id) {
             s.writer_handle = None;
         }
     }
-    retire_pipe_lock_ids(locks.reader_id, locks.writer_id);
+    if remove_writer(WriterRef(locks.writer_id)).is_some() {
+        idalloc::retire_unused_id(locks.writer_id);
+    }
+}
+
+/// What a pipe step still needs after a call that runs JS (a sink's write,
+/// close or abort, a source's cancel): its readable, reader, promise and
+/// signal values, rooted across the call and read back (see `state::Held`).
+struct HeldPipe<'s> {
+    readable: super::state::Held<'s>,
+    reader: super::state::Held<'s>,
+    promise: perry_runtime::gc::RuntimeHandle<'s>,
+    signal: perry_runtime::gc::RuntimeHandle<'s>,
+    abort_listener: perry_runtime::gc::RuntimeHandle<'s>,
+    state: PipeState,
+}
+
+impl<'s> HeldPipe<'s> {
+    fn new(
+        scope: &'s perry_runtime::gc::RuntimeHandleScope,
+        readable_id: usize,
+        promise: *mut Promise,
+        state: PipeState,
+    ) -> Self {
+        Self {
+            readable: super::state::Held::new(scope, readable_id),
+            reader: super::state::Held::new(scope, state.locks.reader_id),
+            promise: scope.root_raw_mut_ptr(promise),
+            signal: scope.root_nanbox_f64(state.signal),
+            abort_listener: scope.root_nanbox_f64(state.abort_listener),
+            state,
+        }
+    }
+
+    /// The readable, the pipe promise and the state now.
+    fn get(&self) -> (usize, *mut Promise, PipeState) {
+        let mut state = self.state;
+        state.locks.reader_id = self.reader.id();
+        state.signal = self.signal.get_nanbox_f64();
+        state.abort_listener = self.abort_listener.get_nanbox_f64();
+        (self.readable.id(), self.promise.get_raw_mut_ptr(), state)
+    }
 }
 
 #[inline]
@@ -124,8 +140,8 @@ fn capture_f64(closure: *const ClosureHeader, idx: u32) -> f64 {
 fn pipe_state_from_capture(closure: *const ClosureHeader) -> PipeState {
     PipeState {
         locks: PipeLockIds {
-            reader_id: capture_f64(closure, 3) as usize,
-            writer_id: capture_f64(closure, 4) as usize,
+            reader_id: stream_id(capture_f64(closure, 3)),
+            writer_id: stream_id(capture_f64(closure, 4)),
         },
         prevent_close: perry_runtime::value::js_is_truthy(capture_f64(closure, 5)) != 0,
         prevent_abort: perry_runtime::value::js_is_truthy(capture_f64(closure, 6)) != 0,
@@ -140,8 +156,8 @@ extern "C" fn readable_stream_pipe_to_microtask(
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
     unsafe {
-        let r_id = capture_f64(closure, 0) as usize;
-        let w_id = capture_f64(closure, 1) as usize;
+        let r_id = stream_id(capture_f64(closure, 0));
+        let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
         pipe_step(r_id, w_id, promise, pipe_state_from_capture(closure));
     }
@@ -154,8 +170,8 @@ extern "C" fn readable_stream_pipe_to_read_fulfilled(
     result: f64,
 ) -> f64 {
     unsafe {
-        let r_id = capture_f64(closure, 0) as usize;
-        let w_id = capture_f64(closure, 1) as usize;
+        let r_id = stream_id(capture_f64(closure, 0));
+        let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
         let state = pipe_state_from_capture(closure);
         if perry_runtime::promise::js_promise_state(promise) != 0 {
@@ -176,8 +192,8 @@ extern "C" fn readable_stream_pipe_to_write_fulfilled(
     _value: f64,
 ) -> f64 {
     unsafe {
-        let r_id = capture_f64(closure, 0) as usize;
-        let w_id = capture_f64(closure, 1) as usize;
+        let r_id = stream_id(capture_f64(closure, 0));
+        let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
         if perry_runtime::promise::js_promise_state(promise) != 0 {
             return f64::from_bits(TAG_UNDEFINED);
@@ -193,8 +209,8 @@ extern "C" fn readable_stream_pipe_to_close_fulfilled(
     _value: f64,
 ) -> f64 {
     unsafe {
-        let r_id = capture_f64(closure, 0) as usize;
-        let w_id = capture_f64(closure, 1) as usize;
+        let r_id = stream_id(capture_f64(closure, 0));
+        let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
         if perry_runtime::promise::js_promise_state(promise) != 0 {
             return f64::from_bits(TAG_UNDEFINED);
@@ -213,8 +229,8 @@ extern "C" fn readable_stream_pipe_to_read_rejected(
     reason: f64,
 ) -> f64 {
     unsafe {
-        let r_id = capture_f64(closure, 0) as usize;
-        let w_id = capture_f64(closure, 1) as usize;
+        let r_id = stream_id(capture_f64(closure, 0));
+        let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
         if perry_runtime::promise::js_promise_state(promise) != 0 {
             return f64::from_bits(TAG_UNDEFINED);
@@ -236,8 +252,8 @@ extern "C" fn readable_stream_pipe_to_write_rejected(
     reason: f64,
 ) -> f64 {
     unsafe {
-        let r_id = capture_f64(closure, 0) as usize;
-        let w_id = capture_f64(closure, 1) as usize;
+        let r_id = stream_id(capture_f64(closure, 0));
+        let w_id = stream_id(capture_f64(closure, 1));
         let promise = promise_from_capture(closure, 2);
         if perry_runtime::promise::js_promise_state(promise) != 0 {
             return f64::from_bits(TAG_UNDEFINED);
@@ -262,28 +278,48 @@ extern "C" fn readable_stream_pipe_to_aborted(
         if perry_runtime::promise::js_promise_state(promise) != 0 {
             return f64::from_bits(TAG_UNDEFINED);
         }
-        let r_id = capture_f64(closure, 0) as usize;
-        let w_id = capture_f64(closure, 1) as usize;
+        let r_id = stream_id(capture_f64(closure, 0));
+        let w_id = stream_id(capture_f64(closure, 1));
         let state = pipe_state_from_capture(closure);
-        let reason = pipe_signal_reason(state.signal);
+        // The signal's reason getter, the abort and the cancel run JS: the
+        // pipe's values, the reason and the first action are rooted across
+        // them.
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let held = HeldPipe::new(&scope, r_id, promise, state);
+        let reason_root = scope.root_nanbox_u64(pipe_signal_reason(state.signal));
+        let reason = reason_root.get_nanbox_u64();
+        let (_, _, state) = held.get();
+        let mut abort_action = None;
+        if !state.prevent_abort && writable_can_abort(w_id) {
+            abort_action = Some(
+                scope.root_raw_mut_ptr(super::js_writable_stream_abort_inner(
+                    stream_value(w_id),
+                    f64::from_bits(reason),
+                    true,
+                )),
+            );
+        }
+        let mut cancel_action = None;
+        let r_id = held.readable.id();
+        if !state.prevent_cancel && readable_can_cancel(r_id) {
+            cancel_action = Some(super::js_readable_stream_cancel_inner(
+                stream_value(r_id),
+                f64::from_bits(reason_root.get_nanbox_u64()),
+                true,
+            ));
+        }
+        let (r_id, promise, state) = held.get();
         let mut actions = [std::ptr::null_mut(); 2];
         let mut action_count = 0;
-        if !state.prevent_abort && writable_can_abort(w_id) {
-            actions[action_count] = super::js_writable_stream_abort_inner(
-                stream_value(w_id),
-                f64::from_bits(reason),
-                true,
-            );
+        for action in abort_action
+            .map(|a| a.get_raw_mut_ptr::<Promise>())
+            .into_iter()
+            .chain(cancel_action)
+        {
+            actions[action_count] = action;
             action_count += 1;
         }
-        if !state.prevent_cancel && readable_can_cancel(r_id) {
-            actions[action_count] = super::js_readable_stream_cancel_inner(
-                stream_value(r_id),
-                f64::from_bits(reason),
-                true,
-            );
-            action_count += 1;
-        }
+        let reason = reason_root.get_nanbox_u64();
         wait_for_shutdown_actions(r_id, w_id, promise, state, reason, &actions[..action_count]);
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -297,15 +333,14 @@ enum PipeReadStep {
 }
 
 unsafe fn pipe_next_read(readable_id: usize) -> PipeReadStep {
-    let mut g = READABLE_STREAMS.lock().unwrap();
-    match g.get_mut(&readable_id) {
+    match rs_rec(RsRef(readable_id)).as_deref_mut() {
         Some(s) => {
             if let Some(c) = s.pop_chunk() {
                 PipeReadStep::Chunk(c)
             } else if s.state == ReadableState::Closed {
                 PipeReadStep::Done
             } else if s.state == ReadableState::Errored {
-                PipeReadStep::Error(s.error_value)
+                PipeReadStep::Error(s.error_value())
             } else {
                 PipeReadStep::Pending
             }
@@ -362,11 +397,15 @@ unsafe fn finish_pipe(
         return;
     }
 
-    let close_promise = if TRANSFORM_PAIRS.lock().unwrap().contains_key(&writable_id) {
+    // The close runs the sink's close() / the transformer's flush() (JS).
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = HeldPipe::new(&scope, readable_id, promise, state);
+    let close_promise = if transform_of_writable(WsRef(writable_id)).is_some() {
         transform_close(writable_id)
     } else {
         js_writable_stream_close(stream_value(writable_id))
     };
+    let (readable_id, promise, state) = held.get();
     let fulfilled = pipe_closure(
         perry_runtime::fn_info!(readable_stream_pipe_to_close_fulfilled, 1; with_declared(1)),
         readable_id,
@@ -404,11 +443,16 @@ unsafe fn abort_destination_and_reject(
     reason: u64,
 ) {
     if !state.prevent_abort && writable_can_abort(writable_id) {
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let held = HeldPipe::new(&scope, readable_id, promise, state);
+        let reason_root = scope.root_nanbox_u64(reason);
         let action = super::js_writable_stream_abort_inner(
             stream_value(writable_id),
             f64::from_bits(reason),
             true,
         );
+        let (readable_id, promise, state) = held.get();
+        let reason = reason_root.get_nanbox_u64();
         wait_for_shutdown_actions(readable_id, writable_id, promise, state, reason, &[action]);
         return;
     }
@@ -423,11 +467,16 @@ unsafe fn cancel_source_and_reject(
     reason: u64,
 ) {
     if !state.prevent_cancel && readable_can_cancel(readable_id) {
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let held = HeldPipe::new(&scope, readable_id, promise, state);
+        let reason_root = scope.root_nanbox_u64(reason);
         let action = super::js_readable_stream_cancel_inner(
             stream_value(readable_id),
             f64::from_bits(reason),
             true,
         );
+        let (readable_id, promise, state) = held.get();
+        let reason = reason_root.get_nanbox_u64();
         wait_for_shutdown_actions(readable_id, writable_id, promise, state, reason, &[action]);
         return;
     }
@@ -445,8 +494,8 @@ extern "C" fn readable_stream_pipe_to_shutdown_fulfilled(
             return f64::from_bits(TAG_UNDEFINED);
         }
         reject_pipe(
-            capture_f64(closure, 0) as usize,
-            capture_f64(closure, 1) as usize,
+            stream_id(capture_f64(closure, 0)),
+            stream_id(capture_f64(closure, 1)),
             promise,
             pipe_state_from_capture(closure),
             capture_f64(closure, 10).to_bits(),
@@ -466,8 +515,8 @@ extern "C" fn readable_stream_pipe_to_shutdown_rejected(
             return f64::from_bits(TAG_UNDEFINED);
         }
         reject_pipe(
-            capture_f64(closure, 0) as usize,
-            capture_f64(closure, 1) as usize,
+            stream_id(capture_f64(closure, 0)),
+            stream_id(capture_f64(closure, 1)),
             promise,
             pipe_state_from_capture(closure),
             reason.to_bits(),
@@ -517,19 +566,15 @@ unsafe fn wait_for_shutdown_actions(
 }
 
 fn readable_can_cancel(readable_id: usize) -> bool {
-    READABLE_STREAMS
-        .lock()
-        .unwrap()
-        .get(&readable_id)
+    rs_rec(RsRef(readable_id))
+        .as_deref()
         .map(|stream| stream.state == ReadableState::Readable)
         .unwrap_or(false)
 }
 
 fn writable_can_abort(writable_id: usize) -> bool {
-    WRITABLE_STREAMS
-        .lock()
-        .unwrap()
-        .get(&writable_id)
+    ws_rec(WsRef(writable_id))
+        .as_deref()
         .map(|stream| {
             matches!(
                 stream.state,
@@ -540,10 +585,8 @@ fn writable_can_abort(writable_id: usize) -> bool {
 }
 
 unsafe fn writable_pipe_error(writable_id: usize) -> Option<u64> {
-    let state = WRITABLE_STREAMS
-        .lock()
-        .unwrap()
-        .get(&writable_id)
+    let state = ws_rec(WsRef(writable_id))
+        .as_deref()
         .map(|stream| (stream.state, stream.error_value));
     match state {
         Some((WritableState::Errored, reason)) => Some(reason),
@@ -579,8 +622,12 @@ unsafe fn pipe_write_then_continue(
     state: PipeState,
     chunk: u64,
 ) {
+    // The write runs the sink's write() (JS).
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = HeldPipe::new(&scope, readable_id, promise, state);
     let write_promise =
         writable_stream_write(writable_id, state.locks.writer_id, f64::from_bits(chunk));
+    let (readable_id, promise, state) = held.get();
     // Spec ReadableStreamPipeTo awaits only BACKPRESSURE (writer.ready), not
     // each write's completion. A sink that accepted the chunk synchronously
     // (write promise already fulfilled) must not cost an extra reaction tick —
@@ -598,9 +645,9 @@ unsafe fn pipe_write_then_continue(
         // popping synchronously would bunch writes and break the 1/tick
         // write cadence.
         let park_now = {
-            let g = READABLE_STREAMS.lock().unwrap();
-            g.get(&readable_id)
-                .map(|s| s.chunks.is_empty() && s.state == ReadableState::Readable)
+            rs_rec(RsRef(readable_id))
+                .as_deref()
+                .map(|s| s.chunks_empty() && s.state == ReadableState::Readable)
                 .unwrap_or(false)
         };
         if park_now {
@@ -634,14 +681,14 @@ unsafe fn wait_for_next_read(
     state: PipeState,
 ) {
     let read_promise = js_promise_new();
-    if let Some(s) = READABLE_STREAMS.lock().unwrap().get_mut(&readable_id) {
+    if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut() {
         if s.state == ReadableState::Readable {
-            s.pending_reads.push_back(read_promise);
+            s.push_read_request(read_promise);
         } else if s.state == ReadableState::Closed {
             let result = pipe_iter_result_object(TAG_UNDEFINED, true);
             js_promise_resolve(read_promise, f64::from_bits(result));
         } else {
-            js_promise_reject(read_promise, f64::from_bits(s.error_value));
+            js_promise_reject(read_promise, f64::from_bits(s.error_value()));
         }
     } else {
         let result = pipe_iter_result_object(TAG_UNDEFINED, true);
@@ -723,12 +770,12 @@ fn pipe_closure_with_extra(
     perry_runtime::closure::js_closure_set_capture_ptr(
         closure,
         0,
-        (readable_id as f64).to_bits() as i64,
+        stream_value(readable_id).to_bits() as i64,
     );
     perry_runtime::closure::js_closure_set_capture_ptr(
         closure,
         1,
-        (writable_id as f64).to_bits() as i64,
+        stream_value(writable_id).to_bits() as i64,
     );
     perry_runtime::closure::js_closure_set_capture_ptr(
         closure,
@@ -738,12 +785,12 @@ fn pipe_closure_with_extra(
     perry_runtime::closure::js_closure_set_capture_ptr(
         closure,
         3,
-        (state.locks.reader_id as f64).to_bits() as i64,
+        stream_value(state.locks.reader_id).to_bits() as i64,
     );
     perry_runtime::closure::js_closure_set_capture_ptr(
         closure,
         4,
-        (state.locks.writer_id as f64).to_bits() as i64,
+        stream_value(state.locks.writer_id).to_bits() as i64,
     );
     perry_runtime::closure::js_closure_set_capture_ptr(
         closure,
@@ -777,16 +824,27 @@ fn pipe_closure_with_extra(
 /// writable on the next microtask. Deferring the drain keeps `.locked`
 /// observable until the returned Promise settles, matching Web Streams'
 /// in-flight pipe contract while preserving Perry's buffered model.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_pipe_to(
     readable_handle: f64,
     writable_handle: f64,
     options: f64,
 ) -> *mut Promise {
-    let promise = js_promise_new();
-    let r_id = stream_id(readable_handle);
+    // The option getters are JS and may move the readable (a GC object) and
+    // the options object: both are rooted across them, and every option is
+    // read before the locks are taken, in node's (and WebIDL's) order:
+    // preventAbort, preventCancel, preventClose, signal.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let readable = super::state::Held::new(&scope, stream_id(readable_handle));
+    let options = scope.root_nanbox_f64(options);
+    let prevent_abort = pipe_option_truthy(options.get_nanbox_f64(), b"preventAbort");
+    let prevent_cancel = pipe_option_truthy(options.get_nanbox_f64(), b"preventCancel");
+    let prevent_close = pipe_option_truthy(options.get_nanbox_f64(), b"preventClose");
+    let signal = scope.root_nanbox_f64(pipe_option_value(options.get_nanbox_f64(), b"signal"));
+    let signal = signal.get_nanbox_f64();
+    let r_id = readable.id();
     let w_id = stream_id(writable_handle);
-    let signal = pipe_option_value(options, b"signal");
+    let promise = js_promise_new();
 
     if signal.to_bits() != TAG_UNDEFINED && pipe_signal_ptr(signal).is_none() {
         reject_type_error(
@@ -806,9 +864,9 @@ pub unsafe extern "C" fn js_readable_stream_pipe_to(
 
     let mut state = PipeState {
         locks,
-        prevent_close: pipe_option_truthy(options, b"preventClose"),
-        prevent_abort: pipe_option_truthy(options, b"preventAbort"),
-        prevent_cancel: pipe_option_truthy(options, b"preventCancel"),
+        prevent_close,
+        prevent_abort,
+        prevent_cancel,
         signal,
         abort_listener: f64::from_bits(TAG_UNDEFINED),
     };
@@ -835,8 +893,10 @@ pub unsafe extern "C" fn js_readable_stream_pipe_to(
             state.abort_listener,
         );
         if perry_runtime::event_target_hook_slots::js_abort_signal_is_aborted(signal_ptr) != 0 {
+            // The abort and the cancel run JS: the returned promise is rooted.
+            let promise = scope.root_raw_mut_ptr(promise);
             readable_stream_pipe_to_aborted(listener, perry_runtime::closure::JsThis::UNDEFINED);
-            return promise;
+            return promise.get_raw_mut_ptr();
         }
     }
 
@@ -906,6 +966,46 @@ mod tests {
     }
 
     #[test]
+    fn pipe_locks_are_real_reader_and_writer_records_released_once() {
+        use crate::streams::state::{with_reader, with_writer, writer_exists};
+        let _serial = crate::streams::tests::serial_guard();
+        idalloc::test_reset_pools();
+        let readable = alloc_readable(0, 0, 0, 1.0);
+        let writable = alloc_writable(0, 0, 0, 1.0);
+        let locks = acquire_pipe_locks(readable, writable).unwrap();
+        assert_eq!(
+            with_reader(ReaderRef(locks.reader_id), |r| (r.stream_handle, r.locked)),
+            Some((readable, true))
+        );
+        assert_eq!(
+            with_writer(WriterRef(locks.writer_id), |w| (w.stream_handle, w.locked)),
+            Some((writable, true))
+        );
+        assert_eq!(
+            acquire_pipe_locks(readable, writable).err(),
+            Some("ReadableStream is locked")
+        );
+        release_pipe_locks(readable, writable, locks);
+        // A stale duplicate release (close-fulfilled then a late rejection)
+        // finds both released and retires nothing twice.
+        release_pipe_locks(readable, writable, locks);
+        assert_eq!(idalloc::test_pool_occurrences(locks.writer_id), 1);
+        // No wrapper of a pipe lock exists: release unlocks the reader object
+        // (its stream no longer names it) and drops the writer record, whose
+        // bare id sits in the quarantine.
+        assert_eq!(
+            with_reader(ReaderRef(locks.reader_id), |r| r.locked),
+            Some(false)
+        );
+        assert!(!writer_exists(WriterRef(locks.writer_id)));
+        assert!(rs_rec(RsRef(readable)).unwrap().reader_handle().is_none());
+        assert!(ws_rec(WsRef(writable)).unwrap().writer_handle.is_none());
+        // The live streams themselves stay out of the pools.
+        assert_eq!(idalloc::test_pool_occurrences(readable), 0);
+        assert_eq!(idalloc::test_pool_occurrences(writable), 0);
+    }
+
+    #[test]
     fn source_error_respects_prevent_abort() {
         let _serial = crate::streams::tests::serial_guard();
         for prevent_abort in [false, true] {
@@ -931,46 +1031,27 @@ mod tests {
             } else {
                 assert_eq!(perry_runtime::promise::js_promise_state(promise), 0);
                 assert_eq!(
-                    READABLE_STREAMS
-                        .lock()
-                        .unwrap()
-                        .get(&readable)
-                        .unwrap()
-                        .reader_handle,
+                    rs_rec(RsRef(readable)).as_deref().unwrap().reader_handle(),
                     Some(locks.reader_id)
                 );
                 assert_eq!(
-                    WRITABLE_STREAMS
-                        .lock()
-                        .unwrap()
-                        .get(&writable)
-                        .unwrap()
-                        .writer_handle,
+                    ws_rec(WsRef(writable)).as_deref().unwrap().writer_handle,
                     Some(locks.writer_id)
                 );
                 perry_runtime::promise::js_promise_run_microtasks();
                 assert_eq!(perry_runtime::promise::js_promise_state(promise), 2);
-                assert!(READABLE_STREAMS
-                    .lock()
+                assert!(rs_rec(RsRef(readable))
+                    .as_deref()
                     .unwrap()
-                    .get(&readable)
-                    .unwrap()
-                    .reader_handle
+                    .reader_handle()
                     .is_none());
-                assert!(WRITABLE_STREAMS
-                    .lock()
-                    .unwrap()
-                    .get(&writable)
+                assert!(ws_rec(WsRef(writable))
+                    .as_deref()
                     .unwrap()
                     .writer_handle
                     .is_none());
             }
-            let writable_state = WRITABLE_STREAMS
-                .lock()
-                .unwrap()
-                .get(&writable)
-                .unwrap()
-                .state;
+            let writable_state = ws_rec(WsRef(writable)).as_deref().unwrap().state;
             assert!(if prevent_abort {
                 writable_state == WritableState::Writable
             } else {
@@ -1005,38 +1086,24 @@ mod tests {
         perry_runtime::promise::js_promise_run_microtasks();
         assert_eq!(perry_runtime::promise::js_promise_state(promise), 0);
         assert_eq!(
-            READABLE_STREAMS
-                .lock()
-                .unwrap()
-                .get(&readable)
-                .unwrap()
-                .reader_handle,
+            rs_rec(RsRef(readable)).as_deref().unwrap().reader_handle(),
             Some(locks.reader_id)
         );
         assert_eq!(
-            WRITABLE_STREAMS
-                .lock()
-                .unwrap()
-                .get(&writable)
-                .unwrap()
-                .writer_handle,
+            ws_rec(WsRef(writable)).as_deref().unwrap().writer_handle,
             Some(locks.writer_id)
         );
 
         js_promise_resolve(action, f64::from_bits(TAG_UNDEFINED));
         perry_runtime::promise::js_promise_run_microtasks();
         assert_eq!(perry_runtime::promise::js_promise_state(promise), 2);
-        assert!(READABLE_STREAMS
-            .lock()
+        assert!(rs_rec(RsRef(readable))
+            .as_deref()
             .unwrap()
-            .get(&readable)
-            .unwrap()
-            .reader_handle
+            .reader_handle()
             .is_none());
-        assert!(WRITABLE_STREAMS
-            .lock()
-            .unwrap()
-            .get(&writable)
+        assert!(ws_rec(WsRef(writable))
+            .as_deref()
             .unwrap()
             .writer_handle
             .is_none());

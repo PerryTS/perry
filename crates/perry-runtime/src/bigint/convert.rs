@@ -1,15 +1,15 @@
 //! BigInt construction and conversion share the operator precision.
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_u64(value: u64) -> *mut BigIntHeader {
     bigint_alloc_integer(BigInt::from(value))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_i64(value: i64) -> *mut BigIntHeader {
     bigint_alloc_integer(BigInt::from(value))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_i128_parts(lo: u64, hi: i64) -> *mut BigIntHeader {
     bigint_alloc_integer(BigInt::from(
         (((hi as u64 as u128) << 64) | lo as u128) as i128,
@@ -33,7 +33,7 @@ static KEEP_JS_BIGINT_FROM_I128_PARTS: extern "C" fn(u64, i64) -> *mut BigIntHea
 ///
 /// The argument arrives NaN-boxed, so a real Number is a plain f64 while
 /// booleans/null/undefined/strings/bigints carry Perry tag bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
     use crate::value::JSValue;
     let jsval = JSValue::from_bits(value.to_bits());
@@ -143,7 +143,7 @@ pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
     bigint_alloc_integer(BigInt::from_f64(value).expect("finite integer"))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_string(data: *const u8, len: u32) -> *mut BigIntHeader {
     unsafe {
         let raw = std::str::from_utf8_unchecked(std::slice::from_raw_parts(data, len as usize));
@@ -181,7 +181,7 @@ pub(crate) fn parse_bigint_string(raw: &str) -> Result<Vec<u64>, ()> {
 }
 
 /// BN.js compatibility parser retains its permissive digit filtering.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_string_radix(
     data: *const u8,
     len: u32,
@@ -213,7 +213,7 @@ pub extern "C" fn js_bigint_from_string_radix(
     bigint_alloc_integer(if negative { -value } else { value })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_to_buffer(
     a: *const BigIntHeader,
     length: i32,
@@ -237,7 +237,7 @@ pub extern "C" fn js_bigint_to_buffer(
         .cast_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_to_f64(a: *const BigIntHeader) -> f64 {
     let value = bigint_integer(a);
     value.to_f64().unwrap_or(if value.is_negative() {
@@ -247,11 +247,11 @@ pub extern "C" fn js_bigint_to_f64(a: *const BigIntHeader) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_to_string(a: *const BigIntHeader) -> *mut crate::string::StringHeader {
     js_bigint_to_string_radix(a, 10)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_to_string_radix(
     a: *const BigIntHeader,
     radix: i32,
@@ -267,11 +267,11 @@ pub extern "C" fn js_bigint_to_string_radix(
     let text = bigint_integer(a).to_str_radix(radix);
     crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_print(a: *const BigIntHeader) {
     println!("{}n", bigint_integer(a));
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_error(_a: *const BigIntHeader) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_warn(_a: *const BigIntHeader) {}

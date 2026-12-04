@@ -1,7 +1,7 @@
 //! A private method or getter call selects the declaring brand's member, independently
 //! of the receiver's public prototype chain or the property's storage spelling.
-use crate::gen::Gen;
 use crate::model::*;
+use crate::r#gen::Gen;
 use perry_hir::Expr;
 
 impl Gen<'_> {

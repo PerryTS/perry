@@ -184,7 +184,9 @@ fn enqueue_payload(
         registry.pending.push_back(token_ptr as usize);
         publish_active_entries(&registry);
     }
-    crate::event_pump::js_notify_main_thread();
+    // Only the owner's pump settles it (`js_native_async_process_pending`):
+    // wake that agent (a broadcast when it has no loop route of its own).
+    crate::event_pump::notify_agent_work(token.owner_agent);
     return_status
 }
 
@@ -454,7 +456,7 @@ fn adopt_or_get_token_for_promise(promise: *mut Promise) -> *mut NativeAsyncComp
 /// (#9356 — drizzle/mysql2 transactions hanging once the nursery first
 /// filled). Malloc space is non-moving, so the address native code captured
 /// stays valid for the token's whole life.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_new(flags: u32) -> *mut NativeAsyncCompletion {
     let promise = super::js_promise_new_cross_thread();
     make_token_for_promise(promise, flags, true)
@@ -475,7 +477,7 @@ pub fn native_async_promise_has_token(promise: *mut Promise) -> bool {
 }
 
 /// Return the JS-visible Promise owned by a native async completion token.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_promise(
     token: *mut NativeAsyncCompletion,
 ) -> *mut Promise {
@@ -490,7 +492,7 @@ pub extern "C" fn js_native_async_completion_promise(
 }
 
 /// Resolve a native async token with already-encoded JSValue bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_resolve_bits(
     token: *mut NativeAsyncCompletion,
     bits: u64,
@@ -499,7 +501,7 @@ pub extern "C" fn js_native_async_completion_resolve_bits(
 }
 
 /// Reject a native async token with already-encoded JSValue bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_reject_bits(
     token: *mut NativeAsyncCompletion,
     bits: u64,
@@ -513,7 +515,7 @@ pub extern "C" fn js_native_async_completion_reject_bits(
 /// The bytes are copied before enqueueing so worker threads do not allocate
 /// Perry runtime values; Error allocation happens while draining on the main
 /// thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_reject_string(
     token: *mut NativeAsyncCompletion,
     data: *const u8,
@@ -539,13 +541,13 @@ pub extern "C" fn js_native_async_completion_reject_string(
 }
 
 /// Cancel a native async token, rejecting its Promise with the default reason.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_cancel(token: *mut NativeAsyncCompletion) -> i32 {
     enqueue_with_thread_policy(token, PendingPayload::cancel(), PERRY_NATIVE_ASYNC_OK)
 }
 
 /// Attach a JS native-handle value to a token for cleanup according to flags.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_attach_handle(
     token: *mut NativeAsyncCompletion,
     handle_bits: u64,
@@ -577,7 +579,7 @@ pub extern "C" fn js_native_async_completion_attach_handle(
 }
 
 /// Legacy shim: resolve the token associated with a Promise pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_resolve_promise_bits(
     promise: *mut Promise,
     bits: u64,
@@ -587,7 +589,7 @@ pub extern "C" fn js_native_async_completion_resolve_promise_bits(
 }
 
 /// Legacy shim: reject the token associated with a Promise pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_completion_reject_promise_bits(
     promise: *mut Promise,
     bits: u64,
@@ -597,15 +599,33 @@ pub extern "C" fn js_native_async_completion_reject_promise_bits(
 }
 
 /// Drain queued native async completions on the main thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_process_pending() -> i32 {
     let pending: Vec<usize> = {
         let mut registry = crate::gc::lock_gc_root_registry(registry());
+        // Only this agent's completions (#11433, as the stdlib queues do): a
+        // token's Promise and its reactions live in the heap of the agent that
+        // created it, so a Worker's pump settling the main program's token ran
+        // the main program's continuation on the Worker's thread (an Android
+        // app's Play Billing promise, settled by its chess-engine Worker, read
+        // the main module's globals there and crashed). Foreign tokens stay
+        // queued for their owner's pump.
         #[cfg(not(test))]
         {
-            let drained = registry.pending.drain(..).collect();
+            let agent = crate::agent::current_agent();
+            let mut owned = Vec::new();
+            let mut foreign = VecDeque::new();
+            while let Some(token_ptr) = registry.pending.pop_front() {
+                let token = unsafe { &*(token_ptr as *const NativeAsyncCompletion) };
+                if token.owner_agent == agent {
+                    owned.push(token_ptr);
+                } else {
+                    foreign.push_back(token_ptr);
+                }
+            }
+            registry.pending = foreign;
             publish_active_entries(&registry);
-            drained
+            owned
         }
         #[cfg(test)]
         {
@@ -707,7 +727,7 @@ pub extern "C" fn js_native_async_process_pending() -> i32 {
 /// process hangs after the awaited settlement already happened. Calling this right after the
 /// synchronous settle removes the orphaned token (mirroring the cleanup
 /// `js_native_async_process_pending` performs) so the event loop can drain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_drop_promise_token(promise: *mut Promise) {
     if promise.is_null() {
         return;
@@ -724,7 +744,7 @@ pub extern "C" fn js_native_async_drop_promise_token(promise: *mut Promise) {
 }
 
 /// Return 1 while there are live or queued native async completions.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_async_has_active() -> i32 {
     #[cfg(not(test))]
     let has_active = {

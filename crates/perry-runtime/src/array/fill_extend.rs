@@ -3,7 +3,7 @@
 //!
 //! Split out of `indexing.rs` (which owns the per-element get/set paths these
 //! fall back to) to keep that file under the 2000-line cap. Every entry point
-//! here is `#[no_mangle] extern "C"` and reached by emitted code only — the
+//! here is `#[unsafe(no_mangle)] extern "C"` and reached by emitted code only — the
 //! declarations live in `perry-codegen/src/runtime_decls/arrays.rs` and the
 //! loop-pattern lowering in `perry-codegen/src/stmt/loops.rs`.
 
@@ -19,7 +19,7 @@ use std::ptr;
 /// falling back to the ordinary extending setter. The fast path is restricted
 /// to dense writes from index 0 through `end - 1`, so the resulting live
 /// payload is entirely numeric and can be marked raw-f64 / pointer-free once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_fill_f64_const_extend(
     arr: *mut ArrayHeader,
     end: u32,
@@ -100,7 +100,7 @@ pub extern "C" fn js_array_fill_f64_const_extend(
 /// If the receiver is exotic (frozen/sealed/descriptors/etc.), the fallback
 /// re-reads `.length` on every iteration so it preserves the source loop's
 /// observable behavior when setters mutate array length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_fill_f64_const_len_extend(
     arr: *mut ArrayHeader,
     value: f64,
@@ -132,7 +132,7 @@ pub extern "C" fn js_array_fill_f64_const_len_extend(
 
 /// Bulk numeric dense fill for compiler-proven trivial loops:
 /// `for (let i = 0; i < end; i++) arr[i] = i`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_fill_f64_iota_extend(
     arr: *mut ArrayHeader,
     end: u32,
@@ -204,7 +204,7 @@ pub extern "C" fn js_array_fill_f64_iota_extend(
 /// If the receiver is exotic (frozen/sealed/descriptors/etc.), the fallback
 /// re-reads `.length` on every iteration so it preserves the source loop's
 /// observable behavior when setters mutate array length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_fill_f64_iota_len_extend(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let arr = clean_arr_ptr_mut(arr);
     let end = js_array_length(arr);

@@ -90,7 +90,7 @@ const PRIVATE_TEMPLATE_BITS: usize = 1 << 16;
 ///
 /// Exported: a compiled private-access site tests its template's bit inline
 /// before it trusts its cached ShapeId (codegen `emit_private_site_guard`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_PRIVATE_TEMPLATE_EVALUATED: [std::sync::atomic::AtomicU64;
     PRIVATE_TEMPLATE_BITS / 64] =
     [const { std::sync::atomic::AtomicU64::new(0) }; PRIVATE_TEMPLATE_BITS / 64];
@@ -547,7 +547,7 @@ fn private_field_site_check(
 /// (#11791): the brand check, then the by-name read of the field's storage
 /// key `key` (a heap string), which also resolves a fresh evaluation's
 /// storage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_field_site_get(
     obj: f64,
     brand_owner: f64,
@@ -581,7 +581,7 @@ pub extern "C" fn js_private_field_site_get(
 /// (#11791): the brand check, then the PutValue of the storage key `key`,
 /// which stores into the field (or into a fresh evaluation's storage).
 /// Returns `value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_field_site_set(
     obj: f64,
     brand_owner: f64,
@@ -625,7 +625,7 @@ pub extern "C" fn js_private_field_site_set(
 /// `op` 0/1) that owns a per-site cache word (#10501). A field access records
 /// no hint when no fresh evaluation is involved, so a cache hit returns the
 /// receiver with no other effect; everything else is `js_private_guard`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_guard_site(
     obj: f64,
     brand_owner: f64,
@@ -678,7 +678,7 @@ pub extern "C" fn js_private_guard_site(
 
 /// Brand + initialized check for the receiver of a compiled instance
 /// `recv.#m(args)`; returns the receiver to call on or throws `TypeError`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_method_guard(
     obj: f64,
     brand_owner: f64,
@@ -716,7 +716,7 @@ const PRIVATE_CALL_SITE_REST: u64 = 1 << 33;
 /// Call the declaring class's private method `name` on an already-guarded
 /// receiver, with the lexical private-name environment the by-name path
 /// established for it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_private_method_call(
     receiver: f64,
     brand_owner: f64,

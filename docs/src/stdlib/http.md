@@ -30,6 +30,13 @@ Supported on `ServerResponse`: `.statusCode` (get/set),
 `.on('finish'|'close', cb)`. Auto Content-Length on `.end()` when no
 `Transfer-Encoding` was set.
 
+`createServer({ ServerResponse: MyResponse }, handler)` constructs each HTTP/1
+response from that class. The `IncomingMessage` option is not supported yet.
+
+`server.on('clientError', (error, socket) => …)` receives parse failures
+(`HPE_*`), `ERR_HTTP_REQUEST_TIMEOUT` and socket errors, and owns the socket.
+Without a listener the server answers 400, 408 or 431 and closes.
+
 ### Live request and response prototypes
 
 HTTP/1 handler arguments inherit from `http.IncomingMessage.prototype` and
@@ -206,8 +213,15 @@ so its framing, `permessage-deflate`, close handshake and the
 `handleUpgrade`) are the package's own code running over Perry's `node:http`
 and `node:net`.
 
-The global `WebSocket` (no import) is Perry's native client, served by
-`perry-ext-ws`.
+The global `WebSocket` (no import) is the WHATWG client Node exposes, with
+its connection served by `perry-ext-ws`: an `EventTarget` that fires `open`,
+`message` (a `MessageEvent`), `error` and `close` (a `CloseEvent`) to both
+`on*` handlers and `addEventListener` listeners, with `url`, `protocol`,
+`extensions`, `readyState`, `bufferedAmount` (payload bytes not yet written),
+`binaryType` (binary messages arrive as a `Blob`, or as an `ArrayBuffer` after
+`binaryType = "arraybuffer"`), `send()` and `close(code, reason)`. The
+`ws`-style `.on()` / `.ping()` / `.terminate()` methods belong to the npm
+package's `WebSocket`, not to the global.
 
 ## AWS S3 / S3-Compatible Object Storage
 

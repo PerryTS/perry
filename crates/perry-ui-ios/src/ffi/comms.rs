@@ -8,7 +8,7 @@ use crate::*;
 // Native iOS WebSocket (bypasses tokio which doesn't work on iOS)
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_connect(url_ptr: i64) -> f64 {
     // Log to file for debugging (Perry GUI apps don't show stderr)
     use std::io::Write;
@@ -28,7 +28,7 @@ pub extern "C" fn hone_ws_connect(url_ptr: i64) -> f64 {
     }
     websocket::connect(url_ptr as *const u8)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_connect(url_nanboxed: f64) -> f64 {
     // Wrapper called with f64 NaN-boxed string — extract pointer
     let ptr = perry_runtime::js_get_string_pointer_unified(url_nanboxed);
@@ -47,48 +47,48 @@ pub extern "C" fn __wrapper_hone_ws_connect(url_nanboxed: f64) -> f64 {
     hone_ws_connect(ptr)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_is_open(handle: f64) -> f64 {
     websocket::is_open(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_is_open(handle: f64) -> f64 {
     websocket::is_open(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_send(handle: f64, msg_ptr: i64) {
     websocket::send(handle, msg_ptr as *const u8)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_send(handle: f64, msg_nanboxed: f64) {
     let ptr = perry_runtime::js_get_string_pointer_unified(msg_nanboxed);
     hone_ws_send(handle, ptr)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_receive(handle: f64) -> f64 {
     websocket::receive(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_receive(handle: f64) -> f64 {
     websocket::receive(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_message_count(handle: f64) -> f64 {
     websocket::message_count(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_message_count(handle: f64) -> f64 {
     websocket::message_count(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_ws_close(handle: f64) {
     websocket::close(handle)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_close(handle: f64) {
     websocket::close(handle)
 }
@@ -97,13 +97,13 @@ pub extern "C" fn __wrapper_hone_ws_close(handle: f64) {
 // Full GTK4 implementation in perry-ui-gtk4. Present here so cross-platform
 // code that calls showToast / setText links on iOS targets.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}
 
 /// `Text(content, id)`: register the label under `id` so `state.set(...)`
 /// (lowered to `setText(id, …)`) can find it. Port of the macOS fix for
 /// #599; the iOS stub ignored the id, so no state-bound text ever updated.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_create_with_id(text_ptr: i64, id_ptr: i64) -> i64 {
     let handle = crate::ffi::widgets_basic::perry_ui_text_create(text_ptr);
     if id_ptr != 0 {
@@ -115,7 +115,7 @@ pub extern "C" fn perry_ui_text_create_with_id(text_ptr: i64, id_ptr: i64) -> i6
 }
 
 /// `setText(id, value)`: direct C-ABI entry point (port of macOS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_set_text(id_ptr: i64, value_ptr: i64) {
     if id_ptr == 0 {
         return;
@@ -137,72 +137,72 @@ pub extern "C" fn perry_ui_set_text(id_ptr: i64, value_ptr: i64) {
 // resolve to at link time.
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_create_player(url_ptr: i64) -> i64 {
     media_playback::create_player(url_ptr as *const u8)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_play(handle: f64) {
     media_playback::play(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_pause(handle: f64) {
     media_playback::pause(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_stop(handle: f64) {
     media_playback::stop(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_seek(handle: f64, seconds: f64) {
     media_playback::seek(handle, seconds);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_volume(handle: f64, volume: f64) {
     media_playback::set_volume(handle, volume);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_rate(handle: f64, rate: f64) {
     media_playback::set_rate(handle, rate);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_current_time(handle: f64) -> f64 {
     media_playback::get_current_time(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_duration(handle: f64) -> f64 {
     media_playback::get_duration(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_state(handle: f64) -> i64 {
     media_playback::get_state(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_is_playing(handle: f64) -> f64 {
     media_playback::is_playing(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_on_state_change(handle: f64, closure: f64) {
     media_playback::on_state_change(handle, closure);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_on_time_update(handle: f64, closure: f64) {
     media_playback::on_time_update(handle, closure);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_now_playing(
     handle: f64,
     title_ptr: i64,
@@ -219,7 +219,7 @@ pub extern "C" fn perry_media_set_now_playing(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_destroy(handle: f64) {
     media_playback::destroy(handle);
 }
@@ -228,12 +228,12 @@ pub extern "C" fn perry_media_destroy(handle: f64) {
 // AttributedText (Issue #710)
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
     widgets::attributed_text::create()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_append(
     handle: i64,
     text_ptr: i64,
@@ -260,7 +260,7 @@ pub extern "C" fn perry_ui_attributed_text_append(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_clear(handle: i64) {
     widgets::attributed_text::clear(handle);
 }

@@ -23,6 +23,7 @@ pub mod network;
 pub mod notifications;
 pub mod pointer;
 pub mod screenshot;
+pub mod share;
 pub mod state;
 pub mod websocket;
 pub mod widgets;
@@ -39,7 +40,7 @@ mod ffi;
 // geisterhand glue (`app.rs` registration + `geisterhand_style.rs` dispatch)
 // relies on this; without it the `geisterhand` feature build fails with E0425
 // "cannot find ... in the crate root" (issue #1311). Linker-visible
-// `#[no_mangle]` symbols are unaffected; this is purely Rust path resolution.
+// `#[unsafe(no_mangle)]` symbols are unaffected; this is purely Rust path resolution.
 pub use ffi::camera::*;
 pub use ffi::comms::*;
 pub use ffi::dialogs_lifecycle::*;

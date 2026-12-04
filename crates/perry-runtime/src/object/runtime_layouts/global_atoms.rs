@@ -11,13 +11,16 @@ use super::*;
 macro_rules! global_atom {
     ($string:ident, $atom:ident, $name:literal, $image_export:literal, $atom_export:literal) => {
         #[used(linker)]
-        #[cfg_attr(target_vendor = "apple", link_section = "__TEXT,__perry_strings")]
-        #[cfg_attr(target_os = "windows", link_section = ".perrystr$m")]
+        #[cfg_attr(
+            target_vendor = "apple",
+            unsafe(link_section = "__TEXT,__perry_strings")
+        )]
+        #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
         #[cfg_attr(
             not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-            link_section = "perry_strings"
+            unsafe(link_section = "perry_strings")
         )]
-        #[export_name = $image_export]
+        #[unsafe(export_name = $image_export)]
         static $string: ImageString<{ $name.len() + 1 }> =
             image_bytes(concat!($name, "\0").as_bytes());
         wasm_string_image!($string);
@@ -25,7 +28,7 @@ macro_rules! global_atom {
         // GLOBAL_OBJECT layout index (compile-time placed) is where the
         // agent's atom table finds it (`builtin_global_atom` at a miss).
         #[used(linker)]
-        #[export_name = $atom_export]
+        #[unsafe(export_name = $atom_export)]
         pub(crate) static $atom: StaticAtom = StaticAtom {
             hash: atom_hash($name.as_bytes()),
             string: std::ptr::addr_of!($string.string),
@@ -996,6 +999,41 @@ global_atom!(
     "perry_image_literal_0_5265616461626c6553747265616d42594f4252657175657374",
     "perry_atom_5265616461626c6553747265616d42594f4252657175657374"
 );
+global_atom!(
+    G133,
+    GA133,
+    "CloseEvent",
+    "perry_image_literal_0_436c6f73654576656e74",
+    "perry_atom_436c6f73654576656e74"
+);
+global_atom!(
+    G134,
+    GA134,
+    "ErrorEvent",
+    "perry_image_literal_0_4572726f724576656e74",
+    "perry_atom_4572726f724576656e74"
+);
+global_atom!(
+    G135,
+    GA135,
+    "WritableStreamDefaultController",
+    "perry_image_literal_0_5772697461626c6553747265616d44656661756c74436f6e74726f6c6c6572",
+    "perry_atom_5772697461626c6553747265616d44656661756c74436f6e74726f6c6c6572"
+);
+global_atom!(
+    G136,
+    GA136,
+    "WritableStreamDefaultWriter",
+    "perry_image_literal_0_5772697461626c6553747265616d44656661756c74577269746572",
+    "perry_atom_5772697461626c6553747265616d44656661756c74577269746572"
+);
+global_atom!(
+    G137,
+    GA137,
+    "TransformStreamDefaultController",
+    "perry_image_literal_0_5472616e73666f726d53747265616d44656661756c74436f6e74726f6c6c6572",
+    "perry_atom_5472616e73666f726d53747265616d44656661756c74436f6e74726f6c6c6572"
+);
 
 // The global object's own builtin keys in their enumeration (populate) order,
 // each with its attribute byte: 2 = writable, configurable (not enumerable);
@@ -1062,7 +1100,10 @@ runtime_layout!(GLOBAL_OBJECT, 0x5254_0012, 0, crate::object::layout_desc::LAYOU
     GA131 => 2,
     GA132 => 2,
     GA49 => 2,
+    GA135 => 2,
+    GA136 => 2,
     GA50 => 2,
+    GA137 => 2,
     GA51 => 2,
     GA52 => 2,
     GA53 => 2,
@@ -1076,6 +1117,8 @@ runtime_layout!(GLOBAL_OBJECT, 0x5254_0012, 0, crate::object::layout_desc::LAYOU
     GA61 => 2,
     GA62 => 2,
     GA127 => 2,
+    GA133 => 2,
+    GA134 => 2,
     GA63 => 2,
     GA64 => 2,
     GA65 => 2,
@@ -1152,10 +1195,20 @@ pub(crate) fn builtin_global_atom(name: &[u8], hash: u64) -> Option<*const Strin
     builtin_global_key(name, hash).map(|(_, string)| string)
 }
 
-/// The inline slot of the global object's declared key `name`: its position
-/// in the static layout, which gives every declared key one slot in
-/// declaration order. `None` for a name the layout does not declare.
+/// The inline slot of the global object's declared key `name`: its declared
+/// position (`perry_abi::REALM_GLOBAL_KEYS`, the one declaration the compiler
+/// reads too), which the static layout gives it (a test checks every
+/// position against the layout's own key list). `None` for a name the realm
+/// does not declare.
 pub(crate) fn builtin_global_slot(name: &str) -> Option<usize> {
+    crate::codegen_abi::realm_global_position(name).map(|pos| pos as usize)
+}
+
+/// The position of the layout's own key `name` (its index lookup): the
+/// layout side of the check that [`builtin_global_slot`]'s declaration is
+/// the layout's order.
+#[cfg(test)]
+pub(crate) fn builtin_global_layout_position(name: &str) -> Option<usize> {
     let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
     builtin_global_key(name.as_bytes(), hash).map(|(pos, _)| pos as usize)
 }

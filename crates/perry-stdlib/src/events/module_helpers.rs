@@ -43,7 +43,7 @@ extern "C" fn events_abort_listener_dispose(
 
 /// `events.addAbortListener(signal, listener)` — attach listener to AbortSignal
 /// and return a disposable-shaped object whose `Symbol.dispose` unregisters it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_events_add_abort_listener(signal: f64, listener: f64) -> i64 {
     use perry_runtime::closure::js_closure_alloc;
 
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn js_events_add_abort_listener(signal: f64, listener: f64
 
 /// `events.getEventListeners(emitter, eventName)` — alias for
 /// `emitter.listeners(eventName)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_events_get_event_listeners(
     target_value: f64,
     event_name_ptr: *const StringHeader,
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn js_events_get_event_listeners(
 
 /// `events.listenerCount(emitter, eventName)` — alias for
 /// `emitter.listenerCount(eventName)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_events_listener_count(
     target_value: f64,
     event_name_ptr: *const StringHeader,
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn js_events_listener_count(
 }
 
 /// `events.getMaxListeners(emitter)` — alias.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_events_get_max_listeners(target_value: f64) -> f64 {
     // AbortSignal: Node's default EventTarget listener cap. Perry stores no
     // per-signal override (`setMaxListeners` below is an accepted no-op), so
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn js_events_get_max_listeners(target_value: f64) -> f64 {
 /// `events.setMaxListeners(n, ...targets)` — codegen passes the varargs
 /// target list as a Perry array of EventEmitter handles and EventTarget
 /// object pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_events_set_max_listeners(
     n: f64,
     handles_ptr: *const ArrayHeader,
@@ -232,7 +232,7 @@ pub unsafe extern "C" fn js_events_set_max_listeners(
 }
 
 /// Legacy `events.init()` no-op export retained for Node surface parity.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_events_init() -> f64 {
     undefined_value()
 }
@@ -267,7 +267,7 @@ unsafe fn event_name_header(value: f64) -> *const StringHeader {
 /// and the arm in `nm_dispatch_events` that calls this. `init` and
 /// `EventEmitterAsyncResource` are deliberately absent — perry-runtime answers
 /// those itself without needing stdlib.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_events_native_dispatch(
     method: *const u8,
     method_len: usize,

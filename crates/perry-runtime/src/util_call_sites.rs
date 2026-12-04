@@ -157,7 +157,7 @@ fn call_site_object(index: i32) -> *mut crate::object::ObjectHeader {
     obj
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_get_call_sites(frame_count_or_options: f64, options: f64) -> f64 {
     let (frame_count, _options) = resolve_args(frame_count_or_options, options);
     let mut out = crate::array::js_array_alloc(frame_count as u32);

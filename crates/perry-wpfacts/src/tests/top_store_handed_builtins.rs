@@ -3,7 +3,10 @@
 //! object was handed to unknown code (`SharedWrite::Handed`), or the global
 //! object was (`Model::global_in_top`: unknown code then reaches every
 //! built-in by name). Interpreted code holds the global object
-//! (`Function('return this')()`), so dynamic code that may run hands it.
+//! (`Function('return this')()`), but a built-in object it hands back that
+//! the program then writes is the program's design flaw (owner rule
+//! 2026-11-29): with dynamic code that may run, a program store into ⊤
+//! still writes no built-in object.
 //! node: with nothing handed, `unknown.take` cannot reach `console`,
 //! `String.prototype` or `Object`; each program below prints what the
 //! model predicts.
@@ -15,7 +18,7 @@ const PRE: &str = r#"
     class A { zz = 1; }
     class M { m(o: any) { return o.zz; } }
     class N { inner: any = new M(); }
-    const unknown: any = (globalThis as any)[process.argv[2]];
+    declare function hostValue(): any; const unknown: any = hostValue;
     unknown.take(function (arr: any, kk: any) { arr[kk] = 1; });
 "#;
 
@@ -90,47 +93,95 @@ fn a_top_store_writes_no_builtin_object_nothing_handed() {
     check(None, "", "", true);
 }
 
-/// The object handed to unknown code before the lookup: written.
+/// The object handed to unknown code before the lookup: P-N1 (owner 2026-11-23): a value the analysis does not model is never a
+/// built-in prototype, a built-in constructor or the global object, so the
+/// store into ⊤ (`arr[kk] = 1`) writes no built-in object, handed or not
+/// (dynamic code that may run as well).
 #[test]
-fn a_builtin_object_handed_first_is_written_by_a_top_store() {
+fn a_builtin_object_handed_first_is_not_written_by_a_top_store() {
     for c in cases() {
         let hand = format!("unknown.take2({});", c.hand);
         let src = format!("{PRE}{hand}\n{}", c.body);
         let pf = facts(&src);
-        assert!(!proven(&pf, c.key), "{}: {src}\n{}", c.what, pf.dump_text());
+        // `Object` handed on keeps its members too (owner premise
+        // 2026-11-19, rule R1): `v.inner` is exact on every arm.
+        assert!(proven(&pf, c.key), "{}: {src}\n{}", c.what, pf.dump_text());
     }
 }
 
-/// Handed after the lookup was solved: the parked lookup runs again
-/// (`note_handed_to_unknown`).
+/// Handed after the lookup was solved: P-N1 (owner 2026-11-23): a value the analysis does not model is never a
+/// built-in prototype, a built-in constructor or the global object, so the
+/// store into ⊤ (`arr[kk] = 1`) writes no built-in object, handed or not
+/// (dynamic code that may run as well).
 #[test]
-fn a_builtin_object_handed_after_the_lookup_is_written_by_a_top_store() {
+fn a_builtin_object_handed_after_the_lookup_is_not_written_by_a_top_store() {
     for c in cases() {
         let hand = format!("unknown.take2({});", c.hand);
         let src = format!("{PRE}{}\n{hand}", c.body);
         let pf = facts(&src);
-        assert!(!proven(&pf, c.key), "{}: {src}\n{}", c.what, pf.dump_text());
+        // `Object` handed on keeps its members too (owner premise
+        // 2026-11-19, rule R1): `v.inner` is exact on every arm.
+        assert!(proven(&pf, c.key), "{}: {src}\n{}", c.what, pf.dump_text());
     }
 }
 
-/// The global object handed: every built-in object is in reach by name.
+/// The global object handed: P-N1 (owner 2026-11-23): a value the analysis does not model is never a
+/// built-in prototype, a built-in constructor or the global object, so the
+/// store into ⊤ (`arr[kk] = 1`) writes no built-in object, handed or not
+/// (dynamic code that may run as well).
 #[test]
-fn the_global_object_handed_puts_every_builtin_in_reach_of_a_top_store() {
-    check(None, "unknown.take2(globalThis);", "", false);
-    check(None, "", "unknown.take2(globalThis);", false);
+fn the_global_object_handed_puts_no_builtin_in_reach_of_a_top_store() {
+    check(None, "unknown.take2(globalThis);", "", true);
+    check(None, "", "unknown.take2(globalThis);", true);
 }
 
 /// Dynamic code that may run holds the global object
-/// (`interpreted_code_runs` sets `global_in_top`): each source alone.
+/// (`interpreted_code_runs` sets `global_in_top`), but interpreted code is
+/// never a reason to weaken a fact (owner rule 2026-11-29): a built-in
+/// object it hands the program is no target of the program's store into ⊤.
+/// Each source alone. (Was: every built-in object in reach, no arm proven.)
+/// A direct eval is the control: it runs in the module's scope (ECMA-262
+/// 19.2.1.1 PerformEval, the caller's environment; `js_eval_in_scope`), so
+/// it reaches `o` and `v` themselves and keeps their fields open, with or
+/// without the store into ⊤.
 #[test]
-fn dynamic_code_puts_every_builtin_in_reach_of_a_top_store() {
-    for d in [
-        "new Function(process.argv[4])();",
-        "eval(process.argv[4]);",
-        "(0, eval)(process.argv[4]);",
+fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
+    for (d, scope) in [
+        ("new Function(process.argv[4])();", false),
+        ("eval(process.argv[4]);", true),
+        ("(0, eval)(process.argv[4]);", false),
     ] {
-        check(Some(interp_cfg), d, "", false);
-        check(Some(interp_cfg), "", d, false);
+        for (before, after) in [(d, ""), ("", d)] {
+            for c in cases() {
+                let src = format!("{PRE}{before}\n{}\n{after}", c.body);
+                let pf = facts_with(&src, interp_cfg());
+                assert_eq!(
+                    proven(&pf, c.key),
+                    !scope,
+                    "{}: {src}\n{}",
+                    c.what,
+                    pf.dump_text()
+                );
+            }
+        }
+    }
+}
+
+/// Interpreted code replaces no member of a builtin namespace (owner rule
+/// 2026-11-29): with no store into ⊤, `console.warn(o)` calls the host's
+/// `warn`, which hands `o` to no one. The call lowers onto the global
+/// sentinel; its member is `console`'s, not the global object's key `warn`
+/// that interpreted code may write (`PROGRAM_GLOBAL_KEY`). (Was: `o`
+/// escaped as an argument of `Other.warn`, which unknown code may have
+/// replaced.)
+#[test]
+fn interpreted_code_replaces_no_console_member() {
+    let pre = PRE.replace("arr[kk] = 1;", "");
+    let c = cases().into_iter().find(|c| c.what == "console.warn").unwrap();
+    for d in ["new Function(process.argv[4])();", "(0, eval)(process.argv[4]);"] {
+        let src = format!("{pre}{d}\n{}\n", c.body);
+        let pf = facts_with(&src, interp_cfg());
+        assert!(proven(&pf, c.key), "{src}\n{}", pf.dump_text());
     }
 }
 
@@ -153,11 +204,15 @@ fn the_folded_global_object_is_handed_only_when_given() {
 /// A sloppy function unknown code calls with a nullish `this` sees the
 /// global object (`sloppy_this`); handing that on hands the global object.
 #[test]
-fn a_sloppy_this_handed_on_puts_every_builtin_in_reach() {
+fn a_sloppy_this_handed_on_puts_no_builtin_in_reach() {
+    // P-N1 (owner 2026-11-23): a value the analysis does not model is never a
+    // built-in prototype, a built-in constructor or the global object, so the
+    // store into ⊤ (`arr[kk] = 1`) writes no built-in object, handed or not
+    // (dynamic code that may run as well).
     check(
         None,
         "unknown.take3(function (this: any) { unknown.take2(this); });",
         "",
-        false,
+        true,
     );
 }

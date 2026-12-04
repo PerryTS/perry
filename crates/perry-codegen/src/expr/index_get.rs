@@ -241,14 +241,7 @@ fn runtime_key_may_expose_typed_array_backing_buffer(index: &Expr) -> bool {
 }
 
 fn is_async_dispose_symbol_index(index: &Expr) -> bool {
-    let Expr::SymbolFor(symbol_name) = index else {
-        return false;
-    };
-    match symbol_name.as_ref() {
-        Expr::String(name) => name == "@@__perry_wk_asyncDispose",
-        Expr::WtfString(name) => name.as_slice() == b"@@__perry_wk_asyncDispose",
-        _ => false,
-    }
+    matches!(index, Expr::WellKnownSymbol("asyncDispose"))
 }
 
 /// True when `object` evaluates to a constructor function object or flagged
@@ -776,7 +769,7 @@ pub(crate) fn lower_unknown_local_index_get_for_number_context(
     // read — leave it to `lower`'s dedicated routes.
     let index_is_static_string_or_symbol = matches!(
         index.as_ref(),
-        Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_)
+        Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_)
     ) || is_string_expr(ctx, index)
         || super::compare::is_proven_symbol_expr(ctx, index);
     if index_is_static_string_or_symbol {
@@ -895,6 +888,13 @@ fn lower_bounded_array_index_get_checked(
     // sort/precise-*). A null `ArrayHeader.named` proves there is none.
     let has_named = crate::expr::array_proto_guard::emit_array_has_named_layout(blk, &arr_handle);
     let needs_slow = blk.or(I1, &needs_slow, &has_named);
+    // The loop bounds the key by the length only: a holey Array's length may
+    // pass its store (`new Array(k)` past the dense bound, #15608).
+    let header_ptr = blk.inttoptr(I64, &arr_handle);
+    let capacity_ptr = blk.gep(I8, &header_ptr, &[(I64, "4")]);
+    let capacity = blk.load(I32, &capacity_ptr);
+    let past_store = blk.icmp_uge(I32, idx_i32, &capacity);
+    let needs_slow = blk.or(I1, &needs_slow, &past_store);
     ctx.block().cond_br(&needs_slow, &lazy_label, &fast_label);
 
     ctx.current_block = lazy_idx;
@@ -957,6 +957,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
     if let Some(v) = lower_for_in_key(ctx, expr)? {
+        return Ok(v);
+    }
+    if let Some(v) = super::logical_collections::for_in_slot::lower_slot_read(ctx, expr)? {
         return Ok(v);
     }
     if let Some(floor) = super::rest_elems::read_floor(ctx, expr) {
@@ -1447,7 +1450,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // keys keep their dedicated interned-handle / symbol routes below.
             let index_is_static_string_or_symbol = matches!(
                 index.as_ref(),
-                Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_)
+                Expr::String(_)
+                    | Expr::WtfString(_)
+                    | Expr::SymbolFor(_)
+                    | Expr::WellKnownSymbol(_)
             ) || is_string_expr(ctx, index)
                 || super::compare::is_proven_symbol_expr(ctx, index);
             // #7854 recovered a receiver's declared array type for a LOCAL
@@ -2093,6 +2099,15 @@ fn lower_for_in_key(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<String>> 
     } else {
         let d = lower_expr(ctx, index)?;
         ctx.block().fptosi(DOUBLE, &d, I64)
+    };
+    // DYNP2 R3: plus the loop's key offset (nonzero only for in-place keys of
+    // an attributed list, which keeps words before its elements).
+    let i = match ctx.for_in.key_offs.get(k).cloned() {
+        Some(off_slot) => {
+            let off = ctx.block().load(I64, &off_slot);
+            ctx.block().add(I64, &i, &off)
+        }
+        None => i,
     };
     let arr = crate::expr::helpers::unbox_to_i64(ctx.block(), &keys_v);
     let arr_p = ctx.block().inttoptr(I64, &arr);

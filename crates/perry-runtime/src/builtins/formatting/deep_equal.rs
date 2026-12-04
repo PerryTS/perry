@@ -75,7 +75,7 @@ pub(crate) fn js_util_deep_strict_equal_bool(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_is_deep_strict_equal(left: f64, right: f64) -> f64 {
     let equal = js_util_deep_strict_equal_bool(left, right, 0, false);
     f64::from_bits(crate::value::JSValue::bool(equal).bits())

@@ -76,7 +76,7 @@ fn program_store_over_declared_member_is_read() {
 /// K3 (control): a computed key the realm does not declare on the module
 /// object reads ⊤.
 #[test]
-fn computed_key_on_module_object_reads_top() {
+fn computed_key_on_module_object_reads_its_declared_members() {
     let pf = facts(&format!(
         r#"{PRELUDE}
         function enable(k: string) {{
@@ -88,14 +88,27 @@ fn computed_key_on_module_object_reads_top() {
         export const keep = 1;
     "#
     ));
-    assert!(site(&pf, "q").top, "{}", pf.dump_text());
+    // REALMVAL (cliff 285e2f45a5 / 917078d93f): a module object holds exactly its
+    // declared members, so a computed key reads one of them or undefined, not ⊤.
+    assert!(!site(&pf, "q").top, "{}", pf.dump_text());
 }
 
-/// S1 (soundness): `module._cache`, `http.globalAgent.sockets` and
-/// `util.inspect.colors` are runtime-owned data objects the realm now
-/// declares. A program object stored into one is reachable from the runtime
-/// and other modules, so it must still escape. C is the control: the same
-/// shape stored into a plain local object stays unescaped.
+/// S1 (soundness): `http.globalAgent.sockets` and `util.inspect.colors`
+/// are runtime-owned data objects the realm now declares. A program object
+/// stored into one is reachable from the runtime and other modules, so it
+/// must still escape. C is the control: the same shape stored into a plain
+/// local object stays unescaped.
+///
+/// A, stored into `module._cache`, does NOT escape (REQFALL1/REQFALL3):
+/// `_cache` is the program's `require.cache` (`loads.rs`, node module
+/// objects), and by the runtime-contract premise (owner 2026-11-23: the
+/// runtime acts on a handed value only per its builtin contract) the
+/// runtime touches a record there only as `module_require.rs` does: a
+/// computed require reads its `exports` (`cached_record`) and links it
+/// (`link_parent`: `parent`, the parent's `children`), all modelled
+/// (`builtins::cjs_linked`, `require_by_spec`). The exact behaviour is
+/// pinned in `sync_require.rs`
+/// (`a_cached_record_is_required_and_linked_by_the_runtime`).
 #[test]
 fn object_stored_into_runtime_owned_data_object_escapes() {
     let pf = facts(&format!(
@@ -114,10 +127,10 @@ fn object_stored_into_runtime_owned_data_object_escapes() {
         export const keep = 1;
     "#
     ));
-    for t in ["A", "B"] {
-        assert!(tmpl(&pf, t).escape.is_some(), "{t}\n{}", pf.dump_text());
+    assert!(tmpl(&pf, "B").escape.is_some(), "B\n{}", pf.dump_text());
+    for t in ["A", "C"] {
+        assert!(tmpl(&pf, t).escape.is_none(), "{t}\n{}", pf.dump_text());
     }
-    assert!(tmpl(&pf, "C").escape.is_none(), "{}", pf.dump_text());
 }
 
 /// R2 (main: the HIR fold `new inspector.Session()` is a receiver-less

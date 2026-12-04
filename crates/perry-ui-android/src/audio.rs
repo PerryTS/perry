@@ -61,7 +61,7 @@ fn meter_process(samples: &[f32], sample_rate: f64) -> (f64, f32) {
 // Public API
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
 }
 

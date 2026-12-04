@@ -155,8 +155,8 @@ impl EnvGuard {
     fn set(value: Option<&str>) -> Self {
         let previous = std::env::var_os("PERRY_TYPED_FEEDBACK_TRACE");
         match value {
-            Some(value) => std::env::set_var("PERRY_TYPED_FEEDBACK_TRACE", value),
-            None => std::env::remove_var("PERRY_TYPED_FEEDBACK_TRACE"),
+            Some(value) => unsafe { std::env::set_var("PERRY_TYPED_FEEDBACK_TRACE", value) },
+            None => unsafe { std::env::remove_var("PERRY_TYPED_FEEDBACK_TRACE") },
         }
         Self { previous }
     }
@@ -165,9 +165,9 @@ impl EnvGuard {
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         if let Some(previous) = self.previous.as_ref() {
-            std::env::set_var("PERRY_TYPED_FEEDBACK_TRACE", previous);
+            unsafe { std::env::set_var("PERRY_TYPED_FEEDBACK_TRACE", previous) };
         } else {
-            std::env::remove_var("PERRY_TYPED_FEEDBACK_TRACE");
+            unsafe { std::env::remove_var("PERRY_TYPED_FEEDBACK_TRACE") };
         }
     }
 }

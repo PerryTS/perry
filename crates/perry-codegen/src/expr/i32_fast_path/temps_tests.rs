@@ -85,6 +85,7 @@ fn ir_of_k() -> String {
     out.join("\n")
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn integer_selections_and_their_tests_stay_i32() {
     if !super::enabled() {

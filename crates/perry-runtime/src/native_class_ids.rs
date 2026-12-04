@@ -75,10 +75,28 @@ pub(crate) const COMPONENT_CALL_OPERATION: u32 = 0xFFFF_2434;
 pub(crate) const COMPONENT_GUEST_FRAME: u32 = 0xFFFF_2435;
 pub(crate) const COMPONENT_DRIVER_PUMP: u32 = 0xFFFF_2436;
 
+// Web Streams as ordinary GC objects (design 2026-11-25, P2a): the readable
+// family. Every member is refused by the worker transfer guard.
+pub const WEB_READABLE_STREAM: u32 = 0xFFFF_2438;
+pub const WEB_RS_DEFAULT_CONTROLLER: u32 = 0xFFFF_2439;
+pub const WEB_RS_BYTE_CONTROLLER: u32 = 0xFFFF_243A;
+pub const WEB_RS_BYOB_REQUEST: u32 = 0xFFFF_243B;
+pub const WEB_RS_DEFAULT_READER: u32 = 0xFFFF_243C;
+pub const WEB_RS_BYOB_READER: u32 = 0xFFFF_243D;
+/// `crypto.createMac`'s `Mac`, the third digest family beside Hash / Hmac.
+pub const CRYPTO_MAC: u32 = 0xFFFF_243E;
+
 /// #10926: `AsyncResource` is native-backed too, but keeps its LEGACY
 /// `0xFFFF_0079`, which `instanceof` and `class_registry::parent_static`
 /// already bake into emitted code -- moving a live class id is #10824's hazard
 /// for no gain, so the range gets a legacy companion instead of a renumbering.
+/// `Headers` (`instanceof Headers`, `BuiltinInstanceIdentity::Class`): an
+/// ordinary object whose payload slot owns its header list (perry-stdlib
+/// `fetch/headers.rs`). The builtin id that always named the interface;
+/// outside the block, so it is not in `ALL`, and a worker transfer rejects
+/// it through its payload cell (`thread/clone_write.rs`).
+pub const HEADERS: u32 = 0xFFFF_002A;
+
 /// Outside the block, so it is not in `ALL`.
 pub(crate) const ASYNC_RESOURCE_LEGACY: u32 = 0xFFFF_0079;
 pub const ASYNC_LOCAL_STORAGE_LEGACY: u32 = 0xFFFF_0078;
@@ -87,7 +105,7 @@ pub const ASYNC_LOCAL_STORAGE_LEGACY: u32 = 0xFFFF_0078;
 /// family between them carries a `native_state` word the far side of a
 /// `postMessage` could not reconstruct.
 const NATIVE_BACKED_FIRST: u32 = ABORT_CONTROLLER;
-const NATIVE_BACKED_LAST: u32 = COMPONENT_DRIVER_PUMP;
+const NATIVE_BACKED_LAST: u32 = CRYPTO_MAC;
 
 /// Class ids whose instances are ordinary objects carrying native state that
 /// cannot cross a thread boundary (#340/#341).
@@ -174,6 +192,14 @@ const ALL: &[u32] = &[
     COMPONENT_CALL_OPERATION,
     COMPONENT_GUEST_FRAME,
     COMPONENT_DRIVER_PUMP,
+    HTTP_SERVER_INCOMING_MESSAGE,
+    WEB_READABLE_STREAM,
+    WEB_RS_DEFAULT_CONTROLLER,
+    WEB_RS_BYTE_CONTROLLER,
+    WEB_RS_BYOB_REQUEST,
+    WEB_RS_DEFAULT_READER,
+    WEB_RS_BYOB_READER,
+    CRYPTO_MAC,
 ];
 
 /// Strictly ascending ⟹ no two families share an id, and the block stays
@@ -267,6 +293,14 @@ mod tests {
             COMPONENT_CALL_OPERATION,
             COMPONENT_GUEST_FRAME,
             COMPONENT_DRIVER_PUMP,
+            HTTP_SERVER_INCOMING_MESSAGE,
+            WEB_READABLE_STREAM,
+            WEB_RS_DEFAULT_CONTROLLER,
+            WEB_RS_BYTE_CONTROLLER,
+            WEB_RS_BYOB_REQUEST,
+            WEB_RS_DEFAULT_READER,
+            WEB_RS_BYOB_READER,
+            CRYPTO_MAC,
             ASYNC_LOCAL_STORAGE_LEGACY,
             ASYNC_RESOURCE_LEGACY,
         ] {

@@ -14,7 +14,7 @@ pub(crate) fn lower_proof(
         family == Some("Function.prototype") && source.is_some(),
         "invalid IIFE proof"
     );
-    let patched = if ctx.wpfacts.fnproto_borrow_unwritten && !ctx.wpfacts.interp_guard {
+    let patched = if ctx.wpfacts.fnproto_borrow_unwritten {
         crate::verify_facts::consumed(crate::verify_facts::Fact::FunctionBorrow, || {
             serde_json::json!({})
         });

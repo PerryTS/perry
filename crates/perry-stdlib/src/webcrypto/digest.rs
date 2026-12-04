@@ -41,7 +41,7 @@ extern "C" fn webcrypto_digest_settle(
 ///
 /// `algorithm` is "SHA-1" / "SHA-256" / "SHA-384" / "SHA-512" (string)
 /// or `{ name: "SHA-256" }`. Unknown algorithms reject with a TypeError.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_digest(algo_bits: f64, data_bits: f64) -> *mut Promise {
     let algo = match extract_hash_algo(algo_bits.to_bits()) {
         Some(a) => a,

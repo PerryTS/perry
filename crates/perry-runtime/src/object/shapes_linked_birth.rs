@@ -201,7 +201,7 @@ pub(crate) fn shape_is_evaluation_layout_of(id: LayoutWord, family: LayoutWord) 
 pub(crate) fn evaluation_family_desc_index_plus_one(id: LayoutWord) -> u32 {
     match ShapeSlab::agent_record_for_word_present(id) {
         // SAFETY: a present record of this agent, read immediately.
-        Some(record) => unsafe { (*record).family_desc_index_plus_one },
+        Some(record) => unsafe { (*record).family_desc_index_plus_one() },
         None => 0,
     }
 }
@@ -216,8 +216,9 @@ pub(crate) fn note_evaluation_layout(id: LayoutWord, family: LayoutWord) {
     if let Some(record) = ShapeSlab::agent_record_for_word_present(id) {
         // SAFETY: a present record of this agent; one word, no allocation.
         unsafe {
-            (*record).family_desc_index_plus_one =
-                (*ShapeSlab::agent_record_for_word(family)).family_desc_index_plus_one;
+            (*record).set_family_desc_index_plus_one(
+                (*ShapeSlab::agent_record_for_word(family)).family_desc_index_plus_one(),
+            );
         }
     }
 }

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: f64, this: perry_ffi::JsThis, arg: f64) -> f64;
 }
 

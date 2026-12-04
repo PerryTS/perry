@@ -22,7 +22,7 @@ pub(crate) fn scan_tvos_toggle_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'
 const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -82,6 +82,11 @@ pub fn set_state(handle: i64, on: i64) {
             }
         }
     });
+}
+
+/// The switch inside a Toggle's container.
+pub(crate) fn switch(handle: i64) -> Option<Retained<UIView>> {
+    TOGGLE_SWITCHES.with(|switches| switches.borrow().get(&handle).cloned())
 }
 
 /// Create a UISwitch with a label and onChange callback.

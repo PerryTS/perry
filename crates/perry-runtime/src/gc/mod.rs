@@ -37,12 +37,19 @@ use std::time::{Duration, Instant};
 
 mod types;
 pub use types::*;
+mod byte_store_placement;
+#[cfg(feature = "external-gc")]
+mod external;
+#[cfg(feature = "external-gc")]
+#[cfg(test)]
+pub(crate) use external::test_host::install_test_host;
+#[cfg(feature = "external-gc")]
+pub(crate) use external::{host_note_external_bytes, host_active, host_classify, HostClass, host_owns_payload, host_weak_collections_enabled, host_weak_key_is_valid, host_allocate, host_reallocate, host_collect, host_header, host_liveness, host_array_growth_prepare, host_array_growth_transfer};
 mod json_defer;
 mod policy;
 pub(crate) use json_defer::JsonParseAllocation;
 #[cfg(test)]
 pub(crate) use policy::gc_runtime_safepoint;
-pub(crate) use policy::gc_runtime_safepoint_poll;
 pub(crate) use policy::note_young_leaf_born_old;
 /// The one writer of `GC_SAFEPOINT_PENDING` — it also keeps the poll's global
 /// arming shadow in step. See `gc/poll_arm.rs`.
@@ -50,6 +57,7 @@ pub(crate) use policy::set_safepoint_pending;
 #[cfg(test)]
 pub(crate) use policy::young_generation_holds_a_nursery;
 pub use policy::*;
+pub(crate) use policy::{gc_boundary_safepoint_poll, gc_runtime_safepoint_poll};
 mod progress;
 pub use progress::*;
 mod collection_points;
@@ -267,7 +275,7 @@ pub use rewrite::*;
 mod verify;
 mod verify_diag;
 // Step 3 (worker realms) is the production caller; until then the tests are.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) mod image_evacuate;
 #[cfg(any(test, perry_check_contracts))]
 mod verify_honest;
@@ -349,6 +357,9 @@ pub fn native_payload_test_collect_full() {
 }
 
 pub(super) fn gc_collect_minor_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    #[cfg(feature = "external-gc")]
+    if let Some(outcome) = host_collect() { return outcome; }
+
     // Build the stack-map index if it is still owed. This is the chokepoint:
     // every collection funnels through one of these three entries, and here
     // allocation is still legal — the root scan itself must stay
@@ -378,6 +389,9 @@ pub(super) enum CopyingFastPath {
 /// no escalation to a full mark-sweep (which moves nothing, so it would hand
 /// the caller a collection that cannot compact — the #6946 argument).
 pub(super) fn gc_collect_compacting_minor(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    #[cfg(feature = "external-gc")]
+    if let Some(outcome) = host_collect() { return outcome; }
+
     roots::ensure_stack_maps_built();
     diagnostic_hooks::before_collection();
     let _armed = oldgen_defrag::IdleCompactDefragArm::new();
@@ -406,6 +420,9 @@ pub(super) enum FullEscalation {
 /// (#6946). Refuses the pacing escalation, so the caller gets the moving
 /// collection the knob promises rather than a full sweep that moves nothing.
 pub(super) fn gc_collect_forced_evacuating_minor(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    #[cfg(feature = "external-gc")]
+    if let Some(outcome) = host_collect() { return outcome; }
+
     // Build the stack-map index if it is still owed. This is the chokepoint:
     // every collection funnels through one of these three entries, and here
     // allocation is still legal — the root scan itself must stay
@@ -505,7 +522,10 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         None
     };
     let start = Instant::now();
-    crate::arena::discard_previously_idle_eden_pages();
+    tenuring::fixed_cost_minor_begin();
+    if crate::arena::discard_previously_idle_eden_pages() != 0 {
+        tenuring::fixed_cost_note_page_return();
+    }
     crate::arena::old_pages_begin_gc_cycle();
     let previous_pause_us = gc_last_pause_us();
     // Not budgeted, so the low-pause veto does not apply here (#7611 deleted
@@ -545,7 +565,9 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     };
     if let Some(fast_path) = copying_outcome {
         let freed_bytes = fast_path.freed_bytes;
-        crate::arena::advance_block_pool_reuse_window();
+        if crate::arena::advance_block_pool_reuse_window() != 0 {
+            tenuring::fixed_cost_restart_mutator();
+        }
         let elapsed_us = start.elapsed().as_micros() as u64;
         GC_STATS.with(|stats| {
             stats
@@ -913,6 +935,9 @@ pub(crate) fn test_collect_synchronous_full_trace() {
 }
 
 fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    #[cfg(feature = "external-gc")]
+    if let Some(outcome) = host_collect() { return outcome; }
+
     crate::snap_funnel!(Gc);
     // Build the stack-map index if it is still owed. This is the chokepoint:
     // every collection funnels through one of these three entries, and here
@@ -1022,7 +1047,7 @@ thread_local! {
 /// Suppress (or re-enable) lazy `ensure_gc_initialized` on this thread, returning
 /// the previous value. Used by the GC tests' `ScopedRootScannerRegistryGuard` to
 /// run collections against a hand-controlled root set.
-#[allow(dead_code)] // test scaffolding: used only by ScopedRootScannerRegistryGuard under cfg(test)
+#[cfg(test)] // test scaffolding: used only by ScopedRootScannerRegistryGuard under cfg(test)
 pub(crate) fn set_auto_gc_init_suppressed(suppressed: bool) -> bool {
     AUTO_GC_INIT_SUPPRESSED.with(|c| c.replace(suppressed))
 }
@@ -1052,13 +1077,13 @@ pub(crate) fn ensure_gc_initialized() {
 /// first question any investigation asks; deriving the name from the
 /// registration site keeps the answer from drifting away from the list.
 macro_rules! reg_scanner {
-    ($scanner:expr $(,)?) => {
+    ($scanner:expr_2021 $(,)?) => {
         gc_register_named_mutable_root_scanner(stringify!($scanner), $scanner)
     };
 }
 
 macro_rules! reg_budgeted_scanner {
-    ($scanner:expr, $step:expr, $state:expr, $source:expr $(,)?) => {
+    ($scanner:expr_2021, $step:expr_2021, $state:expr_2021, $source:expr_2021 $(,)?) => {
         gc_register_budgeted_named_mutable_root_scanner_with_source(
             stringify!($scanner),
             $scanner,
@@ -1363,6 +1388,7 @@ pub fn gc_init() {
     // every real Node program, and every `process.env.X = v` after the first
     // collection wrote through a dangling pointer.
     reg_scanner!(crate::process::scan_process_env_cache_roots_mut);
+    reg_scanner!(crate::process::argv_once::scan_process_argv_roots_mut);
     reg_scanner!(crate::process::scan_permission_cache_roots_mut);
     crate::diagnostic_report_roots::register_installed_roots();
     // #8220: process EventEmitter listener closures are held as raw
@@ -1429,6 +1455,10 @@ pub fn gc_init() {
     );
     #[cfg(feature = "ohos-napi")]
     reg_scanner!(crate::arkts_callbacks::arkts_callbacks_root_scanner_mut);
+    // All scanner registration above is shared with host heaps. Their typed
+    // allocation callbacks do not use the standalone inline allocator cursor.
+    #[cfg(feature = "external-gc")]
+    if host_active() { return; }
     // Establish ThreadHeap before generated code on this thread can read its
     // exported allocator cursor. Worker agents enter through gc_init too.
     crate::arena::js_inline_arena_state();
@@ -1442,15 +1472,15 @@ fn raise_default_thread_stack_floor() {
     if std::env::var_os("RUST_MIN_STACK").is_some() {
         return;
     }
-    std::env::set_var("RUST_MIN_STACK", FLOOR.to_string());
+    unsafe { std::env::set_var("RUST_MIN_STACK", FLOOR.to_string()) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_init() {
     unsafe { js_gc_init_with_layouts(&crate::object::class_image::runtime_layout_image()) };
 }
 /// The image header must be bound before any runtime state / ShapeTable exists.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_gc_init_with_layouts(
     image: *const crate::codegen_abi::PerryLayoutImageV1,
 ) {
@@ -1493,6 +1523,13 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     // allocates its immutable index once; root scans themselves must remain
     // allocation-free while the collector owns the heap.
     initialize_stack_maps();
+    #[cfg(feature = "external-gc")]
+    if host_active() {
+        // Host installation prepares the linked image before bootstrap. Module
+        // initialization re-arms the lazy index, so rebuild now while native
+        // allocation is legal: Blink may collect before another Perry poll.
+        roots::ensure_stack_maps_built();
+    }
     // Windows: opt console stdout/stderr into VT/ANSI escape processing
     // once at program start so runtime-emitted escapes (console.clear, tty
     // cursor ops, color output keyed off isTTY) render instead of printing
@@ -1534,7 +1571,7 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
 /// every exit callback (`codegen/entry.rs`), which is the one point in a
 /// compiled program where "what did this run actually exercise" is answerable.
 /// See `emit_schedule_liveness_verdict`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_release_current_thread_collection_side_allocations() {
     // A UI host that runs `main()` on its UI thread and keeps dispatching
     // callbacks there afterwards (Android) is not exiting: keep the thread's
@@ -1776,7 +1813,7 @@ pub(crate) fn env_default_on_enabled(name: &str) -> bool {
 }
 
 /// FFI: get GC stats
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_stats(
     out_collections: *mut u64,
     out_freed: *mut u64,
@@ -1804,7 +1841,7 @@ pub extern "C" fn js_gc_stats(
 /// max pause since thread start, the max and mean over the recent-pause
 /// ring (`GC_RECENT_PAUSE_WINDOW` samples), and how many samples the ring
 /// currently holds. Cheap enough for a UI frame scheduler to poll per tick.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_pause_stats(
     out_max_us: *mut u64,
     out_recent_max_us: *mut u64,
@@ -1932,5 +1969,5 @@ pub(crate) fn life_collect_full() {
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use layout_slot_visit::visit_traced_slots;
 
-#[cfg(perry_gc_instruments)]
+#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use roots::census_visit_roots;

@@ -168,7 +168,7 @@ pub(crate) struct NodeDb {
     pub(crate) in_authorizer: bool,
 }
 
-extern "C" {
+unsafe extern "C" {
     // In the bundled SQLite; libsqlite3-sys does not bind it.
     fn sqlite3_close_v2(db: *mut ffi::sqlite3) -> c_int;
 }
@@ -523,13 +523,13 @@ unsafe fn open_db(this: f64, cfg: DbConfig) {
 
 // ---- construction ------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_sqlite_database_sync_call(_path: f64, _options: f64) -> f64 {
     throw_construct_required()
 }
 
 /// `new DatabaseSync(path, options)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_sqlite_database_sync_new(
     path_value: f64,
     options_value: f64,
@@ -565,7 +565,7 @@ pub unsafe extern "C" fn js_node_sqlite_database_sync_new(
     db.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_sqlite_native_dispatch(
     method_name_ptr: *const u8,
     method_name_len: usize,
@@ -1426,7 +1426,7 @@ unsafe fn limit_set(this: f64, idx: usize, name: &str, value: f64) -> f64 {
 }
 
 macro_rules! limit_thunks {
-    ($( $idx:expr, $name:literal, $get:ident, $set:ident; )*) => {
+    ($( $idx:expr_2021, $name:literal, $get:ident, $set:ident; )*) => {
         $(
             extern "C" fn $get(_c: *const ClosureHeader, this: JsThis) -> f64 {
                 unsafe { limit_get(this.as_f64(), $idx) }
@@ -1464,7 +1464,7 @@ limit_thunks! {
 /// `backup(sourceDb, path, options)`: a promise for the page count. The
 /// progress callback runs between steps through `call_from_native` inside
 /// one guard, so a throw or a `close()` from it ends the backup cleanly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_sqlite_backup(
     source_db_value: f64,
     path_value: f64,

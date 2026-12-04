@@ -78,6 +78,15 @@ pub(crate) extern "C" fn map_constructor_call_thunk(
     super::super::object_ops::throw_object_type_error(b"Constructor Map requires 'new'")
 }
 
+// ECMA-262 28.2.1.1 step 1: `Proxy(...)` without `new` throws a TypeError.
+pub(crate) extern "C" fn proxy_constructor_call_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _arg: f64,
+) -> f64 {
+    super::super::object_ops::throw_object_type_error(b"Constructor Proxy requires 'new'")
+}
+
 pub(crate) extern "C" fn set_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -251,7 +260,7 @@ pub(crate) fn builtin_prototype_value(name: &str) -> f64 {
 /// declares no builtin. The same realm entry as [`builtin_prototype_value`]:
 /// after `globalThis.Promise = X`, "is `C` the builtin Promise" and "what is
 /// a promise's inherited `constructor`" still answer `%Promise%`.
-pub(crate) fn builtin_constructor_value(name: &str) -> f64 {
+pub fn builtin_constructor_value(name: &str) -> f64 {
     let addr = match name {
         "Buffer" => return crate::object::native_module::buffer_constructor_value(),
         "Object" => crate::object::ensure_object_intrinsics().0 as usize,
@@ -304,7 +313,17 @@ pub(crate) fn is_array_prototype_method_value(value: f64, method: &str) -> bool 
     if proto_ptr.is_null() {
         return false;
     }
-    let key = crate::string::js_string_from_bytes(method.as_ptr(), method.len() as u32);
+    // The name's atom when it has one, else a string: the name is a call
+    // site's text, which may be runtime data, so no atom is minted for it.
+    let name = method.as_bytes();
+    let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
+    let key = match crate::string::atom_lookup(name, hash) {
+        // SAFETY: the table answers with a live string.
+        Some(atom) if unsafe { crate::string::is_property_atom(atom) } => {
+            atom as *mut crate::StringHeader
+        }
+        _ => crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32),
+    };
     let canonical = super::super::js_object_get_field_by_name_f64(proto_ptr, key);
     let canonical_jv = crate::value::JSValue::from_bits(canonical.to_bits());
     if !canonical_jv.is_pointer() {
@@ -328,7 +347,7 @@ pub(crate) extern "C" fn webcrypto_illegal_constructor_thunk(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webcrypto_illegal_constructor() -> f64 {
     crate::fs::validate::throw_type_error_with_code(
         "Illegal constructor",

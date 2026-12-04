@@ -50,8 +50,8 @@ fn env_var_takes_precedence_over_perry_toml() {
     let (_dir, entry) = scaffold("[google_auth]\nframework_dir = \"vendor/from-toml\"\n");
     // Unique name so we don't race other tests sharing process env.
     let env_name = "PERRY_TEST_GA_FRAMEWORK_DIR_SET_C";
-    std::env::set_var(env_name, "/absolute/from/env");
+    unsafe { std::env::set_var(env_name, "/absolute/from/env") };
     let resolved = resolve_optional_framework_dir(env_name, &entry).unwrap();
-    std::env::remove_var(env_name);
+    unsafe { std::env::remove_var(env_name) };
     assert_eq!(resolved, PathBuf::from("/absolute/from/env"));
 }

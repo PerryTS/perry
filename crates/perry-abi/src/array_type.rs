@@ -10,14 +10,14 @@
 /// "Is an ordinary array head" (`ArrayHeader`) on an `obj_type` byte.
 #[macro_export]
 macro_rules! gc_type_is_array {
-    ($t:expr) => {
+    ($t:expr_2021) => {
         ($t) == $crate::GC_TYPE_ARRAY
     };
 }
 /// The negation of [`gc_type_is_array!`] for a site that compared with `!=`.
 #[macro_export]
 macro_rules! gc_type_is_not_array {
-    ($t:expr) => {
+    ($t:expr_2021) => {
         ($t) != $crate::GC_TYPE_ARRAY
     };
 }

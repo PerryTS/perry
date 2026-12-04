@@ -492,7 +492,7 @@ pub(crate) unsafe fn class_method_entry_source_func_ptr(
     class_method_value_target(crate::value::POINTER_TAG | closure as u64).map(|m| m.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_prototype_method_value(class_ref: f64, method_key: f64) -> f64 {
     let Some(class_id) = class_ref_id(class_ref) else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);

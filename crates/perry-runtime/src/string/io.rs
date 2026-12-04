@@ -4,7 +4,7 @@
 use super::*;
 
 /// Print a string to stdout
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_print(s: *const StringHeader) {
     if !is_valid_string_ptr(s) {
         println!();
@@ -16,7 +16,7 @@ pub extern "C" fn js_string_print(s: *const StringHeader) {
 }
 
 /// Print a string to stderr (console.error)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_error(s: *const StringHeader) {
     if !is_valid_string_ptr(s) {
         eprintln!();
@@ -28,7 +28,7 @@ pub extern "C" fn js_string_error(s: *const StringHeader) {
 }
 
 /// Print a string to stderr (console.warn)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_warn(s: *const StringHeader) {
     if !is_valid_string_ptr(s) {
         eprintln!();

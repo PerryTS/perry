@@ -1,9 +1,11 @@
 //! Constraint generation, part 3: calls, closures, `new`, `super`, class
 //! environments and runtime externs (`ExternFuncRef js_*`).
 
-use crate::gen::{Fx, Gen, ReadSite};
+use crate::r#gen::{Fx, Gen, ReadSite};
 use crate::model::*;
 use perry_hir::{Expr, Stmt};
+
+mod class_binding;
 
 impl<'a> Gen<'a> {
     pub(crate) fn fn_by_id(&mut self, mi: u32, id: u32) -> FnIdx {
@@ -81,14 +83,35 @@ impl<'a> Gen<'a> {
                 }
                 let c = self.expr(fx, callee);
                 if let Expr::Closure { func_id, .. } = callee {
-                    // Its parameter is the literal's birth, not a call input.
+                    // Its parameter is the literal's birth, not a call input
+                    // (`foreign_params`: its result is not bound as a
+                    // returned parameter). Rule SITEW: the IIFE is still
+                    // summarized: it runs once per evaluation of the
+                    // literal, in the run of the body that evaluates it,
+                    // and the call binds its parameter to that run's
+                    // birth; its defines are ordinary stores. So the
+                    // accessors it makes close over that run's frame
+                    // (ECMA-262 13.2.5.5, 15.4.4: a literal's get/set
+                    // closures are created in the running execution
+                    // context), and what they capture stays a term of the
+                    // run instead of one node every run shares.
                     let f = self.fn_by_id(fx.module, *func_id);
-                    self.m.funcs[f as usize].no_summary = true;
                     self.m.funcs[f as usize].foreign_params = true;
                 }
                 return self.call_value(c, ThisArg::Undef, vec![lit], vec![]);
             }
         }
+        // Rule CU: decided on the text before the key is walked (a key
+        // `i++` writes the counter its narrowing tested).
+        self.code_unit_arg = match (callee, args) {
+            (
+                Expr::PropertyGet {
+                    object, property, ..
+                },
+                [key],
+            ) if property == "charCodeAt" => self.code_unit_read(fx, object, key),
+            _ => false,
+        };
         // Call arguments: the callee classifies them (`zero_sign`).
         let a: Vec<NodeId> = args.iter().map(|x| self.expr_zs(fx, x)).collect();
         if let Some((offset, _)) = site.filter(|_| self.int_ranges) {
@@ -154,6 +177,7 @@ impl<'a> Gen<'a> {
         site: Option<(u32, u32)>,
     ) -> NodeId {
         let lit = self.call_lit_arg.take();
+        let code_unit = std::mem::take(&mut self.code_unit_arg);
         match callee {
             // The HIR's fused member call on a Proxy local: the runtime reads
             // the member off the Proxy and calls it with `this` = the Proxy
@@ -173,6 +197,33 @@ impl<'a> Gen<'a> {
                         call,
                     },
                 );
+                self.raise_on(o);
+                ret
+            }
+            // A computed key on a Proxy local, `p[k]( ... )`: codegen lowers
+            // it as any computed-key call (`lower_computed_key_call`):
+            // ToPropertyKey( k ), p.[[Get]]( k ), then Call( f, p, args ),
+            // with `this` = the Proxy (ECMA-262 13.3.6.1).
+            Expr::ProxyGet { proxy, key } => {
+                let o = self.expr(fx, proxy);
+                let i = self.expr(fx, key);
+                self.to_property_key(i);
+                let (call, ret) = self.new_call(ThisArg::Node(o), args, spread);
+                match self.read_key(fx.module, key) {
+                    Key::Named(a) => {
+                        self.m.cons(
+                            o,
+                            Cons::MCall {
+                                key: Key::Named(a),
+                                call,
+                            },
+                        );
+                    }
+                    Key::Any(_) => {
+                        let shape = self.key_shape(fx.module, key);
+                        self.m.cons(o, Cons::IdxMCall { idx: i, call, shape });
+                    }
+                }
                 self.raise_on(o);
                 ret
             }
@@ -229,20 +280,24 @@ impl<'a> Gen<'a> {
                 let private = self.private_method_callee(fx.module, object);
                 let a = self.member_atom(object, property);
                 // S8: a bare call of a name the main realm declares neither
-                // on the global object nor on its chain, in a module no
-                // Worker runs (`Model::worker_side`), calls the value of
+                // on the global object nor on its chain calls the value of
                 // [[Get]](globalThis, name) (`loads::tok_load`, rule G) with
                 // `this` undefined (ECMA-262 13.3.6.1 EvaluateCall: the
                 // reference's base is an environment record, WithBaseObject
                 // undefined; 9.1.1.4.6 GetBindingValue): this call, bound to
                 // that value. Absent: the runtime's ReferenceError, nothing
-                // is called. A module a Worker may run keeps the member call:
-                // the Worker global's native of that name may be the callee.
-                let global_get = private.is_none()
-                    && self.bare_user_global(fx.module, object, property)
-                    && !self.m.worker_side_module(fx.module);
+                // is called. In a module a Worker may run (`Model::
+                // worker_side`) the value is also the Worker global's own
+                // member of that name, as the bare read has it
+                // (`builtins::worker_global_member`).
+                let global_get =
+                    private.is_none() && self.bare_user_global(fx.module, object, property);
                 let callee_v = if global_get {
-                    Some(self.load(o, Key::Named(a)))
+                    let v = self.load(o, Key::Named(a));
+                    if self.m.worker_side_module(fx.module) {
+                        crate::builtins::worker_global_member(&mut self.m, property, v);
+                    }
+                    Some(v)
                 } else {
                     private
                 };
@@ -288,6 +343,9 @@ impl<'a> Gen<'a> {
                     self.m.call_lit.insert(call, a);
                 }
                 self.str_index_bound(object, property, call);
+                if code_unit && property == "charCodeAt" {
+                    self.m.code_unit_calls.insert(call);
+                }
                 match callee_v {
                     Some(callee) => self.m.cons(callee, Cons::Call { call }),
                     None => {
@@ -383,7 +441,21 @@ impl<'a> Gen<'a> {
                 self.runtime_extern(fx, name, args, spread, vec![])
             }
             _ => {
-                let c = self.expr(fx, callee);
+                // A body-less `declare function` called by its name is
+                // foreign code (owner 2026-11-16: only an all-primitive
+                // extern reaches no program object, the arm above): its
+                // value is the extern model's ⊤, and what the call hands it
+                // escapes to foreign code (`Model::foreign_calls`).
+                let foreign = match callee {
+                    Expr::ExternFuncRef { name, .. } => self.declared_extern(fx.module, name),
+                    _ => false,
+                };
+                let c = if foreign {
+                    let Expr::ExternFuncRef { name, .. } = callee else { unreachable!() };
+                    self.m.top_val(&format!("runtime extern value {name}"))
+                } else {
+                    self.expr(fx, callee)
+                };
                 self.own_test_recv = Some(c);
                 let rec = site.map(|_| self.call_sites_at.len());
                 if let Some((offset, end)) = site {
@@ -424,6 +496,14 @@ impl<'a> Gen<'a> {
                 // a callee node that already holds the callee (the program's
                 // `require` from `createRequire`) runs the call at `cons`.
                 let (call, ret) = self.new_call(ThisArg::Undef, args, spread);
+                if foreign {
+                    self.m.foreign_calls.insert(call);
+                    // What foreign code returns is its ⊤: it may be a
+                    // function foreign code made, so a call of ⊤ may run
+                    // foreign code, as when the extern itself is read as a
+                    // value (`extern_value`).
+                    self.m.foreign_fn_value = true;
+                }
                 if let Some(i) = rec {
                     self.call_sites_at[i].call = call;
                 }
@@ -459,6 +539,19 @@ impl<'a> Gen<'a> {
             && crate::builtins::sentinel_user_global(&self.m, property)
     }
 
+    /// `name` is a body-less `declare function` of module `mi`
+    /// (`Module::extern_funcs`) that no import or module binding shadows.
+    fn declared_extern(&self, mi: u32, name: &str) -> bool {
+        !name.starts_with("js_")
+            && !self.is_import(mi, name)
+            && !self.mods[mi as usize].scope.contains_key(name)
+            && self.modules[mi as usize]
+                .1
+                .extern_funcs
+                .iter()
+                .any(|(n, _, _)| n == name)
+    }
+
     fn is_runtime_extern(&self, mi: u32, name: &str) -> bool {
         name.starts_with("js_")
             && !self.is_import(mi, name)
@@ -474,14 +567,30 @@ impl<'a> Gen<'a> {
         if let Some(&n) = self.mods[mi as usize].scope.get(name) {
             return n;
         }
-        if !self.m.unit_mode && crate::builtins::global_function(&self.m, name) {
+        // REALMVAL: no binding of the program: [[Get]] of the global object
+        // under the name (ECMA-262 9.1.1.4.6), which reads the realm's
+        // declared member or the program's store (`loads::tok_load`). A
+        // runtime extern (`js_*`) is no global: its value is EXTERN's; nor
+        // is a body-less `declare function` (`Module::extern_funcs`, an FFI
+        // symbol: native code outside the program, perry-hir
+        // lower_module_fn.rs), whose value stays the extern model.
+        let declared_extern = self.modules[mi as usize]
+            .1
+            .extern_funcs
+            .iter()
+            .any(|(n, _, _)| n == name);
+        if !self.m.unit_mode && !name.starts_with("js_") && !declared_extern {
             let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
             let dst = self.m.node_l("global-function-value");
             let key = Key::Named(self.m.atom(name));
             self.m.load_from(t, t, key, dst);
             return dst;
         }
-        self.m.top_val(&format!("extern value {name}"))
+        // A declared extern read as a value: a call of ⊤ may call it.
+        if declared_extern && !name.starts_with("js_") {
+            self.m.foreign_fn_value = true;
+        }
+        self.m.top_val(&format!("runtime extern value {name}"))
     }
 
     /// A closure expression: register, walk its body, return its token.
@@ -529,7 +638,7 @@ impl<'a> Gen<'a> {
         );
         let f = self.register_fn(mi, *func_id, &name, params, *is_arrow, true, Some(kind));
         self.m.funcs[f as usize].ret_param =
-            crate::gen::ret_param::ret_param(params, body, *is_async || *is_generator);
+            crate::r#gen::ret_param::ret_param(params, body, *is_async || *is_generator);
         let info = self.m.funcs[f as usize].clone();
         // An arrow captures the enclosing `this` only when its body (or an
         // arrow nested in it) reads `this` or `super` (design §14.2 rule
@@ -561,13 +670,13 @@ impl<'a> Gen<'a> {
             }
             // DECISIONS 225: its body is walked once the closure can run.
             let deferred = match self.emitted_closure(mi, *func_id) {
-                Some(c) => self.defer_walk(f, crate::gen::PendingWalk::Closure(cfx.clone(), c)),
+                Some(c) => self.defer_walk(f, crate::r#gen::PendingWalk::Closure(cfx.clone(), c)),
                 None => {
                     #[cfg(test)]
                     {
                         if self.m.packets_inert {
                             self.pending_walk.entry(f).or_default().push(
-                                crate::gen::PendingWalk::OwnedClosure(
+                                crate::r#gen::PendingWalk::OwnedClosure(
                                     cfx.clone(),
                                     Box::new(canonical.clone()),
                                 ),
@@ -693,7 +802,7 @@ impl<'a> Gen<'a> {
         let own = self.own_helper_shape(params, body, *is_async || *is_generator);
         let scope = self.narrow_enter_body(cfx.module, f, params, body, captures);
         self.stmts(cfx, body);
-        if crate::gen::narrow::may_complete(body) {
+        if crate::r#gen::narrow::may_complete(body) {
             // The body's normal completion returns `undefined`.
             self.m.add_prim(ret, prim::UNDEF);
         }
@@ -792,16 +901,32 @@ impl<'a> Gen<'a> {
             [a] if self.arr_lengths && name == "Array" && spread.is_empty() => self
                 .num_lits
                 .iter()
-                .find(|(_, &n)| n == *a)
+                .find(|&(_, &n)| n == *a)
                 .map(|(&k, _)| k)
                 .filter(|k| (0..=i64::from(dense)).contains(k)),
             _ => None,
         };
+        // `new Array(x)` of an `x` that is never a Number
+        // (`Gen::new_array_elem`): the Array of the one element `x`
+        // (ECMA-262 23.1.1.1 step 5), length 1 with no hole
+        // (`js_array_constructor_single`: `js_array_alloc(1)`, length 1,
+        // slot 0 written).
+        let one_elem = std::mem::take(&mut self.new_array_elem)
+            && name == "Array"
+            && spread.is_empty()
+            && args.len() == 1;
         let (call, ret) = self.new_call(ThisArg::Undef, args, spread);
         if name == "Array" {
             let site = self.m.calls[call as usize].site;
             if let Some(k) = birth_len {
                 self.m.arr_len_at_site.entry(site).or_default().len = Some(k);
+            }
+            if one_elem {
+                let b = self.m.arr_len_at_site.entry(site).or_default();
+                if self.arr_lengths {
+                    b.len = Some(1);
+                }
+                b.one_elem = true;
             }
             // A push-filled `new Array()` (`push_fills`): born empty, so
             // without a hole, and with its fill's final length.
@@ -831,22 +956,24 @@ impl<'a> Gen<'a> {
         if let Some(&n) = self.mods[mi as usize].scope.get(name) {
             return n;
         }
-        // No binding of the program: the global object's property, when
-        // the realm has one under the name (`AbortSignal`): a load of it,
-        // which reads the realm value while the program writes no value
-        // under the key (`native_written`) and what it wrote once it does.
-        if !self.m.unit_mode
-            && self
-                .m
-                .namespace_property(BuiltinNs::GlobalThis, name)
-                .is_some_and(|p| p.native.is_some())
-        {
-            let g = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
-            let gn = self.tok_node(g);
-            let a = self.m.atom(name);
-            return self.load(gn, Key::Named(a));
+        self.global_binding(name)
+            .unwrap_or_else(|| self.m.top_val(&format!("unresolved class value {name}")))
+    }
+
+    /// No binding of the program: [[Get]] of the global object under the
+    /// name (ECMA-262 9.1.1.4.6; `AbortSignal`): the realm's declared
+    /// member while the program writes no value under the key
+    /// (`native_written`), what it wrote once it does, and `undefined`
+    /// (the runtime's ReferenceError) for a name nobody declares. `None` in
+    /// unit mode (another unit may bind the name).
+    pub(crate) fn global_binding(&mut self, name: &str) -> Option<NodeId> {
+        if self.m.unit_mode {
+            return None;
         }
-        self.m.top_val(&format!("unresolved class value {name}"))
+        let g = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+        let gn = self.tok_node(g);
+        let a = self.m.atom(name);
+        Some(self.load(gn, Key::Named(a)))
     }
 
     /// The class value of `instanceof Name` when `Name` is a user class
@@ -872,54 +999,6 @@ impl<'a> Gen<'a> {
             .node_named("classenv", || format!("classenv({name}.{index})"));
         self.class_envs.insert(key, n);
         n
-    }
-
-    pub(crate) fn computed_accessor(
-        &mut self,
-        mi: u32,
-        tm: TmplId,
-        is_static: bool,
-        getter: &Option<String>,
-        setter: &Option<String>,
-    ) {
-        let holder = if is_static {
-            self.m.tok(TokKind::ClassObj(tm))
-        } else {
-            self.m.tok(TokKind::Proto(tm))
-        };
-        let find = |gen: &Self, n: &str| -> Option<FnIdx> {
-            let module = gen.modules[mi as usize].1;
-            let TmplKind::Class { name, .. } = &gen.m.tmpls[tm as usize].kind else {
-                return None;
-            };
-            let c = module.classes.iter().find(|c| &c.name == name)?;
-            c.methods
-                .iter()
-                .chain(c.static_methods.iter())
-                .chain(c.getters.iter().map(|(_, f)| f))
-                .chain(c.setters.iter().map(|(_, f)| f))
-                .chain(c.computed_members.iter().map(|m| &m.function))
-                .find(|f| f.name == n)
-                .and_then(|f| gen.mods[mi as usize].funcs.get(&f.id).copied())
-        };
-        // A computed-key accessor may answer any key: it runs as unknown
-        // code, and any key read through the holder may yield anything (the
-        // derivation kills the templates whose chain reaches it).
-        let r = self.m.reason("accessor under a computed key");
-        for name in [getter, setter].into_iter().flatten() {
-            if let Some(f) = find(self, name) {
-                let ft = self.m.funcs[f as usize].token;
-                self.m.escape(ft, r);
-            }
-        }
-        let fa = self.m.field_any(holder);
-        self.m
-            .add_top(fa, |_| "computed-key accessor on a class".into());
-        self.m.add_prim(fa, prim::ALL);
-        let star = self.m.atom(crate::STAR_KEY);
-        crate::gen::push_unique(self.m.accessor_keys.entry(holder).or_default(), star);
-        self.m.rel(|| format!("accstar {holder}"));
-        self.m.tmpls[tm as usize].has_computed_members = true;
     }
 
     /// The home objects of a `super` access in a method of `fx`'s class:
@@ -1008,6 +1087,13 @@ impl<'a> Gen<'a> {
         // Is the first argument the parameter of an object-literal IIFE?
         let birth_tm = self.iife_param_template(fx, &args);
         match name {
+            "js_class_lexical_binding_get" if args.len() == 1 => self.class_binding_get(args[0]),
+            "js_iterator_result_validate" if args.len() == 1 => {
+                self.iterator_result_validate(args[0])
+            }
+            "js_class_lexical_binding_set" if args.len() == 2 => {
+                self.class_binding_set(args[0], args[1])
+            }
             "js_object_literal_define"
             | "js_object_set_method_by_name"
             | "js_object_set_symbol_method"
@@ -1024,8 +1110,8 @@ impl<'a> Gen<'a> {
                 };
                 if let Key::Named(a) = key {
                     if let Some(tm) = birth_tm {
-                        crate::gen::push_unique(&mut self.m.tmpls[tm as usize].birth_keys, a);
-                        crate::gen::push_unique(&mut self.m.tmpls[tm as usize].definite, a);
+                        crate::r#gen::push_unique(&mut self.m.tmpls[tm as usize].birth_keys, a);
+                        crate::r#gen::push_unique(&mut self.m.tmpls[tm as usize].definite, a);
                     }
                 } else if let Some(tm) = birth_tm {
                     self.m.tmpls[tm as usize].birth_keys.clear();
@@ -1070,7 +1156,7 @@ impl<'a> Gen<'a> {
                 self.m.define_on.insert((o, a, false));
                 if let Some(tm) = birth_tm {
                     // An accessor is never a data field (E25).
-                    crate::gen::push_unique(&mut self.m.tmpls[tm as usize].accessor_keys, a);
+                    crate::r#gen::push_unique(&mut self.m.tmpls[tm as usize].accessor_keys, a);
                     if k.is_none() {
                         self.m.tmpls[tm as usize].has_computed_members = true;
                     }
@@ -1377,7 +1463,7 @@ impl<'a> Gen<'a> {
                 };
                 // Under a rule T5 test (`gen/narrow.rs`): the global object
                 // as the test narrowed it.
-                let narrowed = self.narrowed_read(fx.module, crate::gen::narrow::GLOBAL_LOCAL);
+                let narrowed = self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL);
                 let recv = narrowed.unwrap_or_else(|| {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)
@@ -1405,7 +1491,7 @@ impl<'a> Gen<'a> {
                 self.load(recv, key)
             }
             "js_vm_module_call" => {
-                crate::builtins::set_dyn_eval(&mut self.m, "E14 node:vm");
+                self.interp_site("E14 node:vm");
                 self.extern_fail(name, &args, &spread)
             }
             // `module.createRequire` as a value call: the program's require.
@@ -1414,6 +1500,13 @@ impl<'a> Gen<'a> {
             "js_module_create_require_devirt" => {
                 let t = self.m.tok(TokKind::Builtin(BuiltinNs::Require));
                 self.tok_node(t)
+            }
+            // A direct eval (`perry-hir` `lower/dynamic_eval.rs`): its source
+            // runs once this body runs; its scope objects and `this` are
+            // handed to the interpreter (arguments of the entry).
+            "js_eval_in_scope" => {
+                self.interp_site("E14 direct eval");
+                self.extern_fail(name, &args, &spread)
             }
             _ => self.extern_fail(name, &args, &spread),
         }

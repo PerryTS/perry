@@ -135,32 +135,32 @@ unsafe fn set_iter_obj_raw(set: *const SetHeader, kind: i32) -> i64 {
 // Map/Set pointer (the handle from `unbox_to_i64`) and returns the RAW
 // iterator-object pointer as i64; the caller NaN-boxes it.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_entries_iter_obj(map: *const MapHeader) -> i64 {
     unsafe { map_iter_obj_raw(map, KIND_ENTRIES) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_keys_iter_obj(map: *const MapHeader) -> i64 {
     unsafe { map_iter_obj_raw(map, KIND_KEYS) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_values_iter_obj(map: *const MapHeader) -> i64 {
     unsafe { map_iter_obj_raw(map, KIND_VALUES) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_values_iter_obj(set: *const SetHeader) -> i64 {
     unsafe { set_iter_obj_raw(set, KIND_VALUES) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_keys_iter_obj(set: *const SetHeader) -> i64 {
     unsafe { set_iter_obj_raw(set, KIND_KEYS) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_entries_iter_obj(set: *const SetHeader) -> i64 {
     unsafe { set_iter_obj_raw(set, KIND_ENTRIES) }
 }
@@ -168,7 +168,7 @@ pub extern "C" fn js_set_entries_iter_obj(set: *const SetHeader) -> i64 {
 // These are only invoked from generated LLVM IR (codegen emits the
 // `.entries()`/`.keys()`/`.values()` call), so they have zero internal
 // Rust callers. The whole-program auto-optimize bitcode link would
-// otherwise internalize + dead-strip the `#[no_mangle]` exports and break
+// otherwise internalize + dead-strip the `#[unsafe(no_mangle)]` exports and break
 // the default compile path (see project_auto_optimize_keepalive).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
@@ -418,7 +418,7 @@ pub(crate) unsafe fn dispatch_collection_iterator_step(
 }
 
 /// Public result-object protocol; only native compiled steps may elide it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_for_of_next(iter: f64) -> f64 {
     let result = crate::object::js_native_call_method(
         iter,

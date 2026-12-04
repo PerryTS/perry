@@ -6,7 +6,7 @@ use crate::native_payload as np;
 /// Reopen a closed typed cell. Caller retains resource on refusal.
 /// # Safety
 /// Same resource/descriptor contract as js_perry_payload_attach.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_reopen(
     value: f64,
     family: *const PerryPayloadFamily,
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn js_perry_payload_reopen(
 /// OPEN=1, CLOSING=2, CLOSED=3; foreign=-1, finalized/wrong-thread=-2.
 /// # Safety
 /// family is a static descriptor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_lifecycle(
     value: f64,
     family: *const PerryPayloadFamily,
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn js_perry_payload_lifecycle(
 /// Stable owner link, or zero for a foreign/finalized/wrong-thread/N cell.
 /// # Safety
 /// family is a static descriptor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_owner_link(
     value: f64,
     family: *const PerryPayloadFamily,
@@ -96,21 +96,21 @@ pub unsafe extern "C" fn js_perry_payload_owner_link(
 /// Retain a live owner-thread link until its terminal completion.
 /// # Safety
 /// link names a live cell on this thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_ref(link: usize) {
     np::link_ref(np::OwnerLink(link));
 }
 /// Release one outstanding completion's reference.
 /// # Safety
 /// link names a live cell with a matching ref on this thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_unref(link: usize) {
     np::link_unref(np::OwnerLink(link));
 }
 /// Fetch an event owner even after close; never allocates or throws.
 /// # Safety
 /// link is live on this thread and out is writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_event_owner(link: usize, out: *mut f64) -> i32 {
     if link == 0 || out.is_null() {
         return 0;
@@ -128,7 +128,7 @@ pub unsafe extern "C" fn js_perry_payload_link_event_owner(link: usize, out: *mu
 /// The traced JS-state object; no JS value belongs in the native payload.
 /// # Safety
 /// family is a static descriptor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_js_state(
     value: f64,
     family: *const PerryPayloadFamily,
@@ -244,7 +244,7 @@ unsafe fn write_miss(out: *mut i32, code: i32) {
 /// or finalized) in `out_miss`.
 /// # Safety
 /// The link's cell is kept alive by a rooted owner or an outstanding ref.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_ptr(
     link: usize,
     family: *const PerryPayloadFamily,
@@ -268,7 +268,7 @@ pub unsafe extern "C" fn js_perry_payload_link_ptr(
 /// Lifecycle of the cell behind a link (codes as `js_perry_payload_lifecycle`).
 /// # Safety
 /// As js_perry_payload_link_ptr.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_lifecycle(
     link: usize,
     family: *const PerryPayloadFamily,
@@ -285,7 +285,7 @@ pub unsafe extern "C" fn js_perry_payload_link_lifecycle(
 /// `js_perry_payload_close`).
 /// # Safety
 /// As js_perry_payload_link_ptr.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_close(
     link: usize,
     family: *const PerryPayloadFamily,
@@ -308,7 +308,7 @@ pub unsafe extern "C" fn js_perry_payload_link_close(
 /// `js_perry_payload_reopen`). Ownership of resource transfers only on 0.
 /// # Safety
 /// As js_perry_payload_link_ptr; resource is a boxed payload of the family.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_reopen(
     link: usize,
     family_ptr: *const PerryPayloadFamily,
@@ -346,7 +346,7 @@ pub unsafe extern "C" fn js_perry_payload_link_reopen(
 /// The owner's traced JS-state object, reached through its link.
 /// # Safety
 /// As js_perry_payload_link_ptr.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_js_state(
     link: usize,
     family: *const PerryPayloadFamily,
@@ -364,7 +364,7 @@ pub unsafe extern "C" fn js_perry_payload_link_js_state(
 /// Restate the native bytes the payload behind a link retains.
 /// # Safety
 /// As js_perry_payload_link_ptr.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_link_external_bytes(
     link: usize,
     family: *const PerryPayloadFamily,
@@ -379,7 +379,7 @@ pub unsafe extern "C" fn js_perry_payload_link_external_bytes(
 /// CLOSED; 0 with a miss code otherwise.
 /// # Safety
 /// family is a static descriptor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_receiver_link(
     value: f64,
     family_ptr: *const PerryPayloadFamily,
@@ -409,7 +409,7 @@ pub unsafe extern "C" fn js_perry_payload_receiver_link(
 /// Install an accessor on a binding's prototype (inside its installer).
 /// # Safety
 /// proto is the prototype handed to the installer; name is UTF-8.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_proto_getter(
     proto: *mut c_void,
     name: *const u8,
@@ -424,7 +424,7 @@ pub unsafe extern "C" fn js_perry_payload_proto_getter(
 /// flags: bit 0 writable, 1 enumerable, 2 configurable.
 /// # Safety
 /// As js_perry_payload_proto_getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_proto_data(
     proto: *mut c_void,
     name: *const u8,
@@ -445,7 +445,7 @@ pub unsafe extern "C" fn js_perry_payload_proto_data(
 /// Link a binding's prototype to a parent prototype (inside its installer).
 /// # Safety
 /// As js_perry_payload_proto_getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_proto_inherit(proto: *mut c_void, parent: f64) {
     np::PayloadPrototype::from_raw(proto.cast()).inherit(parent);
 }
@@ -456,7 +456,7 @@ pub unsafe extern "C" fn js_perry_payload_proto_inherit(proto: *mut c_void, pare
 /// # Safety
 /// family is static; the receiver is rooted. Outputs are writable stack slots.
 /// End all returned borrows before JS, allocation, close or reopen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_project(
     value: f64,
     family: *const PerryPayloadFamily,

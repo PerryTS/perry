@@ -106,14 +106,26 @@ pub(crate) fn call_fn_value(fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
     }
 }
 
+/// `traceSync(fn, context, thisArg, ...args)` and `tracePromise(fn, context,
+/// thisArg, ...args)` take a synthetic-arguments rest array: `fn`, `context`,
+/// `thisArg`, then every argument `fn` is called with (Node's
+/// `ReflectApply(fn, thisArg, args)`).
+fn trace_operands(all_args: f64) -> (f64, f64, f64, Vec<f64>) {
+    let all = unbox_arg_array(all_args);
+    let undef = undefined();
+    let fn_value = all.first().copied().unwrap_or(undef);
+    let context = all.get(1).copied().unwrap_or(undef);
+    let this_arg = all.get(2).copied().unwrap_or(undef);
+    let args = all.get(3..).map(<[f64]>::to_vec).unwrap_or_default();
+    (fn_value, context, this_arg, args)
+}
+
 pub(crate) extern "C" fn diag_trace_sync(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
-    fn_value: f64,
-    context: f64,
-    this_arg: f64,
-    arg: f64,
+    all_args: f64,
 ) -> f64 {
+    let (fn_value, context, this_arg, args) = trace_operands(all_args);
     let events = DIAG_TRACES.with(|m| {
         m.borrow()
             .get(&method_id(closure))
@@ -127,17 +139,39 @@ pub(crate) extern "C" fn diag_trace_sync(
             .unwrap_or(false)
     });
     if !active {
-        return call_fn_value(fn_value, this_arg, &[arg]);
+        return call_fn_value(fn_value, this_arg, &args);
+    }
+    // Node: `start.runStores(context, () => { ... })`: the stores bound to
+    // `start` are entered around the start publish and the call, and the
+    // end / error publishes run inside them too.
+    if channel_has_stores(events[0]) {
+        let args_arr = unsafe { build_arg_array(&args) };
+        let body = js_closure_alloc(crate::fn_info!(diag_trace_sync_body, 0; with_declared(0)), 6);
+        crate::closure::closure_set_capture_word(body, 0, events[1]);
+        crate::closure::closure_set_capture_word(body, 1, events[4]);
+        js_closure_set_capture_ptr(body, 2, context.to_bits() as i64);
+        js_closure_set_capture_ptr(body, 3, fn_value.to_bits() as i64);
+        js_closure_set_capture_ptr(body, 4, this_arg.to_bits() as i64);
+        js_closure_set_capture_ptr(body, 5, args_arr.to_bits() as i64);
+        return run_stores(events[0], context, boxed_ptr(body), undefined(), &[]);
     }
     publish_channel(events[0], context);
-    match catch_js(|| call_fn_value(fn_value, this_arg, &[arg])) {
+    trace_sync_call(events[1], events[4], context, fn_value, this_arg, &args)
+}
+
+/// The traced call of `traceSync` once `start` is published: `fn` with
+/// `thisArg` and `args`; its result goes to `context.result` and `end` is
+/// published, or what it threw to `context.error`, `error` and `end` are
+/// published and the throw goes on.
+fn trace_sync_call(end: i64, error: i64, context: f64, fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
+    match catch_js(|| call_fn_value(fn_value, this_arg, args)) {
         Ok(result) => {
             set_field_value(
                 crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
                 "result",
                 result,
             );
-            publish_channel(events[1], context);
+            publish_channel(end, context);
             result
         }
         Err(err) => {
@@ -146,28 +180,54 @@ pub(crate) extern "C" fn diag_trace_sync(
                 "error",
                 err.value(),
             );
-            publish_channel(events[4], context);
-            publish_channel(events[1], context);
+            publish_channel(error, context);
+            publish_channel(end, context);
             crate::exception::rethrow_caught(err)
         }
     }
 }
 
+/// The function `traceSync` runs inside the stores bound to `start`
+/// (`run_stores` publishes `start` first): captures the `end` and `error`
+/// channel ids, the context, `fn`, `thisArg` and the argument array.
+pub(crate) extern "C" fn diag_trace_sync_body(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let end = js_closure_get_capture_ptr(closure, 0);
+    let error = js_closure_get_capture_ptr(closure, 1);
+    let context = f64::from_bits(js_closure_get_capture_ptr(closure, 2) as u64);
+    let fn_value = f64::from_bits(js_closure_get_capture_ptr(closure, 3) as u64);
+    let this_arg = f64::from_bits(js_closure_get_capture_ptr(closure, 4) as u64);
+    let args = unbox_arg_array(f64::from_bits(js_closure_get_capture_ptr(closure, 5) as u64));
+    trace_sync_call(end, error, context, fn_value, this_arg, &args)
+}
+
 pub(crate) extern "C" fn diag_trace_promise(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
-    fn_value: f64,
-    context: f64,
-    this_arg: f64,
+    all_args: f64,
 ) -> f64 {
+    let (fn_value, context, this_arg, args) = trace_operands(all_args);
     let events = DIAG_TRACES.with(|m| {
         m.borrow()
             .get(&method_id(closure))
             .map(|t| t.events)
             .unwrap_or([0; 5])
     });
+    let active = DIAG_TRACES.with(|m| {
+        m.borrow()
+            .get(&method_id(closure))
+            .map(|t| get_field_value(t.obj, "hasSubscribers").to_bits() == TAG_TRUE)
+            .unwrap_or(false)
+    });
+    if !active {
+        // Node: `if (!this.hasSubscribers) return ReflectApply(fn, thisArg,
+        // args)`: no event, the context untouched.
+        return call_fn_value(fn_value, this_arg, &args);
+    }
     publish_channel(events[0], context);
-    let result = call_fn_value(fn_value, this_arg, &[]);
+    let result = call_fn_value(fn_value, this_arg, &args);
     let result_ptr = crate::value::js_nanbox_get_pointer(result) as *mut crate::promise::Promise;
     if !result_ptr.is_null()
         && (result.to_bits() & crate::value::TAG_MASK) == crate::value::POINTER_TAG
@@ -379,4 +439,29 @@ pub(crate) extern "C" fn diag_trace_callback(
             crate::exception::rethrow_caught(err)
         }
     }
+}
+
+/// The `%DiagTraceSubscribe%` function info; the realm export sits with its body.
+pub(crate) fn diag_trace_subscribe_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(realm_decl! { "%DiagTraceSubscribe%", provider = closure, effects = { stores(field(arg(0), start) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), end) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), asyncStart) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), asyncEnd) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), error) -> pool("node:diagnostics_channel:subscribers")); returns(prim(undefined)) } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_subscribe, 1; with_declared(1))
+}
+
+/// The `%DiagTraceUnsubscribe%` function info; the realm export sits with its body.
+pub(crate) fn diag_trace_unsubscribe_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(realm_decl! { "%DiagTraceUnsubscribe%", provider = closure, effects = { reads(field(arg(0), start), field(arg(0), end), field(arg(0), asyncStart), field(arg(0), asyncEnd), field(arg(0), error)); identity(field(arg(0), start)); identity(field(arg(0), end)); identity(field(arg(0), asyncStart)); identity(field(arg(0), asyncEnd)); identity(field(arg(0), error)); returns(prim(bool)) } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_unsubscribe, 1; with_declared(1))
+}
+
+/// The `%DiagTraceSync%` function info; the realm export sits with its body.
+pub(crate) fn diag_trace_sync_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(realm_decl! { "%DiagTraceSync%", provider = closure, effects = { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [arg(1), prim(str)]); calls(arg(0), this = arg(2), args = [rest(3)]); stores(returned(1) -> field(arg(1), result)); stores(thrown(1) -> field(arg(1), error)); returns(returned(1)) } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_sync, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS))
+}
+
+/// The `%DiagTracePromise%` function info; the realm export sits with its body.
+pub(crate) fn diag_trace_promise_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(realm_decl! { "%DiagTracePromise%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_promise, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS))
+}
+
+/// The `%DiagTraceCallback%` function info; the realm export sits with its body.
+pub(crate) fn diag_trace_callback_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(realm_decl! { "%DiagTraceCallback%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_callback, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS))
 }

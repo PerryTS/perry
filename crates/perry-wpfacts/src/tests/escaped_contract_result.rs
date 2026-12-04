@@ -2,7 +2,7 @@
 //! ordinary first escape already sinks the result and hides rule R.
 
 fn check_result_escape(summarized: bool, field_publication: bool, contract: bool) {
-    use crate::{gen::Gen, model::TokKind};
+    use crate::{model::TokKind, r#gen::Gen};
     let source = "function F() { return { payload: 1 }; } const api = { F };";
     let ast = perry_parser::parse_typescript(source, "owner.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "owner", "owner.ts").unwrap();
@@ -86,7 +86,7 @@ fn unknown_code_keeps_an_unpublished_functions_result_too() {
 
 #[test]
 fn a_closed_publication_escapes_results_only_when_callers_are_unknown() {
-    use crate::{gen::Gen, model::TokKind};
+    use crate::{model::TokKind, r#gen::Gen};
     for summarized in [false, true] {
         for known in [true, false] {
             let ast = perry_parser::parse_typescript(

@@ -43,13 +43,16 @@ fn species(m: &mut Model, t: Tok, call: CallId, args: Vec<NodeId>) {
     let made = m.solver_call(
         call,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args,
             spread: vec![],
             ret: c.ret,
             site: c.site,
             region: m.calls[call as usize].region,
+            fwd_of: None,
         },
     );
     m.cons(sp, Cons::New { call: made });
@@ -274,13 +277,16 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 0,
                 elem,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Node(elem),
                     args: c.args.iter().take(2).copied().collect(),
                     spread: vec![],
                     ret: r,
                     site: nested,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
                 move |m, tg, nested| {
                     m.cons(
@@ -304,13 +310,16 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 0,
                 recv,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Node(recv),
                     args: vec![],
                     spread: vec![],
                     ret: c.ret,
                     site: nested,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
                 move |m, tg, nested| {
                     m.cons(

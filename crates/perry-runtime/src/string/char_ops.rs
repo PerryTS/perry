@@ -16,7 +16,7 @@ mod computed_property_tests;
 /// String-method ToNumber, preserving undefined for operation-specific
 /// defaults. One shared fast path replaces the emitted guard at every site.
 #[inline(never)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_number_coerce(value: f64) -> f64 {
     let bits = value.to_bits();
     if (bits & 0x7FFF_0000_0000_0000) < 0x7FF9_0000_0000_0000 || bits == crate::value::TAG_UNDEFINED
@@ -42,7 +42,7 @@ static KEEP_NUMBER_COERCE: extern "C" fn(f64) -> f64 = js_string_number_coerce;
 /// clamps to a still-OOB index, which the helpers already handle). Codegen
 /// routes the raw NaN-boxed index through here instead of `fptosi`, which is
 /// undefined behavior on a NaN.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_to_i32(index: f64) -> i32 {
     let jsval = crate::value::JSValue::from_bits(index.to_bits());
     // Only a plain double is unconditionally a Number. Legacy class
@@ -63,7 +63,7 @@ pub extern "C" fn js_string_index_to_i32(index: f64) -> i32 {
 /// `undefined`) means "to the end of the string" — `len`, NOT `ToInteger(
 /// undefined) === 0`. So `"abc".substring(0, undefined)` is `"abc"`, not `""`.
 /// Any other value goes through the ordinary `ToIntegerOrInfinity`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_end_index_to_i32(value: f64, len: i32) -> i32 {
     if crate::value::JSValue::from_bits(value.to_bits()).is_undefined() {
         return len;
@@ -73,13 +73,13 @@ pub extern "C" fn js_string_end_index_to_i32(value: f64, len: i32) -> i32 {
 
 /// ToIntegerOrInfinity on an already-coerced Number (or undefined).
 /// This entry cannot invoke user code. Rust supplies truncation and saturation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_number_index_to_i32(index: f64) -> i32 {
     index as i32
 }
 
 /// Already-coerced end index; undefined retains the method's default.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_number_end_index_to_i32(value: f64, len: i32) -> i32 {
     if value.to_bits() == crate::value::TAG_UNDEFINED {
         len
@@ -100,7 +100,7 @@ static KEEP_NUMBER_END_INDEX: extern "C" fn(f64, i32) -> i32 = js_string_number_
 /// Index is in UTF-16 code units (matches JS spec). For ASCII strings this is
 /// equivalent to byte indexing. Non-ASCII strings use a lazy sparse index and
 /// cursor, so repeated access does not decode the entire prefix (#10055).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_char_code_at(s: *const StringHeader, index: i32) -> f64 {
     if !is_valid_string_ptr(s) || index < 0 {
         return f64::NAN;
@@ -161,7 +161,7 @@ pub(crate) use property_get::string_property_get_canonical;
 /// and non-numeric keys. Previously codegen `fptosi`'d the key and called
 /// `js_string_char_at`, which truncated `1.5`→`1`, mapped `NaN`→`0`, returned
 /// `""` (not `undefined`) for OOB/negatives, and mis-resolved string keys.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_get(s: *const StringHeader, key: f64) -> f64 {
     const UNDEFINED: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
     if !is_valid_string_ptr(s) {
@@ -278,7 +278,7 @@ fn canonical_string_index(s: &str) -> Option<u64> {
 /// Get character at UTF-16 code unit index (returns single-character string).
 /// For a BMP character this returns the character itself; for a surrogate half
 /// of an astral character this returns the lone surrogate (matching JS behavior).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_char_at(s: *const StringHeader, index: i32) -> *mut StringHeader {
     if !is_valid_string_ptr(s) || index < 0 {
         return js_string_from_bytes(std::ptr::null(), 0);
@@ -319,7 +319,7 @@ pub extern "C" fn js_string_char_at(s: *const StringHeader, index: i32) -> *mut 
 /// Used by the spread operator: `[..."hello"]` → `["h","e","l","l","o"]`.
 /// JS spread iterates by codepoints (not UTF-16 units), so "😀" → ["😀"] (1 element).
 /// Returns an ArrayHeader pointer with NaN-boxed STRING_TAG elements.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_to_char_array(s: i64) -> i64 {
     string_to_char_array_with_pre_element_alloc_hook(s, &|| {})
 }
@@ -392,15 +392,12 @@ fn to_uint16(code: f64) -> u16 {
 /// `nextCU = ToUint16(next)`, where `ToUint16` first applies the abstract
 /// `ToNumber`. A bare numeric value short-circuits; everything else is run
 /// through the full `ToNumber` so a boxed `new Boolean(true)` / a `{ valueOf }`
-/// object coerce (→ 1 / their numeric value) instead of mapping to `0`. A
-/// `BigInt` throws `TypeError` (abstract `ToNumber(BigInt)`, unlike the lenient
-/// `Number(bigint)`); a `Symbol` throws via `js_number_coerce`.
+/// object coerce (→ 1 / their numeric value) instead of mapping to `0`, and a
+/// `BigInt` or `Symbol` throws.
 fn fromcharcode_arg_to_uint16(code: f64) -> u16 {
     let jv = crate::value::JSValue::from_bits(code.to_bits());
     let n = if jv.is_number() {
         code
-    } else if jv.is_bigint() {
-        crate::collection_iter::throw_type_error("Cannot convert a BigInt value to a number");
     } else {
         crate::builtins::js_number_coerce(code)
     };
@@ -521,7 +518,7 @@ fn encode_code_points_wtf8(cps: &[u32]) -> (Vec<u8>, bool) {
 /// negative values wrap modulo 65536 rather than returning `""`. Codegen
 /// passes the raw NaN-boxed `f64` (not `fptosi`, which is UB on a NaN).
 /// Lone surrogates (`0xD800..=0xDFFF`) round-trip via WTF-8 (#4793).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_from_char_code(code: f64) -> *mut StringHeader {
     let unit = fromcharcode_arg_to_uint16(code);
     string_from_code_unit(unit)
@@ -529,7 +526,7 @@ pub extern "C" fn js_string_from_char_code(code: f64) -> *mut StringHeader {
 
 /// Create a string from a spread/apply argument source:
 /// `String.fromCharCode(...arrayLike)` / `String.fromCharCode.apply(_, bytes)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_from_char_code_array(value: f64) -> *mut StringHeader {
     // `.apply(_, undefined | null)` passes no arguments (CreateListFromArrayLike).
     let jsv = crate::value::JSValue::from_bits(value.to_bits());
@@ -546,20 +543,16 @@ pub extern "C" fn js_string_from_char_code_array(value: f64) -> *mut StringHeade
         return js_string_from_bytes(std::ptr::null(), 0);
     }
 
+    // An element's ToNumber can run user code that collects and moves the
+    // array: read every element through the handle.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(arr);
     let mut cps: Vec<u32> = Vec::with_capacity(len);
     for i in 0..len {
-        let unit = fromcharcode_arg_to_uint16(crate::array::js_array_get_f64(arr, i as u32));
-        cps.push(unit as u32);
+        let code = crate::array::js_array_get_f64(arr.get_raw_const_ptr(), i as u32);
+        cps.push(fromcharcode_arg_to_uint16(code) as u32);
     }
-    let (out, has_lone_surrogate) = encode_code_points_wtf8(&cps);
-    let units = cps.iter().map(|&cp| if cp > 0xffff { 2 } else { 1 }).sum();
-    let flags = STRING_FLAG_WTF8_VALIDATED
-        | if has_lone_surrogate {
-            STRING_FLAG_HAS_LONE_SURROGATES
-        } else {
-            0
-        };
-    js_string_from_bytes_known_utf16(out.as_ptr(), out.len() as u32, units, flags)
+    string_from_code_points(&cps)
 }
 
 /// Throw `RangeError: Invalid code point <n>` for `String.fromCodePoint`,
@@ -572,18 +565,31 @@ fn throw_invalid_code_point(code: f64) -> ! {
     crate::exception::throw_core(crate::error::CoreError::range_error(msg_str))
 }
 
+/// `String.fromCodePoint` per-argument step (ECMA-262 22.1.2.2): `ToNumber`,
+/// then `RangeError` unless the number is an integer in `0..=0x10FFFF`. A
+/// bare Number skips the conversion; anything else (a numeric string, a
+/// boolean, `{ valueOf }`) converts first, and a BigInt or Symbol throws.
+fn code_point_arg_to_u32(code: f64) -> u32 {
+    let code = if crate::value::JSValue::from_bits(code.to_bits()).is_number() {
+        code
+    } else {
+        crate::builtins::js_number_coerce(code)
+    };
+    if !code.is_finite() || code.fract() != 0.0 || code < 0.0 || code > 0x10FFFF as f64 {
+        throw_invalid_code_point(code);
+    }
+    code as u32
+}
+
 /// Create a string from a Unicode code point (String.fromCodePoint).
 /// Supports the full Unicode range (0..=0x10FFFF), unlike fromCharCode
 /// (0..=0xFFFF). Per spec (#2788), a negative, non-integer, or `> 0x10FFFF`
 /// argument throws `RangeError`. Codegen passes the raw NaN-boxed `f64` so the
 /// non-integer/non-finite cases are observable (a prior `fptosi` truncated
 /// `3.14` to `3` and silently produced a character).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_from_code_point(code: f64) -> *mut StringHeader {
-    if !code.is_finite() || code.fract() != 0.0 || code < 0.0 || code > 0x10FFFF as f64 {
-        throw_invalid_code_point(code);
-    }
-    let cp = code as u32;
+    let cp = code_point_arg_to_u32(code);
     // A surrogate code point (`0xD800..=0xDFFF`) is a valid `fromCodePoint`
     // argument but not a Rust `char`; `string_from_code_unit` round-trips it
     // through WTF-8 instead of substituting U+FFFD (#4793). Astral code points
@@ -619,15 +625,22 @@ pub fn js_string_from_code_point_array(value: f64) -> *mut StringHeader {
         return js_string_from_bytes(std::ptr::null(), 0);
     }
     let len = crate::array::js_array_length(arr) as usize;
+    // Each element is converted, then checked, in order (ECMA-262 22.1.2.2):
+    // its ToNumber can run user code that collects and moves the array, so
+    // every element is read through the handle.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(arr);
     let mut cps: Vec<u32> = Vec::with_capacity(len);
     for i in 0..len {
-        let code = crate::array::js_array_get_f64(arr, i as u32);
-        if !code.is_finite() || code.fract() != 0.0 || code < 0.0 || code > 0x10FFFF as f64 {
-            throw_invalid_code_point(code);
-        }
-        cps.push(code as u32);
+        let code = crate::array::js_array_get_f64(arr.get_raw_const_ptr(), i as u32);
+        cps.push(code_point_arg_to_u32(code));
     }
-    let (out, has_lone_surrogate) = encode_code_points_wtf8(&cps);
+    string_from_code_points(&cps)
+}
+
+/// The string of the code points `cps` (WTF-8, lone surrogates flagged).
+fn string_from_code_points(cps: &[u32]) -> *mut StringHeader {
+    let (out, has_lone_surrogate) = encode_code_points_wtf8(cps);
     let units = cps.iter().map(|&cp| if cp > 0xffff { 2 } else { 1 }).sum();
     let flags = STRING_FLAG_WTF8_VALIDATED
         | if has_lone_surrogate {
@@ -638,10 +651,47 @@ pub fn js_string_from_code_point_array(value: f64) -> *mut StringHeader {
     js_string_from_bytes_known_utf16(out.as_ptr(), out.len() as u32, units, flags)
 }
 
+/// `String.fromCharCode(...units)` over the call's own argument values (a
+/// native-arguments body). Number units convert without running code; any
+/// other may run `valueOf` and collect, so then the values are rooted first
+/// and each is read from its handle in order.
+pub(crate) fn js_string_from_char_code_values(args: &[f64]) -> *mut StringHeader {
+    let mut cps: Vec<u32> = Vec::with_capacity(args.len());
+    if args
+        .iter()
+        .all(|value| crate::value::JSValue::from_bits(value.to_bits()).is_number())
+    {
+        cps.extend(args.iter().map(|&value| u32::from(to_uint16(value))));
+    } else {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let roots = scope.root_nanbox_f64_slice(args);
+        cps.extend(
+            roots
+                .iter()
+                .map(|root| u32::from(fromcharcode_arg_to_uint16(root.get_nanbox_f64()))),
+        );
+    }
+    string_from_code_points(&cps)
+}
+
+/// `String.fromCodePoint(...points)` over the call's own argument values (a
+/// native-arguments body). Nothing runs code or collects before the result
+/// string is allocated from the collected code points.
+pub(crate) fn js_string_from_code_point_values(args: &[f64]) -> *mut StringHeader {
+    let mut cps: Vec<u32> = Vec::with_capacity(args.len());
+    for &code in args {
+        if !code.is_finite() || code.fract() != 0.0 || code < 0.0 || code > 0x10FFFF as f64 {
+            throw_invalid_code_point(code);
+        }
+        cps.push(code as u32);
+    }
+    string_from_code_points(&cps)
+}
+
 /// String.prototype.at(index) — supports negative indices.
 /// Returns NaN-boxed single-char string, or NaN-boxed undefined if out of bounds.
 /// Index is in UTF-16 code units (matches JS spec).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_at(s: *const StringHeader, index: i32) -> f64 {
     if !is_valid_string_ptr(s) {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -677,7 +727,7 @@ pub extern "C" fn js_string_at(s: *const StringHeader, index: i32) -> f64 {
 
 /// String.prototype.codePointAt(index) — returns the Unicode code point at the given
 /// UTF-16 code unit position, or NaN-boxed undefined if out of bounds.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_code_point_at(s: *const StringHeader, index: i32) -> f64 {
     if !is_valid_string_ptr(s) || index < 0 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);

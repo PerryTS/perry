@@ -9,31 +9,31 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 /// Set the JS handle array get function (called by perry-jsruntime)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_handle_array_get(func: JsHandleArrayGetFn) {
     JS_HANDLE_ARRAY_GET.store(func as *mut (), Ordering::SeqCst);
 }
 
 /// Set the JS handle array length function (called by perry-jsruntime)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_handle_array_length(func: JsHandleArrayLengthFn) {
     JS_HANDLE_ARRAY_LENGTH.store(func as *mut (), Ordering::SeqCst);
 }
 
 /// Set the JS handle object get property function (called by perry-jsruntime)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_handle_object_get_property(func: JsHandleObjectGetPropertyFn) {
     JS_HANDLE_OBJECT_GET_PROPERTY.store(func as *mut (), Ordering::SeqCst);
 }
 
 /// Set the JS handle to string conversion function (called by perry-jsruntime)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_handle_to_string(func: JsHandleToStringFn) {
     JS_HANDLE_TO_STRING.store(func as *mut (), Ordering::SeqCst);
 }
 
 /// Set the JS handle method call function (called by perry-jsruntime)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_handle_call_method(func: JsHandleCallMethodFn) {
     JS_HANDLE_CALL_METHOD.store(func as *mut (), Ordering::SeqCst);
 }
@@ -43,7 +43,7 @@ pub extern "C" fn js_set_handle_call_method(func: JsHandleCallMethodFn) {
 /// crypto method (`const f = crypto.createHash; f(...)`) reach the stdlib
 /// crypto impls — this crate can't call them directly since perry-stdlib
 /// depends on it. Stays null when stdlib isn't linked. (#1577)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_crypto_dispatch(func: JsNativeCryptoDispatchFn) {
     JS_NATIVE_CRYPTO_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
@@ -51,7 +51,7 @@ pub extern "C" fn js_set_native_crypto_dispatch(func: JsNativeCryptoDispatchFn) 
 /// Set the WebCrypto `crypto.subtle` module-method dispatcher. This mirrors
 /// `js_set_native_crypto_dispatch`, but avoids top-level crypto name
 /// collisions such as `crypto.generateKey` versus `crypto.subtle.generateKey`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_webcrypto_dispatch(func: JsNativeWebCryptoDispatchFn) {
     JS_NATIVE_WEBCRYPTO_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
@@ -59,7 +59,7 @@ pub extern "C" fn js_set_native_webcrypto_dispatch(func: JsNativeWebCryptoDispat
 /// Set the node:zlib module-method dispatcher. Same contract as
 /// `js_set_native_crypto_dispatch` above — registered by perry-stdlib at
 /// program start so a bound-then-called `zlib.gzip` reaches the stdlib FFI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_zlib_dispatch(func: JsNativeZlibDispatchFn) {
     JS_NATIVE_ZLIB_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
@@ -67,21 +67,21 @@ pub extern "C" fn js_set_native_zlib_dispatch(func: JsNativeZlibDispatchFn) {
 /// Set the node:querystring module-method dispatcher. Registered by
 /// perry-stdlib at startup so a captured `querystring.unescapeBuffer` reaches
 /// the stdlib FFI rather than falling through to `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_querystring_dispatch(func: JsNativeQuerystringDispatchFn) {
     JS_NATIVE_QUERYSTRING_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
 
 /// Set the Bun TCP dispatcher supplied by perry-ext-net when the well-known
 /// net binding is linked.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_bun_tcp_dispatch(func: JsNativeBunTcpDispatchFn) {
     JS_NATIVE_BUN_TCP_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
 
 /// Set the node:net export dispatcher. perry-ext-net registers it from the
 /// `net` namespace install, so it is live before any value-form call can run.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_net_dispatch(func: JsNativeNetDispatchFn) {
     JS_NATIVE_NET_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
@@ -93,7 +93,7 @@ pub extern "C" fn js_set_native_net_dispatch(func: JsNativeNetDispatchFn) {
 /// helpers live in perry-stdlib, which depends on perry-runtime, so the
 /// dispatch bucket here can only reach them through a registered pointer —
 /// same shape as zlib/querystring/domain above.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_events_dispatch(func: JsNativeQuerystringDispatchFn) {
     JS_NATIVE_EVENTS_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
@@ -104,12 +104,12 @@ pub extern "C" fn js_set_native_events_dispatch(func: JsNativeQuerystringDispatc
 /// export's native-payload prototype (no arguments, no instance).
 pub const NATIVE_SQLITE_DISPATCH_PROTOTYPE: i32 = 2;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_sqlite_dispatch(func: JsNativeSqliteDispatchFn) {
     JS_NATIVE_SQLITE_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_domain_dispatch(func: JsNativeDomainDispatchFn) {
     JS_NATIVE_DOMAIN_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
@@ -117,7 +117,7 @@ pub extern "C" fn js_set_native_domain_dispatch(func: JsNativeDomainDispatchFn) 
 /// Set the node:tls module-method dispatcher. Registered by perry-stdlib at
 /// startup so captured helpers like `tls.checkServerIdentity` and property
 /// reads like `tls.rootCertificates` reach the rustls-backed TLS helper module.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_tls_dispatch(func: JsNativeTlsDispatchFn) {
     JS_NATIVE_TLS_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
@@ -127,7 +127,7 @@ pub extern "C" fn js_set_native_tls_dispatch(func: JsNativeTlsDispatchFn) {
 /// `external-http-server-pump`) so a captured / aliased `createServer` reaches
 /// the perry-ext-http impls, which this crate can't call directly. Stays null
 /// when the http ext crate isn't linked. (#2533, #10428)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_http_dispatch(func: JsNativeHttpDispatchFn) {
     JS_NATIVE_HTTP_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
@@ -138,7 +138,7 @@ pub extern "C" fn js_set_native_http_dispatch(func: JsNativeHttpDispatchFn) {
 /// `globalThis.AsyncLocalStorage = AsyncLocalStorage`) builds a real handle
 /// instead of a class_id=0 empty object. Shares the `JsNativeEventsConstructFn`
 /// (method_ptr, method_len, args_ptr, args_len) -> f64 signature.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_async_hooks_construct(func: JsNativeEventsConstructFn) {
     JS_NATIVE_ASYNC_HOOKS_CONSTRUCT.store(func as *mut (), Ordering::SeqCst);
 }
@@ -147,7 +147,7 @@ pub extern "C" fn js_set_native_async_hooks_construct(func: JsNativeEventsConstr
 /// `JS_NATIVE_ASYNC_LOCAL_STORAGE_SUBCLASS_INIT` for why perry-runtime needs
 /// this indirection instead of calling perry-stdlib's
 /// `js_async_local_storage_subclass_init` directly. (#10625)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_async_local_storage_subclass_init(
     func: JsNativeAsyncLocalStorageSubclassInitFn,
 ) {
@@ -156,21 +156,21 @@ pub extern "C" fn js_set_native_async_local_storage_subclass_init(
 
 /// Register the native-module subclass init router. See
 /// `JS_NATIVE_SUBCLASS_INIT`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_subclass_init(func: JsNativeSubclassInitFn) {
     JS_NATIVE_SUBCLASS_INIT.store(func as *mut (), Ordering::SeqCst);
 }
 
 /// Set the native module JS property loader (called by perry-jsruntime)
 /// This callback loads a native module via V8 and gets a property from it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_module_js_loader(func: JsNativeModuleJsLoaderFn) {
     JS_NATIVE_MODULE_JS_LOADER.store(func as *mut (), Ordering::SeqCst);
 }
 
 /// Set the V8 new-from-handle function (called by perry-jsruntime)
 /// This callback calls V8's new_instance for JS handle constructors.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_new_from_handle_v8(func: JsNewFromHandleV8Fn) {
     JS_NEW_FROM_HANDLE_V8.store(func as *mut (), Ordering::SeqCst);
 }
@@ -178,7 +178,7 @@ pub extern "C" fn js_set_new_from_handle_v8(func: JsNewFromHandleV8Fn) {
 /// Set the V8 handle typeof discriminator (called by perry-jsruntime).
 /// Used by `js_value_typeof` so `typeof someJsFunction` returns `"function"`
 /// instead of `"object"` when the handle wraps a V8 callable. (Issue #258.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_handle_typeof(func: JsHandleTypeofFn) {
     JS_HANDLE_TYPEOF.store(func as *mut (), Ordering::SeqCst);
 }
@@ -199,7 +199,7 @@ pub(crate) fn js_handle_is_function(value: f64) -> bool {
 
 /// Get element from a JS handle array. Dispatches through the function pointer
 /// set by perry-jsruntime, or returns TAG_UNDEFINED if JS runtime not loaded.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_handle_array_get(array_handle: f64, index: i32) -> f64 {
     let ptr = JS_HANDLE_ARRAY_GET.load(Ordering::Relaxed);
     if ptr.is_null() {
@@ -211,7 +211,7 @@ pub extern "C" fn js_handle_array_get(array_handle: f64, index: i32) -> f64 {
 
 /// Get length of a JS handle array. Dispatches through the function pointer
 /// set by perry-jsruntime, or returns 0 if JS runtime not loaded.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_handle_array_length(array_handle: f64) -> i32 {
     let ptr = JS_HANDLE_ARRAY_LENGTH.load(Ordering::Relaxed);
     if ptr.is_null() {

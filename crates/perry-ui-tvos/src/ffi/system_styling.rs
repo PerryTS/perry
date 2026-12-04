@@ -8,33 +8,33 @@ use crate::*;
 // Camera — not available on tvOS (no camera hardware)
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_create() -> i64 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_start(_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_stop(_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_freeze(_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_unfreeze(_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_sample_color(_x: f64, _y: f64) -> f64 {
     0.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_set_on_tap(_handle: i64, _callback: f64) {}
 
 /// Check if dark mode is active. Returns 1 if dark, 0 if light.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_is_dark_mode() -> i64 {
     unsafe {
         let tc_cls = objc2::runtime::AnyClass::get(c"UITraitCollection").unwrap();
@@ -54,14 +54,14 @@ pub extern "C" fn perry_system_is_dark_mode() -> i64 {
 /// perry/system hapticPlay — documented no-op: Apple TV has no haptic
 /// engine reachable from the app process (the API contract is "no-op
 /// on platforms without one", so no stub warning).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(_type_ptr: i64) {}
 
 /// Set a preference value (UserDefaults).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
-    extern "C" {
+    unsafe extern "C" {
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
     let key = unsafe { str_from_header(key_ptr as *const u8) };
@@ -86,10 +86,10 @@ pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
 }
 
 /// Get a preference value (UserDefaults). Returns NaN-boxed value or TAG_UNDEFINED.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
     use perry_ffi::copy_string_from_raw as str_from_header;
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
         fn js_nanbox_string(ptr: i64) -> f64;
     }
@@ -127,7 +127,7 @@ pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
 }
 
 /// Set border color on a widget via its CALayer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view) = widgets::get_widget(handle) {
         unsafe {
@@ -135,7 +135,7 @@ pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, 
             if !layer.is_null() {
                 let cg_color = widgets::create_cg_color(r, g, b, a);
                 let _: () = objc2::msg_send![layer, setBorderColor: cg_color];
-                extern "C" {
+                unsafe extern "C" {
                     fn CGColorRelease(color: *mut std::ffi::c_void);
                 }
                 CGColorRelease(cg_color);
@@ -149,7 +149,7 @@ pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, 
 /// identical across Apple targets: `(r,g,b,a)` shadow color (alpha →
 /// shadowOpacity), `blur` → shadowRadius, `(offset_x, offset_y)` →
 /// shadowOffset CGSize.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_shadow(
     handle: i64,
     r: f64,
@@ -166,7 +166,7 @@ pub extern "C" fn perry_ui_widget_set_shadow(
             if !layer.is_null() {
                 let cg_color = widgets::create_cg_color(r, g, b, 1.0);
                 let _: () = objc2::msg_send![layer, setShadowColor: cg_color];
-                extern "C" {
+                unsafe extern "C" {
                     fn CGColorRelease(color: *mut std::ffi::c_void);
                 }
                 CGColorRelease(cg_color);
@@ -181,7 +181,7 @@ pub extern "C" fn perry_ui_widget_set_shadow(
 }
 
 /// Set border width on a widget via its CALayer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_border_width(handle: i64, width: f64) {
     if let Some(view) = widgets::get_widget(handle) {
         unsafe {
@@ -194,7 +194,7 @@ pub extern "C" fn perry_ui_widget_set_border_width(handle: i64, width: f64) {
 }
 
 /// Set edge insets (padding) on widgets with native content-inset support.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_edge_insets(
     handle: i64,
     top: f64,
@@ -208,7 +208,7 @@ pub extern "C" fn perry_ui_widget_set_edge_insets(
 }
 
 /// Set view opacity (alpha) in [0.0, 1.0].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_opacity(handle: i64, alpha: f64) {
     if let Some(view) = widgets::get_widget(handle) {
         unsafe {
@@ -218,7 +218,7 @@ pub extern "C" fn perry_ui_widget_set_opacity(handle: i64, alpha: f64) {
 }
 
 /// Set the font family on a Text widget.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let family = unsafe { str_from_header(family_ptr as *const u8) };

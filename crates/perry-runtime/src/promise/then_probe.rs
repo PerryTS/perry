@@ -224,6 +224,14 @@ fn object_prototype_has_no_then() -> bool {
     if proto_addr == 0 {
         return false;
     }
+    // The shape answers first: %Object.prototype% has not been written since
+    // the realm sealed it (its shadow bit), and the sealed intrinsic declares
+    // no `then` and has a null `[[Prototype]]`.
+    if crate::object::builtin_proto::prototype_unwritten(
+        crate::object::builtin_proto::BuiltinProto::Object,
+    ) {
+        return true;
+    }
     let epoch = crate::object::prop_plan::prop_plan_semantic_epoch();
     let Some((keys_addr, keys_len, obj_flags, class_id)) = (unsafe { proto_signature(proto_addr) })
     else {

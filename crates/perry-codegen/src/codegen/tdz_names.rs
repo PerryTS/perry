@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn collects_nested_lexical_names_without_naming_ordinary_boxes() {
-        let local = |id, name: &str| Stmt::Let {
+        let local = |id, name: &str| Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: name.into(),
@@ -165,6 +165,7 @@ mod tests {
             local(0, "ordinary"),
             local(1, "later"),
             Stmt::Expr(Expr::Closure {
+                type_params: Vec::new(),
                 byte_offset: 0,
                 func_id: 0,
                 params: Vec::new(),

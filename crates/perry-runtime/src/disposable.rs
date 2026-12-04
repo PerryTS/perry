@@ -295,19 +295,19 @@ fn make_adopt_disposer(value: f64, on_dispose: f64) -> f64 {
 // ---------------------------------------------------------------------------
 
 /// `new DisposableStack()`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_disposable_stack_new() -> *mut ObjectHeader {
     alloc_stack(CLASS_ID_DISPOSABLE_STACK)
 }
 
 /// `new AsyncDisposableStack()`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_disposable_stack_new() -> *mut ObjectHeader {
     alloc_stack(CLASS_ID_ASYNC_DISPOSABLE_STACK)
 }
 
 /// `stack.disposed` getter → bool.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_disposable_stack_disposed(stack: *mut ObjectHeader) -> f64 {
     bool_f64(stack_is_disposed(receiver_obj(stack)))
 }
@@ -315,7 +315,7 @@ pub extern "C" fn js_disposable_stack_disposed(stack: *mut ObjectHeader) -> f64 
 /// `stack.defer(onDispose)` → undefined. Stores the callback to run at
 /// dispose time. Throws ReferenceError if the stack is already disposed and
 /// TypeError if `onDispose` is not callable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_disposable_stack_defer(stack: *mut ObjectHeader, on_dispose: f64) -> f64 {
     let obj = receiver_obj(stack);
     if stack_is_disposed(obj) {
@@ -363,14 +363,14 @@ fn disposable_stack_use_impl(stack: *mut ObjectHeader, resource: f64, want_async
 }
 
 /// `stack.use(resource)` → resource (DisposableStack — sync hint).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_disposable_stack_use(stack: *mut ObjectHeader, resource: f64) -> f64 {
     disposable_stack_use_impl(stack, resource, false)
 }
 
 /// `asyncStack.use(resource)` → resource (AsyncDisposableStack — async hint,
 /// falling back to `[Symbol.dispose]`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_disposable_stack_use(stack: *mut ObjectHeader, resource: f64) -> f64 {
     disposable_stack_use_impl(stack, resource, true)
 }
@@ -378,7 +378,7 @@ pub extern "C" fn js_async_disposable_stack_use(stack: *mut ObjectHeader, resour
 /// `stack.adopt(value, onDispose)` → value. Stores a disposer that calls
 /// `onDispose(value)`. Throws ReferenceError if already disposed and TypeError
 /// if `onDispose` is not callable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_disposable_stack_adopt(
     stack: *mut ObjectHeader,
     value: f64,
@@ -398,7 +398,7 @@ pub extern "C" fn js_disposable_stack_adopt(
 
 /// `stack.dispose()` → undefined. Runs all disposers LIFO. Idempotent: a
 /// second call is a no-op.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_disposable_stack_dispose(stack: *mut ObjectHeader) -> f64 {
     let obj = receiver_obj(stack);
     if !stack_is_disposed(obj) {
@@ -408,7 +408,7 @@ pub extern "C" fn js_disposable_stack_dispose(stack: *mut ObjectHeader) -> f64 {
 }
 
 /// `stack[Symbol.dispose]()` — alias of `dispose()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_disposable_stack_symbol_dispose(stack: *mut ObjectHeader) -> f64 {
     js_disposable_stack_dispose(stack)
 }
@@ -416,7 +416,7 @@ pub extern "C" fn js_disposable_stack_symbol_dispose(stack: *mut ObjectHeader) -
 /// `stack.move()` → a new stack that takes ownership of the disposers; the
 /// receiver is marked disposed (without running them). Throws ReferenceError
 /// if already disposed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_disposable_stack_move(stack: *mut ObjectHeader) -> f64 {
     let obj = receiver_obj(stack);
     if stack_is_disposed(obj) {
@@ -447,7 +447,7 @@ pub extern "C" fn js_disposable_stack_move(stack: *mut ObjectHeader) -> f64 {
 /// the returned promise of each is not awaited in this implementation — see
 /// follow-up note in the PR) and resolves a Promise. The disposers still run
 /// in the correct LIFO order, which is what the parity coverage checks.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_disposable_stack_dispose_async(stack: *mut ObjectHeader) -> f64 {
     let obj = receiver_obj(stack);
     if !stack_is_disposed(obj) {
@@ -458,7 +458,7 @@ pub extern "C" fn js_async_disposable_stack_dispose_async(stack: *mut ObjectHead
 }
 
 /// `asyncStack[Symbol.asyncDispose]()` — alias of `disposeAsync()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_disposable_stack_symbol_async_dispose(stack: *mut ObjectHeader) -> f64 {
     js_async_disposable_stack_dispose_async(stack)
 }
@@ -476,7 +476,7 @@ fn register_suppressed_error_once() {
 
 /// `new SuppressedError(error, suppressed, message?)` → an Error-subclass
 /// object carrying `.error`, `.suppressed`, `.message`, `.name`, `.stack`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_suppressed_error_new(error: f64, suppressed: f64, message: f64) -> f64 {
     register_suppressed_error_once();
     let obj = js_object_alloc(CLASS_ID_SUPPRESSED_ERROR, 6);
@@ -560,7 +560,7 @@ pub extern "C" fn js_suppressed_error_new(error: f64, suppressed: f64, message: 
 }
 
 // ---------------------------------------------------------------------------
-// Keepalive anchors — these `#[no_mangle]` fns are only ever called from
+// Keepalive anchors — these `#[unsafe(no_mangle)]` fns are only ever called from
 // generated code (the codegen `new` arm + the native-module dispatch table),
 // so the whole-program-LLVM auto-optimize bitcode rebuild would otherwise
 // dead-strip them (see project_auto_optimize_keepalive_3320). `#[used]`

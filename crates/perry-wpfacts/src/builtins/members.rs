@@ -82,9 +82,12 @@ const FUNCTION: &[(&str, Mem)] = &[
     ("name", Mem::Prim(prim::STR)),
     ("toString", Mem::Fn),
     (WK_HAS_INSTANCE, Mem::Fn),
-    // Annex B: throwing accessors on %Function.prototype%.
-    ("arguments", Mem::Prim(prim::NULL)),
-    ("caller", Mem::Prim(prim::NULL)),
+    // %Function.prototype%'s `arguments` and `caller` accessors, whose
+    // getter and setter always throw (ECMA-262 10.2.4
+    // AddRestrictedFunctionProperties): a getter the model lists as a
+    // method (`loads::family_member` runs its declaration).
+    ("arguments", Mem::Fn),
+    ("caller", Mem::Fn),
 ];
 
 const ARRAY: &[(&str, Mem)] = &[
@@ -657,6 +660,11 @@ pub(crate) const SET_ITERATOR: &str = "SetIterator";
 /// `%StringIteratorPrototype%` (22.1.5.1), what `String.prototype[@@iterator]`
 /// (22.1.3.36) gives its iterator.
 pub(crate) const STRING_ITERATOR: &str = "StringIterator";
+/// `%AsyncFromSyncIteratorPrototype%` (27.1.6.2), the wrapper
+/// CreateAsyncFromSyncIterator (27.1.6.1) makes for a `for await` over a
+/// sync iterable (perry-runtime `async_from_sync_wrap_iterator`): `next`,
+/// `return` and `throw` settle promises of iterator results.
+pub(crate) const ASYNC_FROM_SYNC_ITERATOR: &str = "AsyncFromSyncIterator";
 
 /// The intrinsic prototype of builtin object kind `what` whose image members
 /// the runtime locks while it takes adds: `%MapIteratorPrototype%`,
@@ -692,16 +700,17 @@ pub(super) fn collection_iterator(what: &str) -> &'static str {
 pub(super) fn bobj_family(what: &str) -> Family {
     match what {
         "Map" | "Set" | "WeakMap" | "WeakSet" => Family::Collection,
-        ANY_ITERATOR | ARRAY_ITERATOR | MAP_ITERATOR | SET_ITERATOR | STRING_ITERATOR => {
+        ANY_ITERATOR | ARRAY_ITERATOR | MAP_ITERATOR | SET_ITERATOR | STRING_ITERATOR
+        | ASYNC_FROM_SYNC_ITERATOR => {
             Family::Iterator
         }
         "Promise" => Family::Promise,
         "Error" => Family::Error,
-        "IterResult" | "settledRecord" | "CjsParent" | "require.cache" | "require.extensions" => {
+        "IterResult" | "settledRecord" | "unresolved namespace" | "CjsParent" | "CjsRecord" | "require.cache" | "require.extensions" => {
             Family::Object
         }
         "primbox" | "arraybox" | "keys" | "json" | "descriptor" | "descriptors" | "groups"
-        | "fromEntries" | "mapGroups" | "hostrecord" | "stringrecord" => Family::Box,
+        | "fromEntries" | "mapGroups" | "hostrecord" | "stringrecord" | "nullrecord" => Family::Box,
         "Object()" | "Object(prim)" | "BoxedNumber" | "BoxedString" | "BoxedBoolean"
         | "BoxedSymbol" | "BoxedBigInt" => Family::Wrapper,
         _ => Family::Opaque,
@@ -723,7 +732,7 @@ pub(crate) fn box_chain(what: &str) -> BoxChain {
             BoxChain::Object
         }
         "keys" | "arraybox" => BoxChain::Array,
-        "groups" => BoxChain::Null,
+        "groups" | "nullrecord" => BoxChain::Null,
         _ => BoxChain::Unknown,
     }
 }
@@ -872,6 +881,23 @@ pub(super) fn date_inherited(name: &str) -> Option<&'static perry_hir::realm_man
     proto_inherited("Date.prototype", name)
 }
 
+/// `URL.prototype`'s or `URLSearchParams.prototype`'s realm declaration
+/// (`what`: `URL`, `URLSearchParams`) when the object's member `name` is not
+/// one of that prototype's own, as `regexp_inherited`. A URL or
+/// URLSearchParams object has no own property (WHATWG URL 6.1, 6.2: every
+/// member is an interface member on the prototype; perry's URL record slots
+/// are private keys no program operation names).
+pub(super) fn url_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    match what {
+        "URL" => proto_inherited("URL.prototype", name),
+        "URLSearchParams" => proto_inherited("URLSearchParams.prototype", name),
+        _ => None,
+    }
+}
+
 /// The realm prototype `proto` when `name` is not one of its own members.
 fn proto_inherited(
     proto: &str,
@@ -940,7 +966,21 @@ pub(super) fn realm_chain_keys(start: &'static RealmEntry) -> Vec<String> {
     out
 }
 
+/// The realm's declaration `name`: perry's own, then a loaded provider's
+/// (HOSTSURF §2.1). A provider that extends `%Global%` gives the global
+/// object's declaration (perry's own keys, minus those it `replaces`, plus
+/// its globals).
 pub(crate) fn realm_entry(name: &str) -> Option<&'static RealmEntry> {
+    if name == "%Global%" {
+        if let Some(e) = crate::host::current().and_then(|h| h.entry(name)) {
+            return Some(e);
+        }
+    }
+    static_realm_entry(name).or_else(|| crate::host::current()?.entry(name))
+}
+
+/// Perry's own realm declaration `name` (perry_realm_table::REALM).
+pub(crate) fn static_realm_entry(name: &str) -> Option<&'static RealmEntry> {
     let realm = crate::native_effects::realm();
     // The runtime's realm source sorts its declarations by name.
     realm
@@ -994,6 +1034,26 @@ pub(super) fn realm_fn_own_accessor(name: Option<&str>) -> bool {
         })
 }
 
+/// The own accessors of the one function the realm declares as entry
+/// `identity`: does its declaration list one (`None`: no declaration)? A
+/// builtin function owns the data properties `length` and `name` (10.3
+/// CreateBuiltinFunction) and what its declaration lists
+/// (`realm_fn_own_accessor` is the union of these).
+pub(super) fn realm_entry_own_accessor(identity: &str) -> Option<bool> {
+    let e = realm_entry(identity)?;
+    Some(e.own.iter().any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })))
+}
+
+/// The own accessors of host object `ns` the realm declares with every own
+/// property (`realm_declared_own`: `console`'s one birth): does that
+/// declaration list one (`None`: not declared that way)? Its own properties
+/// are exactly the declared ones (10.1.5.1 OrdinaryGetOwnProperty), as for
+/// a declared builtin function (`realm_entry_own_accessor`).
+pub(super) fn realm_declared_own_accessor(ns: BuiltinNs) -> Option<bool> {
+    let own = realm_declared_own(ns)?;
+    Some(own.iter().any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })))
+}
+
 fn returns_receiver(e: &RealmEntry) -> bool {
     matches!(e.effects, [RealmEffect::Returns(RealmOperand::Slot(s))]
         if s.root == RealmSlotRoot::This && s.steps.is_empty())
@@ -1009,6 +1069,34 @@ fn realm_statics(ns: BuiltinNs, prototype: NsProto) -> NsStatics {
         .filter(|own| own.iter().all(|p| realm_mem(p).is_some()))
         .map(Own::Realm);
     NsStatics { prototype, members }
+}
+
+/// A host object the realm declares as entry `name` (its one birth): its
+/// own properties (`RealmEntry::own`) and its [[Prototype]]
+/// (`RealmEntry::proto`), as the runtime builds them. No declaration, or an
+/// own value this description has no member for: undescribed.
+fn host_statics(name: &str) -> NsStatics {
+    let entry = realm_entry(name);
+    let prototype = match entry.and_then(|e| e.proto) {
+        Some("Object.prototype") => NsProto::Object,
+        Some("Function.prototype") => NsProto::Function,
+        _ => NsProto::Unknown(Family::Object),
+    };
+    let members = entry
+        .map(|e| e.own)
+        .filter(|own| own.iter().all(|p| realm_mem(p).is_some()))
+        .map(Own::Realm);
+    NsStatics { prototype, members }
+}
+
+/// The own properties the realm declares for namespace `ns` when that
+/// declaration describes all of them (`Own::Realm`: `host_statics`,
+/// `console`'s one birth, every own key, attribute and value).
+pub(crate) fn realm_declared_own(ns: BuiltinNs) -> Option<&'static [RealmOwn]> {
+    match ns_statics(ns).members {
+        Some(Own::Realm(own)) => Some(own),
+        _ => None,
+    }
 }
 
 /// The own properties and [[Prototype]] of a builtin namespace. Missing
@@ -1267,9 +1355,13 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         BuiltinNs::WeakMap | BuiltinNs::WeakSet => {
             (NsProto::Function, Some(&[("prototype", Mem::Proto)]))
         }
-        BuiltinNs::Console => (NsProto::Unknown(Family::Object), Some(CONSOLE)),
+        // `console` is one native namespace object (native_module.rs
+        // `js_create_native_module_namespace`), its one birth declared by
+        // the realm: its own keys and [[Prototype]] are that declaration.
+        BuiltinNs::Console => return host_statics(host_entry(ns).unwrap_or_default()),
         BuiltinNs::Stdout | BuiltinNs::Stderr => (NsProto::Unknown(Family::Object), Some(STDOUT)),
         BuiltinNs::Stdin => (NsProto::Unknown(Family::Object), Some(STDIN)),
+        BuiltinNs::ReadlineStdinHandle => (NsProto::Unknown(Family::Object), None),
         // `Other`, the HIR global sentinel (what a bare global name is read
         // off), is the global object: an ordinary object, not callable.
         BuiltinNs::GlobalThis | BuiltinNs::Other | BuiltinNs::Process | BuiltinNs::Module(_) => {
@@ -1282,28 +1374,6 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         prototype,
     }
 }
-
-/// The members of `console` the runtime gives every program (its methods).
-const CONSOLE: &[(&str, Mem)] = &[
-    ("assert", FN),
-    ("count", FN),
-    ("countReset", FN),
-    ("debug", FN),
-    ("dir", FN),
-    ("dirxml", FN),
-    ("error", FN),
-    ("group", FN),
-    ("groupCollapsed", FN),
-    ("groupEnd", FN),
-    ("info", FN),
-    ("log", FN),
-    ("table", FN),
-    ("time", FN),
-    ("timeEnd", FN),
-    ("timeLog", FN),
-    ("trace", FN),
-    ("warn", FN),
-];
 
 /// The own members of `process.stdout` / `process.stderr` in both of the
 /// runtime's layouts (`build_stream_object_with_write`: the TTY write stream
@@ -1344,9 +1414,15 @@ const STDIN: &[(&str, Mem)] = &[
     ("write", FN),
 ];
 
-/// A host object of perry's runtime (`console`, the stdio streams): only its
-/// own members are described ([`ns_statics`]); a key it does not list may be
-/// on a chain the model does not describe, so it is no absent key.
+/// A host object of perry's runtime (`console`, the stdio streams): its own
+/// members are the runtime's host methods (DECISIONS 255 funnel,
+/// `builtins::host_of`). `console` is described by its realm declaration,
+/// own keys and chain ([`host_statics`]). A stdio stream is born in one of
+/// two layouts chosen at run time (`build_stream_object_with_write`:
+/// `tty::is_tty_fd`); the realm declares the non-TTY birth only, the TTY one
+/// (its tty class, chain `node:tty.WriteStream.prototype`) is not declared:
+/// only the members both layouts own are listed, and a key they do not list
+/// may be on the TTY layout or its chain, so it is no absent key.
 pub(super) fn is_host(ns: BuiltinNs) -> bool {
     matches!(
         ns,
@@ -1360,7 +1436,7 @@ pub(super) fn is_host(ns: BuiltinNs) -> bool {
 /// `Error.stackTraceLimit`) and the Promise combinators' `C.resolve`
 /// (GetPromiseResolve). `@@species` is no such static: SpeciesConstructor
 /// and ArraySpeciesCreate read `O.constructor` and then its `@@species` as
-/// loads (`collections::species_link`, `typed_array_methods::species`, the
+/// loads (`collections::species::species_link`, `typed_array_methods::species`, the
 /// regexp's), and a constructor that owns `@@species` owns a getter without
 /// a setter, which an ordinary store does not change. Operand protocols, a
 /// pattern's symbol methods and the formatter's hook are loads and calls on
@@ -1373,21 +1449,63 @@ pub(super) fn realm_read_statics(ns: BuiltinNs) -> &'static [&'static str] {
     }
 }
 
-/// The global object's own properties the runtime reads by name, beside
-/// its declared constructors (`undeclared::global_store_escapes`): the
-/// `Temporal` namespace its Temporal constructors are found through
-/// (`object/global_this/math_temporal.rs`, `js_object_get_field_by_name`
-/// of the global under "Temporal"), and a worker global's message
-/// handlers (`worker_threads/worker_surface.rs` `web_worker_global_handler`,
-/// read by `inbox.rs` and `channel_pump.rs`; `worker_pump.rs`'s
-/// `on<type>`). Every other key of the global object is read only by
-/// program code, through the global's fields (a declared global's load
-/// reads the field beside the realm's value, `declared_global_load`).
+/// The realm entry (and native-module namespace) a host object is born as:
+/// `console` is the `console` module's namespace object (native_module.rs
+/// `js_create_native_module_namespace`, the global's own `console`).
+pub(crate) fn host_entry(ns: BuiltinNs) -> Option<&'static str> {
+    match ns {
+        BuiltinNs::Console => Some("console"),
+        _ => None,
+    }
+}
+
+/// Does perry-runtime read member `key` (`None`: any member) of the host
+/// object `ns` by name at run time (PROCON5, owner 2026-11-24 RTREAD)? The
+/// set is derived by the realm table from the runtime's own by-name reads of
+/// a namespace member (`RUNTIME_NAMESPACE_READS`, perry-runtime-manifest
+/// `realm_global_reads::read_namespace`), never written down. A member
+/// compiled code picks (`console.log`, `console[k]`:
+/// `js_global_or_console_property_by_name`, `js_console_method_by_value`)
+/// is read at that program site, which the model reads there. A member `*`
+/// is one the extraction cannot name (any). A host object with no namespace
+/// (`host_entry`) answers yes.
+pub(crate) fn host_runtime_reads(ns: BuiltinNs, key: Option<&str>) -> bool {
+    let Some(entry) = host_entry(ns) else {
+        return true;
+    };
+    perry_realm_table::RUNTIME_NAMESPACE_READS.iter().any(|&(m, k)| {
+        let m = m.strip_prefix("node:").unwrap_or(m);
+        m.split('.').next() == Some(entry) && (k == "*" || key.is_none_or(|key| key == k))
+    })
+}
+
+/// The members of node module `module`'s namespace object perry-runtime
+/// reads by name at run time (`RUNTIME_NAMESPACE_READS`, derived by the
+/// realm table from the runtime's own by-name namespace reads, never written
+/// down; `*`: a key the extraction cannot name).
+pub(crate) fn namespace_runtime_reads(module: &str) -> Vec<&'static str> {
+    let module = module.strip_prefix("node:").unwrap_or(module);
+    perry_realm_table::RUNTIME_NAMESPACE_READS
+        .iter()
+        .filter(|&&(m, _)| {
+            let m = m.strip_prefix("node:").unwrap_or(m);
+            m.split('.').next() == module.split('.').next()
+        })
+        .map(|&(_, k)| k)
+        .collect()
+}
+
+/// The global object's own properties perry-runtime reads by name at run
+/// time (owner decision 2026-11-24, RTREAD): derived by the realm table
+/// from the runtime's own by-name reads (`RUNTIME_GLOBAL_READS`,
+/// perry-runtime-manifest `realm_global_reads`), never written down. A name
+/// compiled code picks (`x instanceof Name`, a native-module export getter)
+/// is read at that program site, which the model reads there. Every other
+/// key of the global object is read only by program code, through the
+/// global's fields (a declared global's load reads the field beside the
+/// realm's value, `declared_global_load`).
 pub(super) fn global_runtime_reads(name: &str) -> bool {
-    matches!(
-        name,
-        "Temporal" | "WebAssembly" | "onmessage" | "onmessageerror" | "onerror"
-    )
+    perry_realm_table::RUNTIME_GLOBAL_READS.contains(&name)
 }
 
 /// The member `name` of a builtin namespace object: its own statics, then
@@ -1446,6 +1564,18 @@ pub(super) fn ns_chain(ns: BuiltinNs) -> Family {
             NsProto::Unknown(family) => return family,
         }
     }
+}
+
+/// Is namespace `ns` an ordinary object, never callable: the realm
+/// describes its [[Prototype]] as `Object.prototype` (`NsProto::Object`:
+/// `Reflect`, `JSON`, `Math`, the global object, `process`, a node module
+/// namespace object, a host object declared with that prototype such as
+/// `console`). Every realm function object has `Function.prototype` or a
+/// constructor as its [[Prototype]] (CreateBuiltinFunction, ECMA-262
+/// 10.3.4), and [[Call]] is fixed at birth. An undescribed chain
+/// (`NsProto::Unknown`) may be a function.
+pub(super) fn ns_ordinary_object(ns: BuiltinNs) -> bool {
+    matches!(ns_statics(ns).prototype, NsProto::Object)
 }
 
 /// What a key that may name any member reads on the family's chain
@@ -1801,4 +1931,28 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
     ] {
         assert!(realm_born(what).is_none(), "{what}");
     }
+}
+
+/// RTOBJ25 S3: does perry-runtime read no member of the realm-born object
+/// `name` on its own? Derived by the realm table from the runtime's holds of
+/// that object (`RUNTIME_UNREAD_BIRTHS`, perry-runtime-manifest
+/// `realm_birth_holds`: its birth's slots and results, walked to every place
+/// they go), never written down. A birth the walk lists may also be the
+/// `prototype` static of a container `X` (`X.prototype`): the runtime reads
+/// that static on its own only where this model says a realm static is read
+/// (`realm_read_statics` of a namespace `X`; no static of a native function
+/// that is not one, the store rule of `Model::store` for builtin functions).
+pub(crate) fn runtime_unread_birth(name: &str) -> bool {
+    let Some(&(_, containers)) = perry_realm_table::RUNTIME_UNREAD_BIRTHS.iter().find(|(n, _)| *n == name) else {
+        return false;
+    };
+    containers.iter().all(|c| {
+        let Some(x) = c.strip_suffix(".prototype") else {
+            return false;
+        };
+        match super::ns_by_name(x) {
+            Some(ns) => ns_statics(ns).members.is_some() && !realm_read_statics(ns).contains(&"prototype"),
+            None => true,
+        }
+    })
 }

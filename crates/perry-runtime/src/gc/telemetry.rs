@@ -33,7 +33,7 @@ pub(crate) fn gc_log_enabled() -> bool {
 // Otherwise Mach-O retains their resolver functions without the installer.
 crate::perry_thread_local! {
     /// Which pacing arm made the pending old-reclaim full due, for the log line.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_gcdiag")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static OLD_RECLAIM_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }
 
@@ -140,6 +140,7 @@ pub(crate) fn gc_verify_mark_enabled() -> bool {
 }
 
 #[derive(Clone, Copy, Default)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct RememberedSetTraceStats {
     pub(super) entries_scanned: usize,
@@ -386,7 +387,9 @@ pub(super) struct CopyingNurseryTraceStats {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct LegacyRootTraceStats {
+    #[cfg(any(perry_diagnostics, test))]
     pub(super) registered_rust_scanners: usize,
+    #[cfg(any(perry_diagnostics, test))]
     pub(super) registered_ffi_scanners: usize,
     pub(super) emitted_roots: usize,
     pub(super) emitted_young_roots: usize,
@@ -466,6 +469,7 @@ impl RootSourceSlotTraceStats {
 }
 
 #[derive(Clone, Copy, Default)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct NativeStackFallbackTraceStats {
     pub(super) decision: ConservativeStackScanDecision,
@@ -813,6 +817,7 @@ pub(super) struct GcPauseStepTrace {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) enum AllocatorMaintenanceStatus {
     Skipped,
@@ -833,11 +838,11 @@ impl AllocatorMaintenanceStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) enum AllocatorMaintenanceReason {
     OrdinaryBudgeted,
     NotSupported,
-    #[cfg_attr(not(target_env = "gnu"), allow(dead_code))]
     ExplicitOrEmergency,
     /// #9612: the allocator purge is major-only; this cycle was a minor.
     MinorCollection,
@@ -860,6 +865,7 @@ impl AllocatorMaintenanceReason {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct AllocatorMaintenanceEvent {
     pub(super) status: AllocatorMaintenanceStatus,
@@ -868,6 +874,7 @@ pub(super) struct AllocatorMaintenanceEvent {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct AllocatorMaintenanceTrace {
     pub(super) malloc_trim: Option<AllocatorMaintenanceEvent>,
@@ -877,6 +884,7 @@ pub(super) struct AllocatorMaintenanceTrace {
     pub(super) allocator_purge: Option<AllocatorMaintenanceEvent>,
 }
 
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct GcCycleTrace {
     pub(super) collection_kind: GcCollectionKind,

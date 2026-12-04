@@ -28,7 +28,7 @@ static SUITE_NAME: OnceLock<String> = OnceLock::new();
 /// Caller (perry-codegen entry module prelude) passes a `(ptr, len)` pair
 /// derived from `LlModule::add_string_constant`, so `ptr` is a valid
 /// non-null pointer to `len` UTF-8 bytes in the binary's rodata segment.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_app_group_init(ptr: *const u8, len: i32) {
     if ptr.is_null() || len <= 0 {
         return;
@@ -60,7 +60,7 @@ pub fn configured_suite_name() -> Option<&'static str> {
 ///
 /// # Safety
 /// `out_len` must be a valid writable pointer to an `i32`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_app_group_suite_name(out_len: *mut i32) -> *const u8 {
     match SUITE_NAME.get() {
         Some(s) => {

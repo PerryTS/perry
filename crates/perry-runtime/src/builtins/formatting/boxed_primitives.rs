@@ -282,19 +282,74 @@ pub(crate) fn boxed_primitive_to_string_tag(value: f64) -> Option<&'static str> 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_number_new(value: f64) -> f64 {
     let obj = crate::object::js_object_alloc(CLASS_ID_BOXED_NUMBER, 0);
-    // `new Number()` (no args) is spec'd to box +0, not NaN. js_number_coerce
-    // would map undefined to NaN, so detect the missing-arg sentinel first.
+    // `new Number()` (no args) is spec'd to box +0, not NaN, but `Number(undefined)`
+    // is NaN, so detect the missing-arg sentinel first.
     let payload = if crate::value::JSValue::from_bits(value.to_bits()).is_undefined() {
         0.0
     } else {
-        js_number_coerce(value)
+        crate::builtins::js_number_from_value(value)
     };
     register_boxed_primitive_payload(obj, payload);
     attach_boxed_primitive_prototype(obj, CLASS_ID_BOXED_NUMBER);
     crate::value::js_nanbox_pointer(obj as i64)
+}
+
+/// Native construction already performed Number conversion and selected the
+/// creation-realm prototype. Keep the current boxed payload and barrier, without
+/// looking up a mutable global constructor or conflating absent/undefined args.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_number_object(number: f64, prototype: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let prototype = scope.root_nanbox_f64(prototype);
+    let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_NUMBER, 0));
+    register_boxed_primitive_payload(object.get_raw_mut_ptr(), number);
+    crate::object::prototype_chain::object_set_static_prototype(
+        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
+        prototype.get_nanbox_u64(),
+    );
+    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64)
+}
+
+/// Native Boolean birth (`new Boolean(x)` / `%Boolean.prototype%`) after
+/// ToBoolean and the newTarget prototype Get; mirrors `native_number_object`.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_boolean_object(value: bool, prototype: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let prototype = scope.root_nanbox_f64(prototype);
+    let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_BOOLEAN, 0));
+    register_boxed_primitive_payload(
+        object.get_raw_mut_ptr(),
+        f64::from_bits(crate::value::JSValue::bool(value).bits()),
+    );
+    crate::object::prototype_chain::object_set_static_prototype(
+        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
+        prototype.get_nanbox_u64(),
+    );
+    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64)
+}
+
+/// Native String birth after argument conversion and newTarget prototype Get.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_string_object(payload: f64, prototype: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let payload = scope.root_nanbox_f64(payload);
+    let prototype = scope.root_nanbox_f64(prototype);
+    assert!(crate::value::JSValue::from_bits(payload.get_nanbox_u64()).is_any_string());
+    let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_STRING, 0));
+    register_boxed_primitive_payload(object.get_raw_mut_ptr(), payload.get_nanbox_f64());
+    let string = crate::value::js_get_string_pointer_unified(payload.get_nanbox_f64());
+    install_string_wrapper_length(
+        object.get_raw_mut_ptr(),
+        string as *const crate::StringHeader,
+    );
+    crate::object::prototype_chain::object_set_static_prototype(
+        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
+        prototype.get_nanbox_u64(),
+    );
+    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64)
 }
 
 /// `has_arg` is an explicit compile-time flag (codegen passes 0/1 based on
@@ -304,8 +359,28 @@ pub extern "C" fn js_boxed_number_new(value: f64) -> f64 {
 /// still box to `"undefined"`, distinct from the no-arg `""` default. Both
 /// would otherwise collapse to the same NaN-boxed `undefined` bits and be
 /// indistinguishable here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_string_new(value: f64, has_arg: i32) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(value);
+        let payload = if has_arg == 0 {
+            crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(std::ptr::null(), 0) as i64
+            )
+        } else {
+            crate::object::global_this::host_string_intrinsics::to_string(value.get_nanbox_f64())
+        };
+        let payload = scope.root_nanbox_f64(payload);
+        let prototype = scope.root_nanbox_f64(
+            crate::object::global_this::host_string_intrinsics::primitive_prototype(
+                payload.get_nanbox_f64(),
+            )
+            .expect("native String ToObject has a String payload"),
+        );
+        return native_string_object(payload.get_nanbox_f64(), prototype.get_nanbox_f64());
+    }
     let obj = crate::object::js_object_alloc(CLASS_ID_BOXED_STRING, 0);
     // #6949(b): both branches below allocate — `js_string_from_bytes` for the
     // empty-string case and `js_string_coerce` otherwise, the latter running a
@@ -336,12 +411,16 @@ pub extern "C" fn js_boxed_string_new(value: f64, has_arg: i32) -> f64 {
     // keys and values are produced on demand; boxing never walks the string.
     install_string_wrapper_length(obj, ptr);
     obj_handle.with_mut_ptr(|obj| attach_boxed_primitive_prototype(obj, CLASS_ID_BOXED_STRING));
+    // Those virtual indices are own keys the shape does not list, so a
+    // shape-keyed read must not answer an index from the prototype chain.
+    let obj = obj_handle.with_mut_ptr(|obj: *mut crate::object::ObjectHeader| obj as usize);
+    unsafe { crate::object::proto_validity::mark_exotic_read_receiver(obj) };
     obj_handle.with_mut_ptr(|obj: *mut crate::object::ObjectHeader| {
         crate::value::js_nanbox_pointer(obj as i64)
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_boolean_new(value: f64) -> f64 {
     let obj = crate::object::js_object_alloc(CLASS_ID_BOXED_BOOLEAN, 0);
     let boxed =
@@ -351,7 +430,7 @@ pub extern "C" fn js_boxed_boolean_new(value: f64) -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_bigint_new(value: f64) -> f64 {
     let obj = crate::object::js_object_alloc(CLASS_ID_BOXED_BIGINT, 0);
     register_boxed_primitive_payload(obj, value);
@@ -359,7 +438,7 @@ pub extern "C" fn js_boxed_bigint_new(value: f64) -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_symbol_new(value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
@@ -412,5 +491,15 @@ mod tests {
             boxed_primitive_payload(bare).expect("an owned bare wrapper is still a wrapper");
         assert_eq!(class_id, CLASS_ID_BOXED_NUMBER);
         assert_eq!(payload, 42.0);
+    }
+
+    /// A `String` wrapper's character indices are own keys its shape does not
+    /// list, so its reads must never be answered from its shape and chain.
+    #[test]
+    fn a_string_wrapper_is_an_exotic_read_receiver() {
+        let text = crate::string::js_string_from_bytes(b"abc".as_ptr(), 3);
+        let wrapper = js_boxed_string_new(crate::value::js_nanbox_string(text as i64), 1);
+        let addr = crate::value::js_nanbox_get_pointer(wrapper) as usize;
+        assert!(unsafe { crate::object::proto_validity::object_is_exotic_read_receiver(addr) });
     }
 }

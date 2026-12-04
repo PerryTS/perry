@@ -13,13 +13,14 @@ fn hoisted_run(ids: &[u32]) -> Vec<Stmt> {
             .iter()
             .map(|&other| Stmt::Expr(Expr::LocalGet(other)))
             .collect::<Vec<_>>();
-        body.push(Stmt::Let {
+        body.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("f{id}"),
             ty: Type::Any,
             mutable: true,
             init: Some(Expr::Closure {
+                type_params: Vec::new(),
                 byte_offset: 0,
                 func_id: 100 + id,
                 params: Vec::new(),

@@ -40,13 +40,15 @@ unsafe extern "C" fn resolve(
     name_len: usize,
     _kind: u8,
 ) -> *mut c_void {
-    let imports = &*(context as *const Imports);
-    match std::slice::from_raw_parts(name, name_len) {
-        b"memory" => imports.memory,
-        b"table" => imports.table,
-        b"base" => imports.base,
-        b"inc" => imports.inc,
-        _ => std::ptr::null_mut(),
+    unsafe {
+        let imports = &*(context as *const Imports);
+        match std::slice::from_raw_parts(name, name_len) {
+            b"memory" => imports.memory,
+            b"table" => imports.table,
+            b"base" => imports.base,
+            b"inc" => imports.inc,
+            _ => std::ptr::null_mut(),
+        }
     }
 }
 

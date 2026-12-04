@@ -726,7 +726,7 @@ mod tests {
     const X: u32 = 4;
 
     fn let_(id: u32, init: Option<Expr>) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("v{id}"),
@@ -1163,6 +1163,7 @@ mod tests {
 
     fn closure(func_id: u32, captures: Vec<u32>, body: Vec<Stmt>) -> Expr {
         Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id,
             params: Vec::new(),

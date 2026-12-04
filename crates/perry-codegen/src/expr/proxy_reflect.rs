@@ -282,7 +282,14 @@ pub(crate) fn try_lower_proxy_method_call(
         return Ok(None);
     };
     let Expr::String(method_name) = key.as_ref() else {
-        return Ok(None);
+        // `p[k](...)` with a computed key: the same Get(p, k) and
+        // Call(method, p, args) as any computed-key call, with `this = p`
+        // (ECMA-262 13.3.6.1). The plain value call below would lose the
+        // receiver.
+        downgrade_unknown_call_expr(ctx, proxy);
+        downgrade_unknown_call_args(ctx, args);
+        return crate::lower_call::lower_computed_key_call(ctx, proxy, key, args)
+            .map(Some);
     };
     // `.call`/`.apply` route through the proxy's [[Call]] (apply trap) and are
     // handled by `try_lower_proxy_fn_call_apply`, which runs first.
@@ -742,7 +749,7 @@ pub(crate) fn put_value_index_fast_path(
     // `js_put_value_set`.
     let key_is_static_string_or_symbol = matches!(
         key,
-        Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_)
+        Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_)
     ) || is_string_expr(ctx, key);
     // Representation-selection Phase 2: a receiver statically typed as a
     // numeric typed array also belongs on `index_set::lower`'s typed-array

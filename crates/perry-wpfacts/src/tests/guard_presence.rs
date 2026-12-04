@@ -63,10 +63,18 @@ fn at<'a>(pf: &'a ProgramFacts, marker: &str) -> Vec<&'a SiteFacts> {
     s
 }
 
+/// The read on the marker's line holds no `undefined`. (A read whose
+/// receiver may be `undefined` can still be proven: verdict
+/// `OwnDataOrAbsent` dispatches the TypeError arm, so the verdict alone does
+/// not tell whether the guard removed `undefined`.)
 fn proven(pf: &ProgramFacts, marker: &str) -> bool {
-    at(pf, marker)
-        .iter()
-        .all(|s| !matches!(s.verdict, Verdict::No(_)))
+    at(pf, marker).iter().all(|s| {
+        !matches!(s.verdict, Verdict::No(_))
+            && !s
+                .receivers
+                .iter()
+                .any(|r| r == "primitive:undefined (TypeError)")
+    })
 }
 
 fn why(pf: &ProgramFacts, marker: &str) -> String {

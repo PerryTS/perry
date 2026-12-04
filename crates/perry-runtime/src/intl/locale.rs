@@ -557,61 +557,61 @@ fn make_locale_instance(proto_bits: u64, p: &ParsedLocale) -> f64 {
     install_bound_instance_function(
         obj,
         "toString",
-        crate::fn_info!(locale_bound_to_string, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_to_string, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "maximize",
-        crate::fn_info!(locale_bound_maximize, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_maximize, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "minimize",
-        crate::fn_info!(locale_bound_minimize, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_minimize, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getCalendars",
-        crate::fn_info!(locale_bound_get_calendars, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_calendars, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getCollations",
-        crate::fn_info!(locale_bound_get_collations, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_collations, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getHourCycles",
-        crate::fn_info!(locale_bound_get_hour_cycles, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_hour_cycles, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getNumberingSystems",
-        crate::fn_info!(locale_bound_get_numbering_systems, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_numbering_systems, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getTimeZones",
-        crate::fn_info!(locale_bound_get_time_zones, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_time_zones, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getTextInfo",
-        crate::fn_info!(locale_bound_get_text_info, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_text_info, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getWeekInfo",
-        crate::fn_info!(locale_bound_get_week_info, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_week_info, 0; with_declared(0)),
         0,
     );
 
@@ -706,7 +706,11 @@ pub(super) extern "C" fn locale_constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    super::require_new_target("Locale");
+    let new_target = super::own_new_target(closure);
+    super::require_new_target("Locale", new_target);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let closure_handle = scope.root_raw_const_ptr(closure);
+    let new_target = scope.root_nanbox_f64(new_target);
     let tag_value = super::rest_arg(rest, 0);
     let options_value = super::rest_arg(rest, 1);
     let tag_js = JSValue::from_bits(tag_value.to_bits());
@@ -756,7 +760,9 @@ pub(super) extern "C" fn locale_constructor_thunk(
         canonicalize_aliases(&mut parsed);
     }
 
-    let proto = super::constructor_target_prototype(closure);
+    let proto = closure_handle.with_const_ptr(|closure| {
+        super::constructor_target_prototype(closure, new_target.get_nanbox_f64())
+    });
     make_locale_instance(proto.to_bits(), &parsed)
 }
 
@@ -887,7 +893,9 @@ fn collations_of(obj: *const ObjectHeader) -> f64 {
     string_array_value(&list)
 }
 
-/// `HourCyclesOfLocale`: the `hc` keyword if it names a valid cycle, else `h12`.
+/// `HourCyclesOfLocale`: the `hc` keyword if it names a valid cycle, else the
+/// locale's preferred cycle from CLDR (`en-US` h12, `en-GB`/`de`/`ja` h23),
+/// else `h12` without that data.
 fn hour_cycles_of(obj: *const ObjectHeader) -> f64 {
     let p = parsed_from_instance(obj);
     let list = match p
@@ -896,7 +904,13 @@ fn hour_cycles_of(obj: *const ObjectHeader) -> f64 {
         .filter(|v| matches!(v.as_str(), "h11" | "h12" | "h23" | "h24"))
     {
         Some(hc) => vec![hc.clone()],
-        None => vec!["h12".to_string()],
+        None => {
+            #[cfg(feature = "intl-full-data")]
+            let preferred = super::icu_dtf::default_hour_cycle(&base_name(&p));
+            #[cfg(not(feature = "intl-full-data"))]
+            let preferred: Option<&str> = None;
+            vec![preferred.unwrap_or("h12").to_string()]
+        }
     };
     string_array_value(&list)
 }
@@ -1133,57 +1147,57 @@ fn install_getter(
     install_getter(
         proto,
         "baseName",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.baseName.<get>", constructible = true)] export crate::intl::locale::getter_base_name, 0; with_name("get baseName"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.baseName.<get>", effects = { returns(prim(str)) })] export crate::intl::locale::getter_base_name, 0; with_name("get baseName"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "language",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.language.<get>", constructible = true)] export crate::intl::locale::getter_language, 0; with_name("get language"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.language.<get>", effects = { returns(prim(str)) })] export crate::intl::locale::getter_language, 0; with_name("get language"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "script",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.script.<get>", constructible = true)] export crate::intl::locale::getter_script, 0; with_name("get script"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.script.<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::intl::locale::getter_script, 0; with_name("get script"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "region",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.region.<get>", constructible = true)] export crate::intl::locale::getter_region, 0; with_name("get region"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.region.<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::intl::locale::getter_region, 0; with_name("get region"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "calendar",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.calendar.<get>", constructible = true)] export crate::intl::locale::getter_calendar, 0; with_name("get calendar"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.calendar.<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::intl::locale::getter_calendar, 0; with_name("get calendar"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "caseFirst",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.caseFirst.<get>", constructible = true)] export crate::intl::locale::getter_case_first, 0; with_name("get caseFirst"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.caseFirst.<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::intl::locale::getter_case_first, 0; with_name("get caseFirst"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "collation",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.collation.<get>", constructible = true)] export crate::intl::locale::getter_collation, 0; with_name("get collation"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.collation.<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::intl::locale::getter_collation, 0; with_name("get collation"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "hourCycle",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.hourCycle.<get>", constructible = true)] export crate::intl::locale::getter_hour_cycle, 0; with_name("get hourCycle"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.hourCycle.<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::intl::locale::getter_hour_cycle, 0; with_name("get hourCycle"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "numeric",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.numeric.<get>", constructible = true)] export crate::intl::locale::getter_numeric, 0; with_name("get numeric"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.numeric.<get>", effects = { returns(prim(bool)) })] export crate::intl::locale::getter_numeric, 0; with_name("get numeric"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "firstDayOfWeek",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.firstDayOfWeek.<get>", constructible = true)] export crate::intl::locale::getter_first_day_of_week, 0; with_name("get firstDayOfWeek"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.firstDayOfWeek.<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::intl::locale::getter_first_day_of_week, 0; with_name("get firstDayOfWeek"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
     install_getter(
         proto,
         "numberingSystem",
-        crate::fn_info!(#[realm("Intl.Locale.prototype.numberingSystem.<get>", constructible = true)] export crate::intl::locale::getter_numbering_system, 0; with_name("get numberingSystem"), with_declared(0)),
+        crate::fn_info!(#[realm("Intl.Locale.prototype.numberingSystem.<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::intl::locale::getter_numbering_system, 0; with_name("get numberingSystem"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
 
     set_proto_to_string_tag(proto, "Intl.Locale");

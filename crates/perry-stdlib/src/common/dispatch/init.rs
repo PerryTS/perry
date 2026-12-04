@@ -15,7 +15,7 @@ static PROTOTYPE_CRYPTO: Hook<HandleArm> = Hook::empty();
 
 /// `try_arm!` for the property-set hub, whose arms answer "claimed".
 macro_rules! try_set_arm {
-    ($hook:expr, $($arg:expr),+ $(,)?) => {
+    ($hook:expr_2021, $($arg:expr_2021),+ $(,)?) => {
         if let Some(arm) = $hook.get() {
             if arm($($arg),+) {
                 return;
@@ -26,7 +26,7 @@ macro_rules! try_set_arm {
 
 /// Dispatch property set on a handle-based object.
 /// Called from perry-runtime's js_object_set_field_by_name when it detects a handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_handle_property_set_dispatch(
     handle: i64,
     property_name_ptr: *const u8,
@@ -68,7 +68,7 @@ pub unsafe extern "C" fn js_handle_property_set_dispatch(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_handle_own_property_names_dispatch(handle: i64) -> f64 {
     if crate::string_decoder::is_string_decoder_handle(handle) {
         return crate::string_decoder::string_decoder_own_property_names(handle);
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn js_handle_own_property_names_dispatch(handle: i64) -> f
     f64::from_bits(perry_runtime::JSValue::undefined().bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_handle_prototype_dispatch(handle: i64) -> f64 {
     if crate::string_decoder::is_string_decoder_handle(handle) {
         return crate::string_decoder::string_decoder_prototype_value();
@@ -94,9 +94,9 @@ pub unsafe extern "C" fn js_handle_prototype_dispatch(handle: i64) -> f64 {
 /// Initialize the handle method and property dispatch systems.
 /// This registers our dispatch functions with perry-runtime.
 /// Must be called before any user code runs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stdlib_init_dispatch() {
-    extern "C" {
+    unsafe extern "C" {
         fn js_register_handle_method_dispatch(
             f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize) -> f64,
         );
@@ -245,7 +245,7 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
 
 #[cfg(feature = "web-fetch")]
 pub(super) unsafe fn install_fetch_registrations() {
-    extern "C" {
+    unsafe extern "C" {
         fn js_sea_install_blob_factory(factory: usize);
         fn js_register_global_fetch_with_options(
             f: unsafe extern "C" fn(
@@ -293,6 +293,7 @@ pub(super) unsafe fn install_fetch_registrations() {
         // Headers → flat `{name:value}` object-JSON producer for the
         // `fetch(url, { headers: Headers })` request path (avoids the
         // `js_json_stringify`-on-handle SIGSEGV).
+        fn js_register_global_headers_prototype(f: extern "C" fn(*mut perry_runtime::ObjectHeader));
         fn js_register_global_headers_object_json(
             f: extern "C" fn(f64) -> *mut perry_runtime::StringHeader,
         );
@@ -322,6 +323,7 @@ pub(super) unsafe fn install_fetch_registrations() {
         crate::fetch_blob::js_url_revoke_object_url,
     );
     js_register_global_headers_entries_json(crate::fetch::js_headers_setheaders_entries_json);
+    js_register_global_headers_prototype(crate::fetch::install_headers_prototype);
     js_register_global_headers_object_json(crate::fetch::js_headers_fetch_object_json);
     // `instanceof` for WHATWG fetch handles
     // (Response/Request/Headers/Blob/File).
@@ -333,7 +335,7 @@ pub(super) unsafe fn install_fetch_registrations() {
     // auto-optimize enables `web-fetch` directly for bare `new Response()`; the
     // old `http-client` gate left the probe unregistered in that build).
     {
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_fetch_handle_kind_probe(f: unsafe extern "C" fn(usize) -> u8);
             fn js_fetch_handle_kind(id: usize) -> u8;
         }
@@ -353,7 +355,7 @@ pub(super) unsafe fn install_events_registrations() {
 #[cfg(feature = "external-http-client-pump")]
 pub(super) unsafe fn install_http_client_registrations() {
     {
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_http_agent_handle_probe(f: unsafe extern "C" fn(i64) -> bool);
         }
         unsafe extern "C" fn http_agent_probe(handle: i64) -> bool {
@@ -435,7 +437,7 @@ unsafe fn zlib_subclass_init(name: *const u8, name_len: usize, owner: f64, optio
 
 #[cfg(all(feature = "external-zlib-pump", not(feature = "compression-gzip")))]
 unsafe fn zlib_subclass_init(name: *const u8, name_len: usize, owner: f64, options: f64) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_ext_zlib_subclass_init(
             name: *const u8,
             name_len: usize,
@@ -458,7 +460,7 @@ pub(super) unsafe fn install_external_zlib_registrations() {
     // (`const gzip = zlib.gzip`) and `util.promisify(zlib.gzip)` still enter
     // the runtime's by-name dispatcher, so install the wrapper's mirror.
     {
-        extern "C" {
+        unsafe extern "C" {
             fn js_ext_zlib_native_dispatch(
                 method: *const u8,
                 method_len: usize,
@@ -526,7 +528,7 @@ pub(super) unsafe fn install_streams_registrations() {
     // stream handles whose static type the codegen lost route to the stream
     // dispatch arms in `js_handle_method_dispatch`.
     {
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_stream_handle_probe(f: unsafe extern "C" fn(usize) -> bool);
             fn js_register_stream_handle_kind_probe(f: unsafe extern "C" fn(usize) -> u8);
         }

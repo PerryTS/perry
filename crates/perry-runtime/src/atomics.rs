@@ -244,13 +244,9 @@ fn atomics_to_index(index: f64, length: i32) -> i32 {
     // check. `js_number_coerce` is the full ToNumber — it runs an object's
     // `Symbol.toPrimitive`/`valueOf`/`toString` (so the harness's
     // `{ valueOf: () => 125 }` indices actually evaluate) and throws TypeError
-    // on a Symbol. A BigInt index is a ToNumber TypeError. The truncation must
+    // on a Symbol or a BigInt. The truncation must
     // happen BEFORE the negativity check so a fractional in-bounds index like
     // `-0.9` maps to +0 (ToIntegerOrInfinity) instead of wrongly throwing.
-    let js = JSValue::from_bits(index.to_bits());
-    if js.is_bigint() {
-        throw_type_error(b"Cannot convert a BigInt value to a number");
-    }
     let num = crate::builtins::js_number_coerce(index);
     let integer = if num.is_nan() { 0.0 } else { num.trunc() };
     if !(0.0..=9_007_199_254_740_991.0).contains(&integer) {
@@ -262,14 +258,8 @@ fn atomics_to_index(index: f64, length: i32) -> i32 {
     integer as i32
 }
 
+/// ToNumber for the integer-view value / count / timeout arguments.
 fn number_arg(value: f64) -> f64 {
-    // ToNumber for the integer-view value / count / timeout arguments. A BigInt
-    // is a ToNumber TypeError; everything else (objects with `valueOf`, strings,
-    // booleans, Symbols-throw) is handled by the shared ToNumber.
-    let js = JSValue::from_bits(value.to_bits());
-    if js.is_bigint() {
-        throw_type_error(b"Cannot convert a BigInt value to a number");
-    }
     crate::builtins::js_number_coerce(value)
 }
 
@@ -471,7 +461,7 @@ fn atomics_bitwise(view: f64, index: f64, value: f64, op: impl FnOnce(u64, u64) 
     previous
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_load(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -485,7 +475,7 @@ pub extern "C" fn js_atomics_load(
     view.get_numeric(idx)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_is_lock_free(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -499,7 +489,7 @@ pub extern "C" fn js_atomics_is_lock_free(
     nanbox_bool(n == 1.0 || n == 2.0 || n == 4.0 || n == 8.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_store(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -523,7 +513,7 @@ pub extern "C" fn js_atomics_store(
     n
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_add(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -546,7 +536,7 @@ pub extern "C" fn js_atomics_add(
     previous
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_sub(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -569,7 +559,7 @@ pub extern "C" fn js_atomics_sub(
     previous
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_and(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -580,7 +570,7 @@ pub extern "C" fn js_atomics_and(
     atomics_bitwise(view, index, value, |a, b| a & b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_or(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -591,7 +581,7 @@ pub extern "C" fn js_atomics_or(
     atomics_bitwise(view, index, value, |a, b| a | b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_xor(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -602,7 +592,7 @@ pub extern "C" fn js_atomics_xor(
     atomics_bitwise(view, index, value, |a, b| a ^ b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_exchange(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -622,7 +612,7 @@ pub extern "C" fn js_atomics_exchange(
     previous
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_compare_exchange(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -651,7 +641,7 @@ pub extern "C" fn js_atomics_compare_exchange(
     previous
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_notify(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -674,7 +664,7 @@ pub extern "C" fn js_atomics_notify(
     crate::atomics_futex::notify(addr, count) as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_wait(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -729,7 +719,7 @@ pub extern "C" fn js_atomics_wait(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_atomics_wait_async(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,

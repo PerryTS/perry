@@ -80,12 +80,14 @@ impl Bridge {
 }
 
 unsafe fn bytes<'a>(pointer: *const u8, len: usize) -> Result<&'a [u8]> {
-    ensure!(len == 0 || !pointer.is_null(), "null component byte span");
-    Ok(if len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(pointer, len)
-    })
+    unsafe {
+        ensure!(len == 0 || !pointer.is_null(), "null component byte span");
+        Ok(if len == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(pointer, len)
+        })
+    }
 }
 
 fn output(out: *mut Buffer, value: Vec<u8>) {
@@ -121,13 +123,15 @@ fn respond(out: *mut Buffer, result: Result<Vec<u8>>) -> i32 {
 /// still owned by the caller and not previously freed. No references to its
 /// bytes may be used after this call.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_buffer_drop(buffer: Buffer) {
-    if !buffer.data.is_null() {
-        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-            buffer.data,
-            buffer.len,
-        )));
+    unsafe {
+        if !buffer.data.is_null() {
+            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
+                buffer.data,
+                buffer.len,
+            )));
+        }
     }
 }
 
@@ -137,7 +141,7 @@ pub unsafe extern "C" fn perry_component_host_buffer_drop(buffer: Buffer) {
 /// must be null or aligned, exclusively writable `Buffer` storage. Release any
 /// returned buffer exactly once with `perry_component_host_buffer_drop`.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_run_command(
     wasm: *const u8,
     wasm_len: usize,
@@ -145,18 +149,20 @@ pub unsafe extern "C" fn perry_component_host_run_command(
     options_len: usize,
     out: *mut Buffer,
 ) -> i32 {
-    respond(
-        out,
-        (|| {
-            let options = if options_len == 0 {
-                Options::default()
-            } else {
-                serde_json::from_slice(bytes(options, options_len)?)?
-            };
-            let status = crate::run_command(bytes(wasm, wasm_len)?, &options)?;
-            Ok(serde_json::to_vec(&status)?)
-        })(),
-    )
+    unsafe {
+        respond(
+            out,
+            (|| {
+                let options = if options_len == 0 {
+                    Options::default()
+                } else {
+                    serde_json::from_slice(bytes(options, options_len)?)?
+                };
+                let status = crate::run_command(bytes(wasm, wasm_len)?, &options)?;
+                Ok(serde_json::to_vec(&status)?)
+            })(),
+        )
+    }
 }
 
 struct Reply(Buffer, FreeCallback);
@@ -176,7 +182,7 @@ impl Drop for Reply {
 /// unwind across the C boundary. Use the returned handle on its owning thread
 /// (except interrupt) and release it exactly once with the matching drop entry.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_new(
     wasm: *const u8,
     wasm_len: usize,
@@ -190,20 +196,22 @@ pub unsafe extern "C" fn perry_component_host_new(
     context: u64,
     error: *mut Buffer,
 ) -> *mut c_void {
-    new_bridge(
-        wasm,
-        wasm_len,
-        contract,
-        contract_len,
-        options,
-        options_len,
-        callback.map(ImportCallback::Legacy),
-        free_callback,
-        resource_callback.map(LifecycleCallback::Legacy),
-        context,
-        false,
-        error,
-    )
+    unsafe {
+        new_bridge(
+            wasm,
+            wasm_len,
+            contract,
+            contract_len,
+            options,
+            options_len,
+            callback.map(ImportCallback::Legacy),
+            free_callback,
+            resource_callback.map(LifecycleCallback::Legacy),
+            context,
+            false,
+            error,
+        )
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -221,153 +229,157 @@ unsafe fn new_bridge(
     persistent: bool,
     error: *mut Buffer,
 ) -> *mut c_void {
-    let result = (|| -> Result<Bridge> {
-        let _scope = crate::asynchronous::origin::Scope::enter(None);
-        let world: World = serde_json::from_slice(bytes(contract, contract_len)?)?;
-        let options: Options = if options_len == 0 {
-            Options::default()
-        } else {
-            serde_json::from_slice(bytes(options, options_len)?)?
-        };
-        let current = Arc::new(AtomicU64::new(context));
-        let mut imports = Imports::new();
-        let mut async_imports = crate::AsyncImports::new();
-        let async_replies = Arc::new(async_calls::Replies::default());
-        let cleanup_context = Arc::new(AtomicU64::new(context));
-        for interface in &world.imports {
-            if options.wasi.is_some() && interface.name.starts_with("wasi:") {
-                continue;
-            }
-            for function in &interface.functions {
-                let callback = callback.context("component imports require a callback")?;
-                let free =
-                    free_callback.context("component imports require a reply deallocator")?;
-                let interface_name = interface.name.clone();
-                let function_name = function.name.clone();
-                let has_result = function.result.is_some();
-                if function.async_ {
-                    let handler = async_calls::import(
-                        callback,
-                        free,
-                        current.clone(),
-                        async_replies.clone(),
-                        interface_name,
-                        function_name,
-                        has_result,
-                    );
-                    async_imports
+    unsafe {
+        let result = (|| -> Result<Bridge> {
+            let _scope = crate::asynchronous::origin::Scope::enter(None);
+            let world: World = serde_json::from_slice(bytes(contract, contract_len)?)?;
+            let options: Options = if options_len == 0 {
+                Options::default()
+            } else {
+                serde_json::from_slice(bytes(options, options_len)?)?
+            };
+            let current = Arc::new(AtomicU64::new(context));
+            let mut imports = Imports::new();
+            let mut async_imports = crate::AsyncImports::new();
+            let async_replies = Arc::new(async_calls::Replies::default());
+            let cleanup_context = Arc::new(AtomicU64::new(context));
+            for interface in &world.imports {
+                if options.wasi.is_some() && interface.name.starts_with("wasi:") {
+                    continue;
+                }
+                for function in &interface.functions {
+                    let callback = callback.context("component imports require a callback")?;
+                    let free =
+                        free_callback.context("component imports require a reply deallocator")?;
+                    let interface_name = interface.name.clone();
+                    let function_name = function.name.clone();
+                    let has_result = function.result.is_some();
+                    if function.async_ {
+                        let handler = async_calls::import(
+                            callback,
+                            free,
+                            current.clone(),
+                            async_replies.clone(),
+                            interface_name,
+                            function_name,
+                            has_result,
+                        );
+                        async_imports
+                            .entry(interface.name.clone())
+                            .or_default()
+                            .insert(function.name.clone(), handler);
+                        continue;
+                    }
+                    let current = current.clone();
+                    let failures = async_replies.clone();
+                    let handler: Import = Arc::new(move |args| {
+                        let context = current.load(Ordering::Acquire);
+                        ensure!(
+                            context != 0,
+                            "component import outside a live embedding call"
+                        );
+                        let args = serde_json::to_vec(args)?;
+                        let mut reply = Reply(Buffer::default(), free);
+                        let status = callback.call(
+                            context,
+                            &interface_name,
+                            &function_name,
+                            &args,
+                            &mut reply.0,
+                        );
+                        failures.callback_status(status);
+                        let result = bytes(reply.0.data, reply.0.len)?;
+                        if status != OK {
+                            bail!("component host import: {}", String::from_utf8_lossy(result));
+                        }
+                        let value = serde_json::from_slice(result)?;
+                        Ok(if has_result { Some(value) } else { None })
+                    });
+                    imports
                         .entry(interface.name.clone())
                         .or_default()
                         .insert(function.name.clone(), handler);
-                    continue;
                 }
-                let current = current.clone();
-                let failures = async_replies.clone();
-                let handler: Import = Arc::new(move |args| {
-                    let context = current.load(Ordering::Acquire);
-                    ensure!(
-                        context != 0,
-                        "component import outside a live embedding call"
-                    );
-                    let args = serde_json::to_vec(args)?;
-                    let mut reply = Reply(Buffer::default(), free);
-                    let status = callback.call(
-                        context,
-                        &interface_name,
-                        &function_name,
-                        &args,
-                        &mut reply.0,
-                    );
-                    failures.callback_status(status);
-                    let result = bytes(reply.0.data, reply.0.len)?;
-                    if status != OK {
-                        bail!("component host import: {}", String::from_utf8_lossy(result));
-                    }
-                    let value = serde_json::from_slice(result)?;
-                    Ok(if has_result { Some(value) } else { None })
-                });
-                imports
-                    .entry(interface.name.clone())
-                    .or_default()
-                    .insert(function.name.clone(), handler);
             }
-        }
-        let (resource_hook, lowering_hook) = lifecycle::hooks(
-            resource_callback,
-            free_callback,
-            current.clone(),
-            async_replies.clone(),
-        );
-        let dispatcher = (persistent
-            || world
-                .imports
-                .iter()
-                .chain(&world.exports)
-                .flat_map(|i| &i.functions)
-                .any(|f| f.async_))
-        .then(|| Arc::new(crate::asynchronous::dispatch::Dispatcher::default()));
-        let mut host = if persistent {
-            Host::new_for_driver(
-                bytes(wasm, wasm_len)?,
-                &world,
-                &imports,
-                &async_imports,
-                &options,
-                resource_hook,
-            )?
-        } else {
-            Host::new_with_dispatcher(
-                bytes(wasm, wasm_len)?,
-                &world,
-                &imports,
-                &async_imports,
-                &options,
-                resource_hook,
-                dispatcher,
-            )?
-        };
-        if persistent {
-            host.live.as_mut().unwrap().store.data_mut().lowering_hook = Some(lowering_hook);
-        }
-        current.store(0, Ordering::Release);
-        let interrupt = host.interrupt_handle();
-        let driver = if persistent {
-            let owned = Host {
-                engine: host.engine.clone(),
-                live: host.live.take(),
-                dispatcher: host.dispatcher.clone(),
-            };
-            Some(driver::Actor::new(
-                owned,
+            let (resource_hook, lowering_hook) = lifecycle::hooks(
+                resource_callback,
+                free_callback,
                 current.clone(),
-                cleanup_context.clone(),
-            )?)
-        } else {
-            None
-        };
-        Ok(Bridge {
-            host: UnsafeCell::new(host),
-            busy: Cell::new(false),
-            context: current,
-            interrupt,
-            pending: UnsafeCell::new(None),
-            cleanup_context,
-            async_replies,
-            driver,
-        })
-    })();
-    match result {
-        Ok(bridge) => Box::into_raw(Box::new(bridge)).cast(),
-        Err(e) => {
-            respond(error, Err(e));
-            std::ptr::null_mut()
+                async_replies.clone(),
+            );
+            let dispatcher = (persistent
+                || world
+                    .imports
+                    .iter()
+                    .chain(&world.exports)
+                    .flat_map(|i| &i.functions)
+                    .any(|f| f.async_))
+            .then(|| Arc::new(crate::asynchronous::dispatch::Dispatcher::default()));
+            let mut host = if persistent {
+                Host::new_for_driver(
+                    bytes(wasm, wasm_len)?,
+                    &world,
+                    &imports,
+                    &async_imports,
+                    &options,
+                    resource_hook,
+                )?
+            } else {
+                Host::new_with_dispatcher(
+                    bytes(wasm, wasm_len)?,
+                    &world,
+                    &imports,
+                    &async_imports,
+                    &options,
+                    resource_hook,
+                    dispatcher,
+                )?
+            };
+            if persistent {
+                host.live.as_mut().unwrap().store.data_mut().lowering_hook = Some(lowering_hook);
+            }
+            current.store(0, Ordering::Release);
+            let interrupt = host.interrupt_handle();
+            let driver = if persistent {
+                let owned = Host {
+                    engine: host.engine.clone(),
+                    live: host.live.take(),
+                    dispatcher: host.dispatcher.clone(),
+                };
+                Some(driver::Actor::new(
+                    owned,
+                    current.clone(),
+                    cleanup_context.clone(),
+                )?)
+            } else {
+                None
+            };
+            Ok(Bridge {
+                host: UnsafeCell::new(host),
+                busy: Cell::new(false),
+                context: current,
+                interrupt,
+                pending: UnsafeCell::new(None),
+                cleanup_context,
+                async_replies,
+                driver,
+            })
+        })();
+        match result {
+            Ok(bridge) => Box::into_raw(Box::new(bridge)).cast(),
+            Err(e) => {
+                respond(error, Err(e));
+                std::ptr::null_mut()
+            }
         }
     }
 }
 
 unsafe fn bridge<'a>(handle: *mut c_void) -> Result<&'a Bridge> {
-    ensure!(!handle.is_null(), "null component handle");
-    Ok(&*handle.cast::<Bridge>())
+    unsafe {
+        ensure!(!handle.is_null(), "null component handle");
+        Ok(&*handle.cast::<Bridge>())
+    }
 }
 
 /// Invoke a component export through its owning bridge.
@@ -379,7 +391,7 @@ unsafe fn bridge<'a>(handle: *mut c_void) -> Result<&'a Bridge> {
 /// exclusively writable `Buffer` storage. Callback context must be live. Free
 /// a returned buffer exactly once through this engine's buffer-drop entry.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_call(
     handle: *mut c_void,
     interface: *const u8,
@@ -391,20 +403,22 @@ pub unsafe extern "C" fn perry_component_host_call(
     context: u64,
     out: *mut Buffer,
 ) -> i32 {
-    respond(
-        out,
-        (|| {
-            let interface = std::str::from_utf8(bytes(interface, interface_len)?)?;
-            let function = std::str::from_utf8(bytes(function, function_len)?)?;
-            let args: Vec<serde_json::Value> = serde_json::from_slice(bytes(args, args_len)?)?;
-            let value =
-                bridge(handle)?.with(context, |host| host.call(interface, function, &args))?;
-            Ok(serde_json::to_vec(&match value {
-                Some(value) => serde_json::json!({"returned":true,"value":value}),
-                None => serde_json::json!({"returned":false}),
-            })?)
-        })(),
-    )
+    unsafe {
+        respond(
+            out,
+            (|| {
+                let interface = std::str::from_utf8(bytes(interface, interface_len)?)?;
+                let function = std::str::from_utf8(bytes(function, function_len)?)?;
+                let args: Vec<serde_json::Value> = serde_json::from_slice(bytes(args, args_len)?)?;
+                let value =
+                    bridge(handle)?.with(context, |host| host.call(interface, function, &args))?;
+                Ok(serde_json::to_vec(&match value {
+                    Some(value) => serde_json::json!({"returned":true,"value":value}),
+                    None => serde_json::json!({"returned":false}),
+                })?)
+            })(),
+        )
+    }
 }
 
 /// Dispose guest resources while retaining the bridge allocation.
@@ -415,45 +429,47 @@ pub unsafe extern "C" fn perry_component_host_call(
 /// valid through disposal. `out` must be null or aligned, exclusively writable
 /// `Buffer` storage; release returned buffers through this engine.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_dispose(
     handle: *mut c_void,
     context: u64,
     out: *mut Buffer,
 ) -> i32 {
-    let mut disposed = false;
-    let status = respond(
-        out,
-        bridge(handle)
-            .and_then(|bridge| {
-                bridge.entered(context, context, || {
-                    // Cancel suspended guest tasks while the cleanup frame is live.
-                    drop(unsafe { (&mut *bridge.pending.get()).take() });
-                    if let Some(driver) = &bridge.driver {
-                        let before = bridge.async_replies.failure_serial();
-                        let result = driver.dispose();
+    unsafe {
+        let mut disposed = false;
+        let status = respond(
+            out,
+            bridge(handle)
+                .and_then(|bridge| {
+                    bridge.entered(context, context, || {
+                        // Cancel suspended guest tasks while the cleanup frame is live.
+                        drop((&mut *bridge.pending.get()).take());
+                        if let Some(driver) = &bridge.driver {
+                            let before = bridge.async_replies.failure_serial();
+                            let result = driver.dispose();
+                            disposed = true;
+                            result?;
+                            ensure!(
+                                before == bridge.async_replies.failure_serial(),
+                                "component driver disposal callback failed"
+                            );
+                        }
+                        let host = &mut *bridge.host.get();
+                        // Host::dispose takes the store before running destructors:
+                        // even a trap releases it. A rejected nested call never
+                        // reaches this closure and must keep its callback captures.
+                        let result = host.dispose();
                         disposed = true;
-                        result?;
-                        ensure!(
-                            before == bridge.async_replies.failure_serial(),
-                            "component driver disposal callback failed"
-                        );
-                    }
-                    let host = unsafe { &mut *bridge.host.get() };
-                    // Host::dispose takes the store before running destructors:
-                    // even a trap releases it. A rejected nested call never
-                    // reaches this closure and must keep its callback captures.
-                    let result = host.dispose();
-                    disposed = true;
-                    result
+                        result
+                    })
                 })
-            })
-            .map(|()| Vec::new()),
-    );
-    if disposed && status == ERROR {
-        RELEASED_ERROR
-    } else {
-        status
+                .map(|()| Vec::new()),
+        );
+        if disposed && status == ERROR {
+            RELEASED_ERROR
+        } else {
+            status
+        }
     }
 }
 
@@ -465,7 +481,7 @@ pub unsafe extern "C" fn perry_component_host_dispose(
 /// for `len` bytes, and callback context must be live. `out` must be null or
 /// aligned, exclusively writable `Buffer` storage; free replies through this engine.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_resource_drop(
     handle: *mut c_void,
     token: *const u8,
@@ -473,21 +489,23 @@ pub unsafe extern "C" fn perry_component_host_resource_drop(
     context: u64,
     out: *mut Buffer,
 ) -> i32 {
-    let mut released = false;
-    let status = respond(
-        out,
-        (|| {
-            let token = std::str::from_utf8(bytes(token, len)?)?;
-            bridge(handle)?.with(context, |host| {
-                host.drop_resource_tracked(token, &mut released)
-            })?;
-            Ok(Vec::new())
-        })(),
-    );
-    if released && status == ERROR {
-        RELEASED_ERROR
-    } else {
-        status
+    unsafe {
+        let mut released = false;
+        let status = respond(
+            out,
+            (|| {
+                let token = std::str::from_utf8(bytes(token, len)?)?;
+                bridge(handle)?.with(context, |host| {
+                    host.drop_resource_tracked(token, &mut released)
+                })?;
+                Ok(Vec::new())
+            })(),
+        );
+        if released && status == ERROR {
+            RELEASED_ERROR
+        } else {
+            status
+        }
     }
 }
 
@@ -498,10 +516,12 @@ pub unsafe extern "C" fn perry_component_host_resource_drop(
 /// allocated until this call returns. This entry may run concurrently with
 /// execution; it must not race bridge destruction.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_interrupt(handle: *mut c_void) {
-    if let Ok(bridge) = bridge(handle) {
-        bridge.interrupt.interrupt();
+    unsafe {
+        if let Ok(bridge) = bridge(handle) {
+            bridge.interrupt.interrupt();
+        }
     }
 }
 
@@ -513,7 +533,7 @@ pub unsafe extern "C" fn perry_component_host_interrupt(handle: *mut c_void) {
 /// for `len` bytes and callback context must be live. `out` must be null or
 /// aligned, exclusively writable `Buffer` storage; free replies through this engine.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_resource_collect(
     handle: *mut c_void,
     request: *const u8,
@@ -521,28 +541,30 @@ pub unsafe extern "C" fn perry_component_host_resource_collect(
     context: u64,
     out: *mut Buffer,
 ) -> i32 {
-    // Check before forming a mutable Host reference. Finalization jobs can be
-    // delivered by a nested microtask pump inside a guest's host callback.
-    if bridge(handle)
-        .is_ok_and(|bridge| bridge.busy.get() || unsafe { (&*bridge.pending.get()).is_some() })
-    {
-        return perry_abi::component_host::DEFERRED;
-    }
-    let mut released = false;
-    let status = respond(
-        out,
-        (|| {
-            let request = serde_json::from_slice(bytes(request, len)?)?;
-            bridge(handle)?.with(context, |host| {
-                host.collect_resource(request, &mut released)
-            })?;
-            Ok(Vec::new())
-        })(),
-    );
-    if released && status == ERROR {
-        RELEASED_ERROR
-    } else {
-        status
+    unsafe {
+        // Check before forming a mutable Host reference. Finalization jobs can be
+        // delivered by a nested microtask pump inside a guest's host callback.
+        if bridge(handle)
+            .is_ok_and(|bridge| bridge.busy.get() || (&*bridge.pending.get()).is_some())
+        {
+            return perry_abi::component_host::DEFERRED;
+        }
+        let mut released = false;
+        let status = respond(
+            out,
+            (|| {
+                let request = serde_json::from_slice(bytes(request, len)?)?;
+                bridge(handle)?.with(context, |host| {
+                    host.collect_resource(request, &mut released)
+                })?;
+                Ok(Vec::new())
+            })(),
+        );
+        if released && status == ERROR {
+            RELEASED_ERROR
+        } else {
+            status
+        }
     }
 }
 
@@ -553,25 +575,27 @@ pub unsafe extern "C" fn perry_component_host_resource_collect(
 /// Call on its owning thread only after all calls and interrupts have returned.
 /// No pointer to the bridge may be used after this call.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_drop(handle: *mut c_void) {
-    if !handle.is_null() {
-        let bridge = Box::from_raw(handle.cast::<Bridge>());
-        assert!(
-            !bridge.busy.get(),
-            "a live component call retains its owner"
-        );
-        // GC native finalizers must not enter Wasm or invoke JavaScript.
-        bridge.context.store(0, Ordering::Release);
-        bridge.cleanup_context.store(0, Ordering::Release);
-        drop((&mut *bridge.pending.get()).take());
-        if let Some(driver) = &bridge.driver {
-            // Teardown: a disposal error has no caller to report to, and
-            // `abandon` releases the engine memory regardless.
-            let _ = driver.dispose();
+    unsafe {
+        if !handle.is_null() {
+            let bridge = Box::from_raw(handle.cast::<Bridge>());
+            assert!(
+                !bridge.busy.get(),
+                "a live component call retains its owner"
+            );
+            // GC native finalizers must not enter Wasm or invoke JavaScript.
+            bridge.context.store(0, Ordering::Release);
+            bridge.cleanup_context.store(0, Ordering::Release);
+            drop((&mut *bridge.pending.get()).take());
+            if let Some(driver) = &bridge.driver {
+                // Teardown: a disposal error has no caller to report to, and
+                // `abandon` releases the engine memory regardless.
+                let _ = driver.dispose();
+            }
+            (&mut *bridge.host.get()).abandon();
+            drop(bridge);
         }
-        (&mut *bridge.host.get()).abandon();
-        drop(bridge);
     }
 }
 
@@ -589,12 +613,12 @@ perry_abi::component_host_entry_points!(ops);
 mod tests;
 
 #[cfg(not(test))]
-extern "C" {
+unsafe extern "C" {
     fn js_runtime_set_component_host_ops(ops: *const ComponentHostOps);
     fn js_runtime_component_io_ops() -> *const perry_abi::component_io::Ops;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_component_host_register() {
     #[cfg(not(test))]
     unsafe {

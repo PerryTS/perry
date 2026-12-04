@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -125,7 +125,7 @@ pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
 
             #[cfg(feature = "geisterhand")]
             {
-                extern "C" {
+                unsafe extern "C" {
                     fn perry_geisterhand_register(
                         handle: i64,
                         widget_type: u8,
@@ -157,7 +157,7 @@ pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
 
         #[cfg(feature = "geisterhand")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn perry_geisterhand_register(
                     handle: i64,
                     widget_type: u8,
@@ -206,15 +206,15 @@ pub fn handle_scroll(handle: i64) {
                 SendMessageW(hwnd, TBM_GETPOS, Some(WPARAM(0)), Some(LPARAM(0))).0 as i32
             };
 
-            SLIDER_INFO.with(|info| {
-                let info = info.borrow();
-                if let Some(si) = info.get(&handle) {
-                    let value = pos_to_value(pos, si.min, si.max);
-                    unsafe {
-                        js_closure_call1(si.callback_ptr, perry_ffi::JsThis::UNDEFINED, value)
-                    };
-                }
+            // Outside the borrow: the callback may create sliders or set values.
+            let call = SLIDER_INFO.with(|info| {
+                info.borrow()
+                    .get(&handle)
+                    .map(|si| (si.callback_ptr, pos_to_value(pos, si.min, si.max)))
             });
+            if let Some((ptr, value)) = call {
+                unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, value) };
+            }
         }
     }
 

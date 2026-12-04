@@ -20,6 +20,7 @@ pub(crate) struct ArrayParts<'a> {
 }
 
 impl<'a> ArrayParts<'a> {
+    #[cfg(test)]
     pub(crate) fn from_cell(cell: &'a RealmDeclaration) -> Result<Self, String> {
         let header = cell
             .header

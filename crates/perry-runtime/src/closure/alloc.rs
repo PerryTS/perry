@@ -571,7 +571,7 @@ pub(crate) unsafe fn closure_alloc_bound_function(
 ///
 /// `captures_ptr` slots are plain capture bits. Boxed births use the sibling
 /// entry below to avoid per-address capture masks.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc_init(
     info: *const crate::closure::JsFunctionInfo,
     capture_count: u32,
@@ -650,7 +650,7 @@ pub extern "C" fn js_closure_alloc_init(
 /// All captures use UNKNOWN's tag-checked scan (ordinary tagged values and raw
 /// box pointers alike). On a nursery refusal the one shared collecting helper
 /// roots the input words before allocating, then reads their current addresses.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc_small(
     info: *const crate::closure::JsFunctionInfo,
     header: u64,
@@ -723,7 +723,7 @@ pub extern "C" fn js_closure_alloc_small(
 /// capture layout keeps tag-checked tracing in the header without an address
 /// mask. The slow arm roots both tagged values and raw box pointers before
 /// any allocation and installs their current addresses afterwards.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc_init_boxed(
     info: *const crate::closure::JsFunctionInfo,
     capture_count: u32,
@@ -743,7 +743,7 @@ pub extern "C" fn js_closure_alloc_init_boxed(
 
 /// Larger compiler-proven births share the same fixed header contract as
 /// `js_closure_alloc_small`. Only the capture volume needs a buffer copy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc_fixed(
     info: *const crate::closure::JsFunctionInfo,
     header: u64,
@@ -911,7 +911,9 @@ pub unsafe fn note_closure_capture_slot(
     // triggered in that window cannot drop it.
     let slot = closure_capture_slots_mut(closure).add(index);
     crate::gc::layout_note_slot(closure as usize, index, value_bits);
-    crate::gc::runtime_write_barrier_gc_slot(closure as usize, slot as usize, value_bits);
+    // The caller wrote the slot of this live closure: its header carries the
+    // generation proof, as on the bulk-init path above.
+    crate::gc::runtime_write_barrier_resolved_slot(closure as usize, slot as usize, value_bits);
 }
 
 #[inline]
@@ -998,7 +1000,7 @@ pub unsafe fn closure_own_slot_count(closure: *const ClosureHeader) -> usize {
     own
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc(
     info: *const crate::closure::JsFunctionInfo,
     capture_count: u32,
@@ -1008,7 +1010,7 @@ pub extern "C" fn js_closure_alloc(
 }
 
 /// A non-capturing literal: the compiler supplies its intrinsic ShapeId.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc_empty(
     info: *const crate::closure::JsFunctionInfo,
     shape_id: u32,
@@ -1097,7 +1099,7 @@ pub static CLOSURE_CAP_SINGLETON_MISS: std::sync::atomic::AtomicU64 =
 /// state — sharing it across all call sites is observationally identical
 /// to allocating fresh. The closure is GC-rooted by the singleton table's
 /// mutable scanner so it stays live across collections.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc_singleton(
     info: *const crate::closure::JsFunctionInfo,
 ) -> *mut ClosureHeader {
@@ -1260,7 +1262,7 @@ crate::perry_thread_local! {
 ///
 /// `captures_ptr` points at `capture_count` consecutive 8-byte values
 /// matching the layout `js_closure_set_capture_f64` writes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc_with_captures_singleton(
     info: *const crate::closure::JsFunctionInfo,
     capture_count: u32,
@@ -1380,25 +1382,25 @@ pub extern "C" fn js_closure_alloc_with_captures_singleton(
 }
 
 /// Get the function pointer from a closure
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_get_func(closure: *const ClosureHeader) -> *const u8 {
     crate::closure::get_valid_func_ptr(closure)
 }
 
 /// Get a captured value (as f64) by index
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_get_capture_f64(closure: *const ClosureHeader, index: u32) -> f64 {
     f64::from_bits(js_closure_get_capture_bits(closure, index))
 }
 
 /// Set a captured value (as f64) by index
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_set_capture_f64(closure: *mut ClosureHeader, index: u32, value: f64) {
     js_closure_set_capture_bits(closure, index, value.to_bits());
 }
 
 /// Get a captured value's raw JSValueBits by index.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_get_capture_bits(closure: *const ClosureHeader, index: u32) -> u64 {
     if closure.is_null() {
         return 0;
@@ -1461,7 +1463,7 @@ pub(crate) unsafe fn returned_capture_bits(bits: u64) -> Option<u64> {
 }
 
 /// Set a captured value's raw JSValueBits by index.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_set_capture_bits(
     closure: *mut ClosureHeader,
     index: u32,
@@ -1546,7 +1548,7 @@ pub(crate) fn closure_set_code_word(closure: *mut ClosureHeader, index: u32, cod
 /// Set a capture slot which codegen has proven contains a raw variable-box
 /// pointer. Keeping this separate from the generic setter prevents arbitrary
 /// pointer-shaped JS values from becoming false box-lifetime edges.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_set_box_capture_ptr(
     closure: *mut ClosureHeader,
     index: u32,
@@ -1560,13 +1562,13 @@ pub extern "C" fn js_closure_set_box_capture_ptr(
 }
 
 /// Get a captured value (as i64 pointer) by index
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_get_capture_ptr(closure: *const ClosureHeader, index: u32) -> i64 {
     js_closure_get_capture_bits(closure, index) as i64
 }
 
 /// Set a captured value (as i64 pointer) by index
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_set_capture_ptr(closure: *mut ClosureHeader, index: u32, value: i64) {
     js_closure_set_capture_bits(closure, index, value as u64);
 }

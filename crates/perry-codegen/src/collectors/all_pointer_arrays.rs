@@ -248,7 +248,7 @@ mod tests {
     use perry_hir::types::Type;
 
     fn let_array(id: u32, elements: Vec<Expr>) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("a{id}"),
@@ -443,6 +443,7 @@ mod tests {
             let_array(1, vec![]),
             push(1, object_literal()),
             Stmt::Expr(Expr::Closure {
+                type_params: Vec::new(),
                 byte_offset: 0,
                 func_id: 9,
                 params: vec![],

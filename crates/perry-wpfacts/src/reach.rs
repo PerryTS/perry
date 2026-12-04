@@ -3,10 +3,10 @@
 //! called inactive (`BodyReach::inactive`). Off restores the solve without
 //! the rule.
 
-use crate::gen::{Fx, Gen};
 use crate::model::{
     prim, CallId, CallSite, Cons, IdentityRoute, Key, Model, NodeId, Protocol, ThisArg, TmplId, Tok,
 };
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 /// `PERRY_FACTS_REACH_FOLDS=0`: a name-keyed fold (`Expr::WeakRefDeref`,
@@ -149,6 +149,47 @@ pub(crate) struct JsonReplacerNodes {
 }
 
 impl Model {
+    /// What JSON.stringify does to its replacer operand `replacer` itself
+    /// (ECMA-262 25.5.2.1 steps 4-5), the rule on: a callable one is only
+    /// tested (IsCallable) and later called by the serialization, the calls
+    /// `json_replacer_calls` makes; nothing else runs it, so it is handed to
+    /// no unknown code. An array is a property list (step 4.c):
+    /// LengthOfArrayLike reads `length` (ToNumber) and each index is read,
+    /// a String or Number wrapper element ToString-ed (the runtime's
+    /// `extract_string_array` / `json_property_list_key`). The reads are
+    /// `len` and `item`, each ToPrimitive'd (every element, the runtime
+    /// only a wrapper's: a superset); a Proxy's reads run its `get` trap.
+    /// Any other value is ignored by steps 4-5; the reads there find what
+    /// the value holds and run nothing the program could not already run.
+    pub(crate) fn json_replacer_list(
+        &mut self,
+        replacer: NodeId,
+        len: NodeId,
+        item: NodeId,
+        reason: u32,
+    ) {
+        let length = Key::Named(self.atom("length"));
+        self.cons(
+            replacer,
+            Cons::Load {
+                key: length,
+                dst: len,
+            },
+        );
+        let ek = self.elem_key();
+        self.cons(replacer, Cons::Load { key: ek, dst: item });
+        for n in [len, item] {
+            self.cons(
+                n,
+                Cons::Implicit {
+                    reason,
+                    proto: Protocol::ToPrimitive,
+                    region: self.thrown,
+                },
+            );
+        }
+    }
+
     /// SerializeJSONProperty, SerializeJSONObject and SerializeJSONArray
     /// (ECMA-262 25.5.2.2-25.5.2.5) with a replacer function: the replacer
     /// is called with `this` = the holder and (key, value) for the root,
@@ -225,13 +266,16 @@ impl Model {
             self.solver_call(
                 call,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this,
                     args,
                     spread: vec![],
                     ret,
                     site: id,
                     region: thrown,
+                    fwd_of: None,
                 },
             );
             match callee {
@@ -291,10 +335,11 @@ impl Model {
 impl Gen<'_> {
     /// `JSON.stringify(value, replacer, ...)` whose replacer is no literal
     /// `null`, `undefined` or array (`ks`: the operands, the replacer
-    /// second), with the rule on: the operands as before (the value
-    /// serialized and, with value records, its identity observed; the
-    /// replacer and `space` escaped), and the replacer's calls
-    /// (`Model::json_replacer_calls`). `None`: not such a call.
+    /// second), with the rule on: the value serialized and, with value
+    /// records, its identity observed; the replacer read as a property list
+    /// (`Model::json_replacer_list`) and called (`Model::json_replacer_calls`),
+    /// never handed to unknown code; `space` as before. `None`: not such a
+    /// call.
     pub(crate) fn json_replacer_stringify(
         &mut self,
         fx: &Fx,
@@ -322,16 +367,22 @@ impl Gen<'_> {
         }
         let rr = self.m.reason("JSON.stringify replacer");
         let mut rest = Vec::new();
-        for k in &ks[1..] {
+        for (i, k) in ks[1..].iter().enumerate() {
             let v = self.expr(fx, k);
-            self.m.cons(
-                v,
-                Cons::Implicit {
-                    reason: rr,
-                    proto: Protocol::Any,
-                    region: self.m.thrown,
-                },
-            );
+            if i == 0 {
+                let len = self.tmp("json-list-length");
+                let item = self.tmp("json-list-item");
+                self.m.json_replacer_list(v, len, item, rr);
+            } else {
+                self.m.cons(
+                    v,
+                    Cons::Implicit {
+                        reason: rr,
+                        proto: Protocol::Any,
+                        region: self.m.thrown,
+                    },
+                );
+            }
             rest.push(v);
         }
         let out = self.tmp("primop");
@@ -394,14 +445,18 @@ impl Gen<'_> {
     /// parse's single object and array tokens, which also stand for the
     /// root's `{"": value}`) and every parsed value (their any-key field);
     /// it stored the result under the element key only.
-    pub(crate) fn json_reviver_calls(&mut self, parsed: NodeId, ret: NodeId) {
+    pub(crate) fn json_reviver_calls(&mut self, parsed: NodeId, ret: NodeId, born: usize) {
         if !self.m.reach_json_replacer {
             return;
         }
-        // CreateDataProperty on an object the parse made: its content, as
-        // the built-in arm's edge into the any-key field (no [[Set]]: no
-        // inherited setter runs and no inherited method is overwritten).
+        // CreateDataProperty on an object the parse made (`born..`: the
+        // templates `parsed` was made with): its content, as the built-in
+        // arm's edge into the any-key field (no [[Set]]: no inherited
+        // setter runs and no inherited method is overwritten).
         let key = Key::any();
-        self.m.cons(parsed, Cons::BirthField { key, src: ret });
+        for tm in born..self.m.tmpls.len() {
+            let tm = tm as TmplId;
+            self.m.cons(parsed, Cons::BirthField { key, src: ret, tm });
+        }
     }
 }

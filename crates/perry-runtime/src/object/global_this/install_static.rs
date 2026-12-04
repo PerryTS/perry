@@ -1,6 +1,6 @@
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_static_function_value(name_ptr: *const u8, name_len: usize) -> f64 {
     if name_ptr.is_null() || name_len == 0 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -237,36 +237,36 @@ fn subtle_crypto_dispatch_rest(this: crate::closure::JsThis, method_name: &str, 
     }
 }
 
-pub(crate) extern "C" fn subtle_crypto_encapsulate_bits_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    subtle_crypto_dispatch_rest(this, "encapsulateBits", rest)
+macro_rules! subtle_crypto_thunks {
+    ($($thunk:ident => $method:literal),* $(,)?) => {$(
+        pub(crate) extern "C" fn $thunk(
+            _closure: *const crate::closure::ClosureHeader,
+            this: crate::closure::JsThis,
+            rest: f64,
+        ) -> f64 {
+            subtle_crypto_dispatch_rest(this, $method, rest)
+        }
+    )*};
 }
 
-pub(crate) extern "C" fn subtle_crypto_decapsulate_bits_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    subtle_crypto_dispatch_rest(this, "decapsulateBits", rest)
-}
-
-pub(crate) extern "C" fn subtle_crypto_encapsulate_key_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    subtle_crypto_dispatch_rest(this, "encapsulateKey", rest)
-}
-
-pub(crate) extern "C" fn subtle_crypto_decapsulate_key_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    subtle_crypto_dispatch_rest(this, "decapsulateKey", rest)
+subtle_crypto_thunks! {
+    subtle_crypto_encrypt_thunk => "encrypt",
+    subtle_crypto_decrypt_thunk => "decrypt",
+    subtle_crypto_sign_thunk => "sign",
+    subtle_crypto_verify_thunk => "verify",
+    subtle_crypto_digest_thunk => "digest",
+    subtle_crypto_generate_key_thunk => "generateKey",
+    subtle_crypto_derive_key_thunk => "deriveKey",
+    subtle_crypto_derive_bits_thunk => "deriveBits",
+    subtle_crypto_import_key_thunk => "importKey",
+    subtle_crypto_export_key_thunk => "exportKey",
+    subtle_crypto_wrap_key_thunk => "wrapKey",
+    subtle_crypto_unwrap_key_thunk => "unwrapKey",
+    subtle_crypto_get_public_key_thunk => "getPublicKey",
+    subtle_crypto_encapsulate_bits_thunk => "encapsulateBits",
+    subtle_crypto_encapsulate_key_thunk => "encapsulateKey",
+    subtle_crypto_decapsulate_bits_thunk => "decapsulateBits",
+    subtle_crypto_decapsulate_key_thunk => "decapsulateKey",
 }
 
 /// Install a single callable static method on a constructor closure as a
@@ -465,17 +465,17 @@ pub(crate) fn install_builtin_constructor_statics(
             }
             s.method(
                 "captureStackTrace",
-                crate::fn_info!(#[realm(Error.captureStackTrace, constructible = true)] export crate::object::global_this::builtin_thunks::global_this_error_capture_stack_trace_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Error.captureStackTrace)] export crate::object::global_this::builtin_thunks::global_this_error_capture_stack_trace_thunk, 2; with_declared(2), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
             s.method(
                 "isError",
-                crate::fn_info!(#[realm(Error.isError, constructible = true)] export crate::object::global_this::builtin_thunks::global_this_error_is_error_thunk, 1; with_declared(1)),
+                crate::fn_info!(#[realm(Error.isError)] export crate::object::global_this::builtin_thunks::global_this_error_is_error_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             s.method(
                 "prepareStackTrace",
-                crate::fn_info!(#[realm(Error.prepareStackTrace, constructible = true)] export crate::object::global_this::builtin_thunks::global_this_error_prepare_stack_trace_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Error.prepareStackTrace, constructible = true, effects = { returns(prim(str)) })] export crate::object::global_this::builtin_thunks::global_this_error_prepare_stack_trace_thunk, 2; with_declared(2)),
                 2,
             );
             s.data(
@@ -592,7 +592,7 @@ pub(crate) fn install_builtin_constructor_statics(
             );
             s.method(
                 "assign",
-                crate::fn_info!(#[realm(Object.assign, spec = {length = 2}, emit = metadata(realm_object_assign_metadata))] export crate::object::global_this::bigint_promise::object_assign_thunk, 2; with_rest(1)),
+                crate::fn_info!(#[realm(Object.assign, spec = {length = 2}, emit = metadata(realm_object_assign_metadata))] export native_args crate::object::global_this::bigint_promise::object_assign_thunk, 1),
                 realm_object_assign_metadata!(length),
             );
             s.method(
@@ -738,12 +738,12 @@ pub(crate) fn install_builtin_constructor_statics(
             // function) is left on its intrinsic path for now.
             s.method(
                 "fromCharCode",
-                crate::fn_info!(#[realm(String.fromCharCode, spec = {length = 1}, emit = metadata(realm_string_fromcharcode_metadata))] export crate::object::global_this::bigint_promise::string_from_char_code_static, 1; with_rest(0)),
+                crate::fn_info!(#[realm(String.fromCharCode, spec = {length = 1}, emit = metadata(realm_string_fromcharcode_metadata))] export native_args crate::object::global_this::bigint_promise::string_from_char_code_static, 0),
                 realm_string_fromcharcode_metadata!(length),
             );
             s.method(
                 "fromCodePoint",
-                crate::fn_info!(#[realm(String.fromCodePoint, spec = {length = 1}, emit = metadata(realm_string_fromcodepoint_metadata))] export crate::object::global_this::bigint_promise::string_from_code_point_static, 1; with_rest(0)),
+                crate::fn_info!(#[realm(String.fromCodePoint, spec = {length = 1}, emit = metadata(realm_string_fromcodepoint_metadata))] export native_args crate::object::global_this::bigint_promise::string_from_code_point_static, 0),
                 realm_string_fromcodepoint_metadata!(length),
             );
             // #4627: `String.raw` (tag function) — 1 fixed param (template
@@ -772,29 +772,29 @@ pub(crate) fn install_builtin_constructor_statics(
             );
             s.method(
                 "timeout",
-                crate::fn_info!(#[realm(AbortSignal.timeout, effects = { coerce(arg(0), ToPrimitive); calls(islot(result, onabort), this = result, args = [fresh(Event.prototype)]); stores(fresh); returns(fresh(AbortSignal.prototype, slots = {reason: fresh(DOMException.prototype)})) })] export crate::object::global_this::install_static::abort_signal_timeout_thunk, 1; with_declared(1)),
+                crate::fn_info!(#[realm(AbortSignal.timeout, effects = { coerce(arg(0), ToPrimitive); calls(islot(result, onabort), this = result, args = [fresh(Event.prototype, slots = {target: result})]); calls(islot(result, listeners), this = result, args = [fresh(Event.prototype, slots = {target: result})]); calls(field(islot(result, listeners), handleEvent), this = islot(result, listeners), args = [fresh(Event.prototype, slots = {target: result})]); stores(fresh); returns(fresh(AbortSignal.prototype, slots = {reason: fresh(DOMException.prototype)})) })] export crate::object::global_this::install_static::abort_signal_timeout_thunk, 1; with_declared(1)),
                 1,
             );
             s.method(
                 "any",
-                crate::fn_info!(#[realm(AbortSignal.any, effects = { coerce(arg(0), Iterate); calls(islot(result, onabort), this = result, args = [fresh(Event.prototype)]); stores(fresh); returns(fresh(AbortSignal.prototype, slots = {reason: islot(elems(arg(0)), reason)})) })] export crate::object::global_this::install_static::abort_signal_any_thunk, 1; with_declared(1)),
+                crate::fn_info!(#[realm(AbortSignal.any, effects = { coerce(arg(0), Iterate); calls(islot(result, onabort), this = result, args = [fresh(Event.prototype, slots = {target: result})]); calls(islot(result, listeners), this = result, args = [fresh(Event.prototype, slots = {target: result})]); calls(field(islot(result, listeners), handleEvent), this = islot(result, listeners), args = [fresh(Event.prototype, slots = {target: result})]); stores(fresh); returns(fresh(AbortSignal.prototype, slots = {reason: islot(elems(arg(0)), reason)})) })] export crate::object::global_this::install_static::abort_signal_any_thunk, 1; with_declared(1)),
                 1,
             );
         }
         "Response" => {
             s.method(
                 "error",
-                crate::fn_info!(#[realm(Response.error)] export crate::object::global_this::fetch_globals::global_this_response_error_thunk, 0; with_declared(0)),
+                crate::fn_info!(#[realm(Response.error, effects = { stores(fresh); returns(fresh(Response.prototype)) })] export crate::object::global_this::fetch_globals::global_this_response_error_thunk, 0; with_declared(0)),
                 0,
             );
             s.method(
                 "json",
-                crate::fn_info!(#[realm(Response.json, spec = {length = 1}, emit = metadata(realm_response_json_metadata))] export crate::object::global_this::fetch_globals::global_this_response_json_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Response.json, spec = {length = 1}, emit = metadata(realm_response_json_metadata), effects = { coerce(arg(0), Json); reads(field(arg(1), status), field(arg(1), statusText), field(arg(1), headers)); coerce(field(arg(1), status), ToPrimitive); coerce(field(arg(1), statusText), ToPrimitive); coerce(field(arg(1), headers), OwnKeys); coerce(iterated(iterated(field(arg(1), headers))), ToPrimitive); coerce(values(field(arg(1), headers)), ToPrimitive); stores(fresh); returns(fresh(Response.prototype)) })] export crate::object::global_this::fetch_globals::global_this_response_json_thunk, 2; with_declared(2)),
                 realm_response_json_metadata!(length),
             );
             s.method(
                 "redirect",
-                crate::fn_info!(#[realm(Response.redirect, spec = {length = 1}, emit = metadata(realm_response_redirect_metadata))] export crate::object::global_this::fetch_globals::global_this_response_redirect_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Response.redirect, spec = {length = 1}, emit = metadata(realm_response_redirect_metadata), effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(fresh(Response.prototype)) })] export crate::object::global_this::fetch_globals::global_this_response_redirect_thunk, 2; with_declared(2)),
                 realm_response_redirect_metadata!(length),
             );
         }
@@ -1095,7 +1095,7 @@ pub(crate) fn install_noop_proto_methods(proto_obj: *mut ObjectHeader, methods: 
             "__lookupSetter__" => {
                 fn_info!(#[realm(Object.prototype.__lookupSetter__)] export crate::object::global_this::array_error::object_prototype_lookup_setter_thunk, 1; with_flags(FN_BUILTIN))
             }
-            _ => fn_info!(#[realm(realm_decl! { FormData.prototype.delete; FormData.prototype.forEach; FormData.prototype.get; FormData.prototype.getAll; FormData.prototype.has; Headers.prototype.delete, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(undefined)) }; Headers.prototype.forEach, effects = { calls(arg(0), this = arg(1), args = [prim(str), prim(str), this]); stores(fresh); returns(prim(undefined)) }; Headers.prototype.get, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | prim(null)) }; Headers.prototype.has, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(bool)) }; Array.prototype.toLocaleString, spec = {length = 0}, emit = metadata(realm_noop_tolocalestring_0_metadata); Blob.prototype.arrayBuffer, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(ArrayBuffer.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_arraybuffer_0_metadata); Blob.prototype.bytes, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Uint8Array.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_bytes_0_metadata); Blob.prototype.slice, spec = {length = 0}, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores(fresh); returns(fresh(Blob.prototype)) }, emit = metadata(realm_noop_slice_0_metadata); Blob.prototype.stream, spec = {length = 0}, effects = { stores(fresh); returns(fresh(ReadableStream.prototype)) }, emit = metadata(realm_noop_stream_0_metadata); Blob.prototype.text, spec = {length = 0}, effects = { stores(fresh); returns(promise(prim(str), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_text_0_metadata); Date.prototype.toDateString, spec = {length = 0}, emit = metadata(realm_noop_todatestring_0_metadata); Date.prototype.toTimeString, spec = {length = 0}, emit = metadata(realm_noop_totimestring_0_metadata); File.prototype.arrayBuffer, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(ArrayBuffer.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_arraybuffer_0_metadata); File.prototype.bytes, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Uint8Array.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_bytes_0_metadata); File.prototype.slice, spec = {length = 0}, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores(fresh); returns(fresh(Blob.prototype)) }, emit = metadata(realm_noop_slice_0_metadata); File.prototype.stream, spec = {length = 0}, effects = { stores(fresh); returns(fresh(ReadableStream.prototype)) }, emit = metadata(realm_noop_stream_0_metadata); File.prototype.text, spec = {length = 0}, effects = { stores(fresh); returns(promise(prim(str), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_text_0_metadata); FormData.prototype.append, spec = {length = 2}, emit = metadata(realm_noop_append_2_metadata); FormData.prototype.entries, spec = {length = 0}, emit = metadata(realm_noop_entries_0_metadata); FormData.prototype.keys, spec = {length = 0}, emit = metadata(realm_noop_keys_0_metadata); FormData.prototype.set, spec = {length = 2}, emit = metadata(realm_noop_set_2_metadata); FormData.prototype.values, spec = {length = 0}, emit = metadata(realm_noop_values_0_metadata); Headers.prototype.append, spec = {length = 2}, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); stores(fresh); returns(prim(undefined)) }, emit = metadata(realm_noop_append_2_metadata); Headers.prototype.getSetCookie, spec = {length = 0}, effects = { stores(fresh); returns(fresh(Array.prototype, elems = [prim(str)])) }, emit = metadata(realm_noop_getsetcookie_0_metadata); Headers.prototype.keys, spec = {length = 0}, emit = metadata(realm_noop_keys_0_metadata); Headers.prototype.set, spec = {length = 2}, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); stores(fresh); returns(prim(undefined)) }, emit = metadata(realm_noop_set_2_metadata); Headers.prototype.values, spec = {length = 0}, emit = metadata(realm_noop_values_0_metadata); Request.prototype.arrayBuffer, spec = {length = 0}, emit = metadata(realm_noop_arraybuffer_0_metadata); Request.prototype.blob, spec = {length = 0}, emit = metadata(realm_noop_blob_0_metadata); Request.prototype.bytes, spec = {length = 0}, emit = metadata(realm_noop_bytes_0_metadata); Request.prototype.clone, spec = {length = 0}, emit = metadata(realm_noop_clone_0_metadata); Request.prototype.formData, spec = {length = 0}, emit = metadata(realm_noop_formdata_0_metadata); Request.prototype.json, spec = {length = 0}, emit = metadata(realm_noop_json_0_metadata); Request.prototype.text, spec = {length = 0}, emit = metadata(realm_noop_text_0_metadata); Response.prototype.arrayBuffer, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(ArrayBuffer.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_arraybuffer_0_metadata); Response.prototype.blob, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Blob.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_blob_0_metadata); Response.prototype.bytes, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Uint8Array.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_bytes_0_metadata); Response.prototype.clone, spec = {length = 0}, effects = { stores(fresh); returns(fresh(Response.prototype, slots = {bodyError: islot(this, bodyError)})) }, emit = metadata(realm_noop_clone_0_metadata); Response.prototype.formData, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(FormData.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_formdata_0_metadata); Response.prototype.json, spec = {length = 0}, effects = { stores(fresh); returns(promise(json, reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError) | fresh(SyntaxError.prototype))) }, emit = metadata(realm_noop_json_0_metadata); Response.prototype.text, spec = {length = 0}, effects = { stores(fresh); returns(promise(prim(str), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_text_0_metadata); })] export crate::object::global_this::fetch_globals::global_this_builtin_noop_thunk, 1; with_flags(FN_BUILTIN)),
+            _ => fn_info!(#[realm(realm_decl! { FormData.prototype.delete; FormData.prototype.forEach; FormData.prototype.get; FormData.prototype.getAll; FormData.prototype.has; Array.prototype.toLocaleString, spec = {length = 0}, emit = metadata(realm_noop_tolocalestring_0_metadata); Blob.prototype.arrayBuffer, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(ArrayBuffer.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_arraybuffer_0_metadata); Blob.prototype.bytes, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Uint8Array.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_bytes_0_metadata); Blob.prototype.slice, spec = {length = 0}, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores(fresh); returns(fresh(Blob.prototype)) }, emit = metadata(realm_noop_slice_0_metadata); Blob.prototype.stream, spec = {length = 0}, effects = { stores(fresh); returns(fresh(ReadableStream.prototype)) }, emit = metadata(realm_noop_stream_0_metadata); Blob.prototype.text, spec = {length = 0}, effects = { stores(fresh); returns(promise(prim(str), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_text_0_metadata); Date.prototype.toDateString, spec = {length = 0}, emit = metadata(realm_noop_todatestring_0_metadata); Date.prototype.toTimeString, spec = {length = 0}, emit = metadata(realm_noop_totimestring_0_metadata); File.prototype.arrayBuffer, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(ArrayBuffer.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_arraybuffer_0_metadata); File.prototype.bytes, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Uint8Array.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_bytes_0_metadata); File.prototype.slice, spec = {length = 0}, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores(fresh); returns(fresh(Blob.prototype)) }, emit = metadata(realm_noop_slice_0_metadata); File.prototype.stream, spec = {length = 0}, effects = { stores(fresh); returns(fresh(ReadableStream.prototype)) }, emit = metadata(realm_noop_stream_0_metadata); File.prototype.text, spec = {length = 0}, effects = { stores(fresh); returns(promise(prim(str), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype))) }, emit = metadata(realm_noop_text_0_metadata); FormData.prototype.append, spec = {length = 2}, emit = metadata(realm_noop_append_2_metadata); FormData.prototype.entries, spec = {length = 0}, emit = metadata(realm_noop_entries_0_metadata); FormData.prototype.keys, spec = {length = 0}, emit = metadata(realm_noop_keys_0_metadata); FormData.prototype.set, spec = {length = 2}, emit = metadata(realm_noop_set_2_metadata); FormData.prototype.values, spec = {length = 0}, emit = metadata(realm_noop_values_0_metadata); Request.prototype.arrayBuffer, spec = {length = 0}, emit = metadata(realm_noop_arraybuffer_0_metadata); Request.prototype.blob, spec = {length = 0}, emit = metadata(realm_noop_blob_0_metadata); Request.prototype.bytes, spec = {length = 0}, emit = metadata(realm_noop_bytes_0_metadata); Request.prototype.clone, spec = {length = 0}, emit = metadata(realm_noop_clone_0_metadata); Request.prototype.formData, spec = {length = 0}, emit = metadata(realm_noop_formdata_0_metadata); Request.prototype.json, spec = {length = 0}, emit = metadata(realm_noop_json_0_metadata); Request.prototype.text, spec = {length = 0}, emit = metadata(realm_noop_text_0_metadata); Response.prototype.arrayBuffer, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(ArrayBuffer.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_arraybuffer_0_metadata); Response.prototype.blob, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Blob.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_blob_0_metadata); Response.prototype.bytes, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Uint8Array.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_bytes_0_metadata); Response.prototype.clone, spec = {length = 0}, effects = { stores(fresh); returns(fresh(Response.prototype, slots = {bodyError: islot(this, bodyError)})) }, emit = metadata(realm_noop_clone_0_metadata); Response.prototype.formData, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(FormData.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_formdata_0_metadata); Response.prototype.json, spec = {length = 0}, effects = { stores(fresh); returns(promise(json, reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError) | fresh(SyntaxError.prototype))) }, emit = metadata(realm_noop_json_0_metadata); Response.prototype.text, spec = {length = 0}, effects = { stores(fresh); returns(promise(prim(str), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_text_0_metadata); Response.prototype.textStream, spec = {length = 0}, effects = { stores(fresh); returns(fresh(ReadableStream.prototype)) }, emit = metadata(realm_noop_textstream_0_metadata); })] export crate::object::global_this::fetch_globals::global_this_builtin_noop_thunk, 1; with_flags(FN_BUILTIN)),
         };
         install_proto_method(proto_obj, name, info, arity);
     }
@@ -1141,11 +1141,23 @@ fn rest_first_arg(rest: f64) -> f64 {
 /// one: returns the `this` value, so a subclass that inherits the accessor
 /// answers itself (ECMA-262 23.1.2.5, 24.1.2.3, 24.2.2.2, 25.1.5.3,
 /// 27.2.4.8, 22.2.5.2, 23.2.2.4).
+#[unsafe(no_mangle)]
+#[inline(never)]
 pub(crate) extern "C" fn builtin_species_getter_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
     f64::from_bits(this.bits())
+}
+
+/// The shared species getter's function metadata. One exported, non-inlined
+/// accessor keeps one metadata record and one body pointer for every builtin
+/// that installs it, so a host that authenticates native code by its body
+/// pointer sees the same thunk whichever constructor installed it.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn perry_builtin_species_getter_info_v1() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(realm_decl! { "%TypedArray%[\"@@species\"].<get>", effects = { returns(this) }; "ArrayBuffer[\"@@species\"].<get>", effects = { returns(this) }; "Array[\"@@species\"].<get>", effects = { returns(this) }; "Map[\"@@species\"].<get>", effects = { returns(this) }; "Promise[\"@@species\"].<get>", effects = { returns(this) }; "RegExp[\"@@species\"].<get>", effects = { returns(this) }; "Set[\"@@species\"].<get>", effects = { returns(this) }; "SharedArrayBuffer[\"@@species\"].<get>", effects = { returns(this) }; })] export crate::object::global_this::install_static::builtin_species_getter_thunk, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))
 }
 
 /// Install the standard own `get [Symbol.species]` accessor
@@ -1160,10 +1172,7 @@ pub(crate) fn install_builtin_species_accessor(ctor: *mut crate::closure::Closur
     if sym.is_null() {
         return;
     }
-    let getter = crate::closure::js_closure_alloc(
-        crate::fn_info!(#[realm(realm_decl! { "%TypedArray%[\"@@species\"].<get>", constructible = true, effects = { returns(this) }; "ArrayBuffer[\"@@species\"].<get>", constructible = true, effects = { returns(this) }; "Array[\"@@species\"].<get>", constructible = true, effects = { returns(this) }; "Map[\"@@species\"].<get>", constructible = true, effects = { returns(this) }; "Promise[\"@@species\"].<get>", constructible = true, effects = { returns(this) }; "RegExp[\"@@species\"].<get>", constructible = true, effects = { returns(this) }; "Set[\"@@species\"].<get>", constructible = true, effects = { returns(this) }; "SharedArrayBuffer[\"@@species\"].<get>", constructible = true, effects = { returns(this) }; })] export crate::object::global_this::install_static::builtin_species_getter_thunk, 0; with_declared(0)),
-        0,
-    );
+    let getter = crate::closure::js_closure_alloc(perry_builtin_species_getter_info_v1(), 0);
     if getter.is_null() {
         return;
     }
@@ -1227,4 +1236,45 @@ pub(super) fn web_webcrypto_statics(name: &str, s: &mut ConstructorStatics) {
         }
         _ => {}
     }
+}
+
+/// Body pointers of the Object and Array constructor statics that a native
+/// host realm installs from this runtime (its Object/Array constructors).
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn is_native_core_static_code(code: *const u8) -> bool {
+    [
+        super::bigint_promise::array_from_thunk as *const u8,
+        super::bigint_promise::array_is_array_thunk as *const u8,
+        super::bigint_promise::array_of_thunk as *const u8,
+        super::bigint_promise::object_assign_thunk as *const u8,
+        super::bigint_promise::object_create_thunk as *const u8,
+        super::bigint_promise::object_define_properties_thunk as *const u8,
+        super::bigint_promise::object_define_property_thunk as *const u8,
+        super::bigint_promise::object_entries_thunk as *const u8,
+        super::bigint_promise::object_freeze_thunk as *const u8,
+        super::bigint_promise::object_from_entries_thunk as *const u8,
+        super::bigint_promise::object_get_own_property_descriptor_thunk as *const u8,
+        super::bigint_promise::object_get_own_property_descriptors_thunk as *const u8,
+        super::bigint_promise::object_get_own_property_names_thunk as *const u8,
+        super::bigint_promise::object_get_own_property_symbols_thunk as *const u8,
+        super::bigint_promise::object_get_prototype_of_thunk as *const u8,
+        super::bigint_promise::object_group_by_thunk as *const u8,
+        super::bigint_promise::object_hasown_thunk as *const u8,
+        super::bigint_promise::object_is_extensible_thunk as *const u8,
+        super::bigint_promise::object_is_frozen_thunk as *const u8,
+        super::bigint_promise::object_is_sealed_thunk as *const u8,
+        super::bigint_promise::object_is_thunk as *const u8,
+        super::bigint_promise::object_keys_thunk as *const u8,
+        super::bigint_promise::object_prevent_extensions_thunk as *const u8,
+        super::bigint_promise::object_seal_thunk as *const u8,
+        super::bigint_promise::object_set_prototype_of_thunk as *const u8,
+        super::bigint_promise::object_values_thunk as *const u8,
+        super::array_error::object_prototype_has_own_property_thunk as *const u8,
+        super::array_error::object_prototype_is_prototype_of_thunk as *const u8,
+        super::array_error::object_prototype_property_is_enumerable_thunk as *const u8,
+        super::array_error::object_prototype_to_locale_string_thunk as *const u8,
+        super::array_error::object_prototype_to_string_thunk as *const u8,
+        super::array_error::object_prototype_value_of_thunk as *const u8,
+    ]
+    .contains(&code)
 }

@@ -30,7 +30,7 @@ pub use os_priority::{js_os_get_priority, js_os_set_priority};
 
 /// Get the operating system platform
 /// Returns: "darwin", "linux", "win32", "freebsd", etc.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_platform() -> *mut StringHeader {
     #[cfg(target_os = "macos")]
     let platform = "darwin";
@@ -61,7 +61,7 @@ pub extern "C" fn js_os_platform() -> *mut StringHeader {
 
 /// Get the operating system CPU architecture
 /// Returns: "x64", "arm64", "ia32", etc.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_arch() -> *mut StringHeader {
     #[cfg(target_arch = "x86_64")]
     let arch = "x64";
@@ -84,7 +84,7 @@ pub extern "C" fn js_os_arch() -> *mut StringHeader {
 }
 
 /// Get the recommended amount of parallelism for the current process.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_available_parallelism() -> f64 {
     std::thread::available_parallelism()
         .map(|n| n.get() as f64)
@@ -92,7 +92,7 @@ pub extern "C" fn js_os_available_parallelism() -> f64 {
 }
 
 /// Get the CPU endianness Node was compiled for.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_endianness() -> *mut StringHeader {
     let value = if cfg!(target_endian = "little") {
         "LE"
@@ -104,7 +104,7 @@ pub extern "C" fn js_os_endianness() -> *mut StringHeader {
 }
 
 /// Get the platform-specific null device path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_dev_null() -> *mut StringHeader {
     let value = if cfg!(windows) {
         "\\\\.\\nul"
@@ -116,7 +116,7 @@ pub extern "C" fn js_os_dev_null() -> *mut StringHeader {
 }
 
 /// Get the machine hardware name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_machine() -> *mut StringHeader {
     #[cfg(target_arch = "x86_64")]
     let machine = "x86_64";
@@ -142,7 +142,7 @@ pub extern "C" fn js_os_machine() -> *mut StringHeader {
 }
 
 /// Get the hostname of the operating system
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_hostname() -> *mut StringHeader {
     #[cfg(all(feature = "full", not(target_os = "wasi")))]
     {
@@ -167,7 +167,7 @@ pub extern "C" fn js_os_hostname() -> *mut StringHeader {
 }
 
 /// Get the home directory for the current user
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_homedir() -> *mut StringHeader {
     #[cfg(feature = "full")]
     {
@@ -210,7 +210,7 @@ pub extern "C" fn js_os_homedir() -> *mut StringHeader {
 ///
 /// Empty-string env values are ignored (Node tests `process.env.X` truthiness
 /// after coercion, so `TMPDIR=""` skips to the next candidate).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_tmpdir() -> *mut StringHeader {
     let path = compute_tmpdir();
     let bytes = path.as_bytes();
@@ -276,7 +276,7 @@ fn trim_one_trailing_sep_windows(path: &str) -> String {
 }
 
 /// Get the total amount of system memory in bytes
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_totalmem() -> f64 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
@@ -318,7 +318,7 @@ pub extern "C" fn js_os_totalmem() -> f64 {
             ull_avail_virtual: u64,
             ull_avail_extended_virtual: u64,
         }
-        extern "system" {
+        unsafe extern "system" {
             fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> i32;
         }
         unsafe {
@@ -343,7 +343,7 @@ pub extern "C" fn js_os_totalmem() -> f64 {
 }
 
 /// Get the amount of free system memory in bytes
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_freemem() -> f64 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
@@ -391,7 +391,7 @@ pub extern "C" fn js_os_freemem() -> f64 {
             ull_avail_virtual: u64,
             ull_avail_extended_virtual: u64,
         }
-        extern "system" {
+        unsafe extern "system" {
             fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> i32;
         }
         unsafe {
@@ -416,7 +416,7 @@ pub extern "C" fn js_os_freemem() -> f64 {
 }
 
 /// Get the system uptime in seconds
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_uptime() -> f64 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
@@ -448,7 +448,7 @@ pub extern "C" fn js_os_uptime() -> f64 {
     }
     #[cfg(target_os = "windows")]
     {
-        extern "system" {
+        unsafe extern "system" {
             fn GetTickCount64() -> u64;
         }
         unsafe { (GetTickCount64() / 1000) as f64 }
@@ -465,7 +465,7 @@ pub extern "C" fn js_os_uptime() -> f64 {
 }
 
 /// Get 1, 5, and 15 minute system load averages.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_loadavg() -> *mut ArrayHeader {
     use crate::array::{js_array_alloc, js_array_push_f64};
 
@@ -497,7 +497,7 @@ pub extern "C" fn js_os_loadavg() -> *mut ArrayHeader {
 }
 
 /// Get the operating system version string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_version() -> *mut StringHeader {
     #[cfg(unix)]
     {
@@ -524,7 +524,7 @@ pub extern "C" fn js_os_version() -> *mut StringHeader {
             dw_platform_id: u32,
             sz_csd_version: [u16; 128],
         }
-        extern "system" {
+        unsafe extern "system" {
             fn RtlGetVersion(lpVersionInformation: *mut RTL_OSVERSIONINFOW) -> i32;
         }
         unsafe {
@@ -551,7 +551,10 @@ pub extern "C" fn js_os_version() -> *mut StringHeader {
 }
 
 /// Get the process uptime in seconds (time since process started)
-#[no_mangle]
+// `process.uptime` (dispatch ("process", "uptime")): reads the host clock;
+// no argument and no `this` is read, nothing is thrown.
+crate::realm_decl! { "process.uptime", effects = { returns(prim(num)) } }
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_uptime() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     crate::snap_census::clock_input("clock.uptime", 0);
@@ -563,7 +566,7 @@ pub extern "C" fn js_process_uptime() -> f64 {
 // is read, nothing is thrown.
 crate::realm_decl! { "process.cwd", effects = { returns(prim(str)) } }
 /// Get the current working directory
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_cwd() -> *mut StringHeader {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -593,7 +596,7 @@ static PROCESS_ENTRY_PATH: OnceLock<String> = OnceLock::new();
 
 /// Seed the source entry used for `process.argv[1]` in a compiled executable.
 /// Generated `main` calls this before any module initialization.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_set_process_entry_path(ptr: *const u8, len: u32) {
     if ptr.is_null() {
         return;
@@ -604,18 +607,17 @@ pub unsafe extern "C" fn js_set_process_entry_path(ptr: *const u8, len: u32) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_argv_value() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         let value = crate::snap_census::input_call("argv.value", &format!("{:?}", ()), || {
             crate::effect!(host_read, argv);
-            if crate::process::worker_restrictions::in_node_worker() {
-                if let Some(value) =
-                    crate::object::native_namespace_prop_override_get("process", "argv")
-                {
-                    return value;
-                }
+            // A stored `process.argv = ...` (worker setup or the program) wins.
+            if let Some(value) =
+                crate::object::native_namespace_prop_override_get("process", "argv")
+            {
+                return value;
             }
             crate::value::js_nanbox_pointer(js_process_argv() as i64)
         });
@@ -627,12 +629,11 @@ pub extern "C" fn js_process_argv_value() -> f64 {
         #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
         {
             crate::effect!(host_read, argv);
-            if crate::process::worker_restrictions::in_node_worker() {
-                if let Some(value) =
-                    crate::object::native_namespace_prop_override_get("process", "argv")
-                {
-                    return value;
-                }
+            // A stored `process.argv = ...` (worker setup or the program) wins.
+            if let Some(value) =
+                crate::object::native_namespace_prop_override_get("process", "argv")
+            {
+                return value;
             }
             crate::value::js_nanbox_pointer(js_process_argv() as i64)
         }
@@ -645,10 +646,16 @@ pub(crate) fn allocate_process_argv(capacity: u32) -> *mut ArrayHeader {
     }
 }
 
-/// Get command line arguments as an array of strings
-/// Returns: string[] (array of NaN-boxed string pointers)
-#[no_mangle]
+/// `process.argv`: the one array of this thread, built at the first read
+/// (see `process::argv_once`), so identity and mutations hold like in node.
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_argv() -> *mut ArrayHeader {
+    crate::process::argv_once::process_argv_once(build_process_argv)
+}
+
+/// Build the argv array from the host arguments (once per thread).
+/// Returns: string[] (array of NaN-boxed string pointers)
+fn build_process_argv() -> *mut ArrayHeader {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("argv", &format!("{:?}", ()), || {
@@ -758,7 +765,7 @@ pub(crate) fn current_process_id() -> u32 {
 }
 
 /// Get the current process ID (process.pid)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_pid() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -769,7 +776,7 @@ pub extern "C" fn js_process_pid() -> f64 {
             }
             #[cfg(windows)]
             {
-                extern "system" {
+                unsafe extern "system" {
                     fn GetCurrentProcessId() -> u32;
                 }
                 unsafe { GetCurrentProcessId() as f64 }
@@ -790,7 +797,7 @@ pub extern "C" fn js_process_pid() -> f64 {
             }
             #[cfg(windows)]
             {
-                extern "system" {
+                unsafe extern "system" {
                     fn GetCurrentProcessId() -> u32;
                 }
                 unsafe { GetCurrentProcessId() as f64 }
@@ -803,7 +810,7 @@ pub extern "C" fn js_process_pid() -> f64 {
     }
 }
 /// Get the parent process ID (process.ppid)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_ppid() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -844,7 +851,7 @@ pub extern "C" fn js_process_ppid() -> f64 {
     }
 }
 /// process.version -> string (e.g., "v22.0.0")
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_version() -> *mut StringHeader {
     let version = "v22.0.0";
     let bytes = version.as_bytes();
@@ -865,7 +872,7 @@ pub extern "C" fn js_process_version() -> *mut StringHeader {
 /// what is statically linked. `"0"` for ABI counters (NAPI, modules)
 /// flags "do not assume this is a real Node host" without breaking
 /// consumers that only ever check `typeof`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_versions() -> f64 {
     use crate::value::{js_nanbox_string, JSValue};
 
@@ -899,7 +906,7 @@ pub extern "C" fn js_process_versions() -> f64 {
 }
 
 /// process.hrtime.bigint() -> bigint of nanoseconds
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_hrtime_bigint() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -938,7 +945,7 @@ pub extern "C" fn js_process_hrtime_bigint() -> f64 {
 /// — they share a single point of origin, so successive readings on
 /// either form are comparable. With a prior `[secs, nanos]` array, the
 /// diff is returned (clamped to non-negative).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_hrtime(prior: f64) -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
@@ -1128,7 +1135,7 @@ pub(crate) use process_streams::{wasi_stdin_ready, wasi_stdin_wanted};
 
 /// Get the operating system name
 /// Returns: "Darwin", "Linux", "Windows_NT", etc.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_type() -> *mut StringHeader {
     #[cfg(target_os = "macos")]
     let os_type = "Darwin";
@@ -1154,7 +1161,7 @@ pub extern "C" fn js_os_type() -> *mut StringHeader {
 }
 
 /// Get the operating system release
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_release() -> *mut StringHeader {
     #[cfg(unix)]
     {
@@ -1182,7 +1189,7 @@ pub extern "C" fn js_os_release() -> *mut StringHeader {
             dw_platform_id: u32,
             sz_csd_version: [u16; 128],
         }
-        extern "system" {
+        unsafe extern "system" {
             fn RtlGetVersion(lpVersionInformation: *mut RTL_OSVERSIONINFOW) -> i32;
         }
         unsafe {
@@ -1209,7 +1216,7 @@ pub extern "C" fn js_os_release() -> *mut StringHeader {
 }
 
 /// Get the end-of-line marker for the current operating system
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_eol() -> *mut StringHeader {
     #[cfg(windows)]
     let eol = "\r\n";
@@ -1222,7 +1229,7 @@ pub extern "C" fn js_os_eol() -> *mut StringHeader {
 
 /// Get information about CPUs
 /// Returns an array of CPU info objects
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_cpus() -> *mut ArrayHeader {
     use crate::array::{js_array_alloc, js_array_push};
     use crate::value::{js_nanbox_string, JSValue};
@@ -1521,12 +1528,12 @@ pub use os_network::js_os_network_interfaces;
 /// Get information about the current user
 /// Returns an object with username, uid, gid, shell, homedir
 /// TODO: Implement properly when dynamic object properties are supported
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_user_info() -> *mut ObjectHeader {
     js_os_user_info_impl(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_user_info_buffer() -> *mut ObjectHeader {
     js_os_user_info_impl(true)
 }
@@ -1545,7 +1552,7 @@ pub extern "C" fn js_os_user_info_buffer() -> *mut ObjectHeader {
 ///
 /// # Safety
 /// `opts_bits` must be a valid NaN-boxed JS value (or `undefined`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_os_user_info_options(opts_bits: i64) -> *mut ObjectHeader {
     js_os_user_info_impl(options_request_buffer(opts_bits))
 }

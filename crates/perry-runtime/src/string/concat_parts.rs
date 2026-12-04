@@ -63,7 +63,7 @@ pub const CONCAT_LIT_MEMO_ELIGIBLE: u64 = 1 << 63;
 /// strings or numbers stay on the fast path; any other kind (a class id,
 /// `undefined`, a BigInt, ...) takes the general arm, which converts it the way
 /// the chain's general arm does.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_parts(
     parts: *const ConcatPartSlot,
     n: i32,
@@ -98,7 +98,7 @@ fn concat_parts_fixed<const N: usize>(parts: *const ConcatPartSlot) -> *mut Stri
 macro_rules! concat_parts_fixed_entry {
     ($($name:ident = $n:literal),* $(,)?) => {$(
         /// `js_string_concat_parts` for exactly this many operands.
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         #[inline(never)]
         pub extern "C" fn $name(parts: *const ConcatPartSlot) -> *mut StringHeader {
             concat_parts_fixed::<$n>(parts)
@@ -140,7 +140,7 @@ fn exact_u32(value: f64) -> Option<u32> {
 /// Evaluate `$call` (with `?` standing for the index, and its `Option` result
 /// propagated) for each `i in 0..$n`. With `$unroll` the calls are written out.
 macro_rules! drive_parts {
-    ($unroll:expr, $n:expr, $obj:ident . $method:ident ( $parts:ident , ? )) => {{
+    ($unroll:expr_2021, $n:expr_2021, $obj:ident . $method:ident ( $parts:ident , ? )) => {{
         if $unroll {
             debug_assert!($n <= MAX_UNROLLED_PARTS);
             if $n > 0 {
@@ -169,7 +169,7 @@ macro_rules! drive_parts {
 /// Thread `$cursor` through `$obj.$method(i, $cursor)` for `i in 0..$n`,
 /// unrolled like [`drive_parts`]. The final cursor is not needed.
 macro_rules! emit_parts {
-    ($unroll:expr, $n:expr, $obj:ident . $method:ident ( ? , $cursor:ident )) => {{
+    ($unroll:expr_2021, $n:expr_2021, $obj:ident . $method:ident ( ? , $cursor:ident )) => {{
         let mut cursor = $cursor;
         if $unroll {
             if $n > 0 {
@@ -330,6 +330,9 @@ fn concat_parts_simple<const M: usize, const UNROLL: bool>(
 ) -> Option<*mut StringHeader> {
     let mut st = SimpleParts::<M>::new();
     drive_parts!(UNROLL, n, st.classify(parts, ?));
+    // An over-long result throws before any storage is reserved (the rooted
+    // copy this arm falls back to included).
+    super::check_string_length(st.total_u16 as usize);
     if st.total_blen > u32::MAX as u64 || st.total_u16 > u32::MAX as u64 {
         return None;
     }
@@ -483,6 +486,7 @@ fn concat_parts_general<const M: usize>(
         }
     }
 
+    super::check_string_length(total_u16 as usize);
     let (result, mut cursor) = string_storage_alloc(total_blen);
     unsafe {
         init_string_header(result, total_u16, total_blen, total_blen, 0, flags);
@@ -513,7 +517,7 @@ fn concat_parts_general<const M: usize>(
 /// validation of a prefix codegen already knows. The literal is ASCII, so
 /// `meta`'s UTF-16 length equals its byte length; bit 63 is
 /// [`CONCAT_LIT_MEMO_ELIGIBLE`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_lit_value_box(lit: *const u8, meta: u64, value: f64) -> f64 {
     let prefix_blen = lit_blen(meta) as usize;
     let bits = value.to_bits();
@@ -598,6 +602,7 @@ fn concat_literal_formatted_number(
     }
     // Prefer the open nursery block; a refusal needs no root because the
     // prefix is rodata and the digits are on the stack.
+    super::check_string_length(total_blen);
     let (result, data) = match string_storage_alloc_no_collect(total_blen as u32) {
         Some(allocated) => allocated,
         None => string_storage_alloc(total_blen as u32),

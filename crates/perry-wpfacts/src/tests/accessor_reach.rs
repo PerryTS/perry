@@ -35,7 +35,7 @@ const GETTERS: [&str; 5] = ["g00", "g01", "g02", "g03", "g04"];
 fn active(main: &str) -> (Vec<String>, usize) {
     let src = format!("{NS}\n{main}");
     let module = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     let list = [("t.ts".to_string(), &hir)];
     let pf = crate::compute(&list, &FactsConfig::default());
     assert!(pf.body_reach.complete, "activated");

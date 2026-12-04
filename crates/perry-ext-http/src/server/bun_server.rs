@@ -38,12 +38,12 @@ unsafe fn js_bun_http_response_snapshot_json(_response_handle: f64) -> *mut Stri
 }
 
 #[cfg(not(test))]
-extern "C" {
+unsafe extern "C" {
     fn js_bun_http_request_from_json(snapshot_ptr: *const StringHeader) -> f64;
     fn js_bun_http_response_snapshot_json(response_handle: f64) -> *mut StringHeader;
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_value_is_promise(value: f64) -> i32;
     fn js_promise_state(ptr: *mut Promise) -> i32;
     fn js_promise_value(ptr: *mut Promise) -> f64;
@@ -58,7 +58,7 @@ extern "C" {
     ) -> JsValue;
 }
 
-extern "C" {
+unsafe extern "C" {
     /// perry-runtime's runtime trap (`exception::js_trap_call`): pushes a
     /// handler entry, runs `body(ctx)` under the landing-pad shim, pops the
     /// entry. 0 = returned, 1 = a JS throw landed (value in the exception
@@ -174,17 +174,19 @@ fn trap<R, F: FnOnce() -> R>(f: F) -> Option<R> {
 }
 
 unsafe fn call_catching(f: impl FnOnce() -> f64) -> ClosureCallResult {
-    match trap(f) {
-        Some(value) => ClosureCallResult {
-            value,
-            thrown: None,
-        },
-        None => {
-            let exception = js_get_exception();
-            js_clear_exception();
-            ClosureCallResult {
-                value: f64::from_bits(TAG_UNDEFINED),
-                thrown: Some(exception),
+    unsafe {
+        match trap(f) {
+            Some(value) => ClosureCallResult {
+                value,
+                thrown: None,
+            },
+            None => {
+                let exception = js_get_exception();
+                js_clear_exception();
+                ClosureCallResult {
+                    value: f64::from_bits(TAG_UNDEFINED),
+                    thrown: Some(exception),
+                }
             }
         }
     }
@@ -215,82 +217,84 @@ fn field_is_present(options: &perry_ffi::TransientRootedNanbox, name: &str) -> b
 }
 
 /// `Bun.serve(options)` — create and synchronously bind an HTTP server.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_serve(options: f64) -> i64 {
-    let options_value = JsValue::from_bits(options.to_bits());
-    if !options_value.is_pointer() {
-        perry_ffi::throw_with_code(
-            "Bun.serve requires an options object",
-            "ERR_INVALID_ARG_TYPE",
-            ErrorKind::TypeError,
-        );
-    }
-
-    let scope = TransientRootScope::enter();
-    let options = scope.root_nanbox(options);
-    if ["tls", "key", "cert", "ca"]
-        .iter()
-        .any(|name| field_is_present(&options, name))
-    {
-        perry_ffi::throw_with_code(
-            "Bun.serve TLS options are not supported by Perry yet",
-            "ERR_NOT_SUPPORTED",
-            ErrorKind::Error,
-        );
-    }
-
-    let fetch = scope.root_nanbox(f64::from_bits(field(&options, "fetch").bits()));
-    if js_value_is_closure(fetch.get().to_bits() as i64) == 0 {
-        perry_ffi::throw_with_code(
-            "Bun.serve requires a fetch function",
-            "ERR_INVALID_ARG_TYPE",
-            ErrorKind::TypeError,
-        );
-    }
-    let error = scope.root_nanbox(f64::from_bits(field(&options, "error").bits()));
-    if !JsValue::from_bits(error.get().to_bits()).is_undefined()
-        && js_value_is_closure(error.get().to_bits() as i64) == 0
-    {
-        perry_ffi::throw_with_code(
-            "Bun.serve error must be a function",
-            "ERR_INVALID_ARG_TYPE",
-            ErrorKind::TypeError,
-        );
-    }
-
-    let development = field(&options, "development");
-    let idle_timeout = field(&options, "idleTimeout");
-    let mut server = HttpServer::with_handler((fetch.get().to_bits() & PTR_MASK) as i64);
-    server.is_bun_server = true;
-    server.bun_error_handler = if js_value_is_closure(error.get().to_bits() as i64) != 0 {
-        (error.get().to_bits() & PTR_MASK) as i64
-    } else {
-        0
-    };
-    server.bun_development = development.to_bool();
-    if idle_timeout.is_number() {
-        let seconds = idle_timeout.to_number();
-        if seconds.is_finite() && seconds >= 0.0 {
-            server.idle_timeout = seconds * 1_000.0;
+    unsafe {
+        let options_value = JsValue::from_bits(options.to_bits());
+        if !options_value.is_pointer() {
+            perry_ffi::throw_with_code(
+                "Bun.serve requires an options object",
+                "ERR_INVALID_ARG_TYPE",
+                ErrorKind::TypeError,
+            );
         }
-    }
 
-    crate::server::ensure_gc_scanner_registered();
-    let handle = register_handle(server);
-    let parsed = crate::server::types::parse_listen_values(std::iter::once(options.get()));
-    crate::server::server::listen_http_server(handle, parsed);
-    if !get_handle::<HttpServer>(handle)
-        .map(|server| server.listening)
-        .unwrap_or(false)
-    {
-        perry_ffi::drop_handle(handle);
-        perry_ffi::throw_with_code(
-            "Bun.serve failed to bind the requested address",
-            "ERR_SERVER_NOT_RUNNING",
-            ErrorKind::Error,
-        );
+        let scope = TransientRootScope::enter();
+        let options = scope.root_nanbox(options);
+        if ["tls", "key", "cert", "ca"]
+            .iter()
+            .any(|name| field_is_present(&options, name))
+        {
+            perry_ffi::throw_with_code(
+                "Bun.serve TLS options are not supported by Perry yet",
+                "ERR_NOT_SUPPORTED",
+                ErrorKind::Error,
+            );
+        }
+
+        let fetch = scope.root_nanbox(f64::from_bits(field(&options, "fetch").bits()));
+        if js_value_is_closure(fetch.get().to_bits() as i64) == 0 {
+            perry_ffi::throw_with_code(
+                "Bun.serve requires a fetch function",
+                "ERR_INVALID_ARG_TYPE",
+                ErrorKind::TypeError,
+            );
+        }
+        let error = scope.root_nanbox(f64::from_bits(field(&options, "error").bits()));
+        if !JsValue::from_bits(error.get().to_bits()).is_undefined()
+            && js_value_is_closure(error.get().to_bits() as i64) == 0
+        {
+            perry_ffi::throw_with_code(
+                "Bun.serve error must be a function",
+                "ERR_INVALID_ARG_TYPE",
+                ErrorKind::TypeError,
+            );
+        }
+
+        let development = field(&options, "development");
+        let idle_timeout = field(&options, "idleTimeout");
+        let mut server = HttpServer::with_handler((fetch.get().to_bits() & PTR_MASK) as i64);
+        server.is_bun_server = true;
+        server.bun_error_handler = if js_value_is_closure(error.get().to_bits() as i64) != 0 {
+            (error.get().to_bits() & PTR_MASK) as i64
+        } else {
+            0
+        };
+        server.bun_development = development.to_bool();
+        if idle_timeout.is_number() {
+            let seconds = idle_timeout.to_number();
+            if seconds.is_finite() && seconds >= 0.0 {
+                server.idle_timeout = seconds * 1_000.0;
+            }
+        }
+
+        crate::server::ensure_gc_scanner_registered();
+        let handle = register_handle(server);
+        let parsed = crate::server::types::parse_listen_values(std::iter::once(options.get()));
+        crate::server::server::listen_http_server(handle, parsed);
+        if !get_handle::<HttpServer>(handle)
+            .map(|server| server.listening)
+            .unwrap_or(false)
+        {
+            perry_ffi::drop_handle(handle);
+            perry_ffi::throw_with_code(
+                "Bun.serve failed to bind the requested address",
+                "ERR_SERVER_NOT_RUNNING",
+                ErrorKind::Error,
+            );
+        }
+        handle
     }
-    handle
 }
 
 fn fetch_request_id(request: f64) -> usize {
@@ -478,7 +482,7 @@ fn queue_promise(
     stage: PromiseStage,
 ) {
     let entry = PendingPromise {
-        request_handle: context.request_handle,
+        request_handle: context.request_handle(),
         response: context.response,
         fetch_request,
         promise: promise as i64,
@@ -574,7 +578,7 @@ fn settle_failure(
 
 pub(crate) fn process_request(mut pending: HttpPendingRequest) {
     unsafe {
-        js_handle_clear_side_tables(pending.request_handle);
+        js_handle_clear_side_tables(pending.request_handle());
         if crate::server::response::is_legacy_response_handle(pending.response_handle()) {
             js_handle_clear_side_tables(pending.response_handle());
         }
@@ -582,7 +586,7 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
     // Rooted for the dispatch; each JS step below writes the fresh word back.
     let exchange_roots = TransientRootScope::enter();
     let res_root = exchange_roots.root_nanbox(pending.response);
-    let fetch_request = make_fetch_request(pending.server_handle, pending.request_handle);
+    let fetch_request = make_fetch_request(pending.server_handle, pending.request_handle());
     pending.response = res_root.get();
     let Some(fetch_request) = fetch_request else {
         let reason = f64::from_bits(
@@ -671,7 +675,7 @@ pub(crate) fn process_pending_promises() -> i32 {
         }
         let mut context = HttpPendingRequest {
             server_handle,
-            request_handle: entry.request_handle,
+            request: crate::server::request::handle_to_pointer_f64(entry.request_handle),
             response: response.get(),
             skip_default_response: false,
             h2_stream_handle: 0,
@@ -707,7 +711,7 @@ pub(crate) fn process_pending_promises() -> i32 {
 }
 
 /// `server.requestIP(request)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_server_request_ip(server_handle: i64, request: f64) -> f64 {
     let Some((address, port)) = REQUEST_IPS.lock().ok().and_then(|ips| {
         ips.get(&fetch_request_id(request))
@@ -751,15 +755,17 @@ fn cancel_pending_for_server(server_handle: i64) {
 }
 
 /// `server.stop(closeActiveConnections?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_server_stop(server_handle: i64, close_active: f64) -> f64 {
-    crate::server::server::js_node_http_server_close(server_handle, 0);
-    if JsValue::from_bits(close_active.to_bits()).to_bool() {
-        cancel_pending_for_server(server_handle);
-        crate::server::server::js_node_http_server_close_all_connections(server_handle);
+    unsafe {
+        crate::server::server::js_node_http_server_close(server_handle, 0);
+        if JsValue::from_bits(close_active.to_bits()).to_bool() {
+            cancel_pending_for_server(server_handle);
+            crate::server::server::js_node_http_server_close_all_connections(server_handle);
+        }
+        let promise = js_promise_resolved(f64::from_bits(TAG_UNDEFINED));
+        f64::from_bits(JsValue::from_object_ptr(promise).bits())
     }
-    let promise = js_promise_resolved(f64::from_bits(TAG_UNDEFINED));
-    f64::from_bits(JsValue::from_object_ptr(promise).bits())
 }
 
 pub(crate) fn hostname(handle: i64) -> Option<String> {

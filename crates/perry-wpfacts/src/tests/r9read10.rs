@@ -8,7 +8,7 @@ use perry_hir::Module;
 fn hirs(src: &str) -> Vec<(String, Module)> {
     let path = "a.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "a", &path).expect("lowers"));
     vec![(path, hir)]
 }
 

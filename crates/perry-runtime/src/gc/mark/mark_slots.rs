@@ -132,7 +132,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
     // called: the plan walk hands it two slots per object, and the call
     // (spilled captures, a six-register prologue) cost as much as the visit.
     macro_rules! visit_slot {
-        ($slot:expr, $sticky:expr) => {{
+        ($slot:expr_2021, $sticky:expr_2021) => {{
             let slot: GcMutableSlot = $slot;
             let sticky: &mut Option<&mut StickyRememberedSet> = $sticky;
             'visit: {

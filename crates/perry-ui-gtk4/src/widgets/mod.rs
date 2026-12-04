@@ -272,6 +272,37 @@ pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
     }
 }
 
+/// The widget that takes an accessible name: a Toggle and a TextArea are containers.
+fn accessible_widget(handle: i64) -> Option<Widget> {
+    if let Some(check) = toggle::check_button(handle) {
+        return Some(check.upcast());
+    }
+    let widget = get_widget(handle)?;
+    let text_view = widget
+        .downcast_ref::<gtk4::ScrolledWindow>()
+        .and_then(|scrolled| scrolled.child())
+        .filter(|child| child.is::<gtk4::TextView>());
+    Some(text_view.unwrap_or(widget))
+}
+
+/// Set the name a screen reader announces.
+pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
+    let text = unsafe { crate::app::str_from_header(text_ptr) };
+    if let Some(widget) = accessible_widget(handle) {
+        widget.reset_relation(gtk4::AccessibleRelation::LabelledBy);
+        widget.update_property(&[gtk4::accessible::Property::Label(&text)]);
+    }
+}
+
+/// Name `field` with the `label` widget.
+pub fn set_labelled_by(field: i64, label: i64) {
+    if let (Some(field), Some(label)) = (accessible_widget(field), get_widget(label)) {
+        field.reset_property(gtk4::AccessibleProperty::Label);
+        let labels = [label.upcast_ref::<gtk4::Accessible>()];
+        field.update_relation(&[gtk4::accessible::Relation::LabelledBy(&labels)]);
+    }
+}
+
 /// Set control size via CSS classes (perry-small, perry-mini, perry-large).
 pub fn set_control_size(handle: i64, size: i64) {
     if let Some(widget) = get_widget(handle) {
@@ -434,7 +465,7 @@ pub fn set_background_gradient(
 
 /// Set an on-hover callback; it receives `true` on enter and `false` on leave.
 pub fn set_on_hover(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
@@ -465,7 +496,7 @@ pub fn set_on_hover(handle: i64, callback: f64) {
 
 /// Set a double-click callback on a widget.
 pub fn set_on_double_click(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
@@ -487,7 +518,7 @@ pub fn set_on_double_click(handle: i64, callback: f64) {
 
 /// Set a single-click callback on a widget.
 pub fn set_on_click(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
@@ -518,7 +549,7 @@ pub fn set_on_click(handle: i64, callback: f64) {
 /// `GdkButton` is `1`=left / `2`=middle / `3`=right; we remap to the JS
 /// convention `0`/`1`/`2` (web `MouseEvent.button`).
 pub fn set_on_mouse_down(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
@@ -552,7 +583,7 @@ pub fn set_on_mouse_down(handle: i64, callback: f64) {
 }
 
 pub fn set_on_mouse_up(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
@@ -585,7 +616,7 @@ pub fn set_on_mouse_up(handle: i64, callback: f64) {
 }
 
 pub fn set_on_mouse_move(handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;

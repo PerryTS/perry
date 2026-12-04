@@ -98,11 +98,13 @@ impl Drop for Fixture {
 }
 
 /// One loop iteration's net work: a turn, then the check phase that follows
-/// it in the generated loop (which delivers an EOF parked behind data).
+/// it in the generated loop (which delivers an EOF parked behind data) and the
+/// close-callbacks phase (which delivers `Closed`).
 fn pump() {
     turn_only();
     super::check_phase_begin();
     super::check_phase_end();
+    super::close_phase();
 }
 
 /// A turn with no check phase after it.
@@ -466,6 +468,49 @@ fn a_hostname_connect_resolves_and_falls_through_to_a_reachable_family() {
     pump_until(|e| e.iter().filter(|e| e.kind == NET_CLOSED).count() == 2);
 }
 
+/// A close while the name resolves abandons the connect: the answer that
+/// arrives later must neither open a connection nor reach the binding.
+#[test]
+fn a_close_while_resolving_abandons_the_connect() {
+    let _fixture = Fixture::start();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let client = 4;
+    super::tcp_connect_host(
+        client,
+        SUBSYSTEM,
+        "localhost",
+        listener.local_addr().unwrap().port(),
+        false,
+    )
+    .expect("submit resolve+connect");
+    assert!(super::close(client).is_err(), "no handle exists yet");
+    assert!(
+        pump_until(|_| !super::loop_alive()),
+        "the loop must not stay alive for an abandoned connect: {:?}",
+        events()
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "the resolved address must never be connected"
+    );
+    assert!(events().iter().all(|e| e.id != client), "{:?}", events());
+    assert_eq!(super::live_handles(), 0);
+}
+
+/// Nor does a failed lookup of a closed connect report `ENOTFOUND`.
+#[test]
+fn a_close_while_resolving_drops_the_lookup_failure() {
+    let _fixture = Fixture::start();
+    let client = 5;
+    super::tcp_connect_host(client, SUBSYSTEM, "perry-turnloop-p1.invalid", 80, false)
+        .expect("submit resolve");
+    assert!(super::close(client).is_err(), "no handle exists yet");
+    assert!(pump_until(|_| !super::loop_alive()), "{:?}", events());
+    assert!(events().iter().all(|e| e.id != client), "{:?}", events());
+}
+
 #[test]
 fn an_unresolvable_hostname_reports_enotfound_on_getaddrinfo() {
     let _fixture = Fixture::start();
@@ -531,6 +576,39 @@ fn unix_domain_sockets_carry_the_same_lifecycle() {
     pump_until(|e| e.iter().filter(|e| e.kind == NET_CLOSED).count() == 3);
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir(&dir);
+}
+
+/// An id socket's `Closed` reaches its binding only in the close phase,
+/// newest close first, as a link socket's does.
+#[test]
+fn an_id_sockets_closed_waits_for_the_close_phase_newest_first() {
+    let _fixture = Fixture::start();
+    let (server, client, conn) = connected_pair();
+    super::close(client).expect("close client");
+    super::close(conn).expect("close conn");
+    assert!(super::close_queued());
+    let limit = Instant::now() + Duration::from_secs(5);
+    while !super::close_ready() && Instant::now() < limit {
+        turn_only();
+    }
+    assert_eq!(
+        events().iter().filter(|e| e.kind == NET_CLOSED).count(),
+        0,
+        "the poll phase does not emit it"
+    );
+    super::close(client).expect("a close still owed to the phase is a close in progress");
+    super::close_phase();
+    let closed: Vec<i64> = events()
+        .iter()
+        .filter(|e| e.kind == NET_CLOSED)
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(closed, [conn, client]);
+    assert!(!super::close_queued());
+    super::close(server).expect("close listener");
+    assert!(pump_until(|e| e
+        .iter()
+        .any(|e| e.kind == NET_CLOSED && e.id == server)));
 }
 
 #[test]
@@ -908,6 +986,62 @@ fn writes_and_end_before_connect_are_delivered_after_it() {
     pump_until(|e| e.iter().filter(|e| e.kind == NET_CLOSED).count() == 3);
 }
 
+/// A caller's close while a refused attempt's handle is still closing ends
+/// the connect: no next address is tried, and the socket's `Closed` reaches
+/// the binding from the close phase.
+#[test]
+fn a_close_between_connect_attempts_takes_no_next_attempt() {
+    let _fixture = Fixture::start();
+    let (server, live) = listen_local();
+    let dead = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
+        l.local_addr().expect("probe addr")
+    };
+    let client = 2;
+    NET.with(|net| {
+        net.borrow_mut().plans.insert(
+            client,
+            ConnectPlan {
+                subsystem: SUBSYSTEM,
+                nodelay: true,
+                remaining: [dead, live].into_iter().collect(),
+                ..ConnectPlan::default()
+            },
+        )
+    });
+    super::attempt_next_address(client);
+    let retrying = || {
+        NET.with(|net| {
+            net.borrow()
+                .plans
+                .get(&client)
+                .is_some_and(|plan| plan.retrying)
+        })
+    };
+    let limit = Instant::now() + Duration::from_secs(5);
+    while !retrying() && Instant::now() < limit {
+        turn_only();
+    }
+    assert!(
+        retrying(),
+        "the first attempt must be refused: {:?}",
+        events()
+    );
+    super::close(client).expect("close between attempts");
+    assert!(
+        pump_until(|e| e.iter().any(|e| e.kind == NET_CLOSED && e.id == client)),
+        "the caller's close must be delivered: {:?}",
+        events()
+    );
+    assert!(!super::is_live(client));
+    assert!(!super::close_queued());
+    assert_eq!(count(NET_ACCEPT, server), 0, "no next attempt connected");
+    super::close(server).expect("close listener");
+    assert!(pump_until(|e| e
+        .iter()
+        .any(|e| e.kind == NET_CLOSED && e.id == server)));
+}
+
 /// CodeRabbit on #11130: a write or `end()` issued while a connect plan is
 /// between two attempts — the refused attempt's handle still closing, the
 /// next address not started — belongs to the attempt that follows. It used to
@@ -930,9 +1064,7 @@ fn writes_between_connect_attempts_reach_the_attempt_that_succeeds() {
                 subsystem: SUBSYSTEM,
                 nodelay: true,
                 remaining: [dead, live].into_iter().collect(),
-                retrying: false,
-                last_error: None,
-                op: None,
+                ..ConnectPlan::default()
             },
         )
     });

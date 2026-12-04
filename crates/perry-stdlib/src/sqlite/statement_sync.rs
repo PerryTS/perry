@@ -113,12 +113,12 @@ pub(crate) struct NodeStmtIter {
     done: bool,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_sqlite_statement_sync_call(_arg0: f64, _arg1: f64) -> f64 {
     throw_illegal_constructor()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_sqlite_statement_sync_new(_arg0: f64, _arg1: f64) -> f64 {
     throw_illegal_constructor()
 }
@@ -536,7 +536,7 @@ unsafe fn start_statement<'a, 's>(
 }
 
 #[rustfmt::skip] macro_rules! with_statement {
-    ($this:expr, $params:expr, |$stepper:ident| $body:expr) => {{
+    ($this:expr_2021, $params:expr_2021, |$stepper:ident| $body:expr_2021) => {{
         let scope = RuntimeHandleScope::new();
         let this = scope.root_nanbox_f64($this);
         let (_, db) = live_stmt(this.get_nanbox_f64());

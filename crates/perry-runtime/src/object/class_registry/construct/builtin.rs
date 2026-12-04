@@ -1,5 +1,37 @@
 use super::*;
 
+/// Is `name` a constructible Web Streams family (`new F(stream)` acquires a
+/// reader or writer)? Their instances are stream handles, so a subclass's
+/// instance is an ordinary object holding one ([`construct_stream_family`]).
+pub(crate) fn is_constructible_stream_family(name: BuiltinConstructorIdentity) -> bool {
+    matches!(
+        name,
+        BuiltinConstructorIdentity::ReadableStreamDefaultReader
+            | BuiltinConstructorIdentity::ReadableStreamBYOBReader
+            | BuiltinConstructorIdentity::WritableStreamDefaultWriter
+    )
+}
+
+/// AcquireReadableStreamDefaultReader / AcquireReadableStreamBYOBReader /
+/// AcquireWritableStreamDefaultWriter for `new F(stream)`, by the streams
+/// provider. `receiver` is a subclass instance the acquired handle is held by
+/// (returned), else `undefined` (the handle is the instance).
+pub(crate) unsafe fn construct_stream_family(
+    name: BuiltinConstructorIdentity,
+    args: &[f64],
+    receiver: f64,
+) -> f64 {
+    crate::external_family::construct(name, args, receiver).unwrap_or_else(|| {
+        // No provider linked: nothing can be a stream.
+        let message = if name == BuiltinConstructorIdentity::WritableStreamDefaultWriter {
+            "The \"stream\" argument must be an instance of WritableStream."
+        } else {
+            "The \"stream\" argument must be an instance of ReadableStream."
+        };
+        crate::fs::validate::throw_type_error_with_code(message, "ERR_INVALID_ARG_TYPE")
+    })
+}
+
 /// The single intrinsic factory switch. Both implicit and explicit new.target
 /// paths consume the same already-loaded constructor identity.
 pub(super) unsafe fn construct(
@@ -51,25 +83,24 @@ pub(super) unsafe fn construct(
         // WHATWG: the `AbortSignal` constructor throws; signals come from an
         // `AbortController` or the static factories. A direct `new`, a value
         // `new` and a live `super()` of a subclass all reach this switch.
-        // The two constructible reader families: the provider (the stdlib's
-        // streams install) checks the stream argument.
+        // The constructible stream families (the two readers, the writer):
+        // the provider (the stdlib's streams install) checks the stream.
         BuiltinConstructorIdentity::ReadableStreamDefaultReader
-        | BuiltinConstructorIdentity::ReadableStreamBYOBReader => {
-            return Some(
-                crate::external_family::construct(name, args).unwrap_or_else(|| {
-                    // No provider linked: nothing can be a ReadableStream.
-                    crate::fs::validate::throw_type_error_with_code(
-                        "The \"stream\" argument must be an instance of ReadableStream.",
-                        "ERR_INVALID_ARG_TYPE",
-                    )
-                }),
-            );
+        | BuiltinConstructorIdentity::ReadableStreamBYOBReader
+        | BuiltinConstructorIdentity::WritableStreamDefaultWriter => {
+            return Some(construct_stream_family(
+                name,
+                args,
+                f64::from_bits(crate::value::TAG_UNDEFINED),
+            ));
         }
         BuiltinConstructorIdentity::Navigator
         | BuiltinConstructorIdentity::AbortSignal
         | BuiltinConstructorIdentity::ReadableStreamDefaultController
         | BuiltinConstructorIdentity::ReadableByteStreamController
-        | BuiltinConstructorIdentity::ReadableStreamBYOBRequest => {
+        | BuiltinConstructorIdentity::ReadableStreamBYOBRequest
+        | BuiltinConstructorIdentity::WritableStreamDefaultController
+        | BuiltinConstructorIdentity::TransformStreamDefaultController => {
             return Some(crate::error::js_throw_illegal_constructor_type_error());
         }
         BuiltinConstructorIdentity::Iterator => {
@@ -211,6 +242,24 @@ pub(super) unsafe fn construct(
         BuiltinConstructorIdentity::MessageEvent => {
             return Some(crate::event_target_hook_slots::construct_message_event(
                 args,
+            ));
+        }
+        BuiltinConstructorIdentity::CloseEvent => {
+            return Some(crate::event_target_hook_slots::construct_close_event(args));
+        }
+        BuiltinConstructorIdentity::ErrorEvent => {
+            return Some(crate::event_target_hook_slots::construct_error_event(args));
+        }
+        BuiltinConstructorIdentity::WebSocket => {
+            let arg = |index: usize| {
+                args.get(index)
+                    .copied()
+                    .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+            };
+            return Some(crate::object::js_web_socket_new(
+                arg(0),
+                arg(1),
+                args.len() as u32,
             ));
         }
         BuiltinConstructorIdentity::Event => {
@@ -727,7 +776,12 @@ pub(in crate::object) unsafe fn web_url_construct(
                 .copied()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             let input_ptr = crate::url_hooks::url_coerce_string(input);
-            let url = if let Some(base) = args.get(1).copied() {
+            // An `undefined` base is an omitted one (Web-IDL `optional`).
+            let base = args
+                .get(1)
+                .copied()
+                .filter(|b| b.to_bits() != crate::value::TAG_UNDEFINED);
+            let url = if let Some(base) = base {
                 let base_ptr = crate::url_hooks::url_coerce_string(base);
                 crate::url_hooks::url_new_with_base(input_ptr, base_ptr)
             } else {

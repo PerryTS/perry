@@ -1,0 +1,13 @@
+# Commits that only reformat or mechanically respell code, skipped by
+# `git blame` on GitHub and locally with
+# `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+# Add a commit only when it changes no behavior and no reviewer needs to
+# attribute its lines.
+
+# Edition 2024: #[unsafe(...)] attributes, unsafe extern blocks, expr_2021 (#15677)
+6a178083e131e51789c91e72f09669371bef0d40
+
+# unsafe_op_in_unsafe_fn: unsafe fn bodies wrapped in one unsafe block, re-indented (#15707, #15741, #15744)
+98cb294bd2417dda6b100ef3c9f57dd29025a806
+e464fa292cc7f0fdf6dcc4cd4ad4576b353174cb
+41da0d70e0851d024d361bc13ad8c0c71992afba

@@ -13,7 +13,7 @@ pub(crate) fn is_cluster_worker() -> bool {
     unsafe { perry_cluster_is_worker() != 0 }
 }
 
-extern "C" {
+unsafe extern "C" {
     // Defined in perry-runtime's cluster.rs / cluster_sched.rs. This crate has
     // no Cargo dep on perry-runtime (dev-dep only); the symbols resolve at
     // final link, the same way perry-ffi's runtime helpers do.

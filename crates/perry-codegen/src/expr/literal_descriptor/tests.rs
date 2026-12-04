@@ -85,7 +85,7 @@ fn fixture(records: usize, fields: usize) -> Module {
     };
     let mut module = Module::new("literal_descriptor_test");
     module.classes.push(class);
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: fields as u32 + 100,
         name: "records".into(),
@@ -196,7 +196,7 @@ fn literal_new() -> Expr {
 }
 
 fn literal_binding(init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1001,
         name: "record".into(),
@@ -320,6 +320,7 @@ fn born_wide_factory_uses_return_shape_fact() {
 
 fn literal_closure(body: Vec<Stmt>, captures: Vec<u32>) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 2002,
         params: vec![],
@@ -376,6 +377,7 @@ fn born_wide_constfn_final_preserves_reserved_capacity() {
     let module = method_fixture();
     let mut options = super::super::class_field_barrier_tests::ir_opts();
     options.output_type = "executable".into();
+    options.target = Some("x86_64-unknown-linux-gnu".into());
     let births = crate::module_birth_shapes(&module, options.clone()).unwrap();
     let finals: Vec<_> = births
         .iter()
@@ -512,7 +514,7 @@ fn born_wide_closure_factory_uses_the_same_return_facts() {
         *return_type = Type::Any;
     }
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2003,
             name: "make".into(),
@@ -592,7 +594,7 @@ fn born_wide_reassigned_parameter_fails_closed() {
 fn born_wide_array_element_evidence() {
     let mut module = fixture(1, 2);
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1002,
             name: "objs".into(),
@@ -618,7 +620,7 @@ fn born_wide_array_element_evidence() {
 
     let mut module = fixture(1, 2);
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1002,
             name: "objs".into(),

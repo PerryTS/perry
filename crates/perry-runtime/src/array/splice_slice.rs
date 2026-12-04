@@ -20,7 +20,7 @@ pub(crate) fn test_collect_after_splice_roots_once() {
 /// Returns a new array containing the deleted elements
 /// ALSO modifies arr in place, returns the modified array pointer (may have reallocated)
 /// The return is packed: lower 48 bits = deleted array ptr, we return via out param
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_splice(
     arr: *mut ArrayHeader,
     start: i32,
@@ -380,14 +380,28 @@ pub(crate) fn index_operand_across(arr: *const ArrayHeader, v: f64) -> (f64, *co
     if (v.to_bits() & 0x7FFF_0000_0000_0000) < 0x7FF9_0000_0000_0000 {
         return (v, arr);
     }
-    index_operand_across_slow(arr, v)
+    operand_across_slow(arr, v, crate::builtins::js_number_coerce)
+}
+
+/// [`index_operand_across`] for a `length` operand, whose ToNumber throws
+/// for a BigInt or a Symbol.
+#[inline]
+pub(crate) fn length_operand_across(arr: *const ArrayHeader, v: f64) -> (f64, *const ArrayHeader) {
+    if (v.to_bits() & 0x7FFF_0000_0000_0000) < 0x7FF9_0000_0000_0000 {
+        return (v, arr);
+    }
+    operand_across_slow(arr, v, crate::builtins::js_number_coerce)
 }
 
 #[inline(never)]
-fn index_operand_across_slow(arr: *const ArrayHeader, v: f64) -> (f64, *const ArrayHeader) {
+fn operand_across_slow(
+    arr: *const ArrayHeader,
+    v: f64,
+    to_number: extern "C" fn(f64) -> f64,
+) -> (f64, *const ArrayHeader) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_raw_const_ptr(arr);
-    receiver.across_const::<ArrayHeader, _>(|| crate::builtins::js_number_coerce(v))
+    receiver.across_const::<ArrayHeader, _>(|| to_number(v))
 }
 
 pub(crate) fn array_slice_value_to_index(value: f64) -> i32 {
@@ -403,7 +417,7 @@ pub(crate) fn array_slice_value_to_index(value: f64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_splice_delete_count(value: f64) -> i32 {
     array_slice_value_to_index(value)
 }
@@ -420,7 +434,7 @@ fn array_slice_end_index(value: f64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_slice_values(
     arr: *const ArrayHeader,
     start_value: f64,
@@ -434,7 +448,7 @@ pub extern "C" fn js_array_slice_values(
 /// Slice an array, returning a new array with elements from start to end (exclusive).
 /// Handles negative indices (from end of array).
 /// If end is i32::MAX, slices to end of array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_slice(
     arr: *const ArrayHeader,
     start: i32,

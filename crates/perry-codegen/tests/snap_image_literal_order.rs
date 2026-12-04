@@ -47,9 +47,9 @@ fn holder(ir: &str, needle: &str) -> String {
 
 fn ir(image: bool) -> String {
     if image {
-        std::env::set_var("PERRY_SNAP_IMAGE_RUN", "1");
+        unsafe { std::env::set_var("PERRY_SNAP_IMAGE_RUN", "1") };
     } else {
-        std::env::remove_var("PERRY_SNAP_IMAGE_RUN");
+        unsafe { std::env::remove_var("PERRY_SNAP_IMAGE_RUN") };
     }
     let opts = CompileOptions {
         emit_ir_only: true,

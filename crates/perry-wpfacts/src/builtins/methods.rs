@@ -46,26 +46,63 @@ pub fn prim_plain_key(m: &mut Model, prim: u16, call: CallId) {
 
 pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     crate::family_reach::tok(m, t, _key);
+    // This exact slot is read by the two runtime stack getters. Other
+    // units or unseen modules may call them outside the current solve.
+    if !m.foreign_code() && matches!(m.toks[t as usize], TokKind::Builtin(BuiltinNs::Error))
+        && matches!(_key, Key::Named(a) if m.atoms[a as usize] == "prepareStackTrace")
+    {
+        return;
+    }
     // R-GLOBAL-NAME: a named global the runtime never reads by name is the
     // program's own property of the global object (its field, written by
-    // the store); no E20 sink.
+    // the store); no E20 sink. The self keys (`globalThis`, `global`) are
+    // such names (R-GLOBAL-SELF): the runtime reaches the global object
+    // through `js_get_global_this`, and every program read of the name
+    // (bare `globalThis`, `globalThis.X`, `typeof globalThis`) reads the
+    // field (`declared_global_value`).
     if !m.unit_mode && super::global_object(m, t) && !super::global_store_escapes(m, t, _key) {
         return;
     }
-    // The global object's self-reference (`globalThis.globalThis = v`):
-    // bare reads of the name are the global object, so a stored global
-    // object (the receiver itself) hands unknown code nothing new and the
-    // realm stays the program's; any other stored value escapes as before.
-    if !m.unit_mode && super::global_object(m, t) && super::global_self_key(m, t, _key) {
-        let r = m.reason("E20 stored on the global object's self-reference");
-        m.cons(
-            src,
-            Cons::RuntimeStore {
-                reason: r,
-                retained: t,
-            },
-        );
-        return;
+    // PROCON4: a host object whose own properties the realm declares
+    // (`realm_declares_own_props`: `console`) and whose members the runtime
+    // reads by name at run time only under the derived keys
+    // (`host_runtime_reads`; none for `console`: compiled code reads its
+    // members at program sites, `console.log`, `console[k]`, and its
+    // methods are native and read no member of it). A store there under
+    // another key is a write of that object whose value the solver names
+    // (`note_native_data_write`, read back by the named and any-key loads of
+    // the object), no E20 sink.
+    if !m.unit_mode {
+        if let TokKind::Builtin(ns) = m.toks[t as usize] {
+            let key = match _key {
+                Key::Named(a) => Some(m.atoms[a as usize].clone()),
+                Key::Any(_) => None,
+            };
+            if super::realm_declares_own_props(ns)
+                && !super::members::host_runtime_reads(ns, key.as_deref())
+            {
+                return;
+            }
+        }
+    }
+    // RTOBJ25 S3: a realm-born object the runtime reads no member of on its
+    // own (`members::runtime_unread_birth`, derived from the runtime's holds
+    // of it: `node:module.Module.prototype`, whose `require` next.js's
+    // require-hook.js replaces). A named store there is the program's write
+    // of that object (the field above, which program reads see, ECMA-262
+    // 10.1.8.1), no E20 sink. Not `__proto__` (its [[SetPrototypeOf]]), not
+    // a computed key, not where code the analysis does not see runs.
+    if !m.foreign_code() {
+        // `NativeProto(X)` is `X.prototype` (`members::realm_born`).
+        if let (TokKind::NativeProto(name, _), Key::Named(a)) = (&m.toks[t as usize], _key) {
+            let proto = format!("{name}.prototype");
+            if m.atoms[a as usize] != "__proto__"
+                && super::members::realm_born(&proto).is_some()
+                && super::members::runtime_unread_birth(&proto)
+            {
+                return;
+            }
+        }
     }
     match m.toks[t as usize] {
         // Object.prototype members are reachable from every object the
@@ -87,7 +124,25 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
                 );
             }
             let r = m.reason("E20 stored on a builtin/global object");
-            let retained = if !m.unit_mode && super::global_object(m, t) {
+            // The realm's own value of the key, stored back (`retained`, not
+            // escaped by this store): the runtime holds it there already, so
+            // the store hands it nothing new. Any other value stored there
+            // escapes.
+            // `process`'s host-value keys (`env`, `argv`, `execArgv`: the
+            // declared `strings`/`record` properties) hold the one object the
+            // runtime made there (`Model::process_arrays`; `process.env` is
+            // env_misc.rs `js_process_env_impl`): that token is the realm's
+            // own value of the key. next.js's enhanceGlobals stores
+            // `process.env = global.process.env` back on `process`.
+            let host_value = match (_key, &m.toks[t as usize]) {
+                (Key::Named(a), TokKind::Builtin(BuiltinNs::Process)) if !m.unit_mode => {
+                    m.process_arrays.iter().find(|p| p.0 == a).map(|p| p.2)
+                }
+                _ => None,
+            };
+            let retained = if host_value.is_some() {
+                host_value
+            } else if !m.unit_mode && super::global_object(m, t) {
                 match _key {
                     Key::Named(a) => m
                         .native_property(t, &m.atoms[a as usize])
@@ -109,6 +164,16 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
                         }
                         _ => Some(value),
                     }
+                })
+                // A global key whose value is a builtin namespace object
+                // (next.js enhanceGlobals: `global.process = process`): the
+                // namespace token its reads birth (`global_namespace_birth`).
+                .or_else(|| match _key {
+                    Key::Named(a) => {
+                        let n = m.atoms[a as usize].clone();
+                        super::global_namespace_birth(m, &n).map(|ns| m.tok(TokKind::Builtin(ns)))
+                    }
+                    _ => None,
                 })
             } else {
                 None
@@ -148,7 +213,7 @@ fn native_waits(m: &mut Model, r: NativeRecv, key: Key, call: CallId) -> bool {
     if m.sum.ready {
         return false;
     }
-    m.sum.deferred.push(Deferred::Native(r, key, call));
+    m.defer(Deferred::Native(r, key, call));
     true
 }
 
@@ -503,12 +568,17 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
     // builtin object: absent unless the description names it, as the
     // iteration protocol of the builtin iterables is; a builtin namespace
     // whose own keys and chain are described, `Object[Symbol.iterator]`
-    // included); on anything else it is a computed-key method.
+    // included; a host namespace whose keys the realm declaration answers,
+    // `declaration_answers_keys`: ToPrimitive of `Atomics` looks up
+    // `@@toPrimitive` there, ECMA-262 7.1.1 step 2.a, and finds none, so
+    // OrdinaryToPrimitive runs `Object.prototype.valueOf` / `toString`,
+    // 20.1.3.7 / 20.1.3.6); on anything else it is a computed-key method.
     let described = match &m.toks[t as usize] {
         TokKind::Func(..) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
-        TokKind::Builtin(ns) => name
-            .as_deref()
-            .is_some_and(|n| n.starts_with(WK_PREFIX) && members::ns_member(*ns, n).is_some()),
+        TokKind::Builtin(ns) => name.as_deref().is_some_and(|n| {
+            n.starts_with(WK_PREFIX)
+                && (members::ns_member(*ns, n).is_some() || super::declaration_answers_keys(m, *ns))
+        }),
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::Arr { .. } => true,
             TmplKind::BObj { what, .. } => {
@@ -628,6 +698,7 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
 /// Builtin methods found on the prototype chain (`Object.prototype` and
 /// native parent prototypes), run with `this` = `origin`.
 pub fn proto_method(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) {
+    let p = super::chain_link(m, origin, p);
     crate::family_reach::chain(m, origin, p, key);
     computed_method(m, key);
     if native_waits(m, NativeRecv::Proto(p, origin), key, call) {
@@ -819,13 +890,16 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
             // 20.1.3.6 step 15: `Get(O, @@toStringTag)` runs a getter there;
             // what it returns is only shown.
             "toString" => {
-                let key = Key::Named(m.atom(&format!("{WK_PREFIX}toStringTag")));
-                let recv = m.node_l("tostringtag-recv");
-                let dst = m.node_l("tostringtag-read");
-                m.nodes[dst as usize].sink = true;
-                m.cons(recv, Cons::Load { key, dst });
+                // F3: one receiver node per call; each receiver adds its token.
+                let (recv, fresh) = m.native_recv(call, "tostringtag-recv");
+                if fresh {
+                    let key = Key::Named(m.atom(&format!("{WK_PREFIX}toStringTag")));
+                    let dst = m.node_l("tostringtag-read");
+                    m.nodes[dst as usize].sink = true;
+                    m.cons(recv, Cons::Load { key, dst });
+                    ret_prim(m, call, prim::STR);
+                }
                 m.add_tok(recv, origin);
-                ret_prim(m, call, prim::STR);
             }
             // 20.1.3.5: `Invoke(O, "toString")`. ToPrimitive's calls include
             // it (they also look up `valueOf` and `@@toPrimitive`: more can
@@ -856,6 +930,31 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
 
 /// Annex B defines a descriptor; only an unmodeled receiver keeps the
 /// reflective escape fallback. Known holders use the descriptor accessor flow.
+/// The native method the prototype `p` holds under `key`, as a load finds
+/// it there (`tok_load`): the method a call that finds it there runs
+/// (`proto_method`), named in its native frame (`Model::native_frame`).
+pub(crate) fn proto_native(m: &mut Model, p: Tok, key: Key) -> Option<Tok> {
+    let Key::Named(a) = key else { return None };
+    let name = m.atoms[a as usize].clone();
+    let native = match m.toks[p as usize] {
+        TokKind::ObjectProto => matches!(members::member(Family::Object, &name), Some(Mem::Fn))
+            .then(|| member_native(m, Family::Object, None, &name))
+            .flatten(),
+        TokKind::NativeProto(_, ns) => match ns.and_then(loads::proto_family) {
+            Some((fam, what, _)) => member_native(m, fam, what, &name),
+            None => m
+                .native_property(p, &name)
+                .and_then(|q| q.native)
+                .map(|identity| Native::Member {
+                    identity,
+                    holder: None,
+                }),
+        },
+        _ => None,
+    }?;
+    Some(m.tok(TokKind::BuiltinFn(native)))
+}
+
 pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bool) {
     let c = m.calls[call as usize].clone();
     if c.args.len() < 2 && c.spread.is_empty() {
@@ -892,15 +991,67 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     let objproto = matches!(m.toks[origin as usize], TokKind::ObjectProto);
     let modeled = accessor_receiver(m, origin, key) || objproto;
     let own = !modeled && origin != TOP && !m.is_marker(origin) && !m.is_chain_proto(origin);
+    // A runtime object (a builtin namespace or prototype): B.2.2.2 step 3
+    // defines under ToPropertyKey(P) alone. A literal key is that key; any
+    // other key node defines under each of its String constants when it
+    // holds finitely many, else under any key (`Cons::AccessorKeyed`,
+    // DEF-KEY). The accessor rule installs only a callable getter
+    // (step 2: IsCallable(getter), else a TypeError and no define).
+    let realm = own
+        && c.spread.is_empty()
+        && matches!(
+            m.toks[origin as usize],
+            TokKind::Builtin(_) | TokKind::NativeProto(..)
+        );
+    let lit = realm && m.call_lit.contains_key(&call);
     if modeled || own {
-        let key = if own { m.atom(crate::STAR_KEY) } else { key };
+        let key = if own && !lit {
+            m.atom(crate::STAR_KEY)
+        } else {
+            key
+        };
+        let kind = match (own, realm) {
+            (false, _) => 0u8,
+            (true, false) => 1,
+            (true, true) => 2,
+        };
+        // One holder per (call, own, setter): the rules below read the
+        // holder's tokens as they come (ThisFrom edges from it, Accessor
+        // installs on each), and the call's key and arguments are the
+        // same for every receiver, so a receiver of the same call is one
+        // more token of that holder, not a copy of its rules. Generation in
+        // an inert body (D2) makes its own: its rules wait for the body's
+        // activation, and a receiver outside it must not wait with them.
+        #[cfg(test)]
+        let packet = m.packet_scope.is_some();
+        #[cfg(not(test))]
+        let packet = false;
+        let memo = !packet && !m.gen_inert(m.cur_fn);
+        if let Some(&holder) = m.annexb_holders.get(&(call, kind, setter)).filter(|_| memo) {
+            m.add_tok(holder, origin);
+            return;
+        }
         let holder = m.node_l("annexb-holder");
+        if memo {
+            m.annexb_holders.insert((call, kind, setter), holder);
+        }
         m.add_tok(holder, origin);
         if own {
             // The getter / setter runs with `this` = the receiver.
             for &f in c.args_from(1).iter().take(1).chain(&c.spread) {
                 m.cons(f, Cons::ThisFrom { recv: holder });
             }
+        }
+        if realm && !lit {
+            m.cons(
+                c.args[0],
+                Cons::AccessorKeyed {
+                    holder,
+                    f: c.args[1],
+                    setter,
+                },
+            );
+            return;
         }
         // Spread positions are not retained in CallSite: any direct or
         // spread value may be argument 1, and its key is not known here.
@@ -920,10 +1071,8 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
             );
         }
         for &spread in &c.spread {
-            let f = m.node_l("annexb-spread-function");
+            let f = m.spread_elems_of(spread);
             let key = m.atom(crate::STAR_KEY);
-            let elem = m.elem_key();
-            m.cons(spread, Cons::Load { key: elem, dst: f });
             m.cons(
                 f,
                 Cons::Accessor {
@@ -975,14 +1124,13 @@ pub(crate) fn surely_callable(m: &Model, t: Tok) -> bool {
     }
 }
 
-/// Callable values other than a program function that an accessor may
-/// hold: ⊤, a builtin function, a bound function, a class. Only ⊤ is an
-/// opaque accessor (`Cons::AccessorInstall`); the others run as an ordinary
-/// call of that value (`Model::group_call`).
+/// Values that can supply a getter or setter. ProxyCreate (10.5.14)
+/// preserves its target's [[Call]]. Keep the Proxy as the function value
+/// so invocation uses its handler and descriptor queries return the Proxy.
 pub(crate) fn accessor_callable(m: &Model, t: Tok) -> bool {
     match m.toks[t as usize] {
-        TokKind::Top | TokKind::BuiltinFn(_) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
-        TokKind::Builtin(ns) => members::ns_chain(ns) == Family::Function,
-        _ => false,
+        TokKind::Top | TokKind::NativeProto(_, Some(BuiltinNs::Function)) => true,
+        TokKind::Proxy(p) => m.proxies[p as usize].callable,
+        _ => surely_callable(m, t),
     }
 }

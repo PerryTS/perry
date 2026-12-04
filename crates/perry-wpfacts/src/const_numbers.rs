@@ -31,7 +31,7 @@
 //! exact intervals off and exports nothing.
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
+use crate::r#gen::Gen;
 
 /// Integers a double holds exactly.
 const MAX_EXACT: u64 = 1 << 53;

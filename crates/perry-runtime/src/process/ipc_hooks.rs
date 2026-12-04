@@ -36,7 +36,7 @@ pub(crate) fn process_ipc_note_listener(event: &str) -> () {
         .map_or_else(|| (), |run| run(event))
 }
 static JS_PROCESS_IPC_DRAIN: Hook<extern "C" fn() -> i32> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_ipc_drain() -> i32 {
     JS_PROCESS_IPC_DRAIN.get().map_or_else(
         || {
@@ -47,7 +47,7 @@ pub extern "C" fn js_process_ipc_drain() -> i32 {
     )
 }
 static JS_PROCESS_IPC_HAS_ACTIVE: Hook<extern "C" fn() -> i32> = Hook::empty();
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_ipc_has_active() -> i32 {
     JS_PROCESS_IPC_HAS_ACTIVE.get().map_or_else(
         || {

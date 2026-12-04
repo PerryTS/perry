@@ -60,6 +60,14 @@ pub(crate) fn bytes_to_text_value(bytes: &[u8]) -> f64 {
     f64::from_bits(JSValue::string_ptr(ptr).bits())
 }
 
+/// [`bytes_to_text_value`] that reports text longer than `MAX_STRING_LENGTH`
+/// instead of throwing: a JS throw skips Rust drops, so a caller holding the
+/// byte buffer drops it first and then rejects or throws.
+pub(crate) fn try_bytes_to_text_value(bytes: &[u8]) -> Result<f64, crate::buffer::StringTooLong> {
+    let ptr = crate::buffer::try_utf8_string(bytes)?;
+    Ok(f64::from_bits(JSValue::string_ptr(ptr).bits()))
+}
+
 #[derive(Clone, Copy)]
 enum ConsumerKind {
     Text = 0,
@@ -108,7 +116,7 @@ type StreamReaderReadFn = unsafe extern "C" fn(f64) -> *mut crate::Promise;
 static STREAM_CONSUMER_GET_READER: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 static STREAM_CONSUMER_READER_READ: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_stream_consumer_callbacks(
     get_reader: StreamGetReaderFn,
     reader_read: StreamReaderReadFn,
@@ -355,9 +363,16 @@ fn chunks_to_bytes(chunks: f64, mode: ChunkMode) -> Result<Vec<u8>, f64> {
 fn finish_consumer_from_chunks(kind: ConsumerKind, chunks: f64) -> Result<f64, f64> {
     let bytes = chunks_to_bytes(chunks, kind.chunk_mode())?;
     match kind {
-        ConsumerKind::Text => Ok(bytes_to_text_value(&bytes)),
-        ConsumerKind::Json => {
-            let text = bytes_to_text_value(&bytes);
+        // Node's consumers build the text by `+=`, so an over-long result
+        // rejects with `RangeError: Invalid string length`; the collected
+        // bytes are released first.
+        ConsumerKind::Text | ConsumerKind::Json => {
+            let text = try_bytes_to_text_value(&bytes);
+            drop(bytes);
+            let text = text.map_err(|_| crate::string::invalid_string_length_error().value())?;
+            if matches!(kind, ConsumerKind::Text) {
+                return Ok(text);
+            }
             let text_ptr = crate::value::js_get_string_pointer_unified(text) as *const StringHeader;
             unsafe { crate::json::js_json_parse_result(text_ptr).map(|v| f64::from_bits(v.bits())) }
         }
@@ -398,7 +413,11 @@ fn promise_ptr_from_value(value: f64) -> Option<*mut crate::Promise> {
 }
 
 fn registered_readable_stream_reader(stream: f64) -> Option<f64> {
-    if crate::object::stream_handle_id(stream).is_none() {
+    // A Web Streams band handle, or (P2a) a readable-family GC object: the
+    // registered stdlib helper checks the family and answers a miss.
+    if crate::object::stream_handle_id(stream).is_none()
+        && !crate::value::JSValue::from_bits(stream.to_bits()).is_pointer()
+    {
         return None;
     }
     let f = STREAM_CONSUMER_GET_READER.load(Ordering::Acquire);
@@ -418,7 +437,16 @@ fn registered_readable_stream_reader(stream: f64) -> Option<f64> {
 }
 
 fn registered_reader_read_promise(reader: f64) -> Option<*mut crate::Promise> {
-    if crate::object::stream_handle_id(reader).is_none() {
+    // Only a native reader takes the registered read: the stdlib helper
+    // rejects any other object, so a custom `{ read() }` reader must fall
+    // through to its own JavaScript `read()`.
+    if crate::object::stream_handle_id(reader).is_none()
+        && !matches!(
+            unsafe { crate::native_payload::js_perry_object_class_id(reader) },
+            crate::native_class_ids::WEB_RS_DEFAULT_READER
+                | crate::native_class_ids::WEB_RS_BYOB_READER
+        )
+    {
         return None;
     }
     let f = STREAM_CONSUMER_READER_READ.load(Ordering::Acquire);
@@ -660,3 +688,7 @@ pub(crate) extern "C" fn thunk_consumers_blob(
 ) -> f64 {
     consume_stream(ConsumerKind::Blob, stream)
 }
+
+#[cfg(test)]
+#[path = "consumers_tests.rs"]
+mod tests;

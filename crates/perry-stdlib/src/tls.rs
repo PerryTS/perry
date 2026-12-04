@@ -1212,7 +1212,7 @@ extern "C" fn tls_sni_completion(
 /// Run main-thread TLS selection callbacks before the async client task starts.
 /// Returns 0 on success, 1 for an invalid ALPN callback result, 2 for static
 /// ALPN mismatch, and 3 for an SNI callback error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_client_preflight(
     port: f64,
     servername_ptr: *const u8,
@@ -1360,7 +1360,7 @@ unsafe fn build_error_object_with_code(message: &str, code: Option<&str>) -> f64
     error
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: i64) -> i64 {
     crate::common::async_bridge::ensure_pump_registered();
     ensure_tls_gc_scanner_registered();
@@ -1429,7 +1429,7 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
     id
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_bits: i64) -> i64 {
     let socket = f64_from_raw_bits(socket_bits);
     let options = f64_from_raw_bits(options_bits);
@@ -1463,7 +1463,7 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_listen(
     handle: i64,
     port: f64,
@@ -1526,7 +1526,7 @@ pub unsafe extern "C" fn js_tls_server_listen(
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) -> i64 {
     let cb = pointer_addr(f64_from_raw_bits(callback_bits)).unwrap_or(0) as i64;
     if cb != 0 {
@@ -1544,7 +1544,7 @@ pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) ->
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_address(handle: i64) -> *mut StringHeader {
     let json = match servers().lock().unwrap().get(&handle) {
         Some(server) if server.listening => {
@@ -1565,7 +1565,7 @@ pub unsafe extern "C" fn js_tls_server_address(handle: i64) -> *mut StringHeader
     string_header_from_string(&json)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_on(handle: i64, event_ptr: i64, cb_bits: i64) -> i64 {
     let Some(event) = string_from_header(event_ptr as *const StringHeader) else {
         return handle;
@@ -1575,7 +1575,7 @@ pub unsafe extern "C" fn js_tls_server_on(handle: i64, event_ptr: i64, cb_bits: 
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_once(handle: i64, event_ptr: i64, cb_bits: i64) -> i64 {
     let Some(event) = string_from_header(event_ptr as *const StringHeader) else {
         return handle;
@@ -1585,7 +1585,7 @@ pub unsafe extern "C" fn js_tls_server_once(handle: i64, event_ptr: i64, cb_bits
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_remove_listener(
     handle: i64,
     event_ptr: i64,
@@ -1598,26 +1598,26 @@ pub unsafe extern "C" fn js_tls_server_remove_listener(
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_remove_all_listeners(handle: i64, event_ptr: i64) -> i64 {
     let event = string_from_header(event_ptr as *const StringHeader);
     remove_all_listeners(handle, event.as_deref());
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_listener_count(handle: i64, event_ptr: i64) -> f64 {
     string_from_header(event_ptr as *const StringHeader)
         .map(|event| listener_count(handle, &event))
         .unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_event_names(handle: i64) -> *mut StringHeader {
     string_header_from_string(&event_names_json(handle))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_set_secure_context(handle: i64, options_bits: i64) {
     let options = f64_from_raw_bits(options_bits);
     let js = JSValue::from_bits(options.to_bits());
@@ -1646,7 +1646,7 @@ pub unsafe extern "C" fn js_tls_server_set_secure_context(handle: i64, options_b
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_add_context(
     handle: i64,
     hostname: f64,
@@ -1692,7 +1692,7 @@ pub unsafe extern "C" fn js_tls_server_add_context(
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_get_ticket_keys(handle: i64) -> f64 {
     let keys = servers()
         .lock()
@@ -1703,7 +1703,7 @@ pub unsafe extern "C" fn js_tls_server_get_ticket_keys(handle: i64) -> f64 {
     buffer_from_bytes(&keys)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_set_ticket_keys(handle: i64, value_bits: i64) {
     let value = f64_from_raw_bits(value_bits);
     if JSValue::from_bits(value.to_bits()).is_any_string() {
@@ -1733,7 +1733,7 @@ pub unsafe extern "C" fn js_tls_server_set_ticket_keys(handle: i64, value_bits: 
 // Keep every public FFI entry point in the auto-optimized stdlib archive so
 // whole-program LTO cannot discard them before the generated object is linked.
 struct KeepTlsFfi<const N: usize>(
-    #[allow(dead_code)] [*const (); N], // link-time keepalive anchor; field never read
+    [*const (); N], // link-time keepalive anchor; field never read
 );
 // SAFETY: the pointers are retained for linking only and are never read or
 // dereferenced, so sharing the static anchor between threads is sound.

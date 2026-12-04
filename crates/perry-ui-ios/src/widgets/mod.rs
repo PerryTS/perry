@@ -92,7 +92,7 @@ fn alloc_string_result(s: &str, out_len: *mut usize) -> *mut u8 {
 
 /// Read the current value of a widget by handle (UITextField → text, UISlider → value, UISwitch → isOn).
 #[cfg(feature = "geisterhand")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -> *mut u8 {
     unsafe {
         *out_len = 0;
@@ -131,7 +131,7 @@ pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -
 
 /// Query all widgets and return JSON with handle, visible, and frame data.
 #[cfg(feature = "geisterhand")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
     use objc2_core_foundation::CGRect;
     let json = WIDGETS.with(|w| {
@@ -176,6 +176,23 @@ pub fn get_widget(handle: i64) -> Option<Retained<UIView>> {
         let idx = (handle - 1) as usize;
         widgets.get(idx).cloned()
     })
+}
+
+/// Set the name VoiceOver announces. A Toggle is a container, so the name goes on its
+/// switch; an image view is no accessibility element until it has a name.
+pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
+    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr) };
+    let Some(view) = toggle::switch(handle).or_else(|| get_widget(handle)) else {
+        return;
+    };
+    let label = objc2_foundation::NSString::from_str(&text);
+    unsafe {
+        let _: () = objc2::msg_send![&*view, setAccessibilityLabel: &*label];
+        let image_view = objc2::runtime::AnyClass::get(c"UIImageView").unwrap();
+        if objc2::msg_send![&*view, isKindOfClass: image_view] {
+            let _: () = objc2::msg_send![&*view, setIsAccessibilityElement: true];
+        }
+    }
 }
 
 /// Set the hidden state of a widget.
@@ -300,7 +317,7 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
 
 type CGFloat = f64;
 
-extern "C" {
+unsafe extern "C" {
     fn CGColorRelease(color: *mut c_void);
     fn CGColorCreateSRGB(
         red: CGFloat,
@@ -389,7 +406,7 @@ fn gradient_bg_class() -> &'static AnyClass {
     static REGISTER: Once = Once::new();
     REGISTER.call_once(|| {
         unsafe {
-            extern "C" {
+            unsafe extern "C" {
                 fn objc_allocateClassPair(
                     superclass: *const AnyClass,
                     name: *const std::ffi::c_char,
@@ -733,7 +750,7 @@ pub fn set_hugging_priority(handle: i64, priority: f64) {
 
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }

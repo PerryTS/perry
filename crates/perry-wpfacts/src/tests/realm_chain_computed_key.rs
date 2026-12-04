@@ -26,14 +26,15 @@ const WRAPPERS: [&str; 6] = [
 fn read(wrapper: &str, give: &str) -> crate::ProgramFacts {
     facts(&format!(
         r#"
+        declare function external(x?: unknown): any;
         class R {{ y = 1; }}
         const o: any = {{ m(a: any) {{ return a.y; }} }};
         const r: any = new R();
         const w: any = {wrapper};
-        const k: string = String((globalThis as any).hostKey());
+        const k: string = String(external());
         {give}
         const f: any = w[k];
-        try {{ f(r); }} catch (e) {{}}
+        try {{ f(r); console.log(f.probe); }} catch (e) {{}}
         console.log(o.m(r));
     "#
     ))
@@ -41,6 +42,11 @@ fn read(wrapper: &str, give: &str) -> crate::ProgramFacts {
 
 fn opaque(pf: &crate::ProgramFacts) -> bool {
     tmpl(pf, "R").escape.as_deref() == Some("passed to an opaque builtin function value")
+}
+
+/// `w[k]` may be a value of the host: a read of the value has an unknown receiver.
+fn reads_unknown(pf: &crate::ProgramFacts) -> bool {
+    site(pf, "probe").top
 }
 
 #[test]
@@ -56,9 +62,9 @@ fn a_computed_key_on_a_wrapper_reads_its_realm_chain() {
 fn an_own_value_is_read() {
     let pf = read(
         "Object(1)",
-        "w[String((globalThis as any).hostKey())] = (globalThis as any).hostFn();",
+        "w[String(external())] = external();",
     );
-    assert!(tmpl(&pf, "R").escape.is_some(), "{}", pf.dump_text());
+    assert!(reads_unknown(&pf), "{}", pf.dump_text());
 }
 
 /// Control: a value of the host stored onto `Number.prototype` under a
@@ -67,7 +73,7 @@ fn an_own_value_is_read() {
 fn a_value_stored_on_the_chain_is_read() {
     let pf = read(
         "Object(1)",
-        "(Number.prototype as any)[String((globalThis as any).hostKey())] = (globalThis as any).hostFn();",
+        "(Number.prototype as any)[String(external())] = external();",
     );
-    assert!(tmpl(&pf, "R").escape.is_some(), "{}", pf.dump_text());
+    assert!(reads_unknown(&pf), "{}", pf.dump_text());
 }

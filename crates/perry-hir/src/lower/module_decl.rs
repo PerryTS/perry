@@ -109,24 +109,12 @@ pub(crate) fn lower_module_decl(
             }
 
             if source == "reflect-metadata" {
-                emit_reflect_metadata_shim_note();
-                // `import "reflect-metadata"` (no specifiers) is a pure
-                // side-effect import — Perry provides the `Reflect.*metadata`
-                // surface natively, so there is nothing to bind. But a CJS
-                // module that does `require("reflect-metadata")` is wrapped to
-                // `import _req_N from 'reflect-metadata'` with a default-import
-                // LOCAL, and the synthesized require shim's
-                // `if (specifier === 'reflect-metadata') return _req_N;`
-                // references that local. Without a binding the read throws
-                // `ReferenceError: _req_N is not defined` at module
-                // evaluation (NestJS's `@nestjs/common/index.js` —
-                // `require("reflect-metadata")` — and every other
-                // reflect-metadata-importing CJS barrel hit this). Bind each
-                // default/namespace/named local to an empty object: the module
-                // value is only ever the discarded result of
-                // `require("reflect-metadata")` (the real effect is the global
-                // `Reflect` polyfill, which Perry already supplies), so an
-                // empty object is a faithful, inert stand-in.
+                if import_decl.type_only || import_is_runtime_erased(import_decl, false) {
+                    return Ok(());
+                }
+                install_reflect_metadata_shim(module);
+                // Wrapped CommonJS barrels still reference the synthesized
+                // import local even when require()'s result is discarded.
                 for spec in &import_decl.specifiers {
                     let local = match spec {
                         ast::ImportSpecifier::Default(d) => d.local.sym.to_string(),
@@ -137,7 +125,7 @@ pub(crate) fn lower_module_decl(
                         continue;
                     }
                     let id = ctx.define_local(local.clone(), Type::Any);
-                    module.init.push(Stmt::Let {
+                    module.init.push(Stmt::Let { lexical: false,
                         byte_offset: import_decl.span.lo.0,
                         id,
                         name: local,
@@ -710,11 +698,6 @@ pub(crate) fn lower_module_decl(
                                             }
                                             "AsyncLocalStorage" => Some("async_hooks".to_string()),
                                             "AsyncResource" => Some("async_hooks".to_string()),
-                                            "WebSocket"
-                                                if ctx.names_global_websocket(class_name) =>
-                                            {
-                                                Some("__websocket__".to_string())
-                                            }
                                             _ => None,
                                         }
                                     };
@@ -793,11 +776,6 @@ pub(crate) fn lower_module_decl(
                                                     Some("async_hooks".to_string())
                                                 }
                                                 "AsyncResource" => Some("async_hooks".to_string()),
-                                                "WebSocket"
-                                                    if ctx.names_global_websocket(class_name) =>
-                                                {
-                                                    Some("__websocket__".to_string())
-                                                }
                                                 _ => None,
                                             }
                                         };
@@ -1261,7 +1239,7 @@ pub(crate) fn lower_module_decl(
                                 ctx.define_local(name.clone(), ty.clone())
                             };
                             ctx.record_local_source_span(id, decl.name.span());
-                            module.init.push(Stmt::Let {
+                            module.init.push(Stmt::Let { lexical: false,
                                 byte_offset: decl.span.lo.0,
                                 id,
                                 name: name.clone(),
@@ -1286,7 +1264,14 @@ pub(crate) fn lower_module_decl(
                             if let ast::Expr::Ident(ident) = init.as_ref() {
                                 let ref_name = ident.sym.to_string();
                                 if let Some(func_id) = ctx.lookup_func(&ref_name) {
-                                    // Function alias - add to exported_functions
+                                    // Function alias - add to exported_functions.
+                                    // Importers read the alias as the function
+                                    // itself, so its body is link-visible.
+                                    if let Some(func) =
+                                        module.functions.iter_mut().find(|f| f.id == func_id)
+                                    {
+                                        func.is_exported = true;
+                                    }
                                     module.exported_functions.push((name, func_id));
                                 } else {
                                     // Non-function alias (e.g., export const alias = someObject)
@@ -1341,7 +1326,7 @@ pub(crate) fn lower_module_decl(
                                 ctx.define_local(name.clone(), ty.clone())
                             };
                             ctx.record_local_source_span(id, decl.name.span());
-                            module.init.push(Stmt::Let {
+                            module.init.push(Stmt::Let { lexical: false,
                                 byte_offset: decl.span.lo.0,
                                 id,
                                 name: name.clone(),
@@ -2026,7 +2011,7 @@ pub(crate) fn lower_module_decl(
             } else {
                 // For other expressions (closures, calls, etc.), create a synthetic "default" variable
                 let id = ctx.define_local("default".to_string(), Type::Any);
-                module.init.push(Stmt::Let {
+                module.init.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id,
                     name: "default".to_string(),

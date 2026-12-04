@@ -1,0 +1,172 @@
+//! Local, global and `with` bindings.
+
+use crate::model::*;
+use crate::r#gen::{Fx, Gen};
+use perry_hir::Expr;
+
+impl<'a> Gen<'a> {
+    /// HasBinding of a `with` object environment (9.1.1.2.1; perry-runtime
+    /// object/with_env.rs `js_with_has_binding`): HasProperty( o, name ),
+    /// then Get( o, @@unscopables ) and, on an object, Get( it, name ),
+    /// ToBoolean'd. On a Proxy each runs its trap (`has`, `get`).
+    fn with_has_binding(&mut self, o: NodeId, property: &str) {
+        let a = self.m.atom(property);
+        self.m.cons(
+            o,
+            Cons::HasProp {
+                key: Key::Named(a),
+                idx: NO_NODE,
+                dst: NO_NODE,
+            },
+        );
+        let us = self.m.atom("@@__perry_wk_unscopables");
+        let u = self.load(o, Key::Named(us));
+        self.load(u, Key::Named(a));
+    }
+
+    /// Reads and writes of locals, globals and `with` names.
+    pub(in crate::gen_expr) fn expr_binding(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        let mi = fx.module;
+        match e {
+            // `__step_value` in its step's error arm: the throw completion.
+            Expr::LocalGet(id) if self.step.arms.last() == Some(&(mi, *id)) => {
+                let err = self.step.by_value[&(mi, *id)];
+                self.region_read(fx, err)
+            }
+            Expr::LocalGet(id) => match self.for_binding {
+                Some((m, l, n)) if m == mi && l == *id => n,
+                _ => {
+                    let n = match self.narrowed_read(mi, *id) {
+                        Some(n) => n,
+                        None => self.local(mi, *id),
+                    };
+                    self.region_read(fx, n)
+                }
+            },
+            // Program code never writes a `const` (lowering throws
+            // `Assignment to constant variable`): `undefined` written into
+            // one that was initialized is the compiler's release of a
+            // private binding after its last read (`IteratorRecord::release`),
+            // which no read sees.
+            Expr::LocalSet(id, v)
+                if matches!(v.as_ref(), Expr::Undefined)
+                    && self.initialized_consts.contains(&(mi, *id)) =>
+            {
+                self.prim_node(prim::UNDEF)
+            }
+            Expr::LocalSet(id, v) => {
+                if matches!(v.as_ref(), Expr::Array(x, _) if x.is_empty()) {
+                    self.direct_arr = Some(crate::records::ArrBirth::Local(mi, *id));
+                }
+                let vn = self.expr_zs(fx, v);
+                self.direct_arr = None;
+                let vn = self.live_gate(fx, vn);
+                let l = self.local_write(mi, *id);
+                match fx.guard {
+                    Some((t, test)) => self.m.cons(
+                        t,
+                        Cons::Guard {
+                            test,
+                            from: vn,
+                            dst: l,
+                        },
+                    ),
+                    None => self.m.edge(vn, l),
+                }
+                self.narrowed_write(mi, *id, vn);
+                self.last_local_set = Some((mi, *id, vn, fx.guard));
+                vn
+            }
+            Expr::ScopedTemp { id, value, body } => {
+                let vn = self.expr_zs(fx, value);
+                let l = self.local(mi, *id);
+                self.m.edge(vn, l);
+                self.narrowed_write(mi, *id, vn);
+                self.expr_zs(fx, body)
+            }
+            Expr::GlobalGet(id) => {
+                let has_real = self.modules[mi as usize]
+                    .1
+                    .globals
+                    .iter()
+                    .any(|g| g.id == *id);
+                if *id == 0 && !has_real {
+                    let t = self.m.tok(TokKind::Builtin(BuiltinNs::Other));
+                    self.tok_node(t)
+                } else {
+                    self.global(mi, *id)
+                }
+            }
+            Expr::GlobalSet(id, v) => {
+                let vn = self.expr(fx, v);
+                let g = self.global(mi, *id);
+                self.m.edge(vn, g);
+                vn
+            }
+            Expr::WithGet {
+                object,
+                property,
+                fallback,
+            } => {
+                // E15: `with (o)` resolves names dynamically on `o`.
+                let o = self.expr(fx, object);
+                let r = self.m.reason("E15 with-statement object");
+                self.m.cons(
+                    o,
+                    Cons::Hard {
+                        kind: Hard::E15With,
+                        reason: r,
+                    },
+                );
+                self.with_has_binding(o, property);
+                let a = self.m.atom(property);
+                let out = self.load(o, Key::Named(a));
+                let fb = self.expr(fx, fallback);
+                self.m.edge(fb, out);
+                out
+            }
+            Expr::WithSet {
+                object,
+                property,
+                value,
+                fallback,
+                ..
+            } => {
+                let o = self.expr(fx, object);
+                let r = self.m.reason("E15 with-statement object");
+                self.m.cons(
+                    o,
+                    Cons::Hard {
+                        kind: Hard::E15With,
+                        reason: r,
+                    },
+                );
+                self.with_has_binding(o, property);
+                let v = self.expr(fx, value);
+                let a = self.m.atom(property);
+                self.store(
+                    fx,
+                    o,
+                    Key::Named(a),
+                    v,
+                    format!("with.{property}"),
+                    None,
+                    false,
+                );
+                match fallback {
+                    perry_hir::WithSetFallback::Local(id)
+                    | perry_hir::WithSetFallback::SloppyImplicit(id) => {
+                        let l = self.local_write(mi, *id);
+                        self.m.edge(v, l);
+                        self.narrowed_write(mi, *id, v);
+                    }
+                    _ => {}
+                }
+                v
+            }
+            _ => unreachable!(
+                "internal compiler error: expr_inner routed another variant to expr_binding"
+            ),
+        }
+    }
+}

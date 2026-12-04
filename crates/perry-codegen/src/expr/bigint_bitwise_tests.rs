@@ -66,6 +66,7 @@ fn function_ir(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -85,7 +86,7 @@ fn function_ir(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> String {
 /// `const x = <init>; return x;`
 fn const_then_return(init: Expr, ty: Type) -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: X,
             name: "x".to_string(),
@@ -156,12 +157,12 @@ fn number_of_possibly_bigint_bitwise_result_keeps_its_coercion() {
     };
     let unknown = number_of(Expr::LocalGet(B));
     assert!(
-        unknown.contains("call double @js_number_coerce("),
+        unknown.contains("call double @js_number_from_value("),
         "`Number(a & b)` must convert a BigInt result:\n{unknown}"
     );
     let masked = number_of(Expr::Integer(255));
     assert!(
-        !masked.contains("call double @js_number_coerce("),
+        !masked.contains("call double @js_number_from_value("),
         "`Number(a & 255)` is already a Number:\n{masked}"
     );
 }

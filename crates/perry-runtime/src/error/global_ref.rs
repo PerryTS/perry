@@ -21,7 +21,7 @@ static KEEP_JS_GLOBAL_GET_OR_THROW_UNRESOLVED: extern "C-unwind" fn(f64) -> f64 
 /// exception through the system unwinder to generated code's landing pad. A
 /// plain `extern "C"` boundary aborts before a surrounding JavaScript `catch`
 /// can run when the debug runtime is linked.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_global_get_or_throw_unresolved(name_value: f64) -> f64 {
     // `js_get_global_this` lazily builds the realm on first use and can collect
     // while doing so. Generated code may pass a nursery string here from a
@@ -30,7 +30,7 @@ pub extern "C-unwind" fn js_global_get_or_throw_unresolved(name_value: f64) -> f
     // first allocation and reload it at every later GC-capable boundary.
     let scope = crate::gc::RuntimeHandleScope::new();
     let name_handle = scope.root_nanbox_f64(name_value);
-    let g = crate::object::js_get_global_this();
+    let g = crate::object::js_get_global_binding_object();
     let gj = crate::value::JSValue::from_bits(g.to_bits());
     if gj.is_pointer() {
         // #6943: `js_string_coerce` allocates for every non-heap-string name,
@@ -93,13 +93,13 @@ static KEEP_JS_GLOBAL_UPDATE: extern "C" fn(f64, f64, f64) -> f64 = js_global_up
 /// post-step value for a prefix op or the pre-step ToNumeric value for a
 /// postfix op (#3575: `for (i = 0; i < n; i++)` with an undeclared `i`).
 /// The boolean flags arrive NaN-boxed (codegen passes HIR `Bool` literals).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_global_update(name_value: f64, is_increment: f64, is_prefix: f64) -> f64 {
     let is_increment = crate::value::js_is_truthy(is_increment);
     let is_prefix = crate::value::js_is_truthy(is_prefix) != 0;
     let scope = crate::gc::RuntimeHandleScope::new();
     let name_handle = scope.root_nanbox_f64(name_value);
-    let g = crate::object::js_get_global_this();
+    let g = crate::object::js_get_global_binding_object();
     let gj = crate::value::JSValue::from_bits(g.to_bits());
     // #6943: `js_string_coerce` allocates for every non-heap-string name, and
     // the read-modify-write below adds `js_object_get_field_by_name`,
@@ -186,12 +186,12 @@ static KEEP_JS_GLOBAL_ASSIGN_EXISTING_OR_THROW: extern "C" fn(f64, f64) -> f64 =
 /// mirror `js_global_update` (the `++x`-on-global sibling). Sloppy mode
 /// never reaches this helper — it lowers to a globalThis property set
 /// that may CREATE the binding.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_global_assign_existing_or_throw(name_value: f64, value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let name_handle = scope.root_nanbox_f64(name_value);
     let value_handle = scope.root_nanbox_f64(value);
-    let g = crate::object::js_get_global_this();
+    let g = crate::object::js_get_global_binding_object();
     let gj = crate::value::JSValue::from_bits(g.to_bits());
     // #6943: the textbook shape of this family — a receiver AND the value being
     // stored into it, both raw across a GC-capable `js_string_coerce`. The
@@ -245,11 +245,11 @@ pub extern "C" fn js_global_assign_existing_or_throw(name_value: f64, value: f64
 /// a missing global yields `undefined` rather than a ReferenceError, but a
 /// global created at RUNTIME (sloppy `foo = 1` lowers to a globalThis
 /// property set — #3575) must still be observed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_global_get_optional(name_value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let name_handle = scope.root_nanbox_f64(name_value);
-    let g = crate::object::js_get_global_this();
+    let g = crate::object::js_get_global_binding_object();
     let gj = crate::value::JSValue::from_bits(g.to_bits());
     if gj.is_pointer() {
         // #6943: root the global across the GC-capable coercion and re-derive
@@ -293,7 +293,7 @@ fn global_binding_scope<'scope>(
     (receiver, name)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_global_get_field_slow(
     obj_handle: i64,
     key: *const crate::StringHeader,

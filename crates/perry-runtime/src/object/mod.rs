@@ -173,7 +173,10 @@ pub(crate) use global_this::{
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
+#[cfg(feature = "native-host-objects")]
+pub mod builtin_proto_host;
 mod builtin_proto_entries;
+pub(crate) mod chain_desc;
 pub mod handle_expando;
 pub(crate) mod http_handle_prototype;
 pub(crate) mod owned_state_bag;
@@ -238,13 +241,17 @@ pub(crate) mod native_method_install;
 pub(crate) mod native_module;
 mod nm_namespace_hooks;
 pub(crate) use native_module::class_ref_id;
+#[cfg(feature = "native-host-objects")]
+pub use native_module::host_method::{
+    existing_class_method_body_code_v2, runtime_function_body_code_v1,
+};
 pub(crate) use native_module::install_native_module_vtable;
 pub(crate) use native_module::{class_instance_has_method, class_method_value_target};
 pub(crate) use native_module::{
     class_method_entry_source_func_ptr, class_method_home_id, SYMBOL_BOUND_METHOD_NAME,
 };
 mod native_module_crypto_key_object;
-mod native_module_crypto_random;
+pub mod native_module_crypto_random;
 mod native_module_dispatch;
 mod native_module_registry;
 pub(crate) use native_module_registry::install_readline_constructor_metadata;
@@ -298,11 +305,12 @@ mod function_family_birth;
 pub mod layout_desc;
 pub(crate) mod native_instance_layout;
 pub(crate) use shapes::layout_probe;
+pub(crate) use shapes::shapes_store::key_add_edge;
 #[cfg(test)]
 mod layout_desc_tests;
 pub mod runtime_layouts;
 pub(crate) mod shadow;
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
+#[cfg(any(test, feature = "shape-mint-diag"))]
 pub(crate) mod shape_mint_census;
 pub(crate) mod shapes;
 pub(crate) mod static_shapes;
@@ -341,6 +349,7 @@ mod util_types;
 pub(crate) mod view_brand;
 mod weakref_proto_thunks;
 mod websocket_global;
+pub(crate) use websocket_global::js_web_socket_new;
 mod with_env;
 // Issue #1103 follow-up: behavior-preserving split of the residual top-level
 // helpers that lived directly in `object/mod.rs`.
@@ -381,7 +390,8 @@ pub use groupby::*;
 pub use instanceof::*;
 pub(crate) use iterator_prototypes::{
     attach_iterator_prototype, attach_wrap_for_valid_iterator_prototype,
-    call_overridden_iterator_next, iterator_next_property_owner, iterator_prototype_for_class_id,
+    call_overridden_iterator_next, ensure_url_search_params_iterator_prototype,
+    iterator_next_property_owner, iterator_prototype_for_class_id,
     iterator_prototypes_materialized, iterator_step_method_is_builtin,
 };
 pub use namespace_create::*;
@@ -457,10 +467,10 @@ pub(crate) use this_binding::static_private_owner_push_at;
 pub(crate) use this_binding::{
     derived_super_binding_check_marks, derived_super_binding_len, derived_super_binding_truncate,
     derived_super_binding_unwind_to, new_target_restore_after_throw,
-    scan_dispatch_binding_roots_mut, static_private_owner_check_marks,
+    scan_dispatch_binding_roots_mut, set_construct_callee, static_private_owner_check_marks,
     static_private_owner_current, static_private_owner_pop, static_private_owner_push,
     static_private_owner_unwind_to, static_this_arm, static_this_arm_if_unarmed,
-    static_this_disarm, SuperNewTargetScope,
+    static_this_disarm, take_construct_callee, SuperNewTargetScope,
 };
 pub use this_binding::{
     js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_set,
@@ -775,18 +785,11 @@ pub(crate) mod read_stub;
 pub(crate) use keys_lookup::*;
 
 pub(crate) mod array_tail_transition;
-mod call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::test_enter_catch_method;
 #[cfg(test)]
 mod a1_death_tests;
 pub(crate) mod header;
 pub(crate) use header::*;
 mod meta_accessors;
-use call_method_depth::CallMethodDepthGuard;
-pub(crate) use call_method_depth::{call_method_depth_check_marks, call_method_depth_unwind_to};
 pub(crate) use meta_accessors::*;
 
 /// Fast direct-mapped inline cache for class shape keys arrays.
@@ -1027,11 +1030,11 @@ pub const TRANSITION_ENTRY_SIZE: usize = 32;
 /// `PERRY_TRANSITION_IC_PROBE=1`. A broken inline hit falls through to the
 /// miss handler and is CORRECT, only slow -- invisible to any output diff --
 /// so the fails-on-baseline proof asserts this COUNT, not program output.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_TRANSITION_IC_HITS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_transition_ic_probe_report() {
     let hits = PERRY_TRANSITION_IC_HITS.load(std::sync::atomic::Ordering::Relaxed);
     eprintln!("[transition-ic] hits: {hits}");
@@ -1061,7 +1064,7 @@ fn transition_entry_is_minor_relevant(entry: &TransitionEntry) -> bool {
 // process-wide `static mut`, but with `perry/thread` user code allocating
 // objects on worker threads each thread has its own arena — cached
 // `next_keys` / interned key pointers from another thread are use-after-free
-// in our address space. The one-time `#[no_mangle]` exposed the symbol for
+// in our address space. The one-time `#[unsafe(no_mangle)]` exposed the symbol for
 // inline LLVM lookups but a grep across crates/perry-codegen confirms no
 // codegen path ever resolved against it, so the export was dead.
 //
@@ -1095,7 +1098,7 @@ fn with_used_transition_cache<R>(
 /// FNV-1a content hash for a property-name string.
 /// Exported as `perry_key_content_hash` for the codegen write-PIC to
 /// call without going through the full `js_object_set_field_by_name`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_key_content_hash(key: *const crate::StringHeader) -> u64 {
     key_content_hash_impl(key)
 }
@@ -1553,6 +1556,7 @@ fn transition_cache_insert(
     if target_len != 0 {
         shape_carriers::note_shape_id(target_shape_id);
         shapes::note_last_key_parent(target_shape_id, prev_shape_id);
+        unsafe { key_add_edge::publish(prev_shape_id, interned_key, target_shape_id) };
     }
     if !array_tail_owner.is_null() {
         array_tail_transition::record_numeric_tail_transition(
@@ -1625,6 +1629,7 @@ pub fn scan_object_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'
         &iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
         &iterator_prototypes::ITERATOR_HELPER_PROTOTYPE_PTR,
         &iterator_prototypes::WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR,
+        &iterator_prototypes::URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
     ] {
         slot.with_slot(|slot| {
             visitor.visit_atomic_i64_slot(slot, Ordering::Acquire, Ordering::Release);
@@ -2000,9 +2005,6 @@ pub(crate) mod property_ops;
 pub(crate) mod url_layout;
 
 #[cfg(any(test, target_os = "wasi"))]
-pub(crate) use call_method_depth::call_method_depth_restore_depth;
-
-#[cfg(any(test, target_os = "wasi"))]
 pub(crate) use this_binding::{
     derived_super_binding_restore_depth, static_private_owner_restore_depth,
 };
@@ -2016,3 +2018,36 @@ pub(crate) use field_get_set::{
 pub(crate) use native_call_method::namespace_override_depth;
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use native_call_method::namespace_override_restore_depth;
+
+// Optional native exotic receivers (embedder host heap). These modules retain only
+// callback code pointers; managed state lives in ordinary object/closure fields or
+// in the traced native peer.
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_objects;
+#[cfg(feature = "native-host-objects")]
+mod shapes_native_host;
+#[cfg(feature = "native-host-objects")]
+pub use host_objects::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_mutation;
+#[cfg(feature = "native-host-objects")]
+pub use host_mutation::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_structure;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_structured_clone;
+#[cfg(feature = "native-host-objects")]
+pub use host_structure::*;
+#[cfg(feature = "native-host-objects")]
+mod host_functions;
+#[cfg(feature = "native-host-objects")]
+mod host_ordinary_prototype;
+#[cfg(feature = "native-host-objects")]
+pub use host_functions::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_global;
+
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_date_properties;
+#[cfg(feature = "native-host-objects")]
+pub use host_global::*;

@@ -30,6 +30,8 @@ mod exotic_view;
 /// buffers with no integer-indexed own properties.
 #[cfg(test)]
 mod exotic_view_tests;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod external;
 mod from;
 pub(crate) mod header;
 /// #10694: the brand is the cell's GC type byte.
@@ -38,6 +40,9 @@ mod header_brand_tests;
 mod iter;
 mod mutate;
 mod numeric;
+mod numeric_offset;
+mod numeric_read;
+mod numeric_write;
 mod own_props;
 pub(crate) mod pool;
 mod query;
@@ -52,6 +57,8 @@ pub mod validate;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) mod wasm_memory;
 
 // Canonical view-resolving span accessor. Every path that hands a raw data
 // pointer to native code routes through this so a Uint8Array view over an
@@ -100,8 +107,10 @@ pub use own_props::{
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;
 pub(crate) use header::{resizable_info, set_resizable, ResizableInfo};
-#[cfg(test)]
+#[cfg(all(test, not(feature = "native-host-objects")))]
 pub(crate) use resizable::alloc_resizable_array_buffer;
+#[cfg(feature = "native-host-objects")]
+pub use resizable::alloc_resizable_array_buffer;
 pub(crate) use resizable::{
     array_buffer_resize, buffer_new_with_options, shared_array_buffer_grow,
 };
@@ -109,6 +118,8 @@ pub use resizable::{
     is_out_of_bounds_data_view, is_resizable_buffer, js_array_buffer_new_with_options,
     js_shared_array_buffer_new_with_options,
 };
+#[cfg(feature = "native-host-objects")]
+pub use view::host::is_length_tracking;
 
 // ---- Re-exports: #8149 integer-indexed-exotic discrimination ----
 // `ArrayBuffer` / `SharedArrayBuffer` / `DataView` share `BufferHeader` and the
@@ -139,7 +150,10 @@ pub use query::{
 };
 
 // ---- Re-exports: toString / print / length / to-array ----
-pub(crate) use encode::buf_bytes_to_utf8_string;
+pub use encode::utf8_string_or_too_long_error;
+pub(crate) use encode::{
+    buf_bytes_to_utf8_string, decode_bytes_to_string, try_utf8_string, StringTooLong,
+};
 pub use encode::{
     buffer_to_array, js_buffer_length, js_buffer_print, js_buffer_to_string,
     js_buffer_to_string_range, js_value_to_string_with_encoding,
@@ -193,6 +207,8 @@ pub use numeric::{
     js_buffer_write_uint32_le, js_buffer_write_uint8, js_buffer_write_uint_be,
     js_buffer_write_uint_le,
 };
+pub(crate) use numeric_read::dispatch_numeric_read;
+pub(crate) use numeric_write::dispatch_numeric_write;
 
 // ---- Re-exports: hex / base64 codec helpers ----
 pub use coding::{
@@ -725,7 +741,7 @@ mod adopted_backing_tests;
 /// failed the bounds check anyway, so the proof is wrong: a compiler bug.
 /// Name the access and stop rather than read outside the backing store or
 /// fabricate an element value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_access_bounds_failed(index: i32, length: i32) -> ! {
     eprintln!(
         "Perry internal error: a proven native typed-array/buffer read at index {} \

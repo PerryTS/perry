@@ -74,15 +74,16 @@ fn ir_opts() -> CompileOptions {
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
         imported_enums: Vec::new(),
-        imported_async_funcs: std::collections::HashSet::new(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -183,7 +184,7 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
         }],
         return_type: Type::Void,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ARRAY_ID,
                 name: "keep".to_string(),
@@ -192,7 +193,7 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
                 init: Some(Expr::Array(Vec::new(), None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: COUNTER_ID,
                     name: "j".to_string(),
@@ -563,7 +564,7 @@ fn field_push_module(field_writeback: Option<String>) -> Module {
         params: Vec::new(),
         return_type: Type::Void,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RECV_ID,
                 name: "__push_recv".to_string(),
@@ -848,7 +849,7 @@ fn class_field_push_checks_method_before_shared_argument_and_calls_builtin() {
 fn private_module_init_field_receiver_does_not_repeat_lookup_after_argument() {
     let mut module = Module::new("class_field_push_init.ts");
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "__field_push_receiver".into(),

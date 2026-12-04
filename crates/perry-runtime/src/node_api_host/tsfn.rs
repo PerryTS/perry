@@ -88,7 +88,7 @@ pub(crate) fn scan_tsfn_function_root(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_threadsafe_function(
     env: NapiEnv,
     function: NapiValue,
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_threadsafe_function_context(
     function: NapiThreadsafeFunction,
     result: *mut *mut c_void,
@@ -191,7 +191,7 @@ pub unsafe extern "C" fn napi_get_threadsafe_function_context(
     NapiStatus::Ok
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_call_threadsafe_function(
     function: NapiThreadsafeFunction,
     data: *mut c_void,
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn napi_call_threadsafe_function(
     NapiStatus::Ok
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_acquire_threadsafe_function(
     function: NapiThreadsafeFunction,
 ) -> NapiStatus {
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn napi_acquire_threadsafe_function(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_release_threadsafe_function(
     function: NapiThreadsafeFunction,
     mode: NapiThreadsafeFunctionReleaseMode,
@@ -309,7 +309,7 @@ fn owner_ref_change(
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_unref_threadsafe_function(
     env: NapiEnv,
     function: NapiThreadsafeFunction,
@@ -317,7 +317,7 @@ pub unsafe extern "C" fn napi_unref_threadsafe_function(
     owner_ref_change(env, function, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_ref_threadsafe_function(
     env: NapiEnv,
     function: NapiThreadsafeFunction,

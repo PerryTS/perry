@@ -47,6 +47,7 @@ pub(crate) fn register_turnloop_server_session(
         local_window_size: 65_535,
         listeners: HashMap::new(),
         close_callbacks: Vec::new(),
+        close_emitted: false,
         pending_callbacks: Vec::new(),
         ping_sent: Default::default(),
         settings_sent: Default::default(),
@@ -133,36 +134,55 @@ pub(crate) fn mark_turnloop_client_connected(session_handle: i64, protocol: &str
     push_h2_event(Http2PendingEvent::ClientConnect { session_handle });
 }
 
+/// The session's protocol is done and its transport is ending. It is
+/// destroyed, and emits `'close'`, only when the transport has closed
+/// ([`emit_session_close`]).
 pub(crate) fn mark_turnloop_session_closed(session_handle: i64) {
-    if session_handle == 0 {
-        return;
-    }
-    let notify = match get_handle_mut::<Http2SessionHandle>(session_handle) {
-        Some(session) => {
-            let first = !session.closed;
-            session.mark_closed();
-            session.connecting = false;
-            session.turnloop_conn = 0;
-            first
-        }
-        None => false,
-    };
-    if notify {
-        push_h2_event(Http2PendingEvent::ClientClose {
-            session_handle,
-            callback: 0,
-        });
+    if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+        session.connecting = false;
     }
 }
 
-pub(crate) fn queue_turnloop_session_error(session_handle: i64, code: &str) {
+/// A transport failure destroys the session before its `'error'`, as Node's
+/// `destroy(err)` does; its `'close'` still waits for the transport's close.
+fn mark_failed(session_handle: i64) {
+    if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+        session.mark_destroyed();
+    }
+}
+
+/// The peer ended the connection: Node closes the session, so `closed` holds
+/// at its `'close'`.
+pub(crate) fn mark_turnloop_session_ended(session_handle: i64) {
+    if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+        session.closed = true;
+    }
+}
+
+/// The session's transport is gone: no frame reaches a wire again.
+pub(crate) fn detach_turnloop_session(session_handle: i64) {
+    if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+        session.turnloop_conn = 0;
+    }
+}
+
+/// The session's socket failed. `target` is the peer a failed `connect` was
+/// attempting; Node names it in the message and on the error.
+pub(crate) fn queue_turnloop_session_error(
+    session_handle: i64,
+    syscall: &str,
+    code: &str,
+    target: Option<perry_ffi::turnloop_net::Endpoint>,
+) {
     if session_handle == 0 {
         return;
     }
-    push_h2_event(Http2PendingEvent::ClientError {
-        handle: session_handle,
-        message: code.to_string(),
-        code: None,
+    mark_failed(session_handle);
+    push_h2_event(Http2PendingEvent::SessionSocketError {
+        session_handle,
+        syscall: syscall.to_string(),
+        code: code.to_string(),
+        target,
     });
 }
 
@@ -173,6 +193,7 @@ pub(crate) fn queue_turnloop_session_tls_error(session_handle: i64, failure: &st
     if session_handle == 0 {
         return;
     }
+    mark_failed(session_handle);
     let (code, message) = perry_ext_net::turnloop_tls::node_failure(failure);
     push_h2_event(Http2PendingEvent::ClientError {
         handle: session_handle,
@@ -232,6 +253,7 @@ pub(crate) fn register_turnloop_stream_handle(
         turnloop_conn: conn_id,
         turnloop_responded: false,
         request_started: false,
+        close_queued: false,
     })
 }
 
@@ -302,11 +324,41 @@ pub(crate) fn queue_turnloop_stream_error(stream_handle: i64, message: &str) {
     });
 }
 
+/// A client stream that never opened because its session failed first: Node's
+/// `ERR_HTTP2_STREAM_CANCEL`, naming the session's failure as the cause.
+pub(crate) fn queue_turnloop_stream_cancel(stream_handle: i64, cause: &str) {
+    if stream_handle == 0 {
+        return;
+    }
+    push_h2_event(Http2PendingEvent::ClientError {
+        handle: stream_handle,
+        message: format!("The pending stream has been canceled (caused by: {cause})"),
+        code: Some("ERR_HTTP2_STREAM_CANCEL".to_string()),
+    });
+    mark_turnloop_stream_closed(stream_handle);
+}
+
+/// The stream is over. A client stream's `'close'` is queued here, once, so it
+/// follows the `'end'`, `'error'` or reset already queued for it, as in Node.
 pub(crate) fn mark_turnloop_stream_closed(stream_handle: i64) {
-    if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
-        stream.closed = true;
-        stream.destroyed = true;
-        stream.turnloop_conn = 0;
+    let session_handle = match get_handle_mut::<Http2StreamHandle>(stream_handle) {
+        Some(stream) => {
+            stream.closed = true;
+            stream.destroyed = true;
+            stream.turnloop_conn = 0;
+            stream.session_handle
+        }
+        None => return,
+    };
+    let is_client = get_handle::<Http2SessionHandle>(session_handle)
+        .is_some_and(|session| session.session_type == 1);
+    if !is_client {
+        return;
+    }
+    let first = get_handle_mut::<Http2StreamHandle>(stream_handle)
+        .is_some_and(|stream| !std::mem::replace(&mut stream.close_queued, true));
+    if first {
+        push_h2_event(Http2PendingEvent::ClientStreamClose { stream_handle });
     }
 }
 

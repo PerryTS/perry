@@ -16,7 +16,7 @@ thread_local! {
     static HELD: RefCell<VecDeque<WorkerCommand>> = const { RefCell::new(VecDeque::new()) };
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_agent_aux_pump(f: extern "C" fn() -> i32);
     fn js_register_aux_has_active(f: extern "C" fn() -> i32);
 }

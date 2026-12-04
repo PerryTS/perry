@@ -139,7 +139,7 @@ fn a_replaced_locked_prototype_method_keeps_its_result() {
 fn receiver_that_may_be_a_host_value_is_unknown() {
     unproven(
         "import \"unseen-host\"; function f(v: any) { return v.trim().length; }\n\
-         console.log(f(\" a \"), f((globalThis as any).hostValue));\n",
+         console.log(f(\" a \"), f(external()));\n",
         "v.trim()",
         "length",
     );
@@ -161,7 +161,7 @@ fn number_or_string_receiver_result_is_a_string() {
 fn facts_of(src: &str, per_unit: bool) -> ProgramFacts {
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "main", &path).expect("lowers"));
     let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);

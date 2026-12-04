@@ -364,6 +364,11 @@ pub fn lower_class_decl(
     ctx.current_class = Some(name.clone());
     let old_class_scope_depth = ctx.current_class_scope_depth.replace(ctx.scope_depth);
     let old_inner_name = ctx.current_class_inner_name.take();
+    let enclosing_len = ctx.push_enclosing_class_inner_name(
+        old_inner_name.as_ref(),
+        old_class.as_ref(),
+        old_class_scope_depth,
+    );
     // The inner (const) binding visible in the body is the source ident.
     ctx.current_class_inner_name = Some(class_decl.ident.sym.to_string());
     let old_is_derived = ctx.current_class_is_derived;
@@ -413,7 +418,7 @@ pub fn lower_class_decl(
         Some(ast::Expr::Ident(ident))
             if self_binding_wanted
                 && !decl_self_binding::class_body_has_private_names(&class_decl.class)
-                && !decl_self_binding::class_body_has_computed_keys(&class_decl.class)
+                && !decl_self_binding::class_body_has_computed_field_keys(&class_decl.class)
                 && !ctx.class_definition_runs_once(class_decl.class.span) =>
         {
             ctx.lookup_local(ident.sym.as_ref())
@@ -705,15 +710,11 @@ pub fn lower_class_decl(
     // fresh class expression uses: the first evaluation's instances carry no
     // capture fields and read the environment directly while the class has
     // had one evaluation.
-    let evaluates_repeatedly = may_evaluate_repeatedly(
-        ctx,
-        class_decl.class.span,
-        extends_expr.is_some(),
-        native_extends.is_some(),
-    );
+    let evaluates_repeatedly =
+        may_evaluate_repeatedly(ctx, class_decl.class.span, native_extends.is_some());
     let later_evaluations_fresh = self_binding_wanted
         && !decl_self_binding::class_body_has_private_names(&class_decl.class)
-        && !decl_self_binding::class_body_has_computed_keys(&class_decl.class)
+        && !decl_self_binding::class_body_has_computed_field_keys(&class_decl.class)
         && evaluates_repeatedly;
     // #13965: a computed-key declaration that may run more than once is a
     // fresh class object too (its captures or its shared-first evaluation make
@@ -1092,6 +1093,7 @@ pub fn lower_class_decl(
                                 is_static: false,
                                 kind: ClassComputedMemberKind::Method,
                                 source_order: member_index,
+                                names_declaration: false,
                             });
                             continue;
                         }
@@ -1491,6 +1493,7 @@ pub fn lower_class_decl(
     ctx.current_class = old_class;
     ctx.current_class_scope_depth = old_class_scope_depth;
     ctx.current_class_inner_name = old_inner_name;
+    ctx.enclosing_class_inner_names.truncate(enclosing_len);
     ctx.current_class_is_derived = old_is_derived;
     ctx.pop_private_scope();
     // Issue #562: restore the prior super-ident slot.

@@ -46,6 +46,13 @@ mod port_transfer_tests;
 mod thread_values;
 #[cfg(test)]
 mod worker_constructor_tests;
+#[cfg(test)]
+unsafe fn install_messaging_for_test() {
+    unsafe extern "C" {
+        fn js_runtime_install_messaging();
+    }
+    unsafe { js_runtime_install_messaging() };
+}
 mod worker_error;
 #[cfg(test)]
 mod worker_error_tests;
@@ -95,9 +102,9 @@ use worker_surface::{
 };
 
 // JSON functions are in perry-stdlib/src/framework/json.rs (behind http-server feature).
-// They are #[no_mangle] pub extern "C" so we can link to them at link time.
+// They are #[unsafe(no_mangle)] pub extern "C" so we can link to them at link time.
 // JSValue is #[repr(transparent)] over u64, so it's u64 at C ABI level.
-extern "C" {
+unsafe extern "C" {
     fn js_json_parse(text_ptr: *const StringHeader) -> u64; // returns JSValue bits
     fn js_json_stringify(value: f64, type_hint: u32) -> *mut StringHeader;
     fn js_v8_get_heap_statistics() -> f64;
@@ -149,13 +156,10 @@ struct MessagePortState {
     lease: Lease,
     /// NaN-boxed wrapper remains local to this agent.
     object_bits: u64,
-    /// Node-style `message` listeners registered through on()/once().
-    message_cbs: Vec<EventListener>,
-    /// Node-style `close` listeners registered through on()/once().
-    close_cbs: Vec<EventListener>,
-    /// `message` listeners registered through addEventListener().
+    /// The Web Worker global's `message` listeners (the port's own listeners,
+    /// node-style and EventTarget alike, live in its EventTarget list).
     message_event_cbs: Vec<EventListener>,
-    /// `close` listeners registered through addEventListener().
+    /// The Web Worker global's `close` listeners.
     close_event_cbs: Vec<EventListener>,
     /// Whether `.start()` (or a `message` listener) has been attached. Until a
     /// port is started, queued messages are not dispatched to the listener
@@ -424,13 +428,6 @@ fn scan_environment_data_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootV
         for state in ports.borrow_mut().values_mut() {
             visitor.visit_nanbox_u64_slot(&mut state.object_bits);
             for listener in state
-                .message_cbs
-                .iter_mut()
-                .chain(state.close_cbs.iter_mut())
-            {
-                visitor.visit_nanbox_u64_slot(&mut listener.callback_bits);
-            }
-            for listener in state
                 .message_event_cbs
                 .iter_mut()
                 .chain(state.close_event_cbs.iter_mut())
@@ -622,14 +619,11 @@ fn get_object_field(obj: *const perry_runtime::object::ObjectHeader, name: &str)
     perry_runtime::object::js_object_get_field_by_name_f64(obj, key)
 }
 
+/// The realm's original constructor `name`: a port or channel this module
+/// builds is born with it, whatever the global binding holds now (node never
+/// reads the global object to build one).
 fn get_global_constructor(name: &str) -> f64 {
-    let global = perry_runtime::object::js_get_global_this();
-    let global_obj = perry_runtime::value::js_nanbox_get_pointer(global)
-        as *const perry_runtime::object::ObjectHeader;
-    if global_obj.is_null() {
-        return js_undefined();
-    }
-    get_object_field(global_obj, name)
+    perry_runtime::object::builtin_constructor_value(name)
 }
 
 fn constructor_prototype(name: &str) -> f64 {
@@ -746,25 +740,12 @@ fn listener_once(options: f64) -> bool {
     perry_runtime::value::js_is_truthy(get_object_field(options, "once")) != 0
 }
 
-/// Build a closure that captures a single f64 (the port id) in capture slot 0.
-/// The bound extern fn reads it back via `js_closure_get_capture_f64`.
-fn port_bound_closure(info: *const perry_runtime::closure::JsFunctionInfo, port_id: u64) -> f64 {
-    let closure = perry_runtime::closure::js_closure_alloc(info, 1);
-    perry_runtime::closure::js_closure_set_capture_f64(closure, 0, f64::from_bits(port_id));
-    f64::from_bits(JSValue::pointer(closure as *const u8).bits())
-}
-
-/// Read the captured port id from a port-method closure.
-fn port_id_from_closure(closure: *const ClosureHeader) -> u64 {
-    perry_runtime::closure::js_closure_get_capture_f64(closure, 0).to_bits()
-}
-
 fn string_coerce(value: f64) -> f64 {
     let ptr = perry_runtime::builtins::js_string_coerce(value);
     f64::from_bits(JSValue::string_ptr(ptr).bits())
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_run_agent_pumps() -> i32;
 }
 
@@ -1218,31 +1199,31 @@ fn worker_start_heap_profile_by_id(_worker_id: u64) -> f64 {
     resolved_promise_value(worker_profile_handle(1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_get_heap_statistics(receiver: i64) -> f64 {
     let worker_id = worker_id_from_receiver(receiver).unwrap_or(0);
     worker_get_heap_statistics_by_id(worker_id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_cpu_usage(receiver: i64, prior: f64) -> f64 {
     let worker_id = worker_id_from_receiver(receiver).unwrap_or(0);
     worker_cpu_usage_by_id(worker_id, prior)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_get_heap_snapshot(receiver: i64, options: f64) -> f64 {
     let worker_id = worker_id_from_receiver(receiver).unwrap_or(0);
     worker_get_heap_snapshot_by_id(worker_id, options)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_start_cpu_profile(receiver: i64) -> f64 {
     let worker_id = worker_id_from_receiver(receiver).unwrap_or(0);
     worker_start_cpu_profile_by_id(worker_id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_start_heap_profile(receiver: i64) -> f64 {
     let worker_id = worker_id_from_receiver(receiver).unwrap_or(0);
     worker_start_heap_profile_by_id(worker_id)
@@ -1274,27 +1255,27 @@ fn worker_terminate_by_id(worker_id: u64) -> f64 {
 }
 
 /// worker_threads.markAsUntransferable(object)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_mark_as_untransferable(value: f64) -> f64 {
     perry_runtime::clone_markers::mark_untransferable(value);
     js_undefined()
 }
 
 /// worker_threads.isMarkedAsUntransferable(object)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_is_marked_as_untransferable(value: f64) -> f64 {
     let marked = perry_runtime::clone_markers::is_untransferable(value);
     js_bool(marked)
 }
 
 /// worker_threads.markAsUncloneable(object)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_mark_as_uncloneable(value: f64) -> f64 {
     perry_runtime::clone_markers::mark_uncloneable(value);
     js_undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_move_message_port_to_context(port: f64, _context: f64) -> f64 {
     let Some(port_id) = port_id_from_object(port) else {
         return js_undefined();
@@ -1310,7 +1291,7 @@ pub extern "C" fn js_worker_threads_move_message_port_to_context(port: f64, _con
 /// Pops one queued message from `port`'s inbox synchronously (no event-loop
 /// involvement). Returns `{ message: value }` when a message is available, or
 /// `undefined` when the inbox is empty — matching Node (#3157).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_receive_message_on_port(port: f64) -> f64 {
     let message = match perry_runtime::messaging::message_port_id(port) {
         Some(0) => perry_runtime::messaging::take_runtime_port_message(port),
@@ -1365,7 +1346,7 @@ fn port_id_from_object(port: f64) -> Option<u64> {
 ///
 /// Allocates two paired same-process ports and returns `{ port1, port2 }`.
 /// Posting on one port delivers to the other's inbox (#3157).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_message_channel_new() -> f64 {
     ensure_environment_data_gc_scanner();
     crate::worker_threads::async_shim::ensure_pump_registered();
@@ -1383,11 +1364,6 @@ pub extern "C" fn js_worker_threads_message_channel_new() -> f64 {
     );
     set_object_field(
         obj.get_raw_mut_ptr(),
-        "constructor",
-        get_global_constructor("MessageChannel"),
-    );
-    set_object_field(
-        obj.get_raw_mut_ptr(),
         "port1",
         port_values[0].get_nanbox_f64(),
     );
@@ -1399,7 +1375,7 @@ pub extern "C" fn js_worker_threads_message_channel_new() -> f64 {
     object_value(obj.get_raw_mut_ptr())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_new(entry_ptr: i64, options: f64) -> f64 {
     let options_state = WorkerOptions::from_value(options);
     worker_new_prepared(entry_ptr, options, options_state, None, false)
@@ -1691,7 +1667,7 @@ pub use environment_data::{
 };
 
 /// Returns the worker-local value, or the process-mode environment payload.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_get_worker_data() -> f64 {
     ensure_worker_gc_scanner();
     if let Some(bits) = CURRENT_WORKER_DATA.with(|slot| *slot.borrow()) {
@@ -1710,7 +1686,7 @@ pub extern "C" fn js_worker_threads_get_worker_data() -> f64 {
 
 /// parentPort.postMessage(data, transfer). Inside a Worker it clones `data`
 /// to the parent; in a process worker it writes JSON to stdout.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f64 {
     let worker_id = CURRENT_WORKER_ID.with(|id| id.get());
     if worker_id != 0 {
@@ -1734,24 +1710,26 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
 }
 
 /// Legacy native entry: use the same listener state as MessagePort methods.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_on(event_ptr: i64, callback: i64) -> f64 {
     parent_port::worker_parent_port_object();
     if CURRENT_WORKER_ID.with(Cell::get) == 0 {
         start_stdin_reader();
     }
-    message_port::add_node_listener(
-        parent_port::id(),
+    let port = parent_port::worker_parent_port_object();
+    perry_runtime::event_target_hook_slots::add_node_style_listener(
+        port,
         f64::from_bits(event_ptr as u64),
         perry_runtime::value::js_nanbox_pointer(callback),
         false,
-    )
+    );
+    js_undefined()
 }
 
-// `#[used]` keepalive anchors (#3157/#3159) — these `#[no_mangle]` entry points
+// `#[used]` keepalive anchors (#3157/#3159) — these `#[unsafe(no_mangle)]` entry points
 // are emitted by codegen (native-table dispatch) and called only from generated
 // `.o`. The auto-optimize whole-program-LLVM rebuild internalizes + dead-strips
-// unreferenced `#[no_mangle]` symbols, so anchor them here. See
+// unreferenced `#[unsafe(no_mangle)]` symbols, so anchor them here. See
 // [[project_auto_optimize_keepalive_3320]].
 #[used(compiler)]
 static KEEP_WT_MESSAGE_CHANNEL_NEW: extern "C" fn() -> f64 = js_worker_threads_message_channel_new;

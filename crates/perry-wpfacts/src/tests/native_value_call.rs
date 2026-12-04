@@ -59,9 +59,10 @@ fn call_of_a_native_value_runs_its_model() {
 #[test]
 fn a_shadowed_member_stays_unknown() {
     let v = sv(r#"
+        declare function external(x?: unknown): any;
         const a2: any = [];
         a2.slice = function (this: any) {
-            (globalThis as any).hook(this);
+            external(this);
             return [];
         };
         const fs: any[] = [a2.slice];
@@ -94,8 +95,9 @@ fn a_native_under_a_computed_key_runs_the_named_members() {
 #[test]
 fn a_function_from_unknown_code_stays_unknown() {
     let v = sv(r#"
+        declare function external(x?: unknown): any;
         import "unseen-host";
-        const fs: any[] = [(globalThis as any).unseenFn];
+        const fs: any[] = [external()];
         const arr = [new Sym(1)];
         try { fs[0].call(arr); } catch (e) {}
         console.log(g(arr[0]));
@@ -103,16 +105,17 @@ fn a_function_from_unknown_code_stays_unknown() {
     assert!(!proven(&v), "{v:?}");
 }
 
-/// node: prints `1`. A native another family owns, called on an array
-/// (`Map.prototype.get` on an array throws): no model of it runs on the
-/// array, which escapes as before.
+/// node: prints `1`. A native another family owns, called on an array:
+/// `Map.prototype.get` on an array throws at RequireInternalSlot (ECMA-262
+/// 24.1.3.6 step 2) before it reads anything (rule COLLTHIS): the array
+/// reaches no code.
 #[test]
-fn a_native_of_another_family_stays_unknown() {
+fn a_native_of_another_family_throws_on_the_array() {
     let v = sv(r#"
         const fs: any[] = [new Map().get];
         const arr = [new Sym(1)];
         try { fs[0].call(arr); } catch (e) {}
         console.log(g(arr[0]));
     "#);
-    assert!(!proven(&v), "{v:?}");
+    assert!(proven(&v), "{v:?}");
 }

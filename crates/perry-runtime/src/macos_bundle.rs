@@ -16,7 +16,7 @@
 /// running inside an `.app` bundle (i.e. the executable is at
 /// `<App>.app/Contents/MacOS/<bin>`), in which case it chdir's to the sibling
 /// `Contents/Resources` so relative asset paths resolve.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_macos_bundle_chdir() {
     #[cfg(target_os = "macos")]
     {

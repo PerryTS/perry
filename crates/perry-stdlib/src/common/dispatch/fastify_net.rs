@@ -25,7 +25,7 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
     fn nanbox_handle(h: i64) -> f64 {
         perry_runtime::value::js_nanbox_handle(h)
     }
-    extern "C" {
+    unsafe extern "C" {
         // #5021 — route write/end/destroy through perry-ext-net's DISTINCT
         // `js_ext_net_*` symbols, NOT the shared `js_net_socket_*` names. The
         // bundled stdlib net exports same-named twins, so in a workspace /

@@ -14,7 +14,7 @@ pub use crate::multipart_parser::{parse_multipart, MultipartPart};
 /// where `data` is the raw string content for text fields, or base64 for binary.
 ///
 /// Called from TypeScript as: `__multipart_parse(body, contentType)`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_multipart_parse(
     body_ptr: *const StringHeader,
     content_type_ptr: *const StringHeader,
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn js_multipart_parse(
 /// Returns JSON: `[{ name, filename?, content_type?, data, size }]`
 /// where `data` is the string content. For binary parts, the hub should save
 /// the raw body and use tarball_path instead.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_multipart_parse_with_sizes(
     body_ptr: *const StringHeader,
     content_type_ptr: *const StringHeader,

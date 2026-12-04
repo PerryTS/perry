@@ -34,6 +34,30 @@ pub(crate) fn fetch_subclass_handle_element<R>(f: impl FnOnce(&RuntimePrivateEle
     FETCH_SUBCLASS_HANDLE_ELEMENT.with(f)
 }
 
+crate::perry_thread_local! {
+    static STREAM_SUBCLASS_HANDLE_ELEMENT: RuntimePrivateElement =
+        RuntimePrivateElement::new("__perry_stream_handle__");
+}
+
+/// Hold the Web Streams handle `handle` on `owner`, a subclass instance
+/// (`class X extends ReadableStream`, `… extends WritableStreamDefaultWriter`):
+/// a private element, like the Fetch subclass handle, so no key listing,
+/// descriptor or `in` sees it. Called by the streams provider (C ABI: the
+/// stdlib archive's own copy of this crate would hold its own element).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stream_subclass_handle_set(owner: f64, handle: f64) -> bool {
+    STREAM_SUBCLASS_HANDLE_ELEMENT.with(|e| e.set(owner, handle))
+}
+
+/// The Web Streams handle subclass instance `owner` holds; `undefined` when
+/// it holds none.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stream_subclass_handle_get(owner: f64) -> f64 {
+    STREAM_SUBCLASS_HANDLE_ELEMENT
+        .with(|e| e.get(owner))
+        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+}
+
 /// Has any fetch-subclass instance EVER stashed a native handle in this
 /// process? `fetch_subclass_handle_id` costs a key-string alloc + a full
 /// property read per call; the `in`-operator fast path (#6748) gates on this
@@ -109,7 +133,7 @@ pub(crate) unsafe fn fetch_subclass_handle_id(obj: usize) -> Option<i64> {
 /// to pass that object address to `js_fetch_response_*`, where it could never
 /// resolve in the stdlib registry.  Recover and re-box the backing handle so
 /// typed and dynamic property access share the same record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_unwrap_handle(value: f64) -> f64 {
     let js_value = crate::value::JSValue::from_bits(value.to_bits());
     if !js_value.is_pointer() {
@@ -235,7 +259,10 @@ mod get_slow;
 mod primitive_canonical_read;
 pub(crate) use primitive_canonical_read::primitive_canonical_get;
 mod array_canonical_read;
+pub(crate) use get_slow::call_getter;
 pub(crate) use get_slow::get_field_by_name_of_value;
+#[cfg(test)]
+pub(crate) use get_field_by_name::get_field_by_name_after_site_miss;
 pub use get_slow::{
     js_object_get_field_nonptr, js_object_get_field_site_slow, js_object_get_field_slow,
     js_object_get_field_value, js_object_get_field_value_site, js_object_get_keyed_slow,
@@ -260,7 +287,6 @@ pub(crate) mod runtime_read_site;
 #[cfg(test)]
 #[path = "field_get_set/undeclared_prototype_tests.rs"]
 mod undeclared_prototype_tests;
-#[allow(dead_code)] // #9244: field-get short-circuits removed; kept for the method path.
 
 /// Size of the direct-mapped `(keys_ptr, key_hash, field_index)` inline
 /// cache backing `js_object_get_field_by_name`'s slow tail.
@@ -316,8 +342,8 @@ pub(crate) use class_object_props::{
     define_class_object_own_properties,
 };
 pub(crate) use crypto_key::{
-    crypto_key_property_value, CLASS_ID_BOXED_BIGINT, CLASS_ID_BOXED_BOOLEAN,
-    CLASS_ID_BOXED_NUMBER, CLASS_ID_BOXED_STRING, CLASS_ID_BOXED_SYMBOL,
+    asymmetric_key_string_property, crypto_key_property_value, CLASS_ID_BOXED_BIGINT,
+    CLASS_ID_BOXED_BOOLEAN, CLASS_ID_BOXED_NUMBER, CLASS_ID_BOXED_STRING, CLASS_ID_BOXED_SYMBOL,
 };
 pub(crate) use enumeration::{
     canonical_array_index, canonical_array_index_bytes, ecma_own_key_order,
@@ -482,6 +508,7 @@ pub(crate) use ic_miss::{
 };
 
 /// The next class-template thread token (image run).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_next_token() -> u64 {
     class_object_template::snap_image_next_token()
 }

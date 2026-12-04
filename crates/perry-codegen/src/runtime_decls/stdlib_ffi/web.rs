@@ -9,7 +9,7 @@ pub(crate) fn declare_web(module: &mut LlModule) {
     // Rust runtime signatures (see crates/perry-runtime/src/url.rs):
     //   js_url_new(*mut StringHeader)                         -> *mut ObjectHeader
     //   js_url_new_with_base(*mut StringHeader, *mut ...)     -> *mut ObjectHeader
-    //   js_url_get_{href,pathname,protocol,host,hostname,port,search,hash,origin,search_params}
+    //   js_url_get_{href,pathname,protocol,username,password,host,hostname,port,search,hash,origin,search_params}
     //     (*mut ObjectHeader)                                  -> f64 (NaN-boxed string)
     //   js_url_search_params_new(*mut StringHeader)            -> *mut ObjectHeader
     //   js_url_search_params_new_empty()                       -> *mut ObjectHeader
@@ -29,11 +29,13 @@ pub(crate) fn declare_web(module: &mut LlModule) {
     module.declare_function("js_url_get_hostname", DOUBLE, &[I64]);
     module.declare_function("js_url_get_href", DOUBLE, &[I64]);
     module.declare_function("js_url_get_origin", DOUBLE, &[I64]);
+    module.declare_function("js_url_get_password", DOUBLE, &[I64]);
     module.declare_function("js_url_get_pathname", DOUBLE, &[I64]);
     module.declare_function("js_url_get_port", DOUBLE, &[I64]);
     module.declare_function("js_url_get_protocol", DOUBLE, &[I64]);
     module.declare_function("js_url_get_search", DOUBLE, &[I64]);
     module.declare_function("js_url_get_search_params", DOUBLE, &[I64]);
+    module.declare_function("js_url_get_username", DOUBLE, &[I64]);
     module.declare_function("js_url_new", I64, &[I64]);
     module.declare_function("js_url_new_with_base", I64, &[I64, I64]);
     module.declare_function("js_url_pattern_new", I64, &[DOUBLE, DOUBLE]);
@@ -91,6 +93,8 @@ pub(crate) fn declare_web(module: &mut LlModule) {
     // `String(value)` coercion (throws TypeError for Symbols) for WHATWG URL
     // arguments — #3054/#3055. Returns a `*mut StringHeader` (I64).
     module.declare_function("js_url_coerce_string", I64, &[DOUBLE]);
+    // The optional `base`: null for `undefined` (no base), else as above.
+    module.declare_function("js_url_coerce_base", I64, &[DOUBLE]);
     module.declare_function("js_url_path_to_file_url", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_url_domain_to_ascii", DOUBLE, &[DOUBLE]);
     module.declare_function("js_url_domain_to_unicode", DOUBLE, &[DOUBLE]);
@@ -105,6 +109,7 @@ pub(crate) fn declare_web(module: &mut LlModule) {
     module.declare_function("js_ws_close", VOID, &[I64]);
     module.declare_function("js_ws_connect", I64, &[I64]);
     module.declare_function("js_ws_connect_start", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_ws_install", VOID, &[]);
     module.declare_function("js_ws_handle_to_i64", I64, &[DOUBLE]);
     module.declare_function("js_ws_is_open", DOUBLE, &[I64]);
     module.declare_function("js_ws_message_count", DOUBLE, &[I64]);

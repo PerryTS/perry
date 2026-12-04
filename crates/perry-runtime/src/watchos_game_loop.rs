@@ -19,7 +19,7 @@
 
 use std::ffi::c_void;
 
-extern "C" {
+unsafe extern "C" {
     fn _perry_user_main() -> i32;
 
     fn WKApplicationMain(
@@ -70,7 +70,7 @@ unsafe extern "C" fn app_did_finish_launching(_this: *mut c_void, _sel: *const c
 }
 
 fn register_app_delegate() {
-    extern "C" {
+    unsafe extern "C" {
         fn objc_getClass(name: *const u8) -> *const c_void;
         fn objc_allocateClassPair(
             superclass: *const c_void,
@@ -130,14 +130,14 @@ static NATIVE_CLASSES_REGISTERED: std::sync::atomic::AtomicBool =
 
 /// Called by native libraries after registering their ObjC classes.
 /// Mirrors `perry_ios_classes_registered` on iOS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_classes_registered() {
     NATIVE_CLASSES_REGISTERED.store(true, std::sync::atomic::Ordering::Release);
 }
 
 /// The actual `main` entry point for watchOS game-loop apps.
 /// Spawns the user's code on a game thread, then enters WKApplicationMain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
     register_app_delegate();
 
@@ -163,7 +163,7 @@ pub extern "C" fn main() -> i32 {
     unsafe {
         // Build an NSString for the delegate class name via
         // CFStringCreateWithCString (toll-free bridged to NSString).
-        extern "C" {
+        unsafe extern "C" {
             fn CFStringCreateWithCString(
                 alloc: *const c_void,
                 cstr: *const u8,

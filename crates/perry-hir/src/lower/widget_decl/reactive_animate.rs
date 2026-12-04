@@ -185,7 +185,7 @@ pub(crate) fn try_desugar_reactive_animate(
     let widget_id = ctx.define_local("__perry_anim_widget".to_string(), Type::Any);
 
     let mut outer_body: Vec<Stmt> = Vec::new();
-    outer_body.push(Stmt::Let {
+    outer_body.push(Stmt::Let { lexical: false,
         byte_offset: call.span.lo.0,
         id: widget_id,
         name: "__perry_anim_widget".to_string(),
@@ -257,6 +257,7 @@ pub(crate) fn try_desugar_reactive_animate(
         inner_captures = ctx.filter_module_level_captures(inner_captures);
 
         let inner_closure = Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: call.span.lo.0,
             func_id: inner_func_id,
             params: vec![v_param],
@@ -301,6 +302,7 @@ pub(crate) fn try_desugar_reactive_animate(
     outer_captures = ctx.filter_module_level_captures(outer_captures);
 
     let outer_closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: call.span.lo.0,
         func_id: outer_func_id,
         params: vec![],

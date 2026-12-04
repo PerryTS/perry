@@ -11,13 +11,13 @@ use crate::ir::*;
 
 impl LoweringContext {
     // #854: single-arg constructor (delegates to `with_class_id_start`).
-    // Currently only exercised from the `#[cfg(test)]` lowering tests, so it
-    // reads as dead in a non-test build. Kept as the canonical entry point.
-    #[allow(dead_code)]
+    // Only the lowering tests call it.
+    #[cfg(test)]
     pub fn new(source_file_path: impl Into<String>) -> Self {
         Self::with_class_id_start(source_file_path, 1)
     }
 
+    #[cfg(test)]
     pub fn with_class_id_start(
         source_file_path: impl Into<String>,
         start_class_id: ClassId,
@@ -94,6 +94,7 @@ impl LoweringContext {
             current_class_scope_depth: None,
             current_class_inner_name: None,
             pending_class_inner_name: None,
+            enclosing_class_inner_names: Vec::new(),
             class_expr_self_bindings: Vec::new(),
             class_decl_self_binding_wanted: false,
             class_decl_self_binding: None,
@@ -117,6 +118,9 @@ impl LoweringContext {
             inferred_class_bindings: Default::default(),
             fresh_evaluation_classes: HashSet::new(),
             non_constructor_funcs: Default::default(),
+            native_source_module: module_identity.clone(),
+            native_function_kinds: HashMap::new(),
+            native_function_sources: HashMap::new(),
             closure_source_text: HashMap::new(),
             class_source_text: HashMap::new(),
             func_return_native_instances: Vec::new(),
@@ -216,6 +220,7 @@ impl LoweringContext {
             class_env_classes: HashSet::new(),
             class_env_guarded: HashSet::new(),
             pending_fresh_class_expr: false,
+            pending_class_static_this: None,
             body_class_expr_captures: Vec::new(),
             let_class_aliases: Vec::new(),
             global_class_aliases: HashSet::new(),
@@ -232,6 +237,9 @@ impl LoweringContext {
             reassigned_top_level_identifiers: HashSet::new(),
             module_strict: false,
             module_goal_is_module: false,
+            native_syntactic_module: false,
+            browser_code_type: None,
+            native_completion_locals: HashMap::new(),
             strict_mode_stack: Vec::new(),
             is_external_module: false,
             assign_class_fields: false,

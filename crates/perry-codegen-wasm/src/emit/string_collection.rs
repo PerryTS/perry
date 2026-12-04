@@ -76,12 +76,19 @@ impl WasmModuleEmitter {
             "reflect_get_own_property_descriptor",
             "reflect_has",
             "reflect_own_keys",
+            "reflect_get",
+            "reflect_set",
+            "reflect_delete_property",
+            "reflect_is_extensible",
+            "reflect_prevent_extensions",
+            "reflect_set_prototype_of",
             "object_entries",
             "object_rest",
             "object_has_property",
             "object_assign",
             "object_coerce",
             "symbol_for",
+            "symbol_well_known",
             "symbol_new",
             "symbol_key_for",
             "object_coerce_has_property",
@@ -103,6 +110,7 @@ impl WasmModuleEmitter {
             "array_join",
             "array_index_of",
             "array_includes",
+            "array_last_index_of",
             "array_concat",
             "array_reverse",
             "array_flat",
@@ -155,6 +163,9 @@ impl WasmModuleEmitter {
             "math_imul",
             "closure_new",
             "function_value",
+            "fn_info",
+            "class_set_ctor",
+            "module_namespace",
             "function_set_prototype",
             "closure_this",
             "closure_set_capture",
@@ -230,7 +241,10 @@ impl WasmModuleEmitter {
             "generator_new",
             "box_new",
             "box_get",
+            "box_peek",
             "box_set",
+            "box_init",
+            "box_new_tdz",
             "class_set_static",
             "class_get_static",
             "class_instanceof",
@@ -238,6 +252,8 @@ impl WasmModuleEmitter {
             "json_stringify",
             "map_new",
             "WeakMap",
+            "ArrayBuffer",
+            "DataView",
             "weakref_new",
             "weakref_deref",
             "finreg_new",
@@ -434,6 +450,7 @@ impl WasmModuleEmitter {
         for name in bridge_names
             .iter()
             .chain(super::expr::ITERATOR_RECORD_BRIDGES)
+            .chain(&super::expr::TYPED_ARRAY_CTORS)
         {
             self.intern_string(name);
         }
@@ -558,7 +575,14 @@ impl WasmModuleEmitter {
 
     pub(super) fn collect_strings_in_stmt(&mut self, stmt: &Stmt) {
         match stmt {
-            Stmt::Let { init, .. } => {
+            Stmt::Let { id, name, init, .. } => {
+                // A `PreallocateTdzBoxes` before this `Let` left a placeholder.
+                if let Some(slot) = self.tdz_names.get_mut(&(self.current_mod_idx, *id)) {
+                    if slot.is_empty() {
+                        *slot = name.clone();
+                        self.intern_string(name);
+                    }
+                }
                 if let Some(e) = init {
                     self.collect_strings_in_expr(e);
                 }
@@ -637,7 +661,14 @@ impl WasmModuleEmitter {
                 }
             }
             Stmt::Break | Stmt::Continue | Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => {}
-            Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) | Stmt::ReleaseBoxes(_) => {}
+            Stmt::PreallocateTdzBoxes(ids) => {
+                for id in ids {
+                    self.tdz_names
+                        .entry((self.current_mod_idx, *id))
+                        .or_default();
+                }
+            }
+            Stmt::PreallocateBoxes(_) | Stmt::ReleaseBoxes(_) => {}
         }
     }
 
@@ -649,6 +680,9 @@ impl WasmModuleEmitter {
             }
             Expr::String(s) => {
                 self.intern_string(s);
+            }
+            Expr::WellKnownSymbol(name) => {
+                self.intern_string(name);
             }
             Expr::Binary { left, right, .. }
             | Expr::Compare { left, right, .. }
@@ -951,6 +985,11 @@ impl WasmModuleEmitter {
                 from_index,
             }
             | Expr::ArrayIncludes {
+                array,
+                value,
+                from_index,
+            }
+            | Expr::ArrayLastIndexOf {
                 array,
                 value,
                 from_index,

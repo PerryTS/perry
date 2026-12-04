@@ -125,7 +125,7 @@ fn numeric_key_i32_index(value: f64) -> Option<i32> {
 /// this, `constMap[i] = v; constMap[i]` would set via the object setter
 /// but read from `obj+8+i*8` (stale ObjectHeader fields), returning
 /// garbage f64 values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_index_polymorphic(obj_handle: i64, idx: f64) -> f64 {
     // A plain object's index key is an element of its store: answered here,
     // ahead of the receiver ladder's frame.
@@ -428,7 +428,7 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
 /// Receiver layout other than array/object (e.g. raw pointer below the heap
 /// or a small handle) silently no-ops, matching the existing tolerant-on-
 /// bad-args contract of `js_array_set_f64` / `js_object_set_field_by_name`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, value: f64) {
     // `Object.prototype[i] = v` makes the index visible through every array's
     // hole/OOB reads — flip the global flag (cheap compare; see

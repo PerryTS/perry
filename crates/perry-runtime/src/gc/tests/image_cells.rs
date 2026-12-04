@@ -67,11 +67,11 @@ const fn fixture() -> RealmFixture {
 }
 
 #[used]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_realm")]
-#[cfg_attr(target_os = "windows", link_section = ".perryrealm$m")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    link_section = "perry_realm"
+    unsafe(link_section = "perry_realm")
 )]
 static mut FIXTURE: RealmFixture = fixture();
 
@@ -88,11 +88,11 @@ struct KeyListFixture {
 }
 
 #[used]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_realm")]
-#[cfg_attr(target_os = "windows", link_section = ".perryrealm$m")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    link_section = "perry_realm"
+    unsafe(link_section = "perry_realm")
 )]
 static mut KEY_LIST: KeyListFixture = KeyListFixture {
     gc: GcHeader {
@@ -938,4 +938,261 @@ fn evacuation_shares_lists_and_copies_realm_objects_and_functions() {
         crate::gc::image_evacuate::words_pointing_into_image(&evacuation).is_empty(),
         "every remaining image pointer must name a shared list cell"
     );
+}
+
+/// A realm-image cell is admitted by its section whether or not a host heap
+/// owns the allocator: the host owns no image address, so attribution falls
+/// through to the section. Without that, every keys-list cell of a static
+/// seed was refused under a host heap and `{...rest} = literal` came out empty.
+#[cfg(feature = "external-gc")]
+mod under_a_host_heap {
+    use super::*;
+    use crate::gc::external::HostGC;
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+
+    thread_local! {
+        static OWNED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    }
+    unsafe extern "C" fn allocate(size: usize, align: usize, _kind: u8) -> *mut u8 {
+        let align = align.max(GC_HEADER_SIZE).max(16);
+        let layout = std::alloc::Layout::from_size_align(size + align, align).unwrap();
+        let base = std::alloc::alloc_zeroed(layout);
+        assert!(!base.is_null());
+        let payload = base.add(align);
+        OWNED.with(|owned| owned.borrow_mut().insert(payload as usize));
+        payload
+    }
+    unsafe extern "C" fn reallocate(_: *mut u8, _: usize) -> *mut u8 {
+        unreachable!("no relocation in this test")
+    }
+    unsafe extern "C" fn collect() -> u64 {
+        0
+    }
+    unsafe extern "C" fn owns(addr: usize) -> u32 {
+        OWNED.with(|owned| u32::from(owned.borrow().contains(&addr)))
+    }
+
+    fn install_host() {
+        let _ = crate::object::js_object_alloc(0, 0);
+        let _ = crate::object::js_get_global_this_builtin_value(b"Object".as_ptr(), 6);
+        install_host_only();
+    }
+
+    /// The real host order: the host heap goes onto an agent whose builtin
+    /// prototypes are not populated; nothing is published.
+    fn install_host_only() {
+        crate::string::reset_native_program_atom_directory();
+        unsafe { std::env::set_var("PERRY_EXPERIMENTAL_EXTERNAL_GC_FOUNDATION", "1") };
+        let table = HostGC {
+            version: 2,
+            size: std::mem::size_of::<HostGC>() as u32,
+            allocate,
+            reallocate,
+            collect,
+            owns_payload: owns,
+        };
+        assert_eq!(unsafe { crate::gc::external::perry_gc_set_host(&table) }, 1);
+    }
+
+    #[test]
+    fn image_cells_are_admitted_with_a_host_heap_installed() {
+        let _image = ImageFixture::take();
+        install_host();
+        assert!(crate::gc::host_active());
+        unsafe {
+            assert!(
+                crate::value::addr_class::try_read_tracked_gc_header_of_type(
+                    object_user(),
+                    GC_TYPE_OBJECT
+                )
+                .is_some()
+            );
+            assert!(
+                crate::value::addr_class::try_read_tracked_gc_header_of_type(
+                    closure_user(),
+                    GC_TYPE_CLOSURE
+                )
+                .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn rest_of_an_image_object_keeps_its_keys_with_a_host_heap_installed() {
+        let _image = ImageFixture::take();
+        install_host();
+        let obj = object_user() as *const ObjectHeader;
+        let exclude = crate::array::js_array_alloc(1);
+        let exclude = crate::array::js_array_push_f64(
+            exclude,
+            f64::from_bits(crate::value::STRING_TAG | key("done") as u64),
+        );
+        let rest = crate::object::js_object_rest(obj, exclude);
+        let keys = unsafe { crate::object::object_keys(rest) };
+        assert_eq!(keys.count(), 1, "the rest keeps `value` and drops `done`");
+        let name = unsafe { keys.get(0) };
+        let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        let bytes = unsafe { crate::string::js_string_key_bytes(name, &mut buf) };
+        assert_eq!(bytes, Some(&b"value"[..]));
+    }
+    fn in_bits(obj: f64, name: &str) -> u64 {
+        let k = f64::from_bits(crate::value::STRING_TAG | key(name) as u64);
+        crate::object::js_in_operator(obj, k).to_bits()
+    }
+    fn image_obj() -> f64 {
+        f64::from_bits(POINTER_TAG | object_user() as u64)
+    }
+
+    #[test]
+    fn in_operator_on_an_image_object_with_a_host_heap_installed() {
+        let _image = ImageFixture::take();
+        install_host();
+        assert_eq!(in_bits(image_obj(), "value"), crate::value::TAG_TRUE);
+        assert_eq!(in_bits(image_obj(), "done"), crate::value::TAG_TRUE);
+        assert_eq!(in_bits(image_obj(), "k"), crate::value::TAG_FALSE);
+        assert_eq!(
+            in_bits(image_obj(), "ontouchstart"),
+            crate::value::TAG_FALSE
+        );
+    }
+
+    #[test]
+    fn missing_numeric_read_of_an_image_object_is_undefined_with_a_host_heap_installed() {
+        let _image = ImageFixture::take();
+        install_host();
+        assert_eq!(get("n"), crate::value::TAG_UNDEFINED);
+        let n = f64::from_bits(get("n"));
+        let zero = crate::value::JSValue::from_bits(0f64.to_bits());
+        let gt =
+            crate::builtins::arithmetic::js_gt(crate::value::JSValue::from_bits(n.to_bits()), zero);
+        assert_eq!(gt.bits(), crate::value::TAG_FALSE);
+    }
+
+    #[test]
+    fn namespace_assignments_then_call_with_a_host_heap_installed() {
+        let _image = ImageFixture::take();
+        install_host();
+        let ns = crate::object::js_object_alloc(0, 0);
+        let f = key("runAndSubscribe");
+        let fval = f64::from_bits(POINTER_TAG | closure_user() as u64);
+        crate::object::js_object_set_field_by_name(ns, f, fval);
+        let got = crate::object::js_object_get_field_by_name(ns, f).bits();
+        assert_eq!(got, fval.to_bits());
+        let nsv = f64::from_bits(POINTER_TAG | ns as u64);
+        assert_eq!(in_bits(nsv, "runAndSubscribe"), crate::value::TAG_TRUE);
+        assert_eq!(in_bits(nsv, "ontouchstart"), crate::value::TAG_FALSE);
+        let key2 = key("runAndSubscribe");
+        assert_eq!(
+            crate::object::js_object_get_field_by_name(ns, key2).bits(),
+            fval.to_bits()
+        );
+    }
+    #[test]
+    fn has_own_property_is_selected_and_called_with_a_host_heap_installed() {
+        let _image = ImageFixture::take();
+        install_host();
+        let plain = crate::object::js_object_alloc(0, 0);
+        let k = f64::from_bits(STRING_TAG | key("a") as u64);
+        crate::object::js_object_set_field_by_name(plain, key("a"), 1.0);
+        let plain = f64::from_bits(POINTER_TAG | plain as u64);
+        let call = |recv: f64, k: f64| unsafe {
+            crate::object::builtin_proto::complete_call(recv, b"hasOwnProperty", &[k]).to_bits()
+        };
+        assert_eq!(call(plain, k), crate::value::TAG_TRUE);
+        let missing = f64::from_bits(STRING_TAG | key("zz") as u64);
+        assert_eq!(call(plain, missing), crate::value::TAG_FALSE);
+        let done = f64::from_bits(STRING_TAG | key("done") as u64);
+        assert_eq!(call(image_obj(), done), crate::value::TAG_TRUE);
+        assert_eq!(call(image_obj(), missing), crate::value::TAG_FALSE);
+    }
+    #[test]
+    fn function_value_inherits_has_own_property_on_a_fresh_host_agent() {
+        let _image = ImageFixture::take();
+        install_host_only();
+        let f = f64::from_bits(POINTER_TAG | closure_user() as u64);
+        let x = f64::from_bits(STRING_TAG | key("x") as u64);
+        let r = unsafe {
+            crate::object::builtin_proto::complete_call(f, b"hasOwnProperty", &[x]).to_bits()
+        };
+        assert_eq!(r, crate::value::TAG_FALSE);
+        let plain = crate::object::js_object_alloc(0, 0);
+        let plain = f64::from_bits(POINTER_TAG | plain as u64);
+        let r = unsafe {
+            crate::object::builtin_proto::complete_call(plain, b"hasOwnProperty", &[x]).to_bits()
+        };
+        assert_eq!(r, crate::value::TAG_FALSE);
+    }
+    #[test]
+    fn class_value_inherits_has_own_property_on_a_fresh_host_agent() {
+        let _image = ImageFixture::take();
+        install_host_only();
+        let class = crate::object::class_value::js_class_value(4242);
+        let k = f64::from_bits(STRING_TAG | key("k") as u64);
+        let r = unsafe {
+            crate::object::builtin_proto::complete_call(class, b"hasOwnProperty", &[k]).to_bits()
+        };
+        assert_eq!(r, crate::value::TAG_FALSE);
+    }
+    // The realm a native host builds: its own %Function.prototype% (family 1)
+    // and %Object.prototype% (family 0), answered by the default-prototype
+    // provider for any owner. Process-wide provider, so only a child process
+    // installs it.
+    #[cfg(feature = "native-host-objects")]
+    thread_local! {
+        static REALM: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+    }
+    #[cfg(feature = "native-host-objects")]
+    extern "C" fn realm_provider(
+        _owner: u64,
+        kind: u32,
+    ) -> crate::object::host_objects::HostObjectResult {
+        let (object, function) = REALM.with(|r| r.get());
+        let bits = match kind {
+            0 => object,
+            1 => function,
+            _ => crate::value::TAG_UNDEFINED,
+        };
+        crate::object::host_objects::HostObjectResult {
+            status: 0,
+            reserved: 0,
+            bits,
+        }
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn base_class_value_inherits_the_host_realm_function_prototype() {
+        const CHILD: &str = "PERRY_R4_BASE_CLASS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "gc::tests::image_cells::under_a_host_heap::base_class_value_inherits_the_host_realm_function_prototype",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "child test failed");
+            return;
+        }
+        let _image = ImageFixture::take();
+        install_host_only();
+        assert!(crate::object::global_this::host_core_intrinsics::perry_host_default_prototype_install_v1(
+            realm_provider
+        ));
+        let object = crate::object::js_object_alloc(0, 0);
+        let function = crate::object::js_object_alloc(0, 0);
+        let object = crate::value::js_nanbox_pointer(object as i64).to_bits();
+        let function = crate::value::js_nanbox_pointer(function as i64).to_bits();
+        REALM.with(|r| r.set((object, function)));
+        let base = crate::object::class_value::js_class_value(4250);
+        let proto = crate::object::js_object_get_prototype_of(base);
+        assert_eq!(
+            proto.to_bits(),
+            function,
+            "a base class inherits the realm's Function.prototype"
+        );
+    }
 }

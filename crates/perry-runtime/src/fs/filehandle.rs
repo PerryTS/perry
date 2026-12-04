@@ -27,7 +27,7 @@ static READABLE_WEB_STREAM_FACTORY: AtomicPtr<()> = AtomicPtr::new(std::ptr::nul
 
 /// Called by `perry-stdlib` when `bundled-streams` is linked. The runtime owns
 /// FileHandle state and fd reads; stdlib owns Web Streams handle allocation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_filehandle_readable_web_stream_factory(
     f: ReadableWebStreamFactory,
 ) {
@@ -1510,9 +1510,7 @@ pub(crate) extern "C" fn filehandle_read_lines_impl(
             let start_for_len = start.unwrap_or(0);
             if end >= start_for_len {
                 let max_len = end.saturating_sub(start_for_len).saturating_add(1);
-                let _ = Read::by_ref(&mut **file)
-                    .take(max_len)
-                    .read_to_end(&mut bytes);
+                let _ = Read::by_ref(file).take(max_len).read_to_end(&mut bytes);
             }
         } else {
             let _ = file.read_to_end(&mut bytes);
@@ -1758,7 +1756,7 @@ pub(crate) fn build_detached_filehandle_object() -> f64 {
 }
 
 /// Build a minimal `fs.promises.FileHandle` object for deterministic parity.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_filehandle_open(path_value: f64, flags_value: f64) -> f64 {
     let fd = js_fs_open_sync(path_value, flags_value) as i32;
     build_filehandle_object(fd)

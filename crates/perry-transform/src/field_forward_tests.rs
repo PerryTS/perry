@@ -71,7 +71,7 @@ fn boxed() -> Class {
 }
 
 fn bind(id: u32, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -83,7 +83,7 @@ fn bind(id: u32, init: Expr) -> Stmt {
 
 /// `let b = new Box()`
 fn owner() -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: B,
         name: "b".into(),
@@ -208,6 +208,7 @@ fn a_use_of_the_owner_in_another_body_keeps_everything() {
 #[test]
 fn a_captured_owner_keeps_everything() {
     let closure = Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 9,
         params: vec![],

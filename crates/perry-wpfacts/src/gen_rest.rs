@@ -10,8 +10,8 @@
 //! - builtin data structures (arrays, maps, sets, promises …): modeled flows;
 //! - everything else fails closed (operands escape, result ⊤).
 
-use crate::gen::{variant_name, Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{variant_name, Fx, Gen};
 use perry_hir::{Expr, Stmt};
 
 #[path = "gen/accessor_descriptor.rs"]
@@ -102,6 +102,24 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// The value of builtin module `m` (`require(m)`, a namespace import
+    /// of it, HIR's `NativeModuleRef`): the namespace object the realm
+    /// declares. `process` (HIR also names it `process.namespace`) is the
+    /// global process object (node: `require("process") ===
+    /// globalThis.process`). node:module's `_cache` reads the program's
+    /// require cache (`loads.rs`). None: no realm declaration names the
+    /// module.
+    pub(crate) fn builtin_module_value(&mut self, m: &str) -> Option<NodeId> {
+        let name = m.strip_prefix("node:").unwrap_or(m);
+        let name = if name == "process.namespace" {
+            "process"
+        } else {
+            name
+        };
+        let t = crate::builtins::builtin_module_tok(&mut self.m, name)?;
+        Some(self.tok_node(t))
+    }
+
     pub(crate) fn expr_rest(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let mi = fx.module;
         // A folded builtin-method node is the call it folds: the compiled
@@ -111,28 +129,10 @@ impl<'a> Gen<'a> {
             return self.folded_call(fx, e, &call);
         }
         match e {
-            Expr::NativeModuleRef(m) => {
-                let name = m.strip_prefix("node:").unwrap_or(m);
-                // The `process` module is the global process object (node:
-                // `require("process") === globalThis.process`); HIR names
-                // the value of `require("process")` and of a namespace
-                // import `process.namespace`.
-                // node:module as a value hands out `Module._cache`.
-                if name == "module" {
-                    let cache = self.m.cjs_cache;
-                    self.to_sink(cache, "node:module names Module._cache");
-                }
-                // A module the realm declares is its namespace object.
-                let name = if name == "process.namespace" {
-                    "process"
-                } else {
-                    name
-                };
-                if let Some(t) = crate::builtins::builtin_module_tok(&mut self.m, name) {
-                    return self.tok_node(t);
-                }
-                self.m.top_val(&format!("native module ref {m}"))
-            }
+            Expr::NativeModuleRef(m) => match self.builtin_module_value(m) {
+                Some(n) => n,
+                None => self.m.top_val(&format!("native module ref {m}")),
+            },
             Expr::NativeMethodCall {
                 module,
                 object,
@@ -140,6 +140,11 @@ impl<'a> Gen<'a> {
                 args,
                 ..
             } => {
+                if let Some(result) =
+                    self.native_language_member_call(fx, module, method, object.as_deref(), args)
+                {
+                    return result;
+                }
                 let o = object.as_ref().map(|o| self.expr(fx, o));
                 // A native step writes its own value binding (the
                 // `LocalSet(value, iteratorStepOutput())` among its
@@ -148,22 +153,52 @@ impl<'a> Gen<'a> {
                     let n = self.tmp("iterout");
                     self.step_out.replace(n)
                 });
+                // An iterator record's source: the GetIterator among this
+                // payload's arguments is the record's payload.
+                if module == "__perry_runtime" && method == "arrayRecordPayload" {
+                    if let Some(Expr::LocalGet(s)) = args.first() {
+                        self.record_sources.insert((mi, *s));
+                    }
+                }
                 let a: Vec<NodeId> = args.iter().map(|x| self.expr(fx, x)).collect();
                 let m0 = module.strip_prefix("node:").unwrap_or(module);
                 // R-HOSTREPORT: `process.on(event, listener)` lowers here (the
                 // HIR's receiver-less `NativeMethodCall` on module `process`).
                 // The runtime calls the listener with what it reports as
                 // uncaught and with the process events
-                // (`process_listener_registered`).
-                if object.is_none()
-                    && m0 == "process"
-                    && matches!(
+                // (`process_listener_registered`). C5: an emitter method of
+                // the process object runs the EventEmitter contract with the
+                // process object as the emitter, as the call of the member's
+                // value does (`process_emitter_call`).
+                let mut process_ret = None;
+                if object.is_none() && m0 == "process" {
+                    let on = matches!(
                         method.as_str(),
                         "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
-                    )
-                {
-                    let (call, _) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
-                    crate::builtins::process_listener_registered(&mut self.m, call);
+                    );
+                    let (call, ret) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
+                    if method == "getBuiltinModule" {
+                        if let Some(Expr::String(specifier)) = args.first() {
+                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret) {
+                                process_ret = Some(ret);
+                            }
+                        }
+                    }
+                    if on {
+                        crate::builtins::process_listener_registered(&mut self.m, call);
+                    }
+                    if crate::builtins::process_emitter_call(&mut self.m, method, call) {
+                        process_ret = Some(ret);
+                    } else if method == "emit" && !self.m.unit_mode {
+                        // `process.emit(e, ..args)`: perry-runtime
+                        // `js_process_emit` (`builtins::process_emit`).
+                        let may_be_error = !matches!(
+                            args.first(),
+                            Some(Expr::String(e)) if e != "error"
+                        );
+                        crate::builtins::process_emit(&mut self.m, call, may_be_error);
+                        process_ret = Some(ret);
+                    }
                 }
                 let key = if m0 == "array"
                     && matches!(method.as_str(), "push_single" | "push_field_single")
@@ -187,6 +222,8 @@ impl<'a> Gen<'a> {
                 }
                 if module == "__perry_borrowed_proof" {
                     self.prim_node(prim::BOOL)
+                } else if let Some(r) = process_ret {
+                    r
                 } else if module == "__perry_runtime" {
                     let r = self.runtime_glue(fx, method, o, a, args);
                     if let Some(p) = outer {
@@ -267,14 +304,18 @@ impl<'a> Gen<'a> {
                     }
                     self.prim_node(prim::NUM)
                 } else if let Some(recv) =
-                    o.filter(|_| perry_hir::folded_call::fs_receiver_dispatch(module, method))
+                    o.filter(|_| perry_hir::folded_call::native_receiver_dispatch(module, method))
                 {
-                    // A folded fs receiver's method no stream arm lowers is
-                    // the runtime dispatch on the receiver value: the method
-                    // call `recv.method(..args)`. The dispatch returns 0 for
-                    // a nullish receiver (no TypeError), reads a member of a
-                    // string or host handle for a call without arguments,
-                    // and gives undefined where it resolves no callee.
+                    // A folded receiver method codegen lowers to the runtime
+                    // dispatch on the receiver value (an fs method no stream
+                    // arm lowers, any async_hooks instance method) is that
+                    // dispatch: the method call `recv.method(..args)`
+                    // (`js_native_call_method_nullsafe`). The dispatch
+                    // returns 0 for a nullish receiver (no TypeError), the
+                    // length of a String for `length` without arguments, and
+                    // undefined where the member it resolves is no callee.
+                    // (Its host-handle property read takes a handle-band
+                    // pointer, which no object token is.)
                     let key = Key::Named(self.m.atom(method));
                     let ret = self.mcall(recv, key, a, vec![]);
                     let num = self.prim_node(prim::NUM);
@@ -286,11 +327,26 @@ impl<'a> Gen<'a> {
                             dst: ret,
                         },
                     );
-                    if args.is_empty() {
-                        let member = self.load(recv, key);
-                        self.m.edge(member, ret);
+                    if args.is_empty() && method == "length" {
+                        self.m.cons(
+                            recv,
+                            Cons::Guard {
+                                test: guard::BOXED_STR,
+                                from: num,
+                                dst: ret,
+                            },
+                        );
                     }
-                    self.m.add_prim(ret, prim::UNDEF);
+                    let member = self.load(recv, key);
+                    let undef = self.prim_node(prim::UNDEF);
+                    self.m.cons(
+                        member,
+                        Cons::Guard {
+                            test: guard::NOT_CALLABLE,
+                            from: undef,
+                            dst: ret,
+                        },
+                    );
                     ret
                 } else if let Some(ctor) = object
                     .is_none()
@@ -319,9 +375,40 @@ impl<'a> Gen<'a> {
                     let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
                     self.m.cons(callee, Cons::Call { call });
                     ret
+                } else if let Some(t) = (object.is_some() && args.is_empty())
+                    .then(|| self.native_getter_callee(module, method))
+                    .flatten()
+                {
+                    // The HIR's fold of the read `recv.k` of a realm data
+                    // getter (`res.body` on a Response): codegen calls the
+                    // getter's runtime body on the receiver, whatever the
+                    // program stored under the key. The call runs the
+                    // getter's declaration, which names no receiver: the
+                    // receiver reaches nothing.
+                    let callee = self.tok_node(t);
+                    let (call, ret) = self.new_call(ThisArg::Undef, vec![], vec![]);
+                    self.m.cons(callee, Cons::Call { call });
+                    ret
+                } else if let Some((recv, t)) = o.zip(
+                    object
+                        .is_some()
+                        .then(|| self.native_method_callee(module, method))
+                        .flatten(),
+                ) {
+                    // The HIR's fold of the call `recv.k(..)` of a realm body
+                    // method (`res.arrayBuffer()` on a Response): codegen
+                    // calls the method's runtime body on the receiver,
+                    // whatever the program stored under the key (it lowers
+                    // no argument: the arguments' own effects are a
+                    // superset). The call runs the method's declaration with
+                    // the receiver as `this`.
+                    let callee = self.tok_node(t);
+                    let (call, ret) = self.new_call(ThisArg::Node(recv), a, vec![]);
+                    self.m.cons(callee, Cons::Call { call });
+                    ret
                 } else {
                     if module == "vm" || module == "node:vm" {
-                        crate::builtins::set_dyn_eval(&mut self.m, "E14 node:vm");
+                        self.interp_site("E14 node:vm");
                     }
                     let why = format!("argument of native module {module}.{method}");
                     for n in o.into_iter().chain(a) {
@@ -422,13 +509,14 @@ impl<'a> Gen<'a> {
                 let n = self.m.node_l("process.argv");
                 self.m.own(n);
                 let argv = self.m.atom("argv");
-                match self.m.process_arrays.iter().find(|a| a.0 == argv) {
-                    Some(&(_, a, _)) => self.m.edge(a, n),
-                    None => {
-                        self.m.add_top(n, |_| "process.argv".into());
-                        self.m.add_prim(n, prim::ALL);
-                    }
-                }
+                // The realm declares `process.argv` a host array of strings
+                // (os.rs `process.argv`, `elements = string`); the manifest
+                // check (`RealmManifest::validate_namespace_values`) fails
+                // the build otherwise.
+                let Some(&(_, a, _)) = self.m.process_arrays.iter().find(|a| a.0 == argv) else {
+                    unreachable!("process.argv: the realm declares it a host string array")
+                };
+                self.m.edge(a, n);
                 n
             }
             // `process.env`: the one object the realm declares (`values =
@@ -470,15 +558,14 @@ impl<'a> Gen<'a> {
             | Expr::RegExpExecGroups
             | Expr::ForInKeys(..)
             | Expr::TaggedTemplateStrings { .. }
-            | Expr::TemplateRaw(..)
-            | Expr::CryptoRandomBytes(..) => {
+            | Expr::TemplateRaw(..) => {
                 // Own keys and enumeration run no lookup; the others read
                 // elements or dispatch through `@@split` / `@@match`.
                 let proto = match e {
                     Expr::ForInKeys(..) => Protocol::OwnKeys,
                     // path.parse(p) ToString's its argument (validated as a
-                    // string); crypto.randomBytes(n) validates a number.
-                    Expr::PathParse(..) | Expr::CryptoRandomBytes(..) => Protocol::ToPrimitive,
+                    // string).
+                    Expr::PathParse(..) => Protocol::ToPrimitive,
                     _ => Protocol::Any,
                 };
                 // The cooked strings of a tagged template are read, not coerced.
@@ -511,19 +598,30 @@ impl<'a> Gen<'a> {
                     );
                     ops.push(v);
                 }
-                let (t, n) = self.bobj(mi, "arraybox");
-                let fa = self.m.field_any(t);
+                // A fresh Array of the keys (CreateArrayFromList, ECMA-262
+                // 7.3.18): an ordinary Array, its elements the keys, no other
+                // own property (rule RP2, `Model::ordinary_arrays`).
+                let fa = self.tmp("ownkeys");
                 // ECMA-262 20.1.2.18 / 20.1.2.10: Strings; 20.1.2.11:
                 // Symbols; 28.1.11 Reflect.ownKeys: both. Rule PK:
-                // getOwnPropertyNames gives the operand's own names.
+                // getOwnPropertyNames gives the operand's own names; rule
+                // EK: Object.keys its own enumerable String keys (7.3.23
+                // EnumerableOwnProperties, the keys `Object.entries` gives).
                 match (e, ops.first()) {
                     (Expr::ObjectGetOwnPropertyNames(..), Some(&o)) => {
                         self.m.cons(o, Cons::OwnNames { dst: fa });
                     }
+                    (Expr::ObjectKeys(..), Some(&o)) => self.m.cons(o, Cons::OwnKeys { dst: fa }),
                     (Expr::ObjectGetOwnPropertySymbols(..), _) => self.m.add_prim(fa, prim::SYMBOL),
-                    (Expr::ReflectOwnKeys(..), _) => self.m.add_prim(fa, prim::STR | prim::SYMBOL),
+                    // P-PROTOKEY: its Strings are reflective keys.
+                    (Expr::ReflectOwnKeys(..), _) => {
+                        self.m.add_prim(fa, prim::SYMBOL);
+                        let set = self.m.reflective_key_strs();
+                        self.m.add_s(fa, &[], prim::STR, set);
+                    }
                     _ => self.m.add_prim(fa, prim::STR),
                 }
+                let n = self.new_ordinary_arr_from(mi, "keys", &[fa]);
                 n
             }
             Expr::NamespacePatched(_) => self.prim_node(prim::BOOL),
@@ -559,7 +657,34 @@ impl<'a> Gen<'a> {
                 let _ = self.expr(fx, event);
                 let h = self.expr(fx, handler);
                 self.to_sink(h, "process event handler (called by the runtime)");
-                self.m.top_val("process event registration result")
+                match e {
+                    // perry-runtime os/os_process_emitter.rs
+                    // `register_process_listener`: every path returns
+                    // `process_namespace_value()`, the process object.
+                    Expr::ProcessOn { .. } | Expr::ProcessOnce { .. } => {
+                        let t = self.m.tok(TokKind::Builtin(BuiltinNs::Process));
+                        self.tok_node(t)
+                    }
+                    // perry-codegen misc_methods.rs: `js_readline_stdin_on`
+                    // is void; the expression is `undefined`.
+                    Expr::ProcessStdinOn { .. } => self.prim_node(prim::UNDEF),
+                    // perry-runtime tty.rs `js_process_stdout_on`: returns
+                    // `js_process_stdout()`: `process.stdout`, or `undefined`
+                    // while no os hook is installed (os_hook_slots.rs).
+                    Expr::ProcessStdoutOn { .. } => {
+                        let t = self.m.tok(TokKind::Builtin(BuiltinNs::Stdout));
+                        let n = self.tok_node(t);
+                        self.m.add_prim(n, prim::UNDEF);
+                        n
+                    }
+                    _ => self.stdin_readline_handle(),
+                }
+            }
+            Expr::ProcessStdinLifecycle(_) => self.stdin_readline_handle(),
+            Expr::ProcessStdinSetRawMode(enabled) => {
+                // The native consumes ToBoolean(enabled).
+                self.expr(fx, enabled);
+                self.stdin_readline_handle()
             }
             Expr::ProcessUptime
             | Expr::ProcessCwd
@@ -577,8 +702,6 @@ impl<'a> Gen<'a> {
             | Expr::ProcessPosixCredential(..)
             | Expr::ProcessTitle
             | Expr::ProcessSetTitle(..)
-            | Expr::ProcessStdinSetRawMode(..)
-            | Expr::ProcessStdinLifecycle(..)
             | Expr::ProcessStdinIsTTY
             | Expr::ProcessStdoutIsTTY
             | Expr::ProcessStderrIsTTY
@@ -600,11 +723,6 @@ impl<'a> Gen<'a> {
             | Expr::PathMatchesGlob(..)
             | Expr::PathResolveJoin(..)
             | Expr::PathWin32Join(..)
-            | Expr::ObjectIsFrozen(..)
-            | Expr::ObjectIsSealed(..)
-            | Expr::ObjectIsExtensible(..)
-            | Expr::ReflectIsExtensible(..)
-            | Expr::SymbolFor(..)
             | Expr::SymbolKeyFor(..)
             | Expr::SymbolDescription(..)
             | Expr::RegExpEscape(..)
@@ -656,8 +774,33 @@ impl<'a> Gen<'a> {
                     Protocol::ToPrimitive,
                 )
             }
+            // Rule SYMKEY-VAL: `Symbol.for(key)` is a Symbol (ECMA-262
+            // 20.4.2.2: ToString(key), then the registry's Symbol for that
+            // String, made if absent), and a well-known symbol is one; the
+            // operand is converted as above, and the result is no String.
+            Expr::SymbolFor(..) | Expr::WellKnownSymbol(..) => self.prim_kids(
+                fx,
+                e,
+                prim::SYMBOL,
+                "primitive builtin operand",
+                Protocol::ToPrimitive,
+            ),
             // `Symbol(d)` is a Symbol (ECMA-262 20.4.1.1: ToString of `d`
             // unless undefined).
+            // Rule PXINV: [[IsExtensible]] of the operand (20.1.2.16,
+            // 28.1.10), and for isFrozen / isSealed TestIntegrityLevel
+            // (7.3.16): [[OwnPropertyKeys]] and [[GetOwnProperty]] of each
+            // key. A primitive operand answers without any (Reflect's
+            // throws a TypeError); nothing is converted.
+            Expr::ObjectIsFrozen(x)
+            | Expr::ObjectIsSealed(x)
+            | Expr::ObjectIsExtensible(x)
+            | Expr::ReflectIsExtensible(x) => {
+                let o = self.expr(fx, x);
+                let integrity = matches!(e, Expr::ObjectIsFrozen(..) | Expr::ObjectIsSealed(..));
+                crate::builtins::is_extensible_ops(&mut self.m, o, integrity);
+                self.prim_node(prim::BOOL)
+            }
             Expr::SymbolNew(..) => self.prim_kids(
                 fx,
                 e,
@@ -738,6 +881,14 @@ impl<'a> Gen<'a> {
                 self.declared_member_call(fx, member, &[path])
                     .expect("an fs path member is declared at its runtime body")
             }
+            // `crypto.randomBytes(size)` the HIR names directly: codegen calls
+            // `js_crypto_random_bytes_buffer`, the body of the member's
+            // one-argument form, whose effects are declared at the runtime
+            // body its dispatch arm calls. The HIR variant is that member's
+            // call.
+            Expr::CryptoRandomBytes(size) => self
+                .declared_member_call(fx, "node:crypto.randomBytes", &[size])
+                .expect("crypto.randomBytes is declared at its runtime body"),
             Expr::MapClear(map) => {
                 let recv = self.expr(fx, map);
                 let name = self.m.atom("clear");
@@ -1149,8 +1300,6 @@ impl<'a> Gen<'a> {
             | Expr::JsNew { .. }
             | Expr::JsNewFromHandle { .. }
             | Expr::JsCreateCallback { .. }
-            | Expr::ProxyApply { .. }
-            | Expr::ProxyConstruct { .. }
             | Expr::ReflectDefineMetadata { .. }
             | Expr::ReflectGetMetadata { .. }
             | Expr::ReflectGetOwnMetadata { .. }
@@ -1297,6 +1446,8 @@ impl<'a> Gen<'a> {
             | Expr::ProxySet { .. }
             | Expr::ProxyHas { .. }
             | Expr::ProxyDelete { .. }
+            | Expr::ProxyApply { .. }
+            | Expr::ProxyConstruct { .. }
             | Expr::ProxyRevocable { .. }
             | Expr::ReflectGet { .. }
             | Expr::ReflectSet { .. }

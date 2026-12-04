@@ -46,16 +46,63 @@ fn stamp_self_constructions(ctx: &mut LoweringContext, class_name: &str, body: &
         closure_free_exprs_of_stmt(stmt, &mut |e| found = found || has_self_new(e, class_name));
         found
     }
+    fn self_new_offset(expr: &Expr, class_name: &str) -> Option<u32> {
+        if matches!(expr, Expr::ClassEnvStamp { .. }) {
+            return None;
+        }
+        if let Expr::New {
+            class_name: cn,
+            byte_offset,
+            ..
+        } = expr
+        {
+            if cn == class_name && *byte_offset != 0 {
+                return Some(*byte_offset);
+            }
+        }
+        if let Expr::Closure { body, .. } = expr {
+            return body.iter().find_map(|s| stmt_self_new_offset(s, class_name));
+        }
+        let mut found = None;
+        crate::walker::walk_expr_children(expr, &mut |child| {
+            if found.is_none() {
+                found = self_new_offset(child, class_name);
+            }
+        });
+        found
+    }
+    fn stmt_self_new_offset(stmt: &Stmt, class_name: &str) -> Option<u32> {
+        let mut found = None;
+        closure_free_exprs_of_stmt(stmt, &mut |e| {
+            if found.is_none() {
+                found = self_new_offset(e, class_name);
+            }
+        });
+        found
+    }
     if !body.iter().any(|s| stmt_has_self_new(s, class_name)) {
         return;
     }
     let eval_id = ctx.fresh_local();
+    // The hoisted evaluation stands for the self-constructions it feeds: its
+    // declaration takes the first one's source position (`new`).
+    if let Some(o) = body
+        .iter()
+        .find_map(|s| stmt_self_new_offset(s, class_name))
+    {
+        ctx.local_source_spans
+            .entry(eval_id)
+            .or_insert(LocalSourceSpan {
+                start: o,
+                end: o + 3,
+            });
+    }
     for stmt in body.iter_mut() {
         stamp_self_new_stmt(stmt, class_name, eval_id);
     }
     body.insert(
         0,
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: eval_id,
             name: "__perry_class_env_evaluation".to_string(),
@@ -611,7 +658,7 @@ pub fn synthesize_class_captures(
                     prefer_fallback: true,
                 }
             };
-            prologue.push(Stmt::Let {
+            prologue.push(Stmt::Let { lexical: false,
                 byte_offset: class_offset,
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -744,7 +791,7 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let {
+            prologue.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -792,7 +839,7 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let {
+            prologue.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -844,7 +891,7 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let {
+            prologue.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -1121,6 +1168,26 @@ pub fn synthesize_class_captures(
         for (i, stmt) in assignment_stmts.iter().cloned().enumerate() {
             ctor.body.insert(early_insert_at + i, stmt);
         }
+        // The early stash adds the capture keys ahead of every constructor
+        // store: their fields go where the stash runs, after the field
+        // definitions and before the constructor-store reservations
+        // (`settle_reservations` orders a capture with the definitions), so
+        // the class's key order is the order construction adds the keys in.
+        let (caps, rest): (Vec<ClassField>, Vec<ClassField>) = std::mem::take(fields)
+            .into_iter()
+            .partition(|f| f.origin.is_capture() && f.key_expr.is_none() && f.init.is_none());
+        let at = rest
+            .iter()
+            .position(|f| {
+                matches!(
+                    f.origin,
+                    crate::ClassFieldOrigin::ConstructorStore | crate::ClassFieldOrigin::Declared
+                )
+            })
+            .unwrap_or(rest.len());
+        let mut rest = rest;
+        rest.splice(at..at, caps);
+        *fields = rest;
     }
     insert_stashes_before_returns(&mut ctor.body, &late_stashes);
     for stmt in late_stashes {
@@ -1402,6 +1469,38 @@ pub(crate) fn append_new_args_expr(
     crate::walker::walk_expr_children_mut(expr, &mut |child| {
         append_new_args_expr(child, class_name, cap_args, skip_if_present)
     });
+}
+
+/// The end-of-body append of a capturing class's outer ids to the `new
+/// <class_name>(…)` sites of its declaring body. A static field initializer
+/// is code of that body (it keeps the outer ids, it is no member), and its
+/// expression stands twice: in the body, where the class evaluation runs it,
+/// and in the class's own `static_fields`, the one definition of each closure
+/// it creates. Both receive the same appends, so a closure in it has one
+/// capture layout.
+pub(crate) fn append_new_args_in_declaring_body(
+    ctx: &mut LoweringContext,
+    body: &mut [Stmt],
+    class_name: &str,
+    cap_args: &[(LocalId, LocalId)],
+) {
+    for stmt in body.iter_mut() {
+        append_new_args_stmt(stmt, class_name, cap_args, true);
+    }
+    let Some(class) = ctx
+        .pending_classes
+        .iter_mut()
+        .find(|c| c.name == class_name)
+    else {
+        return;
+    };
+    for init in class
+        .static_fields
+        .iter_mut()
+        .filter_map(|f| f.init.as_mut())
+    {
+        append_new_args_expr(init, class_name, cap_args, true);
+    }
 }
 
 /// Statement-level driver for [`append_new_args_expr`].

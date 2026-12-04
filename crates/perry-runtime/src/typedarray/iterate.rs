@@ -44,6 +44,9 @@ pub(super) struct CallbackLoop<'s> {
     /// value of the loop unrooted so its witness can tell the difference.
     callback: Option<crate::gc::RuntimeHandle<'s>>,
     unrooted_callback: *const ClosureHeader,
+    /// A host heap reports abrupt completions as values: chosen once per loop.
+    #[cfg(feature = "native-host-objects")]
+    host_callbacks: bool,
 }
 
 #[cfg(test)]
@@ -87,6 +90,8 @@ impl<'s> CallbackLoop<'s> {
             this_arg: scope.root_nanbox_f64(this_arg),
             callback: rooted.then(|| scope.root_raw_const_ptr(callback)),
             unrooted_callback: callback,
+            #[cfg(feature = "native-host-objects")]
+            host_callbacks: crate::gc::host_active(),
         }
     }
 
@@ -107,6 +112,17 @@ impl<'s> CallbackLoop<'s> {
 
     /// `cb(v, i, receiver)` with the callback's CURRENT address.
     pub(super) fn call3(&self, site: &crate::closure::DirectCall3, v: f64, i: usize) -> f64 {
+        #[cfg(feature = "native-host-objects")]
+        if self.host_callbacks {
+            return match crate::object::global_this::host_collection_intrinsics::invoke_callback(
+                crate::value::js_nanbox_pointer(self.current() as i64),
+                self.this_arg.get_nanbox_f64(),
+                &[v, i as f64, self.recv],
+            ) {
+                Ok(v) => v,
+                Err(e) => crate::exception::throw_open(e),
+            };
+        }
         site.call(
             self.current(),
             crate::closure::JsThis::from_f64(self.this_arg.get_nanbox_f64()),
@@ -124,6 +140,17 @@ impl<'s> CallbackLoop<'s> {
         v: f64,
         i: usize,
     ) -> f64 {
+        #[cfg(feature = "native-host-objects")]
+        if self.host_callbacks {
+            return match crate::object::global_this::host_collection_intrinsics::invoke_callback(
+                crate::value::js_nanbox_pointer(self.current() as i64),
+                self.this_arg.get_nanbox_f64(),
+                &[acc, v, i as f64, self.recv],
+            ) {
+                Ok(v) => v,
+                Err(e) => crate::exception::throw_open(e),
+            };
+        }
         site.call(
             self.current(),
             crate::closure::JsThis::from_f64(self.this_arg.get_nanbox_f64()),
@@ -138,7 +165,7 @@ impl<'s> CallbackLoop<'s> {
 /// `ta.map(cb)` — returns a NEW TypedArray of the SAME kind (per spec, not a
 /// plain Array). Each result is coerced back to the element type via the same
 /// `jsvalue_to_f64` path `ta[i] = v` uses.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_map(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -186,7 +213,7 @@ pub(crate) fn typed_array_map_this(
 
 /// `ta.filter(cb)` — returns a NEW TypedArray of the SAME kind holding the
 /// elements for which `cb` returned truthy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_filter(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -237,7 +264,7 @@ pub(crate) fn typed_array_filter_this(
 }
 
 /// `ta.every(cb)` — NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_every(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -275,7 +302,7 @@ pub(crate) fn typed_array_every_this(
 }
 
 /// `ta.some(cb)` — NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_some(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -313,7 +340,7 @@ pub(crate) fn typed_array_some_this(
 }
 
 /// `ta.forEach(cb)` — returns undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_for_each(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -347,7 +374,7 @@ pub(crate) fn typed_array_for_each_this(
 }
 
 /// `ta.find(cb)` — first element for which `cb` is truthy, else undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_find(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -385,7 +412,7 @@ pub(crate) fn typed_array_find_this(
 }
 
 /// `ta.findIndex(cb)` — first matching index as plain f64, else -1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_find_index(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -427,7 +454,7 @@ pub(crate) fn typed_array_find_index_this(
 /// `(accumulator, currentValue, currentIndex, array)`. Throws
 /// `TypeError: Reduce of empty array with no initial value` when the typed
 /// array is empty and no initial value was provided. Issue #2799.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_reduce(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,
@@ -481,7 +508,7 @@ pub extern "C" fn js_typed_array_reduce(
 
 /// `ta.reduceRight(cb, initial?)` — accumulate right→left. Same reducer
 /// contract as `js_typed_array_reduce`. Issue #2799.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_reduce_right(
     ta: *const TypedArrayHeader,
     callback: *const ClosureHeader,

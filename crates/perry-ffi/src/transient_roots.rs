@@ -15,7 +15,7 @@
 //! depth, and the runtime's JS-exception savepoints restore the stack across
 //! throws that skip Rust frames.
 
-extern "C" {
+unsafe extern "C" {
     fn js_ffi_root_scope_enter() -> usize;
     fn js_ffi_root_push_heap_addr(addr: u64) -> usize;
     fn js_ffi_root_get_heap_addr(index: usize) -> u64;

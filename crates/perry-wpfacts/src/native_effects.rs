@@ -10,6 +10,34 @@ pub fn realm() -> &'static [RealmEntry] {
     perry_realm_table::REALM
 }
 
+/// Does the realm declare native callable `e` a constructor (IsConstructor,
+/// ECMA-262 7.2.4)? A `kind = constructor` declaration is one. A bound native
+/// (`provider = bound_method`) is one exactly when its declaration holds an
+/// own `prototype` key: its birth gives it that key with [[Construct]], and a
+/// native-module export the runtime's `native_nonconstructors` lists (or one
+/// declared `constructable = false`) has neither (`realm_native::method`).
+/// `vm.Script`, `fs.readFileSync` (node's plain functions) are constructors.
+pub fn constructible(e: &RealmEntry) -> bool {
+    use perry_hir::realm_manifest::RealmKind;
+    match e.kind {
+        RealmKind::Constructor => true,
+        RealmKind::Method => own_key_order(e.facts).any(|k| k == "prototype"),
+        _ => false,
+    }
+}
+
+/// The declaration's `own_key_order` (its serialized facts): the string keys.
+fn own_key_order(facts: &str) -> impl Iterator<Item = &str> {
+    const AT: &str = "\"own_key_order\":[";
+    let list = facts
+        .find(AT)
+        .map(|i| &facts[i + AT.len()..])
+        .and_then(|rest| rest.split_once(']'))
+        .map_or("", |(list, _)| list);
+    list.split(',')
+        .filter_map(|k| k.strip_prefix('"')?.strip_suffix('"'))
+}
+
 /// Does the realm declare, at the definition of native `name`, that its
 /// algorithm never reads its `this` value (`this = ignored`)?
 pub fn this_ignored(name: &str) -> bool {
@@ -21,6 +49,28 @@ pub fn this_ignored(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use perry_hir::realm_manifest::{RealmEffect, RealmOperand, RealmSlotRoot};
+
+    /// node: `new vm.Script(src)` and `new fs.readFileSync(p)` construct
+    /// (both are plain functions with an own `prototype`); `assert.rejects`
+    /// (an async function, `native_nonconstructors`) and `module.isBuiltin`
+    /// (`constructable = false`) do not.
+    #[test]
+    fn a_bound_native_with_an_own_prototype_is_a_constructor() {
+        let ctor = |n: &str| {
+            super::constructible(
+                super::realm()
+                    .iter()
+                    .find(|e| e.name == n)
+                    .unwrap_or_else(|| panic!("{n} is a realm native")),
+            )
+        };
+        assert!(ctor("node:vm.Script"));
+        assert!(ctor("node:fs.readFileSync"));
+        assert!(ctor("node:net.Socket"));
+        assert!(!ctor("node:assert.rejects"));
+        assert!(!ctor("node:module.isBuiltin"));
+        assert!(!ctor("Array.prototype.filter"));
+    }
 
     #[test]
     fn a_declared_native_reaches_the_solver_with_its_effects() {

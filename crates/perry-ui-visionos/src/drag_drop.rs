@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::rc::Rc;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -385,7 +385,7 @@ unsafe fn ensure_drag_interaction(view: *mut AnyObject) {
 
 // --- FFI ---------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
     let Some(ptr) = view_ptr(widget) else { return };
     DROP_CB.with(|m| {
@@ -394,7 +394,7 @@ pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
     unsafe { ensure_drop_interaction(ptr) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
     let Some(ptr) = view_ptr(widget) else { return };
     DRAG_TEXT.with(|m| {
@@ -403,7 +403,7 @@ pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
     unsafe { ensure_drag_interaction(ptr) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
     let Some(ptr) = view_ptr(widget) else { return };
     DRAG_FILE.with(|m| {
@@ -412,7 +412,7 @@ pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
     unsafe { ensure_drag_interaction(ptr) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
     let Some(ptr) = view_ptr(widget) else { return };
     DRAG_URL.with(|m| {

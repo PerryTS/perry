@@ -19,8 +19,8 @@
 //! the consuming test must catch. The dump (`PERRY_FACTS_DUMP`) prints one
 //! `# booleans` line per local and per field the fact holds for.
 
-use crate::gen::Gen;
 use crate::model::{prim, Model, NodeId};
+use crate::r#gen::Gen;
 
 /// `PERRY_FACTS_BOOLEANS=0` turns the fact off.
 pub fn enabled() -> bool {

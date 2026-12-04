@@ -121,6 +121,8 @@ mod html;
 mod intern;
 mod io;
 mod iter_object;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use iter_object::string_values_iter_with_prototype;
 mod locale;
 pub(crate) mod normalize_hooked;
 mod pad;
@@ -137,10 +139,16 @@ mod split;
 pub(crate) mod suffix_cursor;
 pub(crate) mod trim_cache;
 mod utf16_count;
+#[cfg(test)]
+mod utf8_if_valid_tests;
 pub(crate) mod wtf8;
 
 #[cfg(test)]
+mod append_holders_tests;
+#[cfg(test)]
 mod case_tests;
+#[cfg(test)]
+mod length_cap_tests;
 #[cfg(test)]
 mod number_to_string_box_tests;
 #[cfg(test)]
@@ -163,6 +171,8 @@ mod tests_wtf8_collation;
 
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
+pub(crate) use alloc::js_string_from_utf8_if_valid;
+pub(crate) use alloc::addref_heap_string_bits;
 pub use alloc::{
     js_string_addref, js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
     js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,
@@ -185,8 +195,8 @@ pub use char_ops::{
 #[cfg(test)]
 pub(crate) use char_ops::test_utf16_index_entries;
 pub(crate) use char_ops::{
-    prune_dead_utf16_indexes, scan_utf16_index_roots_mut, string_from_code_unit,
-    string_property_get_canonical,
+    js_string_from_char_code_values, js_string_from_code_point_values, prune_dead_utf16_indexes,
+    scan_utf16_index_roots_mut, string_from_code_unit, string_property_get_canonical,
 };
 pub use compare::{
     js_string_compare, js_string_ends_with, js_string_ends_with_at, js_string_equals,
@@ -261,12 +271,13 @@ pub(crate) use intern::existing_property_atom_of_value;
 pub use intern::js_string_intern;
 pub use intern::js_string_pool_atom;
 pub(crate) use intern::property_atom_from_bytes;
+pub(crate) use intern::static_key_atom;
 #[cfg(test)]
 pub(crate) use intern::test_evict_interned;
 pub(crate) use intern::IMAGE_ATOM_FLAGS;
 pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::{
-    atom_colour, atom_for_key, atom_lookup, reserve_static_atoms, seed_static_atom, set_atom_colour,
+    agent_atoms_born, atom_colour, atom_for_key, atom_lookup, set_atom_colour,
 };
 #[cfg(test)]
 pub(crate) use intern::{test_clear_intern_table, test_init_string_bytes, test_intern_slot_ptr};
@@ -368,7 +379,7 @@ pub(crate) unsafe fn mark_wtf8_validated(s: *mut StringHeader) {
 
 /// A static empty string that can be used as a safe fallback for null pointers.
 /// Has utf16_len=0, byte_len=0, capacity=0, refcount=0, flags=WTF8_VALIDATED (shared).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_EMPTY_STRING: StringHeader = StringHeader {
     utf16_len: 0,
     byte_len: 0,
@@ -378,7 +389,7 @@ pub static PERRY_EMPTY_STRING: StringHeader = StringHeader {
 };
 
 /// Get a pointer to the static empty string (for codegen null guards).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_empty_string() -> *const StringHeader {
     &PERRY_EMPTY_STRING as *const StringHeader
 }
@@ -593,7 +604,7 @@ const _: () = STRING_HEADER_ABI_MATCHES_CODEGEN;
 ///
 /// * 1 — `{utf16_len, byte_len, capacity, refcount, flags}`, 20 bytes; the
 ///   byte payload begins immediately after the header.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_string_header_abi_revision() -> u32 {
     1
 }
@@ -838,10 +849,19 @@ pub(crate) fn json_leaf_prefers_arena(capacity: u32) -> bool {
 pub(crate) const MAX_STRING_LENGTH: usize = 536_870_888;
 
 /// Throw the common V8-compatible error used by exact-size string builders.
+#[cold]
+#[inline(never)]
 pub(crate) fn throw_invalid_string_length() -> ! {
+    crate::exception::throw_core(invalid_string_length_error())
+}
+
+/// The `RangeError: Invalid string length` value, for a path that rejects a
+/// promise with it or must release Rust-owned buffers before it throws.
+#[cold]
+pub(crate) fn invalid_string_length_error() -> crate::error::CoreError {
     let message = "Invalid string length";
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::range_error(msg))
+    crate::error::CoreError::range_error(msg)
 }
 
 /// [`string_storage_alloc`] with **no collection point**: `Some` means the
@@ -962,6 +982,49 @@ pub(crate) unsafe fn init_string_header(
         & (STRING_FLAG_HAS_LONE_SURROGATES
             | STRING_FLAG_JSON_ESCAPE_FREE
             | STRING_FLAG_WTF8_VALIDATED);
+    // Every heap string is born here, so this one check bounds `.length` of
+    // every string a program can observe. It runs after the header is
+    // written: the unreachable block stays a well-formed string for any heap
+    // walk. The only direct header writers (in-place appends, join) check
+    // before they write.
+    check_string_length(utf16_len as usize);
+}
+
+/// Node's `Error [ERR_STRING_TOO_LONG]`: a byte decode (`Buffer#toString`,
+/// `TextDecoder#decode`) whose result would exceed [`MAX_STRING_LENGTH`].
+/// Node refuses it before any string exists, with a plain `Error`, not the
+/// `RangeError` string operations throw. A JS throw skips Rust drops, so
+/// callers throw only once no Rust owner (decoded `String`, byte lease) is
+/// pending.
+#[cold]
+#[inline(never)]
+pub(crate) fn throw_string_too_long() -> ! {
+    crate::exception::throw_core(string_too_long_error())
+}
+
+/// The `Error [ERR_STRING_TOO_LONG]` value of [`throw_string_too_long`], for
+/// a reader that rejects its promise with it (`Blob#text`).
+#[cold]
+pub(crate) fn string_too_long_error() -> crate::error::CoreError {
+    let message = "Cannot create a string longer than 0x1fffffe8 characters";
+    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    crate::node_submodules::register_error_code_pub(msg, "ERR_STRING_TOO_LONG");
+    crate::error::CoreError::error(msg)
+}
+
+/// Whether decoded text `s` is longer than [`MAX_STRING_LENGTH`] UTF-16
+/// units. Units never exceed UTF-8 bytes, so only text this long is counted.
+pub(crate) fn decoded_text_over_limit(s: &str) -> bool {
+    s.len() > MAX_STRING_LENGTH && s.encode_utf16().count() > MAX_STRING_LENGTH
+}
+
+/// Throw node's `RangeError: Invalid string length` when a string of
+/// `utf16_len` code units would exceed [`MAX_STRING_LENGTH`].
+#[inline(always)]
+pub(crate) fn check_string_length(utf16_len: usize) {
+    if utf16_len > MAX_STRING_LENGTH {
+        throw_invalid_string_length();
+    }
 }
 
 #[inline]
@@ -1391,6 +1454,8 @@ pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
 };
+#[cfg(feature = "external-gc")]
+pub(crate) use intern::{native_program_atom_directory_is_empty, reset_native_program_atom_directory};
 pub(crate) use intern::{
     key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom, short_key_atom_indexed,
     KEY_WORD_MIN,

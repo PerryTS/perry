@@ -9,7 +9,7 @@
 //! coerces rather than throwing on non-string input (`toUSVString(123) === "123"`).
 
 /// `util.toUSVString(value)` → string with lone surrogates replaced by U+FFFD.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_to_usv_string(value: f64) -> f64 {
     // ToString(value): reuse the runtime's canonical coercion (-> *mut StringHeader).
     let str_ptr = crate::value::js_jsvalue_to_string(value);

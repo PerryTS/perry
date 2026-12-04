@@ -3,7 +3,7 @@
 //! Split out of `worker_threads.rs` to keep that file under the 2000-line lint
 //! cap (`scripts/check_file_size.sh`). Items are moved verbatim;
 //! `deliver_parent_port_message` / `start_stdin_reader` are widened to
-//! `pub(super)` and the two `#[no_mangle]` entry points are re-exported from
+//! `pub(super)` and the two `#[unsafe(no_mangle)]` entry points are re-exported from
 //! the parent module so `crate::worker_threads::js_worker_threads_*_pending`
 //! keeps resolving.
 
@@ -68,7 +68,7 @@ pub(super) fn start_stdin_reader() {
 
 /// Process pending messages - called from main thread event loop
 /// Returns number of messages processed
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_process_pending() -> i32 {
     let mut processed = 0;
 
@@ -210,7 +210,7 @@ pub(super) fn ensure_parent_event_retire_hook() {
 }
 
 /// Check if worker_threads has pending work (stdin reader active)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_has_pending() -> i32 {
     let started = STDIN_READER_STARTED.with(|s| *s.borrow());
     let eof = STDIN_EOF.with(|eof| *eof.borrow());

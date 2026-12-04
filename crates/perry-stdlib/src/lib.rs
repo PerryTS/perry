@@ -19,7 +19,7 @@
 #![feature(used_with_arg)]
 // `common::wrapper_imports`: weak defaults for the wrapper archives' symbols.
 #![cfg_attr(any(target_env = "msvc", target_os = "android"), feature(linkage))]
-// Re-export the updater crate so its #[no_mangle] FFI symbols are
+// Re-export the updater crate so its #[unsafe(no_mangle)] FFI symbols are
 // retained in libperry_stdlib.a (Cargo would otherwise drop unused
 // rlib deps during the staticlib bundle step).
 pub use perry_updater;
@@ -137,7 +137,7 @@ mod bun_server_bridge_absent {
 
     /// No Web Fetch in this build, so no `Response` registry to snapshot from.
     /// Matches the real symbol's own not-found return (`null_mut`).
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_bun_http_response_snapshot_json(
         _response_handle: f64,
     ) -> *mut StringHeader {
@@ -145,7 +145,7 @@ mod bun_server_bridge_absent {
     }
 
     /// Mirrors the real bridge's failure return for an unusable snapshot.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub unsafe extern "C" fn js_bun_http_request_from_json(
         _snapshot_ptr: *const StringHeader,
     ) -> f64 {
@@ -233,12 +233,12 @@ pub use bun_sql::*;
 // (this stub is `#[cfg(not(...))]`'d out to avoid duplicate symbols).
 // Refs #1022.
 #[cfg(not(feature = "database-sqlite"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_is_db_handle(_handle: i64) -> i32 {
     0
 }
 #[cfg(not(feature = "database-sqlite"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_is_stmt_handle(_handle: i64) -> i32 {
     0
 }
@@ -304,11 +304,11 @@ pub use sharp::*;
 // `js_cron_timer_has_pending` every iteration regardless of whether a
 // program uses cron at all, so they must always resolve to something —
 // now always this 0-returning stub.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cron_timer_tick() -> i32 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cron_timer_has_pending() -> i32 {
     0
 }

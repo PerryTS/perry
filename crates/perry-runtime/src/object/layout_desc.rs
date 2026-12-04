@@ -37,7 +37,7 @@ mod define_field;
 pub(crate) mod methods;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 use crate::string::StringHeader;
-pub(crate) use define_field::family_define_field;
+pub(crate) use define_field::{family_define_field, DefinedFill};
 use define_field::family_define_own;
 
 /// Bit 30 of the layout word: THE shadow bit (object model §3.6, §6a). One
@@ -454,10 +454,10 @@ pub(crate) unsafe fn load_layout_id(desc: *const PerryLayoutDesc) -> u32 {
 const SENTINEL_FAMILY: u32 = u32::MAX;
 
 macro_rules! section_sentinel {
-    ($name:ident, $ty:ty, $init:expr, $elf:literal, $mach:literal, $win:literal) => {
+    ($name:ident, $ty:ty, $init:expr_2021, $elf:literal, $mach:literal, $win:literal) => {
         section_sentinel!(@storage [mut], $name, $ty, $init, $elf, $mach, $win);
     };
-    (@atom $name:ident, $ty:ty, $init:expr, $elf:literal, $mach:literal, $win:literal) => {
+    (@atom $name:ident, $ty:ty, $init:expr_2021, $elf:literal, $mach:literal, $win:literal) => {
         // COFF splits read-only and writable inputs even with the same section
         // name. Atoms are immutable; match the runtime and emitted records.
         #[cfg(target_os = "windows")]
@@ -465,15 +465,15 @@ macro_rules! section_sentinel {
         #[cfg(not(target_os = "windows"))]
         section_sentinel!(@storage [mut], $name, $ty, $init, $elf, $mach, $win);
     };
-    (@storage [$($mutable:tt)*], $name:ident, $ty:ty, $init:expr, $elf:literal, $mach:literal, $win:literal) => {
+    (@storage [$($mutable:tt)*], $name:ident, $ty:ty, $init:expr_2021, $elf:literal, $mach:literal, $win:literal) => {
         // Always create the section (programs without layouts, Rust tests):
         // `used(linker)` keeps it, and `bounds` references it.
         #[used(linker)]
-        #[cfg_attr(target_vendor = "apple", link_section = $mach)]
-        #[cfg_attr(target_os = "windows", link_section = $win)]
+        #[cfg_attr(target_vendor = "apple", unsafe(link_section = $mach))]
+        #[cfg_attr(target_os = "windows", unsafe(link_section = $win))]
         #[cfg_attr(
             not(any(target_vendor = "apple", target_os = "windows")),
-            link_section = $elf
+            unsafe(link_section = $elf)
         )]
         static $($mutable)* $name: $ty = $init;
     };
@@ -525,22 +525,22 @@ section_sentinel!(
 
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perrylay$a"]
+#[unsafe(link_section = ".perrylay$a")]
 // COFF groups sections by their writable characteristic before sorting the
 // $ suffix. Match the mutable descriptors in .perrylay$m, or these bounds
 // delimit a separate read-only section and registration misses every layout.
 static mut LAYOUT_START: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perrylay$z"]
+#[unsafe(link_section = ".perrylay$z")]
 static mut LAYOUT_END: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perryatm$a"]
+#[unsafe(link_section = ".perryatm$a")]
 static ATOM_START: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perryatm$z"]
+#[unsafe(link_section = ".perryatm$z")]
 static ATOM_END: [u64; 1] = [0];
 
 /// (start, end) of the layout section.
@@ -640,7 +640,6 @@ mod atoms;
     all(test, target_os = "windows")
 ))]
 use atoms::atom_bounds;
-#[cfg(test)]
 pub(crate) use atoms::image_atoms;
 pub use atoms::StaticAtom;
 pub(crate) use atoms::{atom_bytes, coloured_atoms, seed_static_atoms, shadow_name_descriptor};
@@ -675,7 +674,7 @@ pub(crate) use registration::register_static_layouts_in;
 /// # Safety
 /// `desc` is a registered descriptor of this program.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_alloc_layout(desc: *const PerryLayoutDesc) -> *mut ObjectHeader {
     unsafe { perry_alloc_layout_body(desc, None) }
 }
@@ -687,7 +686,7 @@ pub unsafe extern "C" fn perry_alloc_layout(desc: *const PerryLayoutDesc) -> *mu
 /// what lets it offer.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[unsafe(naked)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_alloc_layout(desc: *const PerryLayoutDesc) -> *mut ObjectHeader {
     crate::gc::offering_entry_asm!(1, perry_alloc_layout_from)
 }
@@ -762,11 +761,14 @@ unsafe fn alloc_layout_object_offering(
 }
 
 /// An arguments object (kinds 13/14) on `desc`: the layout's three named
-/// slots and the elements after them, `physical_slots` in all, every slot the
-/// hole, in one allocation. Can collect.
+/// slots and the elements after them, `physical_slots` in all, in one
+/// allocation. The slots are NOT initialized: the caller writes every one of
+/// them before its next collection point (the birth writes `length`,
+/// `callee`, @@iterator and each element exactly once). Can collect.
 ///
 /// # Safety
-/// `desc` is `runtime_layouts::ARGUMENTS` or `ARGUMENTS_STRICT`.
+/// `desc` is `runtime_layouts::ARGUMENTS` or `ARGUMENTS_STRICT`; the caller
+/// writes all `physical_slots` slots before anything can allocate.
 pub(crate) unsafe fn alloc_arguments_layout(
     desc: *const PerryLayoutDesc,
     physical_slots: usize,
@@ -775,7 +777,17 @@ pub(crate) unsafe fn alloc_arguments_layout(
         eprintln!("Perry internal error: arguments layout is not registered");
         std::process::abort();
     };
-    alloc_layout_object_sized(&*desc, LayoutWord(id), physical_slots)
+    let size = super::header::meta_form_alloc_bytes(physical_slots);
+    let obj =
+        crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT).cast::<ObjectHeader>();
+    // No hole fill (`slots` 0): the caller initializes every slot.
+    finish_layout_object(
+        obj,
+        &*desc,
+        LayoutWord(id),
+        super::header::meta_form_alloc_bytes(0) as u32,
+        0,
+    )
 }
 
 /// Does `obj` still carry the exact birth layout of `desc`, with no overflow
@@ -1028,7 +1040,7 @@ pub(crate) unsafe fn alloc_layout_prototype(
 ///
 /// # Safety
 /// `desc` is a descriptor of this program; `atom` a static atom.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_layout_index_probe(
     desc: *const PerryLayoutDesc,
     atom: *const StaticAtom,
@@ -1077,7 +1089,7 @@ pub unsafe extern "C" fn perry_layout_index_probe(
 /// # Safety
 /// `fam` is a `PerryProtoFamily` of this program; `image` null or one of its
 /// descriptors; `symbols` points at `count` values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_bind_family_prototype(
     fam: *const PerryProtoFamily,
     proto: f64,
@@ -1198,6 +1210,9 @@ pub(crate) unsafe fn prototype_image(
             value,
         );
     }
+    // The image is born a marked prototype, so the binding's later mark is a
+    // repeat: its chain node comes here, once its slots hold the values.
+    super::layout_probe::chain_glue::establish(image as usize);
     Some(crate::value::js_nanbox_pointer(image as i64))
 }
 
@@ -1298,7 +1313,7 @@ unsafe fn image_matches(d: &PerryLayoutDesc, built: f64, bound: &[u64]) -> bool 
 /// # Safety
 /// `desc` is a descriptor of this program whose `proto` names a
 /// `PerryProtoFamily`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_create_family(desc: *const PerryLayoutDesc, proto: f64) -> f64 {
     let d = &*desc;
     if let Some(obj) = family_birth(d, proto) {
@@ -1357,7 +1372,7 @@ unsafe fn family_birth(d: &PerryLayoutDesc, proto: f64) -> Option<*mut ObjectHea
 ///
 /// # Safety
 /// `desc` is a family descriptor of this program; `obj` any value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C-unwind" fn js_create_family_contract_check(
     desc: *const PerryLayoutDesc,
@@ -1469,6 +1484,10 @@ fn family_for_word(word: u32) -> Option<*const PerryLayoutDesc> {
 }
 
 /// Image run: whether `word` is a runtime layout's (installed at its first birth).
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_runtime_layout_word(word: u32) -> bool {
     registration::is_runtime_layout_word(word)
 }
@@ -1476,6 +1495,10 @@ pub(crate) fn snap_image_runtime_layout_word(word: u32) -> bool {
 /// Image run: whether a record on a static row below the dynamic rows belongs there: the word
 /// is a runtime layout's (installed at its first birth) or a lazy image row whose descriptor
 /// carries the word.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_static_row_names_word(word: u32) -> bool {
     registration::is_runtime_layout_word(word) || lazy_image::row_names_word(word)
 }
@@ -1760,16 +1783,16 @@ pub(crate) fn is_family_layout_word(word: u32) -> bool {
 // key, and a birth writes none: a key is absent while its slot holds the
 // hole and present, at its key position, once written (`key_view`).
 //
-// A family object keeps its layout word for life. Writing a key is an add
+// Writing an absent key to a family object is an add
 // ([`family_store`] at the runtime's store entries; a constructor's stores
 // on a clean chain are plain slot stores in codegen):
 //
 // * In order (no key after it in the list is present yet: a constructor
 //   stores its keys in key order), the write fills the slot in place: the
 //   enumeration order is the key sequence.
-// * Out of order, the object's overflow (§3.4) is installed first. It is the
-//   presence and order authority from then on: the hole slots are its
-//   tombstones, and the write appends the key with a reference to its slot.
+// * Out of order, an eligible plain fill moves to a sibling shape whose
+//   last key names the filled slot. Otherwise the overflow (§3.4) orders
+//   the add and holds a reference to the slot.
 // * A write that is not a plain add (a non-extensible object, a prototype
 //   chain that may intercept it) is the ordinary `[[Set]]`'s: it sees the
 //   unwritten key as absent, and its CreateDataProperty step, when it gets
@@ -1911,27 +1934,27 @@ pub(crate) use store::later_late_key_present;
 /// tombstone the hole then is. The definition meets an absent key and adds
 /// it, in definition order, with exactly the descriptor's attributes. A
 /// data definition whose attributes are exactly the ones the layout carries
-/// the key with fills the slot in place instead
+/// the key with fills the slot, moving the key last if necessary
 /// (`define_field::family_define_own`): `true`, the definition is done. May
 /// allocate: the caller holds its operands in handles.
 ///
 /// # Safety
 /// `receiver` is a live value.
 pub(crate) unsafe fn prepare_hole_define(
-    receiver: u64,
+    receiver: &crate::gc::RuntimeHandle<'_>,
     key: u64,
     descriptor: &super::object_ops::DescView<'_>,
 ) -> bool {
-    if receiver & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+    if receiver.get_nanbox_u64() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
         return false;
     }
-    let obj = (receiver & crate::value::POINTER_MASK) as *mut ObjectHeader;
-    if super::key_view::own_key_is_hole(obj, crate::JSValue::from_bits(key)) {
-        if family_define_own(obj, f64::from_bits(key), descriptor) {
+    let obj = || (receiver.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+    if super::key_view::own_key_is_hole(obj(), crate::JSValue::from_bits(key)) {
+        if family_define_own(obj(), f64::from_bits(key), descriptor) {
             return true;
         }
         note_install_cause(install_cause::DEFINE);
-        super::overflow::ensure(obj);
+        super::overflow::ensure(obj());
     }
     false
 }
@@ -2007,10 +2030,18 @@ mod layout_section_tests;
 mod wasm_program_image_checks;
 
 /// Image capture: the byte offset of a prototype family's `serial` word.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) const SNAP_IMAGE_FAMILY_SERIAL_OFFSET: usize =
     std::mem::offset_of!(PerryProtoFamily, serial);
 
 /// Image capture: the descriptor address of the lazy image row of `word`, or 0.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_lazy_descriptor(word: u32) -> usize {
     lazy_image::descriptor(word).map_or(0, |d| d as usize)
 }
@@ -2022,7 +2053,7 @@ pub(crate) fn snap_image_lazy_descriptor(word: u32) -> usize {
 ///
 /// # Safety
 /// `desc` is a live layout descriptor of this program.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) unsafe fn snap_image_replay_birth(
     desc: *const PerryLayoutDesc,
     lazy: bool,

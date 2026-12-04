@@ -1,0 +1,1 @@
+Fixed: with `PERRY_FACTS_DUMP` set, `PERRY_FACTS_STOP_ON_TOP` now names the seed it stopped at (the origin and the solver line that made the unknown value) the same way it does without a dump. Before, every such seed was reported as a generic `rule <kind> (input holds no ⊤)` at `solve.rs`.

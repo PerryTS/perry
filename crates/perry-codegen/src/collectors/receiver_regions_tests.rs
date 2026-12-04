@@ -95,6 +95,7 @@ fn lt(left: Expr, right: Expr) -> Expr {
 
 fn closure(body: Vec<Stmt>) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 0,
         params: vec![],
@@ -385,6 +386,7 @@ fn test_buffer_view(data_slot: &str) -> crate::native_value::BufferViewSlot {
         native_owned: None,
         pointer_state: crate::native_value::BufferViewPointerState::Stable,
         storage_inline_proven: true,
+        inline_until_exposed: false,
         length_fixed: true,
     }
 }
@@ -1050,7 +1052,8 @@ fn inventory() -> Vec<TableRow> {
             claim: ReceiverClaim::Representation,
             boundary: FactBoundary::ScopeId,
             excludes_try: true,
-            unwind_safe_by: "matcher rejects Stmt::Try outright (stmt/loops.rs); Throw admitted \
+            unwind_safe_by: "matcher rejects Stmt::Try outright \
+                             (stmt/loops/packed_numeric/body_safety.rs); Throw admitted \
                              only with the #9185 accumulator flush at the throw site",
         },
         TableRow {

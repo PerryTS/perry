@@ -69,6 +69,10 @@ fn isolated(test: impl FnOnce() + Send + 'static) {
     std::thread::spawn(|| {
         let agent = perry_runtime::agent::enter_worker_agent();
         perry_runtime::gc::gc_init();
+        // A running agent loop: port delivery starts after its first timers phase.
+        perry_runtime::timer::js_event_loop_timers_phase();
+        // A program using ports installs messaging: MessagePort members live on its prototype chain.
+        unsafe { super::install_messaging_for_test() };
         unsafe {
             crate::common::dispatch::js_stdlib_init_dispatch();
         }
@@ -91,6 +95,10 @@ fn worker_data_transfers_queued_ports_between_real_agents_and_back() {
         let returned = std::thread::spawn(move || {
             let agent = perry_runtime::agent::enter_worker_agent();
             perry_runtime::gc::gc_init();
+            // A running agent loop: port delivery starts after its first timers phase.
+            perry_runtime::timer::js_event_loop_timers_phase();
+            // A program using ports installs messaging: MessagePort members live on its prototype chain.
+            unsafe { super::install_messaging_for_test() };
             environment_data::install(payload);
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let data = scope.root_nanbox_f64(js_worker_threads_get_worker_data());
@@ -217,6 +225,10 @@ fn unread_transfer_ticket_releases_an_endpoint_absent_from_data() {
 static EXIT_MESSAGE: AtomicU64 = AtomicU64::new(0);
 extern "C" fn exit_after_reply() {
     perry_runtime::gc::gc_init();
+    // A running agent loop: port delivery starts after its first timers phase.
+    perry_runtime::timer::js_event_loop_timers_phase();
+    // A program using ports installs messaging: MessagePort members live on its prototype chain.
+    unsafe { super::install_messaging_for_test() };
     js_worker_threads_post_message(42.0, js_undefined());
 }
 extern "C" fn record_exit_reply(
@@ -323,6 +335,10 @@ fn ordinary_transferred_replies_survive_sender_close_and_retirement() {
                 std::thread::spawn(move || {
                     let agent = perry_runtime::agent::enter_worker_agent();
                     perry_runtime::gc::gc_init();
+                    // A running agent loop: port delivery starts after its first timers phase.
+                    perry_runtime::timer::js_event_loop_timers_phase();
+                    // A program using ports installs messaging: MessagePort members live on its prototype chain.
+                    unsafe { super::install_messaging_for_test() };
                     environment_data::install(payload);
                     let data = js_worker_threads_get_worker_data();
                     let scope = perry_runtime::gc::RuntimeHandleScope::new();

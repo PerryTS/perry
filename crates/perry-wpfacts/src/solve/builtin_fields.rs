@@ -36,6 +36,38 @@ impl Model {
         }
     }
 
+    /// SPREADOWN: a copy from builtin function value `t` (CopyDataProperties,
+    /// ECMA-262 7.3.25, for a spread 13.2.5.5, a rest 14.3.3.3 and
+    /// `Object.assign` 20.1.2.1) reads `t.[[OwnPropertyKeys]]()` and copies
+    /// the enumerable own keys only. A realm-declared own property of a
+    /// builtin function is not enumerable (ECMA-262 18: unless specified
+    /// otherwise every data property of a built-in object is
+    /// { [[Enumerable]]: false }), so the copy takes the program-owned own
+    /// fields of each value `t` may denote and runs its own accessors; an
+    /// inherited value (Function.prototype's, Object.prototype's) is never
+    /// copied, unlike a [[Get]] of some key (`builtin_field_use`).
+    pub(crate) fn builtin_own_copy(&mut self, t: Tok, dst: NodeId) {
+        if !builtins::builtin_function(self, t) {
+            return;
+        }
+        let e = self.own_copies.entry(t).or_default();
+        if e.contains(&dst) {
+            return;
+        }
+        e.push(dst);
+        for h in self.native_holders(t) {
+            self.native_own_copy_at(t, h, dst);
+        }
+    }
+
+    fn native_own_copy_at(&mut self, origin: Tok, holder: Tok, dst: NodeId) {
+        let key = Key::any();
+        let n = self.key_fields(holder, key);
+        self.edge(n, dst);
+        let act = ChainAct::Load(dst, self.thrown);
+        self.accessor_hit(origin, holder, key, act);
+    }
+
     fn native_field_at(&mut self, origin: Tok, holder: Tok, key: Key, act: ChainAct) {
         if matches!(act, ChainAct::Lookup { .. }) {
             self.accessor_walk(origin, holder, key, act);
@@ -102,6 +134,59 @@ impl Model {
         self.accessor_walk(origin, holder, key, act);
     }
 
+    pub(super) fn descriptor_holder(&mut self, t: Tok, key: Key, fields: [NodeId; 3]) {
+        if builtins::builtin_function(self, t) {
+            let uses = self.native_descriptor_uses.entry(t).or_default();
+            if uses.contains(&(key, fields)) {
+                return;
+            }
+            uses.push((key, fields));
+            for h in self.native_holders(t) {
+                if h != t && self.shared_field_holder(h) {
+                    self.descriptor_shared(h, key, fields);
+                } else {
+                    self.descriptor_at(h, key, fields);
+                }
+            }
+        } else {
+            self.descriptor_at(t, key, fields);
+        }
+    }
+
+    /// The holder `native_holders` adds beside a builtin function value: the
+    /// one object holding the program's own fields of every builtin
+    /// function (`Shared::BuiltinFn`) or of every `Object.prototype` method.
+    fn shared_field_holder(&self, h: Tok) -> bool {
+        matches!(
+            self.toks[h as usize],
+            TokKind::BuiltinFn(Native::Any) | TokKind::Builtin(BuiltinNs::ObjectProtoMethod)
+        )
+    }
+
+    /// `t`'s descriptor through the shared field holder `h` of a builtin
+    /// function value `t` (`descriptor_holder`): the fields the program
+    /// wrote there and its accessors, as a load through it takes the field
+    /// (`native_field_at`). `t`'s own realm properties are `t`'s
+    /// (`descriptor_at(t)`); `h` stands for no function of its own here.
+    fn descriptor_shared(&mut self, h: Tok, key: Key, [value, get, set]: [NodeId; 3]) {
+        self.rest_used(h);
+        let field = self.key_fields(h, key);
+        self.edge(field, value);
+        self.own_accessor_lookup(h, key, get, false);
+        self.own_accessor_lookup(h, key, set, true);
+    }
+
+    fn descriptor_at(&mut self, t: Tok, key: Key, [value, get, set]: [NodeId; 3]) {
+        self.descriptor_data(t, key, value);
+        if t == TOP {
+            self.add_tok(get, TOP);
+            self.add_tok(set, TOP);
+        } else {
+            self.own_accessor_lookup(t, key, get, false);
+            self.own_accessor_lookup(t, key, set, true);
+        }
+    }
+
     /// A newly minted native joins the reads already registered on tokens
     /// whose denotations overlap it. Reuse the ordinary holder visits rather
     /// than recording a separate native-field registry.
@@ -127,6 +212,25 @@ impl Model {
         }
         for (origin, key, act) in uses {
             self.native_field_at(origin, t, key, act);
+        }
+        let mut descriptors = Vec::new();
+        for h in self.native_holders(t) {
+            if let Some(uses) = self.native_descriptor_uses.get(&h) {
+                descriptors.extend_from_slice(uses);
+            }
+        }
+        for (key, fields) in descriptors {
+            self.descriptor_at(t, key, fields);
+        }
+        let mut copies = Vec::new();
+        for holder in self.native_holders(t) {
+            for &d in self.own_copies.get(&holder).map_or(&[][..], |v| &v[..]) {
+                self.charge_work(1);
+                copies.push((holder, d));
+            }
+        }
+        for (origin, d) in copies {
+            self.native_own_copy_at(origin, t, d);
         }
         if self.realm_held {
             let reason = match self.hold_reason {
@@ -203,7 +307,19 @@ impl Model {
         }
         // Unknown code can install an own member even when the intrinsic
         // prototype refuses additions. Ordinary reads replay that write.
-        builtins::note_native_write(self, holder, None, "built-in object given to unknown code");
+        // Whole program (owner premise 2026-11-19), unknown code never
+        // writes an intrinsic it reaches through a handed value; program
+        // stores onto it are recorded where they are made, and the field
+        // sink below still hands their values over. Code the analysis does
+        // not see (`foreign_code`) may.
+        if self.foreign_code() {
+            builtins::note_native_write(
+                self,
+                holder,
+                None,
+                "built-in object given to unknown code",
+            );
+        }
         let r = reason
             .unwrap_or_else(|| self.reason("field of a built-in object interpreted code may read"));
         let all = self.all_fields(holder);
@@ -254,7 +370,7 @@ impl Model {
     /// not (rule M9's exclusion entries; `realm_str_dsts`) is any string.
     pub(crate) fn realm_widen_strs(&mut self) {
         for d in std::mem::take(&mut self.realm_str_dsts) {
-            self.add_s(d, &[], prim::STR, STRS_TOP);
+            self.add_s(d, &[], prim::STR, STRS_ALL);
         }
     }
 

@@ -154,7 +154,9 @@ pub struct PayloadVTable {
 unsafe impl Sync for PayloadVTable {}
 
 unsafe extern "C" fn drop_box<T>(resource: *mut c_void, _hint: *mut c_void) {
-    drop(Box::from_raw(resource as *mut T));
+    unsafe {
+        drop(Box::from_raw(resource as *mut T));
+    }
 }
 
 /// The vtable of a payload type `T`, for a `static`:
@@ -181,7 +183,7 @@ pub const fn layout_digest() -> u64 {
 }
 
 #[cfg(any(not(test), feature = "runtime-link"))]
-extern "C" {
+unsafe extern "C" {
     fn js_perry_stream_abi_layout() -> u64;
     fn js_perry_stream_init_transform(value: f64, opts: f64) -> i32;
     fn js_perry_stream_init_writable(value: f64, opts: f64) -> i32;
@@ -264,7 +266,7 @@ mod tests {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_stream_prototype_step(value: f64, chunk: f64, callback: f64, final_op: i32) -> i32;
 }
 /// _transform/_flush on a native base prototype, with a JS continuation.

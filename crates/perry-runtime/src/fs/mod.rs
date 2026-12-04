@@ -32,6 +32,8 @@ mod filehandle;
 pub use filehandle::*;
 mod dir_glob_watch;
 pub use dir_glob_watch::*;
+mod fd_entry;
+use fd_entry::FdEntry;
 mod fd_ops;
 pub use fd_ops::*;
 mod cp;
@@ -177,51 +179,6 @@ fn adopt_inherited_fds(map: &mut FdTable) {
     }
 }
 
-/// One registered descriptor. The entry itself says who owns the descriptor:
-/// a file the runtime opened (or a `dup` it made) closes on drop; a
-/// descriptor the process inherited is only adopted and never closes on
-/// drop, so thread teardown cannot close an fd the program still uses.
-pub(crate) enum FdEntry {
-    Owned(fs::File),
-    Adopted(std::mem::ManuallyDrop<fs::File>),
-}
-
-impl FdEntry {
-    /// The entry as an owning `File`: dropping the result closes the
-    /// descriptor. An explicit program close, or a socket taking the fd.
-    pub(crate) fn into_file(self) -> fs::File {
-        match self {
-            FdEntry::Owned(file) => file,
-            FdEntry::Adopted(file) => std::mem::ManuallyDrop::into_inner(file),
-        }
-    }
-}
-
-impl std::ops::Deref for FdEntry {
-    type Target = fs::File;
-    fn deref(&self) -> &fs::File {
-        match self {
-            FdEntry::Owned(file) => file,
-            FdEntry::Adopted(file) => file,
-        }
-    }
-}
-
-impl std::ops::DerefMut for FdEntry {
-    fn deref_mut(&mut self) -> &mut fs::File {
-        match self {
-            FdEntry::Owned(file) => file,
-            FdEntry::Adopted(file) => file,
-        }
-    }
-}
-
-impl From<fs::File> for FdEntry {
-    fn from(file: fs::File) -> Self {
-        FdEntry::Owned(file)
-    }
-}
-
 /// The fd registry's map: `HashMap<i32, FdEntry>` whose `insert` also takes a
 /// plain `File` (an owned entry).
 #[derive(Default)]
@@ -258,6 +215,8 @@ static NEXT_FD: AtomicI32 = AtomicI32::new(100);
 static INHERITED_FDS_CLAIMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(test)]
+mod embedded_fd_tests;
 #[cfg(all(test, unix))]
 #[path = "fd_adopt_tests.rs"]
 mod fd_adopt_tests;
@@ -285,6 +244,12 @@ pub(crate) fn fd_is_registered(fd: i32) -> bool {
     FD_REGISTRY.with(|r| r.borrow().contains_key(&fd))
 }
 
+/// True if `fd` is an embedded asset. Its number names no OS descriptor, so it
+/// must never reach a syscall.
+pub(crate) fn fd_is_embedded(fd: i32) -> bool {
+    FD_REGISTRY.with(|r| r.borrow().get(&fd).is_some_and(FdEntry::is_embedded))
+}
+
 /// Move a program descriptor out of the registry to a new owner (a
 /// `net.Socket({ fd })`), which closes it. fs operations on `fd` then fail
 /// with EBADF, as under Node once the socket has closed it.
@@ -292,11 +257,16 @@ pub(crate) fn take_registered_fd(fd: i32) -> Option<fs::File> {
     let entry = FD_REGISTRY.with(|r| r.borrow_mut().remove(&fd))?;
     FD_PATHS.with(|paths| paths.borrow_mut().remove(&fd));
     FD_APPEND_MODE.with(|flags| flags.borrow_mut().remove(&fd));
-    Some(entry.into_file())
+    entry.into_file()
 }
 
 pub(crate) fn try_clone_registered_fd(fd: i32) -> Option<fs::File> {
-    FD_REGISTRY.with(|r| r.borrow().get(&fd).and_then(|file| file.try_clone().ok()))
+    FD_REGISTRY.with(|r| {
+        r.borrow()
+            .get(&fd)
+            .and_then(FdEntry::os_file)
+            .and_then(|file| file.try_clone().ok())
+    })
 }
 
 pub(crate) fn filehandle_object_fd(value: f64) -> Option<i32> {
@@ -461,12 +431,12 @@ fn numeric_fd_value(value: f64) -> Option<i32> {
 // must permit the generated landingpad transport to cross their Rust FFI
 // frames so Node-style `try { readFileSync(optional) } catch { ... }` works
 // when runtime and application live in separate dynamic images.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_sync(path_value: f64) -> *mut StringHeader {
     js_fs_read_file_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_sync_options(
     path_value: f64,
     options_value: f64,
@@ -477,7 +447,7 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
         // Debug: log path on Android
         #[cfg(target_os = "android")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
             }
             let path_str_for_log = decode_path_value(path_value).unwrap_or_default();
@@ -500,7 +470,7 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
             Ok(text) => {
                 #[cfg(target_os = "android")]
                 {
-                    extern "C" {
+                    unsafe extern "C" {
                         fn __android_log_print(
                             prio: i32,
                             tag: *const u8,
@@ -520,7 +490,7 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
             Err(failure) => {
                 #[cfg(target_os = "android")]
                 {
-                    extern "C" {
+                    unsafe extern "C" {
                         fn __android_log_print(
                             prio: i32,
                             tag: *const u8,
@@ -553,7 +523,13 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
     }
 }
 
-#[no_mangle]
+// node's readFileSync: the options (a string is the encoding) [[Get]]
+// `encoding` (before the path is validated), then `flag` and `flags` for a
+// path (a file descriptor reads from its own position); the path or fd. It
+// keeps nothing of the program's and calls nothing else: the contents are
+// a string for an encoding, a Buffer otherwise.
+crate::realm_decl! { "node:fs.readFileSync", effects = { reads(field(arg(1), encoding)); path(arg(0)); reads(field(arg(1), flag)); reads(field(arg(1), flags)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_dispatch(path_value: f64, options_value: f64) -> f64 {
     // Read the encoding once, before path validation, preserving option getter order.
     let encoding = read_file_encoding(options_value);
@@ -597,7 +573,7 @@ pub(crate) unsafe fn read_file_value_result(
 /// Write content to a file synchronously
 /// Returns 1 on success, 0 on failure
 /// Accepts NaN-boxed string values
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_file_sync(path_value: f64, content_value: f64) -> i32 {
     js_fs_write_file_sync_options(
         path_value,
@@ -697,7 +673,7 @@ fn open_file_for_read_flag(path: &str, flag: &str) -> std::io::Result<fs::File> 
 /// ignored the `encoding` option: `writeFileSync(p, "414243", "hex")` wrote the
 /// six literal digits, and `writeFileSync(p, 42)` wrote something instead of
 /// throwing `ERR_INVALID_ARG_TYPE`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_file_sync_options(
     path_value: f64,
     content_value: f64,
@@ -715,7 +691,7 @@ pub extern "C" fn js_fs_write_file_sync_options(
 /// Append content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 /// Accepts NaN-boxed string values
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_append_file_sync(path_value: f64, content_value: f64) -> i32 {
     js_fs_append_file_sync_options(
         path_value,
@@ -784,7 +760,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
 
 /// Append content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_append_file_sync_options(
     path_value: f64,
     content_value: f64,
@@ -806,7 +782,7 @@ crate::realm_decl! { "node:fs.existsSync", effects = { path(arg(0)); stores(fres
 /// Check if a file or directory exists
 /// Returns 1 if exists, 0 if not
 /// Accepts NaN-boxed string path
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_exists_sync(path_value: f64) -> i32 {
     unsafe {
         let path_str = match decode_path_value(path_value) {
@@ -884,6 +860,30 @@ fn write_mode_from_options(options_value: f64) -> Option<u32> {
     None
 }
 
+/// node's `parseFileMode` accepts `options.mode`: nullish (the default), an
+/// octal string, or an unsigned 32-bit integer. Anything else is rejected
+/// before the first request.
+pub(crate) fn write_mode_option_valid(options_value: f64) -> bool {
+    let Some(mode) = (unsafe { options_field_value(options_value, b"mode") }) else {
+        return true;
+    };
+    if mode.is_undefined() || mode.is_null() {
+        return true;
+    }
+    if mode.is_number() {
+        let n = f64::from_bits(mode.bits());
+        return n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n);
+    }
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    match crate::string::str_bytes_from_jsvalue(f64::from_bits(mode.bits()), &mut scratch) {
+        Some((ptr, len)) if !ptr.is_null() && len > 0 => {
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+            std::str::from_utf8(bytes).is_ok_and(|s| u32::from_str_radix(s, 8).is_ok())
+        }
+        _ => false,
+    }
+}
+
 fn apply_dir_mode(path: &str, mode: Option<u32>) {
     let Some(mode) = mode else {
         return;
@@ -901,7 +901,7 @@ fn apply_dir_mode(path: &str, mode: Option<u32>) {
 
 /// Create a directory synchronously (no options: never recursive, so the
 /// result is always undefined; codegen discards the status).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdir_sync(path_value: f64) -> i32 {
     let _ = js_fs_mkdir_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED));
     1
@@ -976,7 +976,7 @@ pub(crate) fn mkdir_result_value(first: Option<String>) -> f64 {
 crate::realm_decl! { "node:fs.mkdirSync", effects = { path(arg(0)); reads(field(arg(1), recursive)); reads(field(arg(1), mode)); coerce(field(arg(1), recursive), ShallowInspect); stores(fresh); returns(prim(undefined) | prim(str)) } }
 /// `fs.mkdirSync(path, options)`: undefined, or with `recursive` the first
 /// directory created.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdir_sync_options(path_value: f64, options_value: f64) -> f64 {
     unsafe {
         match js_fs_mkdir_result(path_value, options_value) {
@@ -989,7 +989,7 @@ pub extern "C" fn js_fs_mkdir_sync_options(path_value: f64, options_value: f64) 
 /// Check if a path is a directory.
 /// Returns 1 if directory, 0 if not (or error).
 /// Accepts NaN-boxed string path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_is_directory(path_value: f64) -> i32 {
     unsafe {
         let path_str = match decode_path_value(path_value) {
@@ -1023,7 +1023,7 @@ crate::realm_decl! { "node:fs.unlinkSync", effects = { path(arg(0)); stores(fres
 /// Remove a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure.
 /// Accepts NaN-boxed string path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_unlink_sync(path_value: f64) -> i32 {
     unsafe {
         match js_fs_unlink_result(path_value) {
@@ -1070,7 +1070,7 @@ pub(crate) unsafe fn js_fs_chmod_result(
 
 /// Change file permissions (POSIX mode bits). Accepts NaN-boxed string path + numeric mode (e.g. 0o755).
 /// Returns 1 on success and throws a Node-shaped fs error on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_chmod_sync(path_value: f64, mode: f64) -> i32 {
     unsafe {
         match js_fs_chmod_result(path_value, mode) {
@@ -1084,14 +1084,14 @@ pub extern "C" fn js_fs_chmod_sync(path_value: f64, mode: f64) -> i32 {
 /// Returns a *mut BufferHeader on success and throws a Node-shaped fs error on
 /// failure, like the string form (#10452 — it used to return null, which the
 /// callers surfaced as `null`/`undefined`). Accepts NaN-boxed string path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_binary(
     path_value: f64,
 ) -> *mut crate::buffer::BufferHeader {
     js_fs_read_file_binary_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_binary_options(
     path_value: f64,
     options_value: f64,
@@ -1118,7 +1118,7 @@ unsafe fn buffer_from_file_bytes(bytes: &[u8]) -> *mut crate::buffer::BufferHead
 /// Recursively remove a directory or file.
 /// Returns 1 on success, 0 on failure.
 /// Accepts NaN-boxed string path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rm_recursive(path_value: f64) -> i32 {
     js_fs_rm_recursive_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
@@ -1178,7 +1178,7 @@ pub(crate) unsafe fn js_fs_rm_result(
 // a non-object is ERR_INVALID_ARG_TYPE with its inspected value), `force`
 // and `recursive`.
 crate::realm_decl! { "node:fs.rmSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), force)); reads(field(arg(1), recursive)); stores(fresh); returns(prim(undefined)) } }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rm_recursive_options(path_value: f64, options_value: f64) -> i32 {
     unsafe {
         match js_fs_rm_result(path_value, options_value) {
@@ -1201,7 +1201,7 @@ unsafe fn build_eisdir_rm_error(path: &str) -> crate::error::CoreError {
 }
 
 /// `fs.chownSync(path, uid, gid)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_chown_sync(path_value: f64, uid_value: f64, gid_value: f64) -> i32 {
     crate::fs::validate::validate_path("path", path_value);
     crate::fs::validate::validate_int32(uid_value, "uid", -1, u32::MAX as i64);
@@ -1215,7 +1215,7 @@ pub extern "C" fn js_fs_chown_sync(path_value: f64, uid_value: f64, gid_value: f
 }
 
 /// `fs.lchownSync(path, uid, gid)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lchown_sync(path_value: f64, uid_value: f64, gid_value: f64) -> i32 {
     crate::fs::validate::validate_path("path", path_value);
     crate::fs::validate::validate_int32(uid_value, "uid", -1, u32::MAX as i64);
@@ -1273,7 +1273,7 @@ pub(crate) unsafe fn js_fs_lchmod_result(
         // `libc` 0.2 doesn't expose `lchmod` uniformly across BSD targets,
         // so declare it directly. Signature matches POSIX:
         //   int lchmod(const char *path, mode_t mode);
-        extern "C" {
+        unsafe extern "C" {
             fn lchmod(path: *const libc::c_char, mode: libc::mode_t) -> libc::c_int;
         }
         let Some(path_str) = decode_path_value(path_value) else {
@@ -1315,7 +1315,7 @@ pub(crate) unsafe fn js_fs_lchmod_result(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lchmod_sync(path_value: f64, mode: f64) -> i32 {
     // Mode range validation is deliberately not done here: Node opens the
     // path first, so a bad-path call surfaces ENOENT before mode validation
@@ -1440,8 +1440,9 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
         if obj.is_null() {
             return None;
         }
-        let protocol = crate::value::boxed_text::get_string_content(
-            crate::object::js_object_get_field_f64(obj, crate::url::parse::URL_PROTOCOL),
+        let protocol = crate::url::href::component_of(
+            obj as *mut crate::object::ObjectHeader,
+            crate::url::href::Component::Protocol,
         );
         if protocol != "file:" {
             return None;
@@ -1552,7 +1553,7 @@ pub(crate) unsafe fn js_fs_rename_result(
 }
 
 /// `fs.renameSync(from, to)` — returns 1 on success, throws on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rename_sync(from_value: f64, to_value: f64) -> i32 {
     unsafe {
         match js_fs_rename_result(from_value, to_value) {
@@ -1563,7 +1564,7 @@ pub extern "C" fn js_fs_rename_sync(from_value: f64, to_value: f64) -> i32 {
 }
 
 /// `fs.copyFileSync(from, to)` — returns 1 on success, 0 on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_copy_file_sync(from_value: f64, to_value: f64) -> i32 {
     js_fs_copy_file_sync_flags(
         from_value,
@@ -1611,7 +1612,7 @@ pub(crate) unsafe fn js_fs_copy_file_result(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_copy_file_sync_flags(
     from_value: f64,
     to_value: f64,
@@ -1673,7 +1674,7 @@ pub(crate) unsafe fn js_fs_access_result(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_access_sync_mode(path_value: f64, mode_value: f64) -> i32 {
     unsafe {
         match js_fs_access_result(path_value, mode_value) {
@@ -1746,12 +1747,12 @@ fn realpath_value_result(
 }
 
 /// `fs.realpathSync(path)` — returns raw *mut StringHeader i64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_sync(path_value: f64) -> i64 {
     js_fs_realpath_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_sync_options(path_value: f64, options_value: f64) -> i64 {
     validate::validate_path("path", path_value);
     validate::validate_string_or_object_options("options", options_value);
@@ -1766,7 +1767,7 @@ pub extern "C" fn js_fs_realpath_sync_options(path_value: f64, options_value: f6
 // The path; the options (a string is the encoding) [[Get]] `encoding`; the
 // result is a string, or a Buffer for `encoding: "buffer"`.
 crate::realm_decl! { "node:fs.realpathSync", effects = { path(arg(0)); reads(field(arg(1), encoding)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);
     validate::validate_string_or_object_options("options", options_value);
@@ -1776,7 +1777,7 @@ pub extern "C" fn js_fs_realpath_dispatch(path_value: f64, options_value: f64) -
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_promises_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);
     validate::validate_string_or_object_options("options", options_value);
@@ -1799,7 +1800,7 @@ pub(crate) fn js_fs_realpath_value_result(
 /// `fs.mkdtempSync(prefix)` — creates a unique temp directory whose
 /// name starts with `prefix`. Returns raw *mut StringHeader i64 with
 /// the created path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_sync(prefix_value: f64) -> i64 {
     js_fs_mkdtemp_sync_options(prefix_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
@@ -1843,12 +1844,12 @@ pub(crate) fn mkdtemp_bytes_result(prefix_value: f64) -> Result<Vec<u8>, crate::
 mod mkdtemp_disposable;
 pub(crate) use mkdtemp_disposable::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_disposable_sync(prefix_value: f64, options_value: f64) -> f64 {
     js_fs_mkdtemp_disposable_object(prefix_value, options_value, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_sync_options(prefix_value: f64, options_value: f64) -> i64 {
     validate::validate_path("prefix", prefix_value);
     validate::validate_string_or_object_options("options", options_value);
@@ -1860,7 +1861,10 @@ pub extern "C" fn js_fs_mkdtemp_sync_options(prefix_value: f64, options_value: f
     encoded_string_ptr(&bytes, &enc) as i64
 }
 
-#[no_mangle]
+// The prefix path; the options (a string is the encoding) [[Get]]
+// `encoding`; the result is a string, or a Buffer for `encoding: "buffer"`.
+crate::realm_decl! { "node:fs.mkdtempSync", effects = { path(arg(0)); reads(field(arg(1), encoding)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_dispatch(prefix_value: f64, options_value: f64) -> f64 {
     validate::validate_path("prefix", prefix_value);
     validate::validate_string_or_object_options("options", options_value);
@@ -1906,7 +1910,7 @@ fn readlink_value_result(
 }
 
 /// `fs.rmdirSync(path)` — removes an empty directory. Returns i32 status.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rmdir_sync(path_value: f64) -> i32 {
     js_fs_rmdir_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
@@ -1956,7 +1960,7 @@ pub(crate) unsafe fn validate_rmdir_options(
     ))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rmdir_sync_options(path_value: f64, options_value: f64) -> i32 {
     unsafe {
         match js_fs_rmdir_result(path_value, options_value) {
@@ -1994,7 +1998,7 @@ pub(crate) unsafe fn js_fs_link_result(
 }
 
 /// `fs.linkSync(existingPath, newPath)` — create a hard link.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_link_sync(from_value: f64, to_value: f64) -> i32 {
     validate::validate_path("existingPath", from_value);
     validate::validate_path("newPath", to_value);
@@ -2039,7 +2043,7 @@ pub(crate) unsafe fn js_fs_symlink_result(
 }
 
 /// `fs.symlinkSync(target, path)` — create a symbolic link.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_symlink_sync(target_value: f64, path_value: f64) -> i32 {
     validate::validate_path("target", target_value);
     validate::validate_path("path", path_value);
@@ -2052,12 +2056,12 @@ pub extern "C" fn js_fs_symlink_sync(target_value: f64, path_value: f64) -> i32 
 }
 
 /// `fs.readlinkSync(path)` — return the symlink target as a string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readlink_sync(path_value: f64) -> i64 {
     js_fs_readlink_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readlink_sync_options(path_value: f64, options_value: f64) -> i64 {
     validate::validate_path("path", path_value);
     match readlink_result(path_value) {
@@ -2069,7 +2073,10 @@ pub extern "C" fn js_fs_readlink_sync_options(path_value: f64, options_value: f6
     }
 }
 
-#[no_mangle]
+// The path; the options (a string is the encoding) [[Get]] `encoding`; the
+// result is a string, or a Buffer for `encoding: "buffer"`.
+crate::realm_decl! { "node:fs.readlinkSync", effects = { path(arg(0)); reads(field(arg(1), encoding)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readlink_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);
     match readlink_value_result(path_value, options_value) {
@@ -2114,13 +2121,13 @@ fn buffer_len_from_value(value: f64) -> usize {
 /// Stats predicate shortcuts — not currently called from codegen, but
 /// available so future fast paths can compute `stat.isFile()` without
 /// going through the closure dispatch chain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_stats_is_file(_stats: f64) -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     f64::from_bits(TAG_FALSE)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_stats_is_directory(_stats: f64) -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     f64::from_bits(TAG_FALSE)
@@ -2131,12 +2138,12 @@ pub extern "C" fn js_fs_stats_is_directory(_stats: f64) -> f64 {
 // Checks existence via `js_fs_access_sync`; on failure calls
 // `js_throw` which longjmps into the nearest enclosing try/catch.
 // ============================================================
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_access_sync_throw(path_value: f64) -> f64 {
     js_fs_access_sync_throw_mode(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_access_sync_throw_mode(path_value: f64, mode_value: f64) -> f64 {
     validate::validate_path("path", path_value);
     validate::validate_fs_mode(mode_value);

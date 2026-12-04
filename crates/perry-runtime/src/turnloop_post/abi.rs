@@ -21,7 +21,7 @@ use std::os::raw::c_void;
 /// Asked once, when a binding decides which transport a connection lives on.
 /// False on a host where loop creation failed — the only case where the
 /// binding must keep its legacy transport.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_agent_post_available() -> i32 {
     i32::from(super::available())
 }
@@ -39,7 +39,7 @@ pub extern "C" fn js_perry_agent_post_available() -> i32 {
 /// the agent's owning thread — a thread serving the same JS heap, so the
 /// requirement is `Send`, not `Sync`. Passing a null `run` is refused rather
 /// than called.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_agent_post(
     run: Option<extern "C" fn(*mut c_void)>,
     ctx: *mut c_void,
@@ -58,7 +58,7 @@ pub unsafe extern "C" fn js_perry_agent_post(
 /// The liveness counter a test asserts on: a post that went nowhere and a post
 /// that ran are indistinguishable from the caller's side, so a "the owner
 /// carried this" claim that does not watch this move cannot fail.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_agent_post_dispatched() -> u64 {
     super::dispatched()
 }
@@ -70,7 +70,7 @@ pub extern "C" fn js_perry_agent_post_dispatched() -> u64 {
 /// and must hand each agent only its own (#11340): a socket event produced on
 /// a worker's loop names objects on the worker's heap, so the primary thread
 /// must never drain it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_agent_current() -> u64 {
     crate::agent::current_agent()
 }

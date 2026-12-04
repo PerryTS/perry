@@ -1,6 +1,6 @@
 // #1534/#1539/#1540/#1541: symbol retention.
 //
-// These `#[no_mangle]` entry points are emitted by codegen's stream
+// These `#[unsafe(no_mangle)]` entry points are emitted by codegen's stream
 // dispatch (native_table/net_events.rs) but several are never referenced
 // by any Rust code in the crate graph. The default `.a` staticlib keeps
 // them via staticlib-export semantics, but the auto-optimize build round-

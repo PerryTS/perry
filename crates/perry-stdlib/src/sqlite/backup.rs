@@ -395,7 +395,7 @@ pub(crate) fn resolve_sqlite_path(filename: &str) -> String {
     }
     #[cfg(target_os = "ios")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn getenv(name: *const i8) -> *const i8;
         }
         unsafe {

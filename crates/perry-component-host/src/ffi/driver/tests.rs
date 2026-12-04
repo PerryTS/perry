@@ -30,56 +30,64 @@ struct Frame {
     marker: u64,
 }
 unsafe fn reply(status: i32, out: Buffer) -> Result<Value> {
-    let value = bytes(out.data, out.len)?.to_vec();
-    perry_component_host_buffer_drop(out);
-    ensure!(status == OK, "{}", String::from_utf8_lossy(&value));
-    Ok(if value.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&value)?
-    })
+    unsafe {
+        let value = bytes(out.data, out.len)?.to_vec();
+        perry_component_host_buffer_drop(out);
+        ensure!(status == OK, "{}", String::from_utf8_lossy(&value));
+        Ok(if value.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&value)?
+        })
+    }
 }
 unsafe fn submit(host: *mut c_void, value: Value) -> Result<String> {
-    let value = serde_json::to_vec(&value)?;
-    let mut out = Buffer::default();
-    let status = perry_component_driver_submit(host, value.as_ptr(), value.len(), &mut out);
-    Ok(reply(status, out)?["id"].as_str().unwrap().into())
+    unsafe {
+        let value = serde_json::to_vec(&value)?;
+        let mut out = Buffer::default();
+        let status = perry_component_driver_submit(host, value.as_ptr(), value.len(), &mut out);
+        Ok(reply(status, out)?["id"].as_str().unwrap().into())
+    }
 }
 unsafe extern "C" fn wake(_: u64) {}
 unsafe fn poll(state: &mut State, marker: u64) -> Value {
-    let primary = Frame { state, marker };
-    let cleanup = Frame {
-        state,
-        marker: marker + 1000,
-    };
-    let mut out = Buffer::default();
-    let status = perry_component_driver_poll(
-        state.host,
-        &primary as *const Frame as usize as u64,
-        &cleanup as *const Frame as usize as u64,
-        Some(wake),
-        1,
-        &mut out,
-    );
-    reply(status, out).unwrap()
+    unsafe {
+        let primary = Frame { state, marker };
+        let cleanup = Frame {
+            state,
+            marker: marker + 1000,
+        };
+        let mut out = Buffer::default();
+        let status = perry_component_driver_poll(
+            state.host,
+            &primary as *const Frame as usize as u64,
+            &cleanup as *const Frame as usize as u64,
+            Some(wake),
+            1,
+            &mut out,
+        );
+        reply(status, out).unwrap()
+    }
 }
 unsafe fn resolve(state: &mut State, value: u64, success: bool) {
-    let id = state.requests.remove(&value).unwrap();
-    let value: &[u8] = if success {
-        b"null"
-    } else {
-        b"expected rejected import"
-    };
-    let mut out = Buffer::default();
-    let status = perry_component_host_async_import_resolve(
-        state.host,
-        id,
-        success,
-        value.as_ptr(),
-        value.len(),
-        &mut out,
-    );
-    reply(status, out).unwrap();
+    unsafe {
+        let id = state.requests.remove(&value).unwrap();
+        let value: &[u8] = if success {
+            b"null"
+        } else {
+            b"expected rejected import"
+        };
+        let mut out = Buffer::default();
+        let status = perry_component_host_async_import_resolve(
+            state.host,
+            id,
+            success,
+            value.as_ptr(),
+            value.len(),
+            &mut out,
+        );
+        reply(status, out).unwrap();
+    }
 }
 unsafe extern "C" fn callback(
     context: u64,
@@ -92,134 +100,146 @@ unsafe extern "C" fn callback(
     args_len: usize,
     out: *mut Buffer,
 ) -> i32 {
-    let frame = &*(context as usize as *const Frame);
-    let state = &mut *frame.state;
-    if bytes(function, function_len).unwrap() == b"ping" {
-        state.pings += 1;
-        let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
-        let value = if args[0].get("$resource").is_some() {
-            42
-        } else {
-            args[0]["$hostResource"]
-                .as_str()
-                .unwrap()
-                .strip_prefix("loan-")
-                .unwrap()
-                .parse::<u32>()
-                .unwrap()
-        };
-        output(out, serde_json::to_vec(&json!(value)).unwrap());
-        return OK;
-    }
-    if bytes(function, function_len).unwrap() == b"loan" {
-        let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
-        let ticket = args["args"][1]["$bigint"]
-            .as_str()
-            .unwrap()
-            .parse::<u64>()
-            .unwrap();
-        state.loans.insert(ticket, args["args"][0].clone());
-        if state.forward_during_loan {
-            state.nested = Some(submit(state.host, json!({"op":"call","interface":"","function":"inspect","args":[args["args"][0]]})).unwrap());
-            output(
-                out,
-                serde_json::to_vec(state.loan_result.as_ref().unwrap_or(&Value::Null)).unwrap(),
-            );
+    unsafe {
+        let frame = &*(context as usize as *const Frame);
+        let state = &mut *frame.state;
+        if bytes(function, function_len).unwrap() == b"ping" {
+            state.pings += 1;
+            let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
+            let value = if args[0].get("$resource").is_some() {
+                42
+            } else {
+                args[0]["$hostResource"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("loan-")
+                    .unwrap()
+                    .parse::<u32>()
+                    .unwrap()
+            };
+            output(out, serde_json::to_vec(&json!(value)).unwrap());
             return OK;
         }
-        state.requests.insert(
-            ticket,
-            args["$asyncRequest"].as_str().unwrap().parse().unwrap(),
-        );
-        state.seen.push((ticket, origin, frame.marker));
-        return ASYNC_PENDING;
-    }
-    if bytes(function, function_len).unwrap() == b"dropped" {
-        let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
-        state
-            .guest_drops
-            .push((args[0].as_u64().unwrap() as u32, origin, frame.marker));
-        if state.reject_drop {
-            output(out, b"guest destructor rejected".to_vec());
+        if bytes(function, function_len).unwrap() == b"loan" {
+            let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
+            let ticket = args["args"][1]["$bigint"]
+                .as_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap();
+            state.loans.insert(ticket, args["args"][0].clone());
+            if state.forward_during_loan {
+                state.nested = Some(submit(state.host, json!({"op":"call","interface":"","function":"inspect","args":[args["args"][0]]})).unwrap());
+                output(
+                    out,
+                    serde_json::to_vec(state.loan_result.as_ref().unwrap_or(&Value::Null)).unwrap(),
+                );
+                return OK;
+            }
+            state.requests.insert(
+                ticket,
+                args["$asyncRequest"].as_str().unwrap().parse().unwrap(),
+            );
+            state.seen.push((ticket, origin, frame.marker));
+            return ASYNC_PENDING;
+        }
+        if bytes(function, function_len).unwrap() == b"dropped" {
+            let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
+            state
+                .guest_drops
+                .push((args[0].as_u64().unwrap() as u32, origin, frame.marker));
+            if state.reject_drop {
+                output(out, b"guest destructor rejected".to_vec());
+                return ERROR;
+            }
+            output(out, b"null".to_vec());
+            return OK;
+        }
+        if bytes(function, function_len).unwrap() == b"consume" && state.dispose_consumed {
+            // The embedding disposes the owned argument inside its callback.
+            let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
+            let value = &args[0];
+            state.drain.push(json!({"token":value["$hostResource"],"type":value["type"],"generation":value["generation"]}));
+            output(out, b"null".to_vec());
+            return OK;
+        }
+        if bytes(function, function_len).unwrap() == b"consume" {
+            output(out, b"primary synchronous import error".to_vec());
             return ERROR;
         }
-        output(out, b"null".to_vec());
-        return OK;
-    }
-    if bytes(function, function_len).unwrap() == b"consume" && state.dispose_consumed {
-        // The embedding disposes the owned argument inside its callback.
+        if bytes(function, function_len).unwrap() == b"now" {
+            state.seen.push((0, origin, frame.marker));
+            output(out, br#"{"$bigint":"0"}"#.to_vec());
+            return OK;
+        }
         let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
-        let value = &args[0];
-        state.drain.push(json!({"token":value["$hostResource"],"type":value["type"],"generation":value["generation"]}));
-        output(out, b"null".to_vec());
-        return OK;
-    }
-    if bytes(function, function_len).unwrap() == b"consume" {
-        output(out, b"primary synchronous import error".to_vec());
-        return ERROR;
-    }
-    if bytes(function, function_len).unwrap() == b"now" {
-        state.seen.push((0, origin, frame.marker));
-        output(out, br#"{"$bigint":"0"}"#.to_vec());
-        return OK;
-    }
-    let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
-    let value: u64 = args["args"][0]["$bigint"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    let request: u64 = args["$asyncRequest"].as_str().unwrap().parse().unwrap();
-    state.seen.push((value, origin, frame.marker));
-    state.requests.insert(value, request);
-    if value == 1 {
-        // A new command can execute in this very poll. The actor must not hold
-        // an aggregate mutable borrow that aliases callback submission.
-        state.nested = Some(
-            submit(
+        let value: u64 = args["args"][0]["$bigint"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let request: u64 = args["$asyncRequest"].as_str().unwrap().parse().unwrap();
+        state.seen.push((value, origin, frame.marker));
+        state.requests.insert(value, request);
+        if value == 1 {
+            // A new command can execute in this very poll. The actor must not hold
+            // an aggregate mutable borrow that aliases callback submission.
+            state.nested = Some(
+                submit(
+                    state.host,
+                    json!({"op":"call","interface":"","function":"run","args":[{"$bigint":"3"}]}),
+                )
+                .unwrap(),
+            );
+            let mut nested = Buffer::default();
+            let status = perry_component_driver_poll(
                 state.host,
-                json!({"op":"call","interface":"","function":"run","args":[{"$bigint":"3"}]}),
-            )
-            .unwrap(),
-        );
-        let mut nested = Buffer::default();
-        let status =
-            perry_component_driver_poll(state.host, context, context, Some(wake), 1, &mut nested);
-        state.reentry_rejected = reply(status, nested)
-            .unwrap_err()
-            .to_string()
-            .contains("re-entered");
+                context,
+                context,
+                Some(wake),
+                1,
+                &mut nested,
+            );
+            state.reentry_rejected = reply(status, nested)
+                .unwrap_err()
+                .to_string()
+                .contains("re-entered");
+        }
+        ASYNC_PENDING
     }
-    ASYNC_PENDING
 }
 unsafe fn new(state: &mut State, source: &str, component: &str) {
-    new_options(state, source, component, &[]);
+    unsafe {
+        new_options(state, source, component, &[]);
+    }
 }
 unsafe fn new_options(state: &mut State, source: &str, component: &str, options: &[u8]) {
-    let world = perry_wit::parse(source, None).unwrap();
-    let wasm = wat::parse_str(component).unwrap();
-    let contract = serde_json::to_vec(&world).unwrap();
-    let frame = Frame { state, marker: 99 };
-    let mut error = Buffer::default();
-    state.host = perry_component_driver_new(
-        wasm.as_ptr(),
-        wasm.len(),
-        contract.as_ptr(),
-        contract.len(),
-        options.as_ptr(),
-        options.len(),
-        Some(callback),
-        Some(perry_component_host_buffer_drop),
-        Some(resource_callback),
-        &frame as *const Frame as usize as u64,
-        &mut error,
-    );
-    assert!(
-        !state.host.is_null(),
-        "{}",
-        String::from_utf8_lossy(bytes(error.data, error.len).unwrap())
-    );
-    perry_component_host_buffer_drop(error);
+    unsafe {
+        let world = perry_wit::parse(source, None).unwrap();
+        let wasm = wat::parse_str(component).unwrap();
+        let contract = serde_json::to_vec(&world).unwrap();
+        let frame = Frame { state, marker: 99 };
+        let mut error = Buffer::default();
+        state.host = perry_component_driver_new(
+            wasm.as_ptr(),
+            wasm.len(),
+            contract.as_ptr(),
+            contract.len(),
+            options.as_ptr(),
+            options.len(),
+            Some(callback),
+            Some(perry_component_host_buffer_drop),
+            Some(resource_callback),
+            &frame as *const Frame as usize as u64,
+            &mut error,
+        );
+        assert!(
+            !state.host.is_null(),
+            "{}",
+            String::from_utf8_lossy(bytes(error.data, error.len).unwrap())
+        );
+        perry_component_host_buffer_drop(error);
+    }
 }
 fn fixture_text(early: bool) -> (String, String) {
     let source = "package test:driver; interface clock { now: func() -> u64; wait-for: async func(value: u64); } world plugin { import clock; export run: async func(value: u64) -> u64; }";
@@ -241,22 +261,29 @@ fn fixture_text(early: bool) -> (String, String) {
     (source.to_owned(), text)
 }
 unsafe fn fixture(state: &mut State, early: bool) {
-    let (source, text) = fixture_text(early);
-    new(state, &source, &text);
+    unsafe {
+        let (source, text) = fixture_text(early);
+        new(state, &source, &text);
+    }
 }
 fn call(value: u64) -> Value {
     json!({"op":"call","interface":"","function":"run","args":[{"$bigint":value.to_string()}]})
 }
 unsafe fn finish(state: &mut State) {
-    let frame = Frame {
-        state,
-        marker: 2000,
-    };
-    let mut out = Buffer::default();
-    let status =
-        perry_component_host_dispose(state.host, &frame as *const Frame as usize as u64, &mut out);
-    reply(status, out).unwrap();
-    perry_component_host_drop(state.host);
+    unsafe {
+        let frame = Frame {
+            state,
+            marker: 2000,
+        };
+        let mut out = Buffer::default();
+        let status = perry_component_host_dispose(
+            state.host,
+            &frame as *const Frame as usize as u64,
+            &mut out,
+        );
+        reply(status, out).unwrap();
+        perry_component_host_drop(state.host);
+    }
 }
 #[test]
 fn ffi_driver_overlaps_calls_refreshes_origins_and_allows_queue_only_reentry() {
@@ -351,16 +378,18 @@ fn ffi_driver_cancellation_distinguishes_queued_from_started_calls() {
 }
 const SCALAR_WORLD: &str = "package test:factory; world plugin { export data: func(value: future<tuple<u64,string,list<u8>>>) -> future<tuple<u64,string,list<u8>>>; export strings: func(value: stream<string>) -> stream<string>; export void: func(value: future) -> future; export units: func(value: stream) -> stream; export nested: func(value: future<future<u32>>) -> future<future<u32>>; }";
 unsafe fn completed(state: &mut State, request: Value) -> Value {
-    let id = submit(state.host, request).unwrap();
-    for _ in 0..128 {
-        let results = poll(state, 100);
-        if let Some(event) = results["completed"].as_array().unwrap().first() {
-            assert_eq!(event["id"], id);
-            assert_eq!(event["ok"], true, "{event}");
-            return event["value"].clone();
+    unsafe {
+        let id = submit(state.host, request).unwrap();
+        for _ in 0..128 {
+            let results = poll(state, 100);
+            if let Some(event) = results["completed"].as_array().unwrap().first() {
+                assert_eq!(event["id"], id);
+                assert_eq!(event["ok"], true, "{event}");
+                return event["value"].clone();
+            }
         }
+        panic!("command did not finish");
     }
-    panic!("command did not finish");
 }
 fn payload_kind(schema: &Value, world: &perry_wit::World) -> (&'static str, &'static str) {
     use perry_wit::Type;
@@ -466,37 +495,39 @@ unsafe extern "C" fn resource_callback(
     len: usize,
     out: *mut Buffer,
 ) -> i32 {
-    let frame = &*(context as usize as *const Frame);
-    let state = &mut *frame.state;
-    let event: Value = serde_json::from_slice(bytes(event, len).unwrap()).unwrap();
-    if state.watched_transfer.as_ref().is_some_and(|token| {
-        event["guestTransferred"]
-            .as_array()
-            .is_some_and(|tokens| tokens.contains(token))
-    }) && state.pings == 0
-    {
-        state.early_commit = true;
-        output(
-            out,
-            b"ownership committed before borrower execution".to_vec(),
-        );
-        return ERROR;
-    }
-    if event["kind"] == "drain" && !state.drain.is_empty() {
-        let pending = std::mem::take(&mut state.drain);
+    unsafe {
+        let frame = &*(context as usize as *const Frame);
+        let state = &mut *frame.state;
+        let event: Value = serde_json::from_slice(bytes(event, len).unwrap()).unwrap();
+        if state.watched_transfer.as_ref().is_some_and(|token| {
+            event["guestTransferred"]
+                .as_array()
+                .is_some_and(|tokens| tokens.contains(token))
+        }) && state.pings == 0
+        {
+            state.early_commit = true;
+            output(
+                out,
+                b"ownership committed before borrower execution".to_vec(),
+            );
+            return ERROR;
+        }
+        if event["kind"] == "drain" && !state.drain.is_empty() {
+            let pending = std::mem::take(&mut state.drain);
+            state.resources.push((event, origin, frame.marker));
+            output(out, serde_json::to_vec(&pending).unwrap());
+            return OK;
+        }
+        let reject = (event["kind"] == "drop" && state.reject_drop)
+            || (event["kind"] == "lower" && state.reject_lower);
         state.resources.push((event, origin, frame.marker));
-        output(out, serde_json::to_vec(&pending).unwrap());
-        return OK;
-    }
-    let reject = (event["kind"] == "drop" && state.reject_drop)
-        || (event["kind"] == "lower" && state.reject_lower);
-    state.resources.push((event, origin, frame.marker));
-    if reject {
-        output(out, b"secondary destructor error".to_vec());
-        ERROR
-    } else {
-        output(out, b"[]".to_vec());
-        OK
+        if reject {
+            output(out, b"secondary destructor error".to_vec());
+            ERROR
+        } else {
+            output(out, b"[]".to_vec());
+            OK
+        }
     }
 }
 #[test]

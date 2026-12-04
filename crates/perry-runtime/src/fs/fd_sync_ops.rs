@@ -34,7 +34,7 @@ pub(crate) unsafe fn js_fs_truncate_result(
 }
 
 /// `fs.truncateSync(path, len)` — truncate/extend a file by path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_truncate_sync(path_value: f64, len_value: f64) -> i32 {
     validate::validate_path("path", path_value);
     unsafe {
@@ -61,7 +61,7 @@ pub(crate) unsafe fn js_fs_ftruncate_result(
     };
     FD_REGISTRY.with(|r| {
         let reg = r.borrow();
-        let Some(file) = reg.get(&fd) else {
+        let Some(file) = reg.get(&fd).and_then(FdEntry::os_file) else {
             return Err(crate::fs::validate::ebadf_error("ftruncate"));
         };
         match file.set_len(len) {
@@ -72,7 +72,7 @@ pub(crate) unsafe fn js_fs_ftruncate_result(
 }
 
 /// `fs.ftruncateSync(fd, len)` — truncate/extend an open registry fd.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_ftruncate_sync(fd_value: f64, len_value: f64) -> i32 {
     crate::fs::validate::validate_fd(fd_value);
     unsafe {
@@ -84,7 +84,7 @@ pub extern "C" fn js_fs_ftruncate_sync(fd_value: f64, len_value: f64) -> i32 {
 }
 
 /// `fs.fsyncSync(fd)` — flush an open registry fd.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fsync_sync(fd_value: f64) -> i32 {
     crate::fs::validate::validate_fd_open(fd_value, "fsync");
     fsync_sync_inner(fd_value as i32)
@@ -99,7 +99,7 @@ pub(crate) fn fsync_sync_inner(fd: i32) -> i32 {
         let Some(file) = reg.get(&fd) else {
             return 0;
         };
-        if file.sync_all().is_ok() {
+        if file.os_file().is_none_or(|file| file.sync_all().is_ok()) {
             1
         } else {
             0
@@ -109,7 +109,7 @@ pub(crate) fn fsync_sync_inner(fd: i32) -> i32 {
 
 /// `fs.fdatasyncSync(fd)` — flush file data for an open registry fd.
 /// Perry maps this to `sync_data`, falling back to fsync-like semantics.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fdatasync_sync(fd_value: f64) -> i32 {
     crate::fs::validate::validate_fd_open(fd_value, "fdatasync");
     fdatasync_sync_inner(fd_value as i32)
@@ -121,7 +121,7 @@ pub(crate) fn fdatasync_sync_inner(fd: i32) -> i32 {
         let Some(file) = reg.get(&fd) else {
             return 0;
         };
-        if file.sync_data().is_ok() {
+        if file.os_file().is_none_or(|file| file.sync_data().is_ok()) {
             1
         } else {
             0
@@ -130,7 +130,7 @@ pub(crate) fn fdatasync_sync_inner(fd: i32) -> i32 {
 }
 
 /// `fs.fchmodSync(fd, mode)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fchmod_sync(fd_value: f64, mode: f64) -> i32 {
     // #2013: fd validation (type + range) + EBADF on missing fd. Mode
     // validation deliberately omitted — Node uses `parseFileMode`,
@@ -141,7 +141,7 @@ pub extern "C" fn js_fs_fchmod_sync(fd_value: f64, mode: f64) -> i32 {
     let fd = fd_value as i32;
     FD_REGISTRY.with(|r| {
         let reg = r.borrow();
-        let Some(file) = reg.get(&fd) else {
+        let Some(file) = reg.get(&fd).and_then(FdEntry::os_file) else {
             return 0;
         };
         #[cfg(unix)]
@@ -162,7 +162,7 @@ pub extern "C" fn js_fs_fchmod_sync(fd_value: f64, mode: f64) -> i32 {
 }
 
 /// `fs.fchownSync(fd, uid, gid)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fchown_sync(fd_value: f64, uid_value: f64, gid_value: f64) -> i32 {
     match js_fs_fchown_result(fd_value, uid_value, gid_value) {
         Ok(()) => 1,
@@ -222,7 +222,7 @@ pub(crate) unsafe fn fchown_sync_inner_result(
     {
         FD_REGISTRY.with(|r| {
             let reg = r.borrow();
-            let Some(file) = reg.get(&fd) else {
+            let Some(file) = reg.get(&fd).and_then(FdEntry::os_file) else {
                 return Err(crate::fs::validate::ebadf_error("fchown"));
             };
             let rc = libc::fchown(
@@ -254,12 +254,12 @@ pub(crate) fn fchown_sync_inner(fd: i32, uid_value: f64, gid_value: f64) -> i32 
 }
 
 /// `fs.fstatSync(fd)` — return the same Stats shape as `statSync`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fstat_sync(fd_value: f64) -> f64 {
     js_fs_fstat_sync_options(fd_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fstat_sync_options(fd_value: f64, options_value: f64) -> f64 {
     crate::fs::validate::validate_fd(fd_value);
     let bigint = unsafe { options_bool_field(options_value, b"bigint") };
@@ -275,6 +275,13 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
         let reg = r.borrow();
         let Some(file) = reg.get(&fd) else {
             return Err(crate::fs::validate::ebadf_error("fstat"));
+        };
+        let file = match file {
+            FdEntry::Owned(file) => file,
+            FdEntry::Adopted(file) => file,
+            FdEntry::Embedded(cursor) => {
+                return Ok(unsafe { embedded_file_stats(cursor.get_ref().len(), bigint) })
+            }
         };
         match file.metadata() {
             Ok(meta) => {

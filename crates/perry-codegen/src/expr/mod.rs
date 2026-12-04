@@ -76,10 +76,6 @@ use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
 // `lower_expr` and the foundational types (`FnCtx`, `FlatConstInfo`)
 // remain here. `pub(crate) use` keeps the public surface stable so
 // existing `crate::expr::X` paths resolve unchanged.
-// No emitted reader since the implicit-`this` cell (slot 1) was deleted; kept
-// for slot 0, reserved for the megamorphic follow-up's shape-record directory
-// (`perry_abi::AGENT_PTR_SLOTS`).
-#[allow(dead_code)]
 pub(crate) mod agent_ptr;
 pub(crate) mod borrowed_call;
 pub(crate) mod function_bind;
@@ -190,14 +186,14 @@ pub(crate) use helpers::{
     emit_string_addref_if_heap_string, expr_has_numeric_pointer_free_array_layout,
     expr_produces_fresh_heap_allocation, expr_produces_non_pointer_bits_by_construction,
     is_global_this_builtin_name, lower_expr_with_expected_type, lower_js_args_array,
-    store_needs_string_addref, unbox_ffi_str_arg, unbox_pointer_or_null, unbox_str_handle,
-    unbox_to_i64,
+    store_may_alias_local_string, store_needs_string_addref, unbox_ffi_str_arg,
+    unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
 };
 pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
     can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region, flat_const_index_get_target,
-    imul_operand_i32_lowerable_in_current_region, is_known_i32_range, lower_expr_as_i32,
-    lower_expr_native, lower_imul_operand_i32, lower_packed_u32_loop_index_get,
+    imul_operand_i32_lowerable_in_current_region, is_exact_int32_write, is_known_i32_range,
+    lower_expr_as_i32, lower_expr_native, lower_imul_operand_i32, lower_packed_u32_loop_index_get,
     try_flat_const_2d_int, try_lower_flat_const_index_get,
 };
 pub(crate) use index::lower_index_set_fast;
@@ -415,12 +411,12 @@ pub(crate) struct FnCtx<'a> {
     /// DYNP E13: the keys local of a for-in desugar (`let __keys =
     /// ForInKeys(__obj)`, immutable) -> its receiver local. Its `.length`
     /// (the desugar's one `let __n`) is the begin call's bound
-    /// (`for_in_lens`), never the list's live length: the keys may be the
+    /// (`for_in.lens`), never the list's live length: the keys may be the
     /// receiver's own key list in place.
     pub for_in_keys_locals: std::collections::HashMap<u32, u32>,
-    /// DYNP E13: receiver local of a for-in -> its bound slot (I64, written
-    /// by `js_for_in_begin`).
-    pub for_in_lens: std::collections::HashMap<u32, String>,
+    /// DYNP E13 / DYNP2 R3: the for-in loops' scratch slots by receiver local
+    /// (bound, mask, key offset; see ForInSlots).
+    pub for_in: crate::expr::logical_collections::for_in_live::ForInSlots,
     pub numeric_order_functions: &'a [perry_hir::Function],
     pub numeric_order_closures: &'a [(u32, Expr)],
     /// Lexical initialization dominance for closed callee reads.
@@ -1007,12 +1003,6 @@ pub(crate) struct FnCtx<'a> {
     /// namespace can't clobber another namespace's unrenamed member of the
     /// same name.
     pub namespace_member_origin_names: &'a std::collections::HashMap<(String, String), String>,
-    /// Names of imported functions that are async. Used to wrap
-    /// cross-module calls in promise machinery.
-    // #854: cross-module async-import wrapping context; currently routed via
-    // other async-detection paths, so this borrowed field is not read yet.
-    #[allow(dead_code)]
-    pub imported_async_funcs: &'a std::collections::HashSet<String>,
     /// FuncIds of locally-defined async functions in this module.
     /// Used by `is_promise_expr` to recognize that `let p = asyncFn();`
     /// produces a Promise so subsequent `p.then(cb)` chains route
@@ -1048,6 +1038,7 @@ pub(crate) struct FnCtx<'a> {
     /// #1816 — imported functions whose trailing param is the synthesized
     /// `arguments` rest; the cross-module call bundles ALL args into it.
     pub imported_func_synthetic_arguments: &'a std::collections::HashSet<String>,
+    pub imported_func_rest_and_arguments: &'a std::collections::HashSet<String>,
     /// Imported function return types, keyed by local function name.
     /// Used for type-aware dispatch on cross-module call results.
     pub imported_func_return_types: &'a std::collections::HashMap<String, perry_hir::types::Type>,
@@ -1101,7 +1092,7 @@ pub(crate) struct FnCtx<'a> {
     /// built-in constructors. See issue #602.
     pub imported_class_sources: &'a std::collections::HashMap<String, String>,
     /// Per-module alias → original imported export name (renamed named imports
-    /// only). Used by `lower_new` to recover the canonical built-in constructor
+    /// and the native SQLite default constructor). Used by `lower_new` to recover the canonical built-in constructor
     /// name when a bundle aliases the import (`import { AsyncLocalStorage as xQ5
     /// }`). See `CompileOptions::imported_class_original_names`.
     pub imported_class_original_names: &'a std::collections::HashMap<String, String>,
@@ -3499,7 +3490,7 @@ mod literals_vars;
 pub(crate) mod private_resume_frame;
 pub(crate) mod resume_locals;
 pub(crate) use literals_vars::{bind_local, bind_lowered_value_to_local, note_born_local_write};
-mod logical_collections;
+pub(crate) mod logical_collections;
 mod math_simple;
 pub(crate) mod method_site;
 mod misc_methods;

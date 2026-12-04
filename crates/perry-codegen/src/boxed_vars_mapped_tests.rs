@@ -25,6 +25,7 @@ fn params(mapped: bool) -> Vec<Param> {
 
 fn closure(id: u32, params: Vec<Param>, body: Vec<Stmt>, captures: Vec<u32>) -> Expr {
     Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: id,
         params,
@@ -145,7 +146,7 @@ fn elided_length_and_index_reads_keep_ordinary_parameter_slots() {
 #[test]
 fn redeclared_parameters_keep_prologue_cells_in_named_and_expression_bodies() {
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "a".into(),

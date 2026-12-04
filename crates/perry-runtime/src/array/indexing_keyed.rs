@@ -23,7 +23,7 @@ use super::*;
 /// per-kind setter. For Object/Closure receivers, fall through to
 /// `js_object_set_field_by_name`. For Array receivers, parse the key
 /// as integer and route to `js_array_set_f64_extend`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_string_key(
     arr: *mut ArrayHeader,
     key: *const crate::StringHeader,
@@ -159,7 +159,7 @@ fn negative_integer_key_is_absent(arr: *const ArrayHeader) -> bool {
 /// `arr[idx]` where `idx` may be a number or property-key value. This mirrors
 /// `js_array_set_index_or_string` for read paths that cannot safely narrow the
 /// key through i32 codegen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_get_index_or_string(arr: *const ArrayHeader, idx: f64) -> f64 {
     if arr.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -246,7 +246,7 @@ pub extern "C" fn js_array_get_index_or_string(arr: *const ArrayHeader, idx: f64
 /// over `["0","1","2"]` overwrote slot 0 three times. Codegen routes
 /// the array fast-path here when the index expression isn't statically
 /// numeric.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_index_or_string(
     arr: *mut ArrayHeader,
     idx: f64,
@@ -367,7 +367,7 @@ pub extern "C" fn js_array_set_index_or_string(
 /// entry point behind `js_typed_feedback_array_set_index_or_string`; the plain
 /// `js_array_set_index_or_string` keeps its silent contract for any internal
 /// caller. test262 built-ins/Array element-write-on-frozen (string/dynamic key).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_index_or_string_strict(
     arr: *mut ArrayHeader,
     idx: f64,
