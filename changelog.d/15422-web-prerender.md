@@ -1,0 +1,1 @@
+Add `perry-web-prerender` to the `@perryts/perry` npm package: it snapshots a `--target web` page's rendered UI into its HTML so crawlers and readers see content before the WASM boots. At boot, `App` replaces a root marked `data-perry-prerendered` with the live UI and keeps the text, selection, focus, checked state and scroll the reader already had.

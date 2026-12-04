@@ -72,6 +72,7 @@ fn run_web_modules_with_dom(modules: &[(&str, &str)], dom: &str, after_boot: &st
             let ast = perry_parser::parse_typescript(source, &path).unwrap();
             let mut module = perry_hir::lower::lower_module(&ast, name, &path).unwrap();
             // The HIR transforms `perry --target web` runs before wasm emission.
+            perry_transform::state_desugar::run(&mut module);
             perry_transform::inline_finally_into_returns(&mut module);
             perry_transform::transform_generators_without_private_frames(&mut module);
             (path, module)

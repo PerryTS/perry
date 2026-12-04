@@ -4149,6 +4149,118 @@ function perry_ui_show_toast(message) {
   drain();
 }
 
+// ---------- Prerendered pages ----------
+// What the page holds of a reader who used the snapshot before boot. Focus, selection and
+// scroll go when the snapshot leaves the document, so they are read before that; a detached
+// control keeps its value.
+function uiReadSnapshot(root) {
+  const scroll = new Map();
+  for (const el of root.querySelectorAll("*")) {
+    if (el.scrollTop || el.scrollLeft) scroll.set(el, [el.scrollTop, el.scrollLeft]);
+  }
+  const focused = root.contains(document.activeElement) ? document.activeElement : null;
+  // Null on a control with no text selection: an email or number input, a checkbox.
+  const caret = focused && typeof focused.selectionStart === "number"
+    ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+  const sel = typeof getSelection === "function" ? getSelection() : null;
+  const range = sel && sel.anchorNode && !sel.isCollapsed
+    ? [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset] : null;
+  return { nodes: Array.from(root.childNodes), scroll, focused, caret, range };
+}
+const uiControls = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+const uiHoldsControl = n => uiControls.has(n.nodeName) || (n.nodeType === 1 && n.querySelector("input,textarea,select") !== null);
+// Concatenated text would hide where one option ends: ["AB", "C"] is not ["A", "BC"].
+const uiSameOptions = (a, b) => a.children.length === b.children.length
+  && Array.from(a.children).every((o, i) => o.textContent === b.children[i].textContent);
+// Pairs the snapshot's nodes with the live ones by position, into `pairs`. A list whose
+// shapes differ is left unpaired, as is one that holds a control beside different text: what
+// was typed under one label never moves under another.
+function uiPairSnapshot(before, after, pairs) {
+  const identity = ["type", "name", "placeholder", "aria-label"];
+  const text = before.some(uiHoldsControl);
+  if (before.length !== after.length || !before.every((a, i) => {
+    const b = after[i];
+    if (a.nodeName !== b.nodeName) return false;
+    if (a.nodeName === "SELECT" && !uiSameOptions(a, b)) return false;
+    if (uiControls.has(a.nodeName)) return identity.every(n => a.getAttribute(n) === b.getAttribute(n));
+    return !text || uiHoldsControl(a) || a.textContent === b.textContent;
+  })) return;
+  before.forEach((a, i) => {
+    const b = after[i];
+    if (a.nodeType === 3 && a.data !== b.data) return;
+    pairs.set(a, b);
+    if (a.nodeName !== "TEXTAREA") uiPairSnapshot(Array.from(a.childNodes), Array.from(b.childNodes), pairs);
+  });
+}
+// The same control as the reader first saw it. `defaultValue` is not that: a range input
+// without a value attribute starts at its midpoint.
+function uiPristineControl(el) {
+  const copy = document.createElement(el.nodeName);
+  for (const { name, value } of Array.from(el.attributes)) copy.setAttribute(name, value);
+  if (el.nodeName !== "INPUT") copy.innerHTML = el.innerHTML;
+  return copy;
+}
+function uiRestoreReader(root, { nodes, scroll, focused, caret, range }) {
+  const pairs = new Map();
+  uiPairSnapshot(nodes, Array.from(root.childNodes), pairs);
+  const entries = [];
+  for (const [a, b] of pairs) {
+    if (a.nodeName === "DETAILS" && a.open) b.open = true;
+    // A file input accepts no value from a script.
+    if (!uiControls.has(a.nodeName) || a.type === "file") continue;
+    const first = uiPristineControl(a);
+    const prop = a.type === "checkbox" || a.type === "radio" ? "checked" : a.nodeName === "SELECT" ? "selectedIndex" : "value";
+    if (a[prop] === first[prop] || b[prop] === a[prop]) continue;
+    // Unchecking a radio is the other half of checking its sibling, which fires.
+    if (a.type === "radio" && !a.checked) continue;
+    b[prop] = a[prop];
+    entries.push({ a, b, prop });
+  }
+  const focus = pairs.get(focused);
+  const restoreCaret = () => {
+    if (caret && typeof focus.selectionStart === "number") focus.setSelectionRange(...caret);
+  };
+  if (focus) { focus.focus({ preventScroll: true }); restoreCaret(); }
+  // An offset into an element counts its children, so it holds only where they are the same
+  // ones; setBaseAndExtent throws past the end. A text node pairs on equal data.
+  const sameBoundary = (a) => {
+    const b = pairs.get(a);
+    if (!b) return false;
+    if (a.nodeType === 3) return a.data === b.data;
+    return a.childNodes.length === b.childNodes.length
+      && Array.from(a.childNodes).every((c, i) => pairs.get(c) === b.childNodes[i]);
+  };
+  if (range && sameBoundary(range[0]) && sameBoundary(range[2])) {
+    getSelection().setBaseAndExtent(pairs.get(range[0]), range[1], pairs.get(range[2]), range[3]);
+  }
+  for (const [a, [top, left]] of scroll) {
+    const b = pairs.get(a);
+    if (b) { b.scrollTop = top; b.scrollLeft = left; }
+  }
+  // The program learns of each entry as it would have: one event per control, as if the
+  // reader had made the entries in document order and the one in the focused control last.
+  entries.sort((x, y) => (x.b === focus) - (y.b === focus));
+  let lost = false;
+  for (const entry of entries) {
+    const { a, b, prop } = entry;
+    // The callback of an earlier entry may have rewritten this control: one bound to the
+    // same state shows that entry, a list of options may be another list, and a rebuilt list
+    // of widgets has new controls. One of those may belong to another record at the same
+    // place, so the entry of a removed control moves to none of them.
+    if (!root.contains(b) || (a.nodeName === "SELECT" && !uiSameOptions(a, b))) { lost = true; continue; }
+    if (b[prop] !== a[prop]) {
+      b[prop] = a[prop];
+      if (b === focus) restoreCaret();
+    }
+    const text = prop === "value" && b.type !== "date";
+    b.dispatchEvent(new Event(text ? "input" : "change", { bubbles: true }));
+    entry.settled = b[prop];
+  }
+  if (lost || entries.some(({ b, prop, settled }) => b[prop] !== settled)) {
+    console.warn("perry: an entry made before the page started was replaced or dropped by the callback or state of another control");
+  }
+}
+
 function perry_ui_app_create(titleOrOpts, _width, _height) {
   let title = "Perry App", bodyH;
   if (typeof titleOrOpts === "object" && titleOrOpts !== null) {
@@ -4161,6 +4273,15 @@ function perry_ui_app_create(titleOrOpts, _width, _height) {
   // the viewport instead of drawing a fixed-size box inside it.
   const root = uiGetRoot();
   root.style.width = "100%"; root.style.height = "100%";
+  // A prerendered page ships its rendered DOM inside the root for crawlers and for readers
+  // before the WASM boots; the live UI replaces it and takes over what the reader did to it.
+  if (root.hasAttribute("data-perry-prerendered")) {
+    const reader = uiReadSnapshot(root);
+    root.replaceChildren(); root.removeAttribute("data-perry-prerendered");
+    // After the entry point returns: the tree is complete, and the events below cannot run
+    // a callback that reads a binding declared after `App(...)`.
+    queueMicrotask(() => uiRestoreReader(root, reader));
+  }
   const h = uiAlloc(root);
   if (bodyH !== undefined) { const bodyEl = uiGet(bodyH); if (bodyEl) root.appendChild(bodyEl); }
   return h;
