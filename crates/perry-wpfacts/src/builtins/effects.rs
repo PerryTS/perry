@@ -298,7 +298,7 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
                         .chain(elems.iter().map(slot))
                         .fold(0, |a, b| a | b)
             }
-            RealmOperand::Union(us) => us.iter().map(operand).fold(0, |a, b| a | b),
+            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().map(operand).fold(0, |a, b| a | b),
             _ => ALL,
         }
     }
@@ -355,7 +355,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
                     || args.iter().any(|a| operand(a, slot, this_tok))
                     || elems.iter().any(slot)
             }
-            RealmOperand::Union(us) => us.iter().any(|u| operand(u, slot, this_tok)),
+            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().any(|u| operand(u, slot, this_tok)),
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
             RealmOperand::Json
@@ -424,7 +424,7 @@ fn token_dependent(e: &RealmEffect) -> bool {
     fn returns_this(o: &RealmOperand) -> bool {
         match o {
             RealmOperand::Slot(s) => s.root == RealmSlotRoot::This && s.steps.is_empty(),
-            RealmOperand::Union(us) => us.iter().any(returns_this),
+            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().any(returns_this),
             _ => false,
         }
     }
@@ -721,7 +721,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmOperand::Interned { fields, .. } => {
                 fields.iter().all(|f| operand_in(&f.value, true))
             }
-            RealmOperand::Union(us) => us.iter().all(|u| operand_in(u, field)),
+            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().all(|u| operand_in(u, field)),
             RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Clone(RealmCloneOf::Any(_)) => true,
             // No value at all: a whole result only (the manifest's check).
             RealmOperand::Never => true,
@@ -939,7 +939,7 @@ impl Run {
             // A field: [[Get]] of the key on each value (a spread list's
             // elements included), which runs its getter with the value as
             // `this`.
-            (r, [st @ (RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_) | RealmSlotStep::Internal(_))]) => {
+            (r, [st @ (RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_) | RealmSlotStep::Internal(_) | RealmSlotStep::StrKey)]) => {
                 let key = step_key(m, st);
                 let dst = m.node_l("native-get");
                 for n in self.root(m, r).nodes {
@@ -1171,12 +1171,26 @@ impl Run {
 
     fn operand(&mut self, m: &mut Model, o: &RealmOperand) -> NodeId {
         match o {
+            // The program-wide source of the literal (`STRLIT`, the node a
+            // program literal `"request"` is): it never holds another
+            // value, so a callee may decide by it (`emit`'s event name).
             RealmOperand::Str(s) => {
-                let n = m.node_l("native-string");
                 // Schema validation admits only representable literal keys.
                 let atom = m.atom(s);
+                if let Some(&n) = m.str_literals.get(&atom) {
+                    return n;
+                }
+                // A program-wide source: no summary packet owns it.
+                #[cfg(test)]
+                let scope = m.packet_scope.take();
+                let n = m.node_named("STRLIT", || format!("STRLIT {s:?}"));
                 let strings = m.str_set(&[atom]);
                 m.add_s(n, &[], prim::STR, strings);
+                #[cfg(test)]
+                {
+                    m.packet_scope = scope;
+                }
+                m.str_literals.insert(atom, n);
                 n
             }
             RealmOperand::Prim(ps) => {
@@ -1242,6 +1256,28 @@ impl Run {
                 for u in us.iter() {
                     let n = self.operand(m, u);
                     m.edge(n, out);
+                }
+                out
+            }
+            // `or(a, b)`, ECMAScript `a || b` (13.13.1): `a` when it is
+            // truthy (every object is; a falsy primitive kind keeps its
+            // truthy values), `b` when `a` may be falsy. An absent slot is
+            // `undefined` (`RealmOperand::Slot`), which selects `b`.
+            RealmOperand::Or(us) => {
+                let out = m.node_l("native-or");
+                let a = self.operand(m, &us[0]);
+                m.cons(a, Cons::NotNullish { dst: out });
+                // `or(a, never)`: no value where `a` is falsy.
+                if !matches!(us[1], RealmOperand::Never) {
+                    let b = self.operand(m, &us[1]);
+                    m.cons(
+                        a,
+                        Cons::Guard {
+                            test: crate::model::guard::FALSY,
+                            from: b,
+                            dst: out,
+                        },
+                    );
                 }
                 out
             }
@@ -1648,6 +1684,7 @@ impl Run {
             | RealmOperand::Interned { .. }
             | RealmOperand::Json
             | RealmOperand::Clone(_)
+            | RealmOperand::Or(_)
             | RealmOperand::Unknown => {
                 let n = self.operand(m, o);
                 m.edge(n, self.c.ret);

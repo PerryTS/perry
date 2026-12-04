@@ -151,7 +151,7 @@ pub fn natives(manifest: &str) -> Result<Vec<Native>> {
 fn species(o: &RealmOperand) -> bool {
     match o {
         RealmOperand::Species { .. } => true,
-        RealmOperand::Union(members) => members.iter().any(species),
+        RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().any(species),
         _ => false,
     }
 }
@@ -163,7 +163,7 @@ fn fresh(o: &RealmOperand) -> bool {
         RealmOperand::Fresh { .. }
         | RealmOperand::Promise { .. }
         | RealmOperand::FreshByTag { .. } => true,
-        RealmOperand::Union(members) => members.iter().any(fresh),
+        RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().any(fresh),
         _ => false,
     }
 }

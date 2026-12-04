@@ -341,6 +341,12 @@ pub enum RealmOperand {
     Spread(RealmSlot),
     /// Any one of these values (at least two; no union inside a union).
     Union(Cow<'static, [RealmOperand]>),
+    /// `or(a, b)`: ECMAScript `a || b` (13.13.1): the values of `a` but
+    /// `null` and `undefined`, and `b` where `a` may be falsy; a slot of an
+    /// argument the call does not pass is `undefined` (node's
+    /// `options.X || Default`: http.Server's option classes). Exactly two
+    /// members; `b` may be `never` (no value where `a` is falsy).
+    Or(Cow<'static, [RealmOperand]>),
     /// No value: the call never returns normally (`returns(never)`, the
     /// whole result: %ThrowTypeError%, ECMA-262 10.2.4.1, throws a realm
     /// TypeError on every call).
@@ -680,6 +686,17 @@ impl RealmOperand {
                 }
                 members.iter().try_for_each(|m| m.validate(at, names))
             }
+            // `or(a, never)`: `a` when truthy, and no value where `a` is
+            // falsy (the native made `a` truthy before: a getter's lazily
+            // stored object).
+            Self::Or(members) => match &members[..] {
+                [a, Self::Never] => a.validate(at, names),
+                [a, b] => {
+                    a.validate(at, names)?;
+                    b.validate(at, names)
+                }
+                _ => Err(format!("{at}: or(a, b) takes exactly two operands")),
+            },
         }
     }
 }
@@ -800,6 +817,8 @@ fn host_forms(
                 elems.iter().try_for_each(slot)
             }
             RealmOperand::Union(members) => each(&members[..]),
+            RealmOperand::Or(members) if members.len() == 2 => each(&members[..]),
+            RealmOperand::Or(_) => Err(format!("{at}: or(a, b) takes exactly two operands")),
             RealmOperand::Is { slot: s, interface } => {
                 form(at, host, "is", interface, |h, n| h.interface(n))?;
                 slot(s)
@@ -888,7 +907,7 @@ pub fn validate_realm_wide<'a>(
             RealmOperand::Promise { value, reject } => {
                 value.iter().chain(reject.iter()).for_each(|v| operand(v, slots, ints))
             }
-            RealmOperand::Union(us) => us.iter().for_each(|u| operand(u, slots, ints)),
+            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().for_each(|u| operand(u, slots, ints)),
             RealmOperand::Interned { .. } => ints.push(o),
             _ => {}
         }
@@ -1041,7 +1060,7 @@ fn effect_shapes(
                 args.iter().for_each(|a| slots_in(a, out));
                 out.extend(elems.iter());
             }
-            RealmOperand::Union(members) => members.iter().for_each(|m| slots_in(m, out)),
+            RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().for_each(|m| slots_in(m, out)),
             RealmOperand::Is { slot, .. } => out.push(slot),
             // An argument: an input of the call, as `arg(i)` always is.
             RealmOperand::FreshByTag { .. } | RealmOperand::Global => {}
@@ -1317,6 +1336,10 @@ pub mod emit {
             ),
             RealmOperand::Union(members) => format!(
                 "{p}RealmOperand::Union({})",
+                list(members, |m| operand(p, m))
+            ),
+            RealmOperand::Or(members) => format!(
+                "{p}RealmOperand::Or({})",
                 list(members, |m| operand(p, m))
             ),
             RealmOperand::Is { slot: s, interface } => format!(

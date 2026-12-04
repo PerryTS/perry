@@ -359,6 +359,11 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
         ("clone", Some(inner)) => Ok(tagged("clone", slot(inner)?)),
         ("unknown", None) => Ok(Value::String("unknown".into())),
         ("never", None) => Ok(Value::String("never".into())),
+        // `or(a, b)`: ECMAScript `a || b` (`RealmOperand::Or`).
+        ("or", Some(inner)) => match info::split(inner, ",").as_slice() {
+            [a, b] => Ok(tagged("or", Value::Array(vec![operand(a)?, operand(b)?]))),
+            _ => Err(format!("or(a, b) takes two operands: `{}`", info::text(inner))),
+        },
         // The object the runtime builds on runtime layout `L`
         // (`runtime_layout!`): its keys and their declared value types
         // (`realm_layouts::resolve_born` makes it a `fresh`).

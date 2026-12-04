@@ -2537,7 +2537,20 @@ pub(super) fn native_method(
     if native_skips(m, np, Key::Named(a), NativeMiss::Call(origin, call)) {
         return;
     }
-    if native == "EventEmitter" && event_emitter_method(m, origin, ThisArg::Tok(origin), true, name, call) {
+    // `emit(e, ..)` throws an argument only for the event `"error"`: a
+    // string literal event name (a `STRLIT` source, which never holds
+    // another value) other than `"error"` throws none.
+    let event_may_be_error = match m.calls[call as usize].args.first() {
+        Some(&n) if m.labels[n as usize] == "STRLIT" => m
+            .str_literals
+            .iter()
+            .find(|(_, v)| **v == n)
+            .is_none_or(|(a, _)| m.atoms[*a as usize] == "error"),
+        _ => true,
+    };
+    if native == "EventEmitter"
+        && event_emitter_method(m, origin, ThisArg::Tok(origin), event_may_be_error, name, call)
+    {
         return;
     }
     let c = m.calls[call as usize].clone();
