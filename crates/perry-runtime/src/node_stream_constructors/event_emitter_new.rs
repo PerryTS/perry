@@ -128,10 +128,10 @@ macro_rules! emitter_constructor {
     ($new:ident, $layout:ident) => {
         pub(crate) fn $new(proto: f64, options: f64) -> f64 {
             use crate::object::runtime_layouts::$layout as layout;
-            use crate::object::slot_value::{init_key, Bool, Obj, Or, Undef, Untyped};
+            use crate::object::slot_value::{init_key, Bool, Num, Obj, Or, Undef};
             emitter_new(proto, options, layout::desc(), |obj, events| unsafe {
                 init_key::<layout::NP_ATOM_U_EVENTS>(obj, Obj::of(events));
-                init_key::<layout::NP_ATOM_U_EVENTS_COUNT>(obj, Untyped(0.0));
+                init_key::<layout::NP_ATOM_U_EVENTS_COUNT>(obj, Num(0.0));
                 init_key::<layout::NP_SYMBOL_SHAPE_MODE>(obj, Bool(false));
                 init_key::<layout::NP_ATOM_U_MAX_LISTENERS>(obj, Or::A(Undef));
             })

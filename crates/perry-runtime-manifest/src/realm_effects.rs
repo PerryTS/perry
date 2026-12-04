@@ -73,7 +73,7 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         ("this", None) => (Value::String("this".into()), Vec::new()),
         ("result", None) => (Value::String("result".into()), Vec::new()),
         ("callee", None) => (Value::String("callee".into()), Vec::new()),
-        ("arg" | "rest" | "returned" | "thrown", Some(_)) => {
+        ("arg" | "rest" | "returned" | "thrown" | "local", Some(_)) => {
             (tagged(name, index(name, inner)?), Vec::new())
         }
         ("native", Some(inner)) => (tagged("native", Value::String(super::facts::path(inner)?)), Vec::new()),
@@ -193,6 +193,13 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                 return Err("prim() names no primitive kind".into());
             }
             Ok(tagged("prim", Value::Array(kinds)))
+        }
+        ("array", Some(inner)) => {
+            let items = info::split(inner, ",").into_iter().map(operand).collect::<Result<Vec<_>, _>>()?;
+            Ok(tagged("array", object(vec![
+                ("site", Value::Number(ts[0].start.to_string())),
+                ("items", Value::Array(items)),
+            ])))
         }
         ("fresh", Some(inner)) => {
             let usage = "fresh(Proto, elems = [operand, ...], fields = {key: operand, ...}, slots = {name: operand, ...})";
@@ -425,6 +432,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             }
             tagged("reads", Value::Array(read))
         }
+        "get_once" => tagged("get_once", slot(inner()?)?),
         "escapes" => tagged("escapes", slot(inner()?)?),
         "identity" => tagged("identity", slot(inner()?)?),
         "async_resource" => tagged("async_resource", slot(inner()?)?),
@@ -515,6 +523,24 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                     ("construct", Value::Bool(true)),
                 ]),
             )
+        }
+        method @ ("push" | "unshift") => {
+            let parts = info::split(inner()?, ",");
+            let [receiver, item] = parts.as_slice() else {
+                return Err(format!("{method}(local(N), operand) takes two operands"));
+            };
+            if !matches!(call(receiver)?, ("local", Some(_))) {
+                return Err(format!("{method} requires a bound receiver"));
+            }
+            let recv = slot(receiver)?;
+            let Value::Object(mut callee) = recv.clone() else { unreachable!() };
+            callee.insert("steps".into(), Value::Array(vec![tagged("field", Value::String(method.into()))]));
+            tagged("calls", object(vec![
+                ("callee", Value::Object(callee)),
+                ("this", tagged("slot", recv)),
+                ("args", Value::Array(vec![operand(item)?])),
+                ("host", Value::Bool(false)),
+            ]))
         }
         "stores" => {
             let inner = inner()?;

@@ -1,0 +1,128 @@
+import { EventEmitter } from "node:events";
+import { IncomingMessage } from "node:http";
+import assert from "node:assert/strict";
+
+for (const method of ["on", "prependListener"] as const) {
+    const emitter = new EventEmitter();
+    const events = new IncomingMessage();
+    emitter._events = events;
+    const visited: string[] = [];
+    let registered = false;
+    function later() { visited.push("later"); }
+    function register() {
+        visited.push("register");
+        if (!registered) {
+            registered = true;
+            emitter[method]("socket", later);
+        }
+    }
+    function second() { visited.push("second"); }
+
+    emitter.on("socket", register);
+    emitter.on("socket", second);
+    const original = events.socket;
+    let installed = original;
+    let gets = 0;
+    const setterLengths: number[] = [];
+    Object.defineProperty(events, "socket", {
+        configurable: true,
+        get() { ++gets; return installed; },
+        set(value) { setterLengths.push(value.length); installed = value; },
+    });
+
+    assert.equal(emitter.emit("socket"), true);
+    assert.deepEqual(visited, ["register", "second"]);
+    assert.equal(gets, 2);
+    assert.deepEqual(setterLengths, [2]);
+    assert.notEqual(installed, original);
+    assert.deepEqual(Array.from(original), [register, second]);
+    visited.length = 0;
+    emitter.emit("socket");
+    assert.deepEqual(visited, method === "on" ? ["register", "second", "later"] : ["later", "register", "second"]);
+
+    installed = [second, second, second, second];
+    const alias = installed;
+    gets = 0;
+    emitter[method]("socket", later);
+    assert.deepEqual(setterLengths, [2]);
+    assert.equal(gets, 1);
+    assert.equal(alias.length, 5);
+    assert.equal(alias[method === "on" ? 4 : 0], later);
+    console.log(method, "ordinary and active listener arrays");
+}
+
+for (const [register, insert] of [["on", "push"], ["prependListener", "unshift"]] as const) {
+    const emitter = new EventEmitter();
+    let reads = 0;
+    let sets = 0;
+    let calls = 0;
+    function callback() {}
+    const container = {
+        length: 0,
+        [insert](value) {
+            assert.equal(this, container);
+            assert.equal(value, callback);
+            ++calls;
+        },
+    };
+    Object.defineProperty(emitter._events, "socket", {
+        get() { ++reads; return container; },
+        set() { ++sets; },
+    });
+    emitter[register]("socket", callback);
+    assert.deepEqual([reads, calls, sets], [1, 1, 0]);
+}
+
+{
+    const ee = new EventEmitter();
+    function cb() {}
+    const survivor = { remaining: true };
+    const seen: string[] = [];
+    const list = {
+        0: survivor, 1: { listener: cb }, length: 2,
+        pop() { seen.push("pop"); --this.length; },
+    };
+    Object.defineProperty(ee._events, "value", {
+        get() { seen.push("get"); return list; },
+        set(value) { assert.equal(value, survivor); seen.push("set"); },
+    });
+    ee.removeListener("value", cb);
+    assert.deepEqual(seen, ["get", "pop", "set"]);
+}
+
+{
+    const ee = new EventEmitter();
+    ee._eventsCount = 1n;
+    function cb() {}
+    ee.on("event", cb);
+    assert.equal(ee._eventsCount, 2n);
+    assert.throws(() => ee.removeListener("event", cb), TypeError);
+    assert.equal(ee._events.event, cb);
+}
+
+{
+    const ee = new EventEmitter();
+    let calls = 0;
+    let lengthReads = 0;
+    ee._events.event = {
+        0() { ++calls; },
+        get length() { ++lengthReads; return 1; },
+    };
+    assert.equal(ee.emit("event"), true);
+    assert.deepEqual([calls, lengthReads], [1, 2]);
+}
+
+{
+    const ee = new EventEmitter();
+    let reads = 0;
+    let assigned;
+    Object.defineProperty(ee, "_events", {
+        get() { ++reads; return undefined; },
+        set(value) { assigned = value; },
+    });
+    function cb() {}
+    ee.on("event", cb);
+    assert.equal(reads, 1);
+    assert.equal(assigned.event, cb);
+    assert.equal(ee._eventsCount, 1);
+}

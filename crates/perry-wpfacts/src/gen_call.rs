@@ -363,7 +363,7 @@ impl<'a> Gen<'a> {
             }
             Expr::IndexGet { object, index, .. } => {
                 let o = self.expr(fx, object);
-                let i = self.expr(fx, index);
+                let i = self.index_key_node(fx, index);
                 self.to_property_key(i);
                 let key = self.read_key(fx.module, index);
                 let idx = self.for_in_key_of(fx.module, index).unwrap_or(i);

@@ -49,6 +49,12 @@ impl Model {
             {
                 Some(s)
             }
+            // On a realm prototype the symbol-keyed own properties are
+            // disjoint from all string data properties. Keep their stores
+            // and reads in the same shaped fields as ordinary objects.
+            Key::Any(s)
+                if !self.unit_mode && self.symbol_only_shape(s)
+                    && matches!(self.toks[t as usize], TokKind::NativeProto(..)) => Some(s),
             // A class prototype is an ordinary object (ECMA-262 15.7.14
             // ClassDefinitionEvaluation: OrdinaryObjectCreate) whose own
             // properties are String-keyed data members and accessors: a key

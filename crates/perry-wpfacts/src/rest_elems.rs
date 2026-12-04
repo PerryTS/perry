@@ -390,7 +390,7 @@ pub(crate) fn admit(
     let mut births: Vec<TmplId> = m
         .rest_fills
         .iter()
-        .filter_map(|f| m.site_tmpls.get(&(f.site, "Array", true)))
+        .filter_map(|f| m.site_tmpls.get(&(f.site, "Array", true, None)))
         .filter_map(|&t| m.tmpl_of(t))
         .collect();
     // The push-filled births (`push_fills`).
@@ -628,7 +628,7 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
                 // The capacity this birth reserves: its own template's.
                 let cap = m
                     .site_tmpls
-                    .get(&(f.site, "Array", true))
+                    .get(&(f.site, "Array", true, None))
                     .and_then(|&t| m.tmpl_of(t))
                     .filter(|tm| m.rest_tmpls.contains(tm))
                     .and_then(|tm| reserve(m, tm).ok().flatten());

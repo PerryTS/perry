@@ -189,7 +189,7 @@ fn arg_or_undef(m: &mut Model, call: CallId, i: usize) -> NodeId {
 /// The `Object.create` object born at `call`'s source site.
 fn site_obj_create(m: &mut Model, call: CallId) -> Tok {
     let site = m.calls[call as usize].site;
-    let key = (site, "Object.create", false);
+    let key = (site, "Object.create", false, None);
     let tm = match m.site_tmpls.get(&key) {
         Some(&t) => m.tmpl_of(t).expect("site template"),
         None => {

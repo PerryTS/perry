@@ -1650,3 +1650,5 @@ fn listener_pair_carries_the_emitting_key_and_grows_in_place() {
     assert_eq!(crate::array::js_array_get_f64(arr, 2).to_bits(), c.get_nanbox_u64());
     assert_eq!(crate::runtime_state_key::read_computed(grown, k_emitting()), 0.0);
 }
+#[path = "node_stream_event_emitter/listener_array_tests.rs"]
+mod listener_array_tests;

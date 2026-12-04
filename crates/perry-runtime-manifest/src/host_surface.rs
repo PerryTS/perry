@@ -533,7 +533,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
                 elems.to_mut().iter_mut().for_each(|s| slot(s, q));
             }
-            RealmOperand::Union(members) | RealmOperand::Or(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
+            RealmOperand::Array { items: members, .. } | RealmOperand::Union(members) | RealmOperand::Or(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
             RealmOperand::Is { slot: s, interface } => {
                 slot(s, q);
                 name(interface, q);
@@ -550,7 +550,8 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     for e in effects {
         match e {
             RealmEffect::Reads(slots) => slots.to_mut().iter_mut().for_each(|s| slot(s, q)),
-            RealmEffect::Coerce { slot: s, .. }
+            RealmEffect::GetOnce(s)
+            | RealmEffect::Coerce { slot: s, .. }
             | RealmEffect::Escapes(s)
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)

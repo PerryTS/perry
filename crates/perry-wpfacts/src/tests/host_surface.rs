@@ -529,3 +529,87 @@ fn computed_store_keeps_the_declared_fresh_array_operand() {
 }
 mod clone_value;
 mod legacy_props;
+
+#[test]
+fn get_once_reuses_the_value_of_the_selected_getter() {
+    let source = r#"
+        const marks = { chosen: 1, other: 2 };
+        const target: any = {};
+        const input = {
+            get chosen() { return () => marks.chosen; },
+            get other() { return () => marks.other; },
+        };
+        console.error(input, 'chosen', target);
+        target.left();
+        target.right();
+    "#;
+    let effects = r#"[
+        {"get_once":{"root":{"arg":0},"steps":[{"field_arg":1}]}},
+        {"stores":{"src":{"root":{"local":0},"steps":[]},"dst":{"root":{"arg":2},"steps":[{"field":"left"}]}}},
+        {"stores":{"src":{"root":{"local":0},"steps":[]},"dst":{"root":{"arg":2},"steps":[{"field":"right"}]}}},
+        {"returns":{"prim":["undefined"]}}
+    ]"#;
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, effects,
+    );
+    let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+    assert!(facts.body_reach.complete);
+    let reached = ["chosen", "other"].map(|key| facts.sites.iter().any(|site|
+        site.key == key && !site.is_call && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+    ));
+    assert_eq!(reached, [true, false]);
+}
+
+#[test]
+fn declared_array_literals_keep_their_own_positional_elements() {
+    let source = r#"
+        const marks = { first: 1, second: 2, third: 3 };
+        const target: any = {};
+        console.error(target, () => marks.first, () => marks.second, () => marks.third);
+        target.left[1]();
+        target.right[0]();
+    "#;
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(r#"{
+        stores(array(arg(1), arg(2)) -> field(arg(0), left));
+        stores(array(arg(3), arg(1)) -> field(arg(0), right));
+        returns(prim(undefined))
+    }"#).unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, &effects,
+    );
+    let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+    let reached = ["first", "second", "third"].map(|key| facts.sites.iter().any(|site|
+        site.key == key && !site.is_call && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+    ));
+    assert_eq!(reached, [false, true, true]);
+}
+
+#[test]
+fn declared_listener_insertion_calls_the_method_on_the_bound_value() {
+    let source = r#"
+        const marks = { pushed: 1, prepended: 2, called: 3 };
+        const input = {
+            saved: {
+                push(cb) { marks.pushed; cb(); },
+                unshift(cb) { marks.prepended; cb(); },
+            }
+        };
+        console.error(input, () => marks.called);
+    "#;
+    for (method, expected) in [("push", [true, false, true]), ("unshift", [false, true, true])] {
+        let effects = perry_runtime_manifest::realm_source::effects::parse_text(&format!(
+            "{{ get_once(field(arg(0), saved)); {method}(local(0), arg(1)); returns(prim(undefined)) }}"
+        )).unwrap();
+        let manifest = T_DOM.replace(
+            r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, &effects,
+        );
+        let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+        let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+        let reached = ["pushed", "prepended", "called"].map(|key| facts.sites.iter().any(|site|
+            site.key == key && !site.is_call && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+        ));
+        assert_eq!(reached, expected);
+    }
+}

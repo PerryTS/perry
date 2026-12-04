@@ -26,6 +26,8 @@ pub enum RealmSlotRoot {
     LastArg,
     Result,
     Returned(u8),
+    /// Value of a preceding get_once in this invocation (zero-based).
+    Local(u8),
     /// The value the N-th declared `calls` (0-based) threw (`thrown(N)`):
     /// a value only, as `returned(N)` is (`traceSync` keeps what `fn`
     /// threw as `context.error`, then rethrows it).
@@ -227,6 +229,8 @@ pub enum RealmOperand {
     /// A specific JavaScript string passed by the native.
     Str(Cow<'static, str>),
     Slot(RealmSlot),
+    /// An array literal in the declaration, with its source offset and elements in order.
+    Array { site: usize, items: Cow<'static, [RealmOperand]> },
     Fresh {
         proto: Cow<'static, str>,
         #[serde(default)]
@@ -414,6 +418,8 @@ pub enum RealmFormatArgs {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RealmEffect {
+    /// Bind one property read, reused through local(N) in this invocation.
+    GetOnce(RealmSlot),
     /// Reads properties of the slots (ordinary [[Get]], [[HasProperty]]),
     /// which may run the program's getters and Proxy traps on them; retains
     /// nothing and calls no function-valued slot as a callback.
@@ -676,6 +682,7 @@ impl RealmOperand {
                 Ok(())
             }
             Self::Spread(slot) => slot.validate(at),
+            Self::Array { items, .. } => items.iter().try_for_each(|item| item.validate(at, names)),
             Self::Union(members) => {
                 if members.len() < 2 {
                     return Err(format!("{at}: a union needs at least two values"));
@@ -815,7 +822,7 @@ fn host_forms(
                 each(&args[..])?;
                 elems.iter().try_for_each(slot)
             }
-            RealmOperand::Union(members) => each(&members[..]),
+            RealmOperand::Array { items: members, .. } | RealmOperand::Union(members) => each(&members[..]),
             RealmOperand::Or(members) if members.len() == 2 => each(&members[..]),
             RealmOperand::Or(_) => Err(format!("{at}: or(a, b) takes exactly two operands")),
             RealmOperand::Is { slot: s, interface } => {
@@ -853,7 +860,7 @@ fn host_forms(
         }
         RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
-        RealmEffect::Coerce { slot: s, .. } => slot(s),
+        RealmEffect::Coerce { slot: s, .. } | RealmEffect::GetOnce(s) => slot(s),
         RealmEffect::Calls { callee, this, args, .. } => {
             slot(callee)?;
             operand(this)?;
@@ -906,7 +913,7 @@ pub fn validate_realm_wide<'a>(
             RealmOperand::Promise { value, reject } => {
                 value.iter().chain(reject.iter()).for_each(|v| operand(v, slots, ints))
             }
-            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().for_each(|u| operand(u, slots, ints)),
+            RealmOperand::Array { items: us, .. } | RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().for_each(|u| operand(u, slots, ints)),
             RealmOperand::Interned { .. } => ints.push(o),
             _ => {}
         }
@@ -927,7 +934,8 @@ pub fn validate_realm_wide<'a>(
                 }
                 RealmEffect::SetsProto { obj, proto } => slots.extend([obj, proto]),
                 RealmEffect::Reads(ss) => slots.extend(ss.iter()),
-                RealmEffect::Coerce { slot, .. }
+                RealmEffect::GetOnce(slot)
+                | RealmEffect::Coerce { slot, .. }
                 | RealmEffect::Escapes(slot)
                 | RealmEffect::AsyncResource(slot)
                 | RealmEffect::StoresBytes(slot)
@@ -996,7 +1004,9 @@ fn effect_shapes(
         .iter()
         .filter(|e| matches!(e, RealmEffect::Calls { .. }))
         .count();
+    let locals = std::cell::Cell::new(0usize);
     let value = |slot: &RealmSlot| match slot.root {
+        RealmSlotRoot::Local(i) if usize::from(i) >= locals.get() => Err(format!("{at}: local({i}) has no preceding get_once")),
         RealmSlotRoot::Native(RealmName(n)) if !names(n) => {
             Err(format!("{at}: native({n}) is not a declared realm node"))
         }
@@ -1059,7 +1069,7 @@ fn effect_shapes(
                 args.iter().for_each(|a| slots_in(a, out));
                 out.extend(elems.iter());
             }
-            RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().for_each(|m| slots_in(m, out)),
+            RealmOperand::Array { items: members, .. } | RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().for_each(|m| slots_in(m, out)),
             RealmOperand::Is { slot, .. } => out.push(slot),
             // An argument: an input of the call, as `arg(i)` always is.
             RealmOperand::FreshByTag { .. } | RealmOperand::Global => {}
@@ -1081,6 +1091,13 @@ fn effect_shapes(
             _ => not_result(s),
         };
         match effect {
+            RealmEffect::GetOnce(s) => {
+                if !matches!(s.steps.last(), Some(RealmSlotStep::Field(_) | RealmSlotStep::FieldArg(_) | RealmSlotStep::FieldSymbol(_))) {
+                    return Err(format!("{at}: get_once requires a property read"));
+                }
+                value(s)?;
+                locals.set(locals.get() + 1);
+            }
             RealmEffect::Reads(slots) => {
                 if slots.is_empty() {
                     return Err(format!("{at}: reads() names no slot"));
@@ -1178,6 +1195,12 @@ fn effect_shapes(
                         "{at}: `returned({n})` / `thrown({n})` is a value, not a store destination"
                     ));
                 }
+                if let RealmSlotRoot::Local(i) = dst.root {
+                    value(dst)?;
+                    if dst.steps.is_empty() {
+                        return Err(format!("{at}: stores requires a destination on local({i})"));
+                    }
+                }
                 dst.validate(at)?;
                 if dst.steps.contains(&RealmSlotStep::Proto) {
                     return Err(format!("{at}: `proto(..)` is a value, not a store destination"));
@@ -1213,6 +1236,7 @@ fn effect_shapes(
             }
             RealmEffect::Identity(slot) => read_or_call(slot)?,
             // The runtime hands over the object it made and returns.
+            RealmEffect::AsyncResource(slot) if matches!(slot.root, RealmSlotRoot::Local(_)) => value(slot)?,
             RealmEffect::AsyncResource(slot) => slot.validate(at)?,
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
@@ -1238,6 +1262,7 @@ pub mod emit {
             RealmSlotRoot::Arg(i) => format!("{p}RealmSlotRoot::Arg({i})"),
             RealmSlotRoot::Rest(i) => format!("{p}RealmSlotRoot::Rest({i})"),
             RealmSlotRoot::Result => format!("{p}RealmSlotRoot::Result"),
+            RealmSlotRoot::Local(i) => format!("{p}RealmSlotRoot::Local({i})"),
             RealmSlotRoot::Returned(i) => format!("{p}RealmSlotRoot::Returned({i})"),
             RealmSlotRoot::Thrown(i) => format!("{p}RealmSlotRoot::Thrown({i})"),
             RealmSlotRoot::Callee => format!("{p}RealmSlotRoot::Callee"),
@@ -1333,6 +1358,9 @@ pub mod emit {
                 list(args, |a| operand(p, a)),
                 list(elems, |s| slot(p, s))
             ),
+            RealmOperand::Array { site, items } => format!(
+                "{p}RealmOperand::Array {{ site: {site}, items: {} }}", list(items, |i| operand(p, i))
+            ),
             RealmOperand::Union(members) => format!(
                 "{p}RealmOperand::Union({})",
                 list(members, |m| operand(p, m))
@@ -1373,6 +1401,7 @@ pub mod emit {
             effects
                 .iter()
                 .map(|e| match e {
+                    RealmEffect::GetOnce(s) => format!("{p}RealmEffect::GetOnce({})", slot(p, s)),
                     RealmEffect::Reads(slots) =>
                         format!("{p}RealmEffect::Reads({})", list(slots, |s| slot(p, s))),
                     RealmEffect::Coerce { slot: s, protocol } => format!(

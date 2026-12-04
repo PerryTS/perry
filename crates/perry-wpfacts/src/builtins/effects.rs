@@ -298,7 +298,7 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
                         .chain(elems.iter().map(slot))
                         .fold(0, |a, b| a | b)
             }
-            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().map(operand).fold(0, |a, b| a | b),
+            RealmOperand::Array { items: us, .. } | RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().map(operand).fold(0, |a, b| a | b),
             _ => ALL,
         }
     }
@@ -355,7 +355,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
                     || args.iter().any(|a| operand(a, slot, this_tok))
                     || elems.iter().any(slot)
             }
-            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().any(|u| operand(u, slot, this_tok)),
+            RealmOperand::Array { items: us, .. } | RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().any(|u| operand(u, slot, this_tok)),
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
             RealmOperand::Json
@@ -382,6 +382,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
     }
     let operand = |o: &RealmOperand| operand(o, slot, this_tok);
     match e {
+        RealmEffect::GetOnce(s) => slot(s),
         RealmEffect::Reads(ss) => ss.iter().any(slot),
         RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest)) => slot(&RealmSlot {
             root: RealmSlotRoot::Rest(*rest),
@@ -671,7 +672,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             (s.root, &s.steps[..]),
             (_, [])
                 | (
-                    RealmSlotRoot::This | RealmSlotRoot::Arg(_) | RealmSlotRoot::Callee | RealmSlotRoot::Returned(_),
+                    RealmSlotRoot::This | RealmSlotRoot::Arg(_) | RealmSlotRoot::Callee | RealmSlotRoot::Returned(_) | RealmSlotRoot::Local(_),
                     [_, ..]
                 )
         ) || (s.root == RealmSlotRoot::Result
@@ -729,6 +730,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmOperand::Interned { fields, .. } => {
                 fields.iter().all(|f| operand_in(&f.value, true))
             }
+            RealmOperand::Array { items, .. } => items.iter().all(operand),
             RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().all(|u| operand_in(u, field)),
             RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Clone(RealmCloneOf::Any(_)) => true,
             // No value at all: a whole result only (the manifest's check).
@@ -743,6 +745,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
     }
     !effects.is_empty()
         && effects.iter().all(|e| match e {
+            RealmEffect::GetOnce(s) => slot(s),
             RealmEffect::Reads(ss) => ss.iter().all(slot),
             RealmEffect::Coerce { slot: s, .. } => slot(s),
             RealmEffect::Calls { callee, this, args, .. } => {
@@ -818,6 +821,7 @@ struct Run {
     c: CallSite,
     recv: Option<NodeId>,
     returned: Vec<NodeId>,
+    locals: Vec<NodeId>,
     /// Rule SINKBIRTH: the call operands the declared result's contents
     /// come from (`result_need`).
     need: u32,
@@ -875,6 +879,7 @@ impl Run {
                 }
                 None => v.nodes.push(self.c.ret),
             },
+            RealmSlotRoot::Local(i) => v.nodes.push(self.locals[usize::from(i)]),
             RealmSlotRoot::Returned(n) => v.nodes.extend(self.returned.get(n as usize)),
             // What a declared call threw: throws are program-wide (a
             // callback's throws stay in `m.thrown`, `Calls`), so every
@@ -1257,6 +1262,17 @@ impl Run {
                 }));
                 let n = m.node_l("native-fn");
                 m.add_tok(n, f);
+                n
+            }
+            RealmOperand::Array { site, items } => {
+                let t = super::call_effects::site_births::declared_array(m, self.call, self.name, *site, items.len());
+                for (i, item) in items.iter().enumerate() {
+                    let v = self.operand(m, item);
+                    let dst = m.index_slot(t, i as u32);
+                    m.edge(v, dst);
+                }
+                let n = m.node_l("declared-array");
+                m.add_tok(n, t);
                 n
             }
             RealmOperand::Union(us) => {
@@ -1733,7 +1749,7 @@ impl Run {
             // The call returns no value on any path: it throws (a realm
             // TypeError, THROWN-REALM's), so nothing reaches the result.
             RealmOperand::Never => {}
-            RealmOperand::Is { .. } | RealmOperand::Global => {
+            RealmOperand::Array { .. } | RealmOperand::Is { .. } | RealmOperand::Global => {
                 let n = self.operand(m, o);
                 m.edge(n, self.c.ret);
             }
@@ -1868,7 +1884,7 @@ pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call
     let calls = entry
         .effects
         .iter()
-        .any(|e| matches!(e, RealmEffect::Calls { .. }));
+        .any(|e| matches!(e, RealmEffect::Calls { .. } | RealmEffect::GetOnce(_)));
     if dependent && calls {
         return run(m, entry, Some(t), None, call, None);
     }
@@ -1978,11 +1994,16 @@ fn run_some(
         c: m.calls[call as usize].clone(),
         recv,
         returned: Vec::new(),
+        locals: Vec::new(),
         need: result_need(&entry.effects, new_target.is_some()),
         new_target,
     };
     for e in entry.effects.iter().filter(|e| pick(e)) {
         match e {
+            RealmEffect::GetOnce(s) => {
+                let value = run.node(m, s).unwrap_or_else(|| m.node_l("native-get"));
+                run.locals.push(value);
+            }
             RealmEffect::Reads(ss) => {
                 for s in ss.iter() {
                     match &s.steps[..] {
@@ -2477,6 +2498,7 @@ fn slot_text(s: &RealmSlot) -> String {
         RealmSlotRoot::Arg(i) => format!("arg({i})"),
         RealmSlotRoot::Rest(i) => format!("rest({i})"),
         RealmSlotRoot::Result => "result".to_string(),
+        RealmSlotRoot::Local(i) => format!("local({i})"),
         RealmSlotRoot::Returned(i) => format!("returned({i})"),
         RealmSlotRoot::Thrown(i) => format!("thrown({i})"),
         RealmSlotRoot::Callee => "callee".to_string(),
