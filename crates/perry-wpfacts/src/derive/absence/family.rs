@@ -137,12 +137,9 @@ pub(in crate::derive) fn prim_absent(
 /// that may be no index, unknown code's writes (an escape, a hard
 /// operation: ⊤ and every primitive), another unit's named store (the
 /// cell's `#named` contract, DECISIONS 94) all put a value there. A
-/// collection's entries are its field values too (`field_any`), so its
-/// facts are the writes themselves: no named store of the key on its
-/// template (`writers`), no store under a computed key or `__proto__`
-/// (`super_relink`), no escape, no hard operation, no accessor. A RegExp's
-/// facts are its writes in the same way (its own `lastIndex` is no method),
-/// and so are a Buffer's (its elements are no named key).
+/// collection's entries and a Buffer's bytes are internal data. Only an
+/// applied property store on this receiver can shadow the member: an
+/// own definition, or [[Set]] where the inherited descriptor allows it.
 pub(in crate::derive) fn native_own_free(
     m: &Model,
     fam: crate::builtins::NativeFamily,
@@ -190,26 +187,20 @@ pub(in crate::derive) fn native_own_free(
         | NativeFamily::Buffer
         | NativeFamily::Promise
         | NativeFamily::TypedArray => {
-            let Some(tm) = m.tmpl_of(t) else {
+            let TokKind::Obj(tm, ctx) = m.toks[t as usize] else {
                 return false;
             };
-            // R9BIRTH8: a store never creates an own key that the chain
-            // holds as an accessor without a setter: [[Set]] of a typed
-            // array under a non-numeric key is OrdinarySet (10.4.5.5), which
-            // reaches the accessor and returns false (10.1.9.2 step 7: a
-            // TypeError in strict code). `%TypedArray%.prototype`'s `buffer`,
-            // `byteLength`, `byteOffset` and `length` are such (23.2.3.2,
-            // 23.2.3.3, 23.2.3.4, 23.2.3.21) while no builtin prototype is
-            // written (`builtin_protos_unwritten`, checked by the caller).
-            let getter_only = matches!(fam, NativeFamily::TypedArray)
-                && matches!(
-                    &*m.atoms[a as usize],
-                    "buffer" | "byteLength" | "byteOffset" | "length"
-                );
-            (getter_only
-                || m.writers
-                    .get(&(tm, a))
-                    .is_none_or(|w| w.ctor.is_empty() && w.post.is_empty()))
+            let writes = m.builtin_property_writes.get(&tm);
+            let owns_key = writes.is_some_and(|ws| ws.iter().any(|&(writer_ctx, key, site)| {
+                // A template-wide token also denotes every birth context.
+                (ctx == NO_CTX || writer_ctx == NO_CTX || writer_ctx == ctx)
+                    && match key {
+                        Key::Named(k) => k == a,
+                        Key::Any(_) => m.any_store_may_name(tm, site, key, a),
+                    }
+                    && (m.own_define_site(site) || !fam.refuses_own_set(&m.atoms[a as usize]))
+            }));
+            !owns_key
                 && !m.super_relink.contains(&t)
                 && !m.is_escaped(t)
                 && m.hard.get(&t).is_none_or(|&(k, _)| {

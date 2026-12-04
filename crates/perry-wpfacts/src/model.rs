@@ -2479,6 +2479,11 @@ pub struct Model {
     /// site no store of the key reaches holds no own property of it for
     /// life (ECMA-262 10.1.9: only [[Set]] / [[DefineOwnProperty]] add one).
     pub tok_writers: FxHashMap<(TmplId, Atom), crate::pts::FxHashSet<Tok>>,
+    /// Property stores applied to builtin instances, separate from values
+    /// in their internal slots (a Map's entries share its any-key node).
+    /// The receiver, effective property key and site distinguish two
+    /// allocations, a numeric store and an own definition.
+    pub builtin_property_writes: FxHashMap<TmplId, crate::pts::FxHashSet<(CallId, Key, SiteId)>>,
     /// ONCHANGE3 rule A (`born_with.rs`): the runs generation saw, the
     /// store-only bodies with the keys they store, and (after the solve,
     /// before the sites) the birth tokens with each key they are born with.
