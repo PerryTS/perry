@@ -355,24 +355,7 @@ impl<'a> FuncEmitCtx<'a> {
                 strict,
                 ..
             } => {
-                let key_id = self
-                    .emitter
-                    .string_map
-                    .get(property.as_str())
-                    .copied()
-                    .unwrap_or(0);
-                let key_bits = (STRING_TAG << 48) | (key_id as u64);
-                self.emit_frame_begin(func, 4);
-                self.emit_store_arg(func, 0, object);
-                self.emit_store_const(func, 1, f64::from_bits(key_bits));
-                self.emit_member_update(
-                    func,
-                    "class_get_field",
-                    "class_set_field",
-                    op,
-                    *prefix,
-                    *strict,
-                );
+                self.emit_member_update(func, object, Ok(property.as_str()), op, *prefix, *strict);
             }
 
             Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
@@ -413,17 +396,7 @@ impl<'a> FuncEmitCtx<'a> {
                 strict,
                 ..
             } => {
-                self.emit_frame_begin(func, 4);
-                self.emit_store_arg(func, 0, object);
-                self.emit_store_arg(func, 1, index);
-                self.emit_member_update(
-                    func,
-                    "object_get_dynamic",
-                    "object_set_dynamic",
-                    op,
-                    *prefix,
-                    *strict,
-                );
+                self.emit_member_update(func, object, Err(index), op, *prefix, *strict);
             }
 
             // `for (k in o)` walks the snapshot this returns (see `lower/stmt_loops.rs`).
@@ -578,75 +551,40 @@ impl<'a> FuncEmitCtx<'a> {
         func.instruction(&Instruction::LocalGet(self.temp_store_local));
     }
 
-    /// `++`/`--` on a member whose base and key already sit in slots 0 and 1 of
-    /// an open four-slot frame. Base and key are evaluated once, so the read
-    /// and the write hit the same object; the getter's frame copies them from
-    /// the open frame, whose memory outlives any nested call, because the fixed
-    /// temp locals do not survive the expressions that produced them. Slot 2
-    /// carries the updated value and slot 3 carries `strict` to `setter`; the
-    /// result is the updated value for prefix and the old one for postfix. The
-    /// old value goes through `number_coerce` first, so `null`, booleans and
-    /// strings update as numbers instead of as NaN-box bits.
+    /// Emit `obj.prop++` / `obj[key]--` via `object_update_prop` so key coercion
+    /// happens once, `ToNumeric` preserves `BigInt` values (and Perry-closure
+    /// conversion hooks), and primitive receivers see own/prototype properties.
     fn emit_member_update(
         &mut self,
         func: &mut Function,
-        getter: &str,
-        setter: &str,
+        object: &Expr,
+        key: Result<&str, &Expr>,
         op: &BinaryOp,
         prefix: bool,
         strict: bool,
     ) {
-        let outer = self.current_frame_size;
-        self.emit_frame_begin(func, 2);
-        for slot in 0..2 {
-            self.emit_slot_addr(func, slot);
-            func.instruction(&Instruction::GlobalGet(self.emitter.nan_temp_global));
-            func.instruction(&Instruction::I32Const(((2 + outer - slot) * 8) as i32));
-            func.instruction(&Instruction::I32Sub);
-            func.instruction(&Instruction::I64Load(wasm_encoder::MemArg {
-                offset: 0,
-                align: 3,
-                memory_index: 0,
-            }));
-            func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                offset: 0,
-                align: 3,
-                memory_index: 0,
-            }));
-        }
-        self.emit_memcall(func, getter, 2);
-        func.instruction(&Instruction::LocalSet(self.temp_local));
-        self.emit_frame_begin(func, 1);
-        self.emit_slot_addr(func, 0);
-        func.instruction(&Instruction::LocalGet(self.temp_local));
-        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-            offset: 0,
-            align: 3,
-            memory_index: 0,
-        }));
-        self.emit_memcall(func, "number_coerce", 1);
-        func.instruction(&Instruction::LocalTee(self.temp_local));
-        func.instruction(&Instruction::F64ReinterpretI64);
-        func.instruction(&f64_const(1.0));
-        func.instruction(&match op {
-            BinaryOp::Sub => Instruction::F64Sub,
-            _ => Instruction::F64Add,
-        });
-        func.instruction(&Instruction::I64ReinterpretF64);
-        func.instruction(&Instruction::LocalSet(self.temp_result_local));
-        self.emit_slot_addr(func, 2);
-        func.instruction(&Instruction::LocalGet(self.temp_result_local));
-        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-            offset: 0,
-            align: 3,
-            memory_index: 0,
-        }));
-        self.emit_store_const(func, 3, f64::from(u8::from(strict)));
-        self.emit_memcall_void(func, setter, 4);
-        func.instruction(&Instruction::LocalGet(if prefix {
-            self.temp_result_local
-        } else {
-            self.temp_local
-        }));
+        self.emit_frame_begin(func, 6);
+        self.emit_store_arg(func, 0, object);
+        let dynamic = match key {
+            Ok(property) => {
+                let key_id = self.emitter.string_map.get(property).copied().unwrap_or(0);
+                let key_bits = (STRING_TAG << 48) | (key_id as u64);
+                self.emit_store_const(func, 1, f64::from_bits(key_bits));
+                0.0
+            }
+            Err(index_expr) => {
+                self.emit_store_arg(func, 1, index_expr);
+                1.0
+            }
+        };
+        let delta = match op {
+            BinaryOp::Sub => -1.0,
+            _ => 1.0,
+        };
+        self.emit_store_const(func, 2, delta);
+        self.emit_store_const(func, 3, f64::from(u8::from(prefix)));
+        self.emit_store_const(func, 4, f64::from(u8::from(strict)));
+        self.emit_store_const(func, 5, dynamic);
+        self.emit_memcall(func, "object_update_prop", 6);
     }
 }

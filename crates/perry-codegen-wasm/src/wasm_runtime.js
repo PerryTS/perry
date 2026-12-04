@@ -15,6 +15,9 @@ const __JSON = { parse: JSON.parse, stringify: JSON.stringify };
 // The runtime calls functions and checks own keys through these: a program may overwrite
 // `Function.prototype.call` / `apply`, `Object.prototype.hasOwnProperty` or `Reflect.apply`.
 const __reflectApply = Reflect.apply;
+const __reflectOwnKeys = Reflect.ownKeys;
+const __reflectSet = Reflect.set;
+const __reflectDeleteProperty = Reflect.deleteProperty;
 const __hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 
 const CANONICAL_NAN = 0x7FF8_0000_0000_0000n;
@@ -2509,6 +2512,8 @@ const __memDispatch = {
   object_set_dynamic: (obj, key, value, strict = 1) => __setProp(obj, key, value, strict, true),
   object_delete: (obj, key, strict = 1) => __deleteProp(obj, key, strict, false),
   object_delete_dynamic: (obj, key, strict = 1) => __deleteProp(obj, key, strict, true),
+  object_update_prop: (obj, key, delta, prefix, strict = 1, dynamic = false) =>
+    __updateProp(obj, key, delta, prefix, strict, dynamic),
   // `for (k in o)`: the enumerable string keys of o and its prototype chain, in the
   // order a `for...in` visits them. A primitive is boxed, so a string yields its indices.
   for_in_keys: (obj) => {
@@ -3058,7 +3063,7 @@ const __memDispatch = {
     Object.defineProperty(instance, key, { value, writable: true, configurable: true, enumerable: true });
   },
   // ToPropertyKey, object-to-primitive conversion included (`Object(Symbol.iterator)`).
-  to_property_key: (v) => Reflect.ownKeys({ [__hostKey(v)]: 0 })[0],
+  to_property_key: __toPropertyKey,
   // A refresh of a path that never evaluated the class gets `undefined`: a no-op.
   class_env_refresh: (ctor, caps) => {
     const evaluation = __evaluationOf(ctor);
@@ -6960,22 +6965,39 @@ function __throwNullReceiver(obj, name) {
   throw new TypeError(`Cannot read properties of ${obj}${reading}`);
 }
 
+function __toPropertyKey(v) {
+  if (typeof v === 'string' || typeof v === 'symbol') return v;
+  if (!__holdsProperties(v)) return String(v);
+  return __reflectOwnKeys({ [__hostKey(v)]: 0 })[0];
+}
+
 function __setProp(obj, key, value, strict = 1, dynamic = false) {
   if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-  const k = dynamic ? __hostKey(key) : String(key);
-  if (!Reflect.set(Object(obj), k, value, obj) && strict) {
+  const k = dynamic ? __toPropertyKey(key) : String(key);
+  if (!__reflectSet(Object(obj), k, value, obj) && strict) {
     throw new TypeError(`Cannot assign to read only property '${String(k)}' of object`);
   }
 }
 
 function __deleteProp(obj, key, strict = 1, dynamic = false) {
   if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-  const k = dynamic ? __hostKey(key) : String(key);
-  const ok = Reflect.deleteProperty(Object(obj), k);
+  const k = dynamic ? __toPropertyKey(key) : String(key);
+  const ok = __reflectDeleteProperty(Object(obj), k);
   if (!ok && strict) {
     throw new TypeError(`Cannot delete property '${String(k)}' of object`);
   }
   return ok;
+}
+
+function __updateProp(obj, key, delta, prefix, strict = 1, dynamic = false) {
+  if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
+  const k = dynamic ? __toPropertyKey(key) : String(key);
+  let current = __hostKey(obj[k]);
+  const old = delta < 0 ? current-- : current++;
+  if (!__reflectSet(Object(obj), k, current, obj) && strict) {
+    throw new TypeError(`Cannot assign to read only property '${String(k)}' of object`);
+  }
+  return prefix ? current : old;
 }
 
 // A zero-argument native member in an async (JS) body: a method is called, a member

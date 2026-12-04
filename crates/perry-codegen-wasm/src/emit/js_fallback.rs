@@ -786,12 +786,12 @@ impl WasmModuleEmitter {
                 let obj = self.emit_js_expr(object, locals);
                 let prop = js_string_literal(property);
                 let delta = match op {
-                    BinaryOp::Sub => "- 1",
-                    _ => "+ 1",
+                    BinaryOp::Sub => -1,
+                    _ => 1,
                 };
-                let ret = if *prefix { "__next" } else { "__old" };
                 format!(
-                    "((__o) => {{ const __old = Number(__memDispatch.class_get_field(__o, {prop})); const __next = __old {delta}; __memDispatch.class_set_field(__o, {prop}, __next, {}); return fromJsValue({ret}); }})(toJsValue({obj}))",
+                    "fromJsValue(__memDispatch.object_update_prop(toJsValue({obj}), {prop}, {delta}, {}, {}, 0))",
+                    u8::from(*prefix),
                     u8::from(*strict),
                 )
             }
@@ -1163,12 +1163,12 @@ impl WasmModuleEmitter {
                 let obj = self.emit_js_expr(object, locals);
                 let idx = self.emit_js_expr(index, locals);
                 let delta = match op {
-                    BinaryOp::Sub => "- 1",
-                    _ => "+ 1",
+                    BinaryOp::Sub => -1,
+                    _ => 1,
                 };
-                let ret = if *prefix { "__next" } else { "__old" };
                 format!(
-                    "((__o, __rk) => {{ if (__o === null || __o === undefined) __throwNullReceiver(__o, __rk); const __k = __hostKey(__rk); const __old = Number(__o[__k]); const __next = __old {delta}; __memDispatch.object_set_dynamic(__o, __k, __next, {}); return fromJsValue({ret}); }})(toJsValue({obj}), toJsValue({idx}))",
+                    "fromJsValue(__memDispatch.object_update_prop(toJsValue({obj}), toJsValue({idx}), {delta}, {}, {}, 1))",
+                    u8::from(*prefix),
                     u8::from(*strict),
                 )
             }

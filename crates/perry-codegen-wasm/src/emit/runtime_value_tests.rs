@@ -747,3 +747,172 @@ try {{
     assert_eq!(run_hir_case(false), "ok prop:77,idx:77 2 2 1 2");
     assert_eq!(run_hir_case(true), "err TypeError 1 1");
 }
+
+// `object_update_prop`, `__setProp`, and `__deleteProp` share `__toPropertyKey` and
+// cached `Reflect.*` intrinsics: `BigInt` updates preserve type (including
+// `BigInt64Array`), Perry-closure `valueOf` runs, primitive receivers expose own and
+// prototype properties, and object keys convert strictly once per operation.
+// Note: V8 in Node v26.13.1 diverges from ES2025/2026 by calling `toString` twice on
+// native `obj[key]++`, so these assertions verify the ECMAScript spec directly.
+#[test]
+fn member_updates_preserve_bigint_primitive_reads_and_convert_keys_once() {
+    let dom = format!(
+        r#"{STUB_DOM}
+globalThis.makeBigObj = () => ({{ n: 1n }});
+globalThis.makeBigArr = () => new BigInt64Array([10n]);
+globalThis.makeFrozenWithSym = (sym) => Object.freeze({{ x: 1, [sym]: 3 }});
+globalThis.tamperReflect = () => {{
+  const orig = {{ set: Reflect.set, del: Reflect.deleteProperty, own: Reflect.ownKeys }};
+  Reflect.set = () => true;
+  Reflect.deleteProperty = () => true;
+  Reflect.ownKeys = () => ["hijacked"];
+  return () => {{
+    Reflect.set = orig.set;
+    Reflect.deleteProperty = orig.del;
+    Reflect.ownKeys = orig.own;
+  }};
+}};
+globalThis.makeThrowOnSecondKey = (first) => {{
+  let count = 0;
+  return {{
+    count: () => count,
+    toString() {{
+      count++;
+      if (count > 1) throw new RangeError("converted-twice");
+      return first;
+    }},
+  }};
+}};
+globalThis.makeSwitchingKey = () => {{
+  let count = 0;
+  return {{
+    count: () => count,
+    toString() {{
+      count++;
+      return count === 1 ? "a" : "b";
+    }},
+  }};
+}};
+globalThis.makeSymKey = (sym) => ({{
+  [Symbol.toPrimitive]() {{ return sym; }},
+}});
+globalThis.primUpdLog = [];
+Object.defineProperty(Number.prototype, "primCnt", {{
+  get() {{ "use strict"; globalThis.primUpdLog.push("g:" + typeof this + ":" + this); return 4; }},
+  set(v) {{ "use strict"; globalThis.primUpdLog.push("s:" + typeof this + ":" + this + ":" + v); }},
+  configurable: true,
+}});
+"#
+    );
+    assert_eq!(
+        run_web_source_with_dom(
+            r#"
+const g: any = globalThis;
+function fmt(v: any): string {
+  return typeof v === "bigint" ? `${v}n` : `${typeof v}:${String(v)}`;
+}
+function catchName(fn: () => any): string {
+  try { return "ok:" + String(fn()); } catch (e: any) { return e.name; }
+}
+
+// Sync BigInt property + BigInt64Array + Perry closure valueOf
+const syncBig: any = g.makeBigObj();
+const syncPost = syncBig.n++;
+const syncPre = ++syncBig.n;
+const syncDec = syncBig.n--;
+const syncArr: any = g.makeBigArr();
+const syncArrOld = syncArr[0]++;
+const syncArrPre = --syncArr[0];
+const closureHolder: any = { v: { valueOf: () => 5 } };
+const closureOld = closureHolder.v++;
+const bigClosureHolder: any = { v: { valueOf: () => g.BigInt(8) } };
+const bigClosureOld = bigClosureHolder.v++;
+console.log("sync-big", [
+  fmt(syncPost), fmt(syncPre), fmt(syncDec), fmt(syncBig.n),
+  fmt(syncArrOld), fmt(syncArrPre), fmt(syncArr[0]),
+  fmt(closureOld), fmt(closureHolder.v),
+  fmt(bigClosureOld), fmt(bigClosureHolder.v),
+].join(","));
+
+// Sync single key conversion (switching key, Symbol key, "__proto__", primitive receiver)
+const swSync: any = g.makeSwitchingKey();
+const targetSync: any = { a: 7, b: 30 };
+const swSyncOld = targetSync[swSync]++;
+const sym = Symbol("cnt");
+const symObj: any = { [sym]: 2 };
+const symKey: any = g.makeSymKey(sym);
+const symOld = symObj[symKey]++;
+const protoTarget: any = Object.create(null);
+protoTarget["__proto__"] = 9;
+const protoKey: any = g.makeThrowOnSecondKey("__proto__");
+const protoOld = protoTarget[protoKey]++;
+const strLenOld = ("abc" as any).length++;
+const primCntOld = (42 as any).primCnt++;
+console.log("sync-key", [
+  swSyncOld, swSync.count(), targetSync.a, targetSync.b,
+  symOld, symObj[sym],
+  protoOld, protoKey.count(), protoTarget["__proto__"],
+  strLenOld, primCntOld, g.primUpdLog.join("|"),
+].join(","));
+
+// Strict write/delete error messages convert dynamic keys once (never RangeError) and resist Reflect tampering.
+function strictKeySuite(): string {
+  "use strict";
+  const frozen: any = g.makeFrozenWithSym(sym);
+  const setKey: any = g.makeThrowOnSecondKey("x");
+  const delKey: any = g.makeThrowOnSecondKey("x");
+  const updKey: any = g.makeThrowOnSecondKey("x");
+  const catchMsg = (fn: () => any): string => {
+    try { return "ok:" + String(fn()); } catch (e: any) { return e.name + ":" + e.message; }
+  };
+  const restore = g.tamperReflect();
+  try {
+    const setErr = catchMsg(() => { frozen[setKey] = 2; });
+    const delErr = catchMsg(() => delete frozen[delKey]);
+    const updErr = catchMsg(() => frozen[updKey]++);
+    const symErr = catchMsg(() => { frozen[sym] = 9; });
+    const strErr = catchMsg(() => ("abc" as any).length++);
+    return [
+      setErr.includes("read only property 'x'"), setKey.count(),
+      delErr.includes("delete property 'x'"), delKey.count(),
+      updErr.includes("read only property 'x'"), updKey.count(),
+      symErr.includes("read only property 'Symbol(cnt)'"),
+      strErr.includes("read only property 'length'"),
+    ].join(",");
+  } finally {
+    restore();
+  }
+}
+console.log("strict-key", strictKeySuite());
+
+// Async fallback shares the exact same bridge semantics.
+async function asyncSuite(): Promise<string> {
+  const big: any = g.makeBigObj();
+  const p1 = big.n++;
+  const p2 = ++big.n;
+  const arr: any = g.makeBigArr();
+  const a1 = arr[0]++;
+  const sw: any = g.makeSwitchingKey();
+  const obj: any = { a: 7, b: 30 };
+  const s1 = obj[sw]++;
+  const lenOld = ("abcd" as any).length++;
+  const cv: any = { v: { valueOf: () => g.BigInt(20) } };
+  const c1 = cv.v++;
+  return [
+    fmt(p1), fmt(p2), fmt(big.n),
+    fmt(a1), fmt(arr[0]),
+    s1, sw.count(), obj.a, obj.b,
+    lenOld, fmt(c1), fmt(cv.v),
+  ].join(",");
+}
+g.__asyncDone = asyncSuite().then((line: string) => console.log("async", line));
+"#,
+            &dom,
+            "await globalThis.__asyncDone;"
+        ),
+        "sync-big 1n,3n,3n,2n,10n,10n,10n,number:5,number:6,8n,9n\n\
+sync-key 7,1,8,30,2,3,9,1,10,3,4,g:number:42|s:number:42:5\n\
+strict-key true,1,true,1,true,1,true,true\n\
+async 1n,3n,3n,10n,11n,7,1,8,30,4,20n,21n"
+    );
+}
