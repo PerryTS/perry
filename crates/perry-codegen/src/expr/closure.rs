@@ -276,7 +276,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // Validate before truncating to the packed header word.
             let total_caps_word = crate::runtime_abi::checked_closure_capture_count(total_caps);
             let cap_count_val = if *captures_this {
-                total_caps_word | 0x8000_0000u32
+                total_caps_word
+                    | crate::runtime_abi::CLOSURE_CAPTURES_THIS_FLAG
+                    | lexical_this_flag(plain_async_step_cells.is_some())
             } else {
                 total_caps_word
             };
@@ -694,5 +696,19 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // no inheritance — just data classes with constructor field
         // assignments.
         _ => unreachable!("expr/mod.rs dispatched a variant not handled by this submodule"),
+    }
+}
+
+/// The `this` a plain async activation's step closure (the compiler-private
+/// closure [`plain_async_step_release_ids`] recognizes) captures is the
+/// receiver of the async call itself: lexical, like an arrow's. The closure is
+/// born with `NO_THIS_REBIND_FLAG`, so an explicit receiver handed to the step
+/// (a native host job entering it through `perry_host_function_rebind_this_v1`
+/// with the plain call receiver) leaves the captured `this` in place.
+fn lexical_this_flag(is_plain_async_step: bool) -> u32 {
+    if is_plain_async_step {
+        crate::runtime_abi::CLOSURE_NO_THIS_REBIND_FLAG
+    } else {
+        0
     }
 }
