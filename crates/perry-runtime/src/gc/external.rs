@@ -17,7 +17,7 @@ pub(crate) use array_growth::{host_array_growth_prepare, host_array_growth_trans
 #[path = "external_bytes.rs"]
 mod external_bytes;
 #[cfg(test)]
-#[path = "external_test_host.rs"]
+#[path = "external_host_for_tests.rs"]
 pub(crate) mod test_host;
 pub(crate) use external_bytes::host_note_external_bytes;
 #[cfg(test)]
