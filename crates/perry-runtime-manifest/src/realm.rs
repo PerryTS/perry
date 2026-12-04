@@ -509,7 +509,7 @@ impl RealmManifest {
                 }
                 O::Promise { value, reject } => value.iter().chain(reject.iter()).any(unknown),
                 O::Species { args, .. } => args.iter().any(unknown),
-                O::Union(members) => members.iter().any(unknown),
+                O::Union(members) | O::Or(members) => members.iter().any(unknown),
                 O::Prim(_)
                 | O::Str(_)
                 | O::Slot(_)

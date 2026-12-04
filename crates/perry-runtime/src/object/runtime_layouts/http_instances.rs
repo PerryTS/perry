@@ -343,8 +343,10 @@ runtime_layout!(HTTP_SERVER, 0x5349000A, 0, &raw const HTTP_SERVER_PROTO_FAMILY,
     NP_SYMBOL_HTTP_TRANSPORT: (fresh(Object.prototype)) => PRIVATE_CHILD,
     NP_SYMBOL_NATIVE_PAYLOAD => PAYLOAD_SLOT,
     NP_SYMBOL_HTTP_SERVER_STATE: (fresh(Object.prototype)) => PRIVATE_CHILD,
-    NP_SYMBOL_HTTP_INCOMING_MESSAGE: (field(arg(0), IncomingMessage) | native("node:http.IncomingMessage")) => OPT,
-    NP_SYMBOL_HTTP_SERVER_RESPONSE: (field(arg(0), ServerResponse) | native("node:http.ServerResponse")) => OPT,
+    // server/constructor.rs `with_options`: `options.IncomingMessage ||
+    // IncomingMessage` (node's `storeHTTPOptions`).
+    NP_SYMBOL_HTTP_INCOMING_MESSAGE: (or(field(arg(0), IncomingMessage), native("node:http.IncomingMessage"))) => OPT,
+    NP_SYMBOL_HTTP_SERVER_RESPONSE: (or(field(arg(0), ServerResponse), native("node:http.ServerResponse"))) => OPT,
     HS_ATOM_MAX_HEADER_SIZE: (prim(num | undefined)) => OPT,
     NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS: (prim(bool)) => OPT,
     HS_ATOM_INSECURE_HTTP_PARSER: (prim(bool | undefined)) => OPT,

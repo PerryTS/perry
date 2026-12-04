@@ -533,7 +533,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
                 elems.to_mut().iter_mut().for_each(|s| slot(s, q));
             }
-            RealmOperand::Union(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
+            RealmOperand::Union(members) | RealmOperand::Or(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
             RealmOperand::Is { slot: s, interface } => {
                 slot(s, q);
                 name(interface, q);

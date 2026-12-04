@@ -216,6 +216,19 @@ macro_rules! runtime_layout {
         }
         runtime_layout!(@keys $mode, $($rest)*);
     };
+    // `or(field(arg(N), name), default)`: the argument's property when it
+    // is truthy, else the default (ECMAScript `||`): the same writer type.
+    (@keys $mode:ident, $atom:ident : (or(field(arg($n:literal), $name:ident), $($other:tt)+)) $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
+        runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?),
+            $crate::object::slot_value::Or<
+                $crate::object::slot_value::ArgumentProperty<$n, $atom>,
+                $crate::object::slot_value::slot_ty!($($other)+)
+            >);
+        impl $crate::object::slot_value::ArgumentKey for $atom {
+            const NAME: &'static [u8] = stringify!($name).as_bytes();
+        }
+        runtime_layout!(@keys $mode, $($rest)*);
+    };
     (@keys $mode:ident, $atom:ident : (accessor($($side:ident = $path:literal),+)) $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
         runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?),
             $crate::object::slot_value::slot_ty!(accessor($($side = $path),+)));

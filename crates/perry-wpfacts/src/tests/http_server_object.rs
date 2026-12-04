@@ -114,7 +114,7 @@ fn create_server_handler_gets_the_constructed_request_and_response() {
             result.req = res.req;
         });
         server.marker = new Marker();
-        console.log(result.method, result.url, result.status, result.tag, result.same, result.req);
+        console.log(result.method, result.url, result.status, result.tag, result.same);
     "#);
     let result = tmpl(&pf, "Result");
     for key in ["method", "url"] {
@@ -174,4 +174,49 @@ fn create_server_requests_reach_a_program_emit() {
     assert!(!event.top && event.prims & crate::model::prim::STR != 0, "{event:?}");
     let req = &field(result, "req").kind;
     assert!(!req.top && (!req.objs.is_empty() || req.builtin_objs > 0), "{req:?}");
+}
+
+/// S5 F5 base: the option class constructed by the program runs its
+/// constructor chain through the realm constructor (super) and keeps its
+/// own writes.
+#[test]
+fn program_new_of_an_incoming_message_subclass_keeps_its_fields() {
+    let pf = facts(r#"
+        import * as http from "node:http";
+        import * as net from "node:net";
+        class Result { mine: any; }
+        const result = new Result();
+        class Req extends http.IncomingMessage {
+            mine: any;
+            constructor(socket: any) { super(socket); this.mine = 1; }
+        }
+        const r = new Req(new net.Socket());
+        result.mine = r.mine;
+        console.log(result.mine);
+    "#);
+    let result = tmpl(&pf, "Result");
+    let mine = &field(result, "mine").kind;
+    assert!(!mine.top && mine.prims & crate::model::prim::NUM != 0, "{mine:?}");
+}
+
+/// S5 F12: `req.headers` is the getter's lazily made dictionary
+/// (`_addHeaderLine` fills it), never unknown; the response the runtime
+/// constructs reads it (`req.headers.te`) without a ⊤.
+#[test]
+fn create_server_request_headers_are_the_getter_dictionary() {
+    let pf = facts(r#"
+        import * as http from "node:http";
+        class Result { headers: any; agent: any; }
+        const result = new Result();
+        http.createServer((req: any, res: any) => {
+            result.headers = req.headers;
+            result.agent = req.headers["user-agent"];
+        });
+        console.log(result.headers, result.agent);
+    "#);
+    let result = tmpl(&pf, "Result");
+    let headers = &field(result, "headers").kind;
+    assert!(!headers.top && headers.builtin_objs + headers.objs.len() > 0, "{headers:?}");
+    let agent = &field(result, "agent").kind;
+    assert!(!agent.top && agent.prims & crate::model::prim::STR != 0, "{agent:?}");
 }
