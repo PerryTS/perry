@@ -400,6 +400,14 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
     }
 }
 
+/// Set.prototype bodies read [[SetData]] directly. The collection model
+/// keeps those entries in the Set token's element node, including additions
+/// made by a reentrant callback.
+fn set_data(s: &RealmSlot) -> bool {
+    s.root == RealmSlotRoot::This
+        && matches!(&*s.steps, [RealmSlotStep::Internal(k)] if k == "SetData")
+}
+
 /// F4: whether effect `e` depends on the receiver token itself, not only
 /// on the values a receiver node holds: the receiver's elements
 /// (`elems(this)`, rule W10-IDX: `Model::array_like_elems` /
@@ -409,7 +417,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
 /// `species(this, ...)` (made from the token).
 fn token_dependent(e: &RealmEffect) -> bool {
     let elems = |s: &RealmSlot| {
-        s.root == RealmSlotRoot::This && matches!(s.steps.first(), Some(RealmSlotStep::Elems))
+        set_data(s) || (s.root == RealmSlotRoot::This && matches!(s.steps.first(), Some(RealmSlotStep::Elems)))
     };
     fn returns_this(o: &RealmOperand) -> bool {
         match o {
@@ -653,7 +661,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             (s.root, &s.steps[..]),
             (_, [])
                 | (
-                    RealmSlotRoot::This | RealmSlotRoot::Arg(_) | RealmSlotRoot::Callee,
+                    RealmSlotRoot::This | RealmSlotRoot::Arg(_) | RealmSlotRoot::Callee | RealmSlotRoot::Returned(_),
                     [_, ..]
                 )
         ) || (s.root == RealmSlotRoot::Result
@@ -682,7 +690,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             } => {
                 (match (&proto[..], elems.is_empty(), fields.is_empty()) {
                     (_, true, true) => true,
-                    ("Array.prototype" | "perry-realm:Array.prototype", _, true) => elems.iter().all(operand),
+                    ("Array.prototype" | "perry-realm:Array.prototype" | "Set.prototype" | "perry-realm:Set.prototype", _, true) => elems.iter().all(operand),
                     ("Array.prototype" | "perry-realm:Array.prototype", _, false) => false,
                     // An ordinary object, or another prototype's object
                     // with own data fields (a PerformanceMark's `name`,
@@ -874,6 +882,12 @@ impl Run {
     }
 
     fn slot(&mut self, m: &mut Model, s: &RealmSlot) -> Vals {
+        if set_data(s) {
+            return Vals {
+                nodes: self.t.map(|t| m.field_any(t)).into_iter().collect(),
+                spread: vec![],
+            };
+        }
         match (s.root, &s.steps[..]) {
             // An internal slot of the called value: its holder (`self`), or
             // what the declaration stored there (one known token: its field
@@ -1021,7 +1035,7 @@ impl Run {
         let [inner @ .., RealmSlotStep::Internal(k)] = &*s.steps else {
             return None;
         };
-        if s.root == RealmSlotRoot::Callee && inner.is_empty() {
+        if (s.root == RealmSlotRoot::Callee && inner.is_empty()) || set_data(s) {
             return None;
         }
         let of = RealmSlot {
@@ -1309,6 +1323,8 @@ impl Run {
             Cow::Borrowed("null") => "nullrecord",
             Cow::Owned(p) if p == "Object.prototype" => "hostrecord",
             Cow::Borrowed("Array.prototype") => "Array",
+            Cow::Borrowed("Set.prototype") => "Set",
+            Cow::Owned(p) if p == "Set.prototype" || p == "perry-realm:Set.prototype" => "Set",
             // The Date object `new Date(t)` makes (constructors.rs).
             Cow::Borrowed("Date.prototype") => "Date",
             // An object of prototype %ArrayBuffer.prototype% the realm makes

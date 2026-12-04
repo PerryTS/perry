@@ -1454,13 +1454,6 @@ fn is_collection_method_for_kind(kind: &str, method: &str) -> bool {
                         | "keys"
                         | "values"
                         | "entries"
-                        | "union"
-                        | "intersection"
-                        | "difference"
-                        | "symmetricDifference"
-                        | "isSubsetOf"
-                        | "isSupersetOf"
-                        | "isDisjointFrom"
                 )
         }
         "WeakSet" => matches!(method, "has" | "add" | "delete"),

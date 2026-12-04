@@ -301,3 +301,54 @@ fn sort_default_coerces_elements() {
         pf.dump_text()
     );
 }
+
+#[test]
+fn set_difference_calls_the_captured_set_record_on_direct_and_extracted_calls() {
+    for call in ["s.difference(other)", "f.call(s, other)"] {
+        let pf = facts(&format!(r#"
+            class Entry {{ mark = 0; }}
+            class Trace {{ readSize = 1; readHas = 2; readKeys = 3; }}
+            const trace = new Trace();
+            class Other {{
+                receiver = 1;
+                get size() {{ return trace.readSize; }}
+                get has() {{
+                    console.log(trace.readHas);
+                    return function(this: any, v: any) {{ console.log(this.receiver, v.mark); return false; }};
+                }}
+                get keys() {{ console.log(trace.readKeys); return function() {{ return [1].values(); }}; }}
+            }}
+            const other = new Other();
+            const s: any = new Set([new Entry()]);
+            const f = s.difference;
+            const result = {call};
+            for (const v of result) console.log(v.mark);
+        "#));
+        for key in ["readSize", "readHas", "readKeys"] {
+            holds(&pf, key, &["Trace"]);
+        }
+        holds(&pf, "receiver", &["Other"]);
+        holds(&pf, "mark", &["Entry"]);
+    }
+}
+
+#[test]
+fn set_union_steps_the_iterator_returned_by_keys() {
+    let pf = facts(r#"
+        class Entry { mark = 0; }
+        class Step { done = false; get value() { return new Entry(); } }
+        class Iter { cursor = 0; next() { console.log(this.cursor); return new Step(); } }
+        class Other {
+            owner = 0;
+            size = 0;
+            has(v: any) { return false; }
+            keys() { console.log(this.owner); return new Iter(); }
+        }
+        const s: any = new Set();
+        const result = s.union(new Other());
+        for (const v of result) console.log(v.mark);
+    "#);
+    holds(&pf, "owner", &["Other"]);
+    holds(&pf, "cursor", &["Iter"]);
+    holds(&pf, "mark", &["Entry"]);
+}

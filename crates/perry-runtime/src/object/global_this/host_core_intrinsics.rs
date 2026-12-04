@@ -145,9 +145,24 @@ pub(crate) fn factory_function(
     constructable: bool,
     function_proto: u64,
 ) -> f64 {
+    factory_function_with_capture(name, info, length, constructable, function_proto, None)
+}
+
+pub(crate) fn factory_function_with_capture(
+    name: &str,
+    info: &'static JsFunctionInfo,
+    length: u32,
+    constructable: bool,
+    function_proto: u64,
+    capture: Option<u64>,
+) -> f64 {
     let scope = RuntimeHandleScope::new();
     let proto = scope.root_nanbox_u64(function_proto);
-    let function = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(info, 0));
+    let capture = capture.map(|v| scope.root_nanbox_u64(v));
+    let function = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(info, u32::from(capture.is_some())));
+    if let Some(value) = capture {
+        crate::closure::js_closure_set_capture_bits(function.get_raw_mut_ptr(), 0, value.get_nanbox_u64());
+    }
     let raw = function.get_raw_mut_ptr::<ClosureHeader>();
     crate::closure::closure_set_static_prototype(raw as usize, proto.get_nanbox_u64());
     crate::object::native_module::set_bound_native_closure_metadata(raw, name, length);
