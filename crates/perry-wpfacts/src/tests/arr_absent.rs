@@ -27,12 +27,20 @@ fn reads(pf: &ProgramFacts, key: &str) -> Vec<String> {
     let mut s: Vec<_> = pf
         .sites
         .iter()
-        .filter(|s| s.key == key && !s.is_call)
+        .filter(|s| s.key == key && !s.is_call && !s.access.is_store())
         .collect();
     s.sort_by_key(|s| (s.module, s.byte_offset));
     let v: Vec<String> = s.iter().map(|s| format!("{:?}", s.verdict)).collect();
     eprintln!("LITFACT {key}: {v:?}");
     v
+}
+
+fn assert_store(pf: &ProgramFacts, key: &str, expected: Verdict) {
+    let stores: Vec<_> = pf.sites.iter()
+        .filter(|s| s.key == key && s.access.is_store())
+        .map(|s| &s.verdict)
+        .collect();
+    assert_eq!(stores, vec![&expected], "{}", pf.dump_text());
 }
 
 const OWN: &str = "OwnDataOrAbsent";
@@ -74,6 +82,7 @@ fn iii_clone_uniforms_instances_and_array_literal() {
     ));
     let v = reads(&pf, "isColor");
     assert!(all_own(&v), "{v:?}");
+    assert_store(&pf, "isColor", Verdict::T0Mono);
 }
 
 /// The array's own keys are data (`a.POSITION = 5` adds a named data key):
@@ -86,6 +95,7 @@ fn control_named_store_on_the_array() {
     ));
     let v = reads(&pf, "POSITION");
     assert!(all_own(&v), "{v:?}");
+    assert_store(&pf, "POSITION", Verdict::KnownObjectStore);
 }
 
 /// An Array's `length` is its own data (10.4.2): own data or `undefined`
@@ -125,6 +135,7 @@ fn control_program_adds_the_key_to_array_prototype() {
     ));
     let v = reads(&pf, "POSITION");
     assert!(none_own(&v), "{v:?}");
+    assert_store(&pf, "POSITION", Verdict::No("store: receiver is not a program class instance".into()));
 }
 
 /// K8 (owner 2026-11-23, f0d8455cfb): a call of an unknown value holds the
