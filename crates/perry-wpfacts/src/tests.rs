@@ -384,6 +384,7 @@ mod string_prefix_keys;
 mod summary;
 mod super_heritage;
 mod super_home_proto;
+mod super_async_home;
 mod super_key;
 mod switch_const_runs;
 mod switch_mask_union;
