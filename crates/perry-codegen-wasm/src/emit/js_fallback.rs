@@ -818,6 +818,11 @@ impl WasmModuleEmitter {
                 let this_arg = this_arg.as_deref().unwrap_or(&Expr::Undefined);
                 self.emit_js_bridge_call("array_from_mapped", &[iterable, map_fn, this_arg], locals)
             }
+            // The `array_is_array` bridge answers 1/0, for its WASM caller; JS wants the boolean.
+            Expr::ArrayIsArray(value) => {
+                let v = self.emit_js_expr(value, locals);
+                format!("fromJsValue(Array.isArray(toJsValue({})))", v)
+            }
             Expr::ArrayKeys(a) | Expr::ArrayValues(a) | Expr::ArrayEntries(a) => {
                 let method = match expr {
                     Expr::ArrayKeys(_) => "keys",
