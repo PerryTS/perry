@@ -86,10 +86,12 @@ fn typed_array_length_with_buffer_exposed() {
     assert!(proven(&v), "{v:?}");
 }
 // (c) control: an own `length` defined by [[DefineOwnProperty]] is read.
+// Its value is the key `h.a` reads (`"a"`): `h[1n]` would store under "1",
+// which `h.a` never reads, so it showed nothing of the read.
 case!(
     typed_array_length_defined_own_is_read,
     true,
-    r#"Object.defineProperty(ta, "length", { value: 1n });"#
+    r#"Object.defineProperty(ta, "length", { value: "a" });"#
 );
 // (d) control: a replaced prototype answers its own `length`.
 case!(
