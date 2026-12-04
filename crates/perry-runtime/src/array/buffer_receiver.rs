@@ -94,6 +94,16 @@ pub(crate) fn buffer_receiver_dispatch(
     let _cb = args
         .first()
         .map(|callback| scope.root_nanbox_f64(*callback));
+    // A Node Buffer's own search methods are `Buffer.prototype`'s, whose
+    // arguments differ from `%TypedArray%.prototype`'s (a NaN `lastIndexOf`
+    // offset searches the whole buffer, an integer needle is taken mod 256).
+    if matches!(method, "indexOf" | "lastIndexOf" | "includes")
+        && crate::buffer::is_node_buffer(addr)
+    {
+        return Some(unsafe {
+            crate::object::dispatch_buffer_method(addr, method, args.as_ptr(), args.len())
+        });
+    }
     unsafe {
         crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(addr, method, args)
     }
