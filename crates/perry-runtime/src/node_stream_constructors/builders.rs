@@ -173,10 +173,8 @@ pub extern "C" fn js_node_stream_readable_subclass_init(this: f64, opts: f64) ->
 /// has no `_read`/`highWaterMark`/etc.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_subclass_init(this: f64, options: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let target = scope.root_nanbox_f64(this);
-    super::event_emitter_new::call_emitter_init(target.get_nanbox_f64(), options);
-    target.get_nanbox_f64()
+    super::event_emitter_new::call_emitter_init(this, options);
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 /// The receiver and options of the public EventEmitter.init function.
@@ -221,28 +219,11 @@ crate::realm_decl! { "node:events.init", effects = {
 } }
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn event_emitter_init(this: f64, options: f64) -> f64 {
-    let raw = raw_ptr_from_value(this);
-    if raw == 0 {
-        return this;
-    }
-    if !matches!(
-        unsafe { gc_type_for_ptr(raw) },
-        Some(crate::gc_object_type_pat!())
-    ) {
-        return this;
-    }
-    // node's `EventEmitter.init`: own `_events`/`_eventsCount`/`_maxListeners`
-    // only. The methods are inherited from the shared `EventEmitter.prototype`
-    // (a subclass override on its own prototype shadows them there, and
-    // `super.m()` finds the base through the chain), so nothing is installed
-    // per instance (#10508).
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let options = scope.root_nanbox_f64(options);
-    let birth = super::birth_memo::begin_emitter(this.get_nanbox_f64(), options.get_nanbox_f64());
-    init_event_emitter_state_with_presence(this.get_nanbox_f64(), birth);
+    init_event_emitter_state(this.get_nanbox_f64());
     init_event_emitter_capture(this.get_nanbox_f64(), options.get_nanbox_f64());
-    super::birth_memo::finish_emitter(this.get_nanbox_f64(), birth);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 

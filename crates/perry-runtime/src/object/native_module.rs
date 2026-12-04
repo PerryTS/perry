@@ -729,39 +729,23 @@ unsafe fn nm_ee_dynamic_super(
 ) -> Option<f64> {
     let (module, method) = bound_native_callable_module_and_method(func_value)?;
     let module = module.trim_start_matches("node:");
-    if module == "events" && method == "init" {
-        let options = if args_len == 0 { f64::from_bits(crate::value::TAG_UNDEFINED) } else { *args_ptr };
-        return Some(crate::node_stream::event_emitter_init(this.as_f64(), options));
-    }
-    // #10430: legacy `Stream` is `function Stream(opts) { EE.call(this, opts) }`.
-    if (module == "events" && (method == "EventEmitter" || method == "EventEmitterAsyncResource"))
-        || (module == "stream" && method == "Stream")
-    {
-        let this_val = this.as_f64();
-        if crate::value::JSValue::from_bits(this_val.to_bits()).is_pointer() {
-            if method == "EventEmitterAsyncResource" {
-                let options = if !args_ptr.is_null() && args_len > 0 {
-                    *args_ptr
-                } else {
-                    f64::from_bits(crate::value::TAG_UNDEFINED)
-                };
-                return Some(
-                    crate::node_stream::js_event_emitter_async_resource_subclass_init(
-                        this_val, options,
-                    ),
-                );
-            }
-            let options = if !args_ptr.is_null() && args_len > 0 {
-                *args_ptr
-            } else {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            };
-            return Some(crate::node_stream::js_event_emitter_subclass_init(
-                this_val, options,
-            ));
+    let options = || {
+        if args_ptr.is_null() || args_len == 0 {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        } else {
+            *args_ptr
         }
+    };
+    let receiver = this.as_f64();
+    match (module, method.as_str()) {
+        ("events", "init") => Some(crate::node_stream::event_emitter_init(receiver, options())),
+        ("events", "EventEmitter") => Some(crate::node_stream::js_event_emitter_subclass_init(receiver, options())),
+        ("events", "EventEmitterAsyncResource") if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
+            Some(crate::node_stream::js_event_emitter_async_resource_subclass_init(receiver, options())),
+        ("stream", "Stream") if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
+            Some(crate::node_stream::js_event_emitter_subclass_init(receiver, options())),
+        _ => None,
     }
-    None
 }
 
 unsafe fn nm_bind_method_ops(obj_value: f64, name_ptr: *const u8, name_len: usize) -> f64 {

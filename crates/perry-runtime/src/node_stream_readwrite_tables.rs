@@ -162,7 +162,8 @@ crate::realm_decl! { info crate::fn_info!(export static NS_ON2_INFO = crate::nod
             });
         });
         returns(local(1))
-    }; "node:stream.Readable.prototype.addListener", provider = closure, receiver = undefined; } }
+    }; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_READABLE_ON_INFO = crate::node_stream::event_emitter::ns_readable_on, 2; with_declared(2)); realm { "node:stream.Readable.prototype.addListener", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ONCE2_INFO = crate::node_stream::event_emitter::ns_once2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.once", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_LISTENER2_INFO = crate::node_stream::event_emitter::ns_prepend_listener2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.prependListener", provider = closure, receiver = undefined, effects = {
         bind(arg(1));
@@ -336,12 +337,12 @@ static NS_CHAIN3_INFO: JsFunctionInfo = ns_info!(ns_chain3, 3).with_declared(3);
 
 pub(crate) fn readable_methods() -> [(&'static str, StubFn); 39] {
     [
-        ("on", &NS_ON2_INFO),
+        ("on", &NS_READABLE_ON_INFO),
         ("once", &NS_ONCE2_INFO),
         ("prependListener", &NS_PREPEND_LISTENER2_INFO),
         ("prependOnceListener", &NS_PREPEND_ONCE_LISTENER2_INFO),
         ("off", &NS_OFF2_INFO),
-        ("addListener", &NS_ON2_INFO),
+        ("addListener", &NS_READABLE_ON_INFO),
         ("removeListener", &NS_REMOVE_LISTENER2_INFO),
         ("removeAllListeners", &NS_REMOVE_ALL_LISTENERS1_INFO),
         ("emit", &NS_EMIT_REST_INFO),

@@ -72,9 +72,31 @@ pub(super) extern "C" fn ns_on2(
     event: f64,
     cb: f64,
 ) -> f64 {
-    let stream = super::emitter_this_value(closure, this);
-    add_stream_listener_for_event(stream, event, cb);
-    stream
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(super::emitter_this_value(closure, this));
+    register_listener(stream.get_nanbox_f64(), event, cb, false);
+    stream.get_nanbox_f64()
+}
+
+pub(super) extern "C" fn ns_readable_on(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    event: f64,
+    cb: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cb = scope.root_nanbox_f64(cb);
+    let event = scope.root_nanbox_f64(event);
+    let stream = scope.root_nanbox_f64(super::emitter_this_value(closure, this));
+    let proto = super::stream_prototype_value("Stream");
+    let on = scope.root_nanbox_f64(crate::runtime_state_key!(b"on").read_value(proto));
+    let call = crate::runtime_state_key!(b"call").read_value(on.get_nanbox_f64());
+    let args = [stream.get_nanbox_f64(), event.get_nanbox_f64(), cb.get_nanbox_f64()];
+    let result = scope.root_nanbox_f64(unsafe {
+        crate::closure::native_call_value_this(call, crate::closure::JsThis::from_f64(on.get_nanbox_f64()), args.as_ptr(), args.len())
+    });
+    listener_added(stream.get_nanbox_f64(), event.get_nanbox_f64());
+    result.get_nanbox_f64()
 }
 
 pub(super) extern "C" fn ns_once2(
@@ -308,7 +330,11 @@ pub(super) fn is_callable_value(value: f64) -> bool {
 }
 
 pub(super) fn add_stream_listener_for_event(stream: f64, event: f64, cb: f64) {
-    register_listener(stream, event, cb, false);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let event = scope.root_nanbox_f64(event);
+    register_listener(stream.get_nanbox_f64(), event.get_nanbox_f64(), cb, false);
+    listener_added(stream.get_nanbox_f64(), event.get_nanbox_f64());
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -749,27 +775,6 @@ fn events_of(target: f64) -> Option<f64> {
     is_object_value(events).then_some(events)
 }
 
-/// May reading `_events` on `target` (with no own `_events`) run an
-/// inherited accessor? The store vet flags every accessor (and read-only
-/// data) for the key on the chain, so `false` proves the read is the
-/// prototype's data.
-fn inherited_events_may_be_accessor(target: f64) -> bool {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let target = scope.root_nanbox_f64(target);
-    let key = f64::from_bits(
-        JSValue::string_ptr(crate::string::intern_ascii_literal(EVENTS_KEY) as *mut _).bits(),
-    );
-    let receiver =
-        crate::object::field_get_set::runtime_read_site::object_receiver(target.get_nanbox_f64());
-    match receiver {
-        // SAFETY: `obj` is the live receiver, read after the key's intern.
-        Some(obj) => unsafe {
-            crate::object::plain_data_write_may_intercept(obj as usize, (*obj).class_id, key)
-        },
-        None => true,
-    }
-}
-
 /// node's `EventEmitter.init`: give the receiver its own `_events` (unless it
 /// already has one that is not merely inherited), `_eventsCount` and
 /// `_maxListeners`. Run by `super()` of a class extending EventEmitter and by
@@ -784,48 +789,18 @@ pub(crate) fn init_event_emitter_state_with_presence(
     target: f64,
     birth: Option<super::constructors::birth_memo::Input>,
 ) {
-    if !is_object_value(target) {
-        return;
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
-    // node: reset when `this._events === undefined || this._events ===
-    // ObjectGetPrototypeOf(this)._events`. Without an own `_events` on a chain
-    // that holds no accessor for it (the birth proof, or the store vet, which
-    // flags every inherited accessor), the read IS the prototype's data, so
-    // both arms hold and the (slow, inherited) reads are skipped. Any other
-    // receiver performs node's reads: an inherited getter runs, as in node.
-    let has_own = match own_data_lookup(target.get_nanbox_f64(), EVENTS_KEY) {
-        Some(own) => own.is_some(),
-        None => {
-            crate::object::js_object_has_own(target.get_nanbox_f64(), name_key(EVENTS_KEY))
-                .to_bits()
-                == super::TAG_TRUE
-        }
+    let events_key = scope.root_string_ptr(crate::string::intern_ascii_literal(EVENTS_KEY) as *mut crate::StringHeader);
+    let events_on = |holder: f64| events_key.with_const_ptr(|key| {
+        crate::object::field_get_set::js_object_get_field_value(holder.to_bits() as i64, key, 0)
+    });
+    let reset = is_undefined(events_on(target.get_nanbox_f64())) || {
+        let own = scope.root_nanbox_f64(events_on(target.get_nanbox_f64()));
+        let proto = crate::object::js_object_get_prototype_of(target.get_nanbox_f64());
+        let inherited = events_on(proto);
+        crate::value::js_jsvalue_equals(own.get_nanbox_f64(), inherited) != 0
     };
-    let reset = (!has_own
-        && (birth.is_some() || !inherited_events_may_be_accessor(target.get_nanbox_f64())))
-        || is_undefined(get_named(
-            target.get_nanbox_f64(),
-            crate::runtime_state_key!(EVENTS_KEY),
-        ))
-        || {
-            let events = scope.root_nanbox_f64(get_named(
-                target.get_nanbox_f64(),
-                crate::runtime_state_key!(EVENTS_KEY),
-            ));
-            {
-                let proto = crate::object::js_object_get_prototype_of(target.get_nanbox_f64());
-                is_object_value(proto)
-                    && super::constructors::birth_memo::read_field(
-                        proto,
-                        crate::runtime_state_key!(EVENTS_KEY),
-                        birth,
-                    )
-                    .to_bits()
-                        == events.get_nanbox_f64().to_bits()
-            }
-        };
     if reset {
         reset_events(target.get_nanbox_f64());
     }
@@ -1045,7 +1020,6 @@ fn register_listener(stream: f64, event: f64, cb: f64, prepend: bool) {
         throw_invalid_listener_type(cb);
     }
     if add_listener_fast(stream, event, cb, prepend) {
-        listener_added(stream, event);
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1097,7 +1071,6 @@ fn register_listener(stream: f64, event: f64, cb: f64, prepend: bool) {
         );
     }
 
-    listener_added(target.get_nanbox_f64(), event.get_nanbox_f64());
 }
 
 /// A stream starts flowing (`data`) or reading (`readable`) once it has a

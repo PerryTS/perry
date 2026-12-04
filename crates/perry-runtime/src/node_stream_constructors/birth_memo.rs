@@ -46,7 +46,6 @@ thread_local! {
     static D_EXISTING: Cell<Option<Birth>> = const { Cell::new(None) };
     static T_EXISTING: Cell<Option<Birth>> = const { Cell::new(None) };
     static P_EXISTING: Cell<Option<Birth>> = const { Cell::new(None) };
-    static E_EXISTING: Cell<Option<Birth>> = const { Cell::new(None) };
 }
 /// Claim the shape word every birth memo names (full-trace recompute).
 pub(crate) fn note_birth_carriers() {
@@ -56,7 +55,6 @@ pub(crate) fn note_birth_carriers() {
         &D_EXISTING,
         &T_EXISTING,
         &P_EXISTING,
-        &E_EXISTING,
     ] {
         if let Some(b) = site.with(Cell::get) {
             crate::object::shape_carriers::note_shape_id(b.shape);
@@ -400,15 +398,6 @@ pub(super) fn finish_existing(stream: f64, proof: Option<Input>, kind: Kind) {
         remember(existing(kind), proof, stream);
     }
 }
-pub(super) fn begin_emitter(stream: f64, opts: f64) -> Option<Input> {
-    begin(&E_EXISTING, stream, opts)
-}
-pub(super) fn finish_emitter(stream: f64, proof: Option<Input>) {
-    if let Some(proof) = proof {
-        remember(&E_EXISTING, proof, stream);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

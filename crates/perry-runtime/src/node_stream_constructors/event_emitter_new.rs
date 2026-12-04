@@ -166,8 +166,9 @@ pub extern "C" fn js_event_emitter_object_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let ctor = event_emitter_constructor_value("EventEmitter");
-    let proto = own_prototype_by_bag(ctor)
-        .unwrap_or_else(|| crate::object::js_function_prototype_value_for_read(ctor));
+    let proto = crate::object::constructor_prototype_bits(ctor)
+        .map(f64::from_bits)
+        .unwrap_or_else(|| crate::object::builtin_prototype_value("Object"));
     new_event_emitter(proto, options.get_nanbox_f64())
 }
 /// `new EventEmitterAsyncResource(opts)`.
