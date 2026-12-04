@@ -96,8 +96,7 @@ pub(crate) fn try_lower_certified_map(
 /// (`own_override_guard::shadowable_builtin_name`), so a receiver that owns or
 /// inherits another function under the name reads it; the lowering declines
 /// every other name. One list for both: a direct arm the guard does not know
-/// is a call that ignores the receiver's own `[[Prototype]]` (the ES2025 Set
-/// methods were such arms).
+/// is a call that ignores the receiver's own `[[Prototype]]` (ordinary prototype methods take the generic call path).
 pub(crate) fn is_direct_collection_builtin_name(property: &str) -> bool {
     matches!(
         property,
@@ -110,13 +109,6 @@ pub(crate) fn is_direct_collection_builtin_name(property: &str) -> bool {
             | "entries"
             | "keys"
             | "values"
-            | "union"
-            | "intersection"
-            | "difference"
-            | "symmetricDifference"
-            | "isSubsetOf"
-            | "isSupersetOf"
-            | "isDisjointFrom"
     )
 }
 
@@ -355,51 +347,6 @@ pub(crate) fn try_lower_map_set_methods(
                 };
                 let result = blk.call(I64, runtime_fn, &[(I64, &s_handle)]);
                 return Ok(Some(crate::expr::nanbox_pointer_inline_pub(blk, &result)));
-            }
-            // #2872: ES2024 Set composition methods. union/intersection/
-            // difference/symmetricDifference take a set-like `other` and
-            // return a NEW Set; isSubsetOf/isSupersetOf/isDisjointFrom return
-            // a boolean. The runtime fns receive the receiver as an I64 set
-            // handle and `other` as a NaN-boxed f64.
-            "union" | "intersection" | "difference" | "symmetricDifference" if args.len() == 1 => {
-                // #6970: the argument's lowering can collect while the
-                // receiver is live only in an SSA register.
-                return rooting::with_operands_rooted(ctx, &[object, &args[0]], |ctx, vals| {
-                    let (s_box, other_box) = (vals[0].clone(), vals[1].clone());
-                    let s_handle = unbox_collection_receiver(ctx, &s_box, property);
-                    let blk = ctx.block();
-                    let runtime_fn = match property {
-                        "union" => "js_set_union",
-                        "intersection" => "js_set_intersection",
-                        "difference" => "js_set_difference",
-                        "symmetricDifference" => "js_set_symmetric_difference",
-                        _ => unreachable!(),
-                    };
-                    let result =
-                        blk.call(I64, runtime_fn, &[(I64, &s_handle), (DOUBLE, &other_box)]);
-                    Ok(Some(crate::expr::nanbox_pointer_inline_pub(blk, &result)))
-                });
-            }
-            "isSubsetOf" | "isSupersetOf" | "isDisjointFrom" if args.len() == 1 => {
-                // #6970: the argument's lowering can collect while the
-                // receiver is live only in an SSA register.
-                return rooting::with_operands_rooted(ctx, &[object, &args[0]], |ctx, vals| {
-                    let (s_box, other_box) = (vals[0].clone(), vals[1].clone());
-                    let s_handle = unbox_collection_receiver(ctx, &s_box, property);
-                    let blk = ctx.block();
-                    let runtime_fn = match property {
-                        "isSubsetOf" => "js_set_is_subset_of",
-                        "isSupersetOf" => "js_set_is_superset_of",
-                        "isDisjointFrom" => "js_set_is_disjoint_from",
-                        _ => unreachable!(),
-                    };
-                    let i32_v = blk.call(
-                        crate::types::I32,
-                        runtime_fn,
-                        &[(I64, &s_handle), (DOUBLE, &other_box)],
-                    );
-                    Ok(Some(crate::expr::i32_bool_to_nanbox(blk, &i32_v)))
-                });
             }
             _ => {}
         }

@@ -102,6 +102,8 @@ pub(crate) fn collection_proto_method_value(builtin_name: &str, method_name: &st
         .filter(|v| v.to_bits() != crate::value::TAG_UNDEFINED)
 }
 
+pub(crate) mod set_methods;
+
 /// Install the brand-checking `.prototype` methods for the collection named
 /// `builtin_name` (`Map`/`Set`/`WeakMap`/`WeakSet`). Returns `true` when
 /// `builtin_name` is one of those collections (the caller then adds its
@@ -250,6 +252,17 @@ pub(super) fn install_collection_proto_methods(
             let keys_key = crate::string::js_string_from_bytes(b"keys".as_ptr(), 4);
             super::js_object_set_field_by_name(proto_obj, keys_key, values_value);
             install_collection_iterator_symbol(proto_obj, values_value);
+            for (name, info, captures_proto) in set_methods::methods() {
+                let method = super::global_this::install_proto_method_rest_with_captures(
+                    proto_obj, name, info, 1, u32::from(captures_proto),
+                );
+                if captures_proto {
+                    crate::closure::js_closure_set_capture_f64(
+                        crate::value::js_nanbox_get_pointer(method) as *mut _, 0,
+                        crate::value::js_nanbox_pointer(proto_obj as i64),
+                    );
+                }
+            }
             remember_builtin_collection_method(
                 proto_obj,
                 "add",
@@ -854,7 +867,7 @@ pub(crate) struct NativeCollectionMethod {
     pub length: u32,
 }
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_collection_methods() -> [NativeCollectionMethod; 23] {
+pub(crate) fn native_collection_methods() -> impl Iterator<Item = (NativeCollectionMethod, bool)> {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
     [
@@ -1042,7 +1055,11 @@ pub(crate) fn native_collection_methods() -> [NativeCollectionMethod; 23] {
             },
             length: 1,
         },
-    ]
+    ].into_iter().map(|method| (method, false)).chain(
+        set_methods::methods().map(|(name, info, captures_proto)| {
+            (NativeCollectionMethod { family: 1, name, info: unsafe { &*info }, length: 1 }, captures_proto)
+        })
+    )
 }
 #[cfg(feature = "native-host-objects")]
 pub(crate) fn native_collection_size_info(

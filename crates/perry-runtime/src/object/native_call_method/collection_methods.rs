@@ -31,18 +31,7 @@ fn is_backed_collection_method(
             shared || matches!(method, "get" | "set")
         }
         super::super::map_set_subclass::CollectionBacking::Set(_) => {
-            shared
-                || matches!(
-                    method,
-                    "add"
-                        | "union"
-                        | "intersection"
-                        | "difference"
-                        | "symmetricDifference"
-                        | "isSubsetOf"
-                        | "isSupersetOf"
-                        | "isDisjointFrom"
-                )
+            shared || method == "add"
         }
     }
 }
@@ -324,36 +313,6 @@ pub(super) unsafe fn dispatch_map_set(
                         crate::set::js_set_foreach(set, args[0], this_arg);
                         f64::from_bits(crate::value::TAG_UNDEFINED)
                     }
-                    // #2872: ES2024 Set composition methods. union/intersection/
-                    // difference/symmetricDifference return a new Set; the
-                    // is* predicates return a boolean.
-                    "union" if !args.is_empty() => f64::from_bits(
-                        JSValue::pointer(crate::set::js_set_union(set, args[0]) as *mut u8).bits(),
-                    ),
-                    "intersection" if !args.is_empty() => f64::from_bits(
-                        JSValue::pointer(crate::set::js_set_intersection(set, args[0]) as *mut u8)
-                            .bits(),
-                    ),
-                    "difference" if !args.is_empty() => f64::from_bits(
-                        JSValue::pointer(crate::set::js_set_difference(set, args[0]) as *mut u8)
-                            .bits(),
-                    ),
-                    "symmetricDifference" if !args.is_empty() => f64::from_bits(
-                        JSValue::pointer(
-                            crate::set::js_set_symmetric_difference(set, args[0]) as *mut u8
-                        )
-                        .bits(),
-                    ),
-                    "isSubsetOf" if !args.is_empty() => f64::from_bits(
-                        JSValue::bool(crate::set::js_set_is_subset_of(set, args[0]) != 0).bits(),
-                    ),
-                    "isSupersetOf" if !args.is_empty() => f64::from_bits(
-                        JSValue::bool(crate::set::js_set_is_superset_of(set, args[0]) != 0).bits(),
-                    ),
-                    "isDisjointFrom" if !args.is_empty() => f64::from_bits(
-                        JSValue::bool(crate::set::js_set_is_disjoint_from(set, args[0]) != 0)
-                            .bits(),
-                    ),
                     // #11915: any other name is an ordinary method call — the
                     // receiver's real `Get` (its chain reaches
                     // `Object.prototype`), never a silent `undefined`.

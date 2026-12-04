@@ -240,10 +240,7 @@ fn demote_extracted_string_binding(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
     }
 }
 
-/// #1380: method names addressable on a `Set` instance, used by the
-/// `typeof set.<name>` fold to report "function" (Set method values are
-/// not materialized as real function objects). Includes the ES2024
-/// composition methods.
+/// Set operations still recognized by the legacy `typeof` fold.
 fn is_set_method_name(name: &str) -> bool {
     matches!(
         name,
@@ -255,13 +252,6 @@ fn is_set_method_name(name: &str) -> bool {
             | "entries"
             | "values"
             | "keys"
-            | "union"
-            | "intersection"
-            | "difference"
-            | "symmetricDifference"
-            | "isSubsetOf"
-            | "isSupersetOf"
-            | "isDisjointFrom"
     )
 }
 

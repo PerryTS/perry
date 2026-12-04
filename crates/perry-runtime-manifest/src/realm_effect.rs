@@ -936,13 +936,20 @@ fn effect_shapes(
         slots_in(o, &mut slots);
         slots.into_iter().try_for_each(value)
     };
+    let mut previous_calls = 0usize;
     for effect in effects {
+        // A protocol may Get or Call a property of the object returned by
+        // an earlier callback (GetIteratorFromMethod captures its next).
+        let read_or_call = |s: &RealmSlot| match s.root {
+            RealmSlotRoot::Returned(n) if !s.steps.is_empty() && usize::from(n) < previous_calls => value(s),
+            _ => not_result(s),
+        };
         match effect {
             RealmEffect::Reads(slots) => {
                 if slots.is_empty() {
                     return Err(format!("{at}: reads() names no slot"));
                 }
-                slots.iter().try_for_each(not_result)?;
+                slots.iter().try_for_each(read_or_call)?;
             }
             // A call's result may be coerced (sort: ToNumber of the comparator's result).
             RealmEffect::Coerce { slot, .. } => value(slot)?,
@@ -955,8 +962,9 @@ fn effect_shapes(
                 if later {
                     callee.validate(at)?;
                 } else {
-                    not_result(callee)?;
+                    read_or_call(callee)?;
                 }
+                previous_calls += 1;
                 match this {
                     RealmOperand::Slot(s) if later && s.root == RealmSlotRoot::Result => {
                         s.validate(at)?
@@ -1036,7 +1044,7 @@ fn effect_shapes(
             {
                 slot.validate(at)?;
             }
-            RealmEffect::Identity(slot) => not_result(slot)?,
+            RealmEffect::Identity(slot) => read_or_call(slot)?,
             // The runtime hands over the object it made and returns.
             RealmEffect::AsyncResource(slot) => slot.validate(at)?,
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
