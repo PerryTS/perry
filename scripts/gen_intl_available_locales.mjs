@@ -9,10 +9,11 @@
 //
 // Usage: node scripts/gen_intl_available_locales.mjs   (under the pinned oracle, .node-version)
 //
-// Output: one `<services>\t<space-separated locales>` line per service set, where each
-// letter names the services sharing that set: n NumberFormat and DurationFormat,
-// d DateTimeFormat, RelativeTimeFormat and DisplayNames, s Segmenter, l ListFormat,
-// c Collator, p PluralRules.
+// Output: one fixed-width record per locale, sorted by tag so the runtime can binary
+// search it: the tag padded to 11 bytes, a space, the services padded to 6 bytes, a
+// newline. Each service letter names the services sharing a set: n NumberFormat and
+// DurationFormat, d DateTimeFormat, RelativeTimeFormat and DisplayNames, s Segmenter,
+// l ListFormat, c Collator, p PluralRules.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -97,13 +98,13 @@ for (const language of languages) {
   }
 }
 
-const groups = new Map();
-for (const [tag, flags] of available) {
-  if (!groups.has(flags)) groups.set(flags, []);
-  groups.get(flags).push(tag);
-}
-const lines = [...groups]
+const TAG_WIDTH = 11;
+const SERVICES_WIDTH = 6;
+const records = [...available]
   .sort(([a], [b]) => (a < b ? -1 : 1))
-  .map(([flags, tags]) => `${flags}\t${tags.sort().join(" ")}`);
-fs.writeFileSync(out, lines.join("\n") + "\n");
-console.log(out, available.size, "locales in", groups.size, "service sets");
+  .map(([tag, flags]) => {
+    if (tag.length > TAG_WIDTH) throw new Error(`${tag} is wider than ${TAG_WIDTH} bytes`);
+    return `${tag.padEnd(TAG_WIDTH)} ${flags.padEnd(SERVICES_WIDTH)}\n`;
+  });
+fs.writeFileSync(out, records.join(""));
+console.log(out, available.size, "locales");
