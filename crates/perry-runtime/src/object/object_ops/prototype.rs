@@ -1167,3 +1167,6 @@ mod shape_link_tests;
 
 #[cfg(test)]
 mod creation_realm_tests;
+
+#[cfg(test)]
+mod host_proto_accessor_tests;
