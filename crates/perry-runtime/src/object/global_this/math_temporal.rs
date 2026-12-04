@@ -12,11 +12,11 @@ use super::*;
 
 #[cfg(feature = "temporal")]
 extern "C" fn temporal_duration_ctor_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    crate::temporal::duration::construct(&global_this_rest_array_values(rest))
+    crate::temporal::duration::construct(closure, &global_this_rest_array_values(rest))
 }
 
 #[cfg(feature = "temporal")]
@@ -39,11 +39,11 @@ extern "C" fn temporal_duration_compare_thunk(
 
 #[cfg(feature = "temporal")]
 extern "C" fn temporal_instant_ctor_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    crate::temporal::instant::construct(&global_this_rest_array_values(rest))
+    crate::temporal::instant::construct(closure, &global_this_rest_array_values(rest))
 }
 
 #[cfg(feature = "temporal")]
@@ -84,11 +84,11 @@ extern "C" fn temporal_instant_compare_thunk(
 
 #[cfg(feature = "temporal")]
 extern "C" fn temporal_plain_date_ctor_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    crate::temporal::plain_date::construct(&global_this_rest_array_values(rest))
+    crate::temporal::plain_date::construct(closure, &global_this_rest_array_values(rest))
 }
 
 #[cfg(feature = "temporal")]
@@ -111,11 +111,11 @@ extern "C" fn temporal_plain_date_compare_thunk(
 
 #[cfg(feature = "temporal")]
 extern "C" fn temporal_plain_time_ctor_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    crate::temporal::plain_time::construct(&global_this_rest_array_values(rest))
+    crate::temporal::plain_time::construct(closure, &global_this_rest_array_values(rest))
 }
 
 #[cfg(feature = "temporal")]
@@ -138,11 +138,11 @@ extern "C" fn temporal_plain_time_compare_thunk(
 
 #[cfg(feature = "temporal")]
 extern "C" fn temporal_plain_date_time_ctor_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    crate::temporal::plain_date_time::construct(&global_this_rest_array_values(rest))
+    crate::temporal::plain_date_time::construct(closure, &global_this_rest_array_values(rest))
 }
 
 #[cfg(feature = "temporal")]
@@ -165,11 +165,11 @@ extern "C" fn temporal_plain_date_time_compare_thunk(
 
 #[cfg(feature = "temporal")]
 extern "C" fn temporal_plain_year_month_ctor_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    crate::temporal::plain_year_month::construct(&global_this_rest_array_values(rest))
+    crate::temporal::plain_year_month::construct(closure, &global_this_rest_array_values(rest))
 }
 
 #[cfg(feature = "temporal")]
@@ -192,11 +192,11 @@ extern "C" fn temporal_plain_year_month_compare_thunk(
 
 #[cfg(feature = "temporal")]
 extern "C" fn temporal_plain_month_day_ctor_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    crate::temporal::plain_month_day::construct(&global_this_rest_array_values(rest))
+    crate::temporal::plain_month_day::construct(closure, &global_this_rest_array_values(rest))
 }
 
 #[cfg(feature = "temporal")]
@@ -210,11 +210,11 @@ extern "C" fn temporal_plain_month_day_from_thunk(
 
 #[cfg(feature = "temporal")]
 extern "C" fn temporal_zoned_date_time_ctor_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    crate::temporal::zoned_date_time::construct(&global_this_rest_array_values(rest))
+    crate::temporal::zoned_date_time::construct(closure, &global_this_rest_array_values(rest))
 }
 
 #[cfg(feature = "temporal")]

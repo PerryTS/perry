@@ -596,6 +596,9 @@ pub(in crate::codegen) fn compile_static_method(
         late_exposed_buffer_locals: native_facts.late_exposed_buffer_locals(),
         buffer_alias_scopes,
     };
+    if perry_hir::analysis::body_reads_new_target(&f.body) {
+        crate::codegen::new_target::bind_own(&mut ctx, None);
+    }
     crate::codegen::arguments::materialize_arguments_object(
         &mut ctx,
         &f.params,

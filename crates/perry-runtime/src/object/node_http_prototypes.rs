@@ -1671,7 +1671,6 @@ pub unsafe extern "C" fn js_node_http_incoming_message_birth(
     let url = scope.root_nanbox_f64(url);
     let method = scope.root_nanbox_f64(method);
     let obj = scope.root_nanbox_f64(this);
-    use crate::object::runtime_layouts::incoming_slot as s;
     let count = crate::array::js_array_length(
         (raw.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::array::ArrayHeader,
     ) as f64;
@@ -1687,6 +1686,44 @@ pub unsafe extern "C" fn js_node_http_incoming_message_birth(
     if incoming_init(&obj, &socket, Some(&parsed)) {
         return obj.get_nanbox_f64();
     }
+    js_node_http_incoming_message_parser_fields(
+        obj.get_nanbox_f64(),
+        raw.get_nanbox_f64(),
+        major,
+        minor,
+        version.get_nanbox_f64(),
+        url.get_nanbox_f64(),
+        method.get_nanbox_f64(),
+    )
+}
+
+/// node's parser stores on a request after its constructor ran
+/// (`parserOnHeadersComplete`, `_addHeaderLines`): each one slot store while
+/// the receiver holds the request layout's key as plain data, else the
+/// ordinary [[Set]] (a constructed option class's accessors participate).
+///
+/// # Safety
+/// FFI entry: every argument is a live JS value; `raw_headers` is an array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_incoming_message_parser_fields(
+    this: f64,
+    raw_headers: f64,
+    major: f64,
+    minor: f64,
+    version: f64,
+    url: f64,
+    method: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let raw = scope.root_nanbox_f64(raw_headers);
+    let version = scope.root_nanbox_f64(version);
+    let url = scope.root_nanbox_f64(url);
+    let method = scope.root_nanbox_f64(method);
+    let obj = scope.root_nanbox_f64(this);
+    use crate::object::runtime_layouts::incoming_slot as s;
+    let count = crate::array::js_array_length(
+        (raw.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::array::ArrayHeader,
+    ) as f64;
     let o = obj.get_nanbox_f64();
     incoming_set::<im::HI_ATOM_HTTP_VERSION_MAJOR>(o, b"httpVersionMajor", Or::A(Num(major)));
     incoming_set::<im::HI_ATOM_HTTP_VERSION_MINOR>(o, b"httpVersionMinor", Or::A(Num(minor)));

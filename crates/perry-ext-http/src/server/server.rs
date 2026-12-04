@@ -156,6 +156,9 @@ pub struct HttpServer {
     pub(crate) bun_promises: Vec<crate::server::bun_server::PendingPromise>,
     /// `createServer({ ServerResponse })`, or `undefined`.
     pub(crate) response_class: f64,
+    /// node's `server.rejectNonStandardBodyWrites` (the option, default
+    /// false), handed to a `ServerResponse` option class's constructor.
+    pub(crate) reject_non_standard_body_writes: bool,
     /// `createServer({ IncomingMessage })`, or `undefined`.
     pub(crate) request_class: f64,
     /// Failures waiting for the pump to emit `'clientError'`.
@@ -211,6 +214,7 @@ impl HttpServer {
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
+            reject_non_standard_body_writes: false,
             request_class: f64::from_bits(TAG_UNDEFINED),
             pending_client_errors: std::collections::VecDeque::new(),
             activity_count: activity::current_count(),
@@ -511,6 +515,9 @@ pub(crate) fn apply_server_options(server: &mut HttpServer, options_f64: f64) {
             .filter(|n| !n.is_nan())
     };
     let as_bool = |key: &str| -> Option<bool> { parsed.get(key).and_then(|v| v.as_bool()) };
+    if let Some(v) = as_bool("rejectNonStandardBodyWrites") {
+        server.reject_non_standard_body_writes = v;
+    }
 
     if let Some(v) = as_num("headersTimeout") {
         server.headers_timeout = v;

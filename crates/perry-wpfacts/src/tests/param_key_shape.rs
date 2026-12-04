@@ -4,8 +4,8 @@
 //! `setCachedIterationTypes`, whose callers pass string literals; `type`
 //! may be the result of an any-key read of a plain object, so it may hold
 //! `Object` (Object.prototype.constructor) and Object.prototype's methods.
-//! As an any-key store it might name `__proto__` (ECMA-262 B.2.2.1.2): the
-//! stored value became the prototype of those builtin objects (E6), and
+//! A known key alternative of `__proto__` runs the setter (ECMA-262 B.2.2.1.2,
+//! DECISIONS 217). The stored value then becomes the prototype of those builtin objects (E6), and
 //! with that value's keys unknown every key of `Object` became unknown
 //! (`settle_native_given`). With the arguments' shape the store names only
 //! the strings passed.
@@ -103,12 +103,26 @@ fn a_call_passing_proto_gives_the_prototype() {
     ));
 }
 
-/// Control: one call passes an unknown string.
+/// Only a computed key whose known strings include "__proto__" can give
+/// the prototype (DECISIONS 217). Check the same path with both keys.
+fn check_setter_key(program_for: impl Fn(&str) -> String) {
+    let ordinary = facts(&program_for("String(Math.random())"));
+    let call = call_of(&ordinary, "len");
+    assert_eq!(call.verdict, Verdict::T0Mono);
+    assert!(matches!(call.targets.as_slice(), [t] if t.starts_with("t.ts:V::len#")));
+
+    let relink = facts(&program_for("Math.random() < 0.5 ? '__proto__' : 'field'"));
+    let call = call_of(&relink, "len");
+    assert!(matches!(&call.verdict, Verdict::No(reason) if reason.starts_with("escape:")),
+        "{:?}", call.verdict);
+}
+
+/// An unknown string passed through another parameter and a known setter alternative.
 #[test]
 fn a_call_passing_an_unknown_string_gives_the_prototype() {
-    assert!(!proven_with(
+    check_setter_key(|key| program(
         "",
-        "setCached(got, \"iterB\", cached); viaParam(got, String(Math.random()), cached);"
+        &format!("setCached(got, 'iterB', cached); viaParam(got, {key}, cached);"),
     ));
 }
 
@@ -125,19 +139,20 @@ fn an_escaped_function_has_no_parameter_shape() {
 /// Control: passed as an argument, the function is called by its callee.
 #[test]
 fn a_function_passed_as_an_argument_has_no_parameter_shape() {
-    let decls = "function apply(g: any) { g(got, String(Math.random()), cached); }";
-    assert!(!proven_with(
-        decls,
-        "apply(setCached); setCached(got, \"iterB\", cached);"
+    check_setter_key(|key| program(
+        &format!("function apply(g: any) {{ g(got, {key}, cached); }}"),
+        "apply(setCached); setCached(got, 'iterB', cached);",
     ));
 }
 
 /// Control: a value the body assigns to the parameter is one of its keys.
 #[test]
 fn an_assigned_unknown_string_has_no_shape() {
-    let decls = "function setW(type: any, key: string, v: any) { \
-                 if (Math.random() > 0.5) key = String(Math.random()); type[key] = v; }";
-    assert!(!proven_with(decls, "setW(got, \"iterB\", cached);"));
+    check_setter_key(|key| program(
+        &format!("function setW(type: any, key: string, v: any) {{ \
+                 if (Math.random() > 0.5) key = {key}; type[key] = v; }}"),
+        "setW(got, 'iterB', cached);",
+    ));
 }
 
 /// Control: a shaped key that admits `__proto__`.

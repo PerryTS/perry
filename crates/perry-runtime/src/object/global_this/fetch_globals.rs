@@ -973,6 +973,7 @@ pub(crate) unsafe fn temporal_subclass_super(
     // #10490: the displaced `new.target` crosses the same call. Its save
     // also tells a landing pad what to put back if the call throws.
     let prev_nt = this_scope.root_new_target_save(crate::object::js_new_target_set(parent_val));
+    crate::object::set_construct_callee(parent_val);
     let cell = crate::closure::native_call_value_this(
         parent_val,
         crate::closure::JsThis::from_f64(this_h.get_nanbox_f64()),
@@ -1799,6 +1800,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
                     }
                 }
             }
+            crate::object::set_construct_callee(callee);
             crate::closure::native_call_value_this(
                 callee,
                 crate::closure::JsThis::from_f64(this_box),

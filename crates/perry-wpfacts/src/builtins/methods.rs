@@ -104,6 +104,11 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
             }
         }
     }
+    // HOST-MEMBER-STORE: a declared writable data member of a host-surface
+    // prototype is the program's to replace; only program code reads it.
+    if crate::host::member_store::program_member(m, t, _key) {
+        return;
+    }
     match m.toks[t as usize] {
         // Object.prototype members are reachable from every object the
         // runtime handles: unknown code may call them with any receiver.

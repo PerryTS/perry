@@ -308,11 +308,11 @@ fn set_trace_enabled(id: i64, enabled: bool) {
 }
 
 extern "C" fn trace_tracing_constructor(
-    _closure: *const ClosureHeader,
+    closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     categories: f64,
 ) -> f64 {
-    if crate::object::js_new_target_get().to_bits() == crate::value::TAG_UNDEFINED {
+    if crate::object::own_new_target(closure).to_bits() == crate::value::TAG_UNDEFINED {
         throw_type_error_no_code(b"Class constructor Tracing cannot be invoked without 'new'");
     }
     let scope = crate::gc::RuntimeHandleScope::new();
