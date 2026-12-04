@@ -246,7 +246,7 @@ fn detect_system_locale() -> Option<String> {
             //    matter what the environment said. GUI launches (Finder,
             //    SpringBoard, …) don't set these vars, so apps still fall through
             //    to the platform-native detection below.
-            if let Ok(lang) = std::env::var("LANGUAGE") {
+            if let Ok(lang) = crate::agent_state::env::std_var("LANGUAGE") {
                 if let Some(first) = lang.split(':').next() {
                     if !first.is_empty() && first != "C" && first != "POSIX" {
                         return Some(first.to_string());
@@ -254,7 +254,7 @@ fn detect_system_locale() -> Option<String> {
                 }
             }
             for var in &["LC_ALL", "LC_MESSAGES", "LANG"] {
-                if let Ok(val) = std::env::var(var) {
+                if let Ok(val) = crate::agent_state::env::std_var(var) {
                     if !val.is_empty() && val != "C" && val != "POSIX" {
                         return Some(val);
                     }
