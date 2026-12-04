@@ -123,7 +123,7 @@ fn set_result(
     let scope = crate::gc::RuntimeHandleScope::new();
     let proto = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
     let result = scope.root_raw_mut_ptr(operation(set, other));
-    crate::object::prototype_chain::object_link_class_default_prototype(
+    crate::object::prototype_chain::object_link_created_prototype(
         result.get_raw_mut_ptr::<crate::set::SetHeader>() as usize, proto.get_nanbox_u64(),
     );
     crate::value::js_nanbox_pointer(result.get_raw_mut_ptr::<crate::set::SetHeader>() as i64)

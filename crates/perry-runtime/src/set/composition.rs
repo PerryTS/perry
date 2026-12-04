@@ -1,6 +1,6 @@
 //! ECMA-262 Set composition and predicate methods (§24.2.4).
 use super::*;
-use crate::collection_iter::{iterator_next_method, iterator_next_value, throw_type_error};
+use crate::collection_iter::throw_type_error;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 
 struct SetRecord<'a> {
@@ -18,11 +18,8 @@ fn get(object: &RuntimeHandle<'_>, name: &'static [u8]) -> f64 {
 
 fn call(method: &RuntimeHandle<'_>, object: &RuntimeHandle<'_>, args: &[f64]) -> f64 {
     unsafe {
-        crate::closure::native_call_value_this(
-            method.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(object.get_nanbox_f64()),
-            args.as_ptr(),
-            args.len(),
+        crate::object::native_call_method::call_function_with_explicit_this(
+            method.get_nanbox_f64(), object.get_nanbox_f64(), args,
         )
     }
 }
@@ -63,7 +60,7 @@ impl<'a> SetRecord<'a> {
             throw_type_error("Set-like keys() must return an object");
         }
         let iter = scope.root_nanbox_f64(iter);
-        let next = scope.root_nanbox_f64(iterator_next_method(iter.get_nanbox_f64()));
+        let next = scope.root_nanbox_f64(get(&iter, b"next"));
         Keys { iter, next }
     }
 }
@@ -75,11 +72,26 @@ struct Keys<'a> {
 
 impl Keys<'_> {
     fn next(&self) -> Option<f64> {
-        iterator_next_value(self.iter.get_nanbox_f64(), self.next.get_nanbox_f64())
+        let scope = RuntimeHandleScope::new();
+        if !crate::proxy::is_callable_function(self.next.get_nanbox_f64()) {
+            crate::closure::throw_not_callable();
+        }
+        let step = scope.root_nanbox_f64(crate::symbol::js_iterator_result_validate(
+            call(&self.next, &self.iter, &[]),
+        ));
+        (crate::value::js_is_truthy(get(&step, b"done")) == 0).then(|| get(&step, b"value"))
     }
 
     fn close(&self) {
-        crate::array::js_iterator_close_if_not_done(self.iter.get_nanbox_f64(), 0.0);
+        let scope = RuntimeHandleScope::new();
+        let method = scope.root_nanbox_f64(get(&self.iter, b"return"));
+        if crate::collection_iter::is_null_or_undefined(method.get_nanbox_f64()) {
+            return;
+        }
+        if !crate::proxy::is_callable_function(method.get_nanbox_f64()) {
+            crate::closure::throw_not_callable();
+        }
+        crate::symbol::js_iterator_result_validate(call(&method, &self.iter, &[]));
     }
 }
 
