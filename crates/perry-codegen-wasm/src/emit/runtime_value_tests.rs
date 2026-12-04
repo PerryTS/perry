@@ -762,14 +762,33 @@ globalThis.makeBigObj = () => ({{ n: 1n }});
 globalThis.makeBigArr = () => new BigInt64Array([10n]);
 globalThis.makeFrozenWithSym = (sym) => Object.freeze({{ x: 1, [sym]: 3 }});
 globalThis.tamperReflect = () => {{
-  const orig = {{ set: Reflect.set, del: Reflect.deleteProperty, own: Reflect.ownKeys }};
+  const orig = {{
+    set: Reflect.set,
+    del: Reflect.deleteProperty,
+    own: Reflect.ownKeys,
+    String: globalThis.String,
+    Object: globalThis.Object,
+  }};
   Reflect.set = () => true;
   Reflect.deleteProperty = () => true;
   Reflect.ownKeys = () => ["hijacked"];
+  globalThis.String = () => "other";
+  globalThis.Object = () => null;
   return () => {{
     Reflect.set = orig.set;
     Reflect.deleteProperty = orig.del;
     Reflect.ownKeys = orig.own;
+    globalThis.String = orig.String;
+    globalThis.Object = orig.Object;
+  }};
+}};
+globalThis.makeAccessorBox = () => {{
+  let cur = 7;
+  const log = [];
+  return {{
+    log,
+    get n() {{ return cur; }},
+    set n(v) {{ log.push(v); cur = v; }},
   }};
 }};
 globalThis.makeThrowOnSecondKey = (first) => {{
@@ -855,33 +874,52 @@ console.log("sync-key", [
   strLenOld, primCntOld, g.primUpdLog.join("|"),
 ].join(","));
 
-// Strict write/delete error messages convert dynamic keys once (never RangeError) and resist Reflect tampering.
+// Strict write/delete error messages convert dynamic keys once (never RangeError) and resist intrinsic tampering.
 function strictKeySuite(): string {
   "use strict";
   const frozen: any = g.makeFrozenWithSym(sym);
   const setKey: any = g.makeThrowOnSecondKey("x");
   const delKey: any = g.makeThrowOnSecondKey("x");
   const updKey: any = g.makeThrowOnSecondKey("x");
-  const catchMsg = (fn: () => any): string => {
-    try { return "ok:" + String(fn()); } catch (e: any) { return e.name + ":" + e.message; }
+  const numBox: any = { 0: 5, other: 99 };
+  const delBox: any = { 0: 1, other: 2 };
+  const accBox: any = g.makeAccessorBox();
+  const isTypeErr = (err: any, needle: string): boolean => {
+    if (!err) return false;
+    const msg = err.name + ":" + err.message;
+    return msg.startsWith("TypeError:") && msg.includes(needle);
   };
+  let setErr: any = null;
+  let delErr: any = null;
+  let updErr: any = null;
+  let symErr: any = null;
+  let strErr: any = null;
+  let numOld: any;
+  let accOld: any;
   const restore = g.tamperReflect();
   try {
-    const setErr = catchMsg(() => { frozen[setKey] = 2; });
-    const delErr = catchMsg(() => delete frozen[delKey]);
-    const updErr = catchMsg(() => frozen[updKey]++);
-    const symErr = catchMsg(() => { frozen[sym] = 9; });
-    const strErr = catchMsg(() => ("abc" as any).length++);
-    return [
-      setErr.includes("read only property 'x'"), setKey.count(),
-      delErr.includes("delete property 'x'"), delKey.count(),
-      updErr.includes("read only property 'x'"), updKey.count(),
-      symErr.includes("read only property 'Symbol(cnt)'"),
-      strErr.includes("read only property 'length'"),
-    ].join(",");
+    try { frozen[setKey] = 2; } catch (e: any) { setErr = e; }
+    try { delete frozen[delKey]; } catch (e: any) { delErr = e; }
+    try { frozen[updKey]++; } catch (e: any) { updErr = e; }
+    try { frozen[sym] = 9; } catch (e: any) { symErr = e; }
+    try { ("abc" as any).length++; } catch (e: any) { strErr = e; }
+    const zeroKey: any = 0;
+    numOld = numBox[zeroKey]++;
+    delete delBox[zeroKey];
+    accOld = accBox.n++;
   } finally {
     restore();
   }
+  return [
+    isTypeErr(setErr, "read only property 'x'"), setKey.count(),
+    isTypeErr(delErr, "delete property 'x'"), delKey.count(),
+    isTypeErr(updErr, "read only property 'x'"), updKey.count(),
+    isTypeErr(symErr, "read only property 'Symbol(cnt)'"),
+    isTypeErr(strErr, "read only property 'length'"),
+    numOld, numBox[0], numBox.other,
+    0 in delBox, delBox.other,
+    accOld, accBox.n, accBox.log.join("|"),
+  ].join(",");
 }
 console.log("strict-key", strictKeySuite());
 
@@ -912,7 +950,7 @@ g.__asyncDone = asyncSuite().then((line: string) => console.log("async", line));
         ),
         "sync-big 1n,3n,3n,2n,10n,10n,10n,number:5,number:6,8n,9n\n\
 sync-key 7,1,8,30,2,3,9,1,10,3,4,g:number:42|s:number:42:5\n\
-strict-key true,1,true,1,true,1,true,true\n\
+strict-key true,1,true,1,true,1,true,true,5,6,99,false,2,7,8,8\n\
 async 1n,3n,3n,10n,11n,7,1,8,30,4,20n,21n"
     );
 }

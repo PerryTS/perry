@@ -13,7 +13,10 @@ const __Math = Object.fromEntries(Object.getOwnPropertyNames(Math).map((k) => [k
 const __JSON = { parse: JSON.parse, stringify: JSON.stringify };
 
 // The runtime calls functions and checks own keys through these: a program may overwrite
-// `Function.prototype.call` / `apply`, `Object.prototype.hasOwnProperty` or `Reflect.apply`.
+// `Function.prototype.call` / `apply`, `Object.prototype.hasOwnProperty`, `Reflect.*`,
+// `Object`, or `String`.
+const __Object = Object;
+const __String = String;
 const __reflectApply = Reflect.apply;
 const __reflectOwnKeys = Reflect.ownKeys;
 const __reflectSet = Reflect.set;
@@ -6967,35 +6970,35 @@ function __throwNullReceiver(obj, name) {
 
 function __toPropertyKey(v) {
   if (typeof v === 'string' || typeof v === 'symbol') return v;
-  if (!__holdsProperties(v)) return String(v);
+  if (!__holdsProperties(v)) return __String(v);
   return __reflectOwnKeys({ [__hostKey(v)]: 0 })[0];
 }
 
 function __setProp(obj, key, value, strict = 1, dynamic = false) {
   if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-  const k = dynamic ? __toPropertyKey(key) : String(key);
-  if (!__reflectSet(Object(obj), k, value, obj) && strict) {
-    throw new TypeError(`Cannot assign to read only property '${String(k)}' of object`);
+  const k = dynamic ? __toPropertyKey(key) : __String(key);
+  if (!__reflectSet(__Object(obj), k, value, obj) && strict) {
+    throw new TypeError(`Cannot assign to read only property '${__String(k)}' of object`);
   }
 }
 
 function __deleteProp(obj, key, strict = 1, dynamic = false) {
   if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-  const k = dynamic ? __toPropertyKey(key) : String(key);
-  const ok = __reflectDeleteProperty(Object(obj), k);
+  const k = dynamic ? __toPropertyKey(key) : __String(key);
+  const ok = __reflectDeleteProperty(__Object(obj), k);
   if (!ok && strict) {
-    throw new TypeError(`Cannot delete property '${String(k)}' of object`);
+    throw new TypeError(`Cannot delete property '${__String(k)}' of object`);
   }
   return ok;
 }
 
 function __updateProp(obj, key, delta, prefix, strict = 1, dynamic = false) {
   if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-  const k = dynamic ? __toPropertyKey(key) : String(key);
+  const k = dynamic ? __toPropertyKey(key) : __String(key);
   let current = __hostKey(obj[k]);
   const old = delta < 0 ? current-- : current++;
-  if (!__reflectSet(Object(obj), k, current, obj) && strict) {
-    throw new TypeError(`Cannot assign to read only property '${String(k)}' of object`);
+  if (!__reflectSet(__Object(obj), k, current, obj) && strict) {
+    throw new TypeError(`Cannot assign to read only property '${__String(k)}' of object`);
   }
   return prefix ? current : old;
 }
