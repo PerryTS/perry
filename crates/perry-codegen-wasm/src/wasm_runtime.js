@@ -2766,8 +2766,8 @@ const __memDispatch = {
   },
   string_split: (str, delim) => String(str).split(String(delim)),
   string_fromCharCode: (code) => String.fromCharCode(code),
-  string_padStart: (str, len, fill) => String(str).padStart(len, String(fill)),
-  string_padEnd: (str, len, fill) => String(str).padEnd(len, String(fill)),
+  string_padStart: (str, len, fill) => String(str).padStart(len, fill),
+  string_padEnd: (str, len, fill) => String(str).padEnd(len, fill),
   string_repeat: (str, count) => String(str).repeat(count),
   string_match: (str, regex) => {
     const s = String(str);
@@ -3138,9 +3138,8 @@ const __memDispatch = {
     const pair = __classAccessorPair(code & 2 ? classStaticAccessorTable : classAccessorTable, String(classId), key, false);
     pair[code & 1 ? 'set' : 'get'] = funcIdx | 0;
   },
-  class_call_method: (obj, methodNameId, argsArr) => {
-    // methodNameId is a plain number (string table index), not a decoded JS value
-    const mname = stringTable[methodNameId | 0];
+  class_call_method: (obj, methodName, argsArr) => {
+    const mname = String(methodName);
     // A static member of a class value.
     if (typeof obj === 'function') {
       const member = obj[mname];
@@ -3150,7 +3149,7 @@ const __memDispatch = {
       let cls = __classOf(obj);
       while (cls) {
         const methods = classMethodTable[cls];
-        if (methods && mname in methods) {
+        if (methods && __hasOwn(methods, mname)) {
           const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
           if (fn) {
             const args = Array.isArray(argsArr) ? argsArr : [];
