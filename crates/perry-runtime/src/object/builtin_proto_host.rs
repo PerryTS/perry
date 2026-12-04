@@ -101,7 +101,7 @@ unsafe fn publish_one(family: usize, bits: u64) {
             seal_object_family(proto, family);
             crate::agent_ptrs::publish_intrinsic_proto(family, proto);
         }
-        crate::gc::GC_TYPE_ARRAY => {
+        crate::gc_array_type_pat!() => {
             let bag =
                 crate::array::array_property_bag_ensure(addr as *mut crate::array::ArrayHeader);
             if bag.is_null() {
@@ -232,7 +232,7 @@ unsafe fn bind_thread_realm_cells(words: &[u64]) -> u8 {
     let array_addr = (array & POINTER_MASK) as usize;
     if array & !POINTER_MASK == POINTER_TAG
         && crate::value::addr_class::try_read_gc_header(array_addr)
-            .is_some_and(|h| h.obj_type == crate::gc::GC_TYPE_ARRAY)
+            .is_some_and(|h| crate::gc_type_is_array!(h.obj_type))
     {
         crate::array::note_array_prototype_intrinsic(array_addr);
         return CELLS_BOUND | ARRAY_CELL_BOUND;

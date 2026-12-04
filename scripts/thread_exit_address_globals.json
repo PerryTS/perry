@@ -1676,6 +1676,14 @@
       "why": "Primary-side cluster listen keys: String key -> Arc<PrimaryKey> holding the bound port, key id, rr flag and a Vec of worker child-process handle numbers (__cpHandle, cluster.rs:1220); no heap addresses."
     },
     {
+      "file": "crates/perry-runtime/src/cluster_sched.rs",
+      "names": [
+        "WS"
+      ],
+      "verdict": "no_heap_address",
+      "why": "Worker-side cluster IPC state: a request counter, reqKey -> Reply (port number and a listener descriptor that is a raw fd), and per-key queues of injected connection fds, under std mutexes and condvars; no heap addresses."
+    },
+    {
       "file": "crates/perry-runtime/src/gc/barrier/mod.rs",
       "names": [
         "GENERATED_WRITE_BARRIERS_EMITTED"

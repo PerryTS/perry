@@ -965,8 +965,9 @@ fn send_frame(
                 return Err(io::ErrorKind::WriteZero.into());
             }
             offset += n as usize;
-            iov.iov_base = frame[offset..].as_ptr().cast_mut().cast();
-            iov.iov_len = frame.len() - offset;
+            // `msg.msg_iov` points at `iov`; the next sendmsg reads it there.
+            (*msg.msg_iov).iov_base = frame[offset..].as_ptr().cast_mut().cast();
+            (*msg.msg_iov).iov_len = frame.len() - offset;
             msg.msg_control = std::ptr::null_mut();
             msg.msg_controllen = 0;
         }
