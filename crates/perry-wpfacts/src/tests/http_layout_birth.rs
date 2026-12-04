@@ -157,7 +157,7 @@ fn listener_store_joins_the_selected_request_socket() {
             {store}
             req.socket.listenerMark;
         "#);
-        let pf = facts(&src);
+        let pf = facts_with(&src, FactsConfig { explain: true, ..Default::default() });
         let mark = site(&pf, "listenerMark");
         assert!(!mark.top, "{store}: {mark:?}");
         assert_eq!(mark.receivers.iter().any(|r| r.contains("cb")), expect_listener,
