@@ -62,6 +62,7 @@ NEGATIVES = {
     "without_dgram": ["mod_dgram"],
     "without_wasm": ["wasm_host"],
     "without_segmenter": ["intl_segmenter"],
+    "without_intl_display_names": ["intl_display_names"],
     "without_node_api_host": ["node_api_host"],
     "without_normalize": ["string_normalize"],
     "without_diagnostics": ["diagnostics", "gc_diagnostics"],
