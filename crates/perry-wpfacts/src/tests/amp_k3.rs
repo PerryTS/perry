@@ -278,3 +278,17 @@ fn k3b_t12b_stored_into_top_keeps_top() {
     );
     assert_top_this(&src, "/*A*/", "x", "a method stored into ⊤");
 }
+
+/// perry's stdout `write` copies the chunk's bytes before it returns and
+/// keeps no reference to the chunk: without foreign code a chunk written
+/// from a node that also holds ⊤ stays out of ⊤ (skelpo src/main.ts:234
+/// `process.stdout.write(bytes)`, `bytes` beside a fetched value): the
+/// literal keeps its layout, so the store under a new key is decided.
+const TOPW: &str = "declare function get(): any;\nconst w: any = Math.random() > 0.5 ? c : get();\nprocess.stdout.write(w);\n";
+
+#[test]
+fn stream_write_beside_top_keeps_the_literal_store() {
+    let src = format!("const c: any = {{ m() {{ return 1; }} }};\n{TOPW}if (Math.random() > 0.5) /*A*/ c.f = 2;\nconsole.log(c.f);\n");
+    let v = site_after(&src, "/*A*/", "f", false);
+    assert!(!v.starts_with("No("), "the written chunk became ⊤: {v}");
+}

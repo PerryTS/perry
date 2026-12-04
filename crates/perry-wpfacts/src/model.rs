@@ -2651,6 +2651,11 @@ pub struct Model {
     /// The escape reasons a builtin contract states (`Model::contract_reason`):
     /// their holder writes a handed value only as that contract says.
     pub contract_reasons: crate::pts::FxHashSet<u32>,
+    /// The escape reasons of a hand-off that reaches code only when foreign
+    /// code runs (`Model::foreign_only_reason`): unknown code holding the
+    /// realm may have replaced the member called. Without foreign code such
+    /// an escape hands the value to no one.
+    pub foreign_only_reasons: crate::pts::FxHashSet<u32>,
     /// The escaped tokens such code holds (`escaped_beside_top`): unknown
     /// code may write any key of them, so beside ⊤ they are that ⊤.
     pub esc_writer_bits: Vec<u64>,
