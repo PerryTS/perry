@@ -1,6 +1,10 @@
 import cluster from "node:cluster";
 import * as net from "node:net";
 
+if (process.env.PERRY_TEST_SCHED === "none") {
+    cluster.schedulingPolicy = cluster.SCHED_NONE;
+}
+
 if (cluster.isPrimary) {
     // The first worker keeps all three index groups alive in the primary.
     const anchor = cluster.fork();
