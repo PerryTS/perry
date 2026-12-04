@@ -150,7 +150,7 @@ pub(in crate::derive) fn template_facts(
     for t in &ts {
         if let Some(fk) = m.field_keys.get(t) {
             for &a in fk {
-                if !keys.contains(&a) {
+                if !m.is_internal_atom(a) && !keys.contains(&a) {
                     keys.push(a);
                 }
             }

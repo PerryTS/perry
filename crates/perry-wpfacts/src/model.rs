@@ -2207,6 +2207,9 @@ pub struct Model {
     pub private_atoms: FxHashMap<String, Atom>,
     pub runtime_symbol_atoms: FxHashMap<u32, Atom>,
     pub runtime_symbol_ids: FxHashMap<Atom, u32>,
+    /// Internal slots and solver index slots inhabit a separate key space
+    /// from JavaScript strings of the same spelling (ECMA-262 6.1.7.2).
+    pub internal_atoms: FxHashMap<String, Atom>,
     pub calls: Vec<CallSite>,
     pub stores: Vec<StoreSite>,
     /// (target fns node, bound this, bound args)
@@ -2774,11 +2777,8 @@ pub struct Model {
     /// Gen: (class, key) of each rule 3 store statement.
     pub proto_first_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub present_seen: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
-    /// Rule CHAN: the destinations of internal-slot reads a declared
-    /// callback is handed (`calls(.., args = [islot(..)])`,
-    /// `effects::Run::channel`): such a read never reads an absent slot's
-    /// `undefined` (`load_from`).
-    pub channel_reads: crate::pts::FxHashSet<NodeId>,
+    /// Rule CHAN sabotage: channel reads routed through ordinary property lookup.
+    pub ordinary_channel_reads: crate::pts::FxHashSet<NodeId>,
     /// The `Cons::Defined` node a present read's chain flows through, by
     /// the read's destination.
     pub defined_via: FxHashMap<NodeId, NodeId>,

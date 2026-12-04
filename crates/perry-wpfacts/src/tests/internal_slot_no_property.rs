@@ -131,3 +131,37 @@ fn computed_then_store_of_a_function_stays_open() {
     let v = sites(&pf, "m", true);
     assert!(open(&v), "{v:?}\n{}", pf.dump_text());
 }
+
+#[test]
+fn computed_property_keys_can_name_the_public_result_spelling_only() {
+    use crate::model::{Key, Model};
+
+    let mut m = Model::default();
+    let slot = crate::builtins::promise_result_atom(&mut m);
+    let public = m.atom("[[PromiseResult]]");
+    assert_ne!(slot, public);
+    assert_eq!(crate::builtins::promise_result_atom(&mut m), slot);
+    assert_eq!(m.atom("[[PromiseResult]]"), public);
+    assert!(m.key_may_name(Key::any(), public));
+    assert!(!m.key_may_name(Key::any(), slot));
+    assert!(!m.key_may_name(Key::Named(public), slot));
+    assert!(!m.key_may_name_str(Key::Named(slot), "[[PromiseResult]]"));
+
+    let symbol = m.runtime_symbol_atom(0);
+    let string = Key::Any(m.any_string_shape());
+    assert!(m.key_may_name(Key::any(), symbol));
+    assert!(!m.key_may_name(string, symbol));
+    assert!(m.key_may_name(string, public));
+    assert!(!m.key_may_name(string, slot));
+}
+
+#[test]
+fn adopting_an_instance_publishes_only_its_properties() {
+    let pf = facts(r#"
+        class Item { publicValue = 1; }
+        Promise.resolve(new Item()).then(item => item.publicValue);
+    "#);
+    let item = pf.templates.iter().find(|t| t.display == "t.ts:Item").expect("Item facts");
+    assert!(item.fields.iter().any(|f| f.key == "publicValue"));
+    assert!(item.fields.iter().all(|f| f.key != "[[PromiseResult]]" && f.key != "[[PromiseReason]]"));
+}

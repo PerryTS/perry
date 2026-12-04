@@ -962,7 +962,7 @@ impl Model {
     /// it; `None`: any element.
     pub(crate) fn rest_elem_node(&mut self, arr_node: NodeId, at: Option<u32>) -> NodeId {
         let ek = match at {
-            Some(i) => Key::Named(self.atom(&format!("[[Index{i}]]"))),
+            Some(i) => Key::Named(self.internal_atom(&format!("[[Index{i}]]"))),
             None => self.elem_key(),
         };
         // Elements of whatever array the node holds: a store relay. A rest

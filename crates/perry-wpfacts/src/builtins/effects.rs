@@ -1025,8 +1025,8 @@ impl Run {
         let base = self.node(m, &of)?;
         let key = Key::Named(internal_atom(m, k));
         let dst = m.node_l("native-channel");
-        if !m.chan_sabotage {
-            m.channel_reads.insert(dst);
+        if m.chan_sabotage {
+            m.ordinary_channel_reads.insert(dst);
         }
         m.cons(base, Cons::Load { key, dst });
         Some(dst)
@@ -1684,12 +1684,7 @@ fn spread_elems(m: &mut Model, s: NodeId) -> NodeId {
 /// value is `[[PromiseResult]]` (`promise_value`); a family's chain has no member
 /// under it (`loads::family_load`).
 pub(crate) fn internal_atom(m: &mut Model, name: &str) -> Atom {
-    m.atom(&format!("[[{name}]]"))
-}
-
-/// Whether key `name` is an internal slot's (`internal_atom`).
-pub(crate) fn is_internal_key(name: &str) -> bool {
-    name.len() > 4 && name.starts_with("[[") && name.ends_with("]]")
+    m.internal_atom(&format!("[[{name}]]"))
 }
 
 fn fresh_field_atom(m: &mut Model, f: &RealmFreshField) -> Atom {

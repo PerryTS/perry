@@ -1393,7 +1393,7 @@ impl Model {
         // settled value of a promise reaches its reactions, 27.2.5.4
         // PerformPromiseThen, 27.2.1.4 FulfillPromise): its values leave.
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
-            if builtins::is_internal_key(&self.atoms[a as usize]) {
+            if self.is_internal_atom(a) {
                 let n = self.fields[&(t, a)];
                 self.cons(n, Cons::TopSink { reason });
             }
@@ -1433,7 +1433,7 @@ impl Model {
         }
         // Its buffer is what unknown code reads as `.buffer` (`VIEWED_BUFFER`).
         if self.array_buffer_view(t) {
-            let a = self.atom(VIEWED_BUFFER);
+            let a = self.internal_atom(VIEWED_BUFFER);
             let v = self.field(t, a);
             self.add_top_held(v, t, |m| {
                 format!("buffer of an escaped view: {}", m.reasons[reason as usize])

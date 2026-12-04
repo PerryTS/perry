@@ -50,6 +50,7 @@ pub(crate) enum EnvironmentPort {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FieldPort {
     Named(String),
+    Internal(String),
     Any,
     NamedAny,
     All,
