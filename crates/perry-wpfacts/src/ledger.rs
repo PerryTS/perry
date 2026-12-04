@@ -261,6 +261,10 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("store through realm accessor ")
             || starts("groupBy key")
             || starts("structuredClone source")
+            // A posted message serialized by the host (HTML 2.7.3
+            // StructuredSerialize at postMessage, `solve/json_rt.rs`
+            // clone_value): the same Protocol::Clone reads as structuredClone.
+            || starts("message clone source")
             || starts("typed-array source")
             || starts("Symbol.hasInstance")
             || starts("Reflect.get receiver")
