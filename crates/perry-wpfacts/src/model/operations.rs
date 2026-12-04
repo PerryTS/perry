@@ -329,9 +329,7 @@ impl Model {
         if let Some(&a) = self.atom_index.get(s) {
             return a;
         }
-        let a = self.atoms.len() as Atom;
-        self.atoms.push(s.to_string());
-        self.note_atom_numeric();
+        let a = self.fresh_atom(s);
         self.atom_index.insert(s.to_string(), a);
         a
     }
@@ -342,9 +340,7 @@ impl Model {
         if let Some(&atom) = self.runtime_symbol_atoms.get(&index) {
             return atom;
         }
-        let atom = self.atoms.len() as Atom;
-        self.atoms.push(format!("runtime symbol {index}"));
-        self.note_atom_numeric();
+        let atom = self.fresh_atom(&format!("runtime symbol {index}"));
         self.runtime_symbol_atoms.insert(index, atom);
         self.runtime_symbol_ids.insert(atom, index);
         atom
@@ -359,10 +355,28 @@ impl Model {
         if let Some(&a) = self.private_atoms.get(storage) {
             return a;
         }
-        let a = self.atoms.len() as Atom;
-        self.atoms.push(storage.to_string());
-        self.note_atom_numeric();
+        let a = self.fresh_atom(storage);
         self.private_atoms.insert(storage.to_string(), a);
+        a
+    }
+
+    pub(crate) fn internal_atom(&mut self, label: &str) -> Atom {
+        if let Some(&a) = self.internal_atoms.get(label) {
+            return a;
+        }
+        let a = self.fresh_atom(label);
+        self.internal_atoms.insert(label.to_owned(), a);
+        a
+    }
+
+    pub(crate) fn is_internal_atom(&self, a: Atom) -> bool {
+        self.internal_atoms.get(&self.atoms[a as usize]) == Some(&a)
+    }
+
+    fn fresh_atom(&mut self, s: &str) -> Atom {
+        let a = self.atoms.len() as Atom;
+        self.atoms.push(s.to_string());
+        self.note_atom_numeric();
         a
     }
 

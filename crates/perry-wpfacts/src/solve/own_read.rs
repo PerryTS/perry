@@ -724,7 +724,7 @@ impl Model {
         !(self.is_private_atom(a)
             || name.starts_with("@@")
             || name == crate::model::INSPECT_CUSTOM_METHOD
-            || builtins::is_internal_key(name))
+            || self.is_internal_atom(a))
     }
 
     /// ENUM3: what `t` holds under keys no name lists: its any-key field and

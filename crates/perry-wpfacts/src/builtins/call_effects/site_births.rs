@@ -88,7 +88,7 @@ pub(in crate::builtins) fn site_view(m: &mut Model, call: CallId, what: &'static
 /// its birth made or was given, which `.buffer` returns (23.2.3.2,
 /// 25.3.4.1), never the view itself.
 pub(crate) fn viewed_buffer(m: &mut Model, t: Tok) -> NodeId {
-    let a = m.atom(VIEWED_BUFFER);
+    let a = m.internal_atom(VIEWED_BUFFER);
     m.field(t, a)
 }
 

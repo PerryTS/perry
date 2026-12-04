@@ -131,6 +131,13 @@ pub enum RealmProtocol {
     /// `[util.inspect.custom]` hook and the few labels printed before the
     /// depth check; no own value is read.
     ShallowInspect,
+    /// HTML 2.7.3 StructuredSerialize, the poster's side of a message
+    /// (`postMessage(v)`, `structuredClone(v)`): a [[Get]] of every own
+    /// enumerable String key, deep, so own getters run at the posting
+    /// call; it calls nothing else. A function, a symbol or a platform
+    /// object that is not serializable is a DataCloneError, which the
+    /// declaration lists in its `throws`.
+    Clone,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -143,6 +150,67 @@ pub enum RealmPrim {
     Str,
     Bigint,
     Symbol,
+}
+
+/// What a message clone (`RealmOperand::Clone`) copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RealmCloneOf {
+    /// The values of the slot (`{"clone": <slot>}`), serialized at the
+    /// call: a [[Get]] of every own enumerable String key (own getters
+    /// run), deep.
+    Slot(RealmSlot),
+    /// A serialization no program value made (`{"clone": "any"}`, or
+    /// `{"clone": {"any": [P, ...]}}`): a message a sender outside the
+    /// program posted (another window, worker or process). HTML 2.7.6
+    /// StructuredDeserialize makes of it a graph of fresh ordinary objects
+    /// and Arrays, Map, Set, Date, RegExp, Error, ArrayBuffer and views,
+    /// and fresh platform objects of the listed `[Serializable]` interface
+    /// prototypes `P`, holding each other and any primitive but a Symbol
+    /// under any key, nested arbitrarily. No getter runs: there is no
+    /// source in the program.
+    Any(Cow<'static, [Cow<'static, str>]>),
+}
+
+impl Serialize for RealmCloneOf {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self {
+            Self::Slot(slot) => slot.serialize(s),
+            Self::Any(ps) if ps.is_empty() => s.serialize_str("any"),
+            Self::Any(ps) => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry("any", ps)?;
+                m.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RealmCloneOf {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct AnyOf {
+            any: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            Word(String),
+            Any(AnyOf),
+            Slot(RealmSlot),
+        }
+        match Form::deserialize(d)? {
+            Form::Word(w) if w == "any" => Ok(Self::Any(Cow::Borrowed(&[]))),
+            Form::Word(w) => Err(serde::de::Error::custom(format!(
+                "clone(`{w}`): a clone copies a slot or `any`"
+            ))),
+            Form::Any(a) => Ok(Self::Any(
+                a.any.into_iter().map(Cow::Owned).collect::<Vec<_>>().into(),
+            )),
+            Form::Slot(slot) => Ok(Self::Slot(slot)),
+        }
+    }
 }
 
 /// A value a native passes or returns: primitives of the listed kinds, the
@@ -212,13 +280,15 @@ pub enum RealmOperand {
     /// The value `JSON.parse` makes of the text the call reads: ordinary
     /// objects and arrays of such values, and primitives.
     Json,
-    /// HTML StructuredSerialize then StructuredDeserialize of the slot's
-    /// values (a posted message's clone), born at the call: fresh ordinary
-    /// objects and arrays mirroring the source's own enumerable keys, the
-    /// built-in objects the algorithm copies, primitives; never a source
-    /// object or function (a function, symbol or platform object other
-    /// than a transferred MessagePort is a DataCloneError).
-    Clone(RealmSlot),
+    /// HTML StructuredSerialize then StructuredDeserialize (a posted
+    /// message's clone), born at the call: fresh ordinary objects and
+    /// arrays, the built-in objects the algorithm copies, primitives but a
+    /// Symbol; never a source object, a program prototype or a function.
+    /// `clone(slot)` copies the slot's values, mirroring their own
+    /// enumerable keys (a function, symbol or platform object other than a
+    /// transferred MessagePort is a DataCloneError); `clone(any)` is what a
+    /// sender outside the program posted (`RealmCloneOf::Any`).
+    Clone(RealmCloneOf),
     /// A value code the program cannot see supplies: the native hands a
     /// value to unknown code (`escapes`) and gives back what that code
     /// produces (a user body stream that errors).
@@ -460,7 +530,13 @@ impl RealmOperand {
             Self::Prim(_) => Ok(()),
             Self::Slot(slot) => slot.validate(at),
             Self::Bound | Self::Json | Self::Unknown => Ok(()),
-            Self::Clone(slot) => slot.validate(at),
+            Self::Clone(RealmCloneOf::Slot(slot)) => slot.validate(at),
+            Self::Clone(RealmCloneOf::Any(protos)) => match protos.iter().find(|p| !names(p)) {
+                Some(p) => Err(format!(
+                    "{at}: clone(any) platform prototype {p} is not a realm node"
+                )),
+                None => Ok(()),
+            },
             Self::Never => Err(format!(
                 "{at}: `never` is a whole result only: `returns(never)`, alone"
             )),
@@ -675,8 +751,9 @@ fn host_forms(
             | RealmOperand::Unknown
             | RealmOperand::Never
             | RealmOperand::Native(_)
-            | RealmOperand::Namespace(_) => Ok(()),
-            RealmOperand::Clone(s) => slot(s),
+            | RealmOperand::Namespace(_)
+            | RealmOperand::Clone(RealmCloneOf::Any(_)) => Ok(()),
+            RealmOperand::Clone(RealmCloneOf::Slot(s)) => slot(s),
             RealmOperand::Interned { fields, .. } => fields
                 .iter()
                 .try_for_each(|f| operand(at, host, &f.value, slot)),
@@ -945,8 +1022,11 @@ fn effect_shapes(
             | RealmOperand::Never
             | RealmOperand::Native(_)
             | RealmOperand::Namespace(_)
-            | RealmOperand::Interned { .. } => {}
-            RealmOperand::Slot(slot) | RealmOperand::Clone(slot) => out.push(slot),
+            | RealmOperand::Interned { .. }
+            | RealmOperand::Clone(RealmCloneOf::Any(_)) => {}
+            RealmOperand::Slot(slot) | RealmOperand::Clone(RealmCloneOf::Slot(slot)) => {
+                out.push(slot)
+            }
             RealmOperand::Fresh {
                 elems,
                 fields,
@@ -1165,7 +1245,13 @@ pub mod emit {
             RealmOperand::Slot(s) => format!("{p}RealmOperand::Slot({})", slot(p, s)),
             RealmOperand::Bound => format!("{p}RealmOperand::Bound"),
             RealmOperand::Json => format!("{p}RealmOperand::Json"),
-            RealmOperand::Clone(s) => format!("{p}RealmOperand::Clone({})", slot(p, s)),
+            RealmOperand::Clone(RealmCloneOf::Slot(s)) => {
+                format!("{p}RealmOperand::Clone({p}RealmCloneOf::Slot({}))", slot(p, s))
+            }
+            RealmOperand::Clone(RealmCloneOf::Any(protos)) => format!(
+                "{p}RealmOperand::Clone({p}RealmCloneOf::Any({}))",
+                list(protos, |x| format!("::std::borrow::Cow::Borrowed({x:?})"))
+            ),
             RealmOperand::Unknown => format!("{p}RealmOperand::Unknown"),
             RealmOperand::Never => format!("{p}RealmOperand::Never"),
             RealmOperand::Fresh {
@@ -1350,6 +1436,40 @@ mod operand_tests {
             RealmOperand::Union(vec![RealmOperand::Json, RealmOperand::Unknown].into())
         );
         assert!(serde_json::from_str::<RealmOperand>("\"jsonn\"").is_err());
+    }
+
+    /// `clone(slot)`, `clone(any)` and `clone({any: [P]})` round-trip;
+    /// any other word is refused; `coerce(.., clone)` is the poster's side.
+    #[test]
+    fn clone_operands_parse_and_round_trip() {
+        for text in [
+            r#"{"clone":{"root":{"arg":0},"steps":[]}}"#,
+            r#"{"clone":"any"}"#,
+            r#"{"clone":{"any":["Blob.prototype"]}}"#,
+        ] {
+            let got: RealmOperand = serde_json::from_str(text).unwrap();
+            assert_eq!(serde_json::to_string(&got).unwrap(), text);
+        }
+        let any: RealmOperand = serde_json::from_str(r#"{"clone":"any"}"#).unwrap();
+        assert_eq!(
+            any,
+            RealmOperand::Clone(RealmCloneOf::Any(Cow::Borrowed(&[])))
+        );
+        assert!(super::emit::effects("p::", &[RealmEffect::Returns(any)])
+            .contains("p::RealmOperand::Clone(p::RealmCloneOf::Any("));
+        assert!(serde_json::from_str::<RealmOperand>(r#"{"clone":"all"}"#).is_err());
+        assert!(serde_json::from_str::<RealmOperand>(r#"{"clone":{"any":["A"],"x":1}}"#).is_err());
+        let e: RealmEffect = serde_json::from_str(
+            r#"{"coerce":{"slot":{"root":{"arg":0},"steps":[]},"protocol":"clone"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            e,
+            RealmEffect::Coerce {
+                protocol: RealmProtocol::Clone,
+                ..
+            }
+        ));
     }
 
     /// `fresh(null)`: OrdinaryObjectCreate(null) (ECMA-262 10.1.12), an

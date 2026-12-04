@@ -1812,6 +1812,10 @@ impl Model {
         match *c {
             // Holds the global object only, never a Proxy.
             Cons::InterpRuns { .. } => {}
+            Cons::Load { key, dst } if self.internal_read_atom(key, dst).is_some() => {
+                let t = self.tok(TokKind::Proxy(p));
+                self.load_from(t, t, key, dst);
+            }
             Cons::Load { key, dst } => self.proxy_get_into(p, key, NO_NODE, dst),
             // Not a Map: what an element read of the Proxy reads.
             Cons::MapEntryAt { dst, .. } => {

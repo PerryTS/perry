@@ -86,7 +86,7 @@ impl Model {
 
     /// `a` names the buffer the view `t` views (`VIEWED_BUFFER`).
     pub(crate) fn viewed_buffer_field(&self, t: Tok, a: Atom) -> bool {
-        self.atoms[a as usize] == VIEWED_BUFFER && self.array_buffer_view(t)
+        self.internal_atoms.get(VIEWED_BUFFER) == Some(&a) && self.array_buffer_view(t)
     }
 
     /// ECMA-262 22.2.3.1 RegExpAlloc: every RegExp object holds `lastIndex`
@@ -157,7 +157,7 @@ impl Model {
     /// Key `a` of `t` (field `n`) passed `enum_own`: every spread of `t`
     /// (`spread_into`) stores it under the same key on its target.
     pub(crate) fn spread_replay(&mut self, t: Tok, a: Atom, n: NodeId) {
-        if self.is_private_atom(a) || builtins::is_internal_key(&self.atoms[a as usize]) {
+        if self.is_private_atom(a) || self.is_internal_atom(a) {
             return;
         }
         if let Some(v) = self.spread_to.get(&t).cloned() {
@@ -216,7 +216,11 @@ impl Model {
         {
             self.nodes[n as usize].field_origin = Some(crate::summary::packet::FieldOrigin {
                 object: Some(t),
-                key: crate::summary::packet::FieldPort::Named(self.atoms[a as usize].clone()),
+                key: if self.is_internal_atom(a) {
+                    crate::summary::packet::FieldPort::Internal(self.atoms[a as usize].clone())
+                } else {
+                    crate::summary::packet::FieldPort::Named(self.atoms[a as usize].clone())
+                },
             });
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
@@ -252,7 +256,7 @@ impl Model {
         // no reflection lists it, so an object that has no such slot (a
         // value that is no promise, under [[PromiseResult]]) holds nothing
         // there. A marker keeps its reach: unmodeled code made that object.
-        let slot = builtins::is_internal_key(&self.atoms[a as usize]);
+        let slot = self.is_internal_atom(a);
         if self.is_marker(t) && (!self.reach_marker.contains(&t) || self.is_path_marker(t)) {
             let r = self.keyed_reach_of(t, a);
             self.add_tok(n, r);
@@ -525,7 +529,7 @@ impl Model {
     ) {
         self.spread_to.entry(s).or_default().push((d, site));
         for a in self.field_keys.get(&s).cloned().unwrap_or_default() {
-            if self.is_private_atom(a) || builtins::is_internal_key(&self.atoms[a as usize]) {
+            if self.is_private_atom(a) || self.is_internal_atom(a) {
                 continue;
             }
             // The copy READS the key ([[GetOwnProperty]], [[Get]]): that
@@ -1175,7 +1179,7 @@ impl Model {
     /// (`index_slots_merge`): a read under the constant key `i` reads the
     /// slot only (`exact_index_slot`).
     pub(crate) fn index_slot(&mut self, t: Tok, i: u32) -> NodeId {
-        let a = self.atom(&format!("[[Index{i}]]"));
+        let a = self.internal_atom(&format!("[[Index{i}]]"));
         let s = self.field(t, a);
         let fa = self.field_any(t);
         self.edge(s, fa);
@@ -1199,6 +1203,9 @@ impl Model {
     }
 
     pub(crate) fn index_slot_atom(&self, a: Atom) -> Option<u32> {
+        if !self.is_internal_atom(a) {
+            return None;
+        }
         let s = &self.atoms[a as usize];
         s.strip_prefix("[[Index")?.strip_suffix("]]")?.parse().ok()
     }
@@ -1368,7 +1375,7 @@ impl Model {
         if self.is_index_exact(obj) || self.regexp_pending_recs.contains(&obj) {
             return Some(self.index_slot(obj, i));
         }
-        let a = self.atom(&format!("[[Index{i}]]"));
+        let a = self.internal_atom(&format!("[[Index{i}]]"));
         self.fields.get(&(obj, a)).copied()
     }
 

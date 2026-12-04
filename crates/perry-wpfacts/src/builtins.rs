@@ -87,7 +87,6 @@ pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
 pub(crate) use constructors::{construct_realm, realm_global_constructor};
 pub(crate) use effects::internal_atom;
-pub(crate) use effects::is_internal_key;
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
     construct_layout, declared_member, declared_proto_getter, declared_proto_method,

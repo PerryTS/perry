@@ -503,7 +503,7 @@ impl Model {
             return None;
         }
         let vb = self
-            .atom_index
+            .internal_atoms
             .get(VIEWED_BUFFER)
             .and_then(|a| self.fields.get(&(t, *a)));
         if let Some(&f) = vb {

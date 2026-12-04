@@ -341,7 +341,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
     let mut objs = HashSet::new();
     let mut slots = 0u64;
     for &(t, a) in m.fields.keys() {
-        if m.atoms[a as usize].starts_with("[[Index") {
+        if m.index_slot_atom(a).is_some() {
             objs.insert(t);
             slots += 1;
         }

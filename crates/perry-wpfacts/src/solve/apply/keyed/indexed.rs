@@ -95,7 +95,7 @@ impl Model {
                         .or_else(|| self.num_run_key(n))
                         .filter(|_| prim == prim::NUM && index_strs.is_empty());
                     let ek = match one {
-                        Some(i) => Key::Named(self.atom(&format!("[[Index{i}]]"))),
+                        Some(i) => Key::Named(self.internal_atom(&format!("[[Index{i}]]"))),
                         None => self.elem_key(),
                     };
                     self.cons(

@@ -660,10 +660,7 @@ impl Model {
     pub fn key_may_name_str(&self, key: Key, name: &str) -> bool {
         match key {
             Key::Named(a) if self.runtime_symbol_ids.contains_key(&a) => false,
-            Key::Named(a) => self.atoms[a as usize] == name,
-            // An internal slot (`effects::internal_atom`) is no property:
-            // no computed key names it (`Model::field`).
-            Key::Any(_) if crate::builtins::is_internal_key(name) => false,
+            Key::Named(a) => !self.is_internal_atom(a) && self.atoms[a as usize] == name,
             Key::Any(0) => true,
             Key::Any(s) if self.key_shapes[s as usize].excludes(name) => false,
             Key::Any(s) => match name {
@@ -731,7 +728,9 @@ impl Model {
                         .iter()
                         .any(|g| g.len() == 1 && g[0] == SYM_ANY)
             }
-            Key::Any(_) => self.key_may_name_str(key, &self.atoms[a as usize]),
+            Key::Any(_) => {
+                !self.is_internal_atom(a) && self.key_may_name_str(key, &self.atoms[a as usize])
+            }
         }
     }
 

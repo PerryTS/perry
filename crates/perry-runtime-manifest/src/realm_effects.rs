@@ -361,6 +361,10 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
         )),
         ("bound", None) => Ok(Value::String("bound".into())),
         ("json", None) => Ok(Value::String("json".into())),
+        // `clone(any)`: what a sender outside the program posted.
+        ("clone", Some(inner)) if info::text(inner) == "any" => {
+            Ok(tagged("clone", Value::String("any".into())))
+        }
         ("clone", Some(inner)) => Ok(tagged("clone", slot(inner)?)),
         ("unknown", None) => Ok(Value::String("unknown".into())),
         ("never", None) => Ok(Value::String("never".into())),
@@ -448,10 +452,11 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 "HasInstance" => "has_instance",
                 "OwnKeys" => "own_keys",
                 "ShallowInspect" => "shallow_inspect",
+                "Clone" => "clone",
                 "Any" => return Err("coerce(.., Any) is not declarable: name the protocol".into()),
                 p => {
                     return Err(format!(
-                        "unknown protocol `{p}` (ToPrimitive, Iterate, IterNext, IterResult, AsyncIterate, Json, HasInstance, OwnKeys, ShallowInspect)"
+                        "unknown protocol `{p}` (ToPrimitive, Iterate, IterNext, IterResult, AsyncIterate, Json, HasInstance, OwnKeys, ShallowInspect, Clone)"
                     ))
                 }
             };
