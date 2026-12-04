@@ -282,5 +282,8 @@ fn an8_keep_non_enumerable_definition_as_object() {
         let (rs, ro) = (reads(&pre, "\"ab\""), reads(&pre, "{ a: 1 }"));
         eprintln!("an8 non-enumerable {proto}.prototype.h: string reads {rs}, object reads {ro}");
         assert_eq!(rs, ro);
+        assert!(!rs, "{proto}.prototype.h is non-enumerable");
+        let body = format!("{pre}\nconst r: any = ({proto}.prototype as any).h;\n{CALL}");
+        assert!(!witness(SETUP_ARGV, &body).0, "ordinary Get reads the hidden value");
     }
 }

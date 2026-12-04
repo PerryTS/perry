@@ -356,7 +356,7 @@ impl<'a> Gen<'a> {
             && self
                 .for_in_key
                 .iter()
-                .any(|&(_, _, k)| self.m.node_fn[k as usize] == f)
+                .any(|&(_, _, k, _)| self.m.node_fn[k as usize] == f)
         {
             f = self.m.funcs[f as usize].parent;
             fs.push(f);

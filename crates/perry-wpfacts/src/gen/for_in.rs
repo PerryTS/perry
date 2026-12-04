@@ -435,7 +435,8 @@ impl<'a> Gen<'a> {
             ..fx.clone()
         };
         self.walked.insert(g);
-        self.for_in_key.push((mi, f.key, key));
+        let subject = (f.list == KeyList::ForIn).then_some(f.obj);
+        self.for_in_key.push((mi, f.key, key, subject));
         self.stmts(&bfx, f.body);
         self.for_in_key.pop();
         #[cfg(test)]
@@ -762,11 +763,17 @@ impl<'a> Gen<'a> {
             })
     }
 
-    /// ENUM3: the node of the subject local of the innermost ENUM1-scoped
-    /// for-in (`EnumSubject::Local`, exact) whose key `index` reads: a store
-    /// under that key stores under the keys the subject enumerates
-    /// (`Cons::StoreKeyed`'s `subj`); `NO_NODE` otherwise.
+    /// ForIn/OfHeadEvaluation evaluates a for-in subject once. Stores
+    /// follow the keys of that saved object even if the body changes the
+    /// path it came from. A scoped Object.keys walk uses its stable local.
     pub(crate) fn enum_key_subject(&mut self, fx: &Fx, index: &Expr) -> NodeId {
+        if let (Expr::LocalGet(id), Some(&(mi, key, _, Some(subject)))) =
+            (index, self.for_in_key.last())
+        {
+            if mi == fx.module && key == *id {
+                return self.local(mi, subject);
+            }
+        }
         let src = self
             .enum_subjects(fx.module, index)
             .last()
@@ -876,11 +883,11 @@ impl<'a> Gen<'a> {
     /// The key parameter of the for-in body being walked when `id` is its
     /// loop variable (a nested body's read of an outer key captures it).
     pub(crate) fn for_in_key_param(&mut self, mi: u32, id: u32) -> Option<NodeId> {
-        let &(_, _, n) = self
+        let &(_, _, n, _) = self
             .for_in_key
             .iter()
             .rev()
-            .find(|&&(m, k, _)| m == mi && k == id)?;
+            .find(|&&(m, k, _, _)| m == mi && k == id)?;
         if self.m.node_fn[n as usize] != self.m.cur_fn && self.m.cur_fn != NO_FN {
             let f = self.m.cur_fn;
             self.m.captures.insert((n, f));
@@ -893,7 +900,7 @@ impl<'a> Gen<'a> {
     /// a local is a node of its own, fed by the local).
     pub(crate) fn for_in_key_of(&self, mi: u32, e: &Expr) -> Option<NodeId> {
         match (e, self.for_in_key.last()) {
-            (Expr::LocalGet(id), Some(&(m, k, n))) if m == mi && *id == k => Some(n),
+            (Expr::LocalGet(id), Some(&(m, k, n, _))) if m == mi && *id == k => Some(n),
             _ => None,
         }
     }

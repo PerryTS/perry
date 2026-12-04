@@ -1068,6 +1068,10 @@ pub struct NativeWrite {
     pub setters: Vec<Tok>,
     pub opaque: bool,
     pub stored: Vec<NodeId>,
+    /// Some write may expose this key to EnumerateObjectProperties.
+    pub enumerable: bool,
+    /// Values of this entry linked to an enumerable read, owned by that entry.
+    pub enum_values: Option<NodeId>,
     pub absent: bool,
 }
 
@@ -1081,6 +1085,7 @@ pub enum NativeMiss {
     Lookup(NodeId, bool),
     ShapedLookup(NodeId, bool, KeyShapeId),
     OwnData(NodeId, Key),
+    Enumerable(NodeId),
     /// A method call with this receiver.
     Call(Tok, CallId),
     /// A program-owned global (`builtins::global_user_key`) read into the
@@ -2741,7 +2746,9 @@ pub struct Model {
     /// ENUM-DEL: (global object, key, reason) whose field the for-in delete
     /// watches (`Model::delete_enum_named`).
     pub enum_delete_watched: crate::pts::FxHashSet<(Tok, Atom, u32)>,
-    pub enum_key_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, NodeId)>,
+    pub enum_key_done: crate::pts::FxHashSet<(Tok, NodeId, NodeId, SiteId)>,
+    pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
+    pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,
     /// ENUM3: a for-in subject (or chain link) token -> the node its
     /// unknown-key writes reach (`Model::enum_key_watch`).
     pub enum_key_watch: FxHashMap<Tok, NodeId>,
@@ -3457,6 +3464,8 @@ pub struct Model {
     /// (o, key, data): a key defined on `o` (`STAR_KEY`: under a computed
     /// key); a named key has its `DefineKey` attached.
     pub define_on: crate::pts::FxHashSet<(NodeId, Atom, bool)>,
+    /// Data definitions whose own descriptor explicitly sets enumerable to false.
+    pub hidden_data_defines: crate::pts::FxHashSet<SiteId>,
     /// The node a `Cons::Store` runs on, while it runs.
     pub store_at: Option<NodeId>,
     /// The throw region of that `Cons::Store` (`Cons::Store::region`).

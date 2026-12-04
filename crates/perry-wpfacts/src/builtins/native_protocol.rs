@@ -451,6 +451,47 @@ fn descriptor_data_writes(m: &mut Model, t: Tok, a: Atom, key: Key, dst: NodeId)
     false
 }
 
+/// EnumerateObjectProperties (14.7.5.9) visits only enumerable keys.
+/// A native write also serves ordinary reads, which see hidden data.
+fn enumerable_writes(m: &mut Model, np: Tok, a: Atom, dst: NodeId) -> bool {
+    if realm_replaced(m, np, a) {
+        return true;
+    }
+    for entry in written_entries(m, np, a, false) {
+        let w = &m.native_writes[&entry];
+        if w.opaque {
+            return true;
+        }
+        if !w.enumerable {
+            continue;
+        }
+        let values = match w.enum_values {
+            Some(n) => n,
+            None => {
+                let stored = w.stored.clone();
+                let n = m.node_l("enumerable-native-values");
+                m.native_writes.get_mut(&entry).unwrap().enum_values = Some(n);
+                for src in stored {
+                    m.edge(src, n);
+                }
+                n
+            }
+        };
+        m.edge(values, dst);
+    }
+    false
+}
+
+pub(super) fn enumerable_native_read(m: &mut Model, a: Atom, dst: NodeId) {
+    let np = m.tok(TokKind::ObjectProto);
+    let miss = NativeMiss::Enumerable(dst);
+    if enumerable_writes(m, np, a, dst) {
+        answer_opaque(m, np, a, miss);
+    } else {
+        m.native_missing.push((np, a, miss));
+    }
+}
+
 pub(super) fn global_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     for ns in [BuiltinNs::GlobalThis, BuiltinNs::Other] {
         let g = m.tok(TokKind::Builtin(ns));
@@ -573,6 +614,8 @@ fn written_by(
         setters: Vec::new(),
         opaque: false,
         stored: Vec::new(),
+        enumerable: false,
+        enum_values: None,
         absent: true,
     });
     let gone = |t: Tok, k: Option<Atom>| {
@@ -944,6 +987,7 @@ pub fn note_native_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str) {
 pub enum WriteValue {
     Opaque,
     Value(NodeId),
+    NonEnumerable(NodeId),
     Absent,
     Accessor,
 }
@@ -1007,7 +1051,8 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
             && (x.opaque
                 || match value {
                     WriteValue::Opaque | WriteValue::Accessor => false,
-                    WriteValue::Value(n) => x.stored.contains(&n),
+                    WriteValue::Value(n) => x.enumerable && x.stored.contains(&n),
+                    WriteValue::NonEnumerable(n) => x.stored.contains(&n),
                     WriteValue::Absent => x.absent,
                 })
     };
@@ -1099,19 +1144,23 @@ fn note_write(
             setters: Vec::new(),
             opaque: false,
             stored: Vec::new(),
+            enumerable: false,
+            enum_values: None,
             absent: false,
         });
     w.accessor |= accessor;
     // A global read only deletes reached stays parked
     // (`global_maybe_deleted`): this entry's first stored value replays it.
-    let first_value = matches!(value, WriteValue::Value(_)) && w.stored.is_empty() && w.absent;
+    let first_value = matches!(value, WriteValue::Value(_) | WriteValue::NonEnumerable(_)) && w.stored.is_empty() && w.absent;
     // A parked global read (`NativeMiss::Global`) the entry's stored values
     // reached took no `undefined`: its first delete replays it (a delete
     // made after the read, ECMA-262 10.1.10, is one of its writers too).
     let first_absent = matches!(value, WriteValue::Absent) && !w.absent;
+    let first_enumerable = !w.enumerable && matches!(value, WriteValue::Value(_));
+    w.enumerable |= first_enumerable;
     match value {
         WriteValue::Opaque => w.opaque = true,
-        WriteValue::Value(n) => {
+        WriteValue::Value(n) | WriteValue::NonEnumerable(n) => {
             if !w.stored.contains(&n) {
                 w.stored.push(n);
             }
@@ -1129,6 +1178,12 @@ fn note_write(
             fns.push(f);
         }
     }
+    // A later value of a key already visible to enumeration reaches its
+    // readers. When the key first becomes enumerable, the replay below
+    // links the entry with all of its values.
+    if let (Some(to), WriteValue::Value(n) | WriteValue::NonEnumerable(n)) = (w.enum_values, value) {
+        m.edge(n, to);
+    }
     // ENUM-DEL: a write of a global object a for-in delete reaches
     // (`Model::delete_global_enum`) makes its key one the for-in may yield.
     if !matches!(value, WriteValue::Absent) {
@@ -1145,7 +1200,7 @@ fn note_write(
     // `note_handed_to_unknown`), never on the other entries. Lookups parked
     // unwritten change only when the entry is new.
     feed_answered(m, (t, k), value);
-    if fresh || first_value || first_absent {
+    if fresh || first_value || first_absent || first_enumerable {
         replay_pending(m, Some((t, k)));
     }
 }
@@ -1541,6 +1596,7 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
                     stored
                 }
                 NativeMiss::New(_) => native_value_written(m, np, a),
+                NativeMiss::Enumerable(dst) => enumerable_writes(m, np, a, dst),
                 NativeMiss::OwnData(dst, key) => descriptor_data_writes(m, np, a, key, dst),
                 NativeMiss::ShapedLookup(dst, setter, shape) => shaped_accessor_writes(m, np, a, shape, dst, setter),
                 NativeMiss::Lookup(dst, setter) => {
@@ -1614,7 +1670,7 @@ fn feed_answered(m: &mut Model, entry: (Tok, Option<Atom>), value: WriteValue) {
     m.with_b(|m| {
         for w in reached {
             match value {
-                WriteValue::Value(n) => m.edge(n, w),
+                WriteValue::Value(n) | WriteValue::NonEnumerable(n) => m.edge(n, w),
                 WriteValue::Absent => m.add_prim(w, prim::UNDEF),
                 WriteValue::Opaque | WriteValue::Accessor => unreachable!(),
             }
@@ -1755,7 +1811,7 @@ fn answer_opaque(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) {
             m.add_top(dst, |_| "own descriptor value of a written global key".into());
             m.add_prim(dst, prim::ALL);
         }
-        NativeMiss::Load(dst) => {
+        NativeMiss::Load(dst) | NativeMiss::Enumerable(dst) => {
             if cliffc_diag() && !m.shared_replay {
                 static SEEN: std::sync::Mutex<Option<std::collections::HashSet<(u32, u32)>>> =
                     std::sync::Mutex::new(None);

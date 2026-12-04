@@ -103,6 +103,7 @@ impl Model {
             NativeMiss::Load(n)
             | NativeMiss::Lookup(n, _)
             | NativeMiss::ShapedLookup(n, _, _)
+            | NativeMiss::Enumerable(n)
             | NativeMiss::OwnData(n, _)
             | NativeMiss::Global(n, _)
             | NativeMiss::Store(n, _) => (false, n),

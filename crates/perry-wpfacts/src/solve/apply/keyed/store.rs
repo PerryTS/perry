@@ -147,7 +147,7 @@ impl Model {
                 }
             }
             Cons::EnumKeyStore { o, src, site, from } => {
-                self.enum_key_store(n, o, src, site, from, toks, prim)
+                self.enum_key_store(o, src, site, from, toks, prim)
             }
             Cons::EnumKeyAny { o, src, site } => {
                 if !toks.is_empty() || prim != 0 {

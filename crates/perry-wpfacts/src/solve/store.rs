@@ -1039,13 +1039,12 @@ impl Model {
         if !theirs {
             self.census_store_ctx(Some((site, self.store_at)));
             if !builtins::builtin_function(self, t) {
-                builtins::note_native_data_write(
-                    self,
-                    t,
-                    Some(wkey),
-                    &what,
-                    builtins::WriteValue::Value(src),
-                );
+                let value = if self.non_enumerable_define(site) {
+                    builtins::WriteValue::NonEnumerable(src)
+                } else {
+                    builtins::WriteValue::Value(src)
+                };
+                builtins::note_native_data_write(self, t, Some(wkey), &what, value);
             }
             self.census_store_ctx(None);
         }
@@ -1059,8 +1058,9 @@ impl Model {
         // OPTIMISTIC (owner 2026-11-16): an unknown string key of a store is
         // never "__proto__" (DECISIONS 217, as for computed reads). Only a
         // key whose KNOWN strings include it runs the setter.
-        if key.is_any() && !num_only && !json_key && self.key_names_known_str(key, "__proto__")
-            || matches!(key, Key::Named(a) if self.atoms[a as usize] == "__proto__")
+        if (key.is_any() && !num_only && !json_key && self.key_names_known_str(key, "__proto__")
+            || matches!(key, Key::Named(a) if self.is_proto_key(Key::Named(a))))
+            && !self.own_define_site(site)
         {
             self.super_relink.insert(t);
             // SKINROOT11: a same-key copy's `__proto__` case is its own
@@ -1442,11 +1442,7 @@ impl Model {
             Key::Named(a) => {
                 // A BD-A define of a non-enumerable key makes no for-in key
                 // (`field_r`, as a method definition).
-                let hidden = self
-                    .stores
-                    .get(site as usize)
-                    .and_then(|s| s.define_attrs)
-                    .is_some_and(|attrs| attrs & perry_abi::LAYOUT_KEY_NON_ENUMERABLE != 0);
+                let hidden = self.non_enumerable_define(site);
                 let f = match slot {
                     Some(i) => self.index_slot(t, i),
                     None if hidden => self.field_r(t, a),
@@ -1662,6 +1658,12 @@ impl Model {
         }
         self.reopen_realm_set();
         !self.wl.is_empty()
+    }
+
+    fn non_enumerable_define(&self, site: SiteId) -> bool {
+        self.hidden_data_defines.contains(&site)
+            || self.stores.get(site as usize).and_then(|s| s.define_attrs)
+                .is_some_and(|attrs| attrs & perry_abi::LAYOUT_KEY_NON_ENUMERABLE != 0)
     }
 
     pub(super) fn define_site(&self, site: SiteId) -> bool {
