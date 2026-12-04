@@ -537,6 +537,9 @@ fn non_wasm_usage_does_not_enable_wasm_host_cross_feature() {
 
 #[test]
 fn intl_namespace_usage_installs_the_locale_canonicalizer() {
+    if ran_in_isolated_child("intl_namespace_usage_installs_the_locale_canonicalizer") {
+        return;
+    }
     let workspace_root = find_perry_workspace_root().expect("workspace root");
     let empty_features = std::collections::BTreeSet::new();
     let has_locale = |ctx: &CompilationContext| {
