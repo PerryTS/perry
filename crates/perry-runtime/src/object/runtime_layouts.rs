@@ -166,7 +166,9 @@ macro_rules! runtime_layout {
     // named after its atom (a type: the atom's static keeps its value
     // name); its writers take the declared type (`slot_value`).
     (@key $atom:ident : $ty:tt @ $slot:expr_2021) => {
-        #[allow(non_camel_case_types)]
+        // The realm reads the declared type from source, so a key no
+        // Rust writer names still carries one.
+        #[allow(non_camel_case_types, dead_code)]
         pub struct $atom {}
         impl $crate::object::slot_value::LayoutKey for $atom {
             const SLOT: u32 = $slot;

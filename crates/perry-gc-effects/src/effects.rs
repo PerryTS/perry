@@ -360,6 +360,7 @@ mod tests {
                     steps: Cow::Borrowed(&[]),
                 }),
                 args: Cow::Borrowed(&[]),
+                host: false,
             },
             wrong[0].clone(),
         ];
@@ -402,6 +403,7 @@ mod tests {
             callee: slot(RealmSlotRoot::Arg(0)),
             this: RealmOperand::Prim(Cow::Borrowed(&[RealmPrim::Undefined])),
             args: Cow::Borrowed(&[]),
+            host: false,
         };
         let returns =
             |n| RealmEffect::Returns(RealmOperand::Slot(slot(RealmSlotRoot::Returned(n))));

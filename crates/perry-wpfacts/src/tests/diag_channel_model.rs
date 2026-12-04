@@ -35,15 +35,15 @@ fn known(pf: &ProgramFacts, key: &str) {
 }
 
 fn calls(pf: &ProgramFacts, key: &str) -> Vec<String> {
-    let mut s: Vec<_> = pf.sites.iter().filter(|s| s.key == key && s.is_call).collect();
+    let mut s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == key && s.is_call)
+        .collect();
     s.sort_by_key(|s| s.byte_offset);
     let v: Vec<String> = s.iter().map(|s| format!("{:?}", s.verdict)).collect();
     assert!(!v.is_empty(), "no call site of {key}");
     v
-}
-
-fn mono(v: &[String]) -> bool {
-    v.iter().all(|x| x == "T0Mono" || x.starts_with("T0Mono("))
 }
 
 /// pino's shape (lib/proto.js `write`, lib/tools.js `asJson`): the traced
@@ -129,5 +129,9 @@ fn one_channel_object_per_name() {
     // The receiver may also be `undefined` (a channel object has no own
     // `z` until the store): one body, no unknown receiver.
     let v = calls(&pf, "get");
-    assert!(v.iter().all(|x| x.starts_with("T0")), "{v:?}\n{}", pf.dump_text());
+    assert!(
+        v.iter().all(|x| x.starts_with("T0")),
+        "{v:?}\n{}",
+        pf.dump_text()
+    );
 }
