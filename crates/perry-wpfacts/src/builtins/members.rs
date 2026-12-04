@@ -351,14 +351,6 @@ pub(super) fn wrapper_protos(fam: Family, what: Option<&str>) -> Option<&'static
         "Symbol.prototype",
         "BigInt.prototype",
     ];
-    const ANY: [&str; 6] = [
-        "String.prototype",
-        "Number.prototype",
-        "Boolean.prototype",
-        "Symbol.prototype",
-        "BigInt.prototype",
-        "Object.prototype",
-    ];
     Some(match (fam, what) {
         (Family::Str, None) | (Family::Wrapper, Some("BoxedString")) => &PRIMS[0..1],
         (Family::Num, None) | (Family::Wrapper, Some("BoxedNumber")) => &PRIMS[1..2],
@@ -366,7 +358,9 @@ pub(super) fn wrapper_protos(fam: Family, what: Option<&str>) -> Option<&'static
         (Family::Sym, None) | (Family::Wrapper, Some("BoxedSymbol")) => &PRIMS[3..4],
         (Family::BigInt, None) | (Family::Wrapper, Some("BoxedBigInt")) => &PRIMS[4..5],
         (Family::Wrapper, Some("Object(prim)")) => &PRIMS,
-        (Family::Wrapper, Some("Object()")) => &ANY,
+        // `Object()` of no value or of `undefined` / `null`
+        // (`object_ctor_result`): an ordinary object.
+        (Family::Wrapper, Some("Object()")) => &["Object.prototype"],
         _ => return None,
     })
 }

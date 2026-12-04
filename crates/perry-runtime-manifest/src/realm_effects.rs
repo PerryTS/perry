@@ -5,13 +5,15 @@
 //! ```text
 //! effects  := "{" effect (";" effect)* ";"? "}"
 //! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(slot -> slot) | stores(fresh)
-//!           | calls(slot, this = operand, args = [operand, ...])
+//!           | calls(slot, this = operand, args = [operand, ...][, throws = host])
 //!           | returns(operand) | identity(slot) | open | path(slot)
-//! slot     := this | result | arg(N) | rest(N) | returned(N) | elems(slot) | field(slot, key)
+//! slot     := this | result | arg(N) | rest(N) | returned(N) | thrown(N) | pool("node:m:what")
+//!           | elems(slot) | field(slot, key)
 //! operand  := value ("|" value)*
 //! value    := slot | prim(kind | kind ...) | native(Realm.path)
 //!           | fresh(Realm.path, elems = [operand, ...], fields = {key: operand, ...})
-//!           | species(slot, args = [operand, ...], elems = [slot, ...])
+//!           | species(slot, [indices,] args = [operand, ...], elems = [slot, ...])
+//!           | interned("family", prefix = "..", suffix = "..", fields = {key: operand, ...})
 //!
 //! `returned(N)`: the value the N-th `calls` of this declaration (0-based)
 //! returned; a value only: an operand, a store source or a coerced slot
@@ -20,7 +22,8 @@
 //! holding the operands. `native(path)`: the host function value the
 //! realm declares at `path` (its body declares its own effects).
 //! `species(..)`: ArraySpeciesCreate on the slot (see
-//! `RealmOperand::Species`).
+//! `RealmOperand::Species`); `indices`: the result keeps the slot's
+//! length and holes (`map`).
 //! `path(slot)`: what node does to a PathLike argument (getValidatedPath:
 //! `toPathIfFileURL`, then the type check), as the reads and coercions it
 //! stands for (`path_effects`).
@@ -67,8 +70,12 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         ("this", None) => (Value::String("this".into()), Vec::new()),
         ("result", None) => (Value::String("result".into()), Vec::new()),
         ("callee", None) => (Value::String("callee".into()), Vec::new()),
-        ("arg" | "rest" | "returned", Some(_)) => {
+        ("arg" | "rest" | "returned" | "thrown", Some(_)) => {
             (tagged(name, index(name, inner)?), Vec::new())
+        }
+        ("pool", Some(inner)) => {
+            let name = string(inner).ok_or("pool(\"node:<module>:<what>\") takes one string")?;
+            (tagged("pool", Value::String(name)), Vec::new())
         }
         (step @ ("elems" | "iterated" | "values" | "proto"), Some(inner)) => {
             let Value::Object(mut base) = slot(inner)? else { unreachable!() };
@@ -103,12 +110,20 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         }
         _ => {
             return Err(format!(
-                "unknown effect slot `{}` (this, result, callee, arg(N), rest(N), returned(N), elems(slot), iterated(slot), values(slot), proto(slot), strkey(slot), field(slot, key), islot(slot, name))",
+                "unknown effect slot `{}` (this, result, callee, arg(N), rest(N), returned(N), thrown(N), pool(\"name\"), elems(slot), iterated(slot), values(slot), proto(slot), strkey(slot), field(slot, key), islot(slot, name))",
                 info::text(ts)
             ))
         }
     };
     Ok(object(vec![("root", root), ("steps", Value::Array(steps))]))
+}
+
+/// One string token's text (`"node:diagnostics_channel:subscribers"`).
+fn string(ts: &[Token<'_>]) -> Option<String> {
+    match ts {
+        [t] => t.string.clone().filter(|s| !s.is_empty()),
+        _ => None,
+    }
 }
 
 fn slots(ts: &[Token<'_>]) -> Result<Vec<Value>, String> {
@@ -269,6 +284,52 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                 ]),
             ))
         }
+        ("interned", Some(inner)) => {
+            let usage = "interned(\"family\", prefix = \"..\", suffix = \"..\", fields = {key: operand, ...})";
+            let parts = info::split(inner, ",");
+            let [family, rest @ ..] = parts.as_slice() else {
+                return Err(format!("{usage} takes a family"));
+            };
+            let family = string(family).ok_or_else(|| format!("{usage}: the family is a string"))?;
+            let mut out = vec![("family", Value::String(family))];
+            for part in rest {
+                match part.first().map(|t| t.text) {
+                    Some(k @ ("prefix" | "suffix")) if !out.iter().any(|(o, _)| *o == k) => {
+                        let v = string(keyword(k, part)?)
+                            .ok_or_else(|| format!("{usage}: {k} is a string"))?;
+                        out.push((if k == "prefix" { "prefix" } else { "suffix" }, Value::String(v)));
+                    }
+                    Some("fields") if !out.iter().any(|(o, _)| *o == "fields") => {
+                        let block = match keyword("fields", part)? {
+                            [open, inner @ .., close] if open.text == "{" && close.text == "}" => inner,
+                            _ => return Err(format!("{usage}: fields must be a {{key: operand, ...}} block")),
+                        };
+                        let mut keys: Vec<String> = Vec::new();
+                        let mut list = Vec::new();
+                        for field in info::split(block, ",") {
+                            let [key, colon, value @ ..] = field else {
+                                return Err(format!("malformed interned field `{}`", info::text(field)));
+                            };
+                            if colon.text != ":" || value.is_empty() {
+                                return Err(format!("malformed interned field `{}`", info::text(field)));
+                            }
+                            let key = key.text.trim_matches('"').to_string();
+                            if keys.contains(&key) {
+                                return Err(format!("interned field `{key}` declared twice"));
+                            }
+                            list.push(object(vec![
+                                ("key", Value::String(key.clone())),
+                                ("value", operand(value)?),
+                            ]));
+                            keys.push(key);
+                        }
+                        out.push(("fields", Value::Array(list)));
+                    }
+                    _ => return Err(format!("{usage}: unexpected `{}`", info::text(part))),
+                }
+            }
+            Ok(tagged("interned", object(out)))
+        }
         ("native", Some(inner)) => Ok(tagged("native", Value::String(super::facts::path(inner)?))),
         ("namespace", Some(inner)) => Ok(tagged(
             "namespace",
@@ -276,11 +337,32 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
         )),
         ("bound", None) => Ok(Value::String("bound".into())),
         ("json", None) => Ok(Value::String("json".into())),
+        ("clone", Some(inner)) => Ok(tagged("clone", slot(inner)?)),
         ("unknown", None) => Ok(Value::String("unknown".into())),
         ("never", None) => Ok(Value::String("never".into())),
+        // The object the runtime builds on runtime layout `L`
+        // (`runtime_layout!`): its keys and their declared value types
+        // (`realm_layouts::resolve_born` makes it a `fresh`).
+        ("born", Some(inner)) => {
+            let usage = "born(LAYOUT, proto = Prototype)";
+            match info::split(inner, ",").as_slice() {
+                [[layout], proto] if layout.string.is_none() => Ok(tagged(
+                    "born",
+                    object(vec![
+                        ("layout", Value::String(layout.text.to_string())),
+                        ("proto", Value::String(super::facts::path(keyword("proto", proto)?)?)),
+                    ]),
+                )),
+                _ => Err(format!("{usage}: malformed `{}`", info::text(inner))),
+            }
+        }
         ("species", Some(inner)) => {
-            let parts = info::split(inner, ",");
-            let usage = "species(slot, args = [operand, ...], elems = [slot, ...])";
+            let mut parts = info::split(inner, ",");
+            let usage = "species(slot, [indices,] args = [operand, ...], elems = [slot, ...])";
+            let indices = matches!(parts.get(1), Some([t]) if t.text == "indices");
+            if indices {
+                parts.remove(1);
+            }
             let [of, args, rest @ ..] = parts.as_slice() else {
                 return Err(format!("{usage} takes a slot, args and elems"));
             };
@@ -293,14 +375,15 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                 [elems] => slots(bracketed("species elems", keyword("elems", elems)?)?)?,
                 _ => return Err(format!("{usage} takes a slot, args and elems")),
             };
-            Ok(tagged(
-                "species",
-                object(vec![
-                    ("of", slot(of)?),
-                    ("args", Value::Array(args)),
-                    ("elems", Value::Array(elems)),
-                ]),
-            ))
+            let mut entries = vec![
+                ("of", slot(of)?),
+                ("args", Value::Array(args)),
+                ("elems", Value::Array(elems)),
+            ];
+            if indices {
+                entries.push(("indices", Value::Bool(true)));
+            }
+            Ok(tagged("species", object(entries)))
         }
         _ => Ok(tagged("slot", slot(ts)?)),
     }
@@ -355,10 +438,18 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
         }
         "calls" => {
             let parts = info::split(inner()?, ",");
-            let [callee, this, args] = parts.as_slice() else {
-                return Err(
-                    "calls(slot, this = operand, args = [operand, ...]) takes three parts".into(),
-                );
+            let (callee, this, args, host) = match parts.as_slice() {
+                [callee, this, args] => (callee, this, args, false),
+                [callee, this, args, throws]
+                    if info::text(keyword("throws", throws)?).as_str() == "host" =>
+                {
+                    (callee, this, args, true)
+                }
+                _ => {
+                    return Err(
+                        "calls(slot, this = operand, args = [operand, ...][, throws = host]) takes three or four parts".into(),
+                    )
+                }
             };
             let args = info::split(bracketed("calls args", keyword("args", args)?)?, ",")
                 .into_iter()
@@ -370,6 +461,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                     ("callee", slot(callee)?),
                     ("this", operand(keyword("this", this)?)?),
                     ("args", Value::Array(args)),
+                    ("host", Value::Bool(host)),
                 ]),
             )
         }
@@ -507,6 +599,12 @@ pub(super) fn parse(ts: &[Token<'_>]) -> Result<Value, String> {
     Ok(Value::Array(effects))
 }
 
+/// A runtime layout key's value type (`ATOM: (operand) @ slot`): an operand
+/// of this grammar, read by `realm_layouts`.
+pub(crate) fn layout_key_type(ts: &[Token<'_>]) -> Result<Value, String> {
+    operand(ts)
+}
+
 /// Text form, for tests and tools: `{ reads(this); returns(prim(num)) }` -> JSON.
 pub fn parse_text(text: &str) -> Result<String, String> {
     let ts = super::tokens(text)?;
@@ -543,7 +641,7 @@ mod tests {
         assert_eq!(
             parse_text("{ calls(arg(0), this = arg(1), args = [elems(this), prim(num), this]) }")
                 .unwrap(),
-            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["elems"]}},{"prim":["num"]},{"slot":{"root":"this","steps":[]}}],"callee":{"root":{"arg":0},"steps":[]},"this":{"slot":{"root":{"arg":1},"steps":[]}}}}]"#
+            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["elems"]}},{"prim":["num"]},{"slot":{"root":"this","steps":[]}}],"callee":{"root":{"arg":0},"steps":[]},"host":false,"this":{"slot":{"root":{"arg":1},"steps":[]}}}}]"#
         );
         assert_eq!(
             parse_text("{ stores(rest(0) -> elems(this)); }").unwrap(),
@@ -573,12 +671,17 @@ mod tests {
         );
         assert_eq!(
             parse_text("{ calls(arg(0), this = arg(1), args = [elems(this), prim(num) | elems(this)]); returns(fresh(Array.prototype, elems = [returned(0)])) }").unwrap(),
-            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["elems"]}},{"union":[{"prim":["num"]},{"slot":{"root":"this","steps":["elems"]}}]}],"callee":{"root":{"arg":0},"steps":[]},"this":{"slot":{"root":{"arg":1},"steps":[]}}}},{"returns":{"fresh":{"elems":[{"slot":{"root":{"returned":0},"steps":[]}}],"fields":[],"proto":"Array.prototype"}}}]"#
+            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["elems"]}},{"union":[{"prim":["num"]},{"slot":{"root":"this","steps":["elems"]}}]}],"callee":{"root":{"arg":0},"steps":[]},"host":false,"this":{"slot":{"root":{"arg":1},"steps":[]}}}},{"returns":{"fresh":{"elems":[{"slot":{"root":{"returned":0},"steps":[]}}],"fields":[],"proto":"Array.prototype"}}}]"#
         );
         assert_eq!(
             parse_text("{ returns(species(this, args = [prim(num)], elems = [elems(this)])) }")
                 .unwrap(),
             r#"[{"returns":{"species":{"args":[{"prim":["num"]}],"elems":[{"root":"this","steps":["elems"]}],"of":{"root":"this","steps":[]}}}}]"#
+        );
+        assert_eq!(
+            parse_text("{ returns(species(this, indices, args = [prim(num)], elems = [returned(0)])) }")
+                .unwrap(),
+            r#"[{"returns":{"species":{"args":[{"prim":["num"]}],"elems":[{"root":{"returned":0},"steps":[]}],"indices":true,"of":{"root":"this","steps":[]}}}}]"#
         );
     }
 
@@ -620,7 +723,7 @@ mod tests {
                 "expected `args = ...`",
             ),
             ("{ reads(returned(x)) }", "needs an argument index"),
-            ("{ calls(arg(0), arg(1)) }", "takes three parts"),
+            ("{ calls(arg(0), arg(1)) }", "takes three or four parts"),
             (
                 "{ calls(arg(0), this = undefined, args = []) }",
                 "unknown effect slot `undefined`",
@@ -701,9 +804,14 @@ mod tests {
                 "{ returns(promise(prim(undefined))) }",
                 r#"[{"returns":{"promise":{"reject":[],"value":[{"prim":["undefined"]}]}}}]"#,
             ),
+            // `throws = host`: the host throws what the call throws (`"host":true`).
+            (
+                "{ calls(islot(result, onabort), this = result, args = [], throws = host) }",
+                r#"[{"calls":{"args":[],"callee":{"root":"result","steps":[{"internal":"onabort"}]},"host":true,"this":{"slot":{"root":"result","steps":[]}}}}]"#,
+            ),
             (
                 "{ calls(islot(result, onabort), this = result, args = [fresh(Event.prototype)]) }",
-                r#"[{"calls":{"args":[{"fresh":{"elems":[],"fields":[],"proto":"Event.prototype"}}],"callee":{"root":"result","steps":[{"internal":"onabort"}]},"this":{"slot":{"root":"result","steps":[]}}}}]"#,
+                r#"[{"calls":{"args":[{"fresh":{"elems":[],"fields":[],"proto":"Event.prototype"}}],"callee":{"root":"result","steps":[{"internal":"onabort"}]},"host":false,"this":{"slot":{"root":"result","steps":[]}}}}]"#,
             ),
         ] {
             assert_eq!(parse_text(text).unwrap(), json, "{text}");

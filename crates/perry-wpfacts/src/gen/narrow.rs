@@ -380,16 +380,29 @@ impl<'a> Gen<'a> {
         if pre.is_empty() {
             return;
         }
-        let sabotage = self.leaving_write_sabotage;
-        if !sabotage && !(always_exits(branch) && jumps_leave(branch)) {
+        if self.branch_writes_reach_after(branch) {
             return;
         }
+        let sabotage = self.leaving_write_sabotage;
         let (f, jumps, tries) = (self.m.cur_fn, self.jumps, self.tries);
         for (n, w) in self.narrow.iter_mut().zip(pre) {
             if n.f == f && (sabotage || (n.jumps == jumps && n.tries == tries)) {
                 n.written = w;
             }
         }
+    }
+
+    /// The leaving-write rule's verdict on `branch` of an `if`: whether its
+    /// writes reach the reads after the `if` (module docs, "Writes on a
+    /// leaving path"). They do not when it always leaves and every way out
+    /// lands outside the narrowings' code (`jumps_leave`); under the
+    /// `leavingwrite` sabotage no branch's writes do. `narrow_leave` and
+    /// rule DA-G (`da_half`) both take this verdict.
+    pub(crate) fn branch_writes_reach_after(&self, branch: &[Stmt]) -> bool {
+        if !self.leaving_writes {
+            return true;
+        }
+        !self.leaving_write_sabotage && !(always_exits(branch) && jumps_leave(branch))
     }
 
     /// Before walking a nested loop: a narrowed counter it writes is read
@@ -2168,6 +2181,50 @@ fn da_switch(cases: &[perry_hir::SwitchCase], x: u32) -> Da {
     }
 }
 
+/// Rule DA-G: an `if` one arm of which writes `x` on every normal
+/// completion (`Da::Assigns`) while the other (or the missing `else`)
+/// may complete normally without writing it (`Da::Through`), and whose
+/// test does not write `x`. The arm that may leave `x` unwritten runs only
+/// when the test has the outcome that selects it (ECMA-262 14.6.2: `if`
+/// evaluates the test once, ToBoolean, and runs the arm it selects), so
+/// on that path `x` after the `if` holds what the test leaves it (the
+/// guard's narrowing, `narrow_guard`) or a write in that arm. `Some(p)`:
+/// the outcome `p` of the test that selects the arm that may not write.
+fn da_half(s: &Stmt, x: u32, writes_reach: impl Fn(&[Stmt]) -> bool) -> Option<bool> {
+    let Stmt::If {
+        condition,
+        then_branch,
+        else_branch,
+    } = s
+    else {
+        return None;
+    };
+    if expr_has(condition, &mut |e| writes(e, x)) {
+        return None;
+    }
+    let a = da_list(then_branch, x, false);
+    let b = else_branch
+        .as_deref()
+        .map_or(Da::Through, |e| da_list(e, x, false));
+    // The writing arm must reach the statement after the `if`: an arm that
+    // always leaves (`x = e; continue;`) is rule DA's vacuous case, and its
+    // writes do not reach the reads after the `if` ("Writes on a leaving
+    // path"; the early-exit guard after the `if` narrows those reads).
+    // `may_complete` counts a `break` or `continue` as reaching the end (a
+    // function body's view); an arm that ends in one still leaves the `if`
+    // (`always_exits`).
+    // Its writes must also reach those reads by the leaving-write rule
+    // (`Gen::branch_writes_reach_after`, `writes_reach`): the collector
+    // stands for the reads after the `if`, so it takes the arm's writes
+    // only where that rule lets them reach those reads.
+    let reaches = |ss: &[Stmt]| may_complete(ss) && !always_exits(ss) && writes_reach(ss);
+    match (a, b) {
+        (Da::Assigns, Da::Through) if reaches(then_branch) => Some(false),
+        (Da::Through, Da::Assigns) if else_branch.as_deref().is_some_and(reaches) => Some(true),
+        _ => None,
+    }
+}
+
 impl<'a> Gen<'a> {
     /// Rule DA (definite assignment). ECMA-262 14.2.2: the statement after
     /// `s` in a statement list runs only when `s` completes normally (14.6
@@ -2201,7 +2258,12 @@ impl<'a> Gen<'a> {
             }
             false
         });
-        ids.retain(|&x| da_stmt(s, x, false) == Da::Assigns);
+        // Rule DA-G (`da_half`): an `if` that writes `x` on one arm only,
+        // its other arm narrowed by the test's outcome.
+        ids.retain(|&x| {
+            da_stmt(s, x, false) == Da::Assigns
+                || da_half(s, x, |b| self.branch_writes_reach_after(b)).is_some()
+        });
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         for &x in &ids {
             let c = self.tmp("defassign");
@@ -2215,9 +2277,35 @@ impl<'a> Gen<'a> {
     /// After `s` (`def_assign_begin` pushed `k`): each collector becomes
     /// the start of a version of its local for the rest of the list, as an
     /// assignment's (`narrow_assigned`). How many it pushed.
-    pub(crate) fn def_assign_end(&mut self, fx: &Fx, k: usize) -> usize {
+    ///
+    /// Rule DA-G (`da_half`): the collector of a local the `if` writes on
+    /// one arm only also holds what a read of it sees under the outcome of
+    /// the test that selects the other arm (`narrow_guard`): the value the
+    /// local held before the `if`, less what that outcome excludes, which
+    /// is what it holds when that arm completes without writing it. A write
+    /// in that arm reaches the collector itself (`narrowed_write`).
+    pub(crate) fn def_assign_end(&mut self, fx: &Fx, s: &Stmt, k: usize) -> usize {
         let at = self.def_collect.len() - k;
         let done: Vec<_> = self.def_collect.drain(at..).collect();
+        if let Stmt::If { condition, .. } = s {
+            for &(mi, id, f, start) in &done {
+                if da_stmt(s, id, false) == Da::Assigns {
+                    continue;
+                }
+                let Some(positive) = da_half(s, id, |b| self.branch_writes_reach_after(b)) else {
+                    continue;
+                };
+                let g = self.narrow_guard(fx, condition, positive);
+                let prev = std::mem::replace(&mut self.m.cur_fn, f);
+                let src = match self.narrowed_read(mi, id) {
+                    Some(n) => n,
+                    None => self.local(mi, id),
+                };
+                self.m.edge(src, start);
+                self.m.cur_fn = prev;
+                self.narrow_pop(g);
+            }
+        }
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         for &(mi, id, f, start) in &done {
             let end = self.tmp("defassign-end");

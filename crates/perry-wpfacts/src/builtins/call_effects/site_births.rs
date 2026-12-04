@@ -109,6 +109,18 @@ pub(in crate::builtins) fn site_dense_arr(m: &mut Model, call: CallId) -> Tok {
     site_tmpl_born(m, call, "DenseArray", true, false)
 }
 
+/// `site_dense_arr` for the object `call` returns, born in
+/// `Model::birth_ctx_result`'s context (rule SINKBIRTH): the default
+/// result of a species declaration that keeps the receiver's indices
+/// (`map`): an element at each index the receiver has, its holes carried
+/// over.
+pub(crate) fn site_dense_arr_result(m: &mut Model, call: CallId, need: u32) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, "DenseArray", true, false);
+    let ctx = m.birth_ctx_result(call, need);
+    m.site_tok(tm, ctx)
+}
+
 /// The Array `Array.prototype.slice` bears from an Array receiver, with
 /// `Model::array_reps` on a plain one (`TmplKind::Arr::plain`): the default
 /// species arm of `js_array_slice` (`array::species::
@@ -145,7 +157,7 @@ pub(in crate::builtins) fn site_new_array(m: &mut Model, call: CallId) -> Tok {
     let site = m.calls[call as usize].site;
     let birth = m.arr_len_at_site.get(&site).copied().unwrap_or_default();
     let reps = m.array_reps;
-    let hole_free = reps && (birth.hole_free || m.arr_dense_sabotage);
+    let hole_free = reps && (birth.hole_free || birth.one_elem || m.arr_dense_sabotage);
     site_tmpl_born(m, call, "Array", hole_free, reps)
 }
 
@@ -261,6 +273,37 @@ pub(crate) fn to_object(m: &mut Model, v: NodeId, call: CallId) -> NodeId {
     to
 }
 
+/// `Object(value)` / `new Object(value)` with Object itself as NewTarget
+/// (ECMA-262 20.1.1.1): for `undefined` or `null`, or no argument, a new
+/// ordinary object (`OrdinaryObjectCreate(%Object.prototype%)`, the
+/// `Object()` template); for any other value ToObject(value) (7.1.18): the
+/// object itself, or a wrapper of the primitive's kind (`to_object`). With
+/// spread arguments the first argument is not one node: `None`.
+pub(crate) fn object_ctor_result(m: &mut Model, call: CallId) -> Option<()> {
+    let c = m.calls[call as usize].clone();
+    if !c.spread.is_empty() {
+        return None;
+    }
+    let ordinary = site_tmpl(m, call, "Object()");
+    let Some(&v) = c.args.first() else {
+        m.add_tok(c.ret, ordinary);
+        return Some(());
+    };
+    let to = to_object(m, v, call);
+    m.edge(to, c.ret);
+    let o = m.node_l("object-ctor-ordinary");
+    m.add_tok(o, ordinary);
+    m.cons(
+        v,
+        Cons::Guard {
+            test: crate::model::guard::NULLISH,
+            from: o,
+            dst: c.ret,
+        },
+    );
+    Some(())
+}
+
 /// `to` ⊇ ToObject(`v`) (ECMA-262 7.1.18): `v`'s objects as they are
 /// (`Cons::Objects`), and for each primitive kind `v` may hold the wrapper
 /// of that kind (`wrappers`: token and the node holding it, in the order
@@ -331,4 +374,21 @@ pub(crate) fn json_value(
         m.add_tok(f, ia);
     }
     (j, ja)
+}
+
+/// RTOBJ33: a message clone site at `call` (`Model::clone_value`): its
+/// ordinary object and Array templates (StructuredDeserialize makes
+/// ordinary objects of %Object.prototype% and Arrays, HTML 2.7.6).
+pub(crate) fn clone_site(m: &mut Model, call: CallId) -> (Tok, Tok) {
+    (site_tmpl(m, call, "json"), site_tmpl(m, call, "Array"))
+}
+
+/// RTOBJ33: the other objects StructuredDeserialize makes at `call` (HTML
+/// 2.7.6: Map, Set, Date, RegExp, Error, ArrayBuffer, a view), as the
+/// worker message tree has them (`Gen::message_clone_tree`).
+pub(crate) fn clone_kinds(m: &mut Model, call: CallId) -> Vec<Tok> {
+    ["Map", "Set", "Date", "RegExp", "Error", "ArrayBuffer", "TypedArray"]
+        .into_iter()
+        .map(|what| site_tmpl(m, call, what))
+        .collect()
 }

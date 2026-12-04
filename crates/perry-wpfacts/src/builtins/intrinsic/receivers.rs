@@ -114,6 +114,11 @@ pub(crate) fn primitive_this_prim(fam: Family, r: Tok) -> Option<u16> {
 }
 
 pub(crate) fn no_this_value(m: &Model, fam: Family, what: Option<&str>, r: Tok) -> bool {
+    // Rule COLLTHIS (`collection_this`): RequireInternalSlot of a
+    // collection method.
+    if fam == Family::Collection {
+        return super::collection_this::no_collection_slot(m, r);
+    }
     let typed = fam == Family::Opaque && what == Some("TypedArray");
     // `ArrayBuffer.prototype.{resize, slice, transfer, transferToFixedLength}`
     // and `SharedArrayBuffer.prototype.{grow, slice}` start with
@@ -222,7 +227,7 @@ pub(crate) fn no_this_value(m: &Model, fam: Family, what: Option<&str>, r: Tok) 
 /// Does template `tm` or a parent template it extends have a parent that is
 /// no class of the program (a native parent, or an `extends` value), whose
 /// constructor may allocate its instances?
-fn builtin_heritage(m: &Model, tm: TmplId) -> bool {
+pub(super) fn builtin_heritage(m: &Model, tm: TmplId) -> bool {
     let mut at = Some(tm);
     while let Some(t) = at {
         let k = &m.tmpls[t as usize];

@@ -176,6 +176,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("stored into a builtin function value")
             || starts("store through an unknown prototype chain")
             || starts("native prototype may be written")
+            || starts("keys of a replaced Object member")
             || starts("E21 native parent")
         {
             Route::Intrinsic
@@ -184,6 +185,17 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("accessor under a computed key")
         {
             Route::Computed
+        } else if starts("[[IsExtensible]] / TestIntegrityLevel")
+            // A Proxy's traps and invariant checks run on these operations
+            // (`solve/proxy.rs`).
+            || starts("Proxy ")
+            || starts("new Proxy ")
+            || w.contains(" of a Proxy")
+            || w.contains(" from a Proxy")
+            || w.contains(" is a Proxy")
+        {
+            // Rule PXINV: the meta operation runs a Proxy's traps.
+            Route::Reflective
         } else if starts("E20 ") {
             // Stored on a builtin/global object: any code can read it.
             Route::Unknown
@@ -192,7 +204,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
         } else if code(w, 'B') {
             Route::Buffer
         } else if starts("node:module")
-            || (starts("globalThis.") && w.ends_with("unmodeled code"))
+            || ((starts("globalThis.") || starts("globalThis[")) && w.ends_with("unmodeled code"))
             || starts("process event handler")
             || starts("FinalizationRegistry")
         {
@@ -222,7 +234,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.strip_prefix("argument of ").is_some_and(|r| r.contains('.') && !r.contains(' '))
             || starts("argument of unmodeled runtime entry")
             || starts("argument of runtime glue")
-            || (starts("argument of host ") && w.ends_with(" (kept by the stream)"))
+            || (starts("argument of host ") && w.ends_with(" (beside foreign code)"))
             || starts("result of unmodeled runtime entry")
             || starts("result of runtime glue")
             || starts("Array.prototype method on an array-like")
@@ -242,11 +254,35 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("spread argument iteration")
             || starts("JSON.stringify")
             || starts("console argument")
+            // An Error constructor's ToString of its message argument.
+            || starts("Error message ToString")
+            // A realm accessor's setter whose effects the realm does not
+            // declare (`solve/accessors.rs`).
+            || starts("store through realm accessor ")
             || starts("groupBy key")
             || starts("structuredClone source")
+            // A posted message serialized by the host (HTML 2.7.3
+            // StructuredSerialize at postMessage, `solve/json_rt.rs`
+            // clone_value): the same Protocol::Clone reads as structuredClone.
+            || starts("message clone source")
             || starts("typed-array source")
             || starts("Symbol.hasInstance")
             || starts("Reflect.get receiver")
+            // A Worker's script name, its cloned options, argv/env values
+            // and posted messages (HTML structured clone, ToString).
+            || starts("Worker ")
+            // A primitive's wrapper method or container builtin on its
+            // operand (`gen_rest` primbox).
+            || starts("primitive container builtin")
+            || starts("primitive builtin operand")
+            || starts("Error.captureStackTrace ")
+            // The stack getter an Error subclass initializer installs reads
+            // the same formatter hook (`stack_hook_escape`).
+            || starts("Error subclass stack accessor ")
+            || starts("DataView offset / value conversion")
+            // RegExp builtins on the object a program species constructor
+            // made (22.2.6.14 @@split).
+            || starts("regexp a program species constructor made")
             || w.contains(" on ")
         {
             Route::Builtin
@@ -270,6 +306,9 @@ pub(crate) fn head(what: &str) -> Option<Head> {
         if what == "param of escaped function"
             || what.starts_with("constructor args from")
             || what == "argument of another unit's method"
+            // Unknown code that holds a Proxy calls its traps with operands
+            // of its own (`solve/proxy.rs`): the cause is the escape reason.
+            || what == "operand of an escaped Proxy's trap"
         {
             Head::Param
         } else if what == "this of escaped function"
@@ -326,6 +365,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
     Some(
         if starts("member of a builtin prototype written through")
             || starts("property of a written builtin function value")
+            || starts("own descriptor value of a written global key")
         {
             IntrinsicPrototypeTopStore
         } else if starts("argument from another unit") || starts("argument of another unit's") {
@@ -378,16 +418,28 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             OpaqueBuiltin
         } else if starts("global ")
             || starts("globalThis.")
+            // A global under a shaped (computed) key (`loads.rs`).
+            || starts("globalThis[")
             || starts("process")
             || starts("require.")
             || starts("extern value")
             || starts("runtime extern value")
             || starts("native module ref")
             || starts("result of native module")
+            // What a registered native handle's property dispatcher returns.
+            || starts("registered native handle property result")
+            // A realm (host) accessor getter's result (`accessor_lookup.rs`).
+            || starts("result of a realm accessor: a host value")
+            || starts("own accessor of a provider global")
+            || starts("spread of the global object written under some key by unmodeled code")
             || starts("import from native/unresolved module")
             || starts("thrown value")
         {
             ExternalInput
+        } else if starts("a value is marked escaped") {
+            // PERRY_FACTS_STOP_ON_TOP: an object handed to unknown code
+            // (`escaped_beside_top`) is that ⊤ beside it.
+            EscapedObjectField
         } else if starts("E9 Proxy") {
             ReflectiveOperation
         } else if starts("result of unmodeled HIR construct")
@@ -441,6 +493,12 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
     if starts("receiver from unmodeled code (TOP)") {
         return None;
     }
+    // The store judge names the failed obligation of a store target after
+    // `store: ` (`derive/store/judge.rs`: `known_object_store`,
+    // `accessor_one`, its own receiver checks): the cause is that one's.
+    if let Some(rest) = w.strip_prefix("store: ") {
+        return verdict_cause(&crate::Verdict::No(rest.into()));
+    }
     Some(Ok(if starts("receiver is another unit's value") {
         UnitEdgeMarker
     } else if starts("dead site") {
@@ -459,29 +517,108 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
             Some(Route::Unmodeled) => UnmodeledConstruct,
             None => return Some(Err(why.clone())),
         }
-    } else if starts("hard: ") || starts("chain: ") {
+    } else if starts("hard: ")
+        || starts("chain: ")
+        // A relinked JSON object's prototype chain is not closed
+        // (`json_relink_closed`).
+        || starts("relink: ")
+        || starts("the chain may end at a null prototype")
+        // A store target's or an accessor chain's prototype chain is not
+        // closed (`known_object_store`, `literal_store`, `accessor_one`).
+        || starts("a prototype from unmodeled code")
+        || starts("an unknown prototype chain")
+        || starts("a chain that may end at null")
+        || starts("a chain that may not end at a builtin prototype")
+        || starts("no %Object.prototype%")
+        || starts("a prototype other than %Object.prototype%")
+        || starts("a prototype on the chain may gain the key")
+        || starts("a known object with a hard operation")
+        // A JSON object's `__proto__` store not closed by the relink rule
+        // (`own_data_or_absent_why`).
+        || starts("__proto__ relink")
+    {
         HardLayout
-    } else if starts("slots differ") || starts("receivers mix") {
+    } else if starts("slots differ")
+        || starts("receivers mix")
+        // Receivers that resolve the key to different accessors, or a chain
+        // with the accessor on one path only (`accessor_one`,
+        // `accessor_verdict`); a Proxy beside other receivers
+        // (`derive/site/judge.rs`, the store judge).
+        || starts("receivers resolve the key to different accessors")
+        || starts("different accessors on the chains")
+        || starts("a chain may end before the accessor")
+        || starts("mixed: Proxy and other receivers")
+        || starts("Proxy beside other receivers")
+    {
         PolymorphicBeyondSet
-    } else if starts("key not a definite") || starts("method not found on the chain") {
+    } else if starts("key not a definite")
+        || starts("method not found on the chain")
+        || starts("the key may be read before its store has run")
+        // The chain or the primitive's family holds the key
+        // (`own_data_or_absent_why`, `family_absent_why`, `accessor_one`,
+        // `known_object_store`), or a private name is stored.
+        || starts("the chain has the key")
+        || starts("a data property on the chain")
+        || starts("the family may hold the key")
+        || starts("the family's chain holds the key")
+        || starts("the key is a builtin prototype member")
+        || starts("a private name")
+    {
         KeyNotDefinite
-    } else if starts("a computed key may hold it") {
+    } else if starts("a computed key may hold it")
+        // A computed store onto a literal (`literal_store`).
+        || starts("a computed store onto the object")
+    {
         ComputedKey
-    } else if starts("accessor key") {
+    } else if starts("accessor key")
+        // An accessor holds the key on the receiver, its template or its
+        // chain (`accessor_one`, `own_data_or_absent_why`,
+        // `known_object_store`, `literal_store`).
+        || starts("the receiver may own the key")
+        || starts("data and accessor definitions of the key")
+        || starts("not exactly one accessor function")
+        || starts("the template has an accessor under the key")
+        || starts("an accessor of the key on the known object")
+    {
         AccessorKey
-    } else if starts("native member: the program writes") {
+    } else if starts("native member: the program writes")
+        // `object_proto_unwritten` failed (`own_data_or_absent_why`,
+        // `family_absent_why`).
+        || starts("a write of the key on Object.prototype")
+        || starts("Object.prototype may be written under the key")
+    {
         IntrinsicPrototypeWrite
     } else if starts("host member undescribed or written") {
         HostMemberOpen
     } else if starts("native member: a store into ⊤") {
         IntrinsicPrototypeTopStore
-    } else if starts("native member: a builtin prototype may be redefined") {
+    } else if starts("native member: a builtin prototype may be redefined")
+        // `Object.defineProperty` gave the key its attributes
+        // (`own_data_or_absent_why`).
+        || starts("the key was defined by a data descriptor")
+    {
         ReflectiveOperation
-    } else if starts("primitive receiver") {
+    } else if starts("primitive receiver")
+        // A primitive whose wrapper family is not described
+        // (`derive/absence/own_data.rs`): a Symbol receiver.
+        || starts("a primitive of no String/Number/Boolean/BigInt family")
+        // A primitive beside objects whose family may hold the key
+        // (`derive/site/judge.rs`).
+        || starts("primitive beside an object")
+    {
         PrimitiveReceiver
     } else if starts("receiver is a builtin/function value") {
         BuiltinReceiver
-    } else if starts("receiver is not a fact unit") {
+    } else if starts("receiver is not a fact unit")
+        // A JSON.parse object under the optimistic JSON-key rule.
+        || starts("optimistic JSON-key rule on")
+        // A store target that is no literal or class object, a JSON object
+        // without a template (`literal_store`, `known_object_store`,
+        // `own_data_or_absent_why`).
+        || starts("not an object literal")
+        || starts("receiver is not a program class instance")
+        || starts("no template")
+    {
         ReceiverNotALayout
     } else if starts("callee set holds ⊤") {
         TopCallee
@@ -489,9 +626,15 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
         OpaqueBuiltin
     } else if starts("callee set holds") {
         NonFunctionCallee
+    } else if starts("a known object unknown code may hold") {
+        // `known_object_store` / `literal_store`: unknown code may write it.
+        EscapedObjectField
     } else if starts("not a constant static") {
         NotAConstantStatic
-    } else if starts("per class evaluation") {
+    } else if starts("per class evaluation")
+        // `known_object_store` onto a class evaluated more than once.
+        || starts("a class evaluated more than once")
+    {
         PerClassEvaluation
     } else {
         return Some(Err(why.clone()));

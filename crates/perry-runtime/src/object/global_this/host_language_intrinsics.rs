@@ -12,6 +12,9 @@ use crate::{
     value::JSValue,
 };
 
+mod kinds;
+pub(crate) use kinds::{BIGINT_FAMILY, BOOLEAN_FAMILY};
+
 type Spec = (&'static str, &'static JsFunctionInfo, u32);
 const METHOD: u32 =
     crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
@@ -184,11 +187,11 @@ fn symbol_data(target: u64, name: &str, value: u64, writable: bool) {
 pub(crate) fn is_constructor_identity(identity: Identity) -> bool {
     matches!(
         identity,
-        Identity::Number | Identity::Date | Identity::Proxy
+        Identity::Number | Identity::Date | Identity::Proxy | Identity::Boolean | Identity::WeakRef
     )
 }
 pub(crate) fn is_callable_identity(identity: Identity) -> bool {
-    is_constructor_identity(identity) || identity == Identity::Symbol
+    is_constructor_identity(identity) || matches!(identity, Identity::Symbol | Identity::BigInt)
 }
 
 extern "C" fn number_call(
@@ -242,6 +245,9 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
     let identity = global_this_tables::constructor_identity(function)?;
     if !is_constructor_identity(identity) {
         return None;
+    }
+    if matches!(identity, Identity::Boolean | Identity::WeakRef) {
+        return kinds::construct(identity, new_target, args);
     }
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(new_target);
@@ -399,6 +405,9 @@ pub extern "C" fn perry_host_language_prototype_new_v1(
         if kind == 3 {
             return crate::builtins::native_number_object(0.0, f64::from_bits(object_proto));
         }
+        if let Some(prototype) = kinds::prototype_new(kind, object_proto) {
+            return prototype;
+        }
         assert!(matches!(kind, 1 | 2), "unknown language prototype");
         ordinary(object_proto)
     }))
@@ -460,7 +469,7 @@ pub extern "C" fn perry_host_language_intrinsic_new_v1(
             2 => Identity::Date,
             3 => Identity::Number,
             5 => Identity::Proxy,
-            _ => fail(b"Unknown native language intrinsic"),
+            _ => kinds::identity(kind).unwrap_or_else(|| fail(b"Unknown native language intrinsic")),
         };
         let constructor = scope.root_nanbox_f64(boxed(
             global_this_tables::alloc_builtin_constructor(identity),
@@ -717,7 +726,12 @@ pub extern "C" fn perry_host_language_intrinsic_new_v1(
                     );
                 }
             }
-            _ => unreachable!(),
+            _ => kinds::install(
+                kind,
+                constructor.get_nanbox_u64(),
+                intrinsic_proto.get_nanbox_u64(),
+                function_proto.get_nanbox_u64(),
+            ),
         }
         constructor.get_nanbox_f64()
     }))
@@ -988,6 +1002,7 @@ pub extern "C" fn perry_host_global_functions_install_v1(
         for spec in global_function_specs() {
             method(global.get_nanbox_u64(), function_proto.get_nanbox_u64(), spec);
         }
+        kinds::install_window_globals(global.get_nanbox_u64(), function_proto.get_nanbox_u64());
         for name in ["parseFloat", "parseInt"] {
             let value = scope.root_nanbox_f64(get(number.get_nanbox_f64(), name));
             assert!(
@@ -1102,6 +1117,7 @@ pub(crate) fn is_intrinsic_code(code: *const u8) -> bool {
         .chain(symbol_specs())
         .chain(date_specs())
         .chain(date_statics())
+        .chain(kinds::specs())
         .any(|(_, info, _)| info.code == code)
         || code == symbol_for as *const u8
         || code == super::bigint_promise::symbol_key_for_thunk as *const u8

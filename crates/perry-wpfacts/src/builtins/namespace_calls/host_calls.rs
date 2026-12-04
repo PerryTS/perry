@@ -47,28 +47,26 @@ pub(in crate::builtins) fn host_call(
 
 /// A host stream's own `write(chunk, encoding?, cb?)` (node's Writable,
 /// perry's `process_stdout_write_stub`): it returns a boolean and hands its
-/// receiver to no one. It keeps a binary chunk and the callback in the
-/// stream's state and writes no key of them (`contract_reason`: Phase B,
-/// owner 2026-11-23); beside foreign code they reach code that may write
-/// them (`writes_any`). It reads other
-/// members of its receiver (`_write`, `_writableState`, `emit`, ...): a store
-/// under any key of the stream ends this (`host_call`'s `STAR_KEY` gate).
+/// receiver to no one. It reads other members of its receiver (`_write`,
+/// `_writableState`, `emit`, ...): a store under any key of the stream ends
+/// this (`host_call`'s `STAR_KEY` gate).
 pub(in crate::builtins) fn stream_write(m: &mut Model, h: BuiltinNs, call: CallId) {
     let c = m.calls[call as usize].clone();
-    // The stream's contract: it keeps the chunk and the callback, and the
-    // program reads them back; no one writes them under any key.
-    let r = m.contract_reason(&format!(
-        "argument of host {h:?}.write (kept by the stream)"
+    // perry's stdout / stderr `write` copies the chunk's bytes before it
+    // returns and keeps no reference to the chunk or the callback (stdin's
+    // `write` does nothing): neither escapes. Beside foreign code the member
+    // may be unknown code's replacement, which gets every argument.
+    let r = m.foreign_only_reason(&format!(
+        "argument of host {h:?}.write (beside foreign code)"
     ));
     for &a in c.args.iter().chain(c.spread.iter()) {
         m.sink_node(a, r);
     }
-    // K3 (A): its invoke points, which the contract escape above no longer
-    // runs. A chunk that is no string and no binary view is converted by
-    // ToString (perry `with_write_bytes` -> `js_jsvalue_to_string`); the
-    // callback (the third argument, else the second) is queued as a tick and
-    // called with no receiver and no argument (`schedule_write_callback`),
-    // its throw reported by the host.
+    // A chunk that is no string and
+    // no binary view is converted by ToString (perry `with_write_bytes` ->
+    // `js_jsvalue_to_string`); the callback (the third argument, else the
+    // second) is queued as a tick and called with no receiver and no
+    // argument (`schedule_write_callback`), its throw reported by the host.
     if !c.spread.is_empty() {
         return unknown_method(m, call, "spread stream write arguments");
     }

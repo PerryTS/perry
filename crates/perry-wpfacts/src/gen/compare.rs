@@ -13,13 +13,20 @@ impl<'a> Gen<'a> {
         right: &Expr,
     ) -> NodeId {
         match op {
-            CompareOp::Eq | CompareOp::Ne => {
+            // BOOLVAL: `typeof o == "undefined"` compares two Strings, as
+            // `===` does (7.2.14 step 1).
+            CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe
+                if matches!(op, CompareOp::Eq | CompareOp::Ne)
+                    || bool_value::typeof_vs_undefined(left, right) =>
+            {
                 // `===` / `!==` (IsStrictlyEqual) runs no protocol; it
                 // compares objects by identity. Against a primitive
                 // literal it is a presence test, no identity.
                 // `-0 === 0`: the compare absorbs the sign (`zero_sign`).
                 let l = self.expr_zs(fx, left);
+                let lo = self.typeof_operand.take().filter(|_| matches!(left, Expr::TypeOf(_)));
                 let r = self.expr_zs(fx, right);
+                let ro = self.typeof_operand.take().filter(|_| matches!(right, Expr::TypeOf(_)));
                 self.raise_on(l);
                 self.raise_on(r);
                 if !primitive_literal(left) && !primitive_literal(right) {
@@ -27,7 +34,10 @@ impl<'a> Gen<'a> {
                     self.m.identity(r, IdentityRoute::StrictEq);
                 }
                 self.equality_demand(left, right, l, r);
-                self.prim_node(prim::BOOL)
+                match self.typeof_undefined_value(op, left, right, lo.or(ro)) {
+                    Some(b) => b,
+                    None => self.prim_node(prim::BOOL),
+                }
             }
             // `==` / `!=` (IsLooselyEqual): ToPrimitive on an object
             // against a primitive, identity between two objects.

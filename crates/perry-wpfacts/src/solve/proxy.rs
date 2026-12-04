@@ -2277,7 +2277,7 @@ impl Model {
                 self.apply_inner(n, c, Tokens::Slice(&[t]), 0);
             }
             // Rule PXVAL: rules that read the Proxy as a value and run no
-            // internal method of it. `LenIndex`, `LenPermuted`, `IndexHole`,
+            // internal method of it. `LenIndex`, `LenPermuted`, `CopyLen`, `IndexHole`,
             // `IndexHoleIn` and `IndexKept` are rules of an Array exotic
             // object (10.4.2), which a Proxy is not (`is_arr`): the index
             // store into it is its [[Set]] (10.5.9), the Store arm.
@@ -2290,6 +2290,7 @@ impl Model {
             // the body's reads of `this` reach the Load arm (the get trap).
             Cons::LenIndex { .. }
             | Cons::LenPermuted { .. }
+            | Cons::CopyLen { .. }
             | Cons::IndexHole
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept

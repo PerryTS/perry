@@ -532,6 +532,10 @@ pub struct SiteBirth {
     /// The birth is the receiver of a one-argument `fill`
     /// (`new Array(k).fill(v)`, DESIGN-p4l1 §2.6): it holds no hole.
     pub hole_free: bool,
+    /// `new Array(x)` of an `x` that is never a Number (`Gen::new_builtin`,
+    /// ECMA-262 23.1.1.1 step 5): born with its one element at index 0, so
+    /// without a hole; its `len` is 1 with array lengths on.
+    pub one_elem: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2257,6 +2261,15 @@ pub struct Model {
     /// later.
     /// (copy, site, site's Array token).
     pub json_rt_to: FxHashMap<Tok, Vec<(Tok, Tok, Tok)>>,
+    /// RTOBJ33 message clone sites (`Model::clone_value`): the site's `json`
+    /// object token -> the call that clones there. A JSON-RT site absent
+    /// here is a `JSON.parse(JSON.stringify(x))` site.
+    pub clone_sites: FxHashMap<Tok, CallId>,
+    /// RTOBJ33: a JSON-RT or clone copy -> the token it copies first (never
+    /// itself a copy). A clone of a copy is the clone of that token, which
+    /// also takes the copy's values: copies stay finitely many when clones
+    /// flow back into a clone (`port.postMessage(e.data)` in a handler).
+    pub copy_root: FxHashMap<Tok, Tok>,
     /// What `toJSON` returns on a token (`Protocol::Json`'s result node).
     pub json_rt_ret: FxHashMap<Tok, NodeId>,
     /// An array's values under a key no store named (`Model::named_any`):
@@ -2344,6 +2357,16 @@ pub struct Model {
     pub arr_len: FxHashMap<Tok, NodeId>,
     /// The birth length of an array literal template (`solve::arr_len`).
     pub arr_birth_len: FxHashMap<TmplId, i64>,
+    /// Rule COPY-LEN (`solve::arr_len`, `Model::arr_copy_len`): an Array
+    /// token born as a copy of other Arrays' indices, and the length
+    /// interval it is born with.
+    pub arr_copy_birth: FxHashMap<Tok, Iv>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
+    /// one longer than its source (rule COPY-LEN).
+    pub copy_len_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
+    /// result that keeps its receiver's indices takes none of its holes.
+    pub copy_holes_sabotage: bool,
     pub literal_width: FxHashMap<TmplId, i64>,
     /// Array tokens written after their birth (`Model::arr_written`).
     pub arr_stored: crate::pts::FxHashSet<Tok>,
@@ -2410,6 +2433,8 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=nochan`: no rule CHAN.
+    pub chan_sabotage: bool,
     /// `(site, holder, lo, hi)` index intervals already judged.
     pub len_index_done: crate::pts::FxHashSet<(SiteId, NodeId, i64, i64)>,
     /// `(call, specifier value)` a computed `require` already resolved
@@ -2651,6 +2676,11 @@ pub struct Model {
     /// The escape reasons a builtin contract states (`Model::contract_reason`):
     /// their holder writes a handed value only as that contract says.
     pub contract_reasons: crate::pts::FxHashSet<u32>,
+    /// The escape reasons of a hand-off that reaches code only when foreign
+    /// code runs (`Model::foreign_only_reason`): unknown code holding the
+    /// realm may have replaced the member called. Without foreign code such
+    /// an escape hands the value to no one.
+    pub foreign_only_reasons: crate::pts::FxHashSet<u32>,
     /// The escaped tokens such code holds (`escaped_beside_top`): unknown
     /// code may write any key of them, so beside ⊤ they are that ⊤.
     pub esc_writer_bits: Vec<u64>,
@@ -2745,6 +2775,11 @@ pub struct Model {
     /// Gen: (class, key) of each rule 3 store statement.
     pub proto_first_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub present_seen: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
+    /// Rule CHAN: the destinations of internal-slot reads a declared
+    /// callback is handed (`calls(.., args = [islot(..)])`,
+    /// `effects::Run::channel`): such a read never reads an absent slot's
+    /// `undefined` (`load_from`).
+    pub channel_reads: crate::pts::FxHashSet<NodeId>,
     /// The `Cons::Defined` node a present read's chain flows through, by
     /// the read's destination.
     pub defined_via: FxHashMap<NodeId, NodeId>,
@@ -3460,6 +3495,12 @@ pub struct Model {
     /// HOSTSURF: each provider pool's node and each birth's tokens
     /// (`host::effects`), made on first use.
     pub host_pools: Vec<(&'static str, NodeId)>,
+    /// `interned(family, ..)`: the one object of each constant key
+    /// (`None`: every other key's shared object), and each family's node,
+    /// which holds every object of the family (a key no constant names may
+    /// equal any of them at run time).
+    pub interned: FxHashMap<(String, Option<Atom>), Tok>,
+    pub interned_all: FxHashMap<String, NodeId>,
     pub host_births: Vec<(&'static str, Vec<Tok>)>,
     /// What `require.cache` / `require.extensions` / `require.main` are at
     /// run time: the support module's cache and the extensions the runtime

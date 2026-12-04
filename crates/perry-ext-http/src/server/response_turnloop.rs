@@ -148,9 +148,8 @@ pub(crate) fn alloc_http1_server_response_for_turnloop(
     }
     let owner = scope.root_addr(handle);
     crate::server::response_payload::set(owner.get(), ResponseKey::Socket, socket.get());
-    crate::server::response_payload::set_field(
+    crate::server::response_payload::set_max_requests_per_socket(
         owner.get(),
-        b"_maxRequestsPerSocket",
         max_requests_per_socket,
     );
     crate::server::request::handle_to_pointer_f64(owner.get())
@@ -206,9 +205,8 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
     let max_requests =
         crate::server::response_payload::field(handle_of(response.get()), b"_maxRequestsPerSocket");
     if let Some(max_requests) = max_requests {
-        crate::server::response_payload::set_field(
+        crate::server::response_payload::set_max_requests_per_socket(
             handle_of(custom.get()),
-            b"_maxRequestsPerSocket",
             max_requests,
         );
     }

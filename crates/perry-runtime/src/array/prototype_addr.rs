@@ -712,6 +712,13 @@ pub(crate) fn note_object_prototype_intrinsic(addr: usize) {
     prototype_addrs()[OBJECT_PROTO_CACHE].set(addr);
 }
 
+/// Bind THIS thread's `Array.prototype` row to a host-published realm's
+/// `%Array.prototype%` (`perry_host_realm_publish_pristine_v1`).
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn note_array_prototype_intrinsic(addr: usize) {
+    prototype_addrs()[ARRAY_PROTO_CACHE].set(addr);
+}
+
 /// **This realm's** `%Function.prototype%` address, or 0 while this thread
 /// has no `globalThis` yet (no intrinsic exists, so nothing can be it). See
 /// the row-2 note on [`prototype_addrs`] (#10497).

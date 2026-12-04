@@ -375,6 +375,7 @@ mod tests {
             elems: Cow::Borrowed(&[]),
             fields: Cow::Borrowed(&[]),
             slots: Cow::Borrowed(&[]),
+            optional: Cow::Borrowed(&[]),
         })];
         assert!(violations(&fresh, false, true).is_empty());
         let stores = [RealmEffect::Stores {
@@ -440,6 +441,7 @@ mod tests {
             of: this(),
             args: Cow::Borrowed(&[]),
             elems: Cow::Borrowed(&[]),
+            indices: false,
         });
         assert!(violations(&[made], true, true).is_empty());
     }

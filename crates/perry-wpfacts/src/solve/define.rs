@@ -279,11 +279,8 @@ impl Model {
                         }
                     }
                 }
-                false
-                    if d.desc == NO_NODE
-                        && self.ordinary_symbol_holder(t)
-                        && self.const_str_keys(d.key).is_some() =>
-                {
+                false if d.desc == NO_NODE && self.exact_key_define_holder(t)
+                    && self.const_str_keys(d.key).is_some() => {
                     for a in self.const_str_keys(d.key).unwrap() {
                         self.ordinary_define_part(d, t, Key::Named(a));
                     }
@@ -374,6 +371,25 @@ impl Model {
             && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind,
                 TmplKind::Class { .. } | TmplKind::Lit { .. } | TmplKind::ObjCreate { .. } | TmplKind::FnInst { .. }))
+    }
+
+    /// Rule DEFKEY-PROTO: a receiver on which a define whose key node holds
+    /// finitely many String constants (`const_str_keys`) defines each of
+    /// them by name, as a define under a literal key does: an ordinary
+    /// object of the program (`ordinary_symbol_holder`) and a class
+    /// prototype (an ordinary object, made by OrdinaryObjectCreate in
+    /// ClassDefinitionEvaluation, ECMA-262 15.7.14). ToPropertyKey of a
+    /// String is that String (7.1.19), so `Object.defineProperty(o, k, d)`
+    /// creates or replaces the own property under one of the constants
+    /// (20.1.2.4 -> 7.3.8 -> 10.1.6.3) and writes no other key. (A
+    /// decorator helper's `__defProp(target, key, desc)`, its key a
+    /// parameter that holds one member name per call, took the any-key
+    /// path on a class prototype: every decorated member's value under
+    /// every key of the prototype.)
+    fn exact_key_define_holder(&self, t: Tok) -> bool {
+        self.ordinary_symbol_holder(t)
+            || (!self.unit_mode
+                && matches!(self.toks[t as usize], TokKind::Proto(_)))
     }
 
     fn ordinary_define_part(&mut self, d: DefineAny, t: Tok, key: Key) {

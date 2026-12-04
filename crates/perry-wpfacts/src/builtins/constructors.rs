@@ -338,9 +338,12 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             ret_tok(m, call, o);
         }
         BuiltinNs::Array => call_builtin_ns(m, ns, call),
+        // NewTarget is Object itself (20.1.1.1 step 1 does not apply): the
+        // call's result, ToObject of the argument or an ordinary object.
         BuiltinNs::Object => {
-            let o = site_tmpl(m, call, "Object()");
-            ret_tok(m, call, o);
+            if object_ctor_result(m, call).is_none() {
+                call_builtin_ns(m, ns, call);
+            }
         }
         _ => {
             implicit_args(m, call, "builtin constructor argument", Protocol::Any);
@@ -431,6 +434,14 @@ pub(crate) fn construct_realm(m: &mut Model, name: &str, call: CallId, by_name: 
             let o = site_tmpl(m, call, "TextCodec");
             ret_tok(m, call, o);
         }
+        // Rule PROXYNEW: %Proxy%'s [[Construct]] is ProxyCreate(target,
+        // handler) (ECMA-262 28.2.1.1, 10.5.14) whichever reference reached
+        // it: the global read (the native-host lowering's `NewDynamic`), an
+        // alias, `globalThis.Proxy`. The same Proxy object `new Proxy(t, h)`
+        // by name makes (`solve/proxy.rs` `proxy_new`). A spread argument
+        // list has no known target and handler position: the unknown
+        // constructor, as before.
+        "Proxy" if m.calls[call as usize].spread.is_empty() => m.proxy_new(call),
         "Proxy" => {
             let c = m.calls[call as usize].clone();
             let r = m.reason("E9 new Proxy (by name)");

@@ -66,12 +66,13 @@ pub(crate) use call_effects::host_events::{
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
 pub(crate) use call_effects::site_births::json_value;
+pub(crate) use call_effects::site_births::{clone_kinds, clone_site};
 pub(crate) use call_effects::site_births::{
-    buffer_pool, native_new_instance, site_tmpl_born, site_tmpl_result, slice_births_enabled,
+    buffer_pool, native_new_instance, site_dense_arr_result, site_tmpl_born, site_tmpl_result, slice_births_enabled,
     to_object, to_object_into, trap_args_array, trap_descriptor, viewed_buffer,
 };
 use call_effects::site_births::{
-    site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_view,
+    object_ctor_result, site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_view,
 };
 pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{
@@ -93,6 +94,7 @@ pub(crate) use effects::{
     run_function, run_member, run_native, run_super_construct,
 };
 pub(crate) use effects::{getter_load, interpretable};
+pub(crate) use intrinsic::brand_this::primitive_this_throws;
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,

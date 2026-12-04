@@ -276,7 +276,11 @@ impl Model {
         // key; what an own key holds reaches the read through its field.
         let chain_defined =
             matches!(key, Key::Named(a) if builtins::locked_chain_defines(self, t, a));
-        if !present && !private && !realm && !first && !ctor_proto && !chain_defined {
+        // Rule CHAN (`effects::Run::channel`): an internal slot handed to
+        // a declared callback holds what the declarations store there.
+        let channel = self.channel_reads.contains(&dst);
+        if !present && !private && !realm && !first && !ctor_proto && !chain_defined && !channel
+        {
             self.add_prim(dst, prim::UNDEF);
         }
         // What a closed marker's own load gives (its classes' chain through

@@ -16,6 +16,9 @@ mod root_attribution;
 pub(crate) use array_growth::{host_array_growth_prepare, host_array_growth_transfer};
 #[path = "external_bytes.rs"]
 mod external_bytes;
+#[cfg(test)]
+#[path = "external_test_host.rs"]
+pub(crate) mod test_host;
 pub(crate) use external_bytes::host_note_external_bytes;
 #[cfg(test)]
 pub(crate) use external_bytes::{perry_gc_set_host_external_bytes_v1, HostExternalBytesV1};
@@ -309,10 +312,16 @@ pub(crate) fn host_allocate(size: usize, align: usize, kind: u8) -> Option<*mut 
         (*header).obj_type = kind;
         (*header).gc_flags = 0;
         (*header)._reserved = 0;
-        // A host Array inherits its creation realm's prototype. The existing
-        // per-array indexed-access guards must follow that chain for holes.
+        // A host Array inherits its creation realm's `%Array.prototype%`.
+        // While the thread's one published realm has bound the thread realm's
+        // Array row, that row IS this array's default prototype: it is born on
+        // the default chain, as off host. Otherwise (realm under
+        // construction, withdrawn, or no Array exotic published) the per-array
+        // guards must follow the creation realm's chain for holes.
         #[cfg(feature = "native-host-objects")]
-        if crate::gc_type_is_array!(kind) {
+        if crate::gc_type_is_array!(kind)
+            && !crate::object::builtin_proto_host::host_array_default_is_the_cell()
+        {
             (*header)._reserved |= GC_ARRAY_CUSTOM_PROTO;
         }
         (*header).size = size_word;

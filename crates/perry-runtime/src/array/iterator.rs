@@ -1842,3 +1842,24 @@ fn js_async_iterator_to_array(iter_f64: f64) -> *mut ArrayHeader {
 
     result
 }
+
+/// The %AsyncFromSyncIteratorPrototype% reactions this module parks on a
+/// value promise are runtime-internal Promise continuations; under a host job
+/// queue they are authenticated by exact code and capture count.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == async_from_sync_fulfilled as *const u8 && captures == 2)
+        || (code == async_from_sync_rejected_value as *const u8 && captures == 3)
+}
+
+/// The wrapper's own `next`/`return`/`throw`/`[Symbol.asyncIterator]`
+/// closures (CreateAsyncFromSyncIterator): runtime algorithms over captured
+/// iterator state, callable by authored code like any built-in method.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn is_async_from_sync_method(code: *const u8, captures: u32) -> bool {
+    (code == async_from_sync_next as *const u8 && captures == 2)
+        || (captures == 1
+            && (code == async_from_sync_return as *const u8
+                || code == async_from_sync_throw as *const u8
+                || code == async_from_sync_async_iterator as *const u8))
+}

@@ -437,12 +437,13 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
             | RealmOperand::Json
             | RealmOperand::Unknown
             | RealmOperand::Never => {}
-            RealmOperand::Slot(s) => slot(s, q),
+            RealmOperand::Slot(s) | RealmOperand::Clone(s) => slot(s, q),
             RealmOperand::Fresh {
                 proto,
                 elems,
                 fields,
                 slots,
+                ..
             } => {
                 if *proto != "null" {
                     name(proto, q);
@@ -460,7 +461,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 .chain(reject.to_mut().iter_mut())
                 .for_each(|v| operand(v, q)),
             RealmOperand::Native(path) | RealmOperand::Namespace(path) => name(path, q),
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species { of, args, elems, .. } => {
                 slot(of, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
                 elems.to_mut().iter_mut().for_each(|s| slot(s, q));
@@ -471,6 +472,10 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 name(interface, q);
             }
             RealmOperand::FreshByTag { relation, .. } => name(relation, q),
+            RealmOperand::Interned { fields, .. } => fields
+                .to_mut()
+                .iter_mut()
+                .for_each(|f| operand(&mut f.value, q)),
             RealmOperand::Global => {}
             RealmOperand::Spread(s) => slot(s, q),
         }
@@ -483,7 +488,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)
             | RealmEffect::Identity(s) => slot(s, q),
-            RealmEffect::Calls { callee, this, args } => {
+            RealmEffect::Calls { callee, this, args, .. } => {
                 slot(callee, q);
                 operand(this, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));

@@ -113,6 +113,9 @@ impl Model {
 
     #[track_caller]
     pub fn escape(&mut self, t: Tok, reason: u32) {
+        if self.hands_no_one(reason) {
+            return;
+        }
         if self.ledger.is_none() {
             return self.escape_at(t, reason);
         }
@@ -135,7 +138,18 @@ impl Model {
         }
     }
 
+    /// An escape that happens only beside foreign code, in a program
+    /// without foreign code (`Model::foreign_only_reason`).
+    fn hands_no_one(&self, reason: u32) -> bool {
+        !self.foreign_only_reasons.is_empty()
+            && !self.foreign_code()
+            && self.foreign_only_reasons.contains(&reason)
+    }
+
     fn escape_at(&mut self, t: Tok, reason: u32) {
+        if self.hands_no_one(reason) {
+            return;
+        }
         if self.foreign_reason == Some(reason) || self.foreign_call_reasons.contains(&reason) {
             crate::builtins::note_foreign_holds(self);
         }

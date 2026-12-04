@@ -138,6 +138,16 @@ pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool
     if crate::closure::closure_info(closure).is_some_and(crate::intl::host_auth::is_method_info) {
         return true;
     }
+    {
+        let code = crate::closure::get_valid_func_ptr(closure);
+        let captures = unsafe { (*closure).capture_count };
+        if crate::array::is_async_from_sync_method(code, captures)
+            || crate::error::is_stack_accessor_closure(code, captures)
+            || crate::error::is_subclass_stack_accessor_closure(code, captures)
+        {
+            return true;
+        }
+    }
     if unsafe { (*closure).capture_count } != 0 {
         return false;
     }
@@ -182,6 +192,9 @@ pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool
     }
     let code = crate::closure::get_valid_func_ptr(closure);
     super::global_this::host_core_intrinsics::is_intrinsic_code(code)
+        || super::global_this::host_function_kind_intrinsics::is_method_code(code)
+        || super::global_this::host_collection_intrinsics::is_method_code(code)
+        || super::iterator_ctor::is_prototype_accessor_code(code)
         || super::global_this::host_promise_intrinsics::is_intrinsic_code(code)
         || code == super::global_this::builtin_species_getter_thunk as *const u8
         || super::global_this::function_prototype_intrinsic_of(code).is_some()

@@ -91,7 +91,9 @@ pub(crate) fn ensure_function_prototype_object(func_value: f64) -> *mut ObjectHe
 
     if on_node_layout {
         // The layout names `%Object.prototype%`.
-    } else if let Some(object_proto_bits) = global_object_prototype_bits() {
+    } else if let Some(object_proto_bits) = super::creation_realm_object_prototype_bits(
+        proto_handle.with_mut_ptr::<ObjectHeader, _>(|proto| proto as usize),
+    ) {
         let object_proto = scope.root_nanbox_u64(object_proto_bits);
         proto_handle.with_mut_ptr::<ObjectHeader, _>(|proto| {
             super::super::prototype_chain::object_set_static_prototype(
@@ -498,7 +500,7 @@ pub(crate) unsafe fn decl_prototype_relinked(cid: u32, decl_proto: *mut ObjectHe
             }
             Some(crate::value::js_nanbox_pointer(parent_proto as i64).to_bits())
         }
-        _ => super::global_object_prototype_bits(),
+        _ => super::creation_realm_object_prototype_bits(decl_proto as usize),
     };
     recorded != declared
 }

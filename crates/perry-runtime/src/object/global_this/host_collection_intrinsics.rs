@@ -593,3 +593,17 @@ pub extern "C" fn perry_host_collection_iterator_initialize_v1(
         prototype.get_nanbox_f64()
     }))
 }
+
+/// Map/Set/WeakMap/WeakSet prototypes installed through the ordinary builtin
+/// path carry their own info per thunk; a native host matches the same
+/// thunks by code (`Reflect.apply(Map.prototype.set, ...)`).
+pub(crate) fn is_method_code(code: *const u8) -> bool {
+    !code.is_null()
+        && (crate::object::collection_proto_thunks::native_collection_methods()
+            .iter()
+            .any(|entry| entry.info.code == code)
+            || (0..2).any(|family| {
+                crate::object::collection_proto_thunks::native_collection_size_info(family)
+                    .is_some_and(|candidate| candidate.code == code)
+            }))
+}

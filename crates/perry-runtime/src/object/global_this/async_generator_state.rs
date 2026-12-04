@@ -586,3 +586,13 @@ fn boxed_promise(promise: *mut Promise) -> f64 {
 #[cfg(test)]
 #[path = "async_generator_state_tests.rs"]
 mod tests;
+
+/// The async generator step completions parked on a Promise are runtime
+/// Promise continuations (exact code and capture count) under a host queue.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    captures == 2
+        && (code == async_generator_complete_step as *const u8
+            || code == async_generator_return_step_fulfill as *const u8
+            || code == async_generator_return_step_reject as *const u8)
+}

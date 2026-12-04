@@ -132,7 +132,11 @@ fn object_prototype_method_value_runs_on_its_receiver() {
     // Installing does not hand the accessor or its result to unknown code.
     assert_eq!(d_escape("const t: any = {}; t[k](d);"), None);
     assert_eq!(d_escape("const t: any = {}; t[k]('y', () => d);"), None);
-    assert!(d_escape("const t: any = {}; t[k]('y', () => d); external(t.y);").is_some());
+    // `external` is the unseen module's code.
+    let pf = facts(&unseen(&format!(
+        "{PRELUDE}const t: any = {{}}; t[k]('y', () => d); external(t.y);\nconsole.log(d.y);"
+    )));
+    assert!(tmpl(&pf, "D").escape.is_some(), "{}", pf.dump_text());
 }
 
 /// The family a chain's `ObjectProto` stands for answers with that

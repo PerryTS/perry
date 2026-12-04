@@ -57,6 +57,23 @@ fn a_computed_key_on_a_wrapper_reads_its_realm_chain() {
     }
 }
 
+/// ToObject exactly (7.1.18): `Object(1)` is a Number wrapper, so a key of
+/// unknown spelling on it reads `Number.prototype`'s or `Object.prototype`'s
+/// members, never another primitive kind's; `Object(null)` is a new
+/// ordinary object (20.1.1.1 step 2): neither prototype's.
+#[test]
+fn object_of_a_primitive_is_a_wrapper_of_its_kind() {
+    let recv = |w: &str| site(&read(w, ""), "probe").receivers.clone();
+    let num = recv("Object(1)");
+    assert!(num.iter().any(|r| r.contains("Number.prototype.")), "{num:?}");
+    assert!(!num.iter().any(|r| r.contains("String.prototype.")), "{num:?}");
+    let nul = recv("Object(null)");
+    assert!(
+        !nul.iter().any(|r| r.contains("Number.prototype.") || r.contains("String.prototype.")),
+        "{nul:?}"
+    );
+}
+
 /// Control: a value of the host stored on the wrapper under a computed key.
 #[test]
 fn an_own_value_is_read() {

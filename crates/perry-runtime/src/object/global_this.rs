@@ -32,6 +32,8 @@ pub(crate) fn install_dyn_eval() {
     fetch_globals::install_global_eval();
 }
 mod async_generator_state;
+#[cfg(feature = "native-host-jobs")]
+pub(crate) use async_generator_state::native_promise_internal_shape as async_generator_internal_shape;
 mod generator;
 mod generator_state;
 mod install_static;

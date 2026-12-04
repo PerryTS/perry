@@ -181,10 +181,24 @@ pub(crate) unsafe fn next_from_word(obj: *const ObjectHeader, word: u64) -> *con
 /// a live identity-word compare; PER_OBJECT and UNIQUE are refused.
 #[inline]
 fn hop_identity_pins_link(pid: u64) -> bool {
-    pid == PROTO_ID_DEFAULT
+    (pid == PROTO_ID_DEFAULT && default_link_pins())
         || pid == PROTO_ID_NULL
         || pid < PROTO_ID_CLASS
         || (PROTO_ID_MIXED..PROTO_ID_UNIQUE).contains(&pid)
+}
+
+/// A DEFAULT hop pins `%Object.prototype%` while the link is the thread
+/// realm's cell (always off-host; under a host while one realm is published).
+#[inline(always)]
+fn default_link_pins() -> bool {
+    #[cfg(feature = "native-host-objects")]
+    {
+        crate::object::global_this::host_core_intrinsics::default_link_is_the_cell()
+    }
+    #[cfg(not(feature = "native-host-objects"))]
+    {
+        true
+    }
 }
 
 /// [`admitted_proto_id`], with `obj`'s recorded word.
@@ -390,7 +404,7 @@ pub(crate) unsafe fn dynamic_own_or_absent(
         return Some(DynamicKeyVerdict::Absent(0));
     }
     let w = walk(recv, name, false)?;
-    let object_prototype = crate::array::object_prototype_addr_if_resolved();
+    let object_prototype = crate::object::prototype_chain::realm_default_prototype_addr(recv as usize);
     (w.slot.is_none() && w.depth == 1 && object_prototype != 0 && w.holder == object_prototype)
         .then_some(DynamicKeyVerdict::Absent(w.holder_shape.0))
 }

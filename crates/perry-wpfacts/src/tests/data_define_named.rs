@@ -66,17 +66,22 @@ const NAMED: &str = "Object.defineProperty(this, \"id\", { value: n++ })";
 #[test]
 fn named_data_define_reads_no_builtin_member() {
     let v = recv(&facts(&prog("", NAMED, "")));
-    assert_eq!(v, vec!["B"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["B"], "{v:?}");
 }
 
 #[test]
 fn named_data_define_keeps_field_values() {
     let pf = facts(&prog("", NAMED, ""));
-    // `uuid: string;` is a class field: undefined from birth until the
-    // constructor's store.
-    assert_eq!(prims(&pf, "length"), prim::STR | prim::UNDEF, "uuid");
-    // `id` is no birth key: a read may miss it (undefined), never more.
-    assert_eq!(prims(&pf, "toFixed"), prim::NUM | prim::UNDEF, "id");
+    // `uuid: string;` is a class field, undefined from birth until the
+    // constructor's store; no read sees the instance before that store
+    // (the constructor writes `uuid` before `this` leaves it: a definite
+    // birth key), so `a.uuid` is a String.
+    assert_eq!(prims(&pf, "length"), prim::STR, "uuid");
+    // `id` is defined the same way: `Object.defineProperty(this, "id", ..)`
+    // is the constructor's first step (ECMA-262 20.1.2.4, 10.1.6.3: an own
+    // data property), before `this` leaves it, so every read of `a.id`
+    // finds it (10.1.8.1 OrdinaryGet of a present key) and sees a Number.
+    assert_eq!(prims(&pf, "toFixed"), prim::NUM, "id");
 }
 
 #[test]
@@ -119,7 +124,7 @@ fn unknown_descriptor_seeds() {
 fn json_descriptor_defines_data() {
     let def = "Object.defineProperty(this, \"id\", JSON.parse(process.argv[2]))";
     let v = recv(&facts(&prog("", def, "")));
-    assert_eq!(v, vec!["B"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["B"], "{v:?}");
 }
 
 #[test]

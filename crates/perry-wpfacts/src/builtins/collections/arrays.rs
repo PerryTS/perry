@@ -476,6 +476,17 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     m.edge(source_holes, out_elems);
                 }
             }
+            // Rule COPY-LEN: `slice()` copies every index below the
+            // receiver's length (`count` = `len`), so the copy is born
+            // with that length.
+            if name == Some("slice")
+                && dense
+                && c.args.is_empty()
+                && c.spread.is_empty()
+                && c.ordered_spreads.is_empty()
+            {
+                m.arr_copy_len(out, t);
+            }
             if matches!(name, Some("slice" | "concat" | "flat")) {
                 species_from(m, out, t, call, None);
             }

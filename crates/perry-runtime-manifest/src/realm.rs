@@ -473,6 +473,11 @@ impl RealmManifest {
                 }
             }
         }
+        validate_realm_wide(
+            self.declarations
+                .iter()
+                .map(|d| (d.name.as_str(), &d.effects[..])),
+        )?;
         self.validate_namespace_values()
     }
 
@@ -502,8 +507,10 @@ impl RealmManifest {
                 O::Union(members) => members.iter().any(unknown),
                 O::Prim(_)
                 | O::Slot(_)
+                | O::Clone(_)
                 | O::Native(_)
                 | O::Namespace(_)
+                | O::Interned { .. }
                 | O::Bound
                 | O::Json
                 | O::Never

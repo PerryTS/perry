@@ -24,12 +24,19 @@ pub enum RealmSlotRoot {
     Rest(u8),
     Result,
     Returned(u8),
+    /// The value the N-th declared `calls` (0-based) threw (`thrown(N)`):
+    /// a value only, as `returned(N)` is (`traceSync` keeps what `fn`
+    /// threw as `context.error`, then rethrows it).
+    Thrown(u8),
     Callee,
-    /// A provider-wide store of program-visible values (`pool(nodes)`: the
-    /// nodes of the program's documents), named by a host-surface manifest
-    /// (HOSTSURF §1.4.1). It holds the union of everything stored into it
-    /// and the births that declare it. Only a host-surface declaration
-    /// names a pool; the runtime realm has none.
+    /// A store of program-visible values the realm keeps program-wide: a
+    /// provider's (`pool(feather-dom:nodes)`: the nodes of the program's
+    /// documents), named by a host-surface manifest (HOSTSURF §1.4.1), or
+    /// the runtime realm's own (`pool(node:diagnostics_channel:subscribers)`:
+    /// every function subscribed to any channel), named `node:<module>:<what>`
+    /// by the declarations that store into it and use it. It holds the union
+    /// of everything stored into it and, for a provider's, the births that
+    /// declare it.
     Pool(PoolName),
 }
 
@@ -151,6 +158,10 @@ pub enum RealmOperand {
         /// them), with their values.
         #[serde(default, skip_serializing_if = "no_slots")]
         slots: Cow<'static, [RealmField]>,
+        /// Those of `fields` the birth may leave absent (a runtime layout's
+        /// optional keys, `born(..)`): own keys, but not definite.
+        #[serde(default, skip_serializing_if = "no_keys")]
+        optional: Cow<'static, [Cow<'static, str>]>,
     },
     /// A promise born by the call: it fulfills with one of `value` (a
     /// thenable among them is adopted) or rejects with one of `reject`.
@@ -176,6 +187,14 @@ pub enum RealmOperand {
         args: Cow<'static, [RealmOperand]>,
         #[serde(default)]
         elems: Cow<'static, [RealmSlot]>,
+        /// The builtin keeps `of`'s indices (`map`, ECMA-262 23.1.3.21):
+        /// ArraySpeciesCreate(O, len) with `len` = LengthOfArrayLike(O)
+        /// (ArrayCreate(len) on the default constructor), then an element
+        /// defined at each index below `len` that O has (HasProperty, step
+        /// 7.b). The default result is an Array of O's length when the call
+        /// runs, a hole wherever O lacks the index.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        indices: bool,
     },
     /// BoundFunctionCreate(this, arg(0), rest(1)) (`Function.prototype.bind`):
     /// a bound function exotic object whose target is the receiver, whose
@@ -185,10 +204,33 @@ pub enum RealmOperand {
     /// The value `JSON.parse` makes of the text the call reads: ordinary
     /// objects and arrays of such values, and primitives.
     Json,
+    /// HTML StructuredSerialize then StructuredDeserialize of the slot's
+    /// values (a posted message's clone), born at the call: fresh ordinary
+    /// objects and arrays mirroring the source's own enumerable keys, the
+    /// built-in objects the algorithm copies, primitives; never a source
+    /// object or function (a function, symbol or platform object other
+    /// than a transferred MessagePort is a DataCloneError).
+    Clone(RealmSlot),
     /// A value code the program cannot see supplies: the native hands a
     /// value to unknown code (`escapes`) and gives back what that code
     /// produces (a user body stream that errors).
     Unknown,
+    /// The one object the runtime keeps per key (`interned(family, prefix =
+    /// "tracing:", suffix = ":start", fields = {..})`): the key is the
+    /// call's first argument between `prefix` and `suffix`, and every call
+    /// with an equal key, through any declaration of the same `family`,
+    /// gives the same object (node:diagnostics_channel's `channel(name)`).
+    /// It is an ordinary object whose own data `fields` (primitives and
+    /// natives only) the runtime defines once, when it makes the object.
+    Interned {
+        family: Cow<'static, str>,
+        #[serde(default)]
+        prefix: Cow<'static, str>,
+        #[serde(default)]
+        suffix: Cow<'static, str>,
+        #[serde(default)]
+        fields: Cow<'static, [RealmField]>,
+    },
     /// The values of `slot` that are instances of `interface` (a
     /// provider-qualified interface, `feather-dom:Element`): an Element of
     /// the nodes pool, not a Text node (HOSTSURF §1.4.2). Host-surface
@@ -262,6 +304,11 @@ pub enum RealmEffect {
         callee: RealmSlot,
         this: RealmOperand,
         args: Cow<'static, [RealmOperand]>,
+        /// `throws = host`: the callee runs from the event loop (a later
+        /// task) or under a catch the host reports (an EventTarget
+        /// listener): its throw never reaches the caller.
+        #[serde(default, skip_serializing_if = "not_host")]
+        host: bool,
     },
     /// Keeps `src` in `dst` (ordinary [[Set]] into elements or a field).
     Stores { src: RealmSlot, dst: RealmSlot },
@@ -317,6 +364,7 @@ impl RealmOperand {
             Self::Prim(_) => Ok(()),
             Self::Slot(slot) => slot.validate(at),
             Self::Bound | Self::Json | Self::Unknown => Ok(()),
+            Self::Clone(slot) => slot.validate(at),
             Self::Never => Err(format!(
                 "{at}: `never` is a whole result only: `returns(never)`, alone"
             )),
@@ -325,7 +373,11 @@ impl RealmOperand {
                 elems,
                 fields,
                 slots,
+                optional,
             } => {
+                if let Some(k) = optional.iter().find(|k| !fields.iter().any(|f| f.key == **k)) {
+                    return Err(format!("{at}: optional key {k} is no field of the fresh object"));
+                }
                 if proto != "null" && !names(proto) {
                     return Err(format!(
                         "{at}: fresh object prototype {proto} is not a realm node"
@@ -361,7 +413,7 @@ impl RealmOperand {
                 }
                 Ok(())
             }
-            Self::Species { of, args, elems } => {
+            Self::Species { of, args, elems, .. } => {
                 of.validate(at)?;
                 args.iter().try_for_each(|a| a.validate(at, names))?;
                 elems.iter().try_for_each(|slot| slot.validate(at))
@@ -381,6 +433,28 @@ impl RealmOperand {
                 Ok(())
             }
             Self::Global => Ok(()),
+            Self::Interned { family, fields, .. } => {
+                if family.is_empty() {
+                    return Err(format!("{at}: interned() names no family"));
+                }
+                for f in fields.iter() {
+                    if f.key.is_empty() {
+                        return Err(format!("{at}: interned field key is empty"));
+                    }
+                    let flat = match &f.value {
+                        Self::Union(us) => us.iter().all(|u| matches!(u, Self::Prim(_) | Self::Native(_))),
+                        v => matches!(v, Self::Prim(_) | Self::Native(_)),
+                    };
+                    if !flat {
+                        return Err(format!(
+                            "{at}: interned field {} holds a value other than prim(..) or native(..)",
+                            f.key
+                        ));
+                    }
+                    f.value.validate(at, names)?;
+                }
+                Ok(())
+            }
             Self::Spread(slot) => slot.validate(at),
             Self::Union(members) => {
                 if members.len() < 2 {
@@ -456,6 +530,14 @@ fn host_forms(
         }
     }
     let slot = |s: &RealmSlot| match s.root {
+        // The runtime realm's own pools (`node:<module>:<what>`).
+        RealmSlotRoot::Pool(PoolName(p)) if host.is_none() && runtime_pool(p) => {
+            if s.steps.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("{at}: pool({p}) takes no step"))
+            }
+        }
         RealmSlotRoot::Pool(PoolName(p)) => form(at, host, "pool", p, |h, n| h.pool(n)),
         _ => Ok(()),
     };
@@ -474,6 +556,10 @@ fn host_forms(
             | RealmOperand::Never
             | RealmOperand::Native(_)
             | RealmOperand::Namespace(_) => Ok(()),
+            RealmOperand::Clone(s) => slot(s),
+            RealmOperand::Interned { fields, .. } => fields
+                .iter()
+                .try_for_each(|f| operand(at, host, &f.value, slot)),
             RealmOperand::Slot(s) => slot(s),
             RealmOperand::Fresh {
                 elems,
@@ -491,7 +577,7 @@ fn host_forms(
                 each(&value[..])?;
                 each(&reject[..])
             }
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species { of, args, elems, .. } => {
                 slot(of)?;
                 each(&args[..])?;
                 elems.iter().try_for_each(slot)
@@ -533,7 +619,7 @@ fn host_forms(
         RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
-        RealmEffect::Calls { callee, this, args } => {
+        RealmEffect::Calls { callee, this, args, .. } => {
             slot(callee)?;
             operand(this)?;
             args.iter()
@@ -551,6 +637,105 @@ fn host_forms(
         RealmEffect::Returns(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => Ok(()),
     })
+}
+
+/// The checks that span the runtime realm's declarations: every pool of
+/// its own (`node:<module>:<what>`) is stored into by one declaration and
+/// used (called, read, a value) by one, so a misspelt name is no pool of
+/// its own; every `interned(family, ..)` of one family defines the same
+/// fields (one object per key, whichever declaration makes it).
+pub fn validate_realm_wide<'a>(
+    decls: impl Iterator<Item = (&'a str, &'a [RealmEffect])>,
+) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    fn operand<'a>(o: &'a RealmOperand, slots: &mut Vec<&'a RealmSlot>, ints: &mut Vec<&'a RealmOperand>) {
+        match o {
+            RealmOperand::Slot(s) | RealmOperand::Spread(s) => slots.push(s),
+            RealmOperand::Is { slot, .. } => slots.push(slot),
+            RealmOperand::Species { of, args, elems, .. } => {
+                slots.push(of);
+                slots.extend(elems.iter());
+                args.iter().for_each(|a| operand(a, slots, ints));
+            }
+            RealmOperand::Fresh { elems, fields, slots: ss, .. } => {
+                elems.iter().for_each(|e| operand(e, slots, ints));
+                fields.iter().chain(ss.iter()).for_each(|f| operand(&f.value, slots, ints));
+            }
+            RealmOperand::Promise { value, reject } => {
+                value.iter().chain(reject.iter()).for_each(|v| operand(v, slots, ints))
+            }
+            RealmOperand::Union(us) => us.iter().for_each(|u| operand(u, slots, ints)),
+            RealmOperand::Interned { .. } => ints.push(o),
+            _ => {}
+        }
+    }
+    let mut stored: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut used: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut families: BTreeMap<&str, (&str, &[RealmField])> = BTreeMap::new();
+    for (at, effects) in decls {
+        let mut slots: Vec<&RealmSlot> = Vec::new();
+        let mut ints: Vec<&RealmOperand> = Vec::new();
+        for e in effects {
+            match e {
+                RealmEffect::Stores { src, dst } => {
+                    slots.push(src);
+                    if let RealmSlotRoot::Pool(PoolName(p)) = dst.root {
+                        stored.insert(p, at);
+                    }
+                }
+                RealmEffect::Reads(ss) => slots.extend(ss.iter()),
+                RealmEffect::Coerce { slot, .. }
+                | RealmEffect::Escapes(slot)
+                | RealmEffect::AsyncResource(slot)
+                | RealmEffect::StoresBytes(slot)
+                | RealmEffect::Identity(slot) => slots.push(slot),
+                RealmEffect::Calls { callee, this, args, .. } => {
+                    slots.push(callee);
+                    operand(this, &mut slots, &mut ints);
+                    args.iter().for_each(|a| operand(a, &mut slots, &mut ints));
+                }
+                RealmEffect::Returns(o) => operand(o, &mut slots, &mut ints),
+                RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
+            }
+        }
+        for s in slots {
+            if let RealmSlotRoot::Pool(PoolName(p)) = s.root {
+                used.insert(p, at);
+            }
+        }
+        for i in ints {
+            let RealmOperand::Interned { family, fields, .. } = i else { unreachable!() };
+            match families.get(&family[..]) {
+                Some((first, f)) if *f != &fields[..] => {
+                    return Err(format!(
+                        "{at}: interned({family}) defines other fields than at {first}"
+                    ))
+                }
+                Some(_) => {}
+                None => {
+                    families.insert(family, (at, &fields[..]));
+                }
+            }
+        }
+    }
+    for (p, at) in stored.iter().filter(|(p, _)| runtime_pool(p)) {
+        if !used.contains_key(p) {
+            return Err(format!("{at}: pool({p}) is stored into but no declaration uses it"));
+        }
+    }
+    for (p, at) in used.iter().filter(|(p, _)| runtime_pool(p)) {
+        if !stored.contains_key(p) {
+            return Err(format!("{at}: pool({p}) is used but no declaration stores into it"));
+        }
+    }
+    Ok(())
+}
+
+/// A pool of the runtime realm itself: `node:<module>:<what>`.
+pub fn runtime_pool(name: &str) -> bool {
+    name.strip_prefix("node:")
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(module, what)| !module.is_empty() && !what.is_empty())
 }
 
 /// The checks `validate_effects` makes on every declaration's effects.
@@ -575,11 +760,20 @@ fn effect_shapes(
         RealmSlotRoot::Returned(n) if usize::from(n) >= calls => Err(format!(
             "{at}: `returned({n})` names no declared call ({calls} declared)"
         )),
+        RealmSlotRoot::Thrown(n) if usize::from(n) >= calls => Err(format!(
+            "{at}: `thrown({n})` names no declared call ({calls} declared)"
+        )),
+        RealmSlotRoot::Thrown(n) if !slot.steps.is_empty() => Err(format!(
+            "{at}: `thrown({n})` takes no step"
+        )),
         _ => slot.validate(at),
     };
     let not_result = |slot: &RealmSlot| match slot.root {
         RealmSlotRoot::Returned(n) => Err(format!(
             "{at}: `returned({n})` is a value: a store source, a coerced value or an operand only"
+        )),
+        RealmSlotRoot::Thrown(n) => Err(format!(
+            "{at}: `thrown({n})` is a value: a store source, a coerced value or an operand only"
         )),
         _ => value(slot),
     };
@@ -591,8 +785,9 @@ fn effect_shapes(
             | RealmOperand::Unknown
             | RealmOperand::Never
             | RealmOperand::Native(_)
-            | RealmOperand::Namespace(_) => {}
-            RealmOperand::Slot(slot) => out.push(slot),
+            | RealmOperand::Namespace(_)
+            | RealmOperand::Interned { .. } => {}
+            RealmOperand::Slot(slot) | RealmOperand::Clone(slot) => out.push(slot),
             RealmOperand::Fresh {
                 elems,
                 fields,
@@ -611,7 +806,7 @@ fn effect_shapes(
                     .chain(reject.iter())
                     .for_each(|v| slots_in(v, out));
             }
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species { of, args, elems, .. } => {
                 out.push(of);
                 args.iter().for_each(|a| slots_in(a, out));
                 out.extend(elems.iter());
@@ -639,7 +834,7 @@ fn effect_shapes(
             }
             // A call's result may be coerced (sort: ToNumber of the comparator's result).
             RealmEffect::Coerce { slot, .. } => value(slot)?,
-            RealmEffect::Calls { callee, this, args } => {
+            RealmEffect::Calls { callee, this, args, .. } => {
                 // A function the result holds may be called later (a
                 // signal's `onabort` when its timer fires), with the
                 // result as `this`; the result itself is no function the
@@ -694,9 +889,9 @@ fn effect_shapes(
                 } else {
                     value(src)?;
                 }
-                if let RealmSlotRoot::Returned(n) = dst.root {
+                if let RealmSlotRoot::Returned(n) | RealmSlotRoot::Thrown(n) = dst.root {
                     return Err(format!(
-                        "{at}: `returned({n})` is a value, not a store destination"
+                        "{at}: `returned({n})` / `thrown({n})` is a value, not a store destination"
                     ));
                 }
                 dst.validate(at)?;
@@ -749,6 +944,7 @@ pub mod emit {
             RealmSlotRoot::Rest(i) => format!("{p}RealmSlotRoot::Rest({i})"),
             RealmSlotRoot::Result => format!("{p}RealmSlotRoot::Result"),
             RealmSlotRoot::Returned(i) => format!("{p}RealmSlotRoot::Returned({i})"),
+            RealmSlotRoot::Thrown(i) => format!("{p}RealmSlotRoot::Thrown({i})"),
             RealmSlotRoot::Callee => format!("{p}RealmSlotRoot::Callee"),
             RealmSlotRoot::Pool(PoolName(name)) => {
                 format!("{p}RealmSlotRoot::Pool({p}PoolName({name:?}))")
@@ -779,6 +975,7 @@ pub mod emit {
             RealmOperand::Slot(s) => format!("{p}RealmOperand::Slot({})", slot(p, s)),
             RealmOperand::Bound => format!("{p}RealmOperand::Bound"),
             RealmOperand::Json => format!("{p}RealmOperand::Json"),
+            RealmOperand::Clone(s) => format!("{p}RealmOperand::Clone({})", slot(p, s)),
             RealmOperand::Unknown => format!("{p}RealmOperand::Unknown"),
             RealmOperand::Never => format!("{p}RealmOperand::Never"),
             RealmOperand::Fresh {
@@ -786,6 +983,7 @@ pub mod emit {
                 elems,
                 fields,
                 slots,
+                optional,
             } => {
                 let field = |f: &RealmField| {
                     format!(
@@ -795,10 +993,11 @@ pub mod emit {
                     )
                 };
                 format!(
-                    "{p}RealmOperand::Fresh {{ proto: ::std::borrow::Cow::Borrowed({proto:?}), elems: {}, fields: {}, slots: {} }}",
+                    "{p}RealmOperand::Fresh {{ proto: ::std::borrow::Cow::Borrowed({proto:?}), elems: {}, fields: {}, slots: {}, optional: {} }}",
                     list(elems, |e| operand(p, e)),
                     list(fields, field),
-                    list(slots, field)
+                    list(slots, field),
+                    list(optional, |k| format!("::std::borrow::Cow::Borrowed({k:?})"))
                 )
             }
             RealmOperand::Promise { value, reject } => format!(
@@ -812,8 +1011,8 @@ pub mod emit {
             RealmOperand::Namespace(path) => {
                 format!("{p}RealmOperand::Namespace(::std::borrow::Cow::Borrowed({path:?}))")
             }
-            RealmOperand::Species { of, args, elems } => format!(
-                "{p}RealmOperand::Species {{ of: {}, args: {}, elems: {} }}",
+            RealmOperand::Species { of, args, elems, indices } => format!(
+                "{p}RealmOperand::Species {{ of: {}, args: {}, elems: {}, indices: {indices} }}",
                 slot(p, of),
                 list(args, |a| operand(p, a)),
                 list(elems, |s| slot(p, s))
@@ -831,6 +1030,19 @@ pub mod emit {
             ),
             RealmOperand::Global => format!("{p}RealmOperand::Global"),
             RealmOperand::Spread(s) => format!("{p}RealmOperand::Spread({})", slot(p, s)),
+            RealmOperand::Interned {
+                family,
+                prefix,
+                suffix,
+                fields,
+            } => format!(
+                "{p}RealmOperand::Interned {{ family: ::std::borrow::Cow::Borrowed({family:?}), prefix: ::std::borrow::Cow::Borrowed({prefix:?}), suffix: ::std::borrow::Cow::Borrowed({suffix:?}), fields: {} }}",
+                list(fields, |f: &RealmField| format!(
+                    "{p}RealmField {{ key: ::std::borrow::Cow::Borrowed({:?}), value: {} }}",
+                    f.key,
+                    operand(p, &f.value)
+                ))
+            ),
         }
     }
 
@@ -847,8 +1059,8 @@ pub mod emit {
                         "{p}RealmEffect::Coerce {{ slot: {}, protocol: {p}RealmProtocol::{protocol:?} }}",
                         slot(p, s)
                     ),
-                    RealmEffect::Calls { callee, this, args } => format!(
-                        "{p}RealmEffect::Calls {{ callee: {}, this: {}, args: {} }}",
+                    RealmEffect::Calls { callee, this, args, host } => format!(
+                        "{p}RealmEffect::Calls {{ callee: {}, this: {}, args: {}, host: {host} }}",
                         slot(p, callee),
                         operand(p, this),
                         list(args, |a| operand(p, a))
@@ -881,6 +1093,10 @@ pub mod emit {
 
 fn no_slots(slots: &Cow<'static, [RealmField]>) -> bool {
     slots.is_empty()
+}
+
+fn no_keys(keys: &Cow<'static, [Cow<'static, str>]>) -> bool {
+    keys.is_empty()
 }
 
 #[cfg(test)]
@@ -939,6 +1155,7 @@ mod operand_tests {
                 elems: Cow::Borrowed(&[]),
                 fields: Cow::Borrowed(&[]),
                 slots: Cow::Borrowed(&[]),
+                optional: Cow::Borrowed(&[]),
             })
         };
         let names = |_: &str| false;
@@ -1012,4 +1229,8 @@ mod operand_tests {
             );
         }
     }
+}
+
+fn not_host(host: &bool) -> bool {
+    !*host
 }

@@ -100,6 +100,9 @@ impl AsRef<[u8]> for OwnedStringBytes {
 // kept in this file. We re-export the public/FFI surface explicitly
 // below so external callers see the same names as before.
 
+mod host_static;
+#[cfg(feature = "native-host-objects")]
+pub use host_static::perry_host_string_is_static_v1;
 mod alloc;
 mod read;
 pub(crate) use read::read_utf8;

@@ -68,7 +68,13 @@ impl Model {
         toks: Tokens<'_>,
         prim: u16,
     ) {
-        let p = json_rt_prims(prim, at);
+        let clone = self.clone_sites.contains_key(&site);
+        let p = match clone {
+            // StructuredSerialize keeps every primitive but a Symbol (a
+            // DataCloneError, HTML 2.7.3 step 6).
+            true => prim & !prim::SYMBOL,
+            false => json_rt_prims(prim, at),
+        };
         if p != 0 {
             self.add_prim(dst, p);
         }
@@ -80,6 +86,10 @@ impl Model {
             if unknown {
                 let (root, inner) = self.json_rt_loose(site, arr);
                 self.edge(if at == JSON_AT_ROOT { root } else { inner }, dst);
+                continue;
+            }
+            if clone {
+                self.clone_apply(dst, site, arr, t);
                 continue;
             }
             // Step 2: `toJSON(key)`'s result is serialized in its place.
@@ -96,9 +106,76 @@ impl Model {
         }
     }
 
+    /// RTOBJ33: a posted message's clone made at call `call` of the
+    /// values of `src` (`clone(slot)`; HTML 2.7.3 StructuredSerialize, a
+    /// [[Get]] of every own enumerable String key, then 2.7.6
+    /// StructuredDeserialize): the JSON-RT copy rule at a clone site.
+    pub(crate) fn clone_value(&mut self, call: CallId, src: NodeId) -> NodeId {
+        let (site, arr) = builtins::clone_site(self, call);
+        self.clone_sites.insert(site, call);
+        // The copy keeps the sharing of what it copies.
+        self.identity(src, IdentityRoute::Clone);
+        let r = self.reason("message clone source");
+        let region = self.thrown;
+        self.cons(
+            src,
+            Cons::Implicit {
+                reason: r,
+                proto: Protocol::Clone,
+                region,
+            },
+        );
+        let dst = self.node_l("message-clone");
+        self.cons(src, Cons::JsonCopy { dst, site, arr, at: JSON_AT_ROOT });
+        dst
+    }
+
+    /// The clone of object `t` at clone site `site` into `dst`: a function
+    /// is a DataCloneError (no value); an ordinary object (a class instance
+    /// too) or an Array is copied key by key; a MessagePort is transferred
+    /// (the transfer list's port, HTML 2.7.4); any other object is one of
+    /// the site's built-in objects (`json_rt_loose`).
+    fn clone_apply(&mut self, dst: NodeId, site: Tok, arr: Tok, t: Tok) {
+        if self.is_callable_tok(t) {
+            return;
+        }
+        let kind = match self.toks[t as usize] {
+            TokKind::Obj(tm, _) => match self.tmpls[tm as usize].kind {
+                TmplKind::Arr { .. } => 0,
+                TmplKind::BObj { what, .. } => match what {
+                    "json" | "hostrecord" | "nullrecord" => 0,
+                    "MessagePort.prototype" => 1,
+                    _ => 2,
+                },
+                _ => 0,
+            },
+            _ => 2,
+        };
+        match kind {
+            0 => {
+                let c = self.json_rt_copy(site, arr, t);
+                self.add_tok(dst, c);
+            }
+            1 => self.add_tok(dst, t),
+            _ => {
+                let (_, inner) = self.json_rt_loose(site, arr);
+                self.edge(inner, dst);
+            }
+        }
+    }
+
     /// The copy of object `t` made by parse site `site`.
     fn json_rt_copy(&mut self, site: Tok, sarr: Tok, t: Tok) -> Tok {
         if let Some(&c) = self.json_rt_copy.get(&(site, t)) {
+            return c;
+        }
+        let root = self.copy_root.get(&t).copied().unwrap_or(t);
+        if root != t && self.clone_sites.contains_key(&site) {
+            // A clone of a copy: the clone of its root takes its values too.
+            let c = self.json_rt_copy(site, sarr, root);
+            self.json_rt_copy.insert((site, t), c);
+            self.json_rt_to.entry(t).or_default().push((c, site, sarr));
+            self.json_rt_fill(site, sarr, t, c);
             return c;
         }
         let arr = self.is_arr(t);
@@ -112,9 +189,17 @@ impl Model {
         let d = format!("{}~rt{t}", self.tmpls[tm as usize].display);
         let c = self.json_clone(like, ctx, d);
         self.json_rt_copy.insert((site, t), c);
+        self.copy_root.insert(c, root);
         self.json_rt_to.entry(t).or_default().push((c, site, sarr));
         self.rel(|| format!("jsonrt {c} of {t} site {site}"));
-        if arr {
+        self.json_rt_fill(site, sarr, t, c);
+        c
+    }
+
+    /// The values of `t` into its copy `c` at `site`.
+    fn json_rt_fill(&mut self, site: Tok, sarr: Tok, t: Tok, c: Tok) {
+        let clone = self.clone_sites.contains_key(&site);
+        if self.is_arr(t) {
             // SerializeJSONArray: the elements, a hole `null`.
             let ca = self.field_any(c);
             let fa = self.field_any(t);
@@ -143,7 +228,11 @@ impl Model {
                     );
                 }
             }
-            return c;
+            // A clone also copies an Array's other own enumerable keys
+            // (HTML 2.7.3 step 26: every own property key).
+            if !clone {
+                return;
+            }
         }
         let getters = self.json_rt_getters(t);
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
@@ -151,6 +240,9 @@ impl Model {
             if self.enum_own(t, f, a) {
                 self.json_rt_key(t, a, f, c, site, sarr, getters);
             }
+        }
+        if self.is_arr(t) {
+            return;
         }
         let ca = self.any_key_node(c);
         let fa = self.field_any(t);
@@ -192,7 +284,6 @@ impl Model {
         if self.is_escaped(t) {
             self.json_rt_escaped(t);
         }
-        c
     }
 
     /// May `t` have an own accessor (its getter runs in the serialization's
@@ -251,12 +342,13 @@ impl Model {
         let Some(v) = self.json_rt_to.get(&t).cloned() else {
             return;
         };
-        if self.is_arr(t) {
-            return;
-        }
+        let arr = self.is_arr(t);
         let getters = self.json_rt_getters(t);
         for (c, site, sarr) in v {
-            self.json_rt_key(t, a, f, c, site, sarr, getters);
+            // A clone copies an Array's named own keys too.
+            if !arr || self.clone_sites.contains_key(&site) {
+                self.json_rt_key(t, a, f, c, site, sarr, getters);
+            }
         }
     }
 
@@ -305,6 +397,31 @@ impl Model {
     /// tokens and the nested ones (`json_inner`).
     fn json_rt_loose(&mut self, site: Tok, arr: Tok) -> (NodeId, NodeId) {
         if let Some(&l) = self.json_rt_loose.get(&site) {
+            return l;
+        }
+        if let Some(&call) = self.clone_sites.get(&site) {
+            // A clone of a value whose own properties the model does not
+            // hold: the message clone tree (`Gen::message_clone_tree`), fresh
+            // objects and arrays, Map, Set, Date, RegExp, Error, ArrayBuffer
+            // and views holding each other and any primitive but a Symbol.
+            let (io, ia) = self.json_inner(site, arr);
+            let mut tree = vec![io, ia];
+            tree.extend(builtins::clone_kinds(self, call));
+            let vals = prim::ALL & !prim::SYMBOL;
+            for o in [site, arr].into_iter().chain(tree.clone()) {
+                let fa = self.field_any(o);
+                self.add_prim(fa, vals);
+                for &x in &tree {
+                    self.add_tok(fa, x);
+                }
+            }
+            let inner = self.node_l("clone-unknown");
+            for &x in &tree {
+                self.add_tok(inner, x);
+            }
+            self.add_prim(inner, vals);
+            let l = (inner, inner);
+            self.json_rt_loose.insert(site, l);
             return l;
         }
         let (io, ia) = self.json_inner(site, arr);

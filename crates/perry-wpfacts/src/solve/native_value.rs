@@ -185,6 +185,12 @@ impl Model {
         // declares without naming `this` runs its declaration, whatever the
         // receiver (`Performance.prototype.toJSON` as JSON's protocol call).
         let Some((fam, what, name)) = builtins::native_model(self, t) else {
+            if this_tok.is_none()
+                && matches!(self.calls[call as usize].this, ThisArg::Undef)
+                && brand_checked_method(identity)
+            {
+                return self.method_undefined_this(call, t, Family::Opaque, "");
+            }
             return self.declared_proto_call(call, t, identity, this_tok);
         };
         let key = self.atom(&name.replace("@@", builtins::WK_PREFIX));
@@ -211,6 +217,9 @@ impl Model {
                             | Family::BigInt
                     ) =>
             {
+                return self.method_undefined_this(call, t, fam, name);
+            }
+            (None, ThisArg::Undef) if brand_checked_method(identity) => {
                 return self.method_undefined_this(call, t, fam, name);
             }
             (None, ThisArg::Undef) => return self.declared_proto_call(call, t, identity, None),
@@ -350,6 +359,9 @@ impl Model {
     /// lacks and throws a TypeError before any argument is used: `r` reaches
     /// no code. So does a `%TypedArray%.prototype` method called with a
     /// receiver that is no typed array (ValidateTypedArray, 23.2.4.4).
+    /// So does a `Map`, `Set`, `WeakMap` or `WeakSet` prototype method
+    /// called with a receiver that has no slot of its kind (rule COLLTHIS,
+    /// RequireInternalSlot: `builtins::no_this_value`).
     fn this_value_throws(&mut self, call: CallId, t: Tok, r: Tok) -> bool {
         if self.bind_done.insert((call, t, r)) {
             self.diagnostic_callee(call, t);
@@ -481,7 +493,9 @@ impl Model {
     /// ToPrimitive; `toString` / `valueOf` throw instead: a superset); on a
     /// symbol it throws. A `Number`, `Boolean`, `Symbol` or `BigInt` method
     /// starts with `thisNumberValue(this)` (and the like), which throws on a
-    /// foreign primitive: no callee, nothing escapes. On any other family's
+    /// foreign primitive: no callee, nothing escapes. So does each `RegExp`,
+    /// `Map`, `Set`, `WeakMap` and `WeakSet` member (rule PRIMBRAND,
+    /// `builtins::primitive_this_throws`). On any other family's
     /// method (generic `ToObject(this)`) the primitive is an unknown
     /// callee's call.
     pub(super) fn native_this(&mut self, call: CallId, f: Tok, toks: Tokens<'_>, prim: u16) {
@@ -505,7 +519,7 @@ impl Model {
         let TokKind::BuiltinFn(Native::Member { .. }) = self.toks[f as usize] else {
             return;
         };
-        let Some((fam, _, name)) = builtins::native_model(self, f) else {
+        let Some((fam, what, name)) = builtins::native_model(self, f) else {
             return;
         };
         let key = self.atom(&name.replace("@@", builtins::WK_PREFIX));
@@ -574,6 +588,12 @@ impl Model {
             }
             return;
         }
+        // Rule PRIMBRAND: a RegExp or collection member rejects a primitive
+        // `this` first (`builtins::primitive_this_throws`).
+        if builtins::primitive_this_throws(fam, what) {
+            self.diagnostic_callee(call, f);
+            return;
+        }
         if builtins::native_prims(fam) == 0 {
             // A generic `Array.prototype` method ToObject's its `this`
             // (ECMA-262 23.1.3, 7.1.18): a string, number, boolean, symbol
@@ -633,4 +653,22 @@ impl Model {
             });
         }
     }
+}
+
+/// A method of an ECMAScript prototype whose every method first checks its
+/// receiver's internal slot: `%TypedArray%.prototype` (ValidateTypedArray,
+/// ECMA-262 23.2.4.4), `Uint8Array.prototype`'s base64/hex methods
+/// (ValidateUint8Array), `ArrayBuffer`, `SharedArrayBuffer` and `DataView`
+/// prototypes (RequireInternalSlot, 25.1.6, 25.2.5, 25.3.4). Called with
+/// `this` undefined it throws a TypeError before it reads an argument.
+fn brand_checked_method(identity: &str) -> bool {
+    [
+        "%TypedArray%.prototype.",
+        "Uint8Array.prototype.",
+        "ArrayBuffer.prototype.",
+        "SharedArrayBuffer.prototype.",
+        "DataView.prototype.",
+    ]
+    .iter()
+    .any(|p| identity.strip_prefix(p).is_some_and(|k| k != "constructor"))
 }

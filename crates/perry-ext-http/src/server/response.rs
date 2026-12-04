@@ -384,7 +384,7 @@ impl ResponseState {
 pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    if heap::set_field(response_root.get(), b"statusCode", code) {
+    if heap::program_set(response_root.get(), b"statusCode", code) {
         return;
     }
     if let Some(sr) = response_state_mut(response_root.get()) {
@@ -421,7 +421,7 @@ pub unsafe extern "C" fn js_node_http_res_set_status_message(
 ) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    if heap::set_field(
+    if heap::program_set(
         response_root.get(),
         b"statusMessage",
         f64::from_bits(STRING_TAG | (msg_ptr as u64 & PTR_MASK)),
@@ -516,7 +516,7 @@ pub unsafe extern "C" fn js_node_http_res_remove_header(
     };
     if name == "date" {
         // Node's removeHeader('Date') also suppresses the synthesized date.
-        heap::set_field(response_root.get(), b"sendDate", f64::from_bits(TAG_FALSE));
+        heap::clear_send_date(response_root.get());
         if let Some(sr) = response_state_mut(response_root.get()) {
             sr.send_date = false;
         }
@@ -698,7 +698,7 @@ pub extern "C" fn js_node_http_res_send_date(handle: i64) -> i32 {
 pub extern "C" fn js_node_http_res_set_send_date(handle: i64, value: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    if heap::set_field(response_root.get(), b"sendDate", value) {
+    if heap::program_set(response_root.get(), b"sendDate", value) {
         return;
     }
     if let Some(sr) = response_state_mut(response_root.get()) {
@@ -724,7 +724,7 @@ pub extern "C" fn js_node_http_res_strict_content_length(handle: i64) -> i32 {
 pub extern "C" fn js_node_http_res_set_strict_content_length(handle: i64, value: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    if heap::set_field(response_root.get(), b"strictContentLength", value) {
+    if heap::program_set(response_root.get(), b"strictContentLength", value) {
         return;
     }
     if let Some(sr) = response_state_mut(response_root.get()) {
@@ -1058,11 +1058,7 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
     }
     if heap::is_response(response_root.get()) {
         heap::restate(response_root.get());
-        heap::set_field(
-            response_root.get(),
-            b"_headerSent",
-            f64::from_bits(TAG_TRUE),
-        );
+        heap::mark_header_sent(response_root.get());
     }
     1
 }
@@ -1420,11 +1416,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
     }
     if heap_head {
         store_encoded_head(response_root.get());
-        heap::set_field(
-            response_root.get(),
-            b"_headerSent",
-            f64::from_bits(TAG_TRUE),
-        );
+        heap::mark_header_sent(response_root.get());
     }
     true
 }
@@ -1682,6 +1674,9 @@ pub extern "C" fn js_node_http_outgoing_message_new() -> i64 {
 /// connection. `req` contributes only the method (Node skips the body on
 /// flush when it was a HEAD request); writes buffer until `.end()`, which
 /// flushes through the socket assigned via `res.assignSocket(socket)`.
+/// Born on the response layout (`SERVER_RESPONSE`); node's constructor reads
+/// the request's `method`, its HTTP version and, below 1.1, `headers.te`.
+perry_ffi::realm_decl! { "node:http.ServerResponse", effects = { reads(field(arg(0), method), field(arg(0), httpVersionMajor), field(arg(0), httpVersionMinor), field(field(arg(0), headers), te)); returns(born(SERVER_RESPONSE, proto = "node:http.ServerResponse.prototype")) } }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_standalone_new(req: f64) -> i64 {
     unsafe {
@@ -1857,11 +1852,7 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
     }
     if accepted && heap::is_response(response_root.get()) {
         heap::restate(response_root.get());
-        heap::set_field(
-            response_root.get(),
-            b"_headerSent",
-            f64::from_bits(TAG_TRUE),
-        );
+        heap::mark_header_sent(response_root.get());
     }
     if below_hwm {
         1
@@ -1941,7 +1932,7 @@ pub(crate) fn close_abandoned_response(handle: i64) {
         if heap::close_emitted(owner.get()) {
             return;
         }
-        heap::set_field(owner.get(), b"destroyed", f64::from_bits(TAG_TRUE));
+        heap::mark_destroyed(owner.get());
         heap::emit_close(owner.get());
         return;
     }

@@ -144,8 +144,22 @@ fn captured_local_written_after_capture() {
         const a = f(new A()); const b = f(new B());
         console.log(a.x, b.y);"
     ));
-    exact(&pf, "x", 1);
-    exact(&pf, "y", 1);
+    // `v` also holds its initial `0`: that `set()` overwrites it before
+    // `return v` orders the closure's write after the initializer, which
+    // the flow-insensitive model does not track (a precision gap; `x` read
+    // on a Number reads `Number.prototype`, no TypeError). Each caller
+    // still sees its own class only.
+    for (key, class) in [("x", "t.ts:A"), ("y", "t.ts:B")] {
+        for s in sites(&pf, key) {
+            assert!(
+                !s.top && s.receivers == [class.to_string(), "primitive:number".to_string()],
+                "{key}: {:?} top={}\n{}",
+                s.receivers,
+                s.top,
+                pf.dump_text()
+            );
+        }
+    }
 }
 
 /// A closure kept past its call, called from module code: every context

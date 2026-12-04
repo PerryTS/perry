@@ -8,7 +8,7 @@ use std::collections::HashMap;
 /// of a name wins; test programs use distinct names).
 fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     let pf = crate::compute(&[("t.ts".to_string(), &hir)], &Default::default());
     let mb = pf.bindings_for("t.ts").expect("module bindings");
     let text = format!("{hir:?}");
@@ -214,12 +214,13 @@ fn a_length_store_or_an_escape_moves_it() {
 
 #[test]
 fn an_array_unknown_code_holds_has_no_length() {
-    let r = ranges(
+    // `external` (undeclared) is the unseen module's code.
+    let r = ranges(&super::unseen(
         "const M = [1, 2, 3, 4];\n\
          function g(): number { let s = 0; for (let w = 0; w < M.length; w++) s += w; return s; }\n\
          external(M);\n\
          setTimeout(() => console.log(g()), 0);",
-    );
+    ));
     assert!(unbounded(&r, "w"), "w: {:?}", r["w"]);
 }
 

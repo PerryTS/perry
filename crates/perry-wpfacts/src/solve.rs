@@ -17,6 +17,7 @@ pub(crate) mod map_vals;
 mod not_error;
 mod own_read;
 mod proto_first;
+mod proto_setter;
 mod range_inputs;
 mod record_entry;
 mod shadow;

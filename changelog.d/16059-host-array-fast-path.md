@@ -1,0 +1,1 @@
+- runtime: under a native host, arrays born while one realm is published (with an Array exotic %Array.prototype%) take the default-chain fast paths: spread, for-of, Array.from, array methods and the inline index/push guards (native-host-objects)

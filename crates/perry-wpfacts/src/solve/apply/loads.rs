@@ -136,6 +136,7 @@ impl Model {
                 }
             }
             Cons::LenPermuted { t } => self.arr_len_permuted_check(n, t),
+            Cons::CopyLen { out } => self.arr_copy_len_check(n, out),
             Cons::IndexHole => {
                 for &t in toks {
                     self.mark_hole(t);

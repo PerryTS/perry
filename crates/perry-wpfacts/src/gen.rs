@@ -7,6 +7,7 @@ use crate::model::*;
 use crate::pts::FxHashMap;
 use perry_hir::{Class, Export, Function, Global, Import, ImportSpecifier, Module, Stmt};
 
+mod bool_value;
 mod compare;
 mod define_keys;
 mod export;
@@ -345,6 +346,10 @@ pub struct Gen<'a> {
     /// Rule DA collectors of the `if`/`switch` statements being walked
     /// (module, local, function body, node): `narrow::Gen::def_assign_begin`.
     pub(crate) def_collect: Vec<(u32, u32, FnIdx, NodeId)>,
+    /// The one argument of the `new Array(x)` being walked is never a
+    /// Number (`Gen::expr_construct`, `never_number`): taken by
+    /// `new_builtin`.
+    pub(crate) new_array_elem: bool,
     /// In-bounds index stores (`gen/in_bounds.rs`).
     pub(crate) in_bounds: in_bounds::InBounds,
     /// The function body being walked and its locals a guard may narrow
@@ -491,6 +496,9 @@ pub struct Gen<'a> {
     /// rule, a copy, a store, a call argument); any other is a
     /// sign-observing use (`gen/zero_sign.rs`). Taken by `expr`.
     pub zs_ok: bool,
+    /// BOOLVAL (`gen/bool_value.rs`): the operand node of the `typeof`
+    /// `expr` walked last; a compare of it with "undefined" takes it.
+    pub(crate) typeof_operand: Option<NodeId>,
     /// The compound `o.k op= v` read being walked (13.15.3 step 2): the
     /// PropertySet's value's `PropertyGet` of the same key at the store's
     /// offset. It is the compound's `UpdateGet` site, not a read site.
@@ -886,6 +894,7 @@ impl<'a> Gen<'a> {
             code_unit_arg: false,
             narrow: Vec::new(),
             def_collect: Vec::new(),
+            new_array_elem: false,
             in_bounds: Default::default(),
             narrow_scope: None,
             narrow_consts: Default::default(),
@@ -942,6 +951,7 @@ impl<'a> Gen<'a> {
             name_folds: true,
             leaving_writes: true,
             zs_ok: false,
+            typeof_operand: None,
             compound_get: None,
             leaving_write_sabotage: false,
             jumps: 0,

@@ -211,7 +211,11 @@ fn require_registry(this: f64, method: &str) {
 }
 
 /// FinalizationRegistry.prototype.register(target, heldValue, unregisterToken).
-fn register(this: f64, target: f64, held: f64, token: f64) -> f64 {
+/// Named apart from the other runtime `register` functions: the identity audit
+/// (perry-runtime-manifest realm_identity_audit) follows calls by name, and a bare
+/// `register` made every `X::new -> .register(..)` path look like it reached this
+/// SameValue check.
+fn finalization_registry_register(this: f64, target: f64, held: f64, token: f64) -> f64 {
     require_registry(this, "register");
     if !can_be_held_weakly(target) {
         type_error("FinalizationRegistry.prototype.register: invalid target");
@@ -248,7 +252,7 @@ fn register(this: f64, target: f64, held: f64, token: f64) -> f64 {
 }
 
 /// FinalizationRegistry.prototype.unregister(unregisterToken).
-fn unregister(this: f64, token: f64) -> f64 {
+fn finalization_registry_unregister(this: f64, token: f64) -> f64 {
     require_registry(this, "unregister");
     if !can_be_held_weakly(token) {
         invalid_token(token);
@@ -333,17 +337,11 @@ pub extern "C" fn perry_host_finalization_registry_cleanup_v1(registry: u64) -> 
     field(r, F_CLEANUP).to_bits()
 }
 
-extern "C" fn register_thunk(
-    _c: *const ClosureHeader,
-    this: JsThis,
-    target: f64,
-    held: f64,
-    token: f64,
-) -> f64 {
-    register(this.as_f64(), target, held, token)
+extern "C" fn register_thunk(_c: *const ClosureHeader, this: JsThis, target: f64, held: f64, token: f64) -> f64 {
+    finalization_registry_register(this.as_f64(), target, held, token)
 }
 extern "C" fn unregister_thunk(_c: *const ClosureHeader, this: JsThis, token: f64) -> f64 {
-    unregister(this.as_f64(), token)
+    finalization_registry_unregister(this.as_f64(), token)
 }
 fn methods() -> [(&'static str, &'static JsFunctionInfo, u32); 2] {
     unsafe {

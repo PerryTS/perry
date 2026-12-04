@@ -364,3 +364,63 @@ pub(crate) fn install_dataview_proto_methods(proto_obj: *mut ObjectHeader) {
         }
     }
 }
+
+/// The reflectable `DataView.prototype` accessor getters of a native-host
+/// realm (binary factory kind 3), as `(name, info)`. One static info per
+/// getter: the host binary intrinsics authenticate calls by these pointers.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_dataview_accessors(
+) -> [(&'static str, &'static crate::closure::JsFunctionInfo); 3] {
+    const FLAGS: u32 =
+        crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
+    unsafe {
+        [
+            ("buffer", &*crate::fn_info!(dataview_buffer_getter_thunk, 0; with_declared(0), with_flags(FLAGS))),
+            ("byteLength", &*crate::fn_info!(dataview_byte_length_getter_thunk, 0; with_declared(0), with_flags(FLAGS))),
+            ("byteOffset", &*crate::fn_info!(dataview_byte_offset_getter_thunk, 0; with_declared(0), with_flags(FLAGS))),
+        ]
+    }
+}
+
+/// Every `DataView.prototype` get/set method of a native-host realm as
+/// `(name, spec length, info)`: get* take `(byteOffset, ...rest)`, set* take
+/// `(byteOffset, value, ...rest)`; `littleEndian` is the first rest element.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_dataview_methods(
+) -> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 22] {
+    use crate::closure::{FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT};
+    macro_rules! get {
+        ($name:literal, $f:ident) => {
+            ($name, 1, unsafe { &*crate::fn_info!($f, 2; with_rest(1), with_flags(FN_BUILTIN | FN_NON_CONSTRUCTOR | FN_STRICT)) })
+        };
+    }
+    macro_rules! set {
+        ($name:literal, $f:ident) => {
+            ($name, 2, unsafe { &*crate::fn_info!($f, 3; with_rest(2), with_flags(FN_BUILTIN | FN_NON_CONSTRUCTOR | FN_STRICT)) })
+        };
+    }
+    [
+        get!("getInt8", dv_get_int8),
+        get!("getUint8", dv_get_uint8),
+        get!("getInt16", dv_get_int16),
+        get!("getUint16", dv_get_uint16),
+        get!("getInt32", dv_get_int32),
+        get!("getUint32", dv_get_uint32),
+        get!("getFloat16", dv_get_float16),
+        get!("getFloat32", dv_get_float32),
+        get!("getFloat64", dv_get_float64),
+        get!("getBigInt64", dv_get_bigint64),
+        get!("getBigUint64", dv_get_biguint64),
+        set!("setInt8", dv_set_int8),
+        set!("setUint8", dv_set_uint8),
+        set!("setInt16", dv_set_int16),
+        set!("setUint16", dv_set_uint16),
+        set!("setInt32", dv_set_int32),
+        set!("setUint32", dv_set_uint32),
+        set!("setFloat16", dv_set_float16),
+        set!("setFloat32", dv_set_float32),
+        set!("setFloat64", dv_set_float64),
+        set!("setBigInt64", dv_set_bigint64),
+        set!("setBigUint64", dv_set_biguint64),
+    ]
+}

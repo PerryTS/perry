@@ -279,8 +279,11 @@ fn anonymous_native_keeps_its_model() {
 fn direct_namespace_form_retains_hir_dispatch() {
     // member_tail.rs:129 collapses direct static-call receivers to the
     // intrinsic sentinel; an undescribed receiver keeps today's path.
-    check("Math.zzNoSuchMember(o);", false);
-    check("Object.zzNoSuchMember(o);", false);
+    // Neither declares the member and nothing writes it (interpreted code
+    // writes no builtin, owner 2026-11-29): the call throws, `o` reaches no
+    // code.
+    check("Math.zzNoSuchMember(o);", true);
+    check("Object.zzNoSuchMember(o);", true);
 }
 
 #[test]

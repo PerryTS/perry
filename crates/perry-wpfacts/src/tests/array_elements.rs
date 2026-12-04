@@ -61,6 +61,34 @@ fn holds(pf: &ProgramFacts, key: &str, want: &[&str]) {
     }
 }
 
+/// `holds` for a read of a `Vec` slot. The store is born `new Array(4)`,
+/// whose indices are holes until `append` writes them (ECMA-262 23.1.1.1:
+/// ArrayCreate(len) defines no element), so the read may be `undefined`,
+/// and the member read on it throws (the `undefined (TypeError)` arm).
+/// Whether `append` wrote the index before the read is a relation between
+/// `n` and the index over the order of calls, which the flow-insensitive
+/// model does not track: a precision gap, not a wrong value.
+fn holds_or_hole(pf: &ProgramFacts, key: &str, want: &[&str]) {
+    for s in sites(pf, key) {
+        let mut w: Vec<String> = want.iter().map(|x| format!("t.ts:{x}")).collect();
+        w.sort();
+        let mut got: Vec<String> = s
+            .receivers
+            .iter()
+            .filter(|r| r.as_str() != "primitive:undefined (TypeError)")
+            .cloned()
+            .collect();
+        got.sort();
+        assert!(
+            !s.top && got == w,
+            "{key}: {:?} top={} want {w:?}\n{}",
+            s.receivers,
+            s.top,
+            pf.dump_text()
+        );
+    }
+}
+
 #[test]
 fn a_container_store_born_in_a_method_is_per_container() {
     let pf = facts(&format!(
@@ -70,8 +98,8 @@ fn a_container_store_born_in_a_method_is_per_container() {
         const vc = new Vec(); vc.append(\"xy\".charAt(0));
         console.log(va.at(0).a, vb.at(0).b, vc.at(0));"
     ));
-    holds(&pf, "a", &["A"]);
-    holds(&pf, "b", &["B"]);
+    holds_or_hole(&pf, "a", &["A"]);
+    holds_or_hole(&pf, "b", &["B"]);
     let a = tmpl(&pf, "A");
     assert!(a.escape.is_none() && a.hard.is_none(), "{}", pf.dump_text());
 }
@@ -88,8 +116,8 @@ fn nested_containers_keep_their_elements_apart() {
         ba.forEach((x: any) => console.log(x.a));
         bb.forEach((y: any) => console.log(y.b));"
     ));
-    holds(&pf, "a", &["A"]);
-    holds(&pf, "b", &["B"]);
+    holds_or_hole(&pf, "a", &["A"]);
+    holds_or_hole(&pf, "b", &["B"]);
 }
 
 #[test]
@@ -109,11 +137,13 @@ fn a_method_call_on_an_element_of_a_vector_of_vectors_is_proven() {
         }});
         console.log(words.at(0));"
     ));
-    let hit = sites(&pf, "hit");
-    for s in hit {
-        assert_eq!(s.verdict, Verdict::T0Mono, "{}", pf.dump_text());
+    // `r.at(i)` may read a hole of the store (`holds_or_hole`): the call
+    // is proven over M and the throwing `undefined` arm, a set of two.
+    holds_or_hole(&pf, "hit", &["M"]);
+    for s in sites(&pf, "hit") {
+        assert_eq!(s.verdict, Verdict::T0Set, "{}", pf.dump_text());
     }
-    holds(&pf, "p", &["M"]);
+    holds_or_hole(&pf, "p", &["M"]);
     let m = tmpl(&pf, "M");
     assert!(m.escape.is_none(), "{}", pf.dump_text());
 }
@@ -133,8 +163,8 @@ fn a_shared_container_holds_what_every_alias_put_in() {
         vb.append(new B());
         console.log(va.at(0).a, vb.at(0).b);"
     ));
-    holds(&pf, "a", &["A", "C"]);
-    holds(&pf, "b", &["B", "C"]);
+    holds_or_hole(&pf, "a", &["A", "C"]);
+    holds_or_hole(&pf, "b", &["B", "C"]);
 }
 
 #[test]

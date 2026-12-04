@@ -1911,28 +1911,27 @@ impl Model {
             }
             let c = self.atoms[a as usize].clone();
             // Rule CONST-AND-PARTS, ECMA-262 13.15.3: `c + r` with every
-            // part of ToString(r) known is `X·(c t)` per constant part (X
+            // part of ToString(r) known is `c X t` per constant part (X
             // free of every ASCII character: a superset of `c t` alone) and
             // `c X s` per exclusion entry, each keeping what that part
             // excludes. A prefix entry `c t` or `c` would lose it (`'' +
             // '.'` is `.`, and `. + r` must still exclude what r excludes).
             // Both read back as exclusion entries (`atom_excl` folds `c`
-            // into the head), so no prefix grows; on the left they are rule
-            // M8's (`excl_plus`), so loops end.
+            // into the head) and keep `c` as their prefix (`atom_prefix`:
+            // a key that begins with `c` names only the keys of glob `c*`,
+            // `entry_key_shape`); with `c` empty `X t`. On the left they are
+            // rule PREFIX-AND-FREE's (`c` stays, only (E, s) grows as in
+            // rule M8) or M8's (`excl_plus`), so no prefix grows and loops
+            // end.
             if let (false, Some(ps)) = (trunc, rparts.as_ref()) {
                 gated |= rgated;
                 for b in ps {
                     let at = match b {
-                        Ok(t) => {
-                            let p = format!("{c}{t}");
-                            if p.is_empty() {
-                                return (STRS_TOP, false);
-                            }
-                            match self.excl_atom(!0, &p) {
-                                Some(at) => at,
-                                None => return (STRS_TOP, false),
-                            }
-                        }
+                        Ok(t) if !c.is_empty() => self.pfx_excl_atom(&c, !0, t),
+                        Ok(t) => match self.excl_atom(!0, t).filter(|_| !t.is_empty()) {
+                            Some(at) => at,
+                            None => return (STRS_TOP, false),
+                        },
                         Err((e, s2)) => self.pfx_excl_atom(&c, *e, s2),
                     };
                     out.push(at);

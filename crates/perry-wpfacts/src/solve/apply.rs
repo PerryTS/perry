@@ -34,6 +34,7 @@ impl Model {
             | Cons::CjsPublish { .. }
             | Cons::LenIndex { .. }
             | Cons::LenPermuted { .. }
+            | Cons::CopyLen { .. }
             | Cons::IndexHole { .. }
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept { .. }

@@ -441,6 +441,16 @@ impl Model {
         r
     }
 
+    /// The reason of a contract escape that happens only beside foreign code
+    /// (the member called may be unknown code's replacement); there, as
+    /// every contract escape, it hands the value to code that may write it
+    /// under any key (`writes_any`).
+    pub fn foreign_only_reason(&mut self, s: &str) -> u32 {
+        let r = self.contract_reason(s);
+        self.foreign_only_reasons.insert(r);
+        r
+    }
+
     /// Does an escape with `reason` hand the value to code that may write
     /// it beyond a contract? Every escape whose reason no builtin contract
     /// states (`contract_reason`) does, and every escape beside foreign code.

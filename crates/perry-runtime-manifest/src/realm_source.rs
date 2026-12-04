@@ -1167,6 +1167,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         |module, key| dispatch_arm(&sources, module, key),
         |module, key| construct_arm(&sources, module, key),
     )?;
+    crate::realm_layouts::resolve_born(&mut all)?;
     native::resolve_receivers(&mut all, &native_receivers)?;
     derive::finish(&mut all)?;
     exports.link(&mut all)?;

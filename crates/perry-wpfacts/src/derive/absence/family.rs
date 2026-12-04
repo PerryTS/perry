@@ -70,7 +70,7 @@ pub(in crate::derive) fn family_absent_why(
     a: Atom,
 ) -> Result<(), String> {
     use crate::builtins::NativeFamily as F;
-    if (key == "length" && !matches!(fam, F::Num | F::Bool))
+    if (key == "length" && !matches!(fam, F::Num | F::Bool | F::BigInt))
         || key == "__proto__"
         || key.starts_with(|c: char| c.is_ascii_digit() || c == '-')
         || matches!(key, "Infinity" | "NaN")
@@ -103,18 +103,19 @@ pub(in crate::derive) fn prim_absent(
     prim: u16,
 ) -> Option<Vec<String>> {
     use crate::builtins::NativeFamily as F;
-    use crate::model::prim::{BOOL, NUM, STR};
+    use crate::model::prim::{BIGINT, BOOL, NUM, STR};
     if !toks.iter().all(|&t| m.closed_marker(t)) {
         return None;
     }
     let (rest, mut receivers) = nullish_arms(m, toks, prim).unwrap_or((prim, Vec::new()));
-    if rest == 0 || rest & !(STR | NUM | BOOL) != 0 {
+    if rest == 0 || rest & !(STR | NUM | BOOL | BIGINT) != 0 {
         return None;
     }
     for (bit, fam, name) in [
         (STR, F::Str, "primitive:string"),
         (NUM, F::Num, "primitive:number"),
         (BOOL, F::Bool, "primitive:boolean"),
+        (BIGINT, F::BigInt, "primitive:bigint"),
     ] {
         if rest & bit == 0 {
             continue;
@@ -177,7 +178,7 @@ pub(in crate::derive) fn native_own_free(
                 && !m.hard.contains_key(&t)
                 && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
         }
-        NativeFamily::Str | NativeFamily::Num | NativeFamily::Bool => true,
+        NativeFamily::Str | NativeFamily::Num | NativeFamily::Bool | NativeFamily::BigInt => true,
         // `__proto__` (or a computed key that may be it) stored into it.
         NativeFamily::Array if m.super_relink.contains(&t) => false,
         NativeFamily::Array => match m.fields.get(&(t, a)) {

@@ -25,7 +25,11 @@ fn verdict(src: &str, marker: &str, key: &str, proven: bool) {
 }
 
 fn effect(f: &str, alias: &str, change: &str, call: &str, proven: bool) {
-    let src = format!(
+    verdict(&effect_src(f, alias, change, call), "// OBSERVE", "field", proven);
+}
+
+fn effect_src(f: &str, alias: &str, change: &str, call: &str) -> String {
+    format!(
         r#"
 declare function external(x: any): void;
 const o: any = {{ field: 1 }};
@@ -36,8 +40,7 @@ const alias: any = {alias};
 {call}
 console.log(o.field); // OBSERVE
 "#
-    );
-    verdict(&src, "// OBSERVE", "field", proven);
+    )
 }
 
 fn prototypes(f: &str, alias: &str, proven: bool) {
@@ -193,13 +196,10 @@ fn anonymous_native_getter_and_exposure_reach_identified_values() {
             "f.zap(o);",
             false,
         );
-        effect(
-            f,
-            "[1][process.argv[2] ?? 'map']",
-            "external(alias);",
-            "f.zap(o);",
-            false,
-        );
+        // `external` is the unseen module's: a declared function alone
+        // runs no code (owner 2026-11-29).
+        let src = effect_src(f, "[1][process.argv[2] ?? 'map']", "external(alias);", "f.zap(o);");
+        verdict(&unseen(&src), "// OBSERVE", "field", false);
     }
 }
 
@@ -651,7 +651,18 @@ fn inherited_namespace_function_values_keep_distinct_identities() {
             console.log(a.cache.field); // INHERITED-DIFFERENT
         "#
         );
-        verdict(&src, "// INHERITED-DIFFERENT", "field", false);
+        // Two functions: `a.cache` is `undefined`, so the read throws
+        // (one shared identity would read `1`).
+        let end = src.find("// INHERITED-DIFFERENT").unwrap();
+        let start = src[..end].rfind('\n').map_or(0, |n| n + 1) as u32;
+        let pf = facts(&src);
+        let v: Vec<_> = pf
+            .sites
+            .iter()
+            .filter(|s| !s.is_call && s.key == "field" && (start..end as u32).contains(&s.byte_offset))
+            .map(|s| s.verdict.clone())
+            .collect();
+        assert_eq!(v, vec![Verdict::Throws], "{holder}");
     }
 }
 

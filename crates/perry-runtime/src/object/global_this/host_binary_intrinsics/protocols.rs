@@ -86,10 +86,19 @@ fn construct(ctor: f64, args: &[f64]) -> f64 {
         )
     }
 }
+/// TypedArrayCreate's ValidateTypedArray: any element type (Uint8Array is
+/// family 15, the other brands 45..=55), not detached, in bounds.
+fn is_valid_typed_array(value: f64) -> bool {
+    family(value).is_some_and(|f| f == 15 || super::is_typed_brand_family(f))
+        && !crate::buffer::is_detached_buffer(raw(value))
+        && !unsafe { crate::buffer::store::out_of_bounds(raw(value)) }
+}
 fn create(ctor: f64, args: &[f64], minimum: usize) -> f64 {
     let scope = RuntimeHandleScope::new();
     let result = scope.root_nanbox_f64(construct(ctor, args));
-    validate(result.get_nanbox_f64(), 15);
+    if !is_valid_typed_array(result.get_nanbox_f64()) {
+        fail(b"TypedArray.from/of constructor did not return a TypedArray")
+    }
     if count(result.get_nanbox_f64()) < minimum {
         fail(b"TypedArray constructor returned insufficient storage")
     }
@@ -140,7 +149,7 @@ pub(super) extern "C" fn array_buffer_slice(
     }
     result.get_nanbox_f64()
 }
-pub(super) extern "C" fn typed_from(
+pub(crate) extern "C" fn typed_from(
     _closure: *const ClosureHeader,
     this: JsThis,
     source: f64,
@@ -207,7 +216,7 @@ pub(super) extern "C" fn typed_from(
     }
     result.get_nanbox_f64()
 }
-pub(super) extern "C" fn typed_of(_closure: *const ClosureHeader, this: JsThis, rest: f64) -> f64 {
+pub(crate) extern "C" fn typed_of(_closure: *const ClosureHeader, this: JsThis, rest: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let ctor = scope.root_nanbox_f64(this.as_f64());
     let rest = scope.root_nanbox_f64(rest);
@@ -264,6 +273,11 @@ pub(super) fn dispatch(
             | "set"
     );
     if !recognized {
+        return None;
+    }
+    // These native algorithms are Uint8Array's (ToNumber + uint8 stores). The
+    // other element types keep the shared runtime's per-kind implementations.
+    if family(this.as_f64()).is_some_and(super::is_typed_brand_family) {
         return None;
     }
     let scope = RuntimeHandleScope::new();

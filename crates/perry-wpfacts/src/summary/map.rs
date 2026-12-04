@@ -60,6 +60,7 @@ pub fn map_cons(
         Meta { op, reason } => Meta { op, reason },
         LenIndex { lo, hi } => LenIndex { lo, hi },
         LenPermuted { t } => LenPermuted { t },
+        CopyLen { out } => CopyLen { out },
         ClassBindingGet { dst } => ClassBindingGet { dst: n(dst) },
         ClassBindingSet { src } => ClassBindingSet { src: n(src) },
         CjsPublish { dst } => CjsPublish { dst: n(dst) },

@@ -90,44 +90,44 @@ impl Prov {
         if counted.is_some() && counted != only {
             stop = STOP_NONE;
         }
-        let why =
-            (stop != STOP_NONE || env("PERRY_FACTS_WHY").as_deref() == Some("1")).then(|| {
-                let solve = counted.unwrap_or_else(|| {
-                    SOLVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
-                });
-                let sel = parse_sel();
-                let mut sel_nodes: crate::pts::FxHashMap<NodeId, usize> = Default::default();
-                for (i, x) in sel.iter().enumerate() {
-                    if let Some(n) = x.node {
-                        sel_nodes.insert(n, i);
-                        eprintln!("WHY select n{n} solve={solve} sel={} by=id", x.raw);
-                    }
+        let why_rec = (stop != STOP_NONE
+            || env("PERRY_FACTS_WHY").as_deref() == Some("1"))
+        .then(|| {
+            let solve = counted
+                .unwrap_or_else(|| SOLVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+            let sel = parse_sel();
+            let mut sel_nodes: crate::pts::FxHashMap<NodeId, usize> = Default::default();
+            for (i, x) in sel.iter().enumerate() {
+                if let Some(n) = x.node {
+                    sel_nodes.insert(n, i);
+                    eprintln!("WHY select n{n} solve={solve} sel={} by=id", x.raw);
                 }
-                WhyRec {
-                    solve,
-                    stop,
-                    held: false,
-                    realm_done: false,
-                    src_seen: Default::default(),
-                    wide_done: false,
-                    pending: None,
-                    first: Default::default(),
-                    by_node: Default::default(),
-                    mods: mods(),
-                    sel,
-                    sel_nodes,
-                    sel_checked: Default::default(),
-                    mints: Default::default(),
-                    implicit_by: Default::default(),
-                    arrive: env("PERRY_FACTS_WHY_ARRIVE").as_deref() == Some("1"),
-                }
-            });
-        if out.is_none() && why.is_none() {
+            }
+            WhyRec {
+                solve,
+                stop,
+                held: false,
+                realm_done: false,
+                src_seen: Default::default(),
+                wide_done: false,
+                pending: None,
+                first: Default::default(),
+                by_node: Default::default(),
+                mods: mods(),
+                sel,
+                sel_nodes,
+                sel_checked: Default::default(),
+                mints: Default::default(),
+                implicit_by: Default::default(),
+                arrive: env("PERRY_FACTS_WHY_ARRIVE").as_deref() == Some("1"),
+            }
+        });
+        if out.is_none() && why_rec.is_none() {
             return None;
         }
         Some(Box::new(Prov {
             out,
-            why,
+            why: why_rec,
             edges: Default::default(),
             lines: 0,
             in_tok: 0,

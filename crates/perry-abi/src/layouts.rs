@@ -484,7 +484,7 @@ pub fn realm_own_member_slot(key: &str) -> Option<u32> {
 
 /// Rows of [`NATIVE_LAYOUT_DESCRIPTORS`] that no runtime layout declares:
 /// kept so that no other runtime word moves (DESIGN §3.2 item 3).
-pub const NATIVE_LAYOUT_RESERVED: &[&str] = &["CJS_MODULE_RECORD"];
+pub const NATIVE_LAYOUT_RESERVED: &[&str] = &["CJS_MODULE_RECORD", "RECORD_F28_0", "RECORD_F3_0"];
 
 /// Union of native descriptor names across target/cfg variants, sorted.
 /// Rows 0..9 are intrinsic functions; rows 9 and 10 are weak collections.
