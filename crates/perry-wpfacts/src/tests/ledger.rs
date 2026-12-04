@@ -128,6 +128,11 @@ fn every_seed_text_has_a_cause() {
             }
         }
         for lit in seeds {
+            // `{} ...`, `{:?}`: a text built around another seed's reason
+            // or value (the `unksrc` diagnostics), checked as itself.
+            if lit.starts_with('{') && !lit.starts_with("{UNMODELED_OPERAND}") {
+                continue;
+            }
             // Verdict texts (`escape: {e}`) are checked by the verdict test.
             if ["escape: ", "hard: ", "chain: "]
                 .iter()
@@ -229,6 +234,12 @@ fn every_verdict_reason_has_a_cause() {
             .iter()
             .any(|p| lit.starts_with(p));
         if !reason {
+            continue;
+        }
+        // A composite whose cause is its parts' (`store: {w}`,
+        // `{why} (escape: {e})`): the parts are literals checked here on
+        // their own.
+        if lit.strip_prefix("store: ").unwrap_or(lit).starts_with('{') {
             continue;
         }
         n += 1;
