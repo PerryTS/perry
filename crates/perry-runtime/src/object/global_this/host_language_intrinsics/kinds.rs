@@ -76,13 +76,15 @@ pub(super) fn construct(identity: Identity, target: f64, args: &[f64]) -> Option
                 target.get_nanbox_f64(),
                 WEAKREF_FAMILY,
             ));
-            crate::object::prototype_chain::object_set_static_prototype(
-                weakref.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
-                prototype.get_nanbox_u64(),
-            );
-            Some(crate::value::js_nanbox_pointer(
-                weakref.get_raw_mut_ptr::<crate::ObjectHeader>() as i64,
-            ))
+            weakref.with_mut_ptr::<crate::ObjectHeader, _>(|p| {
+                crate::object::prototype_chain::object_set_static_prototype(
+                    p as usize,
+                    prototype.get_nanbox_u64(),
+                )
+            });
+            Some(weakref.with_mut_ptr::<crate::ObjectHeader, _>(|p| {
+                crate::value::js_nanbox_pointer(p as i64)
+            }))
         }
         _ => None,
     }

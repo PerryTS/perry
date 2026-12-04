@@ -322,15 +322,19 @@ pub(crate) fn native_boolean_object(value: bool, prototype: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let prototype = scope.root_nanbox_f64(prototype);
     let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_BOOLEAN, 0));
-    register_boxed_primitive_payload(
-        object.get_raw_mut_ptr(),
-        f64::from_bits(crate::value::JSValue::bool(value).bits()),
-    );
-    crate::object::prototype_chain::object_set_static_prototype(
-        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
-        prototype.get_nanbox_u64(),
-    );
-    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64)
+    object.with_mut_ptr(|p| {
+        register_boxed_primitive_payload(
+            p,
+            f64::from_bits(crate::value::JSValue::bool(value).bits()),
+        )
+    });
+    object.with_mut_ptr::<crate::ObjectHeader, _>(|p| {
+        crate::object::prototype_chain::object_set_static_prototype(
+            p as usize,
+            prototype.get_nanbox_u64(),
+        )
+    });
+    object.with_mut_ptr::<crate::ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64))
 }
 
 /// Native String birth after argument conversion and newTarget prototype Get.
