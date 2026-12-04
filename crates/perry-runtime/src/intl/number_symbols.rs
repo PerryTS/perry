@@ -18,17 +18,29 @@ pub(crate) struct NumberSymbols {
 }
 
 /// Symbols for `locale` in `numbering_system` (the resolved `nu`, e.g. `latn`).
-/// Loads the numbering-system-specific record first (`ar-EG` in `latn` uses
-/// `,` `.` and U+200E-prefixed minus, not the Arabic-script defaults) and falls
-/// back to the locale's default record, as ICU's DecimalFormatter does (a
-/// locale whose default system is `latn` has no separate `latn` record).
+/// The locale's default record serves its own system. Another system takes
+/// the locale's record for it (`ar-EG` in `latn` uses `,` `.` and a
+/// U+200E-prefixed minus), else the locale's `latn` symbols, as ICU4C's
+/// DecimalFormatSymbols does (`ar-EG` in `deva` uses `,` `.`, not `٬` `٫`).
 pub(crate) fn symbols(locale: &str, numbering_system: &str) -> Option<NumberSymbols> {
     let locale: Locale = locale.parse().ok()?;
     let data_locale = DataLocale::from(&locale);
-    let response = DataMarkerAttributes::try_from_str(numbering_system)
-        .ok()
-        .and_then(|attributes| load(&data_locale, Some(attributes)))
-        .or_else(|| load(&data_locale, None))?;
+    let default = load(&data_locale, None)?;
+    let attributed = |nu: &str| {
+        DataMarkerAttributes::try_from_str(nu)
+            .ok()
+            .and_then(|attributes| load(&data_locale, Some(attributes)))
+    };
+    let default_nu = default.payload.get().strings.numsys();
+    let response = if default_nu == numbering_system {
+        default
+    } else if let Some(response) = attributed(numbering_system) {
+        response
+    } else if default_nu == "latn" {
+        default
+    } else {
+        attributed("latn").unwrap_or(default)
+    };
     let data = &response.payload.get().strings;
     Some(NumberSymbols {
         group: data.grouping_separator().to_string(),
@@ -108,6 +120,9 @@ mod tests {
         assert_eq!(default_numbering_system("ar-EG").as_deref(), Some("arab"));
         assert_eq!(default_numbering_system("bn-BD").as_deref(), Some("beng"));
         assert_eq!(default_numbering_system("de-CH").as_deref(), Some("latn"));
+        let deva = symbols("ar-EG", "deva").unwrap();
+        assert_eq!((deva.group.as_str(), deva.decimal.as_str()), (",", "."));
+        assert_eq!(symbols("de-CH", "thai").unwrap().group, "'");
         let arab = symbols("ar-EG", "arab").unwrap();
         assert_eq!(
             (arab.group.as_str(), arab.decimal.as_str()),
