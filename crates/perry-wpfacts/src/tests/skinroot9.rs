@@ -51,6 +51,11 @@ fn prog(body: &str, pre: &str) -> String {
     )
 }
 
+// Decision 217 runs the legacy setter for a key known to name it. The
+// non-callable value distinguishes the copied source from this evidence.
+const ENUM_PROTO: &str =
+    "Object.defineProperty(other, '__proto__', {value: 0, enumerable: true});";
+
 /// The same key local in the read and the store: the prototype given
 /// to dst is `src["__proto__"]` (a JSON value, or an enumerable member
 /// named `__proto__` on the chain; `other` has none): never g or P, so
@@ -70,12 +75,15 @@ fn skinroot9_same_key_via_local() {
     assert!(!k.top && k.funcs == 0, "{k:?}\n{}", pf.dump_text());
 }
 
-/// Stays: a different key (k2 may be "__proto__" while name is "f"): the
+/// Stays: a different key (name can be "__proto__" while k2 is "f"): the
 /// value is `src[k2]`, any member of the chain: g may become the
 /// prototype, `dst.tag` may be h.
 #[test]
 fn keep_skinroot9_different_key_stays_wide() {
-    let pf = whole(&prog("dst[name] = src[k2];", ""));
+    let body = "dst[name] = src[k2];";
+    let unnamed = kept(&whole(&prog(body, "")));
+    assert!(!unnamed.top && unnamed.funcs == 0, "{unnamed:?}");
+    let pf = whole(&prog(body, ENUM_PROTO));
     let k = kept(&pf);
     assert!(k.top || k.funcs >= 1, "{k:?}\n{}", pf.dump_text());
 }
@@ -105,10 +113,14 @@ fn keep_skinroot9_enumerable_proto_named_member() {
 /// "__proto__": g may become dst's prototype.
 #[test]
 fn keep_skinroot11_key_rewritten_between() {
-    let pf = whole(
-        &prog("const v = src[name]; name = k2; dst[name] = v;", "")
-            .replace("for (const name in src)", "for (let name in src)"),
-    );
+    let src = prog("const v = src[name]; name = k2; dst[name] = v;", "")
+        .replace("for (const name in src)", "for (let name in src)");
+    let unnamed = kept(&whole(&src));
+    assert!(!unnamed.top && unnamed.funcs == 0, "{unnamed:?}");
+    let pf = whole(&src.replace(
+        "const k2: any = process.argv[4];",
+        "const k2: any = process.argv[4] ? '__proto__' : 'f';",
+    ));
     let k = kept(&pf);
     assert!(k.top || k.funcs >= 1, "{k:?}\n{}", pf.dump_text());
 }
@@ -129,10 +141,10 @@ fn keep_skinroot11_object_key_stays_wide() {
 /// value is not only `src[name]`.
 #[test]
 fn keep_skinroot11_value_two_versions() {
-    let pf = whole(&prog(
-        "let v = src[name]; if (k2) v = g; dst[name] = v;",
-        "",
-    ));
+    let body = "let v = src[name]; if (k2) v = g; dst[name] = v;";
+    let unnamed = kept(&whole(&prog(body, "")));
+    assert!(!unnamed.top && unnamed.funcs == 0, "{unnamed:?}");
+    let pf = whole(&prog(body, ENUM_PROTO));
     let k = kept(&pf);
     assert!(k.top || k.funcs >= 1, "{k:?}\n{}", pf.dump_text());
 }
@@ -158,7 +170,14 @@ fn keep_skinroot13_array_ordinary_read_keeps_accessor() {
 /// and src's prototype `other` may become dst's.
 #[test]
 fn keep_skinroot13_forin_path_gate_open_is_wide() {
-    let body = prog("dst[name] = o.s[name];", "const o: any = { s: src };")
+    let unnamed = prog("dst[name] = o.s[name];", "const o: any = { s: src };")
+        .replace("for (const name in src)", "for (const name in o.s)");
+    for body in [unnamed.clone(), unnamed.replace("dst[name] =", "o.s = o; dst[name] =")] {
+        let k = kept(&whole(&body));
+        assert!(!k.top && k.funcs == 0 && k.objs.is_empty(), "{k:?}");
+    }
+    let pre = format!("{ENUM_PROTO} class Shifted {{}} const o: any = {{ s: src }}; Object.setPrototypeOf(o, new Shifted());");
+    let body = prog("dst[name] = o.s[name];", &pre)
         .replace("for (const name in src)", "for (const name in o.s)");
     let on = kept(&whole(&body));
     let open_body = body.replace("dst[name] = o.s[name];", "o.s = o; dst[name] = o.s[name];");
@@ -183,4 +202,51 @@ fn keep_skinroot13_defined_enumerable_proto_is_given() {
     ));
     let k = kept(&pf);
     assert!(k.top || k.funcs >= 1, "{k:?}\n{}", pf.dump_text());
+}
+
+/// A primitive arm supplies generic String keys. An object arm can supply
+/// a concrete enumerable name even after the generic store was processed.
+#[test]
+fn a_mixed_for_in_subject_keeps_its_enumerable_proto_key() {
+    for enumerable in [false, true] {
+        let pre = format!("const so: any = {{ a: 1 }}; Object.defineProperty(so, '__proto__', {{ value: g, enumerable: {enumerable} }});
+            const subject: any = process.argv.length > 3 ? so : process.argv[4];
+            for (const k in subject) {{ dst[k] = subject[k]; }}");
+        let facts = kept(&whole(&prog("", &pre)));
+        assert!(!facts.top, "{facts:?}");
+        assert_eq!(facts.funcs, usize::from(enumerable), "{facts:?}");
+    }
+}
+
+/// Named own properties on arrays and collections are independent of
+/// their indexed elements and internal entries.
+#[test]
+fn enumerable_named_keys_on_index_and_collection_subjects() {
+    for birth in ["[]", "new Map()"] {
+        for enumerable in [false, true] {
+            let code = format!("const subject: any = {birth};
+                Object.defineProperty(subject, '__proto__', {{ value: g, enumerable: {enumerable} }});
+                for (const k in subject) {{ dst[k] = subject[k]; }}");
+            let facts = kept(&whole(&prog("", &code)));
+            assert!(!facts.top, "{birth} {enumerable}: {facts:?}");
+            assert_eq!(facts.funcs, usize::from(enumerable), "{birth} {enumerable}: {facts:?}");
+        }
+    }
+}
+
+/// Looking up the legacy accessor on a native constructor does not
+/// create an enumerable own property on that constructor.
+#[test]
+fn reading_a_native_function_field_keeps_it_out_of_enumeration() {
+    for enumerable in [false, true] {
+        let pre = format!("const so: any = {{ a: 1 }};
+            Object.defineProperty(so, '__proto__', {{ value: g, enumerable: {enumerable} }});
+            const proto = Object.getPrototypeOf(Object);
+            console.log(proto === Function.prototype);
+            const subject: any = process.argv.length > 3 ? so : Object;
+            for (const k in subject) {{ dst[k] = g; }}");
+        let facts = kept(&whole(&prog("", &pre)));
+        assert!(!facts.top, "{facts:?}");
+        assert_eq!(facts.funcs, usize::from(enumerable), "{facts:?}");
+    }
 }

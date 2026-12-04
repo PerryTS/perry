@@ -106,7 +106,7 @@ pub(crate) fn enum_free_seed(m: &Model, from: Tok) -> bool {
 pub(crate) fn enum_top_written_any(m: &mut Model, of: Tok, dst: NodeId) {
     let star = m.atom(crate::STAR_KEY);
     if !locked_chain_read(m, of, star) {
-        any_written(m, dst);
+        super::super::native_protocol::enumerable_native_read(m, star, dst);
     }
 }
 
@@ -114,9 +114,7 @@ pub(crate) fn enum_top_written_any(m: &mut Model, of: Tok, dst: NodeId) {
 /// built-in object an enumerable-key read reads (`Model::enum_read_tok`):
 /// the opaque answer once the key is written there, a replay before.
 pub(crate) fn enum_top_written(m: &mut Model, a: Atom, dst: NodeId) {
-    if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
-        opaque_member(m, dst);
-    }
+    super::super::native_protocol::enumerable_native_read(m, a, dst);
 }
 
 pub(crate) fn builtin_proto_value(m: &mut Model, ns: Option<BuiltinNs>, dst: NodeId) {

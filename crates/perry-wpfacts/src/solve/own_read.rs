@@ -565,7 +565,6 @@ impl Model {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn enum_key_store(
         &mut self,
-        n: NodeId,
         o: NodeId,
         src: NodeId,
         site: SiteId,
@@ -580,11 +579,9 @@ impl Model {
             self.enum_key_any(o, src, site);
         }
         for &t in toks {
-            // The any-String store of this (o, src) holds every key a name
-            // could add (`enum_key_named`): nothing more to store.
-            if self.enum_key_any_done(o, src, site) {
-                return;
-            }
+            // An unknown String and a known enumerable name give separate
+            // stores. Only a known "__proto__" can invoke the inherited
+            // setter under decision 217.
             let covered = match from {
                 None => self.enum_subject(t),
                 Some(f) => t != TOP && self.enum_link(f, t),
@@ -611,9 +608,13 @@ impl Model {
             }
             if !covered {
                 self.enum_key_any(o, src, site);
-                continue;
+                // Index keys leave an array's enumeration open. Its own
+                // named fields and its prototype still supply concrete keys.
+                if !self.enum_obj(t) && !self.is_elem_array(t) {
+                    continue;
+                }
             }
-            if !self.enum_key_done.insert((n, t, o, src)) {
+            if !self.enum_key_done.insert((t, o, src, site)) {
                 continue;
             }
             self.enum_key_stores
@@ -628,18 +629,28 @@ impl Model {
             {
                 self.enum_key_any(o, src, site);
             }
-            let names = self.field_keys.get(&t).cloned().unwrap_or_default();
-            for a in names {
-                if self.nodes[self.fields[&(t, a)] as usize].enum_key {
-                    self.enum_key_named(o, src, site, a);
+            // Once the generic store is installed, another wildcard cannot
+            // add a constraint. Keep the concrete setter name and its late
+            // field notifications, including those on prototype links.
+            if self.enum_any_stores.contains(&(o, src, site)) {
+                let proto = self.atom("__proto__");
+                if self.fields.get(&(t, proto)).is_some_and(|&f| self.nodes[f as usize].enum_key) {
+                    self.enum_key_named(o, src, site, proto);
                 }
-            }
-            let w = self.enum_key_watch(t);
-            self.cons(w, Cons::EnumKeyAny { o, src, site });
-            if !self.enum_obj(t) {
-                let w = self.node_l("enum-key-top-written");
-                builtins::enum_top_written_any(self, t, w);
+            } else {
+                let names = self.field_keys.get(&t).cloned().unwrap_or_default();
+                for a in names {
+                    if self.nodes[self.fields[&(t, a)] as usize].enum_key {
+                        self.enum_key_named(o, src, site, a);
+                    }
+                }
+                let w = self.enum_key_watch(t);
                 self.cons(w, Cons::EnumKeyAny { o, src, site });
+                if !self.enum_obj(t) {
+                    let w = self.node_l("enum-key-top-written");
+                    builtins::enum_top_written_any(self, t, w);
+                    self.cons(w, Cons::EnumKeyAny { o, src, site });
+                }
             }
             let up = self.proto_node(t);
             self.cons(
@@ -817,11 +828,19 @@ impl Model {
     }
 
     fn enum_key_named(&mut self, o: NodeId, src: NodeId, site: SiteId, a: Atom) {
-        if !self.enum_string_key(a) || self.enum_key_any_done(o, src, site) {
+        if !self.enum_string_key(a) {
+            return;
+        }
+        // The any-String store already carries the ordinary field value.
+        // Decision 217 still requires a separately known setter key.
+        if self.enum_any_stores.contains(&(o, src, site)) && !self.is_proto_key(Key::Named(a)) {
             return;
         }
         if self.atoms[a as usize] == crate::STAR_KEY {
             return self.enum_key_any(o, src, site);
+        }
+        if !self.enum_named_stores.insert((o, src, site, a)) {
+            return;
         }
         self.cons(
             o,
@@ -834,17 +853,9 @@ impl Model {
         );
     }
 
-    /// Did the any-String store of `src` into `o` at `site` run? It writes
-    /// under every String key a for-in yields (ECMA-262 14.7.5.10: String
-    /// keys only), so it holds what any named store of the same value
-    /// would add.
-    fn enum_key_any_done(&self, o: NodeId, src: NodeId, site: SiteId) -> bool {
-        self.enum_key_done.contains(&(o, TOP, src, site as NodeId))
-    }
-
     /// The store of a for-in key no rule names: under any String key.
     pub(super) fn enum_key_any(&mut self, o: NodeId, src: NodeId, site: SiteId) {
-        if self.enum_key_done.insert((o, TOP, src, site as NodeId)) {
+        if self.enum_any_stores.insert((o, src, site)) {
             let key = Key::Any(self.any_string_shape());
             self.cons(
                 o,

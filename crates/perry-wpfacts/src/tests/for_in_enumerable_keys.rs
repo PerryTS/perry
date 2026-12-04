@@ -127,7 +127,10 @@ fn other_reads_keep_the_full_lookup() {
     // The key reassigned in the body.
     let key_w = format!("{R}function copy(): any {{ const t: any = {{}}; const s: any = Object; for (let p in s) {{ p = p + process.argv[2]; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
     // The iterated binding reassigned in the body.
-    let obj_w = format!("{R}function copy(): any {{ const t: any = {{}}; let s: any = Object; for (const p in s) {{ s = Math; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
+    let empty_subject = format!("{R}function copy(): any {{ const t: any = {{}}; let s: any = Object; for (const p in s) {{ s = Math; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
+    assert!(none_builtin(&v(&empty_subject)));
+    // The saved subject lists abs. Reading Math[abs] in the body finds Math.abs.
+    let obj_w = format!("{R}function copy(): any {{ const t: any = {{}}; let s: any = {{ abs: 1 }}; for (const p in s) {{ s = Math; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().abs);\nconsole.log(r.v);\n");
     // An unknown key outside any loop.
     let unk = format!("{R}const r = new R((Object as any)[process.argv[2]]);\nconsole.log(r.v);\n");
     for (name, src) in [

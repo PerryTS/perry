@@ -51,6 +51,7 @@ impl<'a> Gen<'a> {
         accessor: bool,
         own: [Option<NodeId>; 2],
         kn: Option<NodeId>,
+        hidden: bool,
     ) {
         // The key `o` gains (`STAR_KEY`: a computed one), for the chain keys
         // a given prototype holds (`settle_native_given`).
@@ -65,6 +66,9 @@ impl<'a> Gen<'a> {
                 true => u32::MAX,
                 false => self.store_site(fx.module, fx.f, "defineProperty".into(), None, false),
             };
+            if hidden && !accessor {
+                self.m.hidden_data_defines.insert(site);
+            }
             let c = Cons::DefineAnyKey {
                 o,
                 key: kn,
@@ -108,7 +112,11 @@ impl<'a> Gen<'a> {
                 Some(s) => Key::Named(self.m.atom(s)),
                 None => Key::any(),
             };
-            self.store(fx, o, k, v, "defineProperty".into(), None, false);
+            let site = self.store_site(fx.module, fx.f, "defineProperty".into(), None, false);
+            if hidden {
+                self.m.hidden_data_defines.insert(site);
+            }
+            self.m.cons(o, Cons::Store { key: k, src: v, site, region: self.region() });
         }
         let ka = match &key {
             Some(s) => self.m.atom(s),

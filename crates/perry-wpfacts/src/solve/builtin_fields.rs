@@ -73,13 +73,15 @@ impl Model {
             self.accessor_walk(origin, holder, key, act);
             return;
         }
+        // A lookup subscribes to the field. Only a store or an enumerable
+        // definition gives the holder an enumerable own key.
         match act {
             ChainAct::Load(dst, _) => {
                 let n = if self.is_elem_key(key) {
                     self.num_fields(holder)
                 } else {
                     match key {
-                        Key::Named(a) => self.field(holder, a),
+                        Key::Named(a) => self.field_r(holder, a),
                         Key::Any(_) => self.key_fields(holder, key),
                     }
                 };
@@ -90,7 +92,7 @@ impl Model {
                     self.num_fields(holder)
                 } else {
                     match key {
-                        Key::Named(a) => self.field(holder, a),
+                        Key::Named(a) => self.field_r(holder, a),
                         Key::Any(_) => self.key_fields(holder, key),
                     }
                 };

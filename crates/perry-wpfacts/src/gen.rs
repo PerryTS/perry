@@ -588,8 +588,9 @@ pub struct Gen<'a> {
     pub(crate) sf_pair_generic: FxHashMap<(u32, u32), NodeId>,
     /// The generic arm's result of the last namespace pair walked.
     pub(crate) last_ns_generic: Option<NodeId>,
-    /// The for-in bodies being walked: (module, loop variable, key parameter).
-    pub(crate) for_in_key: Vec<(u32, u32, NodeId)>,
+    /// Outlined key loops: module, loop variable, key parameter and, for
+    /// for-in, the local holding the object evaluated at the loop head.
+    pub(crate) for_in_key: Vec<(u32, u32, NodeId, Option<u32>)>,
     /// ENUM1: the for-in loops being walked, outlined or not, whose key and
     /// iterated binding are never written: (module, loop variable, the
     /// local `__forin_obj` copies) (`Gen::enum_read`).
