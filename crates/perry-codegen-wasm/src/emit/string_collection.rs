@@ -165,6 +165,7 @@ impl WasmModuleEmitter {
             "function_value",
             "fn_info",
             "class_set_ctor",
+            "class_set_name",
             "module_namespace",
             "function_set_prototype",
             "closure_this",
@@ -469,6 +470,9 @@ impl WasmModuleEmitter {
         // Collect class names and method/field names
         for class in &module.classes {
             self.intern_string(&class.name);
+            if let Some(display_name) = module.class_display_names.get(&class.id) {
+                self.intern_string(display_name);
+            }
             if let Some(parent) = &class.extends_name {
                 self.intern_string(parent);
             }

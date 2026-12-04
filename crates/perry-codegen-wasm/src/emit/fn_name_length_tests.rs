@@ -88,3 +88,39 @@ console.log(withArgs.length, mk().name === "", mk().length);
         "[work] 2 str 1 [work] 3\n2 true 1"
     );
 }
+
+// A named class expression keeps its own identifier as `.name` (never its outer
+// binding or synthetic registration key), an anonymous class expression keeps its
+// inferred name (or `""` when unassigned), and shadowed class declarations keep
+// their source name. Expected output is Node's.
+#[test]
+fn named_class_expressions_and_shadowed_classes_keep_their_name() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const A = class Named { static tag = 1; };
+const B = class Plain {};
+const Anon = class {};
+const Bare = (0, class {});
+console.log(A.name, B.name, Anon.name, Bare.name === "");
+function make() {
+  const C = class Named { static tag = 1; };
+  const D = class Named {};
+  const E = class Named { static { } };
+  const F = class {};
+  const G = (0, class {});
+  return [C.name, D.name, E.name, F.name, G.name === "", new C().constructor.name].join(" ");
+}
+console.log(make());
+function s1() { class N {} return N.name; }
+function s2() { class N {} return N.name; }
+class N {}
+console.log(N.name, s1(), s2());
+const desc: any = Object.getOwnPropertyDescriptor(A, "name");
+console.log(desc.value, desc.writable, desc.enumerable, desc.configurable);
+try { (A as any)(); } catch (e: any) { console.log(e.name, e.message.includes("Named")); }
+"#
+        ),
+        "Named Plain Anon true\nNamed Named Named F true Named\nN N N\nNamed false false true\nTypeError true"
+    );
+}
