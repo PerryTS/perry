@@ -7,6 +7,22 @@ use std::collections::HashSet;
 
 thread_local! {
     static OWNED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// The realm a test names current: the host records it on every
+    /// allocation as its immutable creation-realm metadata, as a browser
+    /// host records its entered realm (0: none).
+    static CURRENT_REALM: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static CREATION_REALM: RefCell<std::collections::HashMap<usize, u32>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// Name the realm whose code allocates from now on (test host metadata).
+pub(crate) fn enter_test_realm(realm: u32) {
+    CURRENT_REALM.with(|current| current.set(realm));
+}
+
+/// The creation realm the test host recorded for `payload` (0: none).
+pub(crate) fn test_creation_realm(payload: usize) -> u32 {
+    CREATION_REALM.with(|realms| realms.borrow().get(&payload).copied().unwrap_or(0))
 }
 
 unsafe extern "C" fn allocate(size: usize, align: usize, _kind: u8) -> *mut u8 {
@@ -16,6 +32,10 @@ unsafe extern "C" fn allocate(size: usize, align: usize, _kind: u8) -> *mut u8 {
     assert!(!base.is_null());
     let payload = base.add(align);
     OWNED.with(|owned| owned.borrow_mut().insert(payload as usize));
+    let realm = CURRENT_REALM.with(|current| current.get());
+    if realm != 0 {
+        CREATION_REALM.with(|realms| realms.borrow_mut().insert(payload as usize, realm));
+    }
     payload
 }
 unsafe extern "C" fn reallocate(_: *mut u8, _: usize) -> *mut u8 {

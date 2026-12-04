@@ -383,6 +383,21 @@ unsafe fn default_object_prototype_property_value(
     key: *const crate::StringHeader,
 ) -> Option<JSValue> {
     let _guard = object_prototype_lookup_guard()?;
+    // Under a host the default is the receiver's creation realm's
+    // `%Object.prototype%` (the host's allocation metadata), built by the
+    // host with that realm: nothing to bootstrap.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(proto_addr) =
+        crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(receiver_addr)
+    {
+        if proto_addr == 0 {
+            return None;
+        }
+        if let Some(settled) = object_prototype_data_read(proto_addr, receiver_addr, key) {
+            return settled;
+        }
+        return prototype_property_value_with_guard(proto_addr, receiver_addr, key);
+    }
     // The address cache deliberately avoids constructing globalThis on array
     // index-write hot paths. A real inherited Get/HasProperty miss cannot use
     // that shortcut: an unmaterialized Object.prototype still has its methods.

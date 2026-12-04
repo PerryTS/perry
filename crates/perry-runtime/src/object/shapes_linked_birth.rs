@@ -131,7 +131,7 @@ pub(crate) unsafe fn declaration_parent_identity(
     }
     let pid = record.proto_id;
     let parent = if pid == PROTO_ID_DEFAULT {
-        crate::array::object_prototype_addr_if_resolved() as *const crate::object::ObjectHeader
+        crate::object::prototype_chain::realm_default_prototype_addr(obj as usize) as *const crate::object::ObjectHeader
     } else if (PROTO_ID_CLASS..PROTO_ID_MIXED).contains(&pid) {
         let word = crate::object::class_holder_word_selected(pid as u32);
         let value = crate::JSValue::from_bits(word);
