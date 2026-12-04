@@ -1309,6 +1309,7 @@ pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: 
     let key = format!("\0module-init:{:x}", module_init_record_number(guard_addr));
     let outcome = MODULE_PATH_REGISTRY.with(|registry| {
         assert!(registry.register_init(key.clone(), init_addr as usize));
+        registry.note_init_guard(&key, guard_addr as usize);
         registry.require_with(&key, &run_path_initializer)
     });
     #[cfg(perry_gc_instruments)]
@@ -1332,6 +1333,15 @@ pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: 
             }
         }
     }
+}
+
+/// Embedder FFI: forget this heap's guarded module-init records whose guard
+/// global lies in `[begin, end)` (see `PathModuleRegistry::forget_guarded_inits_in`).
+/// Call only after restoring those guards' image state, with no module of
+/// that image running. Returns the number of records forgotten.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_module_registry_forget_guarded_inits_v1(begin: usize, end: usize) -> usize {
+    MODULE_PATH_REGISTRY.with(|registry| registry.forget_guarded_inits_in(begin, end))
 }
 
 fn directory_module_candidates(key: &str) -> Vec<String> {

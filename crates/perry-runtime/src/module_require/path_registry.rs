@@ -44,6 +44,10 @@ struct PathModuleEntry {
     /// partial publication: a reload after `delete require.cache[path]` calls
     /// it. Never a property of any object.
     factory: Option<u64>,
+    /// The address of the generated guard global of a guarded module init
+    /// (`js_run_module_init_guarded`); 0 for every other record. The key
+    /// carries the guard's record number, never its address.
+    guard: usize,
 }
 
 #[derive(Default)]
@@ -161,6 +165,7 @@ impl PathModuleRegistry {
             exports: None,
             status: PathModuleStatus::Registered,
             active_claim: None,
+            guard: 0,
             factory: None,
         });
         entry.init_addr = Some(init_addr);
@@ -185,6 +190,7 @@ impl PathModuleRegistry {
                 exports: None,
                 status: PathModuleStatus::Registered,
                 active_claim: None,
+                guard: 0,
                 factory: None,
             },
         );
@@ -219,6 +225,7 @@ impl PathModuleRegistry {
                     exports: None,
                     status: PathModuleStatus::Registered,
                     active_claim: None,
+                    guard: 0,
                     factory: None,
                 });
                 if matches!(entry.status, PathModuleStatus::Failed(_))
@@ -277,6 +284,7 @@ impl PathModuleRegistry {
                     exports: None,
                     status: PathModuleStatus::Registered,
                     active_claim: None,
+                    guard: 0,
                     factory: None,
                 });
                 if matches!(entry.status, PathModuleStatus::Failed(_))
@@ -313,6 +321,39 @@ impl PathModuleRegistry {
             self.ready.notify_all();
         }
         stored
+    }
+
+    /// Name the guard global of the guarded module init registered as `key`.
+    pub(super) fn note_init_guard(&self, key: &str, guard: usize) {
+        if let Some(entry) = self.lock().entries.get_mut(key) {
+            entry.guard = guard;
+        }
+    }
+
+    /// Forget the evaluation records of guarded module inits whose guard
+    /// global lies in `[begin, end)`. For an embedder that restored an
+    /// image's writable static state (its guards, module globals) and runs
+    /// the image afresh in this heap: a new document of the same page in one
+    /// process. The restored guards evaluate again under fresh record numbers;
+    /// this drops the old records and the exports they keep. A record still
+    /// initializing is kept (that module is running); returns how many
+    /// records were forgotten.
+    pub(super) fn forget_guarded_inits_in(&self, begin: usize, end: usize) -> usize {
+        let mut forgotten = Vec::new();
+        {
+            let mut state = self.lock();
+            state.entries.retain(|key, entry| {
+                let guarded = entry.guard != 0 && begin <= entry.guard && entry.guard < end;
+                let keep = !guarded
+                    || matches!(entry.status, PathModuleStatus::Initializing(_));
+                if !keep {
+                    forgotten.push(key.clone());
+                }
+                keep
+            });
+        }
+        forget_init_addrs(&forgotten);
+        forgotten.len()
     }
 
     pub(super) fn begin_module_boundary(&self) -> u64 {
@@ -646,6 +687,19 @@ fn register_init_addr(key: &str, init_addr: usize) -> bool {
     })
 }
 
+fn forget_init_addrs(keys: &[String]) {
+    if keys.is_empty() {
+        return;
+    }
+    PATH_MODULE_INIT_ADDRS.with(|addrs| {
+        let mut addrs = addrs.borrow_mut();
+        let addrs = std::sync::Arc::make_mut(&mut addrs);
+        for key in keys {
+            addrs.remove(key);
+        }
+    });
+}
+
 fn lookup_init_addr(key: &str) -> Option<usize> {
     PATH_MODULE_INIT_ADDRS.with(|addrs| addrs.borrow().get(key).copied())
 }
@@ -773,6 +827,45 @@ mod path_module_registry_tests {
         }
         assert!(registry.register_final_exports(key.into(), final_value));
         Ok(())
+    }
+
+    #[test]
+    fn forgotten_guarded_init_evaluates_again() {
+        // Keys as js_run_module_init_guarded makes them: the guard's record
+        // number; the guard global's address is noted on the record.
+        let registry = PathModuleRegistry::default();
+        let inside = "\0module-init:1".to_string();
+        let outside = "\0module-init:2".to_string();
+        assert!(registry.register_init(inside.clone(), 41));
+        registry.note_init_guard(&inside, 0x1000);
+        assert!(registry.register_init(outside.clone(), 43));
+        registry.note_init_guard(&outside, 0x3000);
+        let calls = AtomicUsize::new(0);
+        let run = |_: usize| -> Result<(), crate::exception::Caught> {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        for key in [&inside, &outside] {
+            assert!(registry.require_with(key, &run).is_ok());
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        // Initialized records do not run again.
+        assert!(registry.require_with(&inside, &run).is_ok());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        // Forget the guard range [0x1000, 0x2000): only `inside` evaluates
+        // again (a restored guard registers under a fresh record number).
+        assert_eq!(registry.forget_guarded_inits_in(0x1000, 0x2000), 1);
+        assert!(!registry.lock().entries.contains_key(&inside));
+        let again = "\0module-init:3".to_string();
+        assert!(registry.register_init(again.clone(), 41));
+        registry.note_init_guard(&again, 0x1000);
+        assert!(registry.require_with(&again, &run).is_ok());
+        assert!(registry.require_with(&outside, &run).is_ok());
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        // Records without a guard (path-keyed) are never touched.
+        assert!(registry.register_init("route.js".into(), 47));
+        assert_eq!(registry.forget_guarded_inits_in(0, usize::MAX), 2);
+        assert!(registry.lock().entries.contains_key("route.js"));
     }
 
     #[test]
