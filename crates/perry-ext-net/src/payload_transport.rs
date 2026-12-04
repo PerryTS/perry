@@ -147,6 +147,8 @@ pub(crate) struct TlsWrite {
 
 #[derive(Default)]
 pub(crate) struct ServerFields {
+    #[cfg(unix)]
+    pub cluster: Option<perry_ffi::turnloop_net::ClusterRegistration>,
     pub local: Option<SocketAddr>,
     pub path: Option<String>,
     pub async_id: u64,
@@ -236,6 +238,8 @@ pub(crate) unsafe fn account_server(link: OwnerLink) {
             return;
         };
         let fields = (*payload).ext.path.as_ref().map_or(0, String::capacity);
+        #[cfg(unix)]
+        let fields = fields + (*payload).ext.cluster.as_ref().map_or(0, |token| token.retained_bytes);
         let core = std::ptr::addr_of_mut!((*payload).core);
         let bytes = std::mem::size_of::<ServerPayload>()
             + fields
