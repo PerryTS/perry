@@ -230,6 +230,7 @@ mod json_callbacks;
 mod json_replacer_operand;
 mod iterator_join_includes;
 mod json_object_proto_members;
+mod json_own_keys;
 mod json_positions;
 mod json_protocol;
 mod key_signs;

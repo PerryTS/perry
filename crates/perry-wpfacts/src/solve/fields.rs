@@ -859,7 +859,13 @@ impl Model {
     /// dst ⊇ the values of `t`'s own properties (`Cons::OwnValues`).
     pub(crate) fn own_values_of(&mut self, t: Tok, dst: NodeId) {
         self.rest_used(t);
-        let opaque = !self.own_props_modelled(t);
+        // A host instance owns its fields and its declared [LegacyUnforgeable]
+        // members (`host::instance_own`).
+        let host = t != TOP && crate::host::instance_own::host_instance(self, t);
+        let opaque = !host && !self.own_props_modelled(t);
+        if host {
+            crate::host::instance_own::own_values(self, t, dst);
+        }
         // The node module objects a host object or builtin function the
         // realm declares holds (`Module._cache`: the program's require cache).
         if t != TOP {
