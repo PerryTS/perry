@@ -63,6 +63,8 @@ pub struct RuntimeLayoutKey {
     /// runtime's typed writers store; absent on an untyped key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<super::RealmOperand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accessor: Option<super::RealmAccessor>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

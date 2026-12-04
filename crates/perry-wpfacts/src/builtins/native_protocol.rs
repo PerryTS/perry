@@ -23,6 +23,80 @@ pub fn native_parent_summarized(name: &str) -> bool {
     )
 }
 
+/// One object, one token: the name the native prototype of constructor
+/// `name` is held under. A summarized native parent a node module declares
+/// (`node:events.EventEmitter`, read as `require("node:events")
+/// .EventEmitter.prototype`) is the object a subclass's chain holds
+/// (`extends EventEmitter`: `native_proto` of the parent's name), so its
+/// prototype is that token, and a lookup passing it runs the parent's
+/// summary (`native_skips`, `event_emitter_method`) however the program
+/// reached it.
+pub fn canonical_native_proto(name: &str) -> &str {
+    if let Some((module, n)) = name.rsplit_once('.') {
+        if native_parent_summarized(n)
+            && node_module_ns(module).is_some()
+            && members::static_realm_entry(name)
+                .is_some_and(|e| e.kind == perry_hir::realm_manifest::RealmKind::Constructor)
+        {
+            return n;
+        }
+    }
+    name
+}
+
+/// The realm-born prototype `canonical_native_proto` holds under the
+/// summarized parent's name `name` (`EventEmitter`:
+/// `node:events.EventEmitter.prototype`): one object, so the token keeps
+/// that declaration's chain, accessors and descriptors
+/// (`realm_proto_named`), while a lookup passing it runs the parent's
+/// summary first (`native_skips`, `native_method`).
+pub fn merged_realm_proto(name: &str) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    if !native_parent_summarized(name) {
+        return None;
+    }
+    static MERGED: std::sync::OnceLock<
+        Vec<(&'static str, &'static perry_hir::realm_manifest::RealmEntry)>,
+    > = std::sync::OnceLock::new();
+    MERGED
+        .get_or_init(|| {
+            crate::native_effects::realm()
+                .iter()
+                .filter_map(|e| {
+                    let ctor = e.name.strip_suffix(".prototype")?;
+                    let n = canonical_native_proto(ctor);
+                    (n != ctor).then_some(n)?;
+                    let born = members::realm_born(e.name)?;
+                    Some((n, born))
+                })
+                .collect()
+        })
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(_, e)| e)
+}
+
+/// A call with receiver `origin` of realm member `t` of a summarized
+/// parent's prototype (`node:events.EventEmitter.prototype.addListener`,
+/// read off `require("node:events").EventEmitter.prototype` or a chain
+/// passing it: `merged_realm_proto`) runs the parent's summary
+/// (`native_method`), as the method call on the prototype's token does.
+/// `false`: `t` is no such member, or the summary has no arm for it.
+pub fn summarized_member_call(m: &mut Model, t: Tok, origin: Tok, call: CallId) -> bool {
+    let TokKind::BuiltinFn(Native::Member { identity, .. }) = m.toks[t as usize] else {
+        return false;
+    };
+    let Some((proto, key)) = identity.rsplit_once(".prototype.") else {
+        return false;
+    };
+    let native = canonical_native_proto(proto);
+    if native == proto || !native_proto_keys(native).contains(&key) {
+        return false;
+    }
+    let np = native_proto(m, native);
+    native_method(m, np, native, origin, key, call);
+    true
+}
+
 /// Keys the native parent constructor defines on the instance.
 pub fn native_parent_keys(name: &str) -> &'static [&'static str] {
     match name {
@@ -811,14 +885,16 @@ fn realm_replaced(m: &Model, np: Tok, a: Atom) -> bool {
     if !m.unseen_builtin_writer() {
         return false;
     }
+    if matches!(m.toks[np as usize], TokKind::ObjectProto) {
+        return !super::object_final_read(&m.atoms[a as usize]);
+    }
     // A built-in family's own prototype (`Buffer.prototype`,
     // `%TypedArray%.prototype`, `URL.prototype`, `Error.prototype`, ...; the
     // holder a lookup on a value of that family passes before
     // `Object.prototype`, `builtins::intrinsic_miss_on`): unknown code that
     // holds the realm holds it, and its [[Set]] of `a` succeeds unless the
     // runtime's lock refuses it (ECMA-262 10.1.9; DEC 250 `final_on`). A
-    // read the lock makes final there stays exact; `Object.prototype`
-    // (`ObjectProto`) is asked under its own lock and never here.
+    // read the lock makes final there stays exact.
     if let TokKind::NativeProto(what, _) = &m.toks[np as usize] {
         return !super::proto_read_final(m, what, a);
     }
@@ -2319,15 +2395,49 @@ fn chain_writes(
         .map(|&(t, _)| format!("E6 prototype given to {}", m.tok_name(t)))
 }
 
+/// A computed registration reaches each named event. A computed dispatch
+/// reaches all registrations. Edges between the cells keep both statements
+/// true when a later solver step discovers another listener.
+fn event_listeners(m: &mut Model, origin: Tok, call: CallId, register: bool) -> NodeId {
+    // A spread view keeps the source event when its first argument is fixed.
+    // Other solver-made calls may join arguments from multiple callers.
+    let source = m.spread_view_source.get(&call).copied().unwrap_or(call);
+    let c = &m.calls[source as usize];
+    let event = if c.spread.is_empty() || c.first_arg_fixed {
+        m.call_lit.get(&source).copied()
+    } else {
+        None
+    };
+    let all = effects::internal_atom(m, "EventListeners");
+    let all = m.field_r(origin, all);
+    let unknown = effects::internal_atom(m, "EventListenersComputed");
+    let unknown = m.field_r(origin, unknown);
+    match event {
+        Some(a) => {
+            let name = format!("EventListeners:{}", m.atoms[a as usize]);
+            let key = effects::internal_atom(m, &name);
+            let named = m.field_r(origin, key);
+            m.edge(unknown, named);
+            m.edge(named, all);
+            named
+        }
+        None if register => {
+            m.edge(unknown, all);
+            unknown
+        }
+        None => all,
+    }
+}
+
 /// C5: the runtime's EventEmitter contract (node_stream_event_emitter.rs)
 /// for method `name` run on emitter `origin`: a registration keeps the
-/// listener in the emitter's `#listeners` and returns the emitter, `emit`
+/// listener under its event key and returns the emitter, `emit`
 /// calls the kept listeners with this = `listener_this` (an EventEmitter's
 /// listener runs on the emitter; the process object's with `undefined`,
 /// os_process_emitter.rs `emit_process_event`: `plain_call_receiver`) and
 /// the arguments after the event name, a removal or the max-listeners setter returns the
 /// emitter, a count is a Number, a listener list is an Array of the kept
-/// listeners (event names: Strings). `false`: no method of the contract.
+/// listeners (event names are property keys). `false`: no method of the contract.
 pub(crate) fn event_emitter_method(
     m: &mut Model,
     origin: Tok,
@@ -2340,8 +2450,7 @@ pub(crate) fn event_emitter_method(
     match name {
         "on" | "addListener" | "once" | "prependListener" | "prependOnceListener" => {
             if let Some(&f) = c.arg(1) {
-                let a = m.atom("#listeners");
-                let fl = m.field(origin, a);
+                let fl = event_listeners(m, origin, call, true);
                 m.edge(f, fl);
             }
             ret_tok(m, call, origin);
@@ -2362,8 +2471,7 @@ pub(crate) fn event_emitter_method(
                     m.cons(s, Cons::Load { key, dst: thrown });
                 }
             }
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
+            let fl = event_listeners(m, origin, call, false);
             let ret = m.node_l("emit-ret");
             let call2 = m.calls.len() as CallId;
             let _call2 = m.chain_call(
@@ -2391,12 +2499,19 @@ pub(crate) fn event_emitter_method(
         }
         "listenerCount" | "getMaxListeners" => ret_prim(m, call, prim::NUM),
         "listeners" | "rawListeners" | "eventNames" => {
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
             let arr = site_tmpl(m, call, "Array");
             let fa = m.field_any(arr);
-            m.edge(fl, fa);
-            m.add_prim(fa, prim::STR);
+            if name == "eventNames" {
+                let kinds = if matches!(listener_this, ThisArg::Undef) {
+                    prim::STR
+                } else {
+                    prim::STR | prim::SYMBOL
+                };
+                m.add_prim(fa, kinds);
+            } else {
+                let fl = event_listeners(m, origin, call, false);
+                m.edge(fl, fa);
+            }
             ret_tok(m, call, arr);
         }
         _ => return false,

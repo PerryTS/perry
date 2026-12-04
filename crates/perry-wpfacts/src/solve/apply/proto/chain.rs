@@ -61,10 +61,15 @@ impl Model {
                     } else {
                         self.with_b(|m| builtins::chain_load(m, of, q, key, dst));
                     }
-                    if self.stops_at(q, key) {
-                        let v = self.stopped_shared.entry(q).or_default();
-                        v.push((key, dst, builtin));
-                    } else if builtins::chain_link(self, of, q) != q {
+                    let parent_key = self.unshadowed_chain_key(q, key);
+                    if parent_key != Some(key) {
+                        self.stopped_shared
+                            .entry(q)
+                            .or_default()
+                            .push((key, dst, builtin));
+                    }
+                    let Some(key) = parent_key else { continue };
+                    if builtins::chain_link(self, of, q) != q {
                         // Rule OPROTO (M1): `q` is a link of `of`'s birth
                         // chain, read above as the collapsed chain read
                         // (`chain_link`), which stands for the builtin

@@ -68,7 +68,7 @@ def migrate(root,baseline,output,apply=False):
         (r+'wasi.rs','ensure_wasi_prototype','crate::object::js_object_alloc_with_shape',['node:wasi.WASI.prototype']),
         (r+'tls.rs','ensure_secure_context_prototype','crate::object::js_object_alloc_with_shape',['node:tls.SecureContext.prototype']),
         (r+'process.rs','empty_object_value','crate::object::runtime_layouts::perry_build_runtime_record',['process._events', 'node:process._events']),
-        (r+'process/node_module/source_map.rs','source_map_prototype','crate::object::runtime_layouts::perry_alloc_runtime_record',['node:module.SourceMap.prototype']),
+        (r+'process/node_module/source_map.rs','source_map_prototype','crate::object::runtime_layouts::RECORD_Q443_0::alloc_record',['node:module.SourceMap.prototype']),
         (r+'object/native_module/namespace_builders.rs','http_global_agent_object','js_object_alloc_with_shape',['node:http.globalAgent']),
         (r+'object/native_module/namespace_builders.rs','https_global_agent_object','js_object_alloc_with_shape',['node:https.globalAgent']),
         (r+'object/native_module/callable_exports.rs','ensure_child_process_prototype','js_object_alloc_with_shape',['node:child_process.ChildProcess.prototype']),

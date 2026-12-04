@@ -466,11 +466,22 @@ impl Model {
             self.builtin_field_use(r, key, ChainAct::Load(dst, self.thrown));
         }
         self.proto_value_at(t, dst);
-        // A program function born with another intrinsic prototype
-        // (`%AsyncGeneratorFunction.prototype%`, a generator object's
-        // `%GeneratorPrototype%` chain) has one the model does not
-        // describe: not `Function.prototype`, whose reads differ.
         if let TokKind::Func(f, _) = self.toks[r as usize] {
+            // Rule GEN-PROTO-OF: a generator object (its step closure) is
+            // made by OrdinaryCreateFromConstructor(G,
+            // "%GeneratorFunction.prototype.prototype%") (ECMA-262 27.5.3.1,
+            // 27.6.3.2): its [[Prototype]] is what `G.prototype` holds when
+            // that is an Object (`proto_node` holds `FuncInfo::gen_proto`),
+            // else the realm's generator prototype (GetPrototypeFromConstructor,
+            // 10.1.14 step 4).
+            if self.funcs[f as usize].gen_step() {
+                let p = builtins::generator_realm_proto(self, f);
+                self.add_tok(dst, p);
+                return;
+            }
+            // A program function born with another intrinsic prototype
+            // (`%AsyncGeneratorFunction.prototype%`) has one the model does
+            // not describe: not `Function.prototype`, whose reads differ.
             if !builtins::born_with_function_proto(self, f) {
                 self.add_tok(dst, TOP);
                 return;
@@ -771,15 +782,37 @@ impl Model {
         n
     }
 
-    /// Does a lookup of `key` stop at prototype `q` (a declared member)?
-    pub(super) fn stops_at(&self, q: Tok, key: Key) -> bool {
-        match (key, &self.toks[q as usize]) {
-            (Key::Named(a), TokKind::Proto(tm)) => {
-                self.tmpls[*tm as usize].proto_members.contains(&a)
-                    && !self.hard.contains_key(&q)
-                    && !self.escaped.contains_key(&q)
+    /// Descriptors which still end an OrdinaryGet at this prototype.
+    fn stopping_members(&self, q: Tok) -> &[Atom] {
+        match self.toks[q as usize] {
+            TokKind::Proto(tm) if !self.hard.contains_key(&q) && !self.escaped.contains_key(&q) => {
+                &self.tmpls[tm as usize].proto_members
             }
-            _ => false,
+            _ => &[],
+        }
+    }
+
+    pub(super) fn stops_at(&self, q: Tok, key: Key) -> bool {
+        matches!(key, Key::Named(a) if self.stopping_members(q).contains(&a))
+    }
+
+    /// OrdinaryGet continues only for keys without an own descriptor
+    /// (10.1.8.1). On a hard or escaped prototype the stopped lookup is
+    /// replayed with every original alternative (`resume_stopped`).
+    pub(super) fn unshadowed_chain_key(&mut self, q: Tok, key: Key) -> Option<Key> {
+        let Key::Any(s) = key else {
+            return (!self.stops_at(q, key)).then_some(key);
+        };
+        let stops: Vec<_> = self
+            .stopping_members(q)
+            .iter()
+            .copied()
+            .filter(|&a| self.key_may_name(key, a))
+            .collect();
+        if stops.is_empty() {
+            Some(key)
+        } else {
+            self.remaining_keys(s, &stops)
         }
     }
 

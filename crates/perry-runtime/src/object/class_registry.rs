@@ -168,7 +168,7 @@ pub(crate) use construct::{
     extends_target_must_throw, is_callable_function_value, js_value_is_constructor,
     nm_ctor_child_process, nm_ctor_cluster, nm_ctor_events, nm_ctor_fs, nm_ctor_readline,
     nm_ctor_repl, nm_ctor_stream, nm_ctor_tls, nm_ctor_tty, nm_ctor_vm, nm_ctor_wasi,
-    promise_parent_in_chain,
+    promise_parent_in_chain, unwrap_bound_construct_chain,
 };
 pub use construct::{
     js_class_value_super_construct_site, js_ctor_return_override, js_new_function_construct,

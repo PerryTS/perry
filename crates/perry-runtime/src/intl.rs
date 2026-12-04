@@ -79,11 +79,11 @@ pub(crate) mod segmenter;
 mod segmenter_dict;
 pub mod segments_view;
 use numeric_text::{format_number_parts, split_numeric_parts};
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod cldr;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod currency_data;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod display_names_data;
 #[cfg(all(test, feature = "intl-full-data"))]
 mod full_data_cases;
@@ -93,7 +93,7 @@ mod list_data;
 mod number_pattern;
 #[cfg(feature = "intl-full-data")]
 mod relative_data;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;
 
@@ -603,6 +603,10 @@ pub(crate) fn canonical_locale(tag: &str) -> Option<String> {
             out.push_str(&subtag.to_ascii_lowercase());
         } else if subtag.len() == 2 && subtag.bytes().all(|b| b.is_ascii_alphabetic()) {
             out.push_str(&subtag.to_ascii_uppercase());
+        } else if subtag.len() == 4 && subtag.bytes().all(|b| b.is_ascii_alphabetic()) {
+            // A four-letter alphabetic core subtag is a script: title case.
+            out.push_str(&subtag[..1].to_ascii_uppercase());
+            out.push_str(&subtag[1..].to_ascii_lowercase());
         } else {
             out.push_str(subtag);
         }
@@ -646,6 +650,12 @@ fn canonicalize_language_tag_icu(tag: &str) -> Option<String> {
     };
     icu_locale::LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
     Some(canonicalize_unicode_extension_types(&locale.to_string()))
+}
+
+/// The `intl-display-names` install.
+#[cfg(feature = "intl-display-names")]
+pub(crate) fn install_intl_display_names_feature() {
+    display_names::install();
 }
 
 /// The `intl-locale` install.

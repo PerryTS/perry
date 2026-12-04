@@ -380,8 +380,9 @@ mod tests {
         })];
         assert!(violations(&fresh, false, true).is_empty());
         let stores = [RealmEffect::Stores {
-            src: this(),
+            src: RealmOperand::Slot(this()),
             dst: this(),
+            interface: None,
         }];
         assert!(violations(&stores, false, true).is_empty());
         // `stores(fresh)` keeps values only in the call's own births.
@@ -422,8 +423,9 @@ mod tests {
         };
         assert!(ok(&[call.clone(), coerce]).is_ok());
         let store = RealmEffect::Stores {
-            src: this(),
+            src: RealmOperand::Slot(this()),
             dst: slot(RealmSlotRoot::Returned(0)),
+            interface: None,
         };
         assert!(ok(&[call, store])
             .unwrap_err()

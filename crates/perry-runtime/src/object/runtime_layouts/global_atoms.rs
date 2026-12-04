@@ -1044,7 +1044,7 @@ global_atom!(
 // `[[RegExpPrototype]]` slot (66 = private, not enumerable), which populate
 // stores with the RegExp intrinsic. The global object is born on this layout
 // (`js_get_global_this`) in one publish, and population fills its slots.
-runtime_layout!(GLOBAL_OBJECT, 0x5254_0012, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+runtime_layout!(GLOBAL_OBJECT, untyped, 0x5254_0012, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
     GA0 => 2,
     GA1 => 0,
     GA2 => 2,

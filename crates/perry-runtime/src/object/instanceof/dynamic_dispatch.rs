@@ -324,36 +324,26 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     if matches!(rhs.kind, RhsKind::Native) {
         // `temporalValue instanceof Temporal.<X>` — Temporal values dispatch via
         // brand arms (not a real prototype chain), so resolve the constructor to
-        // its kind and compare against the value's brand. A non-Temporal value, or
-        // a Temporal value of a different kind, yields `false`.
+        // its kind and compare against the value's brand: a Temporal value of a
+        // different kind yields `false`.
         if let Some(kind) = rhs
             .closure
             .and_then(|(_, info)| crate::temporal::hooked::ctor_kind(info.code))
         {
-            if crate::temporal::temporal_kind(value) == Some(kind) {
-                return f64::from_bits(crate::value::TAG_TRUE);
-            }
-            // `class X extends Temporal.<Type>` instance: a plain heap object whose
-            // [[Prototype]] chain reaches `Temporal.<Type>.prototype`. It carries
-            // the brand via a stashed cell rather than the Temporal-cell tag, so
-            // recover that cell and compare its kind. (#5587)
-            {
-                let bits = value.to_bits();
-                let top16 = bits >> 48;
-                let raw = if top16 == 0x7FFD {
-                    (bits & crate::value::POINTER_MASK) as usize
+            if let Some(value_kind) = crate::temporal::temporal_kind(value) {
+                return f64::from_bits(if value_kind == kind {
+                    crate::value::TAG_TRUE
                 } else {
-                    0
-                };
-                if raw != 0 {
-                    if let Some(cell) = unsafe { crate::temporal::hooked::subclass_cell(raw) } {
-                        if crate::temporal::temporal_kind(cell) == Some(kind) {
-                            return f64::from_bits(crate::value::TAG_TRUE);
-                        }
-                    }
-                }
+                    TAG_FALSE
+                });
             }
-            return f64::from_bits(TAG_FALSE);
+            // Any other object, a `class X extends Temporal.<Type>` instance
+            // included, answers by its [[Prototype]] chain (OrdinaryHasInstance).
+            return f64::from_bits(if ordinary_has_instance_prototype_walk(value, type_ref) {
+                crate::value::TAG_TRUE
+            } else {
+                TAG_FALSE
+            });
         }
     }
     // Class values take their existing exits above. An intrinsic's body

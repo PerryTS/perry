@@ -1452,6 +1452,15 @@ impl Model {
             Key::Named(a) => slot.is_none() && self.realm_set_skip(t, a, src, site),
             Key::Any(_) => false,
         };
+        if let TokKind::Obj(tm, ctx) = self.toks[t as usize]
+            && !realm_set
+            && matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { .. })
+        {
+            self.builtin_property_writes
+                .entry(tm)
+                .or_default()
+                .insert((ctx, walk_key, site));
+        }
         match key {
             Key::Named(_) if realm_set => {}
             Key::Named(a) => {
@@ -1624,7 +1633,7 @@ impl Model {
     /// A site that defines an own property ([[DefineOwnProperty]], no
     /// [[Set]]): `defineProperty`, a class field (CreateDataPropertyOrThrow,
     /// 7.3.6 / 10.2.10 DefineField), a literal-descriptor or birth define.
-    pub(super) fn own_define_site(&self, site: SiteId) -> bool {
+    pub(crate) fn own_define_site(&self, site: SiteId) -> bool {
         self.define_site(site)
             || self.stores.get(site as usize).is_some_and(|s| {
                 s.define_attrs.is_some()

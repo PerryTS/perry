@@ -1391,11 +1391,26 @@ pub(crate) fn handle_to_pointer_f64(handle: i64) -> f64 {
 // `new http.IncomingMessage(socket)`: a message attached to no connection,
 // born on the request layout under `IncomingMessage.prototype`; node's
 // constructor fills its slots (`socket` / `connection` = the argument
-// verbatim, the parse-state fields empty). Reads `readableHighWaterMark` of
-// the argument (Readable's options).
-perry_ffi::realm_decl! { "node:http.IncomingMessage", effects = { reads(field(arg(0), readableHighWaterMark)); returns(born(INCOMING_MESSAGE, proto = "node:http.IncomingMessage.prototype")) } }
+// verbatim, the parse-state fields empty). After Readable initialization it
+// compares the socket's highWaterMark with the one on the new stream state.
+perry_ffi::realm_decl! {
+    "node:http.IncomingMessage", effects = {
+        reads(field(arg(0), readableHighWaterMark));
+        identity(field(arg(0), readableHighWaterMark));
+        identity(field(field(result, _readableState), highWaterMark));
+        returns(born(INCOMING_MESSAGE, proto = "node:http.IncomingMessage.prototype"))
+    }
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_incoming_message_standalone_new(socket: f64) -> i64 {
+    let im = standalone_message();
+    let message = unsafe { super::request_payload::standalone(im, socket) };
+    (message.to_bits() & super::types::PTR_MASK) as i64
+}
+
+/// The message state of a request no connection made
+/// (`new IncomingMessage(socket)`, `super(socket)`).
+pub(crate) fn standalone_message() -> IncomingMessage {
     crate::server::ensure_gc_scanner_registered();
     let mut im = IncomingMessage::new(
         String::new(),
@@ -1407,8 +1422,7 @@ pub extern "C" fn js_node_http_incoming_message_standalone_new(socket: f64) -> i
         0,
     );
     im.standalone = true;
-    let message = unsafe { super::request_payload::standalone(im, socket) };
-    (message.to_bits() & super::types::PTR_MASK) as i64
+    im
 }
 
 /// `req.socket` / `req.connection` read override. `None` means the request

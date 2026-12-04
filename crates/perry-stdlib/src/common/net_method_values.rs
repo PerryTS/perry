@@ -332,13 +332,7 @@ pub(crate) unsafe fn dispatch_external_server_method(
     }
 
     let result = match method {
-        "listen" => {
-            let port = args.first().copied().unwrap_or(0.0);
-            let arg2 = args.get(1).copied().unwrap_or_else(undefined);
-            let arg3 = args.get(2).copied().unwrap_or_else(undefined);
-            js_net_server_listen(handle, port, arg2, arg3);
-            nanbox_handle(handle)
-        }
+        "listen" => js_ext_net_server_listen_args(handle, args.as_ptr(), args.len()),
         "close" => {
             let callback = args.first().copied().map(unbox_to_i64).unwrap_or(0);
             js_net_server_close(handle, callback);

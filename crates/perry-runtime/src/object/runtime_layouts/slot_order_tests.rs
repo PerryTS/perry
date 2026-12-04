@@ -10,6 +10,7 @@ runtime_atom!(
 runtime_atom!(THIRD, "slotorder_third", "736c6f746f726465725f7468697264");
 runtime_layout!(
     PERMUTED,
+    untyped,
     0x7f000001,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -18,6 +19,7 @@ runtime_layout!(
 
 runtime_layout!(
     POSITIONAL,
+    untyped,
     0x7f000002,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -396,6 +398,7 @@ fn static_layout_slot_order_rejects_slots_that_are_not_a_permutation() {
 
 runtime_layout!(
     SYMBOL_PERMUTED,
+    untyped,
     0x7f000004,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,

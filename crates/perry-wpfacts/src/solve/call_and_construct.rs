@@ -127,6 +127,13 @@ impl Model {
         } else {
             call
         };
+        // A summarized parent's realm member called on a receiver: the
+        // parent's summary (`summarized_member_call`).
+        if let Some(o) = this_tok {
+            if self.with_b(|m| builtins::summarized_member_call(m, t, o, call)) {
+                return;
+            }
+        }
         let native = self.native_frame(call, Some(t), this_tok, |m| {
             m.native_call(call, t, this_tok)
         });
@@ -1057,6 +1064,17 @@ impl Model {
             let f = builtins::global_field(self, g, a);
             self.cons(f, Cons::New { call });
         }
+        // HOSTCTOR: a provider global whose value declares its [[Construct]]
+        // (`new Element()`): `new` of every value the global holds
+        // (`host::effects::global_load`: the provider's interface object and
+        // what the program stored over it). Perry's by-name model does not
+        // run: the provider declared the global.
+        if crate::host::construct::global_entry(&name).is_some() {
+            let v = self.node_l("host-global-new");
+            crate::host::effects::global_load(self, &name, v);
+            self.cons(v, Cons::New { call });
+            return;
+        }
         self.with_native(call, |m, call| builtins::construct_named(m, &name, call));
     }
 
@@ -1357,6 +1375,17 @@ impl Model {
             }
             TokKind::Builtin(ns) => {
                 self.with_native(call, |m, call| builtins::new_builtin_ns(m, ns, call))
+            }
+            // HOSTCTOR: a host interface object that declares its
+            // [[Construct]]: a fresh platform object of `I.prototype`
+            // (`host::construct`). Without a declaration nothing flows, as
+            // before.
+            TokKind::Obj(..) if crate::host::construct::entry(self, t).is_some() => {
+                let e = crate::host::construct::entry(self, t).expect("guarded");
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| {
+                    crate::host::construct::construct(m, e, call)
+                });
             }
             _ => {}
         }

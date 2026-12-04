@@ -100,7 +100,29 @@ pub extern "C" fn js_promise_new_cross_thread() -> *mut Promise {
     js_promise_new_with_parent_impl(ptr::null_mut(), true)
 }
 
+/// The one place perry creates a Promise: every constructor above, and every
+/// runtime path that mints a promise (async-function results, adoption jobs,
+/// `then` children, `Promise.resolve`/`reject`, combinators, cross-thread
+/// completions), ends here. A native-host-rejections build announces the
+/// birth to the host on this function's only exit, so the host sees the
+/// creation event for a promise before any rejection event can name it,
+/// whichever allocation arm `allocate_promise` took.
 fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> *mut Promise {
+    #[allow(unused_variables)]
+    let (promise, parent) = allocate_promise(parent, force_malloc);
+    // Nothing between the allocation's last rooted step and this call can
+    // collect, so both addresses are current.
+    #[cfg(feature = "native-host-rejections")]
+    super::host_rejections::notify_creation(promise, parent);
+    promise
+}
+
+/// Allocates and initialises a Promise. Returns it with the parent's current
+/// address (null when there is none). Announces nothing: its only caller,
+/// `js_promise_new_with_parent_impl`, does, so an early return here cannot
+/// skip the host's creation event.
+#[inline(always)]
+fn allocate_promise(parent: *mut Promise, force_malloc: bool) -> (*mut Promise, *mut Promise) {
     bump(&MT_PROMISE_NEW_COUNT);
     let async_hooks_active = crate::async_hook_slots::promise_hooks_active();
     let lifecycle_hooks_active = async_hooks_active || crate::v8::promise_hooks_active();
@@ -126,7 +148,7 @@ fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> 
             (*promise).async_id = ids.async_id;
             (*promise).trigger_async_id = ids.trigger_async_id;
         }
-        return promise;
+        return (promise, ptr::null_mut());
     }
     // Root the parent before allocating the child. The allocation itself may
     // move an arena-resident Promise that predates hook enablement; rooting it
@@ -191,20 +213,15 @@ fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> 
             });
         }
     }
-    let ((), promise) = promise_handle.across_mut::<Promise, _>(|| {
-        promise_handle.with_mut_ptr::<Promise, _>(|promise| {
-            parent_handle.with_mut_ptr::<Promise, _>(|parent| {
-                crate::v8::promise_hook_init(promise, parent);
-            });
-        });
-        #[cfg(feature = "native-host-rejections")]
-        promise_handle.with_mut_ptr::<Promise, _>(|promise| {
-            parent_handle.with_mut_ptr::<Promise, _>(|parent| {
-                super::host_rejections::notify_creation(promise, parent)
-            })
+    promise_handle.with_mut_ptr::<Promise, _>(|promise| {
+        parent_handle.with_mut_ptr::<Promise, _>(|parent| {
+            crate::v8::promise_hook_init(promise, parent);
         });
     });
-    promise
+    (
+        promise_handle.get_raw_mut_ptr::<Promise>(),
+        parent_handle.get_raw_mut_ptr::<Promise>(),
+    )
 }
 
 /// Free a Promise (no-op — GC handles deallocation)
@@ -643,12 +660,10 @@ pub extern "C" fn js_promise_then(
     let on_rejected_handle = scope.root_raw_const_ptr(on_rejected);
     // `across_mut` runs the allocating call and returns the post-collection
     // address, so the receiver is never bound stale in between (#7341).
-    let (((next, promise), on_fulfilled), on_rejected) =
-        on_rejected_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
-            on_fulfilled_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
-                promise_handle.across_mut::<Promise, _>(|| js_promise_new_with_parent(promise))
-            })
-        });
+    let (next, promise) =
+        promise_handle.across_mut::<Promise, _>(|| js_promise_new_with_parent(promise));
+    let on_fulfilled = on_fulfilled_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
+    let on_rejected = on_rejected_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
 
     unsafe {
         // A promise may carry MULTIPLE reactions (`p.then(a); p.then(b)`, or a
@@ -1554,10 +1569,9 @@ extern "C" fn spec_then_finally_fn(
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure = scope.root_raw_const_ptr(closure);
     let value = scope.root_nanbox_f64(value);
-    let c = scope
-        .root_nanbox_f64(closure.with_const_ptr(|closure| js_closure_get_capture_f64(closure, 0)));
-    let on_finally = scope
-        .root_nanbox_f64(closure.with_const_ptr(|closure| js_closure_get_capture_f64(closure, 1)));
+    let c = scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 0));
+    let on_finally =
+        scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 1));
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
 
     // Call on_finally() with zero args; if it throws, propagate.
@@ -1605,10 +1619,9 @@ extern "C" fn spec_catch_finally_fn(
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure = scope.root_raw_const_ptr(closure);
     let reason = scope.root_nanbox_f64(reason);
-    let c = scope
-        .root_nanbox_f64(closure.with_const_ptr(|closure| js_closure_get_capture_f64(closure, 0)));
-    let on_finally = scope
-        .root_nanbox_f64(closure.with_const_ptr(|closure| js_closure_get_capture_f64(closure, 1)));
+    let c = scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 0));
+    let on_finally =
+        scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 1));
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
 
     // Call on_finally() with zero args; if it throws, propagate.
@@ -1766,26 +1779,28 @@ pub(crate) extern "C" fn promise_prototype_finally_thunk(
                 crate::fn_info!(spec_then_finally_fn, 1; with_declared(1)),
                 2,
             ));
-            tf.with_mut_ptr(|tf| {
-                js_closure_set_capture_f64(tf, 0, c.get_nanbox_f64());
-                js_closure_set_capture_f64(tf, 1, on_finally_h.get_nanbox_f64());
-            });
+            js_closure_set_capture_f64(tf.get_raw_mut_ptr(), 0, c.get_nanbox_f64());
+            js_closure_set_capture_f64(tf.get_raw_mut_ptr(), 1, on_finally_h.get_nanbox_f64());
 
             let cf = scope.root_raw_mut_ptr(js_closure_alloc(
                 crate::fn_info!(spec_catch_finally_fn, 1; with_declared(1)),
                 2,
             ));
-            cf.with_mut_ptr(|cf| {
-                js_closure_set_capture_f64(cf, 0, c.get_nanbox_f64());
-                js_closure_set_capture_f64(cf, 1, on_finally_h.get_nanbox_f64());
-            });
+            js_closure_set_capture_f64(cf.get_raw_mut_ptr(), 0, c.get_nanbox_f64());
+            js_closure_set_capture_f64(cf.get_raw_mut_ptr(), 1, on_finally_h.get_nanbox_f64());
 
-            let tf_f = tf.with_mut_ptr::<crate::closure::ClosureHeader, _>(|tf| {
-                f64::from_bits(crate::value::JSValue::pointer(tf as *const u8).bits())
-            });
-            let cf_f = cf.with_mut_ptr::<crate::closure::ClosureHeader, _>(|cf| {
-                f64::from_bits(crate::value::JSValue::pointer(cf as *const u8).bits())
-            });
+            let tf_f = f64::from_bits(
+                crate::value::JSValue::pointer(
+                    tf.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as *const u8,
+                )
+                .bits(),
+            );
+            let cf_f = f64::from_bits(
+                crate::value::JSValue::pointer(
+                    cf.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as *const u8,
+                )
+                .bits(),
+            );
             (tf_f, cf_f)
         };
 

@@ -98,37 +98,37 @@ const OPT: u8 = crate::object::key_attrs::ENTRY_OPTIONAL;
 /// `ServerResponse`'s slots past the emitter's three: `OutgoingMessage`'s
 /// fields in node's constructor order, then its own.
 pub(crate) mod response_slot {
-    pub(crate) const OUTPUT_DATA: u32 = 3;
-    pub(crate) const OUTPUT_SIZE: u32 = 4;
-    pub(crate) const WRITABLE: u32 = 5;
-    pub(crate) const DESTROYED: u32 = 6;
-    pub(crate) const LAST: u32 = 7;
-    pub(crate) const CHUNKED_ENCODING: u32 = 8;
-    pub(crate) const SHOULD_KEEP_ALIVE: u32 = 9;
-    pub(crate) const MAX_REQUESTS_ON_CONNECTION_REACHED: u32 = 10;
-    pub(crate) const DEFAULT_KEEP_ALIVE: u32 = 11;
-    pub(crate) const USE_CHUNKED_ENCODING_BY_DEFAULT: u32 = 12;
-    pub(crate) const SEND_DATE: u32 = 13;
-    pub(crate) const REMOVED_CONNECTION: u32 = 14;
-    pub(crate) const REMOVED_CONT_LEN: u32 = 15;
-    pub(crate) const REMOVED_TE: u32 = 16;
-    pub(crate) const STRICT_CONTENT_LENGTH: u32 = 17;
-    pub(crate) const CONTENT_LENGTH: u32 = 18;
-    pub(crate) const HAS_BODY: u32 = 19;
-    pub(crate) const TRAILER: u32 = 20;
-    pub(crate) const FINISHED: u32 = 21;
-    pub(crate) const HEADER_SENT: u32 = 22;
-    pub(crate) const CLOSED: u32 = 23;
-    pub(crate) const HEADER: u32 = 24;
-    pub(crate) const KEEP_ALIVE_TIMEOUT: u32 = 25;
-    pub(crate) const ON_PENDING_DATA: u32 = 26;
-    pub(crate) const REQ: u32 = 27;
-    pub(crate) const SENT100: u32 = 28;
-    pub(crate) const EXPECT_CONTINUE: u32 = 29;
-    pub(crate) const MAX_REQUESTS_PER_SOCKET: u32 = 30;
-    pub(crate) const STATUS_MESSAGE: u32 = 31;
-    pub(crate) const STATUS_CODE: u32 = 32;
-    pub(crate) const PAYLOAD: u32 = 33;
+    pub(crate) const OUTPUT_DATA: u32 = 5;
+    pub(crate) const OUTPUT_SIZE: u32 = 6;
+    pub(crate) const WRITABLE: u32 = 7;
+    pub(crate) const DESTROYED: u32 = 8;
+    pub(crate) const LAST: u32 = 9;
+    pub(crate) const CHUNKED_ENCODING: u32 = 10;
+    pub(crate) const SHOULD_KEEP_ALIVE: u32 = 11;
+    pub(crate) const MAX_REQUESTS_ON_CONNECTION_REACHED: u32 = 12;
+    pub(crate) const DEFAULT_KEEP_ALIVE: u32 = 13;
+    pub(crate) const USE_CHUNKED_ENCODING_BY_DEFAULT: u32 = 14;
+    pub(crate) const SEND_DATE: u32 = 15;
+    pub(crate) const REMOVED_CONNECTION: u32 = 16;
+    pub(crate) const REMOVED_CONT_LEN: u32 = 17;
+    pub(crate) const REMOVED_TE: u32 = 18;
+    pub(crate) const STRICT_CONTENT_LENGTH: u32 = 19;
+    pub(crate) const CONTENT_LENGTH: u32 = 20;
+    pub(crate) const HAS_BODY: u32 = 21;
+    pub(crate) const TRAILER: u32 = 22;
+    pub(crate) const FINISHED: u32 = 23;
+    pub(crate) const HEADER_SENT: u32 = 24;
+    pub(crate) const CLOSED: u32 = 25;
+    pub(crate) const HEADER: u32 = 26;
+    pub(crate) const KEEP_ALIVE_TIMEOUT: u32 = 27;
+    pub(crate) const ON_PENDING_DATA: u32 = 28;
+    pub(crate) const REQ: u32 = 29;
+    pub(crate) const SENT100: u32 = 30;
+    pub(crate) const EXPECT_CONTINUE: u32 = 31;
+    pub(crate) const MAX_REQUESTS_PER_SOCKET: u32 = 32;
+    pub(crate) const STATUS_MESSAGE: u32 = 33;
+    pub(crate) const STATUS_CODE: u32 = 34;
+    pub(crate) const PAYLOAD: u32 = 35;
 }
 
 /// The payload slot's entry (`native_payload::PAYLOAD_ENTRY`), optional:
@@ -145,7 +145,9 @@ const PAYLOAD_SLOT: u8 = crate::object::key_attrs::PRIVATE_FIELD_ENTRY | OPT;
 // the shared emitter code writes them.
 runtime_layout!(SERVER_RESPONSE, 0x53490007, 0, &raw const SERVER_RESPONSE_PROTO_FAMILY, [
     NP_ATOM_U_EVENTS: (fresh(%Layout:STREAM_EVENTS_OUTGOING%)) @ emitter_slot::EVENTS,
-    NP_ATOM_U_MAX_LISTENERS: (prim(undefined)) @ emitter_slot::MAX_LISTENERS,
+    NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE,
+    NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS,
+    NP_SYMBOL_K_CAPTURE: (prim(bool) | field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE))) @ emitter_slot::CAPTURE,
     HI_ATOM_OUTPUT_DATA: (fresh(Array.prototype)) @ response_slot::OUTPUT_DATA,
     HI_ATOM_OUTPUT_SIZE: (prim(num)) @ response_slot::OUTPUT_SIZE,
     NP_ATOM_WRITABLE: (prim(bool)) @ response_slot::WRITABLE,
@@ -223,32 +225,32 @@ runtime_atom!(HI_ATOM_U_DUMPED, "_dumped", "5f64756d706564");
 /// the optional hooks), then node's constructor fields in its order, then
 /// its symbol-keyed fields.
 pub(crate) mod incoming_slot {
-    pub(crate) const SOCKET: u32 = 7;
-    pub(crate) const HTTP_VERSION_MAJOR: u32 = 8;
-    pub(crate) const HTTP_VERSION_MINOR: u32 = 9;
-    pub(crate) const HTTP_VERSION: u32 = 10;
-    pub(crate) const COMPLETE: u32 = 11;
-    pub(crate) const RAW_HEADERS: u32 = 12;
-    pub(crate) const RAW_TRAILERS: u32 = 13;
-    pub(crate) const JOIN_DUPLICATE_HEADERS: u32 = 14;
-    pub(crate) const ABORTED: u32 = 15;
-    pub(crate) const UPGRADE: u32 = 16;
-    pub(crate) const URL: u32 = 17;
-    pub(crate) const METHOD: u32 = 18;
-    pub(crate) const STATUS_CODE: u32 = 19;
-    pub(crate) const STATUS_MESSAGE: u32 = 20;
-    pub(crate) const CLIENT: u32 = 21;
-    pub(crate) const CONSUMING: u32 = 22;
-    pub(crate) const DUMPED: u32 = 23;
-    pub(crate) const K_HEADERS: u32 = 24;
-    pub(crate) const K_HEADERS_COUNT: u32 = 25;
-    pub(crate) const K_TRAILERS: u32 = 26;
-    pub(crate) const K_TRAILERS_COUNT: u32 = 27;
-    pub(crate) const K_ABORT_CONTROLLER: u32 = 28;
-    pub(crate) const K_ABORT_SIGNAL_SOCKET: u32 = 29;
-    pub(crate) const K_ABORT_SIGNAL_LISTENER: u32 = 30;
-    pub(crate) const K_ABORT_SIGNAL_DETACHED: u32 = 31;
-    pub(crate) const PAYLOAD: u32 = 32;
+    pub(crate) const SOCKET: u32 = 9;
+    pub(crate) const HTTP_VERSION_MAJOR: u32 = 10;
+    pub(crate) const HTTP_VERSION_MINOR: u32 = 11;
+    pub(crate) const HTTP_VERSION: u32 = 12;
+    pub(crate) const COMPLETE: u32 = 13;
+    pub(crate) const RAW_HEADERS: u32 = 14;
+    pub(crate) const RAW_TRAILERS: u32 = 15;
+    pub(crate) const JOIN_DUPLICATE_HEADERS: u32 = 16;
+    pub(crate) const ABORTED: u32 = 17;
+    pub(crate) const UPGRADE: u32 = 18;
+    pub(crate) const URL: u32 = 19;
+    pub(crate) const METHOD: u32 = 20;
+    pub(crate) const STATUS_CODE: u32 = 21;
+    pub(crate) const STATUS_MESSAGE: u32 = 22;
+    pub(crate) const CLIENT: u32 = 23;
+    pub(crate) const CONSUMING: u32 = 24;
+    pub(crate) const DUMPED: u32 = 25;
+    pub(crate) const K_HEADERS: u32 = 26;
+    pub(crate) const K_HEADERS_COUNT: u32 = 27;
+    pub(crate) const K_TRAILERS: u32 = 28;
+    pub(crate) const K_TRAILERS_COUNT: u32 = 29;
+    pub(crate) const K_ABORT_CONTROLLER: u32 = 30;
+    pub(crate) const K_ABORT_SIGNAL_SOCKET: u32 = 31;
+    pub(crate) const K_ABORT_SIGNAL_LISTENER: u32 = 32;
+    pub(crate) const K_ABORT_SIGNAL_DETACHED: u32 = 33;
+    pub(crate) const PAYLOAD: u32 = 34;
 }
 
 // `new IncomingMessage(socket)`: `Readable.call(this, opts)` (READABLE's
@@ -261,13 +263,17 @@ pub(crate) mod incoming_slot {
 runtime_layout!(INCOMING_MESSAGE, 0x53490009, 0, &raw const INCOMING_MESSAGE_PROTO_FAMILY, [
     NP_SYMBOL_NATIVE_PAYLOAD @ incoming_slot::PAYLOAD => PAYLOAD_SLOT,
     // Readable's (the shared stream/emitter code writes them).
-    NP_ATOM_U_EVENTS: (fresh(%Layout:STREAM_EVENTS_READABLE%)) @ emitter_slot::EVENTS,
+    NP_ATOM_U_EVENTS: (fresh(%Layout:STREAM_EVENTS_READABLE%) | fresh(null)) @ emitter_slot::EVENTS,
     SI_ATOM_U_READABLE_STATE: (fresh(%ReadableStatePrototype%)) @ readable_slot::STATE,
-    // Filled from options only; IncomingMessage's carry none.
+    // IncomingMessage selects none of these three hook slots. Each stays
+    // `never` for layout-selected writes. Readable.call(req, opts) can
+    // install an own hook through an ordinary property write on its receiver.
     NP_ATOM_U_READ: (never) @ readable_slot::READ => OPT,
     NP_ATOM_U_DESTROY: (never) @ readable_slot::DESTROY => OPT,
     SI_ATOM_U_CONSTRUCT: (never) @ readable_slot::CONSTRUCT => OPT,
-    NP_ATOM_U_MAX_LISTENERS: (prim(undefined)) @ emitter_slot::MAX_LISTENERS,
+    NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE,
+    NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS,
+    NP_SYMBOL_K_CAPTURE: (prim(bool) | field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE))) @ emitter_slot::CAPTURE,
     // The constructor's and the parser's.
     NP_ATOM_SOCKET: (arg(0)) @ incoming_slot::SOCKET,
     HI_ATOM_HTTP_VERSION_MAJOR: (prim(num | null)) @ incoming_slot::HTTP_VERSION_MAJOR,

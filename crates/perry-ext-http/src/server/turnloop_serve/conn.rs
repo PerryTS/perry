@@ -628,7 +628,11 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                 // node's `parserOnIncoming`: the request, then its response.
                 let roots = perry_ffi::TransientRootScope::enter();
                 let req = roots.root_nanbox(unsafe {
-                    crate::server::request_payload::alloc(*message, id.value(), request_class)
+                    crate::server::request_payload::alloc_parsed_request(
+                        *message,
+                        id.value(),
+                        request_class,
+                    )
                 });
                 let response = alloc_http1_server_response_for_turnloop(
                     id.value(),

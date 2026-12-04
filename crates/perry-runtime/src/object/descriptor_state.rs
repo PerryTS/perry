@@ -1285,15 +1285,21 @@ pub(crate) fn install_fresh_accessor_property(
     acc: AccessorDescriptor,
     attrs: PropertyAttrs,
 ) {
+    with_fresh_accessor_property(obj, key.as_bytes(), &acc, attrs, |target| unsafe {
+        target.store_accessor_pair(key.as_bytes(), Some(pair_from(&acc)))
+    });
+}
+
+/// Apply the holder edit and invalidate property observations before filling its pair.
+pub(crate) fn with_fresh_accessor_property(
+    obj: usize,
+    key: &[u8],
+    acc: &AccessorDescriptor,
+    attrs: PropertyAttrs,
+    store: impl FnOnce(KeyTarget),
+) {
     crate::closure::shape::note_function_own_state_changed(obj);
-    note_element_install(
-        obj,
-        &[AttrsEdit::Accessor(
-            key.as_bytes(),
-            acc.get != 0,
-            acc.set != 0,
-        )],
-    );
+    note_element_install(obj, &[AttrsEdit::Accessor(key, acc.get != 0, acc.set != 0)]);
     let function = HolderEdit::new(obj);
     let target = HolderEdit::target_of(&function, obj);
     super::prop_plan::prop_plan_epoch_bump_for_owner(obj);
@@ -1301,14 +1307,13 @@ pub(crate) fn install_fresh_accessor_property(
     // is not yet own arrives WITH them (one trie edge; an in-place append on
     // the tip of an attribute backing).
     target.note_edits(&[
-        AttrsEdit::Accessor(key.as_bytes(), acc.get != 0, acc.set != 0),
-        AttrsEdit::Data(key.as_bytes(), attrs.bits),
+        AttrsEdit::Accessor(key, acc.get != 0, acc.set != 0),
+        AttrsEdit::Data(key, attrs.bits),
     ]);
     let in_keys = unsafe { target.attrs_live_in_keys() };
     if in_keys {
         // The pair lives in the key's ordinary value slot.
-        unsafe { target.store_accessor_pair(key.as_bytes(), Some(pair_from(&acc))) };
-        return;
+        store(target);
     }
 }
 

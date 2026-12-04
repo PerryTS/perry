@@ -402,6 +402,7 @@ impl Model {
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::Objects { .. }
+                | Cons::Brand { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::TopSink { .. }
                 | Cons::RuntimeStore { .. }

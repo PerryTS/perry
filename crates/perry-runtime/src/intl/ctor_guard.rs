@@ -10,20 +10,7 @@ use crate::value::JSValue;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
-/// `new.target` of the activation of the constructor `closure` that is just
-/// starting: `undefined` for a plain `[[Call]]`. A constructor reads it first,
-/// before it runs user code, and once: the answer is spent by the read.
-///
-/// The runtime's `new.target` cell is the innermost construction's, so a plain
-/// call made inside another constructor's body (`Intl.DateTimeFormat()`,
-/// `Intl.Collator.call(this)`) reads that constructor there.
-pub(super) fn own_new_target(closure: *const ClosureHeader) -> f64 {
-    if crate::object::take_construct_callee(closure) {
-        crate::object::js_new_target_get()
-    } else {
-        f64::from_bits(crate::value::TAG_UNDEFINED)
-    }
-}
+pub(super) use crate::object::own_new_target;
 
 /// `GetPrototypeFromConstructor(new.target, "%<Ctor>Prototype%")`: a
 /// `Reflect.construct(Intl.X, args, CustomCtor)` call should install

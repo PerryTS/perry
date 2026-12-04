@@ -49,6 +49,13 @@ pub fn body_reads_dynamic_this(stmts: &[Stmt]) -> bool {
     stmts.iter().any(uses_this_stmt)
 }
 
+/// Whether a function BODY reads its own `new.target` binding — directly, or
+/// through a nested arrow that captures it. A nested non-arrow function has
+/// its own binding and does not count.
+pub fn body_reads_new_target(stmts: &[Stmt]) -> bool {
+    closure_uses_new_target(stmts)
+}
+
 /// Whether an expression node can invalidate module-wide object-shape proofs.
 ///
 /// Targets are deliberately not inspected. Representation selection treats any

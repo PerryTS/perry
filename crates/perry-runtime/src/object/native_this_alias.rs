@@ -471,8 +471,7 @@ pub(crate) fn alias_forward_method_call(
 /// receiver, so it runs on the aliased native object by name instead. The
 /// alias is read from the receiver's native-state word. Returns 1 and writes
 /// `*out` when the receiver carries an alias, 0 otherwise (the member then
-/// runs its own body). Trailing `undefined` arguments are dropped, as a call
-/// that passed fewer arguments would.
+/// runs its own body). Rest-parameter callers supply the actual argument count.
 ///
 /// # Safety
 /// `name_ptr`/`name_len` name UTF-8 bytes; `args_ptr`/`args_len` a valid
@@ -486,17 +485,11 @@ pub unsafe extern "C" fn js_native_alias_call_method(
     args_len: usize,
     out: *mut f64,
 ) -> i32 {
-    let mut args: &[f64] = if args_ptr.is_null() || args_len == 0 {
+    let args: &[f64] = if args_ptr.is_null() || args_len == 0 {
         &[]
     } else {
         std::slice::from_raw_parts(args_ptr, args_len)
     };
-    while let Some((last, rest)) = args.split_last() {
-        if last.to_bits() != crate::value::TAG_UNDEFINED {
-            break;
-        }
-        args = rest;
-    }
     let name = std::str::from_utf8_unchecked(std::slice::from_raw_parts(name_ptr, name_len));
     match alias_forward_method_call(receiver, name, args) {
         Some(value) => {

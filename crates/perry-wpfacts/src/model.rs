@@ -397,6 +397,7 @@ pub enum TokKind {
 impl TokKind {
     /// The [`TokKind::NativeProto`] of native `name`.
     pub(crate) fn native_proto(name: &str) -> TokKind {
+        let name = crate::builtins::canonical_native_proto(name);
         TokKind::NativeProto(name.to_string(), crate::builtins::ns_by_name(name))
     }
 }
@@ -2210,6 +2211,8 @@ pub struct Model {
     /// The atoms of class private names (`Model::private_atom`), by their
     /// storage key: a key apart from every public key of that spelling.
     pub private_atoms: FxHashMap<String, Atom>,
+    pub runtime_symbol_atoms: FxHashMap<u32, Atom>,
+    pub runtime_symbol_ids: FxHashMap<Atom, u32>,
     pub calls: Vec<CallSite>,
     pub stores: Vec<StoreSite>,
     /// (target fns node, bound this, bound args)
@@ -2482,6 +2485,11 @@ pub struct Model {
     /// site no store of the key reaches holds no own property of it for
     /// life (ECMA-262 10.1.9: only [[Set]] / [[DefineOwnProperty]] add one).
     pub tok_writers: FxHashMap<(TmplId, Atom), crate::pts::FxHashSet<Tok>>,
+    /// Property stores applied to builtin instances, separate from values
+    /// in their internal slots (a Map's entries share its any-key node).
+    /// The receiver, effective property key and site distinguish two
+    /// allocations, a numeric store and an own definition.
+    pub builtin_property_writes: FxHashMap<TmplId, crate::pts::FxHashSet<(CallId, Key, SiteId)>>,
     /// ONCHANGE3 rule A (`born_with.rs`): the runs generation saw, the
     /// store-only bodies with the keys they store, and (after the solve,
     /// before the sites) the birth tokens with each key they are born with.

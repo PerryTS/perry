@@ -973,6 +973,7 @@ pub(crate) unsafe fn temporal_subclass_super(
     // #10490: the displaced `new.target` crosses the same call. Its save
     // also tells a landing pad what to put back if the call throws.
     let prev_nt = this_scope.root_new_target_save(crate::object::js_new_target_set(parent_val));
+    crate::object::set_construct_callee(parent_val);
     let cell = crate::closure::native_call_value_this(
         parent_val,
         crate::closure::JsThis::from_f64(this_h.get_nanbox_f64()),
@@ -1168,6 +1169,24 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
         crate::object::object_ops::throw_object_type_error(
             b"Super constructor null is not a constructor",
         );
+    }
+    // A bound parent constructs its target with the bound arguments first
+    // (BoundFunctionExoticObjects.[[Construct]]): its bound `this` plays no
+    // part, so the target takes the super call on this same receiver. The
+    // active `new.target` becomes the target only where it is the bound
+    // function itself (`Reflect.construct(S, [], B)`); `_new_target` restores
+    // it on return.
+    let active_new_target = crate::object::js_new_target_get();
+    if let Some((target, args, new_target)) =
+        super::super::class_registry::unwrap_bound_construct_chain(
+            parent_val,
+            args_ptr,
+            args_len,
+            active_new_target,
+        )
+    {
+        crate::object::js_new_target_set(new_target);
+        return js_fetch_or_value_super(target, this_box, args.as_ptr(), args.len());
     }
     // A dynamic parent that resolved to a ClassRef (INT32-tagged) is a
     // real registered Perry class — `class X extends _mod.default`
@@ -1799,6 +1818,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
                     }
                 }
             }
+            crate::object::set_construct_callee(callee);
             crate::closure::native_call_value_this(
                 callee,
                 crate::closure::JsThis::from_f64(this_box),

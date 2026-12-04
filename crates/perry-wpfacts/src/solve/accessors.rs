@@ -591,6 +591,39 @@ impl Model {
         self.group_hit(t, t, Key::Named(a), ChainAct::Load(dst, self.thrown));
     }
 
+    /// A native birth may arrive after an earlier use of the same template.
+    /// Publish its declared half and replay any walks that already reached it.
+    pub(crate) fn install_birth_accessor(
+        &mut self,
+        holder: Tok,
+        key: Atom,
+        f: Tok,
+        setter: bool,
+        enumerable: bool,
+    ) {
+        if let Some(tm) = self.tmpl_of(holder) {
+            let keys = &mut self.tmpls[tm as usize].accessor_keys;
+            if !keys.contains(&key) {
+                keys.push(key);
+                self.flush_shadowed_classes(&[tm]);
+            }
+        }
+        if enumerable {
+            let n = self.field_r(holder, key);
+            self.enum_key_mark(n, holder, key);
+        }
+        let halves = self.accessors.entry((holder, key)).or_default();
+        let side = if setter { &mut halves.1 } else { &mut halves.0 };
+        if !side.contains(&f) {
+            side.push(f);
+            let keys = self.accessor_keys.entry(holder).or_default();
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+            self.accessor_installed(holder, key, f, setter, true);
+        }
+    }
+
     /// Accessor `f` was installed on (holder, key) while solving. With
     /// `replay`, lookups that reached the holder before it had a group for
     /// this key run it now; later ones find it through the group.

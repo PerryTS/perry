@@ -95,6 +95,7 @@ pub(crate) use effects::{
     run_function, run_member, run_native, run_super_construct,
 };
 pub(crate) use effects::{getter_load, interpretable};
+pub(crate) use effects::{host_construct_birth, run_host_construct};
 pub(crate) use intrinsic::brand_this::primitive_this_throws;
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
 pub(crate) use intrinsic::locked_chain::{
@@ -167,15 +168,15 @@ pub(crate) use native_protocol::{
     array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
 };
 pub use native_protocol::{
-    cjs_linked, global_any_field, global_any_names, global_any_new, global_def_field, global_field,
-    global_num_field, global_user_key, global_user_method, global_value_written, is_builtin_module,
-    native_accessor_known, native_accessor_written, native_nonplain_written, native_parent_ctor,
-    native_parent_ctor_named, native_parent_keys, native_parent_of, native_parent_summarized,
-    native_parent_value, native_proto, native_writers_why, native_written, native_written_by,
-    note_foreign_holds, note_global_holder, note_global_in_top, note_handed_to_unknown,
-    note_native_accessor, note_native_data_write, note_native_write, note_realm_held,
-    program_global_fn, require_parts, runtime_global_call, settle_native_given, GlobalAnyRead,
-    WriteValue,
+    canonical_native_proto, cjs_linked, global_any_field, global_any_names, global_any_new,
+    global_def_field, global_field, global_num_field, global_user_key, global_user_method,
+    global_value_written, is_builtin_module, merged_realm_proto, native_accessor_known,
+    native_accessor_written, native_nonplain_written, native_parent_ctor, native_parent_ctor_named,
+    native_parent_keys, native_parent_of, native_parent_summarized, native_parent_value,
+    native_proto, native_writers_why, native_written, native_written_by, note_foreign_holds,
+    note_global_holder, note_global_in_top, note_handed_to_unknown, note_native_accessor,
+    note_native_data_write, note_native_write, note_realm_held, program_global_fn, require_parts,
+    runtime_global_call, settle_native_given, summarized_member_call, GlobalAnyRead, WriteValue,
 };
 use native_protocol::{native_method, native_skips, opaque_written};
 use promise_settle::promise_value;
@@ -194,7 +195,7 @@ pub(crate) use proto_chain::family_any::chain_written_only;
 pub(super) use proto_chain::family_any::family_any;
 use proto_chain::links::intrinsic_proto_seed;
 pub(crate) use proto_chain::links::{
-    born_links_above, bound_root, builtin_proto_tok, chain_link, chain_ns,
+    born_links_above, bound_root, builtin_proto_tok, chain_link, chain_ns, generator_realm_proto,
 };
 pub(crate) use proto_chain::own_props::{
     bobj_may_be_array, is_collection, iterates_indices, ns_may_be_array, own_values_filled,

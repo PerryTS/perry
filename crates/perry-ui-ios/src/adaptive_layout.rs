@@ -242,116 +242,87 @@ fn bool_value(value: bool) -> f64 {
 }
 
 unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
-    let _record_roots = perry_ffi::TransientRootScope::enter();
-    let object = _record_roots.root_addr(
-        (unsafe {
-            perry_ffi::runtime_layouts::alloc_runtime_record(
-                perry_ffi::runtime_layouts::RECORD_U613::desc(),
-            )
-        }) as i64,
-    );
+    let record_roots = perry_ffi::TransientRootScope::enter();
+    let object = perry_ffi::runtime_layouts::RECORD_U613::rooted_record(&record_roots);
     if (object.get() as *mut perry_ffi::ObjectHeader).is_null() {
         return 0;
     }
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
-        0,
-        perry_ffi::JsValue::from_bits((snapshot.width).to_bits()),
-    );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(0, perry_ffi::JsValue::from_bits((snapshot.width).to_bits()));
+    object.set(
         1,
         perry_ffi::JsValue::from_bits((snapshot.height).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         2,
         perry_ffi::JsValue::from_bits((snapshot.aspect_ratio).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         3,
         perry_ffi::JsValue::from_bits((snapshot.display_scale).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         4,
         perry_ffi::JsValue::from_bits((string_value(snapshot.horizontal_size_class)).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         5,
         perry_ffi::JsValue::from_bits((string_value(snapshot.vertical_size_class)).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         6,
         perry_ffi::JsValue::from_bits((string_value(snapshot.orientation)).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         7,
         perry_ffi::JsValue::from_bits((string_value(snapshot.window_mode)).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         8,
         perry_ffi::JsValue::from_bits((bool_value(snapshot.is_multitasking)).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         9,
         perry_ffi::JsValue::from_bits((bool_value(snapshot.is_four_by_three)).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         10,
         perry_ffi::JsValue::from_bits((snapshot.system_frame_x).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         11,
         perry_ffi::JsValue::from_bits((snapshot.system_frame_y).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         12,
         perry_ffi::JsValue::from_bits((snapshot.system_frame_width).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         13,
         perry_ffi::JsValue::from_bits((snapshot.system_frame_height).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         14,
         perry_ffi::JsValue::from_bits((bool_value(snapshot.is_interactively_resizing)).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         15,
         perry_ffi::JsValue::from_bits(
             (bool_value(snapshot.is_interface_orientation_locked)).to_bits(),
         ),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         16,
         perry_ffi::JsValue::from_bits((snapshot.safe_area.top).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         17,
         perry_ffi::JsValue::from_bits((snapshot.safe_area.right).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         18,
         perry_ffi::JsValue::from_bits((snapshot.safe_area.bottom).to_bits()),
     );
-    perry_ffi::runtime_layouts::init_runtime_field(
-        &object,
+    object.set(
         19,
         perry_ffi::JsValue::from_bits((snapshot.safe_area.left).to_bits()),
     );

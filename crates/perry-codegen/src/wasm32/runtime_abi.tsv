@@ -1483,6 +1483,7 @@ js_ext_net_nm_install	void
 js_ext_net_set_tls_metadata	void	i64,i32s,ptr,usize,ptr,usize,i64,i32s
 js_ext_net_socket_alloc	i64	f64
 js_ext_net_socket_connect	i64	f64,f64,f64
+js_ext_net_server_listen_args	f64	i64,ptr,usize
 js_ext_net_socket_emit	f64	i64,i64,ptr,usize
 js_ext_net_socket_emit_abort_error	void	i64
 js_ext_net_socket_end	void	i64,i64
@@ -2386,6 +2387,7 @@ js_new_instance	f64	i64,i64,i64,i64,i64
 js_new_target_enter	f64	f64
 js_new_target_get	f64	
 js_new_target_leave	void	
+js_new_target_own	f64	ptr
 js_new_target_set	f64	f64
 js_new_target_value	f64	
 js_nm_enable_install_all	void	
@@ -2478,6 +2480,7 @@ js_node_http_im_trailers_json	ptr	i64
 js_node_http_im_url	ptr	i64
 js_node_http_incoming_message_abort_signal	void	f64
 js_node_http_incoming_message_birth	f64	f64,f64,f64,f64,f64,f64,f64,f64
+js_node_http_incoming_message_parser_fields	f64	f64,f64,f64,f64,f64,f64,f64
 js_node_http_incoming_message_create	f64	f64
 js_node_http_incoming_message_dump_unread	void	f64
 js_node_http_incoming_message_init	void	f64,f64
@@ -3730,6 +3733,7 @@ js_runtime_install_global_webcrypto	void
 js_runtime_install_global_webfetch	void	
 js_runtime_install_global_websocket	void	
 js_runtime_install_intl_datetime	void	
+js_runtime_install_intl_display_names	void	
 js_runtime_install_intl_locale	void	
 js_runtime_install_intl_namespace	void	
 js_runtime_install_intl_segmenter	void	

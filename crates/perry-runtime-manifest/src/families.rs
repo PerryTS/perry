@@ -119,6 +119,13 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         modules: &[],
     },
     RuntimeFamily {
+        id: "intl_display_names",
+        requires: &[],
+        holders: &[],
+        members: &["Intl.DisplayNames"],
+        modules: &[],
+    },
+    RuntimeFamily {
         id: "regex_engine",
         requires: &[],
         holders: &["RegExp"],

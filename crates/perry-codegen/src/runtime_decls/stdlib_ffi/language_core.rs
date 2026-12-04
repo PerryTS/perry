@@ -495,6 +495,7 @@ pub(crate) fn declare_core(module: &mut LlModule) {
     module.declare_function("js_ctor_return_override", DOUBLE, &[DOUBLE, DOUBLE, I32]);
     module.declare_function("js_new_target_get", DOUBLE, &[]);
     module.declare_function("js_new_target_set", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_new_target_own", DOUBLE, &[PTR]);
     // Compiled `new`: publish new.target around the constructor call; a
     // landing pad restores the displaced value if the call throws.
     module.declare_function("js_new_target_enter", DOUBLE, &[DOUBLE]);

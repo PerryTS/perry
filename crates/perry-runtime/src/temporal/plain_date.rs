@@ -25,8 +25,8 @@ fn calendar_arg(v: f64) -> Calendar {
 }
 
 /// `new Temporal.PlainDate(year, month, day, calendar?)`.
-pub fn construct(args: &[f64]) -> f64 {
-    dispatch::require_construct(TYPE_NAME);
+pub fn construct(closure: *const crate::closure::ClosureHeader, args: &[f64]) -> f64 {
+    dispatch::require_construct(closure, TYPE_NAME);
     // Each field is `ToIntegerWithTruncation` (real `ToNumber`, observing
     // `valueOf`; `Infinity`/`NaN` → `RangeError`), read in order — so the
     // order-of-operations / `infinity-throws-rangeerror` tests see exactly one

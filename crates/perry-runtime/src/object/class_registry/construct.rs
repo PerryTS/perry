@@ -631,7 +631,7 @@ fn resolve_bound_target(value: f64) -> f64 {
 /// Returns `None` (no-op, no allocation) when `func_value` isn't a bound
 /// closure. Otherwise returns `(target, combined_args, resolved_new_target)`
 /// — the caller should re-dispatch construction on `target` with these.
-unsafe fn unwrap_bound_construct_chain(
+pub(crate) unsafe fn unwrap_bound_construct_chain(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,
@@ -745,14 +745,8 @@ unsafe fn construct_registered_class_ref_entry(
     // explicit `Reflect.construct` newTarget never reached the body. Mirror the
     // other paths: set the cell to the constructor (or the Reflect newTarget)
     // around the replay, then restore.
-    //
-    // ponytail: the cell is process-global, so a non-constructor function called
-    // synchronously from the ctor body reads it too and sees the newTarget
-    // instead of `undefined`. This matches the pre-existing plain-function
-    // construct paths (which already set the cell the same way) — the codegen
-    // `new_target_stack` slot avoids this for fully-inlined `new`, but the
-    // replayed ctor is a separate compiled function that can only read the cell.
-    // Fix holistically with the slot mechanism if it ever bites.
+    // Every other body called from the replay binds its own `new.target` at
+    // entry (`js_new_target_own`), so only this constructor reads the cell.
     // #7280: `inst` — and the two DISPLACED cell values the save/restore idiom
     // parks beside it — must survive the constructor replay as ROOTS, not as
     // Rust locals. `replay_registered_class_constructor` runs a user

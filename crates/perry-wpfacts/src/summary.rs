@@ -560,6 +560,7 @@ impl Model {
  | Cons::SpreadForeign { dst, .. }
                 | Cons::TypeIs { dst, .. }
                 | Cons::Objects { dst }
+                | Cons::Brand { dst, .. }
                 | Cons::NotUndefined { dst }
                 // The gate of an own-only read runs where the read does.
                 | Cons::OwnGate { dst, .. } => Some(dst),

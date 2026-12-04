@@ -20,7 +20,7 @@ accessor	%ReadableStatePrototype%	errorEmitted	%ReadableStatePrototype%.errorEmi
 accessor	%ReadableStatePrototype%	errored	%ReadableStatePrototype%.errored.<get>	%ReadableStatePrototype%.errored.<set>
 accessor	%ReadableStatePrototype%	flowing	%ReadableStatePrototype%.flowing.<get>	%ReadableStatePrototype%.flowing.<set>
 accessor	%ReadableStatePrototype%	objectMode	%ReadableStatePrototype%.objectMode.<get>	%ReadableStatePrototype%.objectMode.<set>
-accessor	%ReadableStatePrototype%	pipesCount	%ReadableStatePrototype%.pipesCount.<get>	%ReadableStatePrototype%.pipesCount.<set>
+accessor	%ReadableStatePrototype%	pipesCount	%ReadableStatePrototype%.pipesCount.<get>
 accessor	%ReadableStatePrototype%	readableListening	%ReadableStatePrototype%.readableListening.<get>	%ReadableStatePrototype%.readableListening.<set>
 accessor	%ReadableStatePrototype%	readingMore	%ReadableStatePrototype%.readingMore.<get>	%ReadableStatePrototype%.readingMore.<set>
 accessor	%ReadableStatePrototype%	resumeScheduled	%ReadableStatePrototype%.resumeScheduled.<get>	%ReadableStatePrototype%.resumeScheduled.<set>

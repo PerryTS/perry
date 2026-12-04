@@ -286,6 +286,10 @@ pub struct RealmOwn {
     /// a copy of own enumerable properties (`Object.assign`, `{...o}`,
     /// 7.3.25 CopyDataProperties) reads it.
     pub enumerable: bool,
+    /// Its [[Writable]] attribute (`RealmProperty::attributes` bit 0; false
+    /// for an accessor): a [[Set]] that finds it replaces the value
+    /// (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 2).
+    pub writable: bool,
     pub value: RealmOwnValue,
 }
 
@@ -343,10 +347,11 @@ impl RealmProperty {
             (get, set, _) => format!("Accessor {{ get: {get:?}, set: {set:?} }}"),
         };
         format!(
-            "{p}RealmOwn {{ key: {:?}, symbol: {}, enumerable: {}, value: {p}RealmOwnValue::{value} }}",
+            "{p}RealmOwn {{ key: {:?}, symbol: {}, enumerable: {}, writable: {}, value: {p}RealmOwnValue::{value} }}",
             self.key,
             self.symbol,
-            self.attributes & 2 != 0
+            self.attributes & 2 != 0,
+            self.get.is_none() && self.set.is_none() && self.attributes & 1 != 0
         )
     }
 }
@@ -500,7 +505,11 @@ impl RealmManifest {
                     ..
                 } => {
                     elems.iter().any(unknown)
-                        || fields.iter().chain(slots.iter()).any(|f| unknown(&f.value))
+                        || fields
+                            .iter()
+                            .filter_map(RealmFreshField::data)
+                            .chain(slots.iter())
+                            .any(|f| unknown(&f.value))
                 }
                 O::Promise { value, reject } => value.iter().chain(reject.iter()).any(unknown),
                 O::Species { args, .. } => args.iter().any(unknown),

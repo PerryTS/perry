@@ -124,7 +124,7 @@ wrapper_symbols! {
     fn js_net_server_get_drop_max_connection(handle: i64) -> f64;
     fn js_net_server_get_listening(handle: i64) -> f64;
     fn js_net_server_get_max_connections(handle: i64) -> f64;
-    fn js_net_server_listen(handle: i64, port: f64, arg2: f64, arg3: f64);
+    fn js_ext_net_server_listen_args(handle: i64, args: *const f64, len: usize) -> f64;
     fn js_net_server_listener_count(handle: i64, event_ptr: i64) -> f64;
     fn js_net_server_listeners(handle: i64, event_ptr: i64) -> i64;
     fn js_net_server_on(handle: i64, event_ptr: i64, cb: i64);

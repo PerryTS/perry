@@ -441,4 +441,127 @@ fn an_interface_objects_prototype_is_its_declared_parent() {
     );
 }
 
+mod host_construct;
+mod stores_interface;
 mod util_format;
+
+/// A writer reads one computed key and stores under another on the actual
+/// arguments of the call. Calling the destination reaches only that source.
+#[test]
+fn declared_store_uses_the_calls_source_and_destination_keys() {
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        r#"[{"stores":{"src":{"root":{"arg":0},"steps":[{"field_arg":1}]},"dst":{"root":{"arg":2},"steps":[{"field_arg":3}]}}},{"returns":{"prim":["undefined"]}}]"#,
+    );
+    for (called, expected) in [("run", [true, false]), ("skip", [false, true])] {
+        let src = format!(
+            r#"
+            const marks = {{ chosen: 1, ignored: 2 }};
+            const choices = {{ a: () => marks.chosen, b: () => marks.ignored }};
+            const destination: any = {{ skip: choices.b }};
+            console.error(choices, 'a', destination, 'run');
+            destination.{called}();
+        "#
+        );
+        let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+        let ast = perry_parser::parse_typescript(&src, "keys.ts").unwrap();
+        let hir = perry_hir::lower_module(&ast, "keys", "keys.ts").unwrap();
+        let cfg = FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        };
+        let facts = compute(&[("keys.ts".into(), &hir)], &cfg);
+        assert!(facts.body_reach.complete);
+        let reached = ["chosen", "ignored"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key
+                    && !site.is_call
+                    && !site.receivers.is_empty()
+                    && site.verdict != Verdict::Dead
+            })
+        });
+        assert_eq!(reached, expected, "{called}");
+    }
+}
+
+/// A computed [[Set]] on the program-selected event map joins an existing
+/// layout field. The request keeps its birth value at the other key.
+#[test]
+fn declared_store_joins_an_incoming_message_layout_slot() {
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        r#"[{"stores":{"src":{"root":{"arg":2},"steps":[]},"dst":{"root":{"arg":0},"steps":[{"field":"_events"},{"field_arg":1}]}}},{"returns":{"prim":["undefined"]}}]"#,
+    );
+    let src = r#"
+        import * as http from "node:http";
+        function original() {}
+        function cb() {}
+        const req: any = new http.IncomingMessage(original as any);
+        const ee = { _events: req };
+        console.error(ee, 'socket', cb);
+        req.socket.checkSocket;
+        req.client.checkClient;
+    "#;
+    let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(
+        src,
+        FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        },
+    );
+    let socket = site(&facts, "checkSocket");
+    let client = site(&facts, "checkClient");
+    for s in [socket, client] {
+        assert!(
+            !s.top && s.receivers.iter().any(|r| r.contains("original")),
+            "{s:?}"
+        );
+    }
+    assert!(
+        socket.receivers.iter().any(|r| r.contains("cb")),
+        "{socket:?}"
+    );
+    assert!(
+        !client.receivers.iter().any(|r| r.contains("cb")),
+        "{client:?}"
+    );
+}
+
+/// A fresh store source can contain a value from the writer invocation.
+/// Swapping its argument changes the only callback the indexed read can call.
+#[test]
+fn computed_store_keeps_the_declared_fresh_array_operand() {
+    let source = r#"
+        const marks = { first: 1, second: 2 };
+        const target: any = {};
+        console.error(target, () => marks.first, () => marks.second, 'list');
+        target.list[0]();
+    "#;
+    for (argument, expected) in [(1, [true, false]), (2, [false, true])] {
+        let effects = r#"[{"stores":{"src":{"fresh":{"proto":"perry-realm:Array.prototype","elems":[{"slot":{"root":{"arg":INDEX}}}]}},"dst":{"root":{"arg":0},"steps":[{"field_arg":3}]}}},{"returns":{"prim":["undefined"]}}]"#
+            .replace("INDEX", &argument.to_string());
+        let manifest = T_DOM.replace(
+            r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+            &effects,
+        );
+        let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+        let facts = facts_with(
+            source,
+            FactsConfig {
+                host: Some(host),
+                ..Default::default()
+            },
+        );
+        assert!(facts.body_reach.complete);
+        let reached = ["first", "second"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key
+                    && !site.is_call
+                    && !site.receivers.is_empty()
+                    && site.verdict != Verdict::Dead
+            })
+        });
+        assert_eq!(reached, expected);
+    }
+}
