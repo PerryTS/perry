@@ -93,3 +93,85 @@ fn listen_without_a_callable_skips_the_once_getter() {
     let read = &field(tmpl(&pf, "Result"), "read").kind;
     assert!(!read.top && read.objs.is_empty() && read.prims == crate::model::prim::UNDEF, "{read:?}");
 }
+
+/// S5 F9: the runtime emits 'request' through the server's own `emit` with
+/// the request node constructs from the server's IncomingMessage slot and
+/// the response it constructs with that request: the handler gets both,
+/// with `this` = the server, and no unknown value.
+#[test]
+fn create_server_handler_gets_the_constructed_request_and_response() {
+    let pf = facts(r#"
+        import * as http from "node:http";
+        class Result { method: any; url: any; status: any; tag: any; same: any; req: any; }
+        class Marker { value = 1; }
+        const result = new Result();
+        const server: any = http.createServer(function (this: any, req: any, res: any) {
+            result.method = req.method;
+            result.url = req.url;
+            result.status = res.statusCode;
+            result.tag = this.marker;
+            result.same = res.req === req;
+            result.req = res.req;
+        });
+        server.marker = new Marker();
+        console.log(result.method, result.url, result.status, result.tag, result.same, result.req);
+    "#);
+    let result = tmpl(&pf, "Result");
+    for key in ["method", "url"] {
+        let k = &field(result, key).kind;
+        assert!(!k.top && k.objs.is_empty() && k.prims & crate::model::prim::STR != 0, "{key}: {k:?}");
+    }
+    let status = &field(result, "status").kind;
+    assert!(!status.top && status.objs.is_empty() && status.prims & crate::model::prim::NUM != 0, "{status:?}");
+    let tag = &field(result, "tag").kind;
+    assert!(!tag.top && tag.objs.iter().any(|o| o.ends_with(":Marker")), "{tag:?}");
+    let req = &field(result, "req").kind;
+    assert!(!req.top && !req.objs.is_empty(), "{req:?}");
+}
+
+/// S5 F5: the server's IncomingMessage option class is constructed (its
+/// constructor runs), as node's `new server[kIncomingMessage](socket)`.
+#[test]
+fn create_server_constructs_the_incoming_message_option_class() {
+    let pf = facts(r#"
+        import * as http from "node:http";
+        class Result { mine: any; url: any; }
+        const result = new Result();
+        class Req extends http.IncomingMessage {
+            mine: any;
+            constructor(socket: any) { super(socket); this.mine = 1; }
+        }
+        http.createServer({ IncomingMessage: Req }, (req: any) => {
+            result.mine = req.mine;
+            result.url = req.url;
+        });
+        console.log(result.mine, result.url);
+    "#);
+    let result = tmpl(&pf, "Result");
+    let mine = &field(result, "mine").kind;
+    assert!(!mine.top && mine.prims & crate::model::prim::NUM != 0, "{mine:?}");
+    let url = &field(result, "url").kind;
+    assert!(!url.top && url.prims & crate::model::prim::STR != 0, "{url:?}");
+}
+
+/// S5 F11: a program `emit` on the server is what the runtime calls.
+#[test]
+fn create_server_requests_reach_a_program_emit() {
+    let pf = facts(r#"
+        import * as http from "node:http";
+        class Result { event: any; req: any; }
+        const result = new Result();
+        const server: any = http.createServer();
+        server.emit = function (event: any, req: any) {
+            result.event = event;
+            result.req = req;
+            return true;
+        };
+        console.log(result.event, result.req);
+    "#);
+    let result = tmpl(&pf, "Result");
+    let event = &field(result, "event").kind;
+    assert!(!event.top && event.prims & crate::model::prim::STR != 0, "{event:?}");
+    let req = &field(result, "req").kind;
+    assert!(!req.top && !req.objs.is_empty(), "{req:?}");
+}

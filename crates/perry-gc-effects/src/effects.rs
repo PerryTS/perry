@@ -367,6 +367,7 @@ mod tests {
                 args: Cow::Borrowed(&[]),
                 host: false,
                 if_callable: None,
+                construct: false,
             },
             wrong[0].clone(),
         ];
@@ -412,6 +413,7 @@ mod tests {
             args: Cow::Borrowed(&[]),
             host: false,
             if_callable: None,
+            construct: false,
         };
         let returns =
             |n| RealmEffect::Returns(RealmOperand::Slot(slot(RealmSlotRoot::Returned(n))));

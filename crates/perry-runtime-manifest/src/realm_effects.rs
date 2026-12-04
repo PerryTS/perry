@@ -7,6 +7,7 @@
 //! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(operand -> slot) | stores(fresh)
 //!           | sets_proto(slot, slot)
 //!           | calls(slot, this = operand, args = [operand, ...][, if_callable = N][, throws = host])
+//!           | constructs(slot, args = [operand, ...][, throws = host])
 //!           | returns(operand) | throws(operand) | identity(slot) | open | path(slot)
 //! slot     := this | result | arg(N) | last_arg | rest(N) | returned(N) | thrown(N) | pool("node:m:what")
 //!           | elems(slot) | field(slot, key)
@@ -485,6 +486,30 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 ("host", Value::Bool(host)),
             ]);
             tagged("calls", object(fields))
+        }
+        // [[Construct]] of the slot's values with these arguments; its
+        // object is `returned(N)` (`RealmEffect::Calls::construct`).
+        "constructs" => {
+            let parts = info::split(inner()?, ",");
+            let (callee, args, host) = match parts.as_slice() {
+                [callee, args] => (callee, args, false),
+                [callee, args, option] if info::text(keyword("throws", option)?) == "host" => (callee, args, true),
+                _ => return Err("constructs(slot, args = [operand, ...][, throws = host]) takes a constructor slot and arguments".into()),
+            };
+            let args = info::split(bracketed("constructs args", keyword("args", args)?)?, ",")
+                .into_iter()
+                .map(operand)
+                .collect::<Result<Vec<_>, _>>()?;
+            tagged(
+                "calls",
+                object(vec![
+                    ("callee", slot(callee)?),
+                    ("this", tagged("prim", Value::Array(vec![Value::String("undefined".into())]))),
+                    ("args", Value::Array(args)),
+                    ("host", Value::Bool(host)),
+                    ("construct", Value::Bool(true)),
+                ]),
+            )
         }
         "stores" => {
             let inner = inner()?;

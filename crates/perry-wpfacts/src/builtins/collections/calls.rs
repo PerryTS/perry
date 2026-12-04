@@ -103,6 +103,44 @@ pub(in crate::builtins) fn cb_call_spread_in(
     ret
 }
 
+/// `new C(...args)` of each constructor value in `ctor`, made by builtin
+/// call `by` (a declaration's `constructs(slot, args)`): a realm
+/// constructor runs its declared construct, a program class its
+/// constructor chain (`Cons::New`, newTarget = the constructor). The
+/// constructed objects flow into the returned node. One shared call per
+/// chain root, as `cb_call_spread_in`'s.
+pub(in crate::builtins) fn cb_construct_in(
+    m: &mut Model,
+    by: CallId,
+    ctor: NodeId,
+    args: Vec<NodeId>,
+    region: NodeId,
+) -> NodeId {
+    let ret = m.node_l("constructs-ret");
+    m.set_native_frame(ret, m.call_run(by));
+    let site = m.calls.len() as CallId;
+    m.why_mint_by(site, by);
+    m.chain_call(
+        by,
+        0,
+        ctor,
+        CallSite {
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args,
+            spread: vec![],
+            ret,
+            site,
+            region,
+            fwd_of: None,
+        },
+        |m, tg, c| m.cons(tg, Cons::New { call: c }),
+    );
+    ret
+}
+
 /// The one call a builtin method makes of member `key` of receiver `t`
 /// (`Array.prototype.toString`'s Invoke(this, "join"), `toLocaleString`'s
 /// of each element) while it runs for `by`: the one call of this code

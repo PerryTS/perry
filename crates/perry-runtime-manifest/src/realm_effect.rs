@@ -436,6 +436,14 @@ pub enum RealmEffect {
         /// before looking up the method, and pass only its callable values.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_callable: Option<u8>,
+        /// `constructs(slot, args = [..])`: [[Construct]] of the slot's
+        /// values (newTarget = the constructor) instead of [[Call]]: a realm
+        /// constructor runs its declared construct, a program class its
+        /// constructor chain (node's `new server[kIncomingMessage](socket)`).
+        /// Its object is `returned(N)`, as a call's result is; `this` is
+        /// `undefined`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        construct: bool,
     },
     /// Keeps `src` in `dst` (ordinary [[Set]] into elements or a field).
     /// `interface` (host-surface declarations only, a provider-qualified
@@ -1063,9 +1071,16 @@ fn effect_shapes(
             }
             // A call's result may be coerced (sort: ToNumber of the comparator's result).
             RealmEffect::Coerce { slot, .. } => value(slot)?,
-            RealmEffect::Calls { callee, this, args, if_callable, .. } => {
+            RealmEffect::Calls { callee, this, args, if_callable, construct, .. } => {
+                if *construct && (if_callable.is_some()
+                    || !matches!(this, RealmOperand::Prim(p) if **p == [RealmPrim::Undefined]))
+                {
+                    return Err(format!("{at}: constructs(..) takes no receiver or if_callable"));
+                }
                 if let Some(i) = if_callable {
-                    let receiver_method = callee.root == RealmSlotRoot::This
+                    // A registration on the receiver, or on the object the
+                    // call makes (`createServer(h)`: `result.on("request", h)`).
+                    let receiver_method = matches!(callee.root, RealmSlotRoot::This | RealmSlotRoot::Result)
                         && matches!(&*callee.steps, [RealmSlotStep::Field(_)]);
                     let plain_args = args.iter().all(|arg| match arg {
                         RealmOperand::Prim(_) | RealmOperand::Str(_) => true,
@@ -1073,7 +1088,7 @@ fn effect_shapes(
                         _ => false,
                     });
                     if !receiver_method || !plain_args
-                        || !matches!(this, RealmOperand::Slot(s) if s.root == RealmSlotRoot::This && s.steps.is_empty())
+                        || !matches!(this, RealmOperand::Slot(s) if s.root == callee.root && s.steps.is_empty())
                         || !matches!(args.get(usize::from(*i)), Some(RealmOperand::Slot(s)) if s.steps.is_empty())
                     {
                         return Err(format!("{at}: if_callable requires a receiver method and a checked argument slot"));
@@ -1136,7 +1151,11 @@ fn effect_shapes(
                     RealmOperand::Slot(s) if s.root == RealmSlotRoot::Result && s.steps.is_empty() => s.validate(at)?,
                     other => operand(other)?,
                 }
-                if let RealmSlotRoot::Returned(n) | RealmSlotRoot::Thrown(n) = dst.root {
+                // Into the object an earlier `constructs` (or call) made
+                // (the parser's [[Set]]s on node's constructed request).
+                let into_made = matches!(dst.root, RealmSlotRoot::Returned(n) if usize::from(n) < previous_calls)
+                    && !dst.steps.is_empty();
+                if let (RealmSlotRoot::Returned(n) | RealmSlotRoot::Thrown(n), false) = (dst.root, into_made) {
                     return Err(format!(
                         "{at}: `returned({n})` / `thrown({n})` is a value, not a store destination"
                     ));
@@ -1338,8 +1357,8 @@ pub mod emit {
                         "{p}RealmEffect::Coerce {{ slot: {}, protocol: {p}RealmProtocol::{protocol:?} }}",
                         slot(p, s)
                     ),
-                    RealmEffect::Calls { callee, this, args, host, if_callable } => format!(
-                        "{p}RealmEffect::Calls {{ callee: {}, this: {}, args: {}, host: {host}, if_callable: {if_callable:?} }}",
+                    RealmEffect::Calls { callee, this, args, host, if_callable, construct } => format!(
+                        "{p}RealmEffect::Calls {{ callee: {}, this: {}, args: {}, host: {host}, if_callable: {if_callable:?}, construct: {construct} }}",
                         slot(p, callee),
                         operand(p, this),
                         list(args, |a| operand(p, a))
