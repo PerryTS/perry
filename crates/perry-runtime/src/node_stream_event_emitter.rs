@@ -998,14 +998,17 @@ fn once_wrap(target: f64, event: f64, listener: f64) -> f64 {
     // is re-stamped for it, so a read whose site saw a bag-less listener in
     // the same list still finds the wrapper's `listener`.
     use crate::object::runtime_layouts as rl;
-    let mut values = [
-        0.0,
-        crate::value::js_nanbox_string(rl::SE_ATOM_WRAPPER.string as i64),
-        listener.get_nanbox_f64(),
-    ];
-    // SAFETY: a registered three-slot record layout; the birth roots
-    // `values` while it allocates.
-    let bag = unsafe { rl::STREAM_ONCE_WRAPPER::build_record(&mut values) };
+    use crate::object::slot_value::{init_key, Arg, Num, Str};
+    use rl::STREAM_ONCE_WRAPPER as layout;
+    // The listener and wrapper handles span the allocation. Each typed
+    // initialization uses the same nonallocating field-store funnel.
+    let bag = unsafe {
+        let bag = crate::object::layout_desc::perry_alloc_layout(layout::desc());
+        init_key::<layout::SE_ATOM_LENGTH>(bag, Num(0.0));
+        init_key::<layout::SE_ATOM_NAME>(bag, Str::new(rl::SE_ATOM_WRAPPER.string));
+        init_key::<layout::SE_ATOM_LISTENER>(bag, Arg::of(listener.get_nanbox_f64()));
+        bag
+    };
     let installed = crate::closure::closure_install_born_bag(
         super::raw_ptr_from_value(wrapper.get_nanbox_f64()),
         bag,

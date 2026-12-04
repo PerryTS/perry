@@ -322,11 +322,15 @@ runtime_atom!(SE_ATOM_WRAPPER, "wrapper", "77726170706572");
 const SE_READ_ONLY: u8 =
     crate::object::key_attrs::ENTRY_NON_ENUMERABLE | crate::object::key_attrs::ENTRY_NON_WRITABLE;
 runtime_layout!(
-    STREAM_ONCE_WRAPPER, untyped,
+    STREAM_ONCE_WRAPPER,
     0x53450005,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_NULL,
-    [SE_ATOM_LENGTH => SE_READ_ONLY, SE_ATOM_NAME => SE_READ_ONLY, SE_ATOM_LISTENER],
+    [
+        SE_ATOM_LENGTH: (prim(num)) => SE_READ_ONLY,
+        SE_ATOM_NAME: (prim(str)) => SE_READ_ONLY,
+        SE_ATOM_LISTENER: (arg(1)),
+    ],
     // Every caller of `_onceWrap`: EventEmitter.prototype.once and
     // prependOnceListener, and the emitters whose natives add a once.
     realm = [
