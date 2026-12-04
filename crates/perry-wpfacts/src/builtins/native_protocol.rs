@@ -949,7 +949,7 @@ pub fn note_native_data_write(
 /// write (`settle_native_given`) ask this before they report a change;
 /// without it each pass of the fixpoint found the same write new again.
 fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: WriteValue) -> bool {
-    if t == TOP && !m.foreign_code() {
+    if (t == TOP && !m.foreign_code()) || !records_native_writes(m, t) {
         return true;
     }
     let covers = |x: &crate::model::NativeWrite| {
@@ -964,6 +964,16 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
     [(t, None), (t, k)]
         .iter()
         .any(|w| m.native_writes.get(w).is_some_and(covers))
+}
+
+/// Only ⊤ and the built-in prototypes and objects keep a `native_writes`
+/// entry; a write onto any other token records nothing, so it is covered.
+fn records_native_writes(m: &Model, t: Tok) -> bool {
+    t == TOP
+        || matches!(
+            m.toks[t as usize],
+            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
+        )
 }
 
 fn note_write(
@@ -981,12 +991,7 @@ fn note_write(
     if t == TOP && !m.foreign_code() {
         return;
     }
-    if t != TOP
-        && !matches!(
-            m.toks[t as usize],
-            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
-        )
-    {
+    if !records_native_writes(m, t) {
         return;
     }
     let star = m.atom(crate::STAR_KEY);
