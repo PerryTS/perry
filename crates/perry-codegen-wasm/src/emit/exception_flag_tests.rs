@@ -895,7 +895,7 @@ function init(): void {
     asyncReenter: () => midAsyncReenter(),
   };
   if (g.__throwOnBoot) {
-    midThrow();
+    console.log("lead", midThrow());
   }
 }
 init();
@@ -929,7 +929,12 @@ rawReenter.__rawBigint = true;
 const ffi = {
   ffi_reenter: () => globalThis.invokeBareAndCatch(),
   ffi_reenter_raw: rawReenter,
-  ffi_throw: () => { throw new RangeError("ffi-boom"); },
+  ffi_throw: () => {
+    if (globalThis.__throwOnBoot) {
+      globalThis.__bootThrowSp = wasmInstance.exports.__perry_arg_sp.value;
+    }
+    throw new RangeError("ffi-boom");
+  },
 };
 
 await bootPerryWasm(WASM_B64, ffi);
@@ -971,7 +976,9 @@ assert.throws(() => bareFail(), e => e instanceof URIError);
 
 // 5. Direct FFI throw during bootPerryWasm restores depth to 0 and SP to 0x10000.
 globalThis.__throwOnBoot = true;
+globalThis.__bootThrowSp = 0;
 await assert.rejects(() => bootPerryWasm(WASM_B64, ffi), e => e instanceof RangeError && e.message === "ffi-boom");
+assert.ok(globalThis.__bootThrowSp > 0x10000);
 assert.equal(wasmInstance.exports.__perry_wasm_depth.value, 0);
 assert.equal(wasmInstance.exports.__perry_arg_sp.value, 0x10000);
 const bareFail2 = wasmInstance.exports.__indirect_function_table.get(globalThis.__boxes.fail.funcIdx | 0);
