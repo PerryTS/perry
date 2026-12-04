@@ -13,8 +13,10 @@ fn pattern_needs_properties(pattern: &str, flags: &str) -> bool {
         || pattern.contains(r"\P")
 }
 
-/// Members whose value compiles a caller's pattern or flags, and the
-/// namespaces whose aliases bypass the dedicated reflective lowerings.
+/// Members whose value compiles a caller's pattern or flags, the
+/// namespaces whose aliases bypass the dedicated reflective lowerings, and
+/// the accessors that reach a prototype (`__proto__` and its legacy
+/// lookup/define forms).
 fn producer_key(key: &str) -> bool {
     matches!(
         key,
@@ -28,7 +30,17 @@ fn producer_key(key: &str) -> bool {
             | "search"
             | "match"
             | "matchAll"
+            | "__proto__"
+            | "__lookupGetter__"
+            | "__lookupSetter__"
+            | "__defineGetter__"
+            | "__defineSetter__"
     )
+}
+
+/// A `super` member that compiles a pattern or copies one with new flags.
+fn super_producer_key(key: &str) -> bool {
+    producer_key(key) || matches!(key, "split" | "replace")
 }
 
 /// RegExp.prototype's protocol methods take source and flags from their
@@ -74,19 +86,101 @@ fn coercion_needs_properties(module: &Module, pattern: &Expr) -> bool {
     }
 }
 
-/// A Proxy target that can be neither a RegExp nor inherit from one. An
-/// instance of a declared class is one: a class with a RegExp ancestor is
-/// selected where it is declared.
+fn declared_class<'a>(module: &'a Module, name: &str) -> Option<&'a perry_hir::Class> {
+    module.classes.iter().find(|class| class.name == name)
+}
+
+/// A value that can be neither a RegExp nor inherit from one. An instance of
+/// a declared class is one: a class with a RegExp ancestor is selected where
+/// it is declared.
 fn fresh_non_regex(module: &Module, expr: &Expr) -> bool {
     match expr {
-        Expr::Closure { .. }
+        Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::BigInt(_)
+        | Expr::String(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Undefined
+        | Expr::Binary { .. }
+        | Expr::Unary { .. }
+        | Expr::Compare { .. }
+        | Expr::Closure { .. }
         | Expr::FuncRef(_)
         | Expr::Object(_)
         | Expr::ObjectSpread { .. }
         | Expr::Array(..) => true,
-        Expr::New { class_name, .. } => module.classes.iter().any(|c| c.name == *class_name),
+        Expr::New { class_name, .. } => declared_class(module, class_name).is_some(),
         _ => false,
     }
+}
+
+/// A Proxy whose `get` cannot answer with a RegExp's members: a fresh
+/// target and a literal handler without `get` or `getPrototypeOf` traps.
+fn closed_proxy(module: &Module, target: &Expr, handler: &Expr) -> bool {
+    let trap = |key: &str| matches!(key, "get" | "getPrototypeOf" | "getOwnPropertyDescriptor");
+    fresh_non_regex(module, target)
+        && match handler {
+            Expr::Object(fields) => !fields.iter().any(|(key, _)| trap(key)),
+            Expr::New { class_name, .. } => {
+                declared_class(module, class_name).is_some_and(|class| {
+                    class.is_literal_shape() && !class.fields.iter().any(|field| trap(&field.name))
+                })
+            }
+            _ => false,
+        }
+}
+
+/// An `Object.assign` source that cannot carry an own `__proto__` data
+/// property, whose copy would set the target's prototype.
+fn assign_source_closed(module: &Module, source: &Expr) -> bool {
+    match source {
+        Expr::Object(fields) => !fields.iter().any(|(key, _)| key == "__proto__"),
+        Expr::New { class_name, .. } => declared_class(module, class_name).is_some_and(|class| {
+            class.is_literal_shape() && !class.fields.iter().any(|field| field.name == "__proto__")
+        }),
+        _ => matches!(
+            source,
+            Expr::Number(_)
+                | Expr::Integer(_)
+                | Expr::String(_)
+                | Expr::Bool(_)
+                | Expr::Null
+                | Expr::Undefined
+        ),
+    }
+}
+
+/// A member write that may install a prototype: `__proto__` or `prototype`
+/// by literal or run-time key, unless the value cannot be a RegExp.
+fn prototype_write(module: &Module, key: &Expr, value: &Expr) -> bool {
+    let key_open = match key {
+        Expr::String(key) => matches!(key.as_str(), "__proto__" | "prototype"),
+        Expr::Number(_) | Expr::Integer(_) | Expr::WellKnownSymbol(_) => false,
+        _ => true,
+    };
+    key_open && !fresh_non_regex(module, value)
+}
+
+/// A well-known symbol as a definition key, bare or converted by
+/// ToPropertyKey.
+fn symbol_key(key: &Expr) -> bool {
+    match key {
+        Expr::WellKnownSymbol(_) => true,
+        Expr::Call { callee, args, .. } => {
+            matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
+                if matches!(name.as_str(), "js_to_property_key" | "js_object_literal_to_property_key"))
+                && matches!(args.as_slice(), [Expr::WellKnownSymbol(_)])
+        }
+        _ => false,
+    }
+}
+
+/// The binding an object-literal IIFE gives a computed key before defining
+/// it: a definition, not a read of the symbol's protocol method.
+fn literal_key_binding(stmt: &perry_hir::Stmt) -> bool {
+    matches!(stmt, perry_hir::Stmt::Let { name, init: Some(Expr::WellKnownSymbol(_)), .. }
+        if name.starts_with("__perry_obj_iife_key_"))
 }
 
 fn expression(module: &Module, expr: &Expr) -> bool {
@@ -94,9 +188,58 @@ fn expression(module: &Module, expr: &Expr) -> bool {
         Expr::RegExp { pattern, flags } => return pattern_needs_properties(pattern, flags),
         // The walker does not enter function bodies.
         Expr::Closure { body, .. }
-            if super::stmts_any_expr(body, &mut |e| expression(module, e)) =>
+            if body.iter().any(|stmt| {
+                !literal_key_binding(stmt)
+                    && super::stmts_any_expr(std::slice::from_ref(stmt), &mut |e| {
+                        expression(module, e)
+                    })
+            }) =>
         {
             return true
+        }
+        // A protocol symbol used as a value can read the method from a
+        // RegExp through any binding. Definition keys are exempt.
+        Expr::WellKnownSymbol(_) if protocol_symbol(expr) => return true,
+        // A computed class member key defines that member; a computed field
+        // keeps its converted key in a hidden static slot.
+        Expr::StaticFieldSet {
+            field_name, value, ..
+        } if field_name.starts_with("__perry_computed_field_key_") && symbol_key(value) => {
+            return false
+        }
+        Expr::RegisterClassComputedMethod { key_expr, .. }
+        | Expr::RegisterClassComputedAccessor { key_expr, .. } => {
+            return !symbol_key(key_expr) && expression(module, key_expr);
+        }
+        Expr::ObjectSpread { parts } => {
+            return parts.iter().any(|part| match part {
+                perry_hir::ObjectPart::Spread(value) | perry_hir::ObjectPart::Define(_, value) => {
+                    expression(module, value)
+                }
+                perry_hir::ObjectPart::Computed { key, value } => {
+                    (!symbol_key(key) && expression(module, key)) || expression(module, value)
+                }
+            });
+        }
+        // A symbol key of a write defines a member; only its value is read.
+        Expr::PutValueSet {
+            target,
+            key,
+            value,
+            receiver,
+            ..
+        } if matches!(key.as_ref(), Expr::WellKnownSymbol(_)) => {
+            return expression(module, target)
+                || expression(module, value)
+                || expression(module, receiver);
+        }
+        Expr::IndexSet {
+            object,
+            index,
+            value,
+            ..
+        } if matches!(index.as_ref(), Expr::WellKnownSymbol(_)) => {
+            return expression(module, object) || expression(module, value);
         }
         Expr::StringMatch { string, regex } | Expr::StringMatchAll { string, regex } => {
             return coercion_needs_properties(module, regex)
@@ -151,13 +294,37 @@ fn expression(module: &Module, expr: &Expr) -> bool {
         // methods through ordinary property access: an object that inherits
         // from a RegExp, or redefines those members, supplies both.
         Expr::PropertySet { property: key, .. } if key == "__proto__" => return true,
-        Expr::PutValueSet { key, .. } | Expr::IndexSet { index: key, .. } if matches!(key.as_ref(), Expr::String(key) if key == "__proto__") => {
+        Expr::PropertySet {
+            property, value, ..
+        } if property == "prototype" && !fresh_non_regex(module, value) => return true,
+        Expr::SetFunctionPrototype { proto, .. } if !fresh_non_regex(module, proto) => return true,
+        Expr::PutValueSet { key, value, .. }
+        | Expr::IndexSet {
+            index: key, value, ..
+        } if prototype_write(module, key, value) => return true,
+        Expr::ObjectAssign { sources, .. }
+            if !sources
+                .iter()
+                .all(|source| assign_source_closed(module, source)) =>
+        {
+            return true
+        }
+        Expr::SuperMethodCall { method: key, .. }
+        | Expr::SuperMethodCallSpread { method: key, .. }
+        | Expr::SuperPropertyGet { property: key }
+            if super_producer_key(key) =>
+        {
+            return true
+        }
+        Expr::ObjectSuperPropertyGet { key, .. } | Expr::ObjectSuperMethodCall { key, .. } if !matches!(key.as_ref(), Expr::String(key) if !super_producer_key(key)) => {
             return true
         }
         Expr::ExternFuncRef { name, .. } if name == "js_object_literal_set_prototype" => {
             return true
         }
-        Expr::ProxyNew { target, .. } if !fresh_non_regex(module, target) => return true,
+        Expr::ProxyNew { target, handler } if !closed_proxy(module, target, handler) => {
+            return true
+        }
         Expr::ObjectGetPrototypeOf(_)
         | Expr::ReflectGetPrototypeOf(_)
         | Expr::ObjectSetPrototypeOf(_, _)
@@ -190,6 +357,20 @@ pub(super) fn needed(module: &Module) -> bool {
                 .is_some_and(|(_, name)| regexp(name))
     }) || super::global_object::may_escape(module)
         || super::module_any_expr(module, &mut |e| {
+            // A class's computed member or field key defines that member.
+            if module.classes.iter().any(|class| {
+                class
+                    .computed_members
+                    .iter()
+                    .any(|m| std::ptr::eq(&m.key_expr, e))
+                    || class
+                        .fields
+                        .iter()
+                        .chain(&class.static_fields)
+                        .any(|f| f.key_expr.as_ref().is_some_and(|k| std::ptr::eq(k, e)))
+            }) {
+                return !symbol_key(e) && expression(module, e);
+            }
             let needed = expression(module, e);
             if needed {
                 log::debug!("regex Unicode producer in {}: {e:?}", module.name);
@@ -264,6 +445,24 @@ mod tests {
             r"const O = Object; const r = /a/; O.defineProperty(r, 'flags', { get() { return 'u'; } }); 'x'.split(r);",
             r"const R = Reflect; const r = /a/; R.defineProperty(r, 'flags', { get() { return 'u'; } }); 'x'.split(r);",
             r"const r = /a/; Object.setPrototypeOf(r, { flags: 'u' }); 'x'.split(r);",
+            r"const o: any = { source: '\p{L}', flags: 'u' }; Object.assign(o, { ['__proto__']: /a/ }); 'x'.split(o);",
+            r"const o: any = { source: '\p{L}', flags: 'u' }; Object.assign(o, JSON.parse(process.argv[2])); 'x'.split(o);",
+            r"const set = ({} as any).__lookupSetter__('__proto__'); const o: any = { source: '\p{L}', flags: 'u' }; set.call(o, /a/); 'x'.split(o);",
+            r"const o: any = {}; o.__defineGetter__('flags', () => 'u');",
+            r"function F() {} F.prototype = /a/; class X extends (F as any) { source = '\p{L}'; flags = 'u'; } 'x'.split(new X() as any);",
+            r"function F() {} (F as any)['prototype'] = /a/;",
+            r"const r: any = /a/; const p = new Proxy({}, { get(_t: any, k: any) { return k === 'source' ? '\p{L}' : r[k]; } }); 'x'.split(p as any);",
+            r"const r: any = /a/; const p = new Proxy({}, { get(_t: any, k: any) { return Reflect.get(r, k); } }); 'x'.split(p as any);",
+            r"const r: any = /a/; const p = new Proxy({}, { getPrototypeOf() { return r; } }); 'x'.split(p as any);",
+            r"const r: any = /a/; const h: any = {}; const p = new Proxy({}, h); 'x'.split(p as any);",
+            r"const r: any = /a/; const o: any = { source: '\p{L}', flags: 'u' }; for (const k of [Symbol.match, Symbol.split]) o[k] = r[k]; 'x'.split(o);",
+            r"const r: any = /a/; const keys = [Symbol.matchAll]; const o: any = { source: '\P{L}', flags: 'gu' }; o[keys[0]] = r[keys[0]];",
+            r"class S extends String { m(p: any) { return super.match(p); } } new S('xa').m(process.argv[2]);",
+            r"class S extends String { m() { return super.search; } }",
+            r"const o = { m(p: any) { return super.match(p); } }; o.m(process.argv[2]);",
+            r"const k = ['__pro', 'to__'].join(''); const o: any = { source: '\p{L}', flags: 'u' }; o[k] = /a/; 'x'.split(o);",
+            r"const src: any = JSON.parse(process.argv[2]); const dst: any = {}; for (const k in src) dst[k] = k === '__proto__' ? /a/ : src[k]; 'x'.split(dst);",
+            r"const proto: any = ({} as any).__proto__; proto.toString = () => process.argv[2]; 'xa'.match({} as any);",
         ] {
             assert!(detect_for_source(source).uses_regex_unicode, "{source}");
         }
@@ -305,7 +504,12 @@ mod tests {
             r"const o: any = {}; o[process.argv[2]] = (r: any) => r; console.log(o.split(/a/));",
             r"const custom = { [Symbol.split](v: any) { return v; } }; console.log('ab'.split(custom as any));",
             r"const p = new Proxy(function () {}, { apply(_t: any, _s: any, a: any[]) { return a[0]; } }); console.log(p(1));",
-            r"const p = new Proxy({ a: 1 }, { get(t: any, k: any) { return t[k]; } }); console.log(p.a);",
+            r"const p = new Proxy({ a: 1 }, { has(t: any, k: any) { return k in t; } }); console.log('a' in p);",
+            r"const custom = { tag: 1, [Symbol.split](v: any) { return v; }, [Symbol.replace](v: any) { return v; } }; console.log('ab'.split(custom as any));",
+            r"class C { [Symbol.split](v: any) { return v; } } console.log('ab'.split(new C() as any));",
+            r"class C { [Symbol.split] = (v: any) => v; static [Symbol.match] = 1; } console.log('ab'.split(new C() as any));",
+            r"const o: any = {}; o[Symbol.split] = (v: any) => v; console.log('ab'.split(o));",
+            r"const counts: any = {}; for (const w of ['a', 'b']) counts[w] = (counts[w] || 0) + 1; const xs: number[] = []; for (let i = 0; i < 2; i++) xs[i] = i * 2; console.log(counts, xs);",
             r"class E extends Error {} console.log(new E('x').message);",
             r"class C { *[Symbol.iterator]() { yield 1; } } console.log([...new C()]);",
             r"const handlers: any = { a: () => 1 }; console.log(handlers['a'](), Object.assign({}, { b: 2 }));",
