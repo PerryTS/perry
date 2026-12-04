@@ -128,7 +128,26 @@ pub unsafe extern "C" fn js_ext_net_create_server(
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_listen(handle: i64, port: f64, arg2: f64, arg3: f64) {
-    payload_server::listen(payload_transport::boxed_addr(handle), port, arg2, arg3);
+    let values = [port, arg2, arg3];
+    let len = values.iter().rposition(|v| !JsValue::from_bits(v.to_bits()).is_undefined())
+        .map_or(0, |index| index + 1);
+    payload_server::listen(payload_transport::boxed_addr(handle), &values[..len]);
+}
+
+/// # Safety
+/// `args` points to the caller's `len` live JS argument slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_ext_net_server_listen_args(
+    handle: i64,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    let args = if len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(args, len) }
+    };
+    payload_server::listen(payload_transport::boxed_addr(handle), args)
 }
 
 /// # Safety

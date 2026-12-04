@@ -115,7 +115,12 @@ macro_rules! method1 {
     };
     ($name:ident as $js:literal, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
-            if let Some(value) = aliased_server_call(this, $js, &[a]) {
+            let args = if JsValue::from_bits(a.to_bits()).is_undefined() {
+                &[][..]
+            } else {
+                std::slice::from_ref(&a)
+            };
+            if let Some(value) = aliased_server_call(this, $js, args) {
                 return value;
             }
             $body(this.as_f64(), a)
@@ -131,20 +136,6 @@ macro_rules! method3 {
             b: f64,
             c: f64,
         ) -> f64 {
-            $body(this.as_f64(), a, b, c)
-        }
-    };
-    ($name:ident as $js:literal, $body:expr_2021) => {
-        unsafe extern "C" fn $name(
-            _: *const RawClosureHeader,
-            this: JsThis,
-            a: f64,
-            b: f64,
-            c: f64,
-        ) -> f64 {
-            if let Some(value) = aliased_server_call(this, $js, &[a, b, c]) {
-                return value;
-            }
             $body(this.as_f64(), a, b, c)
         }
     };
@@ -174,7 +165,18 @@ method0!(address, socket::address);
 method1!(encoding, socket::set_encoding);
 method1!(tos, socket::set_tos);
 method0!(get_tos, |owner| socket::get(owner, "typeOfService"));
-method3!(listen as "listen", super::payload_server::listen);
+unsafe extern "C" fn listen(_: *const RawClosureHeader, this: JsThis, rest: f64) -> f64 {
+    // The rest parameter is an array allocated by the call ABI. Copy the
+    // arguments before dispatch, which may allocate or call back into JS.
+    let array = JsValue::from_bits(rest.to_bits()).as_pointer();
+    let args: Vec<_> = (0..unsafe { perry_ffi::js_array_length(array) })
+        .map(|index| f64::from_bits(unsafe { perry_ffi::js_array_get(array, index) }.bits()))
+        .collect();
+    if let Some(value) = aliased_server_call(this, "listen", &args) {
+        return value;
+    }
+    super::payload_server::listen(this.as_f64(), &args)
+}
 method1!(close_server as "close", super::payload_server::close);
 method0!(server_address as "address", super::payload_server::address);
 method1!(connections as "getConnections", super::payload_server::get_connections);
@@ -448,7 +450,12 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
     unsafe {
         let mut proto = PayloadPrototype::from_raw(raw);
         // net.Server's canonical prototype already inherits EventEmitter.
-        methods!(proto; "listen" => listen/3/0, "close" => close_server/1/1,
+        proto.method(
+            "listen",
+            perry_ffi::js_function_info!(listen, 1; with_rest(0), with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        );
+        methods!(proto; "close" => close_server/1/1,
             "address" => server_address/0/0, "getConnections" => connections/1/1,
             "ref" => server_reference/0/0, "unref" => server_unreference/0/0
         );

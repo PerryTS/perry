@@ -11,6 +11,7 @@ use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootSco
 
 unsafe extern "C" {
     fn js_net_validate_listen_port(port: f64);
+    fn js_number_from_value(value: f64) -> f64;
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
 }
 
@@ -109,40 +110,52 @@ fn once(owner: f64, event: &str, callback: f64) {
     }
 }
 
-pub(crate) fn listen(owner: f64, a: f64, b: f64, c: f64) -> f64 {
+pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
-    let a = scope.root_nanbox(a);
-    let b = scope.root_nanbox(b);
-    let c = scope.root_nanbox(c);
+    let at = |i| scope.root_nanbox(args.get(i).copied().unwrap_or_else(p::undefined));
+    let first = at(0);
+    let second = at(1);
+    let third = at(2);
+    let callback = scope.root_nanbox(args.last().copied().unwrap_or_else(p::undefined));
     let server = link(owner.get());
     let _account = p::AccountServer(server);
-    // SAFETY: The argument is a live JS value on this agent; conversions finish before any payload
-    // projection, and allocating paths retain their rooted operands.
-    let (path, host, port, backlog, callback) = unsafe {
-        if let Some(path) = crate::jsvalue_to_owned_string(a.get()) {
-            (Some(path), String::new(), 0.0, 511, b.get())
-        } else if JsValue::from_bits(a.get().to_bits()).is_pointer() {
-            (
-                crate::get_object_string_field(a.get(), "path"),
-                crate::get_object_string_field(a.get(), "host").unwrap_or_else(|| "::".into()),
-                crate::get_object_number_field(a.get(), "port").unwrap_or(0.0),
-                crate::get_object_number_field(a.get(), "backlog").unwrap_or(511.0) as u32,
-                b.get(),
-            )
+    // Node accepts backlog after a path, port or host. Its first nonzero
+    // numeric candidate wins, including a numeric string.
+    let backlog_arg = || unsafe {
+        let n = js_number_from_value(second.get());
+        if n > 0.0 {
+            n
         } else {
-            let host = crate::jsvalue_to_owned_string(b.get());
-            let callback = if host.is_some() { c.get() } else { b.get() };
-            (
-                None,
-                host.unwrap_or_else(|| "::".into()),
-                JsValue::from_bits(a.get().to_bits()).to_number(),
-                511,
-                callback,
-            )
+            js_number_from_value(third.get())
         }
     };
-    let callback = scope.root_nanbox(callback);
+    let (path, host, port, backlog) = unsafe {
+        let value = JsValue::from_bits(first.get().to_bits());
+        let path = crate::jsvalue_to_owned_string(first.get())
+            .filter(|_| !(js_number_from_value(first.get()) >= 0.0));
+        if let Some(path) = path {
+            (Some(path), String::new(), 0.0, backlog_arg())
+        } else if value.is_pointer() && !socket::is_callback(first.get()) {
+            let path = crate::get_object_string_field(first.get(), "path");
+            let host = crate::get_object_string_field(first.get(), "host")
+                .unwrap_or_else(|| "::".into());
+            let port = crate::get_object_number_field(first.get(), "port").unwrap_or(0.0);
+            let backlog = crate::get_object_number_field(first.get(), "backlog")
+                .filter(|n| *n != 0.0)
+                .unwrap_or_else(backlog_arg);
+            (path, host, port, backlog)
+        } else {
+            let host = crate::jsvalue_to_owned_string(second.get()).unwrap_or_else(|| "::".into());
+            let port = if args.is_empty() || socket::is_callback(first.get()) {
+                0.0
+            } else {
+                js_number_from_value(first.get())
+            };
+            (None, host, port, backlog_arg())
+        }
+    };
+    let backlog = if backlog > 0.0 { backlog as u32 } else { 511 };
     if path.is_none() {
         // SAFETY: The validator consumes scalar arguments on this agent; no payload borrow is held
         // when it throws.
@@ -150,7 +163,6 @@ pub(crate) fn listen(owner: f64, a: f64, b: f64, c: f64) -> f64 {
             js_net_validate_listen_port(port);
         }
     }
-    once(owner.get(), "listening", callback.get());
     // SAFETY: This owner retains a stable cell on its agent; lifecycle lookup validates the family
     // without dereferencing a disposed payload.
     unsafe {
@@ -184,6 +196,7 @@ pub(crate) fn listen(owner: f64, a: f64, b: f64, c: f64) -> f64 {
             );
         }
     }
+    once(owner.get(), "listening", callback.get());
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     let result = unsafe {
