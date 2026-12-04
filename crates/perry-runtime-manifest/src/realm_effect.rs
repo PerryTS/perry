@@ -319,6 +319,13 @@ pub enum RealmEffect {
     /// objects of the interface or of an interface inheriting from it. A
     /// program object or primitive among them is not kept and does not
     /// escape through this effect. Without it every value of `src` is kept.
+    /// A platform object is one a provider made: a birth, a `fresh(..)`
+    /// result, or the object `new I(..)` / `super(..)` makes when the
+    /// manifest declares the interface object's `construct`
+    /// (`host_surface::HostConstruct`: a program `class X extends I`
+    /// instance is then a platform object of `I` and of every interface `I`
+    /// inherits from). Without `construct`, such an instance is a program
+    /// object and is not kept.
     Stores {
         src: RealmSlot,
         dst: RealmSlot,

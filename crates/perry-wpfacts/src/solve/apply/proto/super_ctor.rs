@@ -81,6 +81,43 @@ impl Model {
                         }
                         TokKind::Func(_, _) => self.call_tok(call, parent, Some(origin)),
                         TokKind::Bound(_) => self.construct(call, parent),
+                        // HOSTCTOR: a host interface object whose manifest
+                        // declares its [[Construct]] (WebIDL §3.7.1, HTML
+                        // [HTMLConstructor]): the platform object is the
+                        // instance under construction, whose prototype is
+                        // new.target's (`host::construct`). An unknown
+                        // instance (⊤) is `this` already: the construct runs
+                        // on its own object, which is sunk.
+                        TokKind::Obj(..) if crate::host::construct::entry(self, parent).is_some() => {
+                            let e = crate::host::construct::entry(self, parent).expect("guarded");
+                            if origin != TOP {
+                                self.with_native(call, |m, call| {
+                                    crate::host::construct::super_construct(m, e, call, origin)
+                                });
+                            } else {
+                                let c = self.calls[call as usize].clone();
+                                let made = self.node_l("super-host-construct");
+                                let key = (crate::summary::MK_SUPER_BUILTIN, parent, 0);
+                                if let Some(call2) = self.solver_call_keyed(
+                                    call,
+                                    key,
+                                    None,
+                                    CallSite {
+                                        ret: made,
+                                        ..c.clone()
+                                    },
+                                ) {
+                                    self.with_native(call2, |m, call2| {
+                                        crate::host::construct::construct(m, e, call2)
+                                    });
+                                    let r = self.reason(
+                                        "the object a host interface constructor makes for super() of an unknown instance",
+                                    );
+                                    self.sink_node(made, r);
+                                }
+                                self.add_tok(c.ret, TOP);
+                            }
+                        }
                         // ECMA-262 13.3.7.1 SuperCall step 6: Construct(func,
                         // argList, NewTarget): a realm constructor runs its
                         // [[Construct]] (the Promise executor, 27.2.3.1 step

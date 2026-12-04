@@ -474,7 +474,10 @@ pub enum Cons {
     /// else a TypeError). Only the host-born objects whose declared chain
     /// reaches `proto` (the atom of `I.prototype`; an interface inheriting
     /// from I included), ⊤ and markers flow into `dst`; no primitive, no
-    /// program object, no Proxy (`host::effects::branded`).
+    /// Proxy (`host::effects::branded`). A program class instance flows
+    /// once `super()` into the [[Construct]] of such an interface made it
+    /// a platform object (HOSTCTOR, `host::construct::brand_slot`); no
+    /// other program object does.
     Brand { proto: Atom, dst: NodeId },
     /// Every object token reaches a HARD operation.
     Hard { kind: Hard, reason: u32 },
