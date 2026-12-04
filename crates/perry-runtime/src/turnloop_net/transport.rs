@@ -681,11 +681,31 @@ pub unsafe fn tcp_connect(
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// Begin a connect whose addresses the caller is still resolving;
+/// [`tcp_connect_addrs`] continues it. Until then the core is in the state of
+/// a hostname connect whose resolve completed: writes and `end()` wait for the
+/// attempt that succeeds, and [`close`] owes a `Closed`. It owns no driver
+/// resource, so it neither holds the loop nor pins the cell.
+///
+/// # Safety
+/// See [`bind`].
+pub unsafe fn tcp_connect_pending(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
+    let (c, _) = bind(core, link, "connect")?;
+    idle_or(c, "connect")?;
+    c.plan = Some(Box::new(ConnectPlan {
+        subsystem: c.route,
+        incarnation: next_incarnation(),
+        ..ConnectPlan::default()
+    }));
+    Ok(())
+}
+
 /// Connect a TCP client to addresses the caller resolved, tried in order as a
 /// resolved hostname's are. With `attempt_timeout` and more than one address,
 /// an attempt still pending when it expires gives way to the next, and each
 /// attempt is reported as `NET_ATTEMPT`. A hostname connect whose resolve
-/// completed hands its plan to the binding this way.
+/// completed hands its plan to the binding this way, and a
+/// [`tcp_connect_pending`] connect continues here.
 ///
 /// # Safety
 /// See [`bind`].

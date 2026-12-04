@@ -874,6 +874,23 @@ impl From<PerrySocketAddr> for SocketAddr {
     }
 }
 
+/// Begin a TCP connect whose addresses the caller is still resolving;
+/// [`js_perry_net_link_tcp_connect_addrs`] continues it.
+///
+/// # Safety
+/// As [`js_perry_net_link_tcp_listen`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_link_tcp_connect_pending(
+    core: *mut c_void,
+    link: usize,
+    err: *mut PerryNetError,
+) -> i32 {
+    finish(
+        unsafe { transport::tcp_connect_pending(core.cast(), link_arg(link)) },
+        err,
+    )
+}
+
 /// Link form of a TCP connect to `count` caller-resolved addresses; a
 /// nonzero `attempt_timeout_ms` races them as Node's `autoSelectFamily` does.
 ///
