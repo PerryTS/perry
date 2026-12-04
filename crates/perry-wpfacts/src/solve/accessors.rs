@@ -91,7 +91,16 @@ impl Model {
         }
         // A getter the realm declares on a realm prototype of the chain
         // (`builtins::realm_proto_getter`) runs with the receiver as `this`.
-        if let Key::Named(a) = key {
+        // A computed key runs each declared getter whose key it may name.
+        let getter_keys = match (key, act) {
+            (Key::Named(a), _) => vec![a],
+            (Key::Any(_), ChainAct::Load(..) | ChainAct::Call(_)) => {
+                let keys = self.with_b(|m| builtins::realm_proto_getter_keys(m, holder));
+                keys.into_iter().filter(|&a| self.key_may_name(key, a)).collect()
+            }
+            _ => Vec::new(),
+        };
+        for a in getter_keys {
             if let Some(e) = builtins::realm_proto_getter(self, holder, a) {
                 match act {
                     ChainAct::Load(dst, _) => {
@@ -105,6 +114,8 @@ impl Model {
                     ChainAct::Store(..) | ChainAct::Lookup { .. } => {}
                 }
             }
+        }
+        if let Key::Named(a) = key {
             if let ChainAct::Store(src, region) = act {
                 self.realm_setter_hit(origin, holder, a, src, region);
             }

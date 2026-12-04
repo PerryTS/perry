@@ -212,6 +212,22 @@ pub(crate) fn realm_proto_getter(
     realm_chain_getter(born, p)
 }
 
+/// The keys of `holder`'s realm chain a lookup finds a declared getter
+/// under (`realm_proto_getter`), as atoms.
+pub(crate) fn realm_proto_getter_keys(m: &mut Model, holder: Tok) -> Vec<Atom> {
+    let Some(born) = realm_proto_of(m, holder) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for k in members::realm_chain_keys(born) {
+        let a = m.atom(&k);
+        if realm_proto_getter(m, holder, a).is_some() {
+            out.push(a);
+        }
+    }
+    out
+}
+
 /// `dst` ⊇ what getter `e` returns on receiver `origin`.
 pub(crate) fn realm_getter_load(
     m: &mut Model,

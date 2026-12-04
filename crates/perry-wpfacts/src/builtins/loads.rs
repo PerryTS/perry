@@ -857,31 +857,100 @@ pub(super) fn descriptor_key_matches(
 /// replacements. An accessor has no [[Value]] and reading its descriptor
 /// never invokes it. An unrepresented value keeps the ordinary unknown arm.
 pub(crate) fn prototype_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
-    use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
+    use perry_hir::realm_manifest::RealmOwnValue as V;
     let Some(entry) = descriptor_prototype(m, t) else { return false };
     let mut complete = true;
     for p in entry.own {
         if !descriptor_key_matches(m, key, p) || matches!(p.value, V::Accessor { .. }) {
             continue;
         }
-        if let Some(bits) = realm_prim(p) {
-            m.add_prim(dst, bits);
-            continue;
-        }
-        let V::Reference(name) = p.value else { complete = false; continue };
-        let Some(value) = members::realm_entry(name) else { complete = false; continue };
-        let token = match value.kind {
-            K::Prototype => realm_proto_tok(m, value.name),
-            K::Function | K::Method | K::Constructor => m.tok(TokKind::BuiltinFn(Native::Member {
-                identity: value.name,
-                holder: None,
-            })),
-            _ => { complete = false; continue; }
-        };
-        m.add_tok(dst, token);
+        complete &= declared_data_value(m, p, dst);
     }
     super::native_protocol::observe_descriptor_writes(m, t, key, dst, DescriptorPart::Value);
     complete
+}
+
+/// `dst` gets the value the realm declares for data property `p`: a
+/// primitive of its kind, a declared prototype or native function. `false`
+/// for a value the declaration does not represent.
+fn declared_data_value(
+    m: &mut Model,
+    p: &perry_hir::realm_manifest::RealmOwn,
+    dst: NodeId,
+) -> bool {
+    use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
+    if let Some(bits) = realm_prim(p) {
+        m.add_prim(dst, bits);
+        return true;
+    }
+    let V::Reference(name) = p.value else { return false };
+    let Some(value) = members::realm_entry(name) else { return false };
+    let token = match value.kind {
+        K::Prototype => realm_proto_tok(m, value.name),
+        K::Function | K::Method | K::Constructor => m.tok(TokKind::BuiltinFn(Native::Member {
+            identity: value.name,
+            holder: None,
+        })),
+        _ => return false,
+    };
+    m.add_tok(dst, token);
+    true
+}
+
+/// OrdinaryGet (ECMA-262 10.1.8.1) of computed key `key` on realm
+/// prototype `t` (declaration `born`): the key may name each property the
+/// realm declares on the prototype's chain, and each such key reads as its
+/// named read does (`tok_read`: the first declaration of the key on the
+/// chain; a summarized parent passes the keys it does not hold; a declared
+/// getter runs per receiver, `accessor_hit`). A registered or unregistered
+/// symbol key, which no atom spelling reaches through the named read, reads
+/// its first declared data value. Any other key is absent from the declared
+/// chain: `undefined` there, or what a write onto the prototype stored.
+fn realm_proto_computed(
+    m: &mut Model,
+    t: Tok,
+    born: &'static perry_hir::realm_manifest::RealmEntry,
+    key: Key,
+    dst: NodeId,
+) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    m.add_prim(dst, prim::UNDEF);
+    let mut named: Vec<Atom> = Vec::new();
+    let mut symbols: Vec<&'static str> = Vec::new();
+    let mut at = Some(born);
+    while let Some(e) = at {
+        for p in e.own.iter() {
+            if !descriptor_key_matches(m, key, p) {
+                continue;
+            }
+            let spelled = match (p.symbol, p.key.strip_prefix("@@")) {
+                (false, _) => Some(p.key.to_string()),
+                (true, Some(wk)) => Some(format!("{WK_PREFIX}{wk}")),
+                (true, None) => None,
+            };
+            match spelled {
+                Some(n) => {
+                    let a = m.atom(&n);
+                    if !named.contains(&a) {
+                        named.push(a);
+                        tok_read(m, t, Key::Named(a), dst);
+                    }
+                }
+                None if !symbols.contains(&p.key) => {
+                    symbols.push(p.key);
+                    if matches!(p.value, V::Accessor { .. }) || !declared_data_value(m, p, dst) {
+                        opaque_member(m, dst);
+                    }
+                }
+                None => {}
+            }
+        }
+        at = e.proto.and_then(members::realm_entry);
+    }
+    let star = m.atom(crate::STAR_KEY);
+    if !super::intrinsic_miss_on(m, Some(born.name), star, NativeMiss::Load(dst)) {
+        opaque_member(m, dst);
+    }
 }
 
 /// Data properties present at birth, including non-enumerable properties.
@@ -2239,7 +2308,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             match key {
                 Key::Named(a) if super::realm_proto_getter(m, t, a).is_some() => {}
                 Key::Named(a) => family_load(m, t, Family::Opaque, Some(born.name), a, dst),
-                Key::Any(_) => family_any(m, Some(t), Family::Opaque, Some(born.name), key, dst),
+                Key::Any(_) => realm_proto_computed(m, t, born, key, dst),
             }
         }
         // A builtin's prototype object taken as a value (`builtin_proto_tok`):
