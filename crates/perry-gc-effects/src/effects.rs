@@ -180,13 +180,18 @@ fn runs_code(e: &RealmEffect) -> bool {
         | RealmEffect::Open => true,
         RealmEffect::Returns(o) => species(o),
         // A comparison runs no program code.
-        RealmEffect::StoresFresh | RealmEffect::Identity(_) | RealmEffect::StoresBytes(_) => false,
+        // [[SetPrototypeOf]] of an ordinary object reads and calls nothing.
+        RealmEffect::StoresFresh
+        | RealmEffect::Identity(_)
+        | RealmEffect::StoresBytes(_)
+        | RealmEffect::SetsProto { .. } => false,
     }
 }
 
 fn keeps(e: &RealmEffect) -> bool {
     match e {
         RealmEffect::Stores { .. }
+        | RealmEffect::SetsProto { .. }
         | RealmEffect::StoresFresh
         | RealmEffect::Escapes(_)
         | RealmEffect::AsyncResource(_)

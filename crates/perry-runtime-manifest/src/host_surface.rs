@@ -552,6 +552,10 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                     name(i, q);
                 }
             }
+            RealmEffect::SetsProto { obj, proto } => {
+                slot(obj, q);
+                slot(proto, q);
+            }
             RealmEffect::Returns(o) => operand(o, q),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }

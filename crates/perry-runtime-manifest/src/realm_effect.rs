@@ -452,6 +452,12 @@ pub enum RealmEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         interface: Option<Cow<'static, str>>,
     },
+    /// `sets_proto(obj, proto)`: sets the [[Prototype]] of the objects in
+    /// `obj` to the values of `proto` (`Object.setPrototypeOf(obj, proto)`:
+    /// ECMA-262 20.1.2.23, [[SetPrototypeOf]] 10.1.2), which reads and
+    /// calls nothing. A later lookup on such an object continues at
+    /// `proto`.
+    SetsProto { obj: RealmSlot, proto: RealmSlot },
     /// Hands the slot's values to code no declaration describes (fetch's
     /// `init.body`: node iterates an async-iterable body, which calls the
     /// program's methods): they escape, and what they reach.
@@ -816,6 +822,10 @@ fn host_forms(
             operand(src)?;
             slot(dst)
         }
+        RealmEffect::SetsProto { obj, proto } => {
+            slot(obj)?;
+            slot(proto)
+        }
         RealmEffect::Escapes(s)
         | RealmEffect::AsyncResource(s)
         | RealmEffect::StoresBytes(s)
@@ -1091,6 +1101,11 @@ fn effect_shapes(
                     return Err(format!("{at}: `proto(..)` is a value, not a store destination"));
                 }
             }
+            // Both are inputs of the call: values, never its result.
+            RealmEffect::SetsProto { obj, proto } => {
+                value(obj)?;
+                value(proto)?;
+            }
             // `never` is the whole result: no other `returns` beside it.
             RealmEffect::Returns(RealmOperand::Never) => {
                 let returns = effects
@@ -1290,6 +1305,11 @@ pub mod emit {
                             Some(i) => format!("Some(::std::borrow::Cow::Borrowed({i:?}))"),
                             None => "None".to_string(),
                         }
+                    ),
+                    RealmEffect::SetsProto { obj, proto } => format!(
+                        "{p}RealmEffect::SetsProto {{ obj: {}, proto: {} }}",
+                        slot(p, obj),
+                        slot(p, proto)
                     ),
                     RealmEffect::Returns(o) => format!("{p}RealmEffect::Returns({})", operand(p, o)),
                     RealmEffect::Escapes(s) => format!("{p}RealmEffect::Escapes({})", slot(p, s)),
