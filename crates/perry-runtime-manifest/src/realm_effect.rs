@@ -879,6 +879,7 @@ pub fn validate_realm_wide<'a>(
                         stored.insert(p, at);
                     }
                 }
+                RealmEffect::SetsProto { obj, proto } => slots.extend([obj, proto]),
                 RealmEffect::Reads(ss) => slots.extend(ss.iter()),
                 RealmEffect::Coerce { slot, .. }
                 | RealmEffect::Escapes(slot)
