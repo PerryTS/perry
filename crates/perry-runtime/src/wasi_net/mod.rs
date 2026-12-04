@@ -30,8 +30,9 @@ pub use sink::{
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 pub(crate) use p1::drain_signals;
 pub use sink::{
-    NET_ACCEPT, NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_FLAG_HANDLE_PARTS,
-    NET_FLAG_LINK, NET_FLAG_PLAINTEXT, NET_FLAG_STALE, NET_SHUTDOWN, NET_TIMER, NET_WROTE,
+    NET_ACCEPT, NET_ATTEMPT, NET_ATTEMPT_FAILED, NET_ATTEMPT_START, NET_ATTEMPT_TIMEOUT,
+    NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_FLAG_HANDLE_PARTS, NET_FLAG_LINK,
+    NET_FLAG_PLAINTEXT, NET_FLAG_STALE, NET_SHUTDOWN, NET_TIMER, NET_WROTE,
 };
 pub use transport::{TransportCore, TransportPayload, TRANSPORT_CORE_WORDS};
 type NetResult<T> = Result<T, NodeError>;
@@ -155,6 +156,18 @@ struct Write {
     offset: usize,
     user: u64,
 }
+/// What a socket accepted and has not sent: moved from an abandoned connect
+/// attempt to the next one.
+#[derive(Default)]
+struct Backlog {
+    writes: VecDeque<Write>,
+    shutdown: Option<u64>,
+}
+impl Backlog {
+    fn queued(&self) -> usize {
+        self.writes.iter().map(|w| w.bytes.len() - w.offset).sum()
+    }
+}
 struct Handle {
     owner: Option<transport::Pin>,
     fd: i32,
@@ -171,6 +184,9 @@ struct Handle {
     /// has no `getsockname`, so this is the address the caller requested.
     #[cfg(all(target_os = "wasi", target_env = "p1"))]
     bound: Option<SocketAddr>,
+    /// The address a connect was started on, which is its peer until the host
+    /// can be asked.
+    target: Option<SocketAddr>,
     referenced: bool,
     writes: VecDeque<Write>,
     shutdown: Option<u64>,
@@ -191,6 +207,7 @@ impl Handle {
             nodelay: false,
             #[cfg(all(target_os = "wasi", target_env = "p1"))]
             bound: None,
+            target: None,
             referenced: true,
             writes: VecDeque::new(),
             shutdown: None,
@@ -212,6 +229,8 @@ struct Timer {
     owner: Option<transport::Pin>,
     subsystem: u8,
     deadline: Option<Instant>,
+    /// Keeps the loop alive, as a connect attempt's timer does in Node.
+    referenced: bool,
 }
 enum Event {
     Completion(u8, NetCompletion, Vec<u8>, Option<transport::Pin>),
@@ -325,6 +344,14 @@ pub fn tcp_connect_host(
         Ok(())
     })
 }
+/// Connect to an address the caller resolved.
+fn tcp_connect_addr(id: i64, subsystem: u8, addr: SocketAddr, nodelay: bool) -> NetResult<()> {
+    tcp_connect_host(id, subsystem, &addr.ip().to_string(), addr.port(), nodelay)?;
+    with_handle(id, "connect", |h| {
+        h.target = Some(addr);
+        Ok(())
+    })
+}
 pub fn pipe_listen(_: i64, _: u8, _: &Path, _: u32) -> NetResult<()> {
     Err(errors::unsupported("listen"))
 }
@@ -372,6 +399,18 @@ pub fn read_start(id: i64) -> NetResult<()> {
     with_handle(id, "read", |h| {
         h.reading = true;
         h.read_once = false;
+        Ok(())
+    })
+}
+/// libuv's `readStop`: read nothing more until `read_start`. Buffers already
+/// read are still delivered. Fails when no read is running (an EOF already
+/// ended it), so a caller never records a stop it would later try to undo.
+fn read_stop(id: i64) -> NetResult<()> {
+    with_handle(id, "read", |h| {
+        if !h.reading {
+            return Err(errors::from_os(libc::ENOENT, "read"));
+        }
+        h.reading = false;
         Ok(())
     })
 }
@@ -425,6 +464,35 @@ pub fn close(id: i64) -> NetResult<()> {
         Ok(())
     })
 }
+/// Close a connect attempt without a completion, keeping what it had queued.
+fn abandon(id: i64) -> Backlog {
+    let handle = STATE.with(|state| state.borrow_mut().handles.remove(&id));
+    handle.map_or_else(Backlog::default, |mut h| Backlog {
+        writes: std::mem::take(&mut h.writes),
+        shutdown: h.shutdown.take(),
+    })
+}
+/// Give a fresh connect attempt what earlier ones had queued.
+fn resume(id: i64, backlog: Backlog) -> NetResult<()> {
+    with_handle(id, "connect", |h| {
+        h.writes = backlog.writes;
+        h.write_closed = backlog.shutdown.is_some();
+        h.shutdown = backlog.shutdown;
+        Ok(())
+    })
+}
+/// The `Closed` a socket is owed when it closes between two attempts.
+fn closed_without_handle(id: i64, subsystem: u8, owner: transport::Pin) {
+    initialize();
+    STATE.with(|state| {
+        completion(
+            &mut state.borrow_mut().events,
+            subsystem,
+            Some(&owner),
+            NetCompletion::closed(id),
+        )
+    });
+}
 pub fn set_ref(id: i64, referenced: bool) -> NetResult<()> {
     with_handle(id, "ref", |h| {
         h.referenced = referenced;
@@ -464,6 +532,7 @@ pub fn timer_arm(id: i64, subsystem: u8, delay_ms: u64) -> NetResult<()> {
                 owner: None,
                 subsystem,
                 deadline: Some(deadline),
+                referenced: false,
             },
         )
     });
@@ -498,9 +567,9 @@ fn address(id: i64, peer: bool) -> Option<SocketAddr> {
         };
         if result < 0 {
             #[cfg(all(target_os = "wasi", target_env = "p1"))]
-            return if peer { None } else { h.bound };
+            return if peer { h.target } else { h.bound };
             #[cfg(not(all(target_os = "wasi", target_env = "p1")))]
-            return None;
+            return h.target.filter(|_| peer);
         }
         let ip = unsafe { CStr::from_ptr(text.as_ptr()) }
             .to_str()
@@ -520,7 +589,11 @@ pub fn peer_addr(id: i64) -> Option<SocketAddr> {
 extern "C" fn has_active() -> i32 {
     STATE.with(|s| {
         let s = s.borrow();
-        i32::from(!s.events.is_empty() || s.handles.values().any(|h| h.referenced))
+        i32::from(
+            !s.events.is_empty()
+                || s.handles.values().any(|h| h.referenced)
+                || s.timers.values().any(|t| t.referenced),
+        )
     })
 }
 /// The bound this transport puts on the event-loop park. The park (`park`)

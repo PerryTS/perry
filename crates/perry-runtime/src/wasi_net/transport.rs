@@ -12,6 +12,27 @@ pub struct TransportCore {
     timer: Option<i64>,
     route: u8,
     referenced: bool,
+    /// A multi-address connect still choosing its address.
+    plan: Option<Box<ConnectPlan>>,
+}
+/// The addresses a connect tries in order. With `attempt_timeout`, an attempt
+/// still pending when it expires gives way to the next address, and every
+/// attempt is reported to the binding (`NET_ATTEMPT`).
+struct ConnectPlan {
+    nodelay: bool,
+    /// Addresses not yet attempted.
+    remaining: VecDeque<SocketAddr>,
+    attempt_timeout: Option<Duration>,
+    /// The pending attempt's address.
+    attempt: Option<SocketAddr>,
+    /// The pending attempt's timer.
+    timer: Option<i64>,
+    /// The most recent failure, reported if the list runs out.
+    last_error: Option<NodeError>,
+    /// Queued before any attempt succeeded, while none is installed.
+    backlog: Backlog,
+    /// Names the plan across sink calls that may replace it.
+    incarnation: i64,
 }
 const _: () = assert!(std::mem::size_of::<TransportCore>() <= TRANSPORT_CORE_WORDS * 8);
 /// A family payload that owns a transport: the core first, so the runtime
@@ -76,7 +97,7 @@ unsafe fn current<'a>(link: OwnerLink) -> Option<&'a mut TransportCore> {
     np::link_open_payload(link).cast::<TransportCore>().as_mut()
 }
 fn idle(core: &TransportCore, syscall: &'static str) -> NetResult<()> {
-    if core.id.is_some() {
+    if core.id.is_some() || core.plan.is_some() {
         Err(bad(syscall))
     } else {
         Ok(())
@@ -92,12 +113,13 @@ unsafe fn attach(core: &mut TransportCore, link: OwnerLink, id: i64) {
     core.id = Some(id);
 }
 pub(super) unsafe fn core_init(core: *mut TransportCore, route: u8) {
-    // GC_STORE_AUDIT(POINTER_FREE): TransportCore initializer writes id=None,timer=None,route u8,referenced bool; no owner link or pointer is installed.
+    // GC_STORE_AUDIT(POINTER_FREE): TransportCore initializer writes id=None,timer=None,route u8,referenced bool,plan=None; no owner link or pointer is installed.
     core.write(TransportCore {
         id: None,
         timer: None,
         route,
         referenced: true,
+        plan: None,
     });
 }
 pub(super) unsafe fn core_drop(core: *mut TransportCore) {
@@ -133,6 +155,227 @@ pub unsafe fn tcp_connect(
     attach(core, link, id);
     Ok(())
 }
+/// Connect to addresses the caller resolved, tried in order until one
+/// connects. With `attempt_timeout` and more than one address, an attempt still
+/// pending when it expires gives way to the next, and each attempt is reported
+/// as `NET_ATTEMPT`.
+///
+/// # Safety
+/// `core` points at a live `TransportCore`; `bind` refuses one that `link` does not open.
+pub unsafe fn tcp_connect_addrs(
+    core: *mut TransportCore,
+    link: OwnerLink,
+    addrs: Vec<SocketAddr>,
+    nodelay: bool,
+    attempt_timeout: Option<Duration>,
+) -> NetResult<()> {
+    let core = bind(core, link, "connect")?;
+    idle(core, "connect")?;
+    match addrs[..] {
+        [] => Err(bad("connect")),
+        [addr] => connect_addr(core, link, addr, nodelay),
+        _ => {
+            core.plan = Some(Box::new(ConnectPlan {
+                nodelay,
+                remaining: addrs.into(),
+                attempt_timeout,
+                attempt: None,
+                timer: None,
+                last_error: None,
+                backlog: Backlog::default(),
+                incarnation: next_id(),
+            }));
+            attempt_next_address(link);
+            Ok(())
+        }
+    }
+}
+/// One connect attempt: a fresh handle, installed.
+unsafe fn connect_addr(
+    core: &mut TransportCore,
+    link: OwnerLink,
+    addr: SocketAddr,
+    nodelay: bool,
+) -> NetResult<()> {
+    let id = next_id();
+    super::tcp_connect_addr(id, core.route, addr, nodelay)?;
+    attach(core, link, id);
+    Ok(())
+}
+/// Report a multi-address plan's attempt to the binding. The sink may run JS
+/// that closes or reconnects the socket, so callers re-read the core after.
+fn emit_attempt(route: u8, link: OwnerLink, kind: u64, addr: SocketAddr, err: Option<NodeError>) {
+    let ip = addr.ip().to_string();
+    sink::emit(
+        route,
+        NetCompletion::attempt(link.0 as i64, kind, &ip, addr.port(), err).linked(),
+    );
+}
+/// Whether `link` still runs the plan `incarnation` names.
+unsafe fn plan_is(link: OwnerLink, incarnation: i64) -> bool {
+    current(link)
+        .and_then(|core| core.plan.as_deref())
+        .is_some_and(|plan| plan.incarnation == incarnation)
+}
+/// Start the timer of the attempt just submitted when addresses remain. Node's
+/// keeps the loop alive, even for an unref'd socket.
+unsafe fn arm_attempt_timer(core: &mut TransportCore, link: OwnerLink) {
+    let route = core.route;
+    let Some(plan) = core.plan.as_deref_mut() else {
+        return;
+    };
+    let Some(timeout) = plan.attempt_timeout.filter(|_| !plan.remaining.is_empty()) else {
+        return;
+    };
+    let id = next_id();
+    let delay = timeout.as_millis().min(u64::MAX as u128) as u64;
+    if super::timer_arm(id, route, delay).is_err() {
+        return;
+    }
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let timer = state.timers.get_mut(&id).expect("armed WASI timer");
+        timer.owner = Some(Pin::new(link));
+        timer.referenced = true;
+    });
+    plan.timer = Some(id);
+}
+fn disarm_attempt_timer(plan: &mut ConnectPlan) {
+    if let Some(timer) = plan.timer.take() {
+        let _ = super::timer_cancel(timer);
+    }
+}
+/// Detach the pending attempt before it is reported failed or timed out, as
+/// Node's `internalConnectMultiple` replaces the handle. Its own late
+/// completions no longer name a live handle.
+fn abandon_attempt(core: &mut TransportCore) {
+    if let (Some(id), Some(plan)) = (core.id.take(), core.plan.as_deref_mut()) {
+        plan.backlog = super::abandon(id);
+    }
+}
+/// Start the plan's next address, or report its final failure.
+unsafe fn attempt_next_address(link: OwnerLink) {
+    loop {
+        let Some(core) = current(link) else {
+            return;
+        };
+        let route = core.route;
+        let Some(plan) = core.plan.as_deref_mut() else {
+            return;
+        };
+        let incarnation = plan.incarnation;
+        let multi = plan.attempt_timeout.is_some();
+        let (nodelay, last_error) = (plan.nodelay, plan.last_error);
+        let Some(addr) = plan.remaining.pop_front() else {
+            core.plan = None;
+            let err = last_error.unwrap_or_else(|| errors::from_os(libc::ECONNREFUSED, "connect"));
+            sink::emit(
+                route,
+                NetCompletion::error(link.0 as i64, 0, 0, err, true).linked(),
+            );
+            return;
+        };
+        // A later attempt gets a fresh handle, which an earlier `unref()` did
+        // not reach (Node's `kReinitializeHandle`).
+        let reinitialize = multi && plan.attempt.is_some();
+        plan.attempt = Some(addr);
+        if multi {
+            emit_attempt(route, link, sink::NET_ATTEMPT_START, addr, None);
+            if !plan_is(link, incarnation) {
+                return;
+            }
+        }
+        let Some(core) = current(link) else {
+            return;
+        };
+        if reinitialize {
+            core.referenced = true;
+        }
+        let submitted = connect_addr(core, link, addr, nodelay);
+        let (Some(plan), id) = (core.plan.as_deref_mut(), core.id) else {
+            return;
+        };
+        match (submitted, id) {
+            (Ok(()), Some(id)) => {
+                let _ = super::resume(id, std::mem::take(&mut plan.backlog));
+                arm_attempt_timer(core, link);
+                return;
+            }
+            (Ok(()), None) => return,
+            // Submission itself failed: record it and try the next one.
+            (Err(err), _) => {
+                plan.last_error = Some(err);
+                if multi {
+                    emit_attempt(route, link, sink::NET_ATTEMPT_FAILED, addr, Some(err));
+                    if !plan_is(link, incarnation) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+unsafe fn attempt_timed_out(core: &mut TransportCore, link: OwnerLink) {
+    abandon_attempt(core);
+    let route = core.route;
+    let Some(plan) = core.plan.as_deref_mut() else {
+        return;
+    };
+    plan.timer = None;
+    plan.last_error = Some(errors::from_os(libc::ETIMEDOUT, "connect"));
+    let (incarnation, Some(addr)) = (plan.incarnation, plan.attempt) else {
+        return;
+    };
+    emit_attempt(route, link, sink::NET_ATTEMPT_TIMEOUT, addr, None);
+    if plan_is(link, incarnation) {
+        attempt_next_address(link);
+    }
+}
+/// A connect attempt failed: true when absorbed into a retry, false when the
+/// failure is the socket's own.
+unsafe fn connect_failed(core: &mut TransportCore, link: OwnerLink, err: NodeError) -> bool {
+    let route = core.route;
+    let Some(plan) = core.plan.as_deref_mut() else {
+        return false;
+    };
+    disarm_attempt_timer(plan);
+    plan.last_error = Some(err);
+    let (incarnation, last) = (plan.incarnation, plan.remaining.is_empty());
+    if let (Some(addr), true) = (plan.attempt, plan.attempt_timeout.is_some()) {
+        abandon_attempt(core);
+        emit_attempt(route, link, sink::NET_ATTEMPT_FAILED, addr, Some(err));
+        if !plan_is(link, incarnation) {
+            return true;
+        }
+        if last {
+            if let Some(core) = current(link) {
+                core.plan = None;
+            }
+            return false;
+        }
+    } else if last {
+        core.plan = None;
+        return false;
+    } else {
+        abandon_attempt(core);
+    }
+    attempt_next_address(link);
+    true
+}
+/// The Node error an error completion carries; its names are static.
+unsafe fn completion_error(event: &NetCompletion) -> NodeError {
+    let name = |data: *const u8, len: usize| -> &'static str {
+        if data.is_null() {
+            return "";
+        }
+        std::str::from_utf8(std::slice::from_raw_parts(data, len)).unwrap_or("")
+    };
+    NodeError {
+        code: name(event.code, event.code_len),
+        errno: event.errno,
+        syscall: name(event.syscall, event.syscall_len),
+    }
+}
 pub unsafe fn pipe_listen(
     core: *mut TransportCore,
     link: OwnerLink,
@@ -167,28 +410,68 @@ pub unsafe fn read_start(core: *mut TransportCore, link: OwnerLink) -> NetResult
     let id = bind(core, link, "read")?.id.ok_or_else(|| bad("read"))?;
     super::read_start(id)
 }
+/// Stop reading until the next `read_start`.
+///
+/// # Safety
+/// `core` points at a live `TransportCore`; `bind` refuses one that `link` does not open.
+pub unsafe fn read_stop(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
+    let id = bind(core, link, "read")?.id.ok_or_else(|| bad("read"))?;
+    super::read_stop(id)
+}
 pub unsafe fn write(
     core: *mut TransportCore,
     link: OwnerLink,
     bytes: Vec<u8>,
     user: u64,
 ) -> NetResult<usize> {
-    let id = bind(core, link, "write")?.id.ok_or_else(|| bad("write"))?;
-    super::write(id, bytes, user)
+    let core = bind(core, link, "write")?;
+    if let Some(id) = core.id {
+        return super::write(id, bytes, user);
+    }
+    // Between two attempts of a plan: held for the one that succeeds.
+    let backlog = &mut core
+        .plan
+        .as_deref_mut()
+        .ok_or_else(|| bad("write"))?
+        .backlog;
+    if backlog.shutdown.is_some() {
+        return Err(errors::from_os(libc::EPIPE, "write"));
+    }
+    backlog.writes.push_back(Write {
+        bytes,
+        offset: 0,
+        user,
+    });
+    Ok(backlog.queued())
 }
 pub unsafe fn shutdown(core: *mut TransportCore, link: OwnerLink, user: u64) -> NetResult<()> {
-    let id = bind(core, link, "shutdown")?
-        .id
-        .ok_or_else(|| bad("shutdown"))?;
-    super::shutdown(id, user)
+    let core = bind(core, link, "shutdown")?;
+    if let Some(id) = core.id {
+        return super::shutdown(id, user);
+    }
+    let plan = core.plan.as_deref_mut().ok_or_else(|| bad("shutdown"))?;
+    if plan.backlog.shutdown.is_some() {
+        return Err(errors::from_os(libc::EPIPE, "shutdown"));
+    }
+    plan.backlog.shutdown = Some(user);
+    Ok(())
 }
 pub unsafe fn close(core: *mut TransportCore, link: OwnerLink) -> NetResult<bool> {
     let core = bind(core, link, "close")?;
     if let Some(timer) = core.timer.take() {
         super::timer_cancel(timer)?;
     }
+    let mut plan = core.plan.take();
+    if let Some(plan) = plan.as_deref_mut() {
+        disarm_attempt_timer(plan);
+    }
     let Some(id) = core.id.take() else {
-        return Ok(false);
+        if plan.is_none() {
+            return Ok(false);
+        }
+        // Between two attempts: owed like a handle's close.
+        super::closed_without_handle(next_id(), core.route, Pin::new(link));
+        return Ok(true);
     };
     super::close(id)?;
     Ok(true)
@@ -217,21 +500,35 @@ pub unsafe fn set_route(core: *mut TransportCore, link: OwnerLink, route: u8) ->
     Ok(())
 }
 pub unsafe fn queued_bytes(core: *mut TransportCore, link: OwnerLink) -> usize {
-    bind(core, link, "write")
-        .ok()
-        .and_then(|c| c.id)
-        .map_or(0, super::queued_bytes)
-}
-pub unsafe fn retained_bytes(core: *mut TransportCore, link: OwnerLink) -> usize {
-    let Some(id) = bind(core, link, "memory").ok().and_then(|c| c.id) else {
+    let Ok(core) = bind(core, link, "write") else {
         return 0;
     };
-    STATE.with(|state| {
-        state.borrow().handles.get(&id).map_or(0, |h| {
-            h.writes.capacity() * std::mem::size_of::<Write>()
-                + h.writes.iter().map(|w| w.bytes.capacity()).sum::<usize>()
+    match (core.id, core.plan.as_deref()) {
+        (Some(id), _) => super::queued_bytes(id),
+        (None, Some(plan)) => plan.backlog.queued(),
+        (None, None) => 0,
+    }
+}
+pub unsafe fn retained_bytes(core: *mut TransportCore, link: OwnerLink) -> usize {
+    let Ok(core) = bind(core, link, "memory") else {
+        return 0;
+    };
+    let queued = |writes: &VecDeque<Write>| {
+        writes.capacity() * std::mem::size_of::<Write>()
+            + writes.iter().map(|w| w.bytes.capacity()).sum::<usize>()
+    };
+    let plan = core.plan.as_deref().map_or(0, |plan| {
+        std::mem::size_of::<ConnectPlan>()
+            + plan.remaining.capacity() * std::mem::size_of::<SocketAddr>()
+            + queued(&plan.backlog.writes)
+    });
+    let handle = core.id.map_or(0, |id| {
+        STATE.with(|state| {
+            let state = state.borrow();
+            state.handles.get(&id).map_or(0, |h| queued(&h.writes))
         })
-    })
+    });
+    plan + handle
 }
 pub unsafe fn local_addr(core: *mut TransportCore, link: OwnerLink) -> Option<SocketAddr> {
     bind(core, link, "address")
@@ -321,6 +618,11 @@ pub(super) fn emit(route: u8, mut event: NetCompletion, pin: Option<&Pin>) {
         if let Some(core) = current(pin.0) {
             route = core.route;
             if event.kind == sink::NET_TIMER {
+                let attempt = core.plan.as_ref().and_then(|plan| plan.timer);
+                if attempt == Some(id) {
+                    attempt_timed_out(core, pin.0);
+                    return;
+                }
                 if core.timer != Some(id) {
                     return;
                 }
@@ -328,6 +630,15 @@ pub(super) fn emit(route: u8, mut event: NetCompletion, pin: Option<&Pin>) {
             } else if event.kind == sink::NET_CLOSED {
                 stale = core.id.is_some_and(|current| current != id);
             } else if core.id != Some(id) {
+                return;
+            } else if event.kind == sink::NET_CONNECT {
+                if let Some(mut plan) = core.plan.take() {
+                    disarm_attempt_timer(&mut plan);
+                }
+            } else if event.kind == sink::NET_ERROR
+                && core.plan.is_some()
+                && connect_failed(core, pin.0, completion_error(&event))
+            {
                 return;
             }
         } else if event.kind != sink::NET_CLOSED {
