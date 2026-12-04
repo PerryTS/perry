@@ -157,3 +157,26 @@ for (const [register, insert] of [["on", "push"], ["prependListener", "unshift"]
     assert.equal(wrapper.length, 0);
     assert.equal(wrapper.listener, cb);
 }
+
+for (const [outer, inner] of [["once", "on"], ["prependOnceListener", "prependListener"]] as const) {
+    const ee: any = new EventEmitter();
+    function cb() {}
+    let gets = 0;
+    let calls = 0;
+    Object.defineProperty(ee, inner, {
+        get() {
+            gets++;
+            return function (this: any, event: string, wrapper: any) {
+                calls++;
+                assert.equal(this, ee);
+                assert.equal(event, "socket");
+                assert.equal(typeof wrapper, "function");
+                assert.equal(wrapper.listener, cb);
+                return 17;
+            };
+        },
+    });
+    assert.equal(ee[outer]("socket", cb), ee);
+    assert.equal(gets, 1);
+    assert.equal(calls, 1);
+}

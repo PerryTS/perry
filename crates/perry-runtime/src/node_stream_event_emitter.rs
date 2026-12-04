@@ -85,8 +85,7 @@ pub(super) extern "C" fn ns_once2(
     cb: f64,
 ) -> f64 {
     let stream = super::emitter_this_value(closure, this);
-    add_stream_listener_for_event_with_options(stream, event, cb, true, false);
-    stream
+    register_once(stream, event, cb, crate::runtime_state_key!(b"on"))
 }
 
 pub(super) extern "C" fn ns_prepend_listener2(
@@ -96,7 +95,7 @@ pub(super) extern "C" fn ns_prepend_listener2(
     cb: f64,
 ) -> f64 {
     let stream = super::emitter_this_value(closure, this);
-    add_stream_listener_for_event_with_options(stream, event, cb, false, true);
+    register_listener(stream, event, cb, true);
     stream
 }
 
@@ -107,8 +106,7 @@ pub(super) extern "C" fn ns_prepend_once_listener2(
     cb: f64,
 ) -> f64 {
     let stream = super::emitter_this_value(closure, this);
-    add_stream_listener_for_event_with_options(stream, event, cb, true, true);
-    stream
+    register_once(stream, event, cb, crate::runtime_state_key!(b"prependListener"))
 }
 
 pub(super) extern "C" fn ns_remove_listener2(
@@ -147,8 +145,7 @@ pub extern "C" fn js_node_stream_method_once(stream_handle: i64, event: f64, cb:
     if let Some(result) = crate::fs_hook_slots::utf8_stream_on_value(stream, event, cb, true) {
         return result;
     }
-    add_stream_listener_for_event_with_options(stream, event, cb, true, false);
-    stream
+    register_once(stream, event, cb, crate::runtime_state_key!(b"on"))
 }
 
 #[unsafe(no_mangle)]
@@ -158,7 +155,7 @@ pub extern "C" fn js_node_stream_method_prepend_listener(
     cb: f64,
 ) -> f64 {
     let stream = super::stream_value_from_handle(stream_handle);
-    add_stream_listener_for_event_with_options(stream, event, cb, false, true);
+    register_listener(stream, event, cb, true);
     stream
 }
 
@@ -169,8 +166,7 @@ pub extern "C" fn js_node_stream_method_prepend_once_listener(
     cb: f64,
 ) -> f64 {
     let stream = super::stream_value_from_handle(stream_handle);
-    add_stream_listener_for_event_with_options(stream, event, cb, true, true);
-    stream
+    register_once(stream, event, cb, crate::runtime_state_key!(b"prependListener"))
 }
 
 #[unsafe(no_mangle)]
@@ -313,7 +309,7 @@ pub(super) fn is_callable_value(value: f64) -> bool {
 }
 
 pub(super) fn add_stream_listener_for_event(stream: f64, event: f64, cb: f64) {
-    add_stream_listener_for_event_with_options(stream, event, cb, false, false);
+    register_listener(stream, event, cb, false);
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -1017,48 +1013,46 @@ fn once_wrap(target: f64, event: f64, listener: f64) -> f64 {
     wrapper.get_nanbox_f64()
 }
 
-fn add_stream_listener_for_event_with_options(
+/// Node evaluates the registration method before constructing its wrapper.
+fn register_once(
     stream: f64,
     event: f64,
     cb: f64,
-    once: bool,
-    prepend: bool,
-) {
+    key: crate::runtime_state_key::NamedStateKey,
+) -> f64 {
     if !is_callable_value(cb) {
         throw_invalid_listener_type(cb);
     }
-    if !once && add_listener_fast(stream, event, cb, prepend) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(stream);
+    let event = scope.root_nanbox_f64(event);
+    let cb = scope.root_nanbox_f64(cb);
+    let method = scope.root_nanbox_f64(get_named(target.get_nanbox_f64(), key));
+    let wrapper = once_wrap(target.get_nanbox_f64(), event.get_nanbox_f64(), cb.get_nanbox_f64());
+    let args = [event.get_nanbox_f64(), wrapper];
+    unsafe {
+        crate::closure::native_call_value_this(
+            method.get_nanbox_f64(),
+            crate::closure::JsThis::from_f64(target.get_nanbox_f64()),
+            args.as_ptr(),
+            args.len(),
+        );
+    }
+    target.get_nanbox_f64()
+}
+
+fn register_listener(stream: f64, event: f64, cb: f64, prepend: bool) {
+    if !is_callable_value(cb) {
+        throw_invalid_listener_type(cb);
+    }
+    if add_listener_fast(stream, event, cb, prepend) {
         listener_added(stream, event);
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(stream);
     let event = scope.root_nanbox_f64(event);
-    let cb = scope.root_nanbox_f64(cb);
-    let stored = if once {
-        once_wrap(
-            target.get_nanbox_f64(),
-            event.get_nanbox_f64(),
-            cb.get_nanbox_f64(),
-        )
-    } else {
-        cb.get_nanbox_f64()
-    };
-    let stored = scope.root_nanbox_f64(stored);
-    // A once wrapper is an ordinary callable once constructed. The same
-    // first-listener operation applies; its meta-event guard preserves the
-    // slow path's announcement of the original listener.
-    if once
-        && add_listener_fast(
-            target.get_nanbox_f64(),
-            event.get_nanbox_f64(),
-            stored.get_nanbox_f64(),
-            prepend,
-        )
-    {
-        listener_added(target.get_nanbox_f64(), event.get_nanbox_f64());
-        return;
-    }
+    let stored = scope.root_nanbox_f64(cb);
 
     let events_key = crate::runtime_state_key!(EVENTS_KEY);
     let events = scope.root_nanbox_f64(get_named(target.get_nanbox_f64(), events_key));
