@@ -437,7 +437,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
             | RealmOperand::Json
             | RealmOperand::Unknown
             | RealmOperand::Never => {}
-            RealmOperand::Slot(s) => slot(s, q),
+            RealmOperand::Slot(s) | RealmOperand::Clone(s) => slot(s, q),
             RealmOperand::Fresh {
                 proto,
                 elems,
@@ -487,7 +487,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)
             | RealmEffect::Identity(s) => slot(s, q),
-            RealmEffect::Calls { callee, this, args } => {
+            RealmEffect::Calls { callee, this, args, .. } => {
                 slot(callee, q);
                 operand(this, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));

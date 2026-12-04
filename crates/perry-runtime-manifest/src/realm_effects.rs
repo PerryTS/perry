@@ -337,6 +337,7 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
         )),
         ("bound", None) => Ok(Value::String("bound".into())),
         ("json", None) => Ok(Value::String("json".into())),
+        ("clone", Some(inner)) => Ok(tagged("clone", slot(inner)?)),
         ("unknown", None) => Ok(Value::String("unknown".into())),
         ("never", None) => Ok(Value::String("never".into())),
         ("species", Some(inner)) => {
@@ -421,10 +422,18 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
         }
         "calls" => {
             let parts = info::split(inner()?, ",");
-            let [callee, this, args] = parts.as_slice() else {
-                return Err(
-                    "calls(slot, this = operand, args = [operand, ...]) takes three parts".into(),
-                );
+            let (callee, this, args, host) = match parts.as_slice() {
+                [callee, this, args] => (callee, this, args, false),
+                [callee, this, args, throws]
+                    if info::text(keyword("throws", throws)?).as_str() == "host" =>
+                {
+                    (callee, this, args, true)
+                }
+                _ => {
+                    return Err(
+                        "calls(slot, this = operand, args = [operand, ...][, throws = host]) takes three or four parts".into(),
+                    )
+                }
             };
             let args = info::split(bracketed("calls args", keyword("args", args)?)?, ",")
                 .into_iter()
@@ -436,6 +445,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                     ("callee", slot(callee)?),
                     ("this", operand(keyword("this", this)?)?),
                     ("args", Value::Array(args)),
+                    ("host", Value::Bool(host)),
                 ]),
             )
         }

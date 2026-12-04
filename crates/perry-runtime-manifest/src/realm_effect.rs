@@ -200,6 +200,13 @@ pub enum RealmOperand {
     /// The value `JSON.parse` makes of the text the call reads: ordinary
     /// objects and arrays of such values, and primitives.
     Json,
+    /// HTML StructuredSerialize then StructuredDeserialize of the slot's
+    /// values (a posted message's clone), born at the call: fresh ordinary
+    /// objects and arrays mirroring the source's own enumerable keys, the
+    /// built-in objects the algorithm copies, primitives; never a source
+    /// object or function (a function, symbol or platform object other
+    /// than a transferred MessagePort is a DataCloneError).
+    Clone(RealmSlot),
     /// A value code the program cannot see supplies: the native hands a
     /// value to unknown code (`escapes`) and gives back what that code
     /// produces (a user body stream that errors).
@@ -293,6 +300,11 @@ pub enum RealmEffect {
         callee: RealmSlot,
         this: RealmOperand,
         args: Cow<'static, [RealmOperand]>,
+        /// `throws = host`: the callee runs from the event loop (a later
+        /// task) or under a catch the host reports (an EventTarget
+        /// listener): its throw never reaches the caller.
+        #[serde(default, skip_serializing_if = "not_host")]
+        host: bool,
     },
     /// Keeps `src` in `dst` (ordinary [[Set]] into elements or a field).
     Stores { src: RealmSlot, dst: RealmSlot },
@@ -348,6 +360,7 @@ impl RealmOperand {
             Self::Prim(_) => Ok(()),
             Self::Slot(slot) => slot.validate(at),
             Self::Bound | Self::Json | Self::Unknown => Ok(()),
+            Self::Clone(slot) => slot.validate(at),
             Self::Never => Err(format!(
                 "{at}: `never` is a whole result only: `returns(never)`, alone"
             )),
@@ -535,6 +548,7 @@ fn host_forms(
             | RealmOperand::Never
             | RealmOperand::Native(_)
             | RealmOperand::Namespace(_) => Ok(()),
+            RealmOperand::Clone(s) => slot(s),
             RealmOperand::Interned { fields, .. } => fields
                 .iter()
                 .try_for_each(|f| operand(at, host, &f.value, slot)),
@@ -597,7 +611,7 @@ fn host_forms(
         RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
-        RealmEffect::Calls { callee, this, args } => {
+        RealmEffect::Calls { callee, this, args, .. } => {
             slot(callee)?;
             operand(this)?;
             args.iter()
@@ -667,7 +681,7 @@ pub fn validate_realm_wide<'a>(
                 | RealmEffect::AsyncResource(slot)
                 | RealmEffect::StoresBytes(slot)
                 | RealmEffect::Identity(slot) => slots.push(slot),
-                RealmEffect::Calls { callee, this, args } => {
+                RealmEffect::Calls { callee, this, args, .. } => {
                     slots.push(callee);
                     operand(this, &mut slots, &mut ints);
                     args.iter().for_each(|a| operand(a, &mut slots, &mut ints));
@@ -765,7 +779,7 @@ fn effect_shapes(
             | RealmOperand::Native(_)
             | RealmOperand::Namespace(_)
             | RealmOperand::Interned { .. } => {}
-            RealmOperand::Slot(slot) => out.push(slot),
+            RealmOperand::Slot(slot) | RealmOperand::Clone(slot) => out.push(slot),
             RealmOperand::Fresh {
                 elems,
                 fields,
@@ -812,7 +826,7 @@ fn effect_shapes(
             }
             // A call's result may be coerced (sort: ToNumber of the comparator's result).
             RealmEffect::Coerce { slot, .. } => value(slot)?,
-            RealmEffect::Calls { callee, this, args } => {
+            RealmEffect::Calls { callee, this, args, .. } => {
                 // A function the result holds may be called later (a
                 // signal's `onabort` when its timer fires), with the
                 // result as `this`; the result itself is no function the
@@ -951,6 +965,7 @@ pub mod emit {
             RealmOperand::Slot(s) => format!("{p}RealmOperand::Slot({})", slot(p, s)),
             RealmOperand::Bound => format!("{p}RealmOperand::Bound"),
             RealmOperand::Json => format!("{p}RealmOperand::Json"),
+            RealmOperand::Clone(s) => format!("{p}RealmOperand::Clone({})", slot(p, s)),
             RealmOperand::Unknown => format!("{p}RealmOperand::Unknown"),
             RealmOperand::Never => format!("{p}RealmOperand::Never"),
             RealmOperand::Fresh {
@@ -1032,8 +1047,8 @@ pub mod emit {
                         "{p}RealmEffect::Coerce {{ slot: {}, protocol: {p}RealmProtocol::{protocol:?} }}",
                         slot(p, s)
                     ),
-                    RealmEffect::Calls { callee, this, args } => format!(
-                        "{p}RealmEffect::Calls {{ callee: {}, this: {}, args: {} }}",
+                    RealmEffect::Calls { callee, this, args, host } => format!(
+                        "{p}RealmEffect::Calls {{ callee: {}, this: {}, args: {}, host: {host} }}",
                         slot(p, callee),
                         operand(p, this),
                         list(args, |a| operand(p, a))
@@ -1197,4 +1212,8 @@ mod operand_tests {
             );
         }
     }
+}
+
+fn not_host(host: &bool) -> bool {
+    !*host
 }

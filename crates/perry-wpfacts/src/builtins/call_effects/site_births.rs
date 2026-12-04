@@ -340,3 +340,20 @@ pub(crate) fn json_value(
     }
     (j, ja)
 }
+
+/// RTOBJ33: a message clone site at `call` (`Model::clone_value`): its
+/// ordinary object and Array templates (StructuredDeserialize makes
+/// ordinary objects of %Object.prototype% and Arrays, HTML 2.7.6).
+pub(crate) fn clone_site(m: &mut Model, call: CallId) -> (Tok, Tok) {
+    (site_tmpl(m, call, "json"), site_tmpl(m, call, "Array"))
+}
+
+/// RTOBJ33: the other objects StructuredDeserialize makes at `call` (HTML
+/// 2.7.6: Map, Set, Date, RegExp, Error, ArrayBuffer, a view), as the
+/// worker message tree has them (`Gen::message_clone_tree`).
+pub(crate) fn clone_kinds(m: &mut Model, call: CallId) -> Vec<Tok> {
+    ["Map", "Set", "Date", "RegExp", "Error", "ArrayBuffer", "TypedArray"]
+        .into_iter()
+        .map(|what| site_tmpl(m, call, what))
+        .collect()
+}

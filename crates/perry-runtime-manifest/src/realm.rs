@@ -507,6 +507,7 @@ impl RealmManifest {
                 O::Union(members) => members.iter().any(unknown),
                 O::Prim(_)
                 | O::Slot(_)
+                | O::Clone(_)
                 | O::Native(_)
                 | O::Namespace(_)
                 | O::Interned { .. }
