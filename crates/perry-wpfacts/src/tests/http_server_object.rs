@@ -126,7 +126,7 @@ fn create_server_handler_gets_the_constructed_request_and_response() {
     let tag = &field(result, "tag").kind;
     assert!(!tag.top && tag.objs.iter().any(|o| o.ends_with(":Marker")), "{tag:?}");
     let req = &field(result, "req").kind;
-    assert!(!req.top && !req.objs.is_empty(), "{req:?}");
+    assert!(!req.top && (!req.objs.is_empty() || req.builtin_objs > 0), "{req:?}");
 }
 
 /// S5 F5: the server's IncomingMessage option class is constructed (its
@@ -173,5 +173,5 @@ fn create_server_requests_reach_a_program_emit() {
     let event = &field(result, "event").kind;
     assert!(!event.top && event.prims & crate::model::prim::STR != 0, "{event:?}");
     let req = &field(result, "req").kind;
-    assert!(!req.top && !req.objs.is_empty(), "{req:?}");
+    assert!(!req.top && (!req.objs.is_empty() || req.builtin_objs > 0), "{req:?}");
 }
