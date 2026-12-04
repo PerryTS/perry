@@ -704,6 +704,8 @@ unsafe extern "C" fn saw_close_in_resource(
 fn idle_close_keeps_its_owned_async_resource_until_the_late_listener_runs() {
     let _serial = crate::test_serial();
     std::thread::spawn(|| {
+        // A provider has an id only where async hooks are installed.
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
         let agent = perry_runtime::agent::enter_worker_agent();
         CLOSES.with(|count| count.set(0));
         let scope = TransientRootScope::enter();
