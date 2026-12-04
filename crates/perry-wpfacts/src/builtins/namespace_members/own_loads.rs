@@ -104,7 +104,7 @@ pub(crate) fn native_own_load(
             return true;
         }
         TokKind::BuiltinFn(Native::Member { identity, .. }) => {
-            if let Some(getter) = loads::native_getter(m, holder, &name) {
+            if let Some(getter) = declared_own_getter(identity, &name) {
                 if opaque_written(m, holder, a, NativeMiss::Load(dst)) {
                     opaque_member(m, dst);
                 } else {
@@ -144,6 +144,20 @@ pub(crate) fn native_own_load(
         _ => {}
     }
     false
+}
+
+fn declared_own_getter(
+    identity: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    use perry_hir::realm_manifest::RealmOwnValue;
+    let entry = members::realm_entry(identity)?;
+    let own = entry.own.iter().find(|p| members::realm_key_is(p, name))?;
+    let RealmOwnValue::Accessor { get: Some(getter), .. } = own.value else {
+        return None;
+    };
+    let (owner, key) = getter.rsplit_once('.')?;
+    effects::declared_at(owner, key)
 }
 
 /// The realm function the declaration `identity` gives its own member
