@@ -285,7 +285,7 @@ unsafe fn old_receiver_body() {
             "premise: old"
         );
         assert!(crate::arena::pointer_in_nursery(
-            crate::value::JSValue::from_bits(*fields.add(1)).as_pointer::<u8>() as usize
+            crate::value::JSValue::from_bits(*fields.add(1)).as_string_ptr() as usize
         ));
         crate::gc::remembered_set_clear();
         assert!(
