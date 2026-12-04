@@ -1166,9 +1166,32 @@ pub fn scan_singleton_closure_roots_mut(visitor: &mut crate::gc::RuntimeRootVisi
 
 #[cfg(test)]
 pub(crate) fn test_clear_singleton_closure_caches() {
-    SINGLETON_CLOSURES.with(|s| s.borrow_mut().clear());
-    SINGLETON_CAPTURED_CLOSURES.with(|s| s.borrow_mut().clear());
+    perry_closure_forget_singletons_v1();
+}
+
+/// Embedder FFI: forget this heap's singleton closure caches, so the next
+/// non-capturing closure / function reference of each body is a fresh
+/// allocation. For an embedder that starts an image afresh in a new realm of
+/// the same heap (a new document of the same page in one process): a cached
+/// closure keeps the realm it was allocated in, and a host does not run a
+/// callback whose realm is gone. Closures already handed out stay valid.
+/// Returns how many cached closures were forgotten.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_closure_forget_singletons_v1() -> usize {
+    let plain = SINGLETON_CLOSURES.with(|s| {
+        let mut s = s.borrow_mut();
+        let n = s.len();
+        s.clear();
+        n
+    });
+    let captured = SINGLETON_CAPTURED_CLOSURES.with(|s| {
+        let mut s = s.borrow_mut();
+        let n = s.values().map(|cache| cache.entries.len()).sum::<usize>();
+        s.clear();
+        n
+    });
     CAPTURED_MISS_STREAK.with(|s| s.borrow_mut().clear());
+    plain + captured
 }
 
 #[cfg(test)]
