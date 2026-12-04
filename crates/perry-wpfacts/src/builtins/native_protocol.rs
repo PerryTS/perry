@@ -2687,15 +2687,49 @@ fn chain_writes(
         .map(|&(t, _)| format!("E6 prototype given to {}", m.tok_name(t)))
 }
 
+/// A computed registration reaches each named event. A computed dispatch
+/// reaches all registrations. Edges between the cells keep both statements
+/// true when a later solver step discovers another listener.
+fn event_listeners(m: &mut Model, origin: Tok, call: CallId, register: bool) -> NodeId {
+    // A spread view keeps the source event when its first argument is fixed.
+    // Other solver-made calls may join arguments from multiple callers.
+    let source = m.spread_view_source.get(&call).copied().unwrap_or(call);
+    let c = &m.calls[source as usize];
+    let event = if c.spread.is_empty() || c.first_arg_fixed {
+        m.call_lit.get(&source).copied()
+    } else {
+        None
+    };
+    let all = effects::internal_atom(m, "EventListeners");
+    let all = m.field_r(origin, all);
+    let unknown = effects::internal_atom(m, "EventListenersComputed");
+    let unknown = m.field_r(origin, unknown);
+    match event {
+        Some(a) => {
+            let name = format!("EventListeners:{}", m.atoms[a as usize]);
+            let key = effects::internal_atom(m, &name);
+            let named = m.field_r(origin, key);
+            m.edge(unknown, named);
+            m.edge(named, all);
+            named
+        }
+        None if register => {
+            m.edge(unknown, all);
+            unknown
+        }
+        None => all,
+    }
+}
+
 /// C5: the runtime's EventEmitter contract (node_stream_event_emitter.rs)
 /// for method `name` run on emitter `origin`: a registration keeps the
-/// listener in the emitter's `#listeners` and returns the emitter, `emit`
+/// listener under its event key and returns the emitter, `emit`
 /// calls the kept listeners with this = `listener_this` (an EventEmitter's
 /// listener runs on the emitter; the process object's with `undefined`,
 /// os_process_emitter.rs `emit_process_event`: `plain_call_receiver`) and
 /// the arguments after the event name, a removal or the max-listeners setter returns the
 /// emitter, a count is a Number, a listener list is an Array of the kept
-/// listeners (event names: Strings). `false`: no method of the contract.
+/// listeners (event names are property keys). `false`: no method of the contract.
 pub(crate) fn event_emitter_method(
     m: &mut Model,
     origin: Tok,
@@ -2708,8 +2742,7 @@ pub(crate) fn event_emitter_method(
     match name {
         "on" | "addListener" | "once" | "prependListener" | "prependOnceListener" => {
             if let Some(&f) = c.arg(1) {
-                let a = m.atom("#listeners");
-                let fl = m.field(origin, a);
+                let fl = event_listeners(m, origin, call, true);
                 m.edge(f, fl);
             }
             ret_tok(m, call, origin);
@@ -2730,8 +2763,7 @@ pub(crate) fn event_emitter_method(
                     m.cons(s, Cons::Load { key, dst: thrown });
                 }
             }
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
+            let fl = event_listeners(m, origin, call, false);
             let ret = m.node_l("emit-ret");
             let call2 = m.calls.len() as CallId;
             let _call2 = m.chain_call(
@@ -2759,12 +2791,19 @@ pub(crate) fn event_emitter_method(
         }
         "listenerCount" | "getMaxListeners" => ret_prim(m, call, prim::NUM),
         "listeners" | "rawListeners" | "eventNames" => {
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
             let arr = site_tmpl(m, call, "Array");
             let fa = m.field_any(arr);
-            m.edge(fl, fa);
-            m.add_prim(fa, prim::STR);
+            if name == "eventNames" {
+                let kinds = if matches!(listener_this, ThisArg::Undef) {
+                    prim::STR
+                } else {
+                    prim::STR | prim::SYMBOL
+                };
+                m.add_prim(fa, kinds);
+            } else {
+                let fl = event_listeners(m, origin, call, false);
+                m.edge(fl, fa);
+            }
             ret_tok(m, call, arr);
         }
         _ => return false,

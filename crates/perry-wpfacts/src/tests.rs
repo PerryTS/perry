@@ -1772,6 +1772,7 @@ mod host_inspector_effects;
 mod host_performance_intl;
 mod host_stream_effects;
 mod http_layout_birth;
+mod event_listener_keys;
 mod native_fs_effects;
 mod native_fs_watch;
 mod native_module_ref;
