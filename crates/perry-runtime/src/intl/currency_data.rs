@@ -42,16 +42,12 @@ pub(crate) fn symbol(locale: &str, code: &str, narrow: bool) -> String {
     found.unwrap_or(code).to_string()
 }
 
-/// Chromium's ICU data carries no names for XXX ("unknown currency"); V8
-/// renders the ISO code (Electron 44).
-fn has_names(code: &str) -> bool {
-    code != "XXX"
-}
-
-/// The plural long name (`US dollars`) for the formatted `digits`.
+/// The plural long name (`US dollars`) for the formatted `digits`. XXX
+/// ("unknown currency") has none, so `currencyDisplay: "name"` renders the ISO
+/// code, as V8 does.
 #[cfg(feature = "intl-full-data")]
 pub(crate) fn plural_name(locale: &str, code: &str, digits: &str, exponent: u8) -> Option<String> {
-    if !has_names(code) {
+    if code == "XXX" {
         return None;
     }
     let loc = data_locale(locale)?;
@@ -64,9 +60,6 @@ pub(crate) fn plural_name(locale: &str, code: &str, digits: &str, exponent: u8) 
 
 /// `Intl.DisplayNames` type "currency": the display name (`US Dollar`).
 pub(crate) fn display_name(locale: &str, code: &str) -> Option<String> {
-    if !has_names(code) {
-        return None;
-    }
     let loc = data_locale(locale)?;
     let attributes = DataMarkerAttributes::try_from_str(code).ok()?;
     let response =

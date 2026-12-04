@@ -5,7 +5,7 @@ const cases: Array<[string, string[]]> = [
   ["region", ["US", "DE", "419", "ZZ", "QO"]],
   ["script", ["Latn", "Cyrl", "Zzzz", "Qaaa"]],
   ["language", ["en", "en-GB", "zh-Hant-TW", "sr-Latn", "fr-CA", "xyz"]],
-  ["currency", ["USD", "eur", "JPY", "QQQ"]],
+  ["currency", ["USD", "eur", "JPY", "XXX", "QQQ"]],
   ["calendar", ["gregory", "islamic-umalqura", "japanese", "abcdef"]],
   ["dateTimeField", ["era", "year", "weekOfYear", "dayPeriod", "timeZoneName"]],
 ];
