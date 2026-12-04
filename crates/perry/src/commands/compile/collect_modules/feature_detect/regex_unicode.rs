@@ -1,8 +1,17 @@
 //! Retain Unicode property membership wherever a pattern that may need it
 //! can reach the RegExp compiler. `docs/src/internals/regex-unicode-selection.md`
 //! carries the proof.
+use std::collections::HashSet;
+
+use perry_hir::types::LocalId;
 use perry_hir::walker::walk_expr_children;
-use perry_hir::{Expr, Module};
+use perry_hir::{Expr, Module, Stmt};
+
+struct Cx<'a> {
+    module: &'a Module,
+    /// Locals whose every definition is a fresh non-RegExp value.
+    closed_locals: HashSet<LocalId>,
+}
 
 fn pattern_needs_properties(pattern: &str, flags: &str) -> bool {
     flags.contains(['u', 'v'])
@@ -183,16 +192,80 @@ fn literal_key_binding(stmt: &perry_hir::Stmt) -> bool {
         if name.starts_with("__perry_obj_iife_key_"))
 }
 
-fn expression(module: &Module, expr: &Expr) -> bool {
+/// A callee that cannot be a producer read through a run-time key: a
+/// function, a method dispatched by name (checked by its name), or a local
+/// whose every definition is fresh.
+fn closed_callable(cx: &Cx, callee: &Expr) -> bool {
+    match callee {
+        Expr::FuncRef(_)
+        | Expr::ExternFuncRef { .. }
+        | Expr::Closure { .. }
+        | Expr::PropertyGet { .. } => true,
+        Expr::IndexGet { index, .. } => !open_key(index),
+        Expr::LocalGet(id) => cx.closed_locals.contains(id),
+        Expr::Call { callee, .. } => {
+            matches!(callee.as_ref(), Expr::PropertyGet { object, property, .. }
+            if property == "bind" && closed_callable(cx, object))
+        }
+        _ => false,
+    }
+}
+
+fn closed_locals(module: &Module) -> HashSet<LocalId> {
+    use perry_hir::tdz_check::{for_each_expr_stmt_deep, for_each_stmt_deep};
+    fn writes(expr: &Expr, open: &mut HashSet<LocalId>) {
+        if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = expr {
+            open.insert(*id);
+        }
+        walk_expr_children(expr, &mut |child| writes(child, open));
+    }
+    let (mut fresh, mut open) = (HashSet::new(), HashSet::new());
+    let mut visit = |stmt: &Stmt| {
+        if let Stmt::Let { id, init, .. } = stmt {
+            let closed = init.as_ref().is_none_or(|init| {
+                fresh_non_regex(module, init)
+                    || matches!(init, Expr::ProxyNew { target, handler }
+                        if closed_proxy(module, target, handler))
+            });
+            if closed { &mut fresh } else { &mut open }.insert(*id);
+        }
+        perry_hir::walker::stmt_any_expr(stmt, &mut |e| {
+            writes(e, &mut open);
+            false
+        });
+    };
+    let bodies = std::iter::once(&module.init)
+        .chain(module.functions.iter().map(|f| &f.body))
+        .chain(module.classes.iter().flat_map(|class| {
+            class
+                .constructor
+                .iter()
+                .chain(&class.methods)
+                .chain(&class.static_methods)
+                .chain(class.getters.iter().map(|(_, f)| f))
+                .chain(class.setters.iter().map(|(_, f)| f))
+                .chain(class.computed_members.iter().map(|m| &m.function))
+                .map(|f| &f.body)
+        }));
+    for body in bodies {
+        for_each_stmt_deep(body, &mut visit);
+    }
+    super::module_any_expr(module, &mut |e| {
+        for_each_expr_stmt_deep(e, &mut visit);
+        false
+    });
+    &fresh - &open
+}
+
+fn expression(cx: &Cx, expr: &Expr) -> bool {
+    let module = cx.module;
     match expr {
         Expr::RegExp { pattern, flags } => return pattern_needs_properties(pattern, flags),
         // The walker does not enter function bodies.
         Expr::Closure { body, .. }
             if body.iter().any(|stmt| {
                 !literal_key_binding(stmt)
-                    && super::stmts_any_expr(std::slice::from_ref(stmt), &mut |e| {
-                        expression(module, e)
-                    })
+                    && super::stmts_any_expr(std::slice::from_ref(stmt), &mut |e| expression(cx, e))
             }) =>
         {
             return true
@@ -209,15 +282,15 @@ fn expression(module: &Module, expr: &Expr) -> bool {
         }
         Expr::RegisterClassComputedMethod { key_expr, .. }
         | Expr::RegisterClassComputedAccessor { key_expr, .. } => {
-            return !symbol_key(key_expr) && expression(module, key_expr);
+            return !symbol_key(key_expr) && expression(cx, key_expr);
         }
         Expr::ObjectSpread { parts } => {
             return parts.iter().any(|part| match part {
                 perry_hir::ObjectPart::Spread(value) | perry_hir::ObjectPart::Define(_, value) => {
-                    expression(module, value)
+                    expression(cx, value)
                 }
                 perry_hir::ObjectPart::Computed { key, value } => {
-                    (!symbol_key(key) && expression(module, key)) || expression(module, value)
+                    (!symbol_key(key) && expression(cx, key)) || expression(cx, value)
                 }
             });
         }
@@ -229,9 +302,7 @@ fn expression(module: &Module, expr: &Expr) -> bool {
             receiver,
             ..
         } if matches!(key.as_ref(), Expr::WellKnownSymbol(_)) => {
-            return expression(module, target)
-                || expression(module, value)
-                || expression(module, receiver);
+            return expression(cx, target) || expression(cx, value) || expression(cx, receiver);
         }
         Expr::IndexSet {
             object,
@@ -239,12 +310,12 @@ fn expression(module: &Module, expr: &Expr) -> bool {
             value,
             ..
         } if matches!(index.as_ref(), Expr::WellKnownSymbol(_)) => {
-            return expression(module, object) || expression(module, value);
+            return expression(cx, object) || expression(cx, value);
         }
         Expr::StringMatch { string, regex } | Expr::StringMatchAll { string, regex } => {
             return coercion_needs_properties(module, regex)
-                || expression(module, string)
-                || expression(module, regex);
+                || expression(cx, string)
+                || expression(cx, regex);
         }
         // A glob's POSIX classes (`[[:alpha:]]`) compile to Unicode property classes.
         Expr::PathMatchesGlob(..)
@@ -262,9 +333,7 @@ fn expression(module: &Module, expr: &Expr) -> bool {
         {
             return true
         }
-        // A call through a key that may name a producer. A producer read
-        // through a run-time key and called through another binding is not
-        // tracked: Perex panics when its pattern needs the absent membership.
+        // A call through a key that may name a producer.
         Expr::Call { callee, .. }
         | Expr::RegionCall { callee, .. }
         | Expr::CallSpread { callee, .. }
@@ -272,6 +341,19 @@ fn expression(module: &Module, expr: &Expr) -> bool {
         | Expr::NewDynamicSpread { callee, .. }
             if matches!(callee.as_ref(), Expr::IndexGet { index, .. }
                 | Expr::ReflectGet { key: index, .. } if open_key(index)) =>
+        {
+            return true
+        }
+        // A callable from a binding, parameter or call result may be a
+        // producer read through a run-time key elsewhere.
+        Expr::Call { callee, .. }
+        | Expr::CallSpread { callee, .. }
+        | Expr::NewDynamic { callee, .. }
+        | Expr::NewDynamicSpread { callee, .. }
+            if !closed_callable(cx, callee)
+                || matches!(callee.as_ref(), Expr::PropertyGet { object, property, .. }
+                    if matches!(property.as_str(), "call" | "apply" | "bind")
+                        && !closed_callable(cx, object)) =>
         {
             return true
         }
@@ -284,8 +366,8 @@ fn expression(module: &Module, expr: &Expr) -> bool {
                     return args
                         .first()
                         .is_some_and(|pattern| coercion_needs_properties(module, pattern))
-                        || expression(module, object)
-                        || args.iter().any(|e| expression(module, e));
+                        || expression(cx, object)
+                        || args.iter().any(|e| expression(cx, e));
                 }
             }
         }
@@ -340,7 +422,7 @@ fn expression(module: &Module, expr: &Expr) -> bool {
         _ => {}
     }
     let mut found = false;
-    walk_expr_children(expr, &mut |child| found |= expression(module, child));
+    walk_expr_children(expr, &mut |child| found |= expression(cx, child));
     found
 }
 
@@ -356,27 +438,33 @@ pub(super) fn needed(module: &Module) -> bool {
                 .as_ref()
                 .is_some_and(|(_, name)| regexp(name))
     }) || super::global_object::may_escape(module)
-        || super::module_any_expr(module, &mut |e| {
-            // A class's computed member or field key defines that member.
-            if module.classes.iter().any(|class| {
-                class
-                    .computed_members
-                    .iter()
-                    .any(|m| std::ptr::eq(&m.key_expr, e))
-                    || class
-                        .fields
+        || {
+            let cx = Cx {
+                module,
+                closed_locals: closed_locals(module),
+            };
+            super::module_any_expr(module, &mut |e| {
+                // A class's computed member or field key defines that member.
+                if module.classes.iter().any(|class| {
+                    class
+                        .computed_members
                         .iter()
-                        .chain(&class.static_fields)
-                        .any(|f| f.key_expr.as_ref().is_some_and(|k| std::ptr::eq(k, e)))
-            }) {
-                return !symbol_key(e) && expression(module, e);
-            }
-            let needed = expression(module, e);
-            if needed {
-                log::debug!("regex Unicode producer in {}: {e:?}", module.name);
-            }
-            needed
-        })
+                        .any(|m| std::ptr::eq(&m.key_expr, e))
+                        || class
+                            .fields
+                            .iter()
+                            .chain(&class.static_fields)
+                            .any(|f| f.key_expr.as_ref().is_some_and(|k| std::ptr::eq(k, e)))
+                }) {
+                    return !symbol_key(e) && expression(&cx, e);
+                }
+                let needed = expression(&cx, e);
+                if needed {
+                    log::debug!("regex Unicode producer in {}: {e:?}", module.name);
+                }
+                needed
+            })
+        }
 }
 
 #[cfg(test)]
@@ -435,6 +523,12 @@ mod tests {
     #[test]
     fn regex_unicode_selection_covers_protocol_receivers() {
         for source in [
+            r"const r: any = /a/; const f = r[process.argv[2]]; console.log(f.apply(r, ['\\p{L}', 'u']));",
+            r"const r: any = /a/; const f = r[process.argv[2]]; console.log(f.call(r, '\\p{L}', 'u'));",
+            r"const r: any = /a/; const C = r[process.argv[2]]; console.log(new C('\\p{L}', 'u').test('é'));",
+            r"const r: any = /a/; const C = r[process.argv[2]]; console.log(C('\\p{L}', 'u').test('é'));",
+            r"function make(C: any) { return new C('\\p{L}', 'u'); } const r: any = /a/; console.log(make(r[process.argv[2]]).test('é'));",
+            r"let f: any = () => 1; f = (/a/ as any)[process.argv[2]]; console.log(f('\\p{L}', 'u'));",
             r"const p = new Proxy(/a/, { get(t: any, k: any) { return k === 'source' ? '\\p{L}' : t[k]; } }); 'x'.split(p as any);",
             r"const o = { __proto__: /a/, source: '\\p{L}', flags: 'u' }; 'x'.split(o as any);",
             r"const o: any = { source: '\\p{L}', flags: 'u' }; o.__proto__ = /a/; 'x'.split(o);",

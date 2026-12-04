@@ -39,19 +39,26 @@ The protocol methods read `source`, `flags` and `constructor` through ordinary
 property access, so an object that inherits from a RegExp or redefines those
 members turns split's species copy of an ASCII literal into a Unicode pattern.
 Without one of those forms, retaining or passing an ASCII literal cannot: the
-species copy keeps its source and flags. Function values, `call`, `apply`,
-`bind`, user methods named `split`, `test` or `exec`, and a Proxy over a fresh
-target with a closed handler therefore do not retain the tables. The detector
+species copy keeps its source and flags. Function values, `call`, `apply`
+and `bind` on a fresh function, user methods named `split`, `test` or
+`exec`, and a Proxy over a fresh target with a closed handler therefore do
+not retain the tables. The detector
 enters closure bodies, which the generic expression walker does not.
+
+A call, construction, `call`, `apply` or `bind` through a binding,
+parameter or call result also retains the tables, unless every definition of
+that local is a fresh function, object, primitive or closed Proxy: the callee
+may be a producer read through a run-time key elsewhere
+(`const f = value[key]; f.call(receiver, pattern)`).
 
 Two routes stay untracked, because no static rule short of treating every
 computed read as a producer covers them: a producer read through a run-time
-key and called through another binding (`const f = value[key];
-f.call(receiver, pattern)`), and a protocol method read through a run-time key
-and stored where the runtime's own `split` or `matchAll` later invokes it.
-Neither returns a wrong match: compiling a pattern that needs membership
-without the installer panics in Perex, and the process aborts with exit
-status 134, as described below.
+key, stored in an object or array and called as a method by name
+(`o.m = value[key]; o.m(pattern)`), and a protocol method read through a
+run-time key and stored where the runtime's own `split` or `matchAll` later
+invokes it. Neither returns a wrong match: compiling a pattern that needs
+membership without the installer panics in Perex, and the process aborts with
+exit status 134, as described below.
 
 Native modules, IPC, workers, addons, plugins, UI and deferred dynamic code are
 open producers and retain the database conservatively. These are whole-program
