@@ -53,13 +53,30 @@ fn clone(pre: &str, body: &str) -> ProgramFacts {
 }
 
 const STORE: &str = "dst[u] = {};";
-const INNER: &str = r#"for (const p in src[u]) { const arr = [new V()]; dst[u][p] = arr; }"#;
+const INNER: &str = r#"for (const p in src[u]) { const arr = [new V()]; const entry = dst[u]; entry.chainMark; entry[p] = arr; }"#;
 
-// ---- site test: unproven on the base, proven with the rule ----
+/// DEC 250 leaves Object.prototype.constructor writable. Give an ordinary
+/// lookup a program object to find under that key. The chainMark receiver
+/// is the same entry used for the indexed store in the loop.
+fn with_constructor(pre: &str, body: &str, reads_chain: bool) -> ProgramFacts {
+    let pf = clone(
+        &format!("class Inherited {{ chainMark = 0; }} Object.prototype.constructor = new Inherited(); {pre}"),
+        body,
+    );
+    let entry = site(&pf, "chainMark");
+    assert!(!entry.top, "{:?}", entry.receivers);
+    assert_eq!(
+        entry.receivers.iter().any(|r| r == "t.ts:Inherited"),
+        reads_chain,
+        "{:?}",
+        entry.receivers
+    );
+    pf
+}
 
 #[test]
 fn read_after_store_reads_own_only() {
-    let pf = clone("", &format!("{STORE} {INNER}"));
+    let pf = with_constructor("", &format!("{STORE} {INNER}"), false);
     assert!(proven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
@@ -67,49 +84,51 @@ fn read_after_store_reads_own_only() {
 
 #[test]
 fn delete_between_keeps_chain() {
-    let pf = clone("", &format!("{STORE} delete dst[u]; {INNER}"));
+    let pf = with_constructor("", &format!("{STORE} delete dst[u]; {INNER}"), true);
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
 #[test]
 fn method_call_on_object_keeps_chain() {
-    let pf = clone("", &format!("{STORE} if (u === \"z\") dst[u](); {INNER}"));
+    let pf = with_constructor("", &format!("{STORE} if (u === \"z\") dst[u](); {INNER}"), true);
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
 #[test]
 fn other_key_binding_keeps_chain() {
-    let pf = clone(
+    let pf = with_constructor(
         "",
-        &format!("const w = u + \"x\"; {STORE} for (const p in src[u]) {{ dst[w][p] = [new V()]; dst[u][p] = 1; }}"),
+        &format!("const w = u + \"x\"; {STORE} for (const p in src[u]) {{ dst[w][p] = [new V()]; const entry = dst[u]; entry.chainMark; entry[p] = 1; }}"),
+        true,
     );
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
 #[test]
 fn read_before_store_keeps_chain() {
-    let pf = clone("", &format!("{INNER} {STORE}"));
+    let pf = with_constructor("", &format!("{INNER} {STORE}"), true);
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
 #[test]
 fn conditional_store_keeps_chain() {
-    let pf = clone("", &format!("if (u !== \"q\") {{ {STORE} }} {INNER}"));
+    let pf = with_constructor("", &format!("if (u !== \"q\") {{ {STORE} }} {INNER}"), true);
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
 #[test]
 fn object_passed_keeps_chain() {
-    let pf = clone(
+    let pf = with_constructor(
         "function leak(o: any): void {}",
         &format!("{STORE} leak(dst); {INNER}"),
+        true,
     );
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
 #[test]
 fn closure_capture_keeps_chain() {
-    let pf = clone("", &format!("{STORE} const g = () => dst; g(); {INNER}"));
+    let pf = with_constructor("", &format!("{STORE} const g = () => dst; g(); {INNER}"), true);
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
