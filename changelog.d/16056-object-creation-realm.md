@@ -1,0 +1,1 @@
+- runtime: under a native host, objects and class prototypes link to their creation realm's %Object.prototype% (no host call while one realm is published), and the host's null-prototype ordinary birth no longer aborts startup (native-host-objects)
