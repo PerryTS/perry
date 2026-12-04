@@ -502,8 +502,13 @@ fn web_family_births_preserve_keys_and_parent_links() {
         js_get_global_this();
         assert_eq!(web_family_keys(), reference);
         for (child, parent, inherits) in INTERFACE_PARENTS {
-            let child_proto = builtin_prototype_value(child);
+            let mut child_proto = builtin_prototype_value(child);
             let parent_proto = builtin_prototype_value(parent);
+            if child == "MessagePort" {
+                // Node's chain: MessagePort.prototype > %NodeEventTarget.prototype%
+                // > EventTarget.prototype.
+                child_proto = crate::object::js_object_get_prototype_of(child_proto);
+            }
             assert_eq!(
                 crate::object::js_object_get_prototype_of(child_proto).to_bits(),
                 parent_proto.to_bits(),
