@@ -1184,7 +1184,6 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         }
     }
     all.extend(layouts);
-    crate::realm_layouts::attach_births(&mut all)?;
     let needed = crate::realm_exports::InfoExports::needed(&all);
     for (source, path, package) in export_sources {
         exports.read(&source, &path, &package, &needed)?;
@@ -1194,6 +1193,9 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         |module, key| dispatch_arm(&sources, module, key),
         |module, key| construct_arm(&sources, module, key),
     )?;
+    // Each effects-only block shares its member's name until the merge.
+    // Layout ownership belongs to the surviving declaration.
+    crate::realm_layouts::attach_births(&mut all)?;
     for declaration in &mut all {
         if let Value::Object(d) = declaration
             && let Some(effects) = d.get_mut("effects")
