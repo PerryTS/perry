@@ -57,6 +57,9 @@ mod strict_dense_test_helpers;
 #[cfg(test)]
 pub(crate) use indexing::test_element_accessor_calls;
 mod indexing_support;
+/// Arrays born on a native host heap take the default chain once the realm is published.
+#[cfg(all(test, feature = "native-host-objects"))]
+mod host_born_tests;
 mod is_array;
 mod iter_methods;
 mod iter_object;
