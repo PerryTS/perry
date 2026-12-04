@@ -32,7 +32,8 @@ pub struct Undef;
 pub enum Never {}
 /// `arg(N)`: the value the birth received as its argument `N`.
 pub struct Arg<const N: usize>(f64);
-/// `fresh(..)` / `born(..)`: an object the runtime made for the slot.
+/// `fresh(..)` / `born(..)`: an object the runtime made for the slot;
+/// `native(..)`: the named runtime intrinsic.
 pub struct Obj(f64);
 /// `a | b`.
 pub enum Or<A, B> {
@@ -129,6 +130,7 @@ macro_rules! slot_ty {
     (arg($n:literal)) => { $crate::object::slot_value::Arg<$n> };
     (fresh($($t:tt)*)) => { $crate::object::slot_value::Obj };
     (born($($t:tt)*)) => { $crate::object::slot_value::Obj };
+    (native($($t:tt)*)) => { $crate::object::slot_value::Obj };
     ($k:ident($($x:tt)*) | $($rest:tt)+) => {
         $crate::object::slot_value::Or<$crate::object::slot_value::slot_ty!($k($($x)*)), $crate::object::slot_value::slot_ty!($($rest)+)>
     };
