@@ -396,6 +396,64 @@ pub fn terminate_agent(code: i32, kind: u32, message: &str) -> ! {
     std::process::abort();
 }
 
+// ─── one program run per image ──────────────────────────────────────────────
+
+/// The `perry_embedded_agent_run_v2` call running on this thread (0: none).
+static NEXT_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+std::thread_local! {
+    static CURRENT_RUN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+/// The run that entered this image's program first.
+static PROGRAM_RUN: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+pub(crate) const PROGRAM_IMAGE_RERUN_MESSAGE: &str =
+    "perry: this program image already ran in this process (an earlier perry_embedded_agent_run_v2 \
+     entered its program). Its static program state (RegExp literal sites, realm image cells, \
+     runtime registries) belongs to that run, so the image cannot run its program again: load a \
+     fresh copy of the image for each run, as a new process would.";
+
+/// `perry_embedded_agent_run_v2` marks the calling thread as running a new
+/// program run, and unmarks it when the run returns.
+pub(crate) fn begin_program_run() {
+    let run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+    CURRENT_RUN.with(|current| current.set(run));
+}
+
+pub(crate) fn end_program_run() {
+    CURRENT_RUN.with(|current| current.set(0));
+}
+
+/// The program's first runtime call (`js_gc_init_with_layouts`) inside an
+/// embedded run: the image's static program state (RegExp literal site words,
+/// realm image cells, the runtime's process-wide registries) is initialized
+/// once and then belongs to that run. A later run of the same image would
+/// start on it (a RegExp literal reads matcher data from the first run's heap),
+/// so it ends with a clear fatal error instead. Repeated module
+/// initialization within one run, and programs outside an embedded run (a
+/// stock executable, a worker thread), are not affected.
+pub fn enter_program_image() {
+    let run = CURRENT_RUN.with(std::cell::Cell::get);
+    if run == 0 {
+        return;
+    }
+    let fresh = {
+        let mut owner = PROGRAM_RUN.lock().unwrap_or_else(|e| e.into_inner());
+        if *owner == 0 {
+            *owner = run;
+        }
+        *owner == run
+    };
+    if !fresh {
+        terminate_agent(1, PERRY_AGENT_FATAL_RUNTIME, PROGRAM_IMAGE_RERUN_MESSAGE);
+    }
+}
+
+/// Tests: forget which run entered the program.
+#[cfg(test)]
+pub(crate) fn forget_program_run_for_tests() {
+    *PROGRAM_RUN.lock().unwrap_or_else(|e| e.into_inner()) = 0;
+}
+
 // ─── fatal reports for panics ────────────────────────────────────────────────
 
 static PANIC_HOOK: std::sync::Once = std::sync::Once::new();

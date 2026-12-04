@@ -1493,6 +1493,8 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     image: *const crate::codegen_abi::PerryLayoutImageV1,
 ) {
     assert!(!image.is_null(), "null layout image");
+    // An embedded run of a program image that already ran ends here.
+    crate::agent_state::enter_program_image();
 
     // #8546: this is the first runtime call of every `main` / `perry_module_init`,
     // on the thread about to run that image's module init — so it is where the
