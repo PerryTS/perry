@@ -226,6 +226,11 @@ impl WasmModuleEmitter {
             "class_static_this",
             "class_init_computed_field",
             "class_init_field",
+            "class_init_private",
+            "private_guard",
+            "private_brand_check",
+            "private_get",
+            "private_set",
             "to_property_key",
             "reflect_apply",
             "class_set_method",
@@ -526,6 +531,12 @@ impl WasmModuleEmitter {
             }
             for field in &class.fields {
                 self.intern_string(&field.name);
+                if field.is_private && field.name.starts_with('#') {
+                    self.intern_string(&super::expr::private_instance_key(
+                        &field.name,
+                        &class.name,
+                    ));
+                }
                 if let Some(init) = &field.init {
                     self.collect_strings_in_expr(init);
                 }
@@ -1281,6 +1292,27 @@ impl WasmModuleEmitter {
                 self.collect_strings_in_expr(url);
                 self.collect_strings_in_expr(auth_header);
                 self.collect_strings_in_expr(body);
+            }
+            // The source name a guarded member is read by, and the private-name
+            // bridges' arguments (`expr::private_bridge`).
+            Expr::PrivateGuard {
+                class_name,
+                field_name,
+                object,
+                ..
+            }
+            | Expr::PrivateBrandCheck {
+                class_name,
+                field_name,
+                object,
+                ..
+            } => {
+                self.intern_string(field_name);
+                self.intern_string(class_name);
+                if let Some(stored) = super::expr::private_stored_name(expr) {
+                    self.intern_string(&stored);
+                }
+                self.collect_strings_in_expr(object);
             }
             // Every other variant interns the strings under its children, so a
             // literal under a node without its own arm still has an id.
