@@ -41,6 +41,19 @@ for (const fallback of ["code", "none"] as const) {
   }
 }
 
+// A single variant has a name; several are sorted and joined, which no name
+// matches, so "code" prints them and "none" gives undefined.
+const variants = ["en-GB-oxendict", "de-CH-1996", "sl-rozaj", "sl-rozaj-biske", "sl-IT-rozaj-biske-1994",
+  "sr-Latn-RS-ekavsk", "en-US-posix", "en-abcde", "xyz-oxendict", "en-ZZ-oxendict", "en-alalc97"];
+for (const locale of ["en", "de"]) {
+  for (const languageDisplay of ["dialect", "standard"] as const) {
+    for (const fallback of ["code", "none"] as const) {
+      const dn = new Intl.DisplayNames([locale], { type: "language", languageDisplay, fallback });
+      console.log("variant", locale, languageDisplay, fallback, variants.map((code) => String(dn.of(code))).join(" | "));
+    }
+  }
+}
+
 for (const [type, code] of [
   ["region", "1"],
   ["script", "abc"],

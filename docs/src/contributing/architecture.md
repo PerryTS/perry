@@ -97,7 +97,7 @@ only the CLDR names `Intl.DisplayNames.prototype.of` returns. It is a default fe
 through the `js_runtime_install_intl_display_names` install, which the compiler selects when a
 program names `DisplayNames` (as a property, a computed key or a string) or keeps a dynamic-code
 site. A program that selects it grows by about 7 MB of data (3.7 MB of `perry-intl-data` names,
-date fields and parent locales, 3.2 MB of ICU4X language, script and currency names); every other
+date fields and parent locales, 3.3 MB of ICU4X language, script, variant and currency names); every other
 program links none of it, and `of` then returns its `fallback`.
 All three select data from the `perry-intl-data` workspace member. Its README describes the
 Unicode data versions and regeneration commands.
