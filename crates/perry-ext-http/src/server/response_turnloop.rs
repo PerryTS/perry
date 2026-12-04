@@ -181,7 +181,30 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
     let class = scope.root_nanbox(class);
     let response = scope.root_nanbox(response);
     let handle_of = |value: f64| (value.to_bits() & PTR_MASK) as i64;
-    let args = [req, f64::from_bits(perry_ffi::alloc_object().bits())];
+    let req = scope.root_nanbox(req);
+    // node: `new server[kServerResponse](req, { highWaterMark:
+    // socket.writableHighWaterMark, rejectNonStandardBodyWrites:
+    // server.rejectNonStandardBodyWrites })`.
+    let reject = crate::server::server::with_base_server(server_handle, |s| {
+        s.reject_non_standard_body_writes
+    })
+    .unwrap_or(false);
+    let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+    let socket = scope.root_nanbox(response_socket(handle_of(response.get())));
+    let high_water_mark = scope.root_nanbox(if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+        unsafe { perry_ffi::runtime_get(socket.get(), b"writableHighWaterMark") }
+    } else {
+        f64::from_bits(TAG_UNDEFINED)
+    });
+    unsafe {
+        perry_ffi::runtime_set(options.get(), b"highWaterMark", high_water_mark.get());
+        perry_ffi::runtime_set(
+            options.get(),
+            b"rejectNonStandardBodyWrites",
+            f64::from_bits(JsValue::from_bool(reject).bits()),
+        );
+    }
+    let args = [req.get(), options.get()];
     let custom = scope
         .root_nanbox(unsafe { js_new_function_construct(class.get(), args.as_ptr(), args.len()) });
     if !JsValue::from_bits(custom.get().to_bits()).is_pointer()
