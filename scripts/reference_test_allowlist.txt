@@ -4,7 +4,7 @@
 crates/perry-runtime/src/builtins/numbers.rs | number_coerce_non_plain | 1 | Heap-object arm (symbol brand, Date cell, array join, typed array); HANDLE_TAG took the ToPrimitive arm just above it.
 crates/perry-runtime/src/value/addr_class.rs | object_ref_addr | 1 | Header address of a heap object reference.
 crates/perry-runtime/src/value/dyn_index.rs | js_dyn_index_get | 3 | Heap-only fast paths (string-key IC, typed-array index, raw-word gate); handles take the generic reference path.
-crates/perry-runtime/src/value/dyn_index.rs | js_dyn_index_set_strict | 8 | After the handle arm returns through [[Set]], only heap and raw allocator-owned receivers remain; selects their header-safe form.
+crates/perry-runtime/src/value/dyn_index.rs | js_dyn_index_set_strict | 9 | After the handle arm returns through [[Set]], only heap and raw allocator-owned receivers remain; selects their header-safe form (the ordinary-object keyed store also requires the tracked GC header's GC_TYPE_OBJECT).
 crates/perry-runtime/src/value/dynamic_object.rs | js_value_length_f64 | 1 | Buffer/typed-array/heap length reads by header.
 crates/perry-runtime/src/value/equality.rs | is_plain_number | 2 | Forwarding resolution of two heap objects (reads GC headers).
 crates/perry-runtime/src/value/equality.rs | extract_string_ptr | 1 | Legacy string pointer extraction from a heap word.
