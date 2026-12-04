@@ -73,7 +73,7 @@ impl Model {
             Cons::StoreOut { .. } | Cons::ContractThis { .. } | Cons::OverrideThis { .. } => {
                 self.apply_store_out(c, toks, prim)
             }
-            Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
             | Cons::Guard { .. }
             | Cons::RecordEntry { .. }

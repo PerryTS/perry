@@ -437,10 +437,10 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             }
             tagged("reads", Value::Array(read))
         }
-        "same_object" | "is_integer" => {
+        "same_object" | "greater_than" | "is_integer" => {
             let parts = info::split(inner()?, ",");
             let [left, right] = parts.as_slice() else { return Err(format!("{verb} takes two operands")); };
-            if verb == "same_object" {
+            if verb != "is_integer" {
                 tagged(verb, object(vec![("left", slot(left)?), ("right", slot(right)?)]))
             } else {
                 let value: i32 = info::text(right).parse().map_err(|_| "is_integer requires an integer literal")?;
@@ -461,7 +461,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             };
             let ("local", n) = call(bound)? else { return Err("when needs a bound local".into()); };
             let kind = info::text(kind);
-            if !matches!(kind.as_str(), "undefined" | "defined" | "nullish" | "non_nullish" | "true" | "false" | "callable" | "array" | "other" | "other_defined") {
+            if !matches!(kind.as_str(), "undefined" | "defined" | "nullish" | "non_nullish" | "truthy" | "falsy" | "true" | "false" | "callable" | "array" | "other" | "other_defined") {
                 return Err(format!("unknown when kind {kind}"));
             }
             tagged("when", object(vec![

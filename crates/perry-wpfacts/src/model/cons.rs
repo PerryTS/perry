@@ -136,6 +136,8 @@ pub enum Cons {
     SameObject { left: NodeId, right: NodeId, dst: NodeId, same_binding: bool },
     /// Strict equality to a declared integer literal.
     IntegerEqual { value: i32, dst: NodeId },
+    /// Relational result; operand coercions are installed separately.
+    GreaterThan { left: NodeId, right: NodeId, dst: NodeId },
     /// ProxyCreate inherits [[Call]] from its target. Project a matching
     /// target to the original Proxy for the declaration arm on its value.
     ProxyArmTarget { owner: NodeId, index: u32, proxy: Tok },
@@ -1443,6 +1445,7 @@ impl Cons {
             Cons::TopIfTop { .. } => "topiftop",
             Cons::SameObject { .. } => "sameobject",
             Cons::IntegerEqual { .. } => "integerequal",
+            Cons::GreaterThan { .. } => "greaterthan",
             Cons::ProxyArmTarget { .. } => "proxyarmtarget",
             Cons::DeclaredArm { .. } => "declaredarm",
             Cons::Guard { .. } => "guard",
@@ -1589,7 +1592,7 @@ impl Cons {
             // No internal method of the Proxy runs: it is an object with no internal
             // slots and no own fields, and the ordinary rule decides (`proxy_apply`'s
             // value arms: tests of the value, value relays, String folds).
-            Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
             | Cons::Guard { .. }
             | Cons::Defined { .. }

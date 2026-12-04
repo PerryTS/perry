@@ -119,7 +119,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         // numeric part is a copy into the sum's Number half.
         Cons::Plus { num, .. } => Use::To(num),
         Cons::Guard { from, dst, .. } => Use::Between(from, dst),
-        Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. } => Use::Absorb,
+        Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. } => Use::Absorb,
         Cons::DeclaredArm { dst, .. }
         | Cons::Defined { dst }
         | Cons::NotNullish { dst }

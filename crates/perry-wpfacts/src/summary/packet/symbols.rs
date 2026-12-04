@@ -48,6 +48,7 @@ impl Model {
             Cons::IndexKept => format!("IndexKept"),
             Cons::Identity { route } => format!("Identity route={}", route.name()),
             Cons::SameObject { left, right, dst, same_binding } => format!("SameObject {left} {right} {dst} {same_binding}"),
+            Cons::GreaterThan { left, right, dst } => format!("GreaterThan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("IntegerEqual {value} {dst}"),
             Cons::ProxyArmTarget { owner, index, proxy } => format!("ProxyArmTarget {owner} {index} {proxy}"),
             Cons::DeclaredArm { index, kind, dst } => format!("DeclaredArm {index} {kind:?} {dst}"),

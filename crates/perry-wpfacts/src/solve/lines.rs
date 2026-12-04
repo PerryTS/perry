@@ -86,6 +86,7 @@ impl Model {
                 self.key_name(Key::Named(*key))
             ),
             Cons::SameObject { left, right, dst, same_binding } => format!("sameobject {left} {right} {dst} {same_binding}"),
+            Cons::GreaterThan { left, right, dst } => format!("greaterthan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("integerequal {n} {value} {dst}"),
             Cons::ProxyArmTarget { owner, index, proxy } => format!("proxyarmtarget {n} {owner} {index} {proxy}"),
             Cons::DeclaredArm { index, kind, dst } => format!("declaredarm {n} {index} {kind:?} {dst}"),

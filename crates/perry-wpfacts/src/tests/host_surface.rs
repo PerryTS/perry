@@ -776,3 +776,31 @@ fn check_declared_reference_test(source: &str, same_site: bool) {
     assert!(comparison.receiver_values.is_empty(), "{comparison:?}");
     assert_eq!(comparison.receiver_prims, if same_site { crate::model::prim::BOOL } else { crate::model::prim::FALSE });
 }
+
+#[test]
+fn declared_relational_guard_selects_the_length_getter() {
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(r#"{
+        bind(integer(0));
+        greater_than(arg(0), local(0));
+        when(local(1), true, { get_once(field(arg(1), length)); });
+        returns(prim(undefined))
+    }"#).unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, &effects,
+    );
+    for (limit, expected) in [
+        ("undefined", [false, false]), ("0", [false, false]), ("1", [false, true]),
+        ("{ valueOf() { marks.coercionRan; return 2; } }", [true, true]),
+    ] {
+        let host = crate::host::load(&[("relational.json", &manifest)], "macos").unwrap();
+        let source = format!(r#"
+            const marks = {{ coercionRan: 0, lengthRead: 0 }};
+            console.error({limit}, {{ get length() {{ marks.lengthRead; return 1; }} }});
+        "#);
+        let facts = facts_with(&source, FactsConfig { host: Some(host), ..Default::default() });
+        let reached = ["coercionRan", "lengthRead"].map(|key| facts.sites.iter().any(|site|
+            site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+        ));
+        assert_eq!(reached, expected, "{limit}");
+    }
+}

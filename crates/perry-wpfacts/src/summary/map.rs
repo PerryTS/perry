@@ -43,6 +43,7 @@ pub fn map_cons(
         // A solve-time declaration never enters a body template (gen_kind).
         // cons_fields still visits its narrowed result when indexing the graph.
         SameObject { left, right, dst, same_binding } => SameObject { left: n(left), right: n(right), dst: n(dst), same_binding },
+        GreaterThan { left, right, dst } => GreaterThan { left: n(left), right: n(right), dst: n(dst) },
         IntegerEqual { value, dst } => IntegerEqual { value, dst: n(dst) },
         ProxyArmTarget { owner, index, proxy } => ProxyArmTarget { owner: n(owner), index, proxy },
         DeclaredArm { index, kind, dst } => DeclaredArm { index, kind, dst: n(dst) },

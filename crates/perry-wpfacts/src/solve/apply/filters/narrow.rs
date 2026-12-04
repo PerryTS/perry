@@ -18,6 +18,8 @@ impl Model {
             Defined => prim & !prim::UNDEF,
             Nullish => prim & (prim::UNDEF | prim::NULL),
             NonNullish => prim & !(prim::UNDEF | prim::NULL),
+            Truthy => prim & guard::prims(guard::TRUTHY),
+            Falsy => prim & (prim::UNDEF | prim::NULL | prim::FALSE | prim::NUM | prim::BIGINT | prim::STR),
             True => prim & prim::TRUE,
             False => prim & prim::FALSE,
             Callable | Array => 0,
@@ -38,7 +40,7 @@ impl Model {
             }
             let matches = if t == TOP || self.is_marker(t) {
                 true
-            } else if matches!(kind, Defined | NonNullish) {
+            } else if matches!(kind, Defined | NonNullish | Truthy) {
                 true
             } else if let TokKind::Proxy(p) = self.toks[t as usize] {
                 if matches!(kind, Callable | OtherDefined | Array | Other) {
@@ -48,10 +50,10 @@ impl Model {
                 false
             } else {
                 match kind {
-                    Undefined | Nullish | True | False => false,
+                    Undefined | Nullish | True | False | Falsy => false,
                     Array => self.is_arr(t),
                     Other => !self.is_arr(t) && !builtins::accessor_callable(self, t),
-                    Defined | NonNullish => true,
+                    Defined | NonNullish | Truthy => true,
                     Callable => builtins::accessor_callable(self, t),
                     OtherDefined => !builtins::accessor_callable(self, t),
                 }
@@ -81,7 +83,7 @@ impl Model {
         toks: Tokens<'_>,
         prim: u16,
     ) {
-        if matches!(c, Cons::IntegerEqual { .. } | Cons::SameObject { .. }) {
+        if matches!(c, Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. }) {
             for &t in toks.iter().filter(|t| self.beside_markers.contains(t)) {
                 let wake = GuardWake::Rule(n, *c);
                 let waiting = self.beside_guard.entry(t).or_default();
@@ -89,6 +91,50 @@ impl Model {
             }
         }
         match *c {
+            Cons::GreaterThan { left, right, dst } => {
+                let alternatives = |n: NodeId| {
+                    let node = &self.nodes[n as usize];
+                    let objects = node.pts.to_sorted().into_iter().any(|t| !self.beside_values(t));
+                    (node.prim, objects, node.range)
+                };
+                let (a, a_objects, ai) = alternatives(left);
+                let (b, b_objects, bi) = alternatives(right);
+                if (a == 0 && !a_objects) || (b == 0 && !b_objects) {
+                    return;
+                }
+                // A Symbol conversion throws. Undefined converts to NaN.
+                let a = a & !prim::SYMBOL;
+                let b = b & !prim::SYMBOL;
+                if (a == 0 && !a_objects) || (b == 0 && !b_objects) {
+                    return;
+                }
+                let mut out = 0;
+                if a & prim::UNDEF != 0 || b & prim::UNDEF != 0 {
+                    out |= prim::FALSE;
+                }
+                let a = a & !prim::UNDEF;
+                let b = b & !prim::UNDEF;
+                if (a != 0 || a_objects) && (b != 0 || b_objects) {
+                    if a_objects || b_objects || a & (prim::STR | prim::BIGINT) != 0 || b & (prim::STR | prim::BIGINT) != 0 {
+                        // The comparison may be lexical, numeric, or compare BigInts.
+                        out |= prim::BOOL;
+                    } else {
+                        let numeric = |bits, numbers: Iv| {
+                            let mut range = if bits & prim::NUM != 0 { numbers } else { Iv::EMPTY };
+                            if bits & (prim::NULL | prim::FALSE) != 0 { range = range.join(Iv::int(0, 0)); }
+                            if bits & prim::TRUE != 0 { range = range.join(Iv::int(1, 1)); }
+                            range
+                        };
+                        let l = numeric(a, ai);
+                        let r = numeric(b, bi);
+                        if !l.is_empty() && !r.is_empty() {
+                            if l.hi > r.lo { out |= prim::TRUE; }
+                            if l.lo <= r.hi || l.is_top() || r.is_top() { out |= prim::FALSE; }
+                        }
+                    }
+                }
+                if out != 0 { self.add_prim(dst, out); }
+            }
             Cons::IntegerEqual { value, dst } => {
                 let mut out = 0;
                 for &t in toks {
