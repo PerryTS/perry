@@ -154,7 +154,8 @@ pub(crate) use namespace_members::presence::{
 };
 pub(crate) use namespace_members::realm_accessors::{
     realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
-    realm_proto_named, realm_proto_of, realm_proto_setter, realm_proto_setter_keys,
+    realm_proto_getter_keys, realm_proto_named, realm_proto_of, realm_proto_setter,
+    realm_proto_setter_keys,
     realm_proto_value, realm_setter_store, RealmSetter,
 };
 pub(crate) use native_protocol::{anon_tmpl, unresolved_namespace};
