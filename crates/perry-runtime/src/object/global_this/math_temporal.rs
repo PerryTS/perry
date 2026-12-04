@@ -359,8 +359,8 @@ extern "C" fn temporal_proto_getter_thunk(
     let name = crate::temporal::dispatch::read_string(crate::closure::closure_get_dynamic_prop(
         cl, "__tname",
     ));
-    match crate::temporal::temporal_kind(recv) {
-        Some(k) if k as u8 == expected => crate::temporal::dispatch::get_property(recv, &name)
+    match temporal_receiver_of_kind(recv, expected) {
+        Some(recv) => crate::temporal::dispatch::get_property(recv, &name)
             .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED)),
         _ => crate::object::throw_object_type_error(
             b"Temporal getter called on an incompatible receiver",
@@ -387,8 +387,8 @@ extern "C" fn temporal_proto_method_thunk(
     let name = crate::temporal::dispatch::read_string(crate::closure::closure_get_dynamic_prop(
         cl, "__tname",
     ));
-    match crate::temporal::temporal_kind(recv) {
-        Some(k) if k as u8 == expected => {
+    match temporal_receiver_of_kind(recv, expected) {
+        Some(recv) => {
             let args = global_this_rest_array_values(rest);
             crate::temporal::dispatch::call_method(recv, &name, &args)
         }
@@ -396,6 +396,13 @@ extern "C" fn temporal_proto_method_thunk(
             b"Temporal method called on an incompatible receiver",
         ),
     }
+}
+
+/// The cell behind `recv` when it carries the `expected` Temporal brand.
+#[cfg(feature = "temporal")]
+fn temporal_receiver_of_kind(recv: f64, expected: u8) -> Option<f64> {
+    crate::temporal::temporal_receiver_cell(recv)
+        .filter(|&cell| crate::temporal::temporal_kind(cell).is_some_and(|k| k as u8 == expected))
 }
 
 /// Install a brand-checked accessor getter (`{ get, set: undefined,

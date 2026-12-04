@@ -197,14 +197,22 @@ pub fn alloc_temporal_cell(value: TemporalValue) -> f64 {
 #[inline]
 #[allow(clippy::needless_lifetimes)]
 pub fn temporal_value_ref_or_subclass<'a>(value: f64) -> Option<&'a TemporalValue> {
-    temporal_value_ref(value).or_else(|| {
-        let bits = value.to_bits();
-        if !crate::value::JSValue::from_bits(bits).is_pointer() {
-            return None;
-        }
-        let addr = (bits & NANBOX_PTR_MASK) as usize;
-        unsafe { crate::object::temporal_subclass_cell(addr) }.and_then(temporal_value_ref)
-    })
+    temporal_receiver_cell(value).and_then(temporal_value_ref)
+}
+
+/// The Temporal cell holding `value`'s internal slots: `value` itself when it
+/// is a cell, or the cell a `class X extends Temporal.<Type>` instance stashed
+/// at `super()`. This is the receiver a prototype getter or method brand-checks.
+#[cfg(feature = "temporal")]
+pub fn temporal_receiver_cell(value: f64) -> Option<f64> {
+    if is_temporal_value(value) {
+        return Some(value);
+    }
+    let bits = value.to_bits();
+    if !JSValue::from_bits(bits).is_pointer() {
+        return None;
+    }
+    unsafe { crate::object::temporal_subclass_cell((bits & NANBOX_PTR_MASK) as usize) }
 }
 
 /// If `value` is a `Temporal.Duration` (or subclass instance), read its ten unit
