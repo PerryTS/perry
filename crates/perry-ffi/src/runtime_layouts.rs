@@ -76,13 +76,11 @@ fn undefined_runtime_layout(name: &'static str) -> ! {
 runtime_layout_refs!(
     RECORD_V026,
     RECORD_F0_0,
-    RECORD_F3_0,
     RECORD_F6_0,
     RECORD_F7_0,
     RECORD_F13_0,
     RECORD_F17_0,
     RECORD_F20_0,
-    RECORD_F28_0,
     RECORD_F29_0,
     RECORD_F30_0,
     RECORD_F31_0,
