@@ -45,10 +45,8 @@ pub const INSPECT_CUSTOM_SF: &str = "@@__perry_sf_nodejs.util.inspect.custom";
 pub struct KeyShape {
     pub globs: Vec<Vec<String>>,
     pub free: Vec<(u128, String)>,
-    /// Beside them the exclusion form (`except_shape`): when not empty,
-    /// every String key but these names (a Web Storage item's key: any
-    /// String but a member name of Storage.prototype, `realm_effect.rs`
-    /// `RealmSlotStep::StrKey`). It may spell a Number key.
+    /// Finite names removed from this shape. Used for Storage item keys and
+    /// the part of a computed lookup that passes a nearer own descriptor.
     pub except: Vec<String>,
     /// Rule NUM-ACC: beside them every canonical numeric String, the names
     /// a Number key spells (ECMA-262 7.1.19 ToPropertyKey of a Number is
@@ -209,10 +207,29 @@ impl KeyShape {
 
     /// Does a glob of the union match `name`?
     pub fn admits(&self, name: &str) -> bool {
-        self.globs.iter().any(|g| glob_admits(g, name))
-            || self.free.iter().any(|(e, s)| free_admits(*e, s, name))
-            || (!self.except.is_empty() && !self.except.iter().any(|x| x == name))
-            || (self.numeric && crate::solve::numeric_key(name))
+        !self.excludes(name)
+            && (self.globs.iter().any(|g| glob_admits(g, name))
+                || self.free.iter().any(|(e, s)| free_admits(*e, s, name))
+                || (self.numeric && crate::solve::numeric_key(name)))
+    }
+
+    fn excludes(&self, name: &str) -> bool {
+        self.except.binary_search_by(|s| s.as_str().cmp(name)).is_ok()
+    }
+
+    fn finite(&self) -> bool {
+        !self.numeric && self.free.is_empty()
+            && self.globs.iter().all(|g| g.len() == 1 && g[0] != SYM_ANY)
+    }
+
+    fn has_any_symbol(&self) -> bool {
+        self.globs.iter().any(|g| g.len() == 1 && g[0] == SYM_ANY)
+    }
+
+    fn any_symbol_meets(&self, other: &Self) -> bool {
+        self.has_any_symbol() && other.globs.iter().any(|g| {
+            symbol_glob(g) && (g[0] == SYM_ANY || !self.excludes(&g[0]))
+        })
     }
 
     /// May one string match both shapes? False only when every pair of
@@ -221,12 +238,16 @@ impl KeyShape {
     /// (rule M3: incompatible known prefixes are never equal, 7.2.13).
     pub fn meets(&self, o: &KeyShape) -> bool {
         // A free form may meet anything (no pairwise test is kept for it).
+        if !self.except.is_empty() && o.finite() {
+            return o.globs.iter().any(|g| self.admits(&g[0]));
+        }
+        if !o.except.is_empty() && self.finite() {
+            return self.globs.iter().any(|g| o.admits(&g[0]));
+        }
         !self.free.is_empty()
             || !o.free.is_empty()
             || (self.numeric && o.may_be_numeric())
             || (o.numeric && self.may_be_numeric())
-            || (!self.except.is_empty() && (!o.except.is_empty() || !o.globs.is_empty()))
-            || (!o.except.is_empty() && !self.globs.is_empty())
             || self
                 .globs
                 .iter()
@@ -238,7 +259,6 @@ impl KeyShape {
         // A free form `X + s`: a Number key when `s` holds only characters
         // a Number's text may hold (`X` may be the rest of that text).
         self.numeric
-            || !self.except.is_empty()
             || self.globs.iter().any(|g| glob_may_be_numeric(g))
             || self.free.iter().any(|(_, s)| {
                 s.chars()
@@ -358,6 +378,10 @@ impl Model {
         if !s.admits("constructor") {
             self.key_shape_census[2] += 1;
         }
+        self.intern_key_shape(s)
+    }
+
+    fn intern_key_shape(&mut self, s: KeyShape) -> KeyShapeId {
         if self.key_shapes.is_empty() {
             self.key_shapes.push(KeyShape {
                 globs: Vec::new(),
@@ -378,32 +402,51 @@ impl Model {
     /// Every String key but `names` (`KeyShape::except`), interned as
     /// `glob_shape` is: it may spell a Number key.
     pub fn except_shape(&mut self, mut names: Vec<String>) -> KeyShapeId {
-        if self.key_shapes.is_empty() {
-            self.key_shapes.push(KeyShape {
-                globs: Vec::new(),
-                free: Vec::new(),
-                except: Vec::new(),
-                numeric: false,
-            });
-        }
         names.sort();
         names.dedup();
         if names.is_empty() {
             return 0;
         }
-        let s = KeyShape {
-            globs: Vec::new(),
+        self.intern_key_shape(KeyShape {
+            globs: vec![vec![String::new(), String::new()]],
             free: Vec::new(),
             except: names,
             numeric: false,
+        })
+    }
+
+    /// The remaining alternatives after the named descriptors have stopped
+    /// a lookup. Preserve symbol, numeric, glob and free-form alternatives.
+    pub(crate) fn remaining_keys(&mut self, shape: KeyShapeId, stops: &[Atom]) -> Option<Key> {
+        let mut s = if shape == 0 {
+            KeyShape {
+                globs: vec![vec![String::new(), String::new()], vec![SYM_ANY.to_owned()]],
+                free: Vec::new(),
+                except: Vec::new(),
+                numeric: false,
+            }
+        } else {
+            self.key_shapes[shape as usize].clone()
         };
-        if let Some(&id) = self.key_shape_ids.get(&s) {
-            return id;
+        s.except.extend(stops.iter().map(|&a| self.atoms[a as usize].clone()));
+        s.except.sort();
+        s.except.dedup();
+        s.globs.retain(|g| g.len() != 1 || g[0] == SYM_ANY || !s.except.contains(&g[0]));
+        if s.globs.is_empty() && s.free.is_empty() && !s.numeric {
+            return None;
         }
-        let id = self.key_shapes.len() as KeyShapeId;
-        self.key_shapes.push(s.clone());
-        self.key_shape_ids.insert(s, id);
-        id
+        Some(Key::Any(self.intern_key_shape(s)))
+    }
+
+    /// All alternatives of a finite computed property key, for operations
+    /// whose descriptor or mutation policy differs for each name.
+    pub(crate) fn finite_key_names(&self, key: Key) -> Option<Vec<String>> {
+        let Key::Any(id) = key else { return None };
+        if id == 0 {
+            return None;
+        }
+        let s = &self.key_shapes[id as usize];
+        s.finite().then(|| s.globs.iter().map(|g| g[0].clone()).collect())
     }
 
     /// The shape of glob `glob`, interned as `infix_shape` is: also when it
@@ -523,7 +566,6 @@ impl Model {
         self.key_shapes.get(id as usize).is_some_and(|shape| {
             !shape.globs.is_empty()
                 && shape.free.is_empty()
-                && shape.except.is_empty()
                 && !shape.numeric
                 && shape.globs.iter().all(|parts| symbol_glob(parts))
         })
@@ -614,6 +656,7 @@ impl Model {
             // no computed key names it (`Model::field`).
             Key::Any(_) if crate::builtins::is_internal_key(name) => false,
             Key::Any(0) => true,
+            Key::Any(s) if self.key_shapes[s as usize].excludes(name) => false,
             Key::Any(s) => match name {
                 ELEM | NUM_KEY => self.key_shapes[s as usize].may_be_numeric(),
                 n if n.starts_with('#') || n.starts_with('\u{1}') => true,
@@ -655,10 +698,15 @@ impl Model {
         // Rule KEY-SYM: the any-Symbol shape meets a shape that may be a
         // Symbol (a well-known or registry symbol's exact name), never a
         // String glob.
-        let sym = |x: KeyShapeId| self.key_shapes[x as usize].globs.iter().any(|g| g.len() == 1 && g[0] == SYM_ANY);
-        if sym(a) || sym(b) {
-            let o = if sym(a) { b } else { a };
-            return self.key_shapes[o as usize].globs.iter().any(|g| symbol_glob(g));
+        let left = &self.key_shapes[a as usize];
+        let right = &self.key_shapes[b as usize];
+        if left.any_symbol_meets(right) || right.any_symbol_meets(left) {
+            return true;
+        }
+        if self.symbol_only_shape(a) != self.symbol_only_shape(b)
+            && (left.has_any_symbol() || right.has_any_symbol())
+        {
+            return false;
         }
         self.key_shapes[a as usize].meets(&self.key_shapes[b as usize])
     }

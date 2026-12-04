@@ -208,3 +208,28 @@ fn shape_matching_is_exact() {
     assert!(s(&["", "o", "o", ""]).admits("foo"));
     assert!(!s(&["", "o", "o", ""]).admits("fo"));
 }
+
+#[test]
+fn a_prototype_stop_keeps_other_string_symbol_and_numeric_keys() {
+    use crate::model::{Key, Model};
+    let mut m = Model::default();
+    let ctor = m.atom("constructor");
+    let symbol = "@@__perry_sf_parent";
+    let key = m.remaining_keys(0, &[ctor]).expect("other keys still pass");
+    assert!(!m.key_may_name(key, ctor));
+    for name in ["toString", "0", symbol] {
+        assert!(m.key_may_name_str(key, name), "{name}");
+    }
+    let cone = m.glob_shape(vec!["con".into(), String::new()]);
+    let remainder = m.remaining_keys(cone, &[ctor]).unwrap();
+    assert!(m.key_may_name_str(remainder, "continue"));
+    for name in ["constructor", "toString", "0", symbol] {
+        assert!(!m.key_may_name_str(remainder, name), "{name}");
+    }
+    let lone = m.glob_shape(vec!["constructor".into()]);
+    assert_eq!(m.remaining_keys(lone, &[ctor]), None);
+    let Key::Any(rest) = key else { panic!("expected computed remainder") };
+    assert!(!m.shapes_meet(rest, lone));
+    let sy = m.any_symbol_shape();
+    assert!(m.shapes_meet(rest, sy));
+}

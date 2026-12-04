@@ -44,19 +44,28 @@ pub(crate) fn family_any(
         }
     }
     m.add_prim(dst, prim::UNDEF);
+    if let Some(names) = m.finite_key_names(key) {
+        for name in names {
+            let a = m.atom(&name);
+            if !intrinsic_unwritten(m, fam, what, a, NativeMiss::Load(dst)) {
+                opaque_member(m, dst);
+            }
+        }
+        return;
+    }
     let star = m.atom(crate::STAR_KEY);
     let locked = match of {
         Some(of) => locked_chain_read(m, of, star),
         None => members::locked_read(fam, what, crate::STAR_KEY),
     };
     if !locked {
-        return any_written(m, dst);
+        any_written(m, dst);
     }
     if !m.key_may_name_str(key, "constructor") {
         return;
     }
     let ctor = m.atom("constructor");
-    if !intrinsic_miss(m, ctor, NativeMiss::Load(dst)) {
+    if !intrinsic_unwritten(m, fam, what, ctor, NativeMiss::Load(dst)) {
         opaque_member(m, dst);
     }
 }

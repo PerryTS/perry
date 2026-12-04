@@ -2121,7 +2121,12 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     let f = m.tok(TokKind::Builtin(BuiltinNs::ObjectProtoMethod));
                     m.add_tok(dst, f);
                 }
-                any_written(m, dst);
+                if m.key_may_name_str(key, "constructor") {
+                    let ctor = m.atom("constructor");
+                    if !intrinsic_miss(m, ctor, NativeMiss::Load(dst)) {
+                        opaque_member(m, dst);
+                    }
+                }
             }
         }
         // A program object's lookup that reaches `Object.prototype`: a key
@@ -2288,8 +2293,17 @@ pub fn chain_load(m: &mut Model, of: Tok, q: Tok, key: Key, dst: NodeId) {
             return;
         }
     }
-    if !matches!(m.toks[q as usize], TokKind::ObjectProto) || !m.is_constructor_key(key) {
+    // A computed lookup on the array's birth chain may also name a key
+    // added to Array.prototype. Keep its holder even when every key
+    // alternative excludes constructor.
+    let array_key = key.is_any() && array_chain(m, of);
+    if !matches!(m.toks[q as usize], TokKind::ObjectProto)
+        || (!m.is_constructor_key(key) && !array_key)
+    {
         return tok_load(m, q, key, dst);
+    }
+    if array_key {
+        return family_any(m, Some(of), Family::Array, None, key, dst);
     }
     let Some(fam) = seed_family(m, of) else {
         // A parentless class's instance under a computed key: its chain's

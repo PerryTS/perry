@@ -147,9 +147,12 @@ impl Model {
 
     /// The own-field values a computed-key read of `t` sees.
     pub fn key_fields(&mut self, t: Tok, key: Key) -> NodeId {
-        let split = self
-            .shape_splits(t, key)
-            .or_else(|| self.global_read_split(t, key));
+        let split = match key {
+            // A prototype lookup reaching this link has already found the
+            // excluded names on a nearer holder. Read named fields separately.
+            Key::Any(s) if s != 0 && !self.key_shapes[s as usize].except.is_empty() => Some(s),
+            _ => self.shape_splits(t, key).or_else(|| self.global_read_split(t, key)),
+        };
         let Some(s) = split else {
             return match key {
                 Key::Named(a) => self.field_r(t, a),
