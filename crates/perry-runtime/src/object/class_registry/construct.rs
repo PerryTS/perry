@@ -631,7 +631,7 @@ fn resolve_bound_target(value: f64) -> f64 {
 /// Returns `None` (no-op, no allocation) when `func_value` isn't a bound
 /// closure. Otherwise returns `(target, combined_args, resolved_new_target)`
 /// — the caller should re-dispatch construction on `target` with these.
-unsafe fn unwrap_bound_construct_chain(
+pub(crate) unsafe fn unwrap_bound_construct_chain(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,
