@@ -33,6 +33,8 @@ pub(crate) mod host_calls;
 mod host_jobs;
 #[cfg(feature = "native-host-rejections")]
 mod host_rejections;
+#[cfg(all(test, feature = "native-host-rejections"))]
+mod host_rejections_creation_tests;
 #[cfg(test)]
 mod iter_result_number_tests;
 pub mod microtasks;
