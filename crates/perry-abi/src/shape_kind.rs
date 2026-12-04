@@ -181,7 +181,7 @@ define_shape_object_kind!(pub);
 mod tests {
     mod extended {
         crate::define_shape_object_kind!(pub(crate), extra {
-            /// An embedder-owned kind after the shared ones.
+            // An embedder-owned kind after the shared ones.
             Hosted = 16,
         });
     }
@@ -195,6 +195,38 @@ mod tests {
         assert!(!K::Hosted.is_exotic());
         assert!(!K::Hosted.is_function_layout());
         assert!(!K::Hosted.is_native_alias());
-        assert_eq!(super::ShapeObjectKind::Ordinary.code(), K::Ordinary.code());
+        assert!(!K::Hosted.is_ordinary_family());
+    }
+
+    #[test]
+    fn extra_kinds_leave_every_shared_kind_as_it_is() {
+        use super::ShapeObjectKind as Shared;
+        use extended::ShapeObjectKind as K;
+        let kinds = [
+            (Shared::Ordinary, K::Ordinary),
+            (Shared::Class, K::Class),
+            (Shared::Function, K::Function),
+            (Shared::FunctionDictionary, K::FunctionDictionary),
+            (Shared::OrdinaryUnmarked, K::OrdinaryUnmarked),
+            (Shared::OrdinaryNumericProof, K::OrdinaryNumericProof),
+            (Shared::NativeNamespace, K::NativeNamespace),
+            (Shared::FunctionBoundCall, K::FunctionBoundCall),
+            (Shared::FunctionBoundApply, K::FunctionBoundApply),
+            (Shared::FunctionBound, K::FunctionBound),
+            (Shared::OrdinaryNativeAlias, K::OrdinaryNativeAlias),
+            (Shared::CallableOrdinary, K::CallableOrdinary),
+            (
+                Shared::OrdinaryUnmarkedNativeAlias,
+                K::OrdinaryUnmarkedNativeAlias,
+            ),
+            (Shared::Arguments, K::Arguments),
+            (Shared::ArgumentsStrict, K::ArgumentsStrict),
+            (Shared::OrdinaryIndexed, K::OrdinaryIndexed),
+        ];
+        for (code, (shared, extended)) in (0..).zip(kinds) {
+            assert_eq!(shared.code(), code);
+            assert_eq!(extended.code(), code);
+            assert_eq!(shared.is_ordinary_family(), extended.is_ordinary_family());
+        }
     }
 }
