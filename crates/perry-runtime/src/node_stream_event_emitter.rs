@@ -667,37 +667,41 @@ pub(crate) enum StreamEvents {
 /// preset keys hold `undefined`, in node's order. Can collect.
 pub(crate) fn new_stream_events_object(kind: StreamEvents) -> f64 {
     use crate::object::runtime_layouts as rl;
-    let (desc, mut values) = match kind {
-        StreamEvents::Readable => (rl::STREAM_EVENTS_READABLE::desc(), [undefined_value(); 8]),
-        StreamEvents::Writable => (rl::STREAM_EVENTS_WRITABLE::desc(), [undefined_value(); 8]),
-        StreamEvents::Duplex => (rl::STREAM_EVENTS_DUPLEX::desc(), [undefined_value(); 8]),
-        StreamEvents::Outgoing => (rl::STREAM_EVENTS_OUTGOING::desc(), [undefined_value(); 8]),
+    let obj = match kind {
+        StreamEvents::Readable => rl::STREAM_EVENTS_READABLE::build_undefined(),
+        StreamEvents::Writable => rl::STREAM_EVENTS_WRITABLE::build_undefined(),
+        StreamEvents::Duplex => rl::STREAM_EVENTS_DUPLEX::build_undefined(),
+        StreamEvents::Outgoing => rl::STREAM_EVENTS_OUTGOING::build_undefined(),
     };
-    // SAFETY: a registered record layout of at most eight slots; the values
-    // buffer outlives the birth, which roots it.
-    let obj = unsafe { rl::perry_build_runtime_record(desc, values.as_mut_ptr()) };
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-/// A layout-born response's `EventEmitter.init` found its preset `_events`:
-/// shape mode, set once its native payload is attached (the payload cell
-/// holds the response's state record).
+/// Compatibility entry point for HTTP extensions that set the response mode
+/// after attaching native state.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_enter_shape_mode(response: f64) {
     set_shape_mode(response, true);
 }
 
-/// Whether `target` is in node's shape mode (`Slot::ShapeMode`).
+/// Read the same symbol that a program can obtain from an emitter.
 pub(super) fn keeps_removed_keys(target: f64) -> bool {
-    super::get_hidden_value(target, super::Slot::ShapeMode)
-        .is_some_and(|mode| mode.to_bits() == super::TAG_TRUE)
+    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_SHAPE_MODE};
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let key = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
+    let mode = unsafe { crate::object::js_object_get_property_key(target.get_nanbox_f64(), key) };
+    crate::value::js_is_truthy(mode) != 0
 }
 
-/// `this[kShapeMode] = on`. Clearing writes only an emitter that has it, so
-/// an emitter that never preset its table gets no state for it.
 pub(crate) fn set_shape_mode(target: f64, on: bool) {
-    if on || keeps_removed_keys(target) {
-        super::set_hidden_value(target, super::Slot::ShapeMode, bool_value(on));
+    use crate::object::runtime_layouts::{runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE};
+    use crate::object::slot_value::{Bool, LayoutKey, SlotValue};
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let key = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
+    let value: <EVENT_EMITTER::NP_SYMBOL_SHAPE_MODE as LayoutKey>::Value = Bool(on);
+    unsafe {
+        crate::symbol::set_symbol_property_with_strictness(target.get_nanbox_f64(), key, value.bits(), 1);
     }
 }
 
@@ -786,24 +790,8 @@ pub(crate) fn init_event_emitter_state_with_presence(
     target: f64,
     birth: Option<super::constructors::birth_memo::Input>,
 ) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let target = scope.root_nanbox_f64(target);
-    if let Some(reset) = init_event_emitter_fields(target.get_nanbox_f64(), birth) {
-        // node: a `_events` already present before init puts it in shape mode.
-        set_shape_mode(target.get_nanbox_f64(), !reset);
-    }
-}
-
-/// [`init_event_emitter_state_with_presence`] without the shape-mode bit, for
-/// a birth whose state record comes with a native payload attached later
-/// (the caller sets the bit then). `Some(reset)`: init ran, and whether it
-/// reset `_events`.
-pub(crate) fn init_event_emitter_fields(
-    target: f64,
-    birth: Option<super::constructors::birth_memo::Input>,
-) -> Option<bool> {
     if !is_object_value(target) {
-        return None;
+        return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
@@ -847,6 +835,7 @@ pub(crate) fn init_event_emitter_fields(
     if reset {
         reset_events(target.get_nanbox_f64());
     }
+    set_shape_mode(target.get_nanbox_f64(), !reset);
     let assign_max = birth.map(|p| p.own_max()).unwrap_or_else(|| {
         crate::value::js_is_truthy(state_get(
             target.get_nanbox_f64(),
@@ -854,13 +843,9 @@ pub(crate) fn init_event_emitter_fields(
         )) == 0
     });
     if assign_max {
-        state_set(
-            target.get_nanbox_f64(),
-            crate::runtime_state_key!(MAX_LISTENERS_KEY),
-            undefined_value(),
-        );
+        use crate::object::slot_value::{Or, Undef};
+        max_listeners::write_max_listeners(target.get_nanbox_f64(), Or::A(Undef));
     }
-    Some(reset)
 }
 
 /// The data properties node's `EventEmitter.prototype` carries ahead of its
@@ -1021,7 +1006,7 @@ fn once_wrap(target: f64, event: f64, listener: f64) -> f64 {
     ];
     // SAFETY: a registered three-slot record layout; the birth roots
     // `values` while it allocates.
-    let bag = unsafe { rl::perry_build_runtime_record(rl::STREAM_ONCE_WRAPPER::desc(), values.as_mut_ptr()) };
+    let bag = unsafe { rl::STREAM_ONCE_WRAPPER::build_record(&mut values) };
     let installed = crate::closure::closure_install_born_bag(
         super::raw_ptr_from_value(wrapper.get_nanbox_f64()),
         bag,
@@ -1739,11 +1724,24 @@ pub(super) extern "C" fn ns_capture_rejection(
     undefined_value()
 }
 
-fn set_capture_rejections(stream: f64, enabled: bool) {
+fn write_capture(
+    target: f64,
+    value: <crate::object::runtime_layouts::EVENT_EMITTER::NP_SYMBOL_K_CAPTURE as crate::object::slot_value::LayoutKey>::Value,
+) {
+    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_K_CAPTURE};
+    use crate::object::slot_value::SlotValue;
     let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let key = super::hidden_capture_rejections_key();
-    super::set_hidden_value(stream.get_nanbox_f64(), key, bool_value(enabled));
+    let target = scope.root_nanbox_f64(target);
+    let value = scope.root_nanbox_f64(value.bits());
+    let key = runtime_symbol_value(&NP_SYMBOL_K_CAPTURE);
+    unsafe {
+        crate::symbol::set_symbol_property_with_strictness(target.get_nanbox_f64(), key, value.get_nanbox_f64(), 1);
+    }
+}
+
+fn set_capture_rejections(target: f64, enabled: bool) {
+    use crate::object::slot_value::{Bool, Or};
+    write_capture(target, Or::A(Bool(enabled)));
 }
 
 fn bool_value(value: bool) -> f64 {
@@ -1762,53 +1760,37 @@ pub(crate) use capture_default::emitter_capture_default;
 /// node's `EventEmitter.init(opts)` capture step: a truthy
 /// `opts.captureRejections` must be a boolean, and turns capture on.
 pub(crate) fn init_event_emitter_capture(target: f64, options: f64) {
-    if !is_object_value(target) {
-        return;
-    }
+    use crate::object::slot_value::Or;
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let options = scope.root_nanbox_f64(options);
-    init_capture_rooted(&target, &options, None);
-}
-pub(crate) fn init_newborn_emitter_capture(
-    target: &crate::gc::RuntimeHandle<'_>,
-    options: &crate::gc::RuntimeHandle<'_>,
-    birth: Option<(f64, f64)>,
-) {
-    init_capture_rooted(target, options, birth);
-}
-#[inline(never)]
-fn init_capture_rooted(
-    target: &crate::gc::RuntimeHandle<'_>,
-    options: &crate::gc::RuntimeHandle<'_>,
-    birth: Option<(f64, f64)>,
-) {
-    let known_absent = birth.is_some();
-    let options = options.get_nanbox_f64();
-    let value = if is_object_value(options) {
-        get_named(options, crate::runtime_state_key!(b"captureRejections"))
-    } else {
-        undefined_value()
-    };
-    if crate::value::js_is_truthy(value) == 0 {
-        let enabled = capture_default::emitter_capture_default_with_birth(birth);
-        if enabled || (!known_absent && capture_rejections_enabled(target.get_nanbox_f64())) {
-            set_capture_rejections(target.get_nanbox_f64(), enabled);
-        }
+    let read = || get_named(options.get_nanbox_f64(), crate::runtime_state_key!(b"captureRejections"));
+    if matches!(options.get_nanbox_u64(), super::TAG_NULL | super::TAG_UNDEFINED)
+        || crate::value::js_is_truthy(read()) == 0
+    {
+        let default = capture_default::read_default();
+        write_capture(target.get_nanbox_f64(), Or::B(default));
         return;
     }
-    if value.to_bits() != super::TAG_TRUE {
+    let validated = read();
+    if !matches!(validated.to_bits(), super::TAG_TRUE | super::TAG_FALSE) {
         let message = format!(
             "The \"options.captureRejections\" property must be of type boolean. Received {}",
-            crate::fs::validate::describe_received(value)
+            crate::fs::validate::describe_received(validated)
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
-    set_capture_rejections(target.get_nanbox_f64(), true);
+    let enabled = crate::value::js_is_truthy(read()) != 0;
+    set_capture_rejections(target.get_nanbox_f64(), enabled);
 }
 
-fn capture_rejections_enabled(stream: f64) -> bool {
-    super::has_truthy_hidden(stream, super::hidden_capture_rejections_key())
+fn capture_rejections_enabled(target: f64) -> bool {
+    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_K_CAPTURE};
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let key = runtime_symbol_value(&NP_SYMBOL_K_CAPTURE);
+    let value = unsafe { crate::object::js_object_get_property_key(target.get_nanbox_f64(), key) };
+    crate::value::js_is_truthy(value) != 0
 }
 
 /// Mark an async listener's returned promise handled when its rejection is to

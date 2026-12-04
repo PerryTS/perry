@@ -277,15 +277,73 @@ atom!(
     "perry_atom_6173796e635265736f75726365"
 );
 
-runtime_layout!(READABLE_STATE_PROTO, kind = 0, 0x53500001, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [A0 => 58, A1 => 58, A2 => 58, A3 => 58, A4 => 58, A5 => 58, A6 => 58, A7 => 58, A8 => 58, A9 => 58, A10 => 58, A11 => 58, A12 => 58, A13 => 58, A14 => 58, A15 => 58, A60 => 58], realm = ["node:stream.Readable", "node:stream.Duplex", "node:stream.Transform", "node:stream.PassThrough"]);
-runtime_layout!(WRITABLE_STATE_PROTO, 0x53500002, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [A0 => 58, A16 => 58, A17 => 58, A18 => 58, A3 => 58, A19 => 58, A10 => 58, A20 => 58, A7 => 58, A8 => 58, A9 => 58, A11 => 58, A12 => 58, A14 => 58, A21 => 58, A22 => 58], realm = ["node:stream.Writable", "node:stream.Duplex", "node:stream.Transform", "node:stream.PassThrough"]);
-runtime_layout!(EE_ASYNC_RESOURCE_PROTO, 0x53500008, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [A23 => 2, A46 => 2, A56 => 2, A57 => 26, A58 => 26, A59 => 26], realm = ["node:events.EventEmitterAsyncResource.prototype"]);
+runtime_layout!(READABLE_STATE_PROTO, kind = 0, 0x53500001, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    A0: (accessor(get = "%ReadableStatePrototype%.objectMode.<get>", set = "%ReadableStatePrototype%.objectMode.<set>")) => 6,
+    A1: (accessor(get = "%ReadableStatePrototype%.pipesCount.<get>")) => 6,
+    A2: (accessor(get = "%ReadableStatePrototype%.flowing.<get>", set = "%ReadableStatePrototype%.flowing.<set>")) => 6,
+    A3: (accessor(get = "%ReadableStatePrototype%.ended.<get>", set = "%ReadableStatePrototype%.ended.<set>")) => 6,
+    A4: (accessor(get = "%ReadableStatePrototype%.endEmitted.<get>", set = "%ReadableStatePrototype%.endEmitted.<set>")) => 6,
+    A5: (accessor(get = "%ReadableStatePrototype%.readableListening.<get>", set = "%ReadableStatePrototype%.readableListening.<set>")) => 6,
+    A6: (accessor(get = "%ReadableStatePrototype%.resumeScheduled.<get>", set = "%ReadableStatePrototype%.resumeScheduled.<set>")) => 6,
+    A7: (accessor(get = "%ReadableStatePrototype%.errorEmitted.<get>", set = "%ReadableStatePrototype%.errorEmitted.<set>")) => 6,
+    A8: (accessor(get = "%ReadableStatePrototype%.emitClose.<get>", set = "%ReadableStatePrototype%.emitClose.<set>")) => 6,
+    A9: (accessor(get = "%ReadableStatePrototype%.autoDestroy.<get>", set = "%ReadableStatePrototype%.autoDestroy.<set>")) => 6,
+    A10: (accessor(get = "%ReadableStatePrototype%.destroyed.<get>", set = "%ReadableStatePrototype%.destroyed.<set>")) => 6,
+    A11: (accessor(get = "%ReadableStatePrototype%.closed.<get>", set = "%ReadableStatePrototype%.closed.<set>")) => 6,
+    A12: (accessor(get = "%ReadableStatePrototype%.closeEmitted.<get>", set = "%ReadableStatePrototype%.closeEmitted.<set>")) => 6,
+    A13: (accessor(get = "%ReadableStatePrototype%.dataEmitted.<get>", set = "%ReadableStatePrototype%.dataEmitted.<set>")) => 6,
+    A14: (accessor(get = "%ReadableStatePrototype%.errored.<get>", set = "%ReadableStatePrototype%.errored.<set>")) => 6,
+    A15: (accessor(get = "%ReadableStatePrototype%.encoding.<get>", set = "%ReadableStatePrototype%.encoding.<set>")) => 6,
+    A60: (accessor(get = "%ReadableStatePrototype%.readingMore.<get>", set = "%ReadableStatePrototype%.readingMore.<set>")) => 6,
+], realm = ["node:stream.Readable", "node:stream.Duplex", "node:stream.Transform", "node:stream.PassThrough"]);
+runtime_layout!(WRITABLE_STATE_PROTO, 0x53500002, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    A0: (accessor(get = "%WritableStatePrototype%.objectMode.<get>", set = "%WritableStatePrototype%.objectMode.<set>")) => 6,
+    A16: (accessor(get = "%WritableStatePrototype%.finalCalled.<get>", set = "%WritableStatePrototype%.finalCalled.<set>")) => 6,
+    A17: (accessor(get = "%WritableStatePrototype%.needDrain.<get>", set = "%WritableStatePrototype%.needDrain.<set>")) => 6,
+    A18: (accessor(get = "%WritableStatePrototype%.ending.<get>", set = "%WritableStatePrototype%.ending.<set>")) => 6,
+    A3: (accessor(get = "%WritableStatePrototype%.ended.<get>", set = "%WritableStatePrototype%.ended.<set>")) => 6,
+    A19: (accessor(get = "%WritableStatePrototype%.finished.<get>", set = "%WritableStatePrototype%.finished.<set>")) => 6,
+    A10: (accessor(get = "%WritableStatePrototype%.destroyed.<get>", set = "%WritableStatePrototype%.destroyed.<set>")) => 6,
+    A20: (accessor(get = "%WritableStatePrototype%.decodeStrings.<get>", set = "%WritableStatePrototype%.decodeStrings.<set>")) => 6,
+    A7: (accessor(get = "%WritableStatePrototype%.errorEmitted.<get>", set = "%WritableStatePrototype%.errorEmitted.<set>")) => 6,
+    A8: (accessor(get = "%WritableStatePrototype%.emitClose.<get>", set = "%WritableStatePrototype%.emitClose.<set>")) => 6,
+    A9: (accessor(get = "%WritableStatePrototype%.autoDestroy.<get>", set = "%WritableStatePrototype%.autoDestroy.<set>")) => 6,
+    A11: (accessor(get = "%WritableStatePrototype%.closed.<get>", set = "%WritableStatePrototype%.closed.<set>")) => 6,
+    A12: (accessor(get = "%WritableStatePrototype%.closeEmitted.<get>", set = "%WritableStatePrototype%.closeEmitted.<set>")) => 6,
+    A14: (accessor(get = "%WritableStatePrototype%.errored.<get>", set = "%WritableStatePrototype%.errored.<set>")) => 6,
+    A21: (accessor(get = "%WritableStatePrototype%.defaultEncoding.<get>", set = "%WritableStatePrototype%.defaultEncoding.<set>")) => 6,
+    A22: (accessor(get = "%WritableStatePrototype%.writable.<get>", set = "%WritableStatePrototype%.writable.<set>")) => 6,
+], realm = ["node:stream.Writable", "node:stream.Duplex", "node:stream.Transform", "node:stream.PassThrough"]);
+runtime_layout!(EE_ASYNC_RESOURCE_PROTO, untyped, 0x53500008, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [A23 => 2, A46 => 2, A56 => 2, A57 => 26, A58 => 26, A59 => 26], realm = ["node:events.EventEmitterAsyncResource.prototype"]);
 
 #[cfg(test)]
 mod source_equivalence_tests {
     use super::*;
     #[test]
+    fn accessor_halves_determine_writer_signature_and_layout_flags() {
+        use crate::closure::ClosureHeader;
+        use crate::object::ObjectHeader;
+        runtime_layout!(@keys typed,
+            Getter: (accessor(get = "G")) @ 0,
+            Setter: (accessor(set = "S")) @ 1,
+            Both: (accessor(set = "S", get = "G")) @ 2,
+        );
+        let _: unsafe fn(*mut ObjectHeader, *mut ClosureHeader) = Getter::install_pair;
+        let _: unsafe fn(*mut ObjectHeader, *mut ClosureHeader) = Setter::install_pair;
+        let _: unsafe fn(*mut ObjectHeader, *mut ClosureHeader, *mut ClosureHeader) = Both::install_pair;
+        assert_eq!(runtime_layout!(@entry_attrs [(accessor(get = "G"))] 2), 26);
+        assert_eq!(runtime_layout!(@entry_attrs [(accessor(set = "S"))] 4), 44);
+        assert_eq!(runtime_layout!(@entry_attrs [(accessor(set = "S", get = "G"))] 2), 58);
+    }
+
+    #[test]
     fn legacy_stream_prototype_descriptor_facts_survive_single_source_migration() {
+        use crate::object::key_attrs::{
+            ENTRY_ACCESSOR, ENTRY_HAS_GET, ENTRY_HAS_SET, ENTRY_NON_CONFIGURABLE,
+            ENTRY_NON_ENUMERABLE,
+        };
+        let getter = ENTRY_ACCESSOR | ENTRY_HAS_GET | ENTRY_NON_CONFIGURABLE | ENTRY_NON_ENUMERABLE;
+        let pair = getter | ENTRY_HAS_SET;
         unsafe {
             super::super::source_equivalence_tests::check(
                 READABLE_STATE_PROTO::desc(),
@@ -294,23 +352,23 @@ mod source_equivalence_tests {
                 crate::codegen_abi::native_layout_word("READABLE_STATE_PROTO", 0),
                 crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
                 &[
-                    (A0.hash, 0, 58),
-                    (A1.hash, 1, 58),
-                    (A2.hash, 2, 58),
-                    (A3.hash, 3, 58),
-                    (A4.hash, 4, 58),
-                    (A5.hash, 5, 58),
-                    (A6.hash, 6, 58),
-                    (A7.hash, 7, 58),
-                    (A8.hash, 8, 58),
-                    (A9.hash, 9, 58),
-                    (A10.hash, 10, 58),
-                    (A11.hash, 11, 58),
-                    (A12.hash, 12, 58),
-                    (A13.hash, 13, 58),
-                    (A14.hash, 14, 58),
-                    (A15.hash, 15, 58),
-                    (A60.hash, 16, 58),
+                    (A0.hash, 0, pair),
+                    (A1.hash, 1, getter),
+                    (A2.hash, 2, pair),
+                    (A3.hash, 3, pair),
+                    (A4.hash, 4, pair),
+                    (A5.hash, 5, pair),
+                    (A6.hash, 6, pair),
+                    (A7.hash, 7, pair),
+                    (A8.hash, 8, pair),
+                    (A9.hash, 9, pair),
+                    (A10.hash, 10, pair),
+                    (A11.hash, 11, pair),
+                    (A12.hash, 12, pair),
+                    (A13.hash, 13, pair),
+                    (A14.hash, 14, pair),
+                    (A15.hash, 15, pair),
+                    (A60.hash, 16, pair),
                 ],
                 &[
                     u32::MAX,
@@ -386,22 +444,22 @@ mod source_equivalence_tests {
                 crate::codegen_abi::native_layout_word("WRITABLE_STATE_PROTO", 0),
                 crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
                 &[
-                    (A0.hash, 0, 58),
-                    (A16.hash, 1, 58),
-                    (A17.hash, 2, 58),
-                    (A18.hash, 3, 58),
-                    (A3.hash, 4, 58),
-                    (A19.hash, 5, 58),
-                    (A10.hash, 6, 58),
-                    (A20.hash, 7, 58),
-                    (A7.hash, 8, 58),
-                    (A8.hash, 9, 58),
-                    (A9.hash, 10, 58),
-                    (A11.hash, 11, 58),
-                    (A12.hash, 12, 58),
-                    (A14.hash, 13, 58),
-                    (A21.hash, 14, 58),
-                    (A22.hash, 15, 58),
+                    (A0.hash, 0, pair),
+                    (A16.hash, 1, pair),
+                    (A17.hash, 2, pair),
+                    (A18.hash, 3, pair),
+                    (A3.hash, 4, pair),
+                    (A19.hash, 5, pair),
+                    (A10.hash, 6, pair),
+                    (A20.hash, 7, pair),
+                    (A7.hash, 8, pair),
+                    (A8.hash, 9, pair),
+                    (A9.hash, 10, pair),
+                    (A11.hash, 11, pair),
+                    (A12.hash, 12, pair),
+                    (A14.hash, 13, pair),
+                    (A21.hash, 14, pair),
+                    (A22.hash, 15, pair),
                 ],
                 &[
                     u32::MAX,

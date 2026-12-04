@@ -89,11 +89,6 @@ stream_slots! {
     EndScheduled,
     EndEmitted,
     Ended,
-    /// An emitter's `captureRejections` flag (node's `this[kCapture]`).
-    CaptureRejections,
-    /// node's `kShapeMode`: `EventEmitter.init` found a preset `_events`, so a
-    /// removed listener leaves its key, `undefined`; `removeAllListeners` ends it.
-    ShapeMode,
     Disturbed,
     PipeNoEnd,
     PipeEndPending,
@@ -133,7 +128,6 @@ stream_slots! {
     /// `end()` ran on a Transform with writes still in flight (node's `ending`).
     TransformEndPending,
     /// A Transform's held write completion (node's `kCallback`).
-    TransformHeldCallback,
     ComposePriming,
     ComposePendingError,
     /// A LazyTransform's constructor options, until its first stream use.

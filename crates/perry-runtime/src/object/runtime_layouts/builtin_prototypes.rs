@@ -164,7 +164,7 @@ const _: () = assert!(
 
 // `%Object.prototype%`: ECMA-262 §20.1.3 and Annex B §B.2.2, in V8's own-key
 // order. Its [[Prototype]] is null.
-runtime_layout!(OBJECT_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x5254_0010, 0,
+runtime_layout!(OBJECT_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0010, 0,
     crate::object::layout_desc::LAYOUT_PROTO_NULL, [
     BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
     BP_ATOM_DEFINE_GETTER => BUILTIN_METHOD,
@@ -187,7 +187,7 @@ runtime_layout!(OBJECT_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x5254_0010, 0,
 // `toLocaleString` are not its own: it inherits them from
 // `%Object.prototype%`. The storage slots are independent of the key order:
 // `builtin_method::function_receiver` reads apply/bind/call at slots 5/6/7.
-runtime_layout!(FUNCTION_PROTOTYPE, kind = LAYOUT_KIND_CALLABLE, 0x5254_0011, 0,
+runtime_layout!(FUNCTION_PROTOTYPE, untyped, kind = LAYOUT_KIND_CALLABLE, 0x5254_0011, 0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
     BP_ATOM_LENGTH @ 0 => BUILTIN_READ_ONLY,
     BP_ATOM_NAME @ 1 => BUILTIN_READ_ONLY,
@@ -204,7 +204,7 @@ runtime_layout!(FUNCTION_PROTOTYPE, kind = LAYOUT_KIND_CALLABLE, 0x5254_0011, 0,
 // `%Array.prototype%`'s named layout (`ArrayHeader.named`, object model step
 // 7): `Symbol.iterator` is its fixed slot 0, so array iteration reads one
 // slot; every builtin method follows it.
-runtime_layout!(ARRAY_PROTOTYPE_NAMED, kind = LAYOUT_KIND_UNMARKED, 0x5254_000C, 0,
+runtime_layout!(ARRAY_PROTOTYPE_NAMED, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_000C, 0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
     ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
     BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,

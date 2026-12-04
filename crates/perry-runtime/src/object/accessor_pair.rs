@@ -159,6 +159,44 @@ pub(crate) unsafe fn pair_new(acc: Accessor) -> *mut ArrayHeader {
     pair
 }
 
+/// A layout accessor's stored value. Only pair allocation can produce it.
+pub struct LayoutPair<const GET: bool, const SET: bool>(*mut ArrayHeader);
+
+impl<const GET: bool, const SET: bool> super::slot_value::SlotValue for LayoutPair<GET, SET> {
+    fn bits(self) -> f64 {
+        crate::value::js_nanbox_pointer(self.0 as i64)
+    }
+}
+
+impl LayoutPair<true, false> {
+    pub(crate) unsafe fn get(get: *mut crate::closure::ClosureHeader) -> Self {
+        Self(pair_new(Accessor {
+            get: crate::value::js_nanbox_pointer(get as i64).to_bits(),
+            ..Default::default()
+        }))
+    }
+}
+
+impl LayoutPair<false, true> {
+    pub(crate) unsafe fn set(set: *mut crate::closure::ClosureHeader) -> Self {
+        Self(pair_new(Accessor {
+            set: crate::value::js_nanbox_pointer(set as i64).to_bits(),
+            ..Default::default()
+        }))
+    }
+}
+
+impl LayoutPair<true, true> {
+    /// Both closures and the receiver are rooted by the caller.
+    pub(crate) unsafe fn both(get: *mut crate::closure::ClosureHeader, set: *mut crate::closure::ClosureHeader) -> Self {
+        Self(pair_new(Accessor {
+            get: crate::value::js_nanbox_pointer(get as i64).to_bits(),
+            set: crate::value::js_nanbox_pointer(set as i64).to_bits(),
+            ..Default::default()
+        }))
+    }
+}
+
 /// The accessor a pair value (a NaN-boxed pointer to a pair) holds, or
 /// `None` when `value` is not a pair — an accessor key whose slot was never
 /// given one reads as an accessor with neither half.

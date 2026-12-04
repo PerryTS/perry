@@ -60,6 +60,23 @@ pub(super) struct Members {
     pub descriptors: bool,
     pub shorthand: BTreeSet<String>,
 }
+pub(crate) fn accessor_halves(ts: &[Token<'_>]) -> Result<BTreeMap<String, String>, String> {
+    let mut halves = BTreeMap::new();
+    for side in info::split(ts, ",") {
+        if side.len() < 3 || side[1].text != "=" || !matches!(side[0].text, "get" | "set") {
+            return Err("accessor member needs named get/set halves".into());
+        }
+        let path = facts::path(&side[2..])?;
+        if halves.insert(side[0].text.to_owned(), path).is_some() {
+            return Err("duplicate accessor half".into());
+        }
+    }
+    if halves.is_empty() {
+        return Err("accessor must name at least one half".into());
+    }
+    Ok(halves)
+}
+
 pub(super) fn members(owner: &str, ts: &[Token<'_>]) -> Result<Members, String> {
     members_with_defaults(owner, ts, 5, 0)
 }
@@ -122,21 +139,9 @@ pub(super) fn members_with_defaults(
                 && value.last().is_some_and(|t| t.text == ")")
             {
                 accessor = true;
-                for side in info::split(&value[2..value.len() - 1], ",") {
-                    if side.len() < 3
-                        || side[1].text != "="
-                        || !matches!(side[0].text, "get" | "set")
-                    {
-                        return Err("accessor member needs named get/set halves".into());
-                    }
-                    let name = facts::path(&side[2..])?;
-                    result.births.insert(name.clone());
-                    if property.insert(side[0].text.into(), string(name)).is_some() {
-                        return Err("duplicate accessor half".into());
-                    }
-                }
-                if property.len() == 2 {
-                    return Err("accessor must name at least one half".into());
+                for (side, path) in accessor_halves(&value[2..value.len() - 1])? {
+                    result.births.insert(path.clone());
+                    property.insert(side, string(path));
                 }
                 default_attrs = 4;
             } else {
@@ -375,26 +380,19 @@ pub(super) fn birth_at(
     if expression.starts_with("module_set_value(") && expression.ends_with(')') {
         return super::array::set(entry);
     }
-    for (factory, arity) in [
-        ("perry_build_runtime_record", 2),
-        ("perry_alloc_runtime_record", 1),
-    ] {
-        if let Some(args) = expression
-            .strip_prefix(&format!("crate::object::runtime_layouts::{factory}("))
-            .and_then(|s| s.strip_suffix(')'))
-        {
-            let args = super::tokens(args)?;
-            let args = info::split(&args, ",");
-            if args.len() != arity {
-                return Err("runtime record requires its layout and values".into());
-            }
-            let layout = info::text(args[0]);
-            let layout = layout
-                .strip_prefix("crate::object::runtime_layouts::")
-                .and_then(|s| s.strip_suffix("::desc()"))
-                .ok_or("runtime record requires its declared layout")?;
-            return super::record::birth(&super::tokens(&format!("builder,{layout}"))?, entry);
-        }
+    // build_record is generated in the declaring layout's module. The
+    // storage and property order come from that same declaration.
+    if let Some((layout, _)) = expression.strip_prefix("crate::object::runtime_layouts::")
+        .and_then(|s| s.strip_suffix(')'))
+        .and_then(|s| s.split_once("::build_record("))
+    {
+        return super::record::birth(&super::tokens(&format!("builder,{layout}"))?, entry);
+    }
+    if let Some(layout) = expression
+        .strip_prefix("crate::object::runtime_layouts::")
+        .and_then(|s| s.strip_suffix("::alloc_record()"))
+    {
+        return super::record::birth(&super::tokens(&format!("builder,{layout}"))?, entry);
     }
     if expression == "super::layout_desc::perry_alloc_layout(desc)" {
         return super::module_namespace::birth(entry);

@@ -107,9 +107,9 @@ fn ensure_stream_prototype(kind: StreamProto) -> f64 {
     proto.get_nanbox_f64()
 }
 
-/// The hook methods node's stream prototypes carry (`_read`, `_write`,
-/// `_destroy`, `_final`, ...): the bodies [`is_builtin_hook`] recognises.
-static NODE_PROTOTYPE_HOOKS: [&crate::closure::JsFunctionInfo; 13] = [
+/// Prototype hooks handled directly by the stream machinery. Transform's
+/// `_read` is dispatched normally so its symbol Gets happen on its receiver.
+static NODE_PROTOTYPE_HOOKS: [&crate::closure::JsFunctionInfo; 12] = [
     &NS_BASE_READ_INFO,
     &NS_BASE_WRITE_INFO,
     &NS_BASE_DESTROY_INFO,
@@ -119,7 +119,6 @@ static NODE_PROTOTYPE_HOOKS: [&crate::closure::JsFunctionInfo; 13] = [
     &NS_TO_ASYNC_STREAMABLE_INFO,
     &NS_TRANSFORM3_INFO,
     &NS_TRANSFORM_WRITE_INFO,
-    &NS_TRANSFORM_READ_INFO,
     &NS_TRANSFORM_FINAL_INFO,
     &NS_LEGACY_PIPE_INFO,
     &NS_PASSTHROUGH_TRANSFORM_INFO,
@@ -694,8 +693,10 @@ extern "C" fn ns_transform_write_done(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(c, 0));
     let callback = scope.root_nanbox_f64(js_closure_get_capture_f64(c, 1));
-    let err_js = JSValue::from_bits(err.to_bits());
-    if !err_js.is_undefined() && !err_js.is_null() {
+    let readable = scope.root_nanbox_f64(js_closure_get_capture_f64(c, 2));
+    let writable = scope.root_nanbox_f64(js_closure_get_capture_f64(c, 3));
+    let previous = scope.root_nanbox_f64(js_closure_get_capture_f64(c, 4));
+    if crate::value::js_is_truthy(err) != 0 {
         call_callback(callback.get_nanbox_f64(), &[err]);
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -703,7 +704,23 @@ extern "C" fn ns_transform_write_done(
     if !data_js.is_undefined() && !data_js.is_null() {
         unsafe { crate::runtime_state_key!(b"push").call_value(stream.get_nanbox_f64(), &data, 1) };
     }
-    call_callback(callback.get_nanbox_f64(), &[]);
+    if crate::value::js_is_truthy(crate::runtime_state_key!(b"ended").read_value(readable.get_nanbox_f64())) != 0 {
+        unsafe { crate::process::tick_args::js_process_next_tick(callback.get_nanbox_u64() as i64, std::ptr::null()) };
+    } else if crate::value::js_is_truthy(crate::runtime_state_key!(b"ended").read_value(writable.get_nanbox_f64())) != 0
+        || {
+            let length = crate::runtime_state_key!(b"length").read_value(readable.get_nanbox_f64());
+            crate::value::js_jsvalue_equals(previous.get_nanbox_f64(), length) != 0
+        }
+        || {
+            let length = scope.root_nanbox_f64(crate::runtime_state_key!(b"length").read_value(readable.get_nanbox_f64()));
+            let mark = crate::runtime_state_key!(b"highWaterMark").read_value(readable.get_nanbox_f64());
+            crate::builtins::js_rel_lt(length.get_nanbox_f64(), mark).to_bits() == TAG_TRUE
+        }
+    {
+        call_callback(callback.get_nanbox_f64(), &[]);
+    } else {
+        set_transform_callback(stream.get_nanbox_f64(), callback.get_nanbox_f64());
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -721,16 +738,22 @@ extern "C" fn ns_transform_write3(
     let chunk = scope.root_nanbox_f64(chunk);
     let encoding = scope.root_nanbox_f64(encoding);
     let callback = scope.root_nanbox_f64(callback);
+    let readable = scope.root_nanbox_f64(crate::runtime_state_key!(b"_readableState").read_value(stream.get_nanbox_f64()));
+    let writable = scope.root_nanbox_f64(crate::runtime_state_key!(b"_writableState").read_value(stream.get_nanbox_f64()));
+    let length = scope.root_nanbox_f64(crate::runtime_state_key!(b"length").read_value(readable.get_nanbox_f64()));
     let transform = scope.root_nanbox_f64(
         crate::runtime_state_key!(b"_transform").read_value(stream.get_nanbox_f64()),
     );
     let done = scope.root_raw_mut_ptr(js_closure_alloc(
         crate::fn_info!(ns_transform_write_done, 2; with_declared(2)),
-        2,
+        5,
     ));
     done.with_mut_ptr::<ClosureHeader, _>(|d| {
         js_closure_set_capture_f64(d, 0, stream.get_nanbox_f64());
         js_closure_set_capture_f64(d, 1, callback.get_nanbox_f64());
+        js_closure_set_capture_f64(d, 2, readable.get_nanbox_f64());
+        js_closure_set_capture_f64(d, 3, writable.get_nanbox_f64());
+        js_closure_set_capture_f64(d, 4, length.get_nanbox_f64());
     });
     let args = [
         chunk.get_nanbox_f64(),
@@ -749,8 +772,9 @@ extern "C" fn ns_transform_write3(
 }
 
 /// `Transform.prototype._read()`: node resumes a write held back by
-/// backpressure; this `_write` never holds one.
-extern "C" fn ns_transform_read0(_c: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+/// backpressure.
+extern "C" fn ns_transform_read0(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+    take_transform_callback(this.as_f64());
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -1338,5 +1362,46 @@ mod stream_method_rows_tests {
         {
             assert!(scanned.contains(&row), "row {} is not compared", row.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod transform_symbol_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        static CALLS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    extern "C" fn done(_: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
+        CALLS.with(|n| n.set(n.get() + 1));
+        f64::from_bits(TAG_UNDEFINED)
+    }
+
+    #[test]
+    fn public_transform_methods_park_the_supplied_callback_by_identity() {
+        use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_TRANSFORM_CALLBACK};
+        crate::gc::initialize_runtime_fixture();
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let opts = scope.root_nanbox_f64(crate::object::js_object_create(f64::from_bits(TAG_NULL)));
+        crate::runtime_state_key!(b"objectMode").write_value(opts.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
+        crate::runtime_state_key!(b"highWaterMark").write_value(opts.get_nanbox_f64(), 1.0);
+        let stream = scope.root_nanbox_f64(crate::node_stream::js_node_stream_passthrough_new(opts.get_nanbox_f64()));
+        let key = runtime_symbol_value(&NP_SYMBOL_TRANSFORM_CALLBACK);
+        let parked = || unsafe { crate::object::js_object_get_property_key(stream.get_nanbox_f64(), key) };
+        let callback = scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(done, 0), 0));
+        let callback = scope.root_nanbox_f64(callback.with_mut_ptr(|p: *mut ClosureHeader| box_pointer(p.cast())));
+        CALLS.with(|n| n.set(0));
+        assert_eq!(parked().to_bits(), TAG_NULL);
+        unsafe {
+            let args = [1.0, f64::from_bits(TAG_UNDEFINED), callback.get_nanbox_f64()];
+            crate::runtime_state_key!(b"_write").call_value(stream.get_nanbox_f64(), args.as_ptr(), args.len());
+        }
+        assert_eq!(CALLS.with(Cell::get), 0);
+        assert_eq!(parked().to_bits(), callback.get_nanbox_u64());
+        unsafe { crate::runtime_state_key!(b"_read").call_value(stream.get_nanbox_f64(), std::ptr::null(), 0) };
+        assert_eq!(CALLS.with(Cell::get), 1);
+        assert_eq!(parked().to_bits(), TAG_NULL);
     }
 }

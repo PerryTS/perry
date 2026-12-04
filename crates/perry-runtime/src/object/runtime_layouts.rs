@@ -142,6 +142,10 @@ const fn layout_index<const N: usize>(atoms: &[LayoutAtom]) -> [u32; N] {
     index
 }
 
+pub(super) mod key_seal {
+    pub trait Sealed {}
+}
+
 // Optional attribute bytes support the non-default checked contracts; the
 // family/variant are carried contract facts. The key order is the
 // enumeration order; `ATOM @ slot` stores a key in another slot (default:
@@ -150,36 +154,159 @@ const fn layout_index<const N: usize>(atoms: &[LayoutAtom]) -> [u32; N] {
 macro_rules! runtime_layout {
     // Realm ownership is build-time birth data. The runtime consumes the
     // same descriptor declaration; no owner table is emitted into programs.
-    ($name:ident, kind = $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
-        [$($keys:tt)*], realm = [$($owner:literal),* $(,)?]) => {
-        runtime_layout!($name, kind = $kind, $family, $variant, $proto, [$($keys)*]);
+    ($name:ident, untyped, $($args:tt)*) => {
+        runtime_layout!(@layout untyped, $name, $($args)*);
     };
-    ($name:ident, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
-        [$($keys:tt)*], realm = [$($owner:literal),* $(,)?]) => {
-        runtime_layout!($name, $family, $variant, $proto, [$($keys)*]);
+    ($name:ident, $($args:tt)*) => {
+        runtime_layout!(@layout typed, $name, $($args)*);
+    };
+    (@layout $mode:ident, $name:ident, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
+        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])?) => {
+        runtime_layout!(@layout $mode, $name, kind = 0, $family, $variant, $proto, [$($keys)*]);
+    };
+    (@layout $mode:ident, $name:ident, kind = $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
+        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])?) => {
+        runtime_layout!(@descriptor $mode, $name, $kind, $family, $variant, $proto, [$($keys)*], [$($keys)*]);
     };
     (@attrs) => { 0 };
     (@attrs $attrs:expr_2021) => { $attrs };
+    // Accessor halves are layout facts even before the pair is populated.
+    (@entry_attrs [(accessor($($side:ident = $path:literal),+))] $($attrs:expr_2021)?) => {
+        runtime_layout!(@attrs $($attrs)?) | crate::codegen_abi::LAYOUT_KEY_ACCESSOR
+            $(| runtime_layout!(@half $side))+
+    };
+    (@entry_attrs [$($ty:tt)?] $($attrs:expr_2021)?) => { runtime_layout!(@attrs $($attrs)?) };
+    (@make_half get $get:ident $set:ident) => { $get() };
+    (@make_half set $get:ident $set:ident) => { $set() };
+    (@half get) => { crate::codegen_abi::LAYOUT_KEY_HAS_GET };
+    (@half set) => { crate::codegen_abi::LAYOUT_KEY_HAS_SET };
     (@slot) => { None };
     (@slot $slot:expr_2021) => { Some($slot) };
     // A typed key (`ATOM: (operand) @ slot`) is a `LayoutKey` of the layout,
     // named after its atom (a type: the atom's static keeps its value
     // name); its writers take the declared type (`slot_value`).
-    (@key $atom:ident : $ty:tt @ $slot:expr_2021) => {
+    (@key $atom:ident, $slot:expr_2021, $ty:ty) => {
         #[allow(non_camel_case_types)]
         pub struct $atom {}
+        impl $crate::object::runtime_layouts::key_seal::Sealed for $atom {}
         impl $crate::object::slot_value::LayoutKey for $atom {
             const SLOT: u32 = $slot;
-            type Value = $crate::object::slot_value::slot_ty! $ty;
+            type Value = $ty;
         }
     };
-    (@key $atom:ident : $ty:tt) => {
-        compile_error!(concat!("typed layout key ", stringify!($atom), " needs its `@ slot`"));
+    (@keys $mode:ident,) => {};
+    (@keys $mode:ident, ,) => {};
+    (@storage_slot $atom:ident) => { KeyPosition::$atom as u32 };
+    (@storage_slot $atom:ident @ $slot:expr_2021) => { $slot };
+    (@keys $mode:ident, $atom:ident : $ty:tt $(@ $slot:expr_2021)? => PAYLOAD_SLOT, $($rest:tt)*) => {
+        compile_error!(concat!("PAYLOAD_SLOT already declares the value type of ", stringify!($atom)));
     };
-    (@key $atom:ident $(@ $slot:expr_2021)?) => {};
-    ($name:ident, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
-        runtime_layout!($name, kind = 0, $family, $variant, $proto, [$($atom $(: $ty)? $(@ $slot)? $(=> $attrs)?),*]);
+    (@keys $mode:ident, $atom:ident $(@ $slot:expr_2021)? => PAYLOAD_SLOT, $($rest:tt)*) => {
+        runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?), $crate::native_payload::PayloadCell);
+        runtime_layout!(@keys $mode, $($rest)*);
     };
+    (@keys $mode:ident, $atom:ident : (accessor($($side:ident = $path:literal),+)) $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
+        runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?),
+            $crate::object::slot_value::slot_ty!(accessor($($side = $path),+)));
+        impl $atom {
+            /// Allocate just the declared halves. Keep them rooted until the
+            /// holder edit calls the typed writer, even if it moves the holder.
+            #[allow(dead_code, unused_variables)]
+            pub(crate) unsafe fn with_rooted_pair<'scope>(
+                get: &dyn Fn() -> $crate::gc::RuntimeHandle<'scope>,
+                set: &dyn Fn() -> $crate::gc::RuntimeHandle<'scope>,
+                install: &dyn Fn($crate::object::AccessorDescriptor, $crate::object::PropertyAttrs,
+                    &dyn Fn(*mut $crate::object::ObjectHeader)),
+            ) {
+                $(let $side = runtime_layout!(@make_half $side get set);)+
+                let descriptor = $crate::object::AccessorDescriptor {
+                    $($side: $side.with_mut_ptr::<$crate::closure::ClosureHeader, _>(|p|
+                        $crate::value::js_nanbox_pointer(p as i64).to_bits()),)+
+                    ..Default::default()
+                };
+                let attrs = $crate::object::PropertyAttrs {
+                    bits: $crate::object::key_attrs::entry_to_attr_bits(runtime_layout!(@attrs $($attrs)?)),
+                };
+                install(descriptor, attrs, &|object| {
+                    Self::install_pair(object, $($side.get_raw_mut_ptr()),+);
+                });
+            }
+            /// Initialize this accessor on a fresh instance of its layout.
+            /// The receiver and the supplied closure pointers must be live.
+            pub(crate) unsafe fn install_pair(
+                object: *mut $crate::object::ObjectHeader,
+                $($side: *mut $crate::closure::ClosureHeader),+
+            ) {
+                let _no_move = $crate::gc::GcSuppressScope::new();
+                let pair = runtime_layout!(@pair $($side),+);
+                $crate::object::slot_value::init_key::<Self>(object, pair);
+            }
+        }
+        runtime_layout!(@keys $mode, $($rest)*);
+    };
+    (@pair $get:ident, $set:ident) => {
+        runtime_layout!(@ordered_pair [$get, $set] $get, $set)
+    };
+    (@ordered_pair [get, set] $g:ident, $s:ident) => { $crate::object::accessor_pair::LayoutPair::both($g, $s) };
+    (@ordered_pair [set, get] $s:ident, $g:ident) => { $crate::object::accessor_pair::LayoutPair::both($g, $s) };
+    (@pair $side:ident) => { $crate::object::accessor_pair::LayoutPair::$side($side) };
+    (@keys $mode:ident, $atom:ident : $ty:tt $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
+        runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?), $crate::object::slot_value::slot_ty! $ty);
+        runtime_layout!(@keys $mode, $($rest)*);
+    };
+    (@keys untyped, $atom:ident $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
+        runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?),
+            $crate::object::slot_value::Untyped);
+        runtime_layout!(@keys untyped, $($rest)*);
+    };
+    (@keys typed, $atom:ident $($rest:tt)*) => {
+        compile_error!(concat!("runtime layout key ", stringify!($atom), " needs a value type"));
+    };
+    // Bulk construction is available only while every slot is untyped.
+    // Consuming an entry at a time also excludes an implicit native cell.
+    (@record_api $name:ident untyped, $atom:ident $(@ $slot:expr_2021)? => PAYLOAD_SLOT, $($rest:tt)*) => {};
+    (@record_api $name:ident untyped, $atom:ident $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
+        runtime_layout!(@record_api $name untyped, $($rest)*);
+    };
+    (@record_api $name:ident untyped, ,) => { runtime_layout!(@record_api $name untyped,); };
+    (@record_api $name:ident untyped,) => {
+        #[allow(dead_code)]
+        pub(crate) unsafe fn record_builder(fields: &[std::cell::UnsafeCell<f64>; SLOT_COUNT])
+            -> $crate::object::runtime_layouts::RuntimeRecordBuilder<'_>
+        {
+            unsafe { $crate::object::runtime_layouts::RuntimeRecordBuilder::new(desc(), fields) }
+        }
+        runtime_layout!(@bulk_birth $name);
+    };
+    // Empty layouts have no data slots to fill.
+    (@record_api $name:ident typed, ,) => { runtime_layout!(@bulk_birth $name); };
+    (@record_api $name:ident $mode:ident, $($other:tt)*) => {};
+    (@bulk_birth $name:ident) => {
+        #[allow(dead_code)]
+        /// Allocate a record with each untyped data slot present and undefined.
+        #[unsafe(export_name = concat!("perry_alloc_record_", stringify!($name)))]
+        pub extern "C" fn alloc_record() -> *mut $crate::object::ObjectHeader {
+            unsafe { $crate::object::runtime_layouts::perry_alloc_runtime_record(desc()) }
+        }
+        #[allow(dead_code)]
+        /// Every input word must be a live NaN-boxed value.
+        pub unsafe fn build_record(values: &mut [f64; SLOT_COUNT]) -> *mut $crate::object::ObjectHeader {
+            // The input has one cell per declared physical slot.
+            unsafe { $crate::object::runtime_layouts::perry_build_runtime_record(desc(), values.as_mut_ptr()) }
+        }
+    };
+    // A dense record of definite undefined data keys has exactly one birth
+    // image. Generate its writer only while all entries have that type.
+    (@preset $($atom:ident : (prim(undefined))),+ $(,)?) => {
+        pub(crate) fn build_undefined() -> *mut $crate::object::ObjectHeader {
+            use $crate::object::slot_value::{SlotValue, Undef};
+            let mut values = [Undef.bits(); SLOT_COUNT];
+            // The declaration orders the dense physical slots and fixes the
+            // buffer length. The record allocator roots the buffer.
+            unsafe { $crate::object::runtime_layouts::perry_build_runtime_record(desc(), values.as_mut_ptr()) }
+        }
+    };
+    (@preset $($other:tt)*) => {};
     // `kind`: the layout's `ShapeObjectKind` code (an ordinary-family kind).
     // The declaration is the one source of the layout's facts. The compiler
     // reads it (perry-runtime-manifest) and emits the descriptor and its key
@@ -189,19 +316,23 @@ macro_rules! runtime_layout {
     // `<NAME>::desc()`, a weak reference to that symbol. Tests, which link
     // no program, expand the same declaration into a definition of their own
     // (item 10): `image_keys` null, so their births take the heap-list path.
-    ($name:ident, kind = $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
+    (@descriptor $mode:ident, $name:ident, $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($keys:tt)*], [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
         #[allow(non_snake_case)]
         pub mod $name {
             use super::*;
-            $(runtime_layout!(@key $atom $(: $ty)? $(@ $slot)?);)*
-            pub(crate) const ATOMS: &[LayoutAtom] = &[$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@attrs $($attrs)?), runtime_layout!(@slot $($slot)?))),*];
+            #[allow(dead_code, non_camel_case_types)]
+            enum KeyPosition { $($atom),* }
+            runtime_layout!(@keys $mode, $($keys)*,);
+            runtime_layout!(@preset $($keys)*);
+            runtime_layout!(@record_api $name $mode, $($keys)*,);
+            pub(crate) const ATOMS: &[LayoutAtom] = &[$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@entry_attrs [$($ty)?] $($attrs)?), runtime_layout!(@slot $($slot)?))),*];
             pub const SLOT_COUNT: usize = ATOMS.len();
             /// The layout's fixed native word (`perry_abi::native_layout_word`):
             /// sites compare against it as a constant, defined or not.
             pub const WORD: u32 = crate::object::runtime_layouts::runtime_layout_word(stringify!($name));
             #[cfg(any(test, feature = "test-layout-descriptors"))]
             pub(super) static KEYS: [PerryLayoutKey; SLOT_COUNT] =
-                layout_keys([$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@attrs $($attrs)?), runtime_layout!(@slot $($slot)?))),*]);
+                layout_keys([$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@entry_attrs [$($ty)?] $($attrs)?), runtime_layout!(@slot $($slot)?))),*]);
             #[cfg(any(test, feature = "test-layout-descriptors"))]
             pub(super) static INDEX: [u32; layout_index_size(SLOT_COUNT)] = layout_index(ATOMS);
             #[cfg(not(any(test, feature = "test-layout-descriptors")))]
@@ -421,7 +552,7 @@ mod spawn_sync_result {
     runtime_atom!(SPAWN_SYNC_ATOM_PID, "pid", "706964");
     runtime_atom!(SPAWN_SYNC_ATOM_STDOUT, "stdout", "7374646f7574");
     runtime_atom!(SPAWN_SYNC_ATOM_STDERR, "stderr", "737464657272");
-    runtime_layout!(SPAWN_SYNC_RESULT, 0x5350_5359, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    runtime_layout!(SPAWN_SYNC_RESULT, untyped, 0x5350_5359, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
         SPAWN_SYNC_ATOM_ERROR => crate::object::key_attrs::ENTRY_OPTIONAL,
         RECORD_ATOM_88,
         RECORD_ATOM_189,
@@ -455,7 +586,7 @@ mod dgram_rinfo {
     runtime_atom!(DGRAM_ATOM_IPV4, "IPv4", "49507634");
     runtime_atom!(DGRAM_ATOM_IPV6, "IPv6", "49507636");
     runtime_layout!(
-        DGRAM_RINFO,
+        DGRAM_RINFO, untyped,
         0x4447_5249,
         0,
         crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -486,7 +617,7 @@ pub(crate) use dgram_rinfo::{dgram_rinfo_slot, family_atom as dgram_family_atom}
 /// # Safety
 /// `desc` is a registered descriptor of this binary's fixed runtime records.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn perry_alloc_runtime_record(
+pub(super) unsafe extern "C" fn perry_alloc_runtime_record(
     desc: *const PerryLayoutDesc,
 ) -> *mut super::ObjectHeader {
     let object = super::layout_desc::perry_alloc_layout(desc);
@@ -503,8 +634,9 @@ macro_rules! runtime_record {
     ($object:ident, $desc:ident) => {
         let fields = [const { std::cell::UnsafeCell::new(f64::from_bits(crate::value::TAG_UNDEFINED)) };
             crate::object::runtime_layouts::$desc::SLOT_COUNT];
-        let $object = unsafe { crate::object::runtime_layouts::RuntimeRecordBuilder::new(
-            crate::object::runtime_layouts::$desc::desc(), &fields) };
+        // The stack cells start as valid undefined words and stay rooted
+        // through the lifetime of the borrowed builder.
+        let $object = unsafe { crate::object::runtime_layouts::$desc::record_builder(&fields) };
     };
 }
 pub(crate) use runtime_record;
@@ -518,7 +650,7 @@ pub(crate) use runtime_record;
 /// words which remain at this address until the call returns.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub unsafe extern "C" fn perry_build_runtime_record(
+unsafe extern "C" fn perry_build_runtime_record(
     desc: *const PerryLayoutDesc,
     values: *mut f64,
 ) -> *mut super::ObjectHeader {
@@ -555,7 +687,7 @@ static KEEP_RUNTIME_RECORD_BUILD: unsafe extern "C" fn(
 /// Values are evaluated in caller order into a borrowed, fixed stack buffer.
 /// Registering the cells once lets every later allocation rewrite that buffer.
 /// The borrow prevents it from moving or being destroyed while rooted.
-pub struct RuntimeRecordBuilder<'a> {
+pub(crate) struct RuntimeRecordBuilder<'a> {
     desc: *const PerryLayoutDesc,
     fields: &'a [std::cell::UnsafeCell<f64>],
     _roots: std::mem::ManuallyDrop<crate::gc::RuntimeHandleScope>,
@@ -565,7 +697,7 @@ impl<'a> RuntimeRecordBuilder<'a> {
     /// # Safety
     /// `desc` is registered and its slot count equals the buffer length.
     #[inline(never)]
-    pub unsafe fn new(
+    unsafe fn new(
         desc: *const PerryLayoutDesc,
         fields: &'a [std::cell::UnsafeCell<f64>],
     ) -> Self {
@@ -607,14 +739,6 @@ impl Drop for RuntimeRecordBuilder<'_> {
             std::mem::ManuallyDrop::drop(&mut self._roots);
         }
     }
-}
-
-/// Initialize a declared slot after the value expression has finished allocating.
-#[inline(never)]
-pub fn init_runtime_field(object: &crate::gc::RuntimeHandle<'_>, slot: u32, value: crate::JSValue) {
-    object.with_mut_ptr::<super::ObjectHeader, _>(|object_ptr| {
-        super::js_object_set_field(object_ptr, slot, value)
-    });
 }
 
 #[used(compiler)]
@@ -743,13 +867,16 @@ pub(crate) fn test_image_string() -> *const StringHeader {
 }
 
 runtime_layout!(
-    READABLE_STATE,
+    READABLE_STATE, untyped,
     0x52540001,
     0,
     &raw const READABLE_STATE_PROTO_FAMILY,
     // node 26.12 ReadableState (26102c22f2, 247c0274c1): `fastChunk`,
     // `pipeOnData` and `pipePause` sit between `length` and `pipes`.
-    [ATOM_0, ATOM_1, ATOM_2, ATOM_3, ATOM_31, ATOM_32, ATOM_33, ATOM_4, ATOM_5],
+    [
+        ATOM_0: (prim(num)), ATOM_1: (fresh(Array.prototype)), ATOM_2: (prim(num)),
+        ATOM_3: (prim(num)), ATOM_31, ATOM_32, ATOM_33, ATOM_4, ATOM_5,
+    ],
     realm = [
         "node:stream.Readable",
         "node:stream.Duplex",
@@ -759,11 +886,14 @@ runtime_layout!(
 );
 
 runtime_layout!(
-    WRITABLE_STATE,
+    WRITABLE_STATE, untyped,
     0x52540002,
     0,
     &raw const WRITABLE_STATE_PROTO_FAMILY,
-    [ATOM_0, ATOM_3, ATOM_6, ATOM_7, ATOM_8, ATOM_9, ATOM_10],
+    [
+        ATOM_0: (prim(num)), ATOM_3: (prim(num)), ATOM_6: (prim(num)), ATOM_7,
+        ATOM_8: (prim(num)), ATOM_9: (prim(num)), ATOM_10: (prim(num)),
+    ],
     realm = [
         "node:stream.Writable",
         "node:stream.Duplex",
@@ -772,12 +902,12 @@ runtime_layout!(
     ]
 );
 
-runtime_layout!(URL_SEARCH_PARAMS, 0x52540003, 0, &raw const URL_SEARCH_PARAMS_PROTO_FAMILY, [ATOM_11 => 66, ATOM_12 => 66], realm = ["URLSearchParams"]);
+runtime_layout!(URL_SEARCH_PARAMS, untyped, 0x52540003, 0, &raw const URL_SEARCH_PARAMS_PROTO_FAMILY, [ATOM_11 => 66, ATOM_12 => 66], realm = ["URLSearchParams"]);
 
-runtime_layout!(URL_COMPONENTS, 0x52540004, 0, &raw const URL_PROTO_FAMILY, [ATOM_13 => 66, ATOM_14 => 66, ATOM_15 => 66, ATOM_16 => 66, ATOM_17 => 66, ATOM_18 => 66, ATOM_19 => 66, ATOM_20 => 66, ATOM_21 => 66, ATOM_22 => 66, ATOM_23 => 66, ATOM_24 => 66], realm = ["URL"]);
+runtime_layout!(URL_COMPONENTS, untyped, 0x52540004, 0, &raw const URL_PROTO_FAMILY, [ATOM_13 => 66, ATOM_14 => 66, ATOM_15 => 66, ATOM_16 => 66, ATOM_17 => 66, ATOM_18 => 66, ATOM_19 => 66, ATOM_20 => 66, ATOM_21 => 66, ATOM_22 => 66, ATOM_23 => 66, ATOM_24 => 66], realm = ["URL"]);
 
 runtime_layout!(
-    ITERATOR_RESULT,
+    ITERATOR_RESULT, untyped,
     0x52540005,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -793,7 +923,7 @@ runtime_layout!(
 );
 
 runtime_layout!(
-    ITERATOR_RESULT_DONE_FIRST,
+    ITERATOR_RESULT_DONE_FIRST, untyped,
     0x52540006,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -869,7 +999,7 @@ wasm_atom!(ATOM_SYMBOL_ITERATOR);
 // A `RegExp.prototype.exec` result array's named layout (`ArrayHeader.named`):
 // `index`, `input`, `groups`.
 runtime_layout!(
-    REGEX_EXEC_NAMED,
+    REGEX_EXEC_NAMED, untyped,
     0x52540009,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -878,7 +1008,7 @@ runtime_layout!(
 );
 // A `d`-flag exec result's named layout: `index`, `input`, `groups`, `indices`.
 runtime_layout!(
-    REGEX_EXEC_INDICES_NAMED,
+    REGEX_EXEC_INDICES_NAMED, untyped,
     0x5254000A,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -887,7 +1017,7 @@ runtime_layout!(
 );
 // A `d`-flag `indices` array's named layout: `groups`.
 runtime_layout!(
-    REGEX_INDICES_GROUPS_NAMED,
+    REGEX_INDICES_GROUPS_NAMED, untyped,
     0x5254000B,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -896,7 +1026,7 @@ runtime_layout!(
 );
 // Empty array named family; absent iterator slot 0 is the hole marker.
 runtime_layout!(
-    ARRAY_NAMED,
+    ARRAY_NAMED, untyped,
     0x5254000D,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -910,7 +1040,7 @@ runtime_atom!(ARGS_ATOM_CALLEE, "callee", "63616c6c6565");
 // @@iterator (%Array.prototype.values%), each W,¬E,C; the elements follow
 // inline at slot 3 and are not keys (E from the GcHeader size word).
 runtime_layout!(
-    ARGUMENTS,
+    ARGUMENTS, untyped,
     kind = 13,
     0x5254_0020,
     0,
@@ -921,7 +1051,7 @@ runtime_layout!(
 // A strict (or non-simple-parameter) arguments object: `callee` is the
 // %ThrowTypeError% accessor pair, ¬E,¬C (key_attrs RESTRICTED entry = 63).
 runtime_layout!(
-    ARGUMENTS_STRICT,
+    ARGUMENTS_STRICT, untyped,
     kind = 14,
     0x5254_0020,
     1,
@@ -1077,7 +1207,7 @@ static SQLITE_ATOM_4: StaticAtom = StaticAtom {
 };
 wasm_atom!(SQLITE_ATOM_4);
 runtime_layout!(
-    SQLITE_COLUMN_METADATA,
+    SQLITE_COLUMN_METADATA, untyped,
     0x53514c01,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,

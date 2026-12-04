@@ -651,6 +651,7 @@ impl Model {
 
     pub fn key_may_name_str(&self, key: Key, name: &str) -> bool {
         match key {
+            Key::Named(a) if self.runtime_symbol_ids.contains_key(&a) => false,
             Key::Named(a) => self.atoms[a as usize] == name,
             // An internal slot (`effects::internal_atom`) is no property:
             // no computed key names it (`Model::field`).
@@ -714,6 +715,9 @@ impl Model {
     pub fn key_may_name(&self, key: Key, a: Atom) -> bool {
         match key {
             Key::Named(b) => a == b,
+            Key::Any(s) if self.runtime_symbol_ids.contains_key(&a) => {
+                s == 0 || self.key_shapes[s as usize].globs.iter().any(|g| g.len() == 1 && g[0] == SYM_ANY)
+            }
             Key::Any(_) => self.key_may_name_str(key, &self.atoms[a as usize]),
         }
     }

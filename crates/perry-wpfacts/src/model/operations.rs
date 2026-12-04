@@ -336,6 +336,20 @@ impl Model {
         a
     }
 
+    /// One atom per process-wide runtime symbol, distinct from every String
+    /// and from other symbols with the same description.
+    pub fn runtime_symbol_atom(&mut self, index: u32) -> Atom {
+        if let Some(&atom) = self.runtime_symbol_atoms.get(&index) {
+            return atom;
+        }
+        let atom = self.atoms.len() as Atom;
+        self.atoms.push(format!("runtime symbol {index}"));
+        self.note_atom_numeric();
+        self.runtime_symbol_atoms.insert(index, atom);
+        self.runtime_symbol_ids.insert(atom, index);
+        atom
+    }
+
     /// The key of a class private field, by its storage key
     /// (`perry_hir::private_names`): its own atom, never a public key's.
     /// The runtime keeps the entry apart from a public property of the same

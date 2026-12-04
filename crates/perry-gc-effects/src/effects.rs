@@ -380,7 +380,7 @@ mod tests {
         })];
         assert!(violations(&fresh, false, true).is_empty());
         let stores = [RealmEffect::Stores {
-            src: this(),
+            src: RealmOperand::Slot(this()),
             dst: this(),
             interface: None,
         }];
@@ -423,7 +423,7 @@ mod tests {
         };
         assert!(ok(&[call.clone(), coerce]).is_ok());
         let store = RealmEffect::Stores {
-            src: this(),
+            src: RealmOperand::Slot(this()),
             dst: slot(RealmSlotRoot::Returned(0)),
             interface: None,
         };

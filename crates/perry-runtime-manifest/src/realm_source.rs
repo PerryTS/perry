@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 mod array;
 #[path = "realm_birth.rs"]
 mod birth;
+pub(crate) use birth::accessor_halves;
 #[path = "realm_capture.rs"]
 mod capture;
 #[path = "realm_capture_call.rs"]
@@ -581,6 +582,7 @@ fn declarations(
         resolve,
         &mut Vec::new(),
         &native::runtime_abi()?,
+        &[],
     )?;
     // One file: its own text holds the dispatch arms an effects-only block names.
     let file = [(
@@ -602,6 +604,7 @@ fn declarations_with_receivers(
     mut resolve: impl FnMut(&str) -> Result<(String, String), String>,
     native_receivers: &mut Vec<(String, String)>,
     native_abi: &native::Abi,
+    layouts: &[Value],
 ) -> Result<Vec<Value>, String> {
     if !source.contains("realm") {
         return Ok(Vec::new());
@@ -674,7 +677,17 @@ fn declarations_with_receivers(
                     let mut declaration = if entries[0].text == "record" {
                         record::birth(expression, entry)?
                     } else {
-                        birth::birth_at(expression, entry, source)?
+                        let clauses = info::split(entry, ",");
+                        if clauses.iter().any(|c| info::text(c) == "members=layout") {
+                            let members = layout_birth::accessor_members(expression, layouts)?;
+                            let text = clauses.iter().map(|c| {
+                                let clause = info::text(c);
+                                if clause == "members=layout" { format!("members={{{members}}}") } else { clause }
+                            }).collect::<Vec<_>>().join(",");
+                            birth::birth_at(expression, &tokens(&text)?, source)?
+                        } else {
+                            birth::birth_at(expression, entry, source)?
+                        }
                     };
                     let Value::Object(map) = &mut declaration else {
                         unreachable!()
@@ -1127,6 +1140,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         .collect::<Result<Vec<_>, String>>()?;
     let symbols = symbols::Sources::new(&sources, crates)?;
     let native_abi = native::runtime_abi()?;
+    let (layouts, atoms) = crate::realm_layouts::read_with_atoms(&runtime_src)?;
     for (file, source) in &sources {
         println!("cargo:rerun-if-changed={}", file.display());
         let relative = file.strip_prefix(crates).unwrap();
@@ -1151,12 +1165,13 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
             },
             &mut native_receivers,
             &native_abi,
+            &layouts,
         )?);
         if source.contains("fn_info") && source.contains("export") {
             export_sources.push((source, relative.to_string_lossy().into_owned(), package));
         }
     }
-    all.extend(crate::realm_layouts::read(&runtime_src)?);
+    all.extend(layouts);
     crate::realm_layouts::attach_births(&mut all)?;
     let needed = crate::realm_exports::InfoExports::needed(&all);
     for (source, path, package) in export_sources {
@@ -1167,6 +1182,13 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         |module, key| dispatch_arm(&sources, module, key),
         |module, key| construct_arm(&sources, module, key),
     )?;
+    for declaration in &mut all {
+        if let Value::Object(d) = declaration
+            && let Some(effects) = d.get_mut("effects")
+        {
+            crate::realm_layouts::resolve_symbol_steps(effects, &atoms)?;
+        }
+    }
     crate::realm_layouts::resolve_born(&mut all)?;
     native::resolve_receivers(&mut all, &native_receivers)?;
     derive::finish(&mut all)?;

@@ -2205,6 +2205,8 @@ pub struct Model {
     /// The atoms of class private names (`Model::private_atom`), by their
     /// storage key: a key apart from every public key of that spelling.
     pub private_atoms: FxHashMap<String, Atom>,
+    pub runtime_symbol_atoms: FxHashMap<u32, Atom>,
+    pub runtime_symbol_ids: FxHashMap<Atom, u32>,
     pub calls: Vec<CallSite>,
     pub stores: Vec<StoreSite>,
     /// (target fns node, bound this, bound args)

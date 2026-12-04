@@ -35,7 +35,7 @@ fn arg_or_undef(m: &mut Model, call: CallId, i: usize) -> NodeId {
 }
 
 /// ToPropertyKey of the key operand (ToPrimitive on an object).
-fn to_property_key(m: &mut Model, k: NodeId) {
+pub(super) fn to_property_key(m: &mut Model, k: NodeId) {
     let r = m.reason("ToPropertyKey");
     m.cons(
         k,

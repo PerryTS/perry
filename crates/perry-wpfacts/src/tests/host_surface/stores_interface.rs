@@ -98,6 +98,20 @@ fn a_store_without_interface_keeps_every_value() {
 }
 
 #[test]
+fn a_computed_store_operand_is_evaluated_before_interface_conversion() {
+    for interface in [None, Some("Element")] {
+        let text = manifest(interface);
+        let source = r#""src":{"root":{"arg":0}},"dst":{"root":{"pool":"kept"}}"#;
+        let computed = r#""src":{"union":[{"fresh":{"proto":"Element.prototype"}},{"prim":["num"]}]},"dst":{"root":{"pool":"kept"}}"#;
+        assert_eq!(text.matches(source).count(), 1);
+        let pf = facts(&text.replace(source, computed), PROGRAM);
+        let (receivers, prims) = probe(&pf);
+        assert!(has(&receivers, "Element.prototype"), "{receivers:?}");
+        assert_eq!(prims & crate::model::prim::NUM != 0, interface.is_none());
+    }
+}
+
+#[test]
 fn an_unknown_interface_is_refused() {
     let text = manifest(Some("Nope"));
     let e = crate::host::load(&[("t-dom.json", &text)], "macos").unwrap_err();

@@ -16,24 +16,19 @@ use super::*;
 /// rooted across the two string allocations: either one can trigger a
 /// moving minor GC that would otherwise leave `obj` pointing at from-space.
 fn build_keypress_object(name: &str, ctrl: bool, shift: bool, meta: bool, seq: &str) -> f64 {
-    use perry_runtime::object::js_object_set_field;
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj = unsafe {
-        perry_runtime::object::runtime_layouts::perry_alloc_runtime_record(
-            perry_runtime::object::runtime_layouts::RECORD_F483_0::desc(),
-        )
-    };
-    let obj_handle = scope.root_raw_mut_ptr(obj);
-    let name_str = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let obj = obj_handle.get_raw_mut_ptr::<ObjectHeader>();
-    js_object_set_field(obj, 0, JSValue::string_ptr(name_str));
-    js_object_set_field(obj, 1, JSValue::bool(ctrl));
-    js_object_set_field(obj, 2, JSValue::bool(shift));
-    js_object_set_field(obj, 3, JSValue::bool(meta));
-    let seq_str = js_string_from_bytes(seq.as_ptr(), seq.len() as u32);
-    let obj = obj_handle.get_raw_mut_ptr::<ObjectHeader>();
-    js_object_set_field(obj, 4, JSValue::string_ptr(seq_str));
-    f64::from_bits(JSValue::pointer(obj as *const u8).bits())
+    let name = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let name = scope.root_nanbox_f64(f64::from_bits(JSValue::string_ptr(name).bits()));
+    let sequence = js_string_from_bytes(seq.as_ptr(), seq.len() as u32);
+    let mut fields = [
+        name.get_nanbox_f64(),
+        f64::from_bits(JSValue::bool(ctrl).bits()),
+        f64::from_bits(JSValue::bool(shift).bits()),
+        f64::from_bits(JSValue::bool(meta).bits()),
+        f64::from_bits(JSValue::string_ptr(sequence).bits()),
+    ];
+    let obj = unsafe { perry_runtime::object::runtime_layouts::RECORD_F483_0::build_record(&mut fields) };
+    f64::from_bits(JSValue::pointer(obj.cast()).bits())
 }
 
 /// Parse one reassembled chunk into a (name, ctrl, shift, meta, sequence)

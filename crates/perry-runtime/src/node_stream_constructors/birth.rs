@@ -304,15 +304,12 @@ mod tests {
                 unsafe { (*kind.layout()).layout_id },
                 "a direct birth is born on its instance layout"
             );
-            let keys = unsafe { crate::object::object_keys(obj) };
-            // The present keys: an optional member's hole is absent.
-            let own: Vec<_> = (0..keys.count())
-                .filter(|&i| unsafe { !crate::object::key_view::position_is_hole(obj, keys, i) })
-                .map(|i| {
-                    crate::fs::validate::read_js_string_pub(f64::from_bits(unsafe {
-                        keys.get(i).bits()
-                    }))
-                })
+            let names = crate::object::js_object_get_own_property_names(stream.get_nanbox_f64());
+            let names = scope.root_raw_mut_ptr(crate::value::js_nanbox_get_pointer(names) as *mut crate::ArrayHeader);
+            let own: Vec<_> = (0..crate::array::js_array_length(names.get_raw_mut_ptr()))
+                .map(|i| crate::fs::validate::read_js_string_pub(
+                    crate::array::js_array_get_f64(names.get_raw_mut_ptr(), i),
+                ))
                 .collect();
             let expected = if name == "Writable" {
                 vec!["_events", "_writableState", "_maxListeners"]

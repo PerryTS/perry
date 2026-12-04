@@ -66,9 +66,9 @@ pub(crate) fn has_stream_listeners(stream: f64, event: &[u8]) -> bool {
 pub(crate) use event_emitter::validate_max_listeners;
 // node EventEmitter instance state (EventEmitter.init) and the prototype defaults.
 pub(crate) use event_emitter::{
-    init_event_emitter_capture, init_event_emitter_fields, init_event_emitter_state,
+    init_event_emitter_capture, init_event_emitter_state,
     init_event_emitter_state_with_presence, install_event_emitter_prototype_state,
-    new_events_object, new_stream_events_object, StreamEvents,
+    new_events_object, new_stream_events_object, set_shape_mode, StreamEvents,
 };
 pub use event_emitter::{
     js_node_stream_method_event_names, js_node_stream_method_get_max_listeners,
@@ -100,9 +100,6 @@ const STREAM_READABLE_SCHEDULED_KEY: Slot = Slot::ReadableScheduled;
 const STREAM_END_SCHEDULED_KEY: Slot = Slot::EndScheduled;
 const STREAM_END_EMITTED_KEY: Slot = Slot::EndEmitted;
 const STREAM_ENDED_KEY: Slot = Slot::Ended;
-/// An emitter's `captureRejections` flag (node's `this[kCapture]`), in its
-/// state record, so no own key exists to hide.
-const STREAM_CAPTURE_REJECTIONS_KEY: Slot = Slot::CaptureRejections;
 const EVENT_EMITTER_ASYNC_RESOURCE_KEY: &[u8] = b"__perryEventEmitterAsyncResource";
 const WRITABLE_WRITE_KEY: Slot = Slot::WritableWrite;
 const WRITABLE_FINISH_SCHEDULED_KEY: Slot = Slot::FinishScheduled;

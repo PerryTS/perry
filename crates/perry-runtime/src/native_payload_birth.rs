@@ -68,21 +68,21 @@ pub(super) fn alloc_born<T: 'static>(
         .collect();
     let (own_values, state_values) = values.split_at(own.len());
     // The cell first: both births store it as the instance's slot 0.
-    let cell = scope.root_nanbox_u64(new_cell(family, Some(payload), plain_vtable::<T>()).word);
+    let cell = new_cell(family, Some(payload), plain_vtable::<T>()).root(&scope);
     let recorded = memo.with(std::cell::Cell::get);
     if recorded != 0 {
         if let Some(obj) = unsafe {
             born_final(
                 family,
                 recorded,
-                cell.get_nanbox_u64(),
+                cell.get(),
                 own_values,
                 state_values,
                 accessors,
             )
         } {
             let obj = scope.root_raw_mut_ptr(obj);
-            link_cell(&obj, cell.get_nanbox_u64(), external_bytes);
+            link_cell(&obj, cell.get(), external_bytes);
             return obj.with_mut_ptr::<ObjectHeader, _>(|obj| {
                 crate::value::js_nanbox_pointer(obj as i64)
             });
@@ -278,7 +278,7 @@ unsafe fn init_slot(obj: *mut ObjectHeader, i: usize, bits: u64) {
 unsafe fn born_final(
     family: &'static NativePayloadFamily,
     recorded: u64,
-    cell: u64,
+    cell: PayloadCell,
     own: &[crate::gc::RuntimeHandle<'_>],
     state: &[crate::gc::RuntimeHandle<'_>],
     accessors: &[OwnAccessor],
@@ -329,7 +329,7 @@ unsafe fn born_final(
     }
     stamp(obj, LayoutWord(instance_id));
     // The cell is a malloc cell that never moves; its word is current.
-    init_slot(obj, 0, cell);
+    init_slot(obj, 0, crate::object::slot_value::SlotValue::bits(cell).to_bits());
     for (i, value) in own.iter().enumerate() {
         init_slot(obj, 1 + i, value.get_nanbox_u64());
     }

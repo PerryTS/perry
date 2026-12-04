@@ -522,9 +522,7 @@ const COLUMN_KEYS: [&str; 5] = ["name", "column", "table", "database", "type"];
 /// Build better-sqlite3's `RunResult` — `{ changes, lastInsertRowid }`.
 unsafe fn run_result(changes: f64, last_id: i64) -> *mut ObjectHeader {
     unsafe {
-        let result = perry_ffi::runtime_layouts::alloc_runtime_record(
-            perry_ffi::runtime_layouts::RECORD_F0_0::desc(),
-        );
+        let result = perry_ffi::runtime_layouts::RECORD_F0_0::alloc_record();
         js_object_set_field(result, 0, JsValue::from_number(changes));
         js_object_set_field(result, 1, JsValue::from_number(last_id as f64));
         result
@@ -823,11 +821,7 @@ mod static_record_layout_tests {
     fn static_layout_binding_records_keep_all_declared_properties() {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
-        let record = roots.root_addr(unsafe {
-            perry_ffi::runtime_layouts::alloc_runtime_record(
-                perry_ffi::runtime_layouts::RECORD_F0_0::desc(),
-            )
-        } as i64);
+        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F0_0::alloc_record() as i64);
         for slot in 0..2 {
             assert_eq!(
                 unsafe {

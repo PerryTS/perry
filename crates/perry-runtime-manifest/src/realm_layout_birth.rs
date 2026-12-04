@@ -8,13 +8,61 @@ fn descriptor(source: &str, name: &str) -> Result<Vec<String>, String> {
     for i in 0..ts.len().saturating_sub(4) {
         if ts[i].text == "runtime_layout" && ts[i + 1].text == "!" && ts[i + 3].text == name {
             let end = super::closing_paren(&ts, i + 2)?;
-            return Ok(info::split(&ts[i + 3..end], ",")
+            let mut fields: Vec<_> = info::split(&ts[i + 3..end], ",")
                 .into_iter()
                 .map(info::text)
-                .collect());
+                .collect();
+            if fields.get(1).is_some_and(|field| field == "untyped") {
+                fields.remove(1);
+            }
+            return Ok(fields);
         }
     }
     Err(format!("missing prototype layout {name}"))
+}
+
+/// Expand a layout-born holder's members from its descriptor in declaration
+/// order. The ordinary birth reader then derives its header and birth edges.
+pub(super) fn accessor_members(expression: &[Token<'_>], layouts: &[Value]) -> Result<String, String> {
+    let allocation = info::text(expression);
+    let path = allocation.strip_prefix("crate::object::layout_desc::alloc_layout_prototype(")
+        .or_else(|| allocation.strip_prefix("crate::object::layout_desc::perry_alloc_layout("))
+        .and_then(|args| args.strip_prefix("crate::object::runtime_layouts::"))
+        .and_then(|path| path.split_once("::desc()"))
+        .ok_or("members = layout requires a static layout allocator")?.0;
+    let name = format!("%Layout:{path}%");
+    let variants = layouts.iter().find(|layout| layout.get("name").and_then(Value::string) == Some(&name))
+        .and_then(|layout| layout.get("storage")).and_then(|storage| storage.get("variants"))
+        .and_then(Value::array).ok_or_else(|| format!("missing {name}"))?;
+    let keys = variants.first().and_then(|v| v.get("keys")).and_then(Value::array)
+        .ok_or("missing layout key list")?;
+    if variants.iter().any(|v| v.get("keys").and_then(Value::array) != Some(keys)) {
+        return Err(format!("{name} has target-dependent members"));
+    }
+    let mut rows = Vec::new();
+    for key in keys {
+        let Some(Value::Number(raw)) = key.get("attributes") else { return Err("missing layout attributes".into()); };
+        let attrs: u8 = raw.parse::<u8>().map_err(|e| e.to_string())?;
+        if attrs & perry_abi::LAYOUT_KEY_PRIVATE != 0 { continue; }
+        let atom = key.get("atom").ok_or("missing layout atom")?;
+        let label = Value::String(crate::realm_layouts::key_text(atom)?).encode();
+        let symbol = atom.get("kind") != Some(&Value::Number(perry_abi::ATOM_KIND_STRING.to_string()));
+        let label = if symbol { format!("[{label}]") } else { label };
+        let Some(Value::Object(halves)) = key.get("accessor") else {
+            return Err(format!("{name}.{label}: expected an accessor member"));
+        };
+        let halves = halves.iter().map(|(side, value)| format!("{side}={}", value.encode()))
+            .collect::<Vec<_>>().join(",");
+        let flags = match (attrs & perry_abi::LAYOUT_KEY_NON_ENUMERABLE == 0,
+                           attrs & perry_abi::LAYOUT_KEY_NON_CONFIGURABLE == 0) {
+            (false, true) => "",
+            (true, true) => ",attrs=enumerable|configurable",
+            (true, false) => ",attrs=enumerable",
+            (false, false) => ",attrs=none",
+        };
+        rows.push(format!("{label}=accessor({halves}){flags}"));
+    }
+    Ok(rows.join(";"))
 }
 
 pub(super) fn prototype(expression: &str, entry: &[Token<'_>]) -> Result<Value, String> {

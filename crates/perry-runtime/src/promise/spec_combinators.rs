@@ -1152,10 +1152,7 @@ pub extern "C" fn js_promise_with_resolvers_spec(this_ctor: f64) -> f64 {
     let cap = new_promise_capability(ctor_h.get_nanbox_f64());
     let mut values = [cap.promise, cap.resolve, cap.reject];
     let obj = unsafe {
-        crate::object::runtime_layouts::perry_build_runtime_record(
-            crate::object::runtime_layouts::RECORD_F473_0::desc(),
-            values.as_mut_ptr(),
-        )
+        crate::object::runtime_layouts::RECORD_F473_0::build_record(&mut values)
     };
     boxed_ptr(obj)
 }

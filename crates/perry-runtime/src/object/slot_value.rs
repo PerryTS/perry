@@ -3,19 +3,33 @@
 //! operand grammar the compiler reads (`realm_layouts`). The declaration
 //! also makes the key a [`LayoutKey`] whose [`LayoutKey::Value`] is the Rust
 //! form of that type ([`slot_ty!`]), and the runtime's writers of the slot
-//! take that type: a write of another kind does not compile, so the type
-//! the compiler reads is the one the runtime stores.
+//! take that type when the runtime selects the layout slot. A native property
+//! operation on a program-selected destination joins the ordinary property
+//! stores on that object, including when the key resolves to a physical slot.
 use crate::value::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 
 /// A typed key of a runtime layout: its slot and the values stored in it.
-pub trait LayoutKey {
+pub trait LayoutKey: super::runtime_layouts::key_seal::Sealed {
     const SLOT: u32;
     type Value: SlotValue;
+}
+
+/// Initialize a key on a live object born on its declaring layout.
+pub(crate) unsafe fn init_key<K: LayoutKey>(object: *mut super::ObjectHeader, value: K::Value) {
+    super::js_object_set_field(object, K::SLOT, crate::JSValue::from_bits(value.bits().to_bits()));
 }
 
 /// A value of a declared slot type, as the NaN-boxed word stored.
 pub trait SlotValue {
     fn bits(self) -> f64;
+}
+
+/// Temporary writer for a key left untyped by its declaring layout.
+pub struct Untyped(pub(crate) f64);
+impl SlotValue for Untyped {
+    fn bits(self) -> f64 {
+        self.0
+    }
 }
 
 /// `prim(num)`.
@@ -28,10 +42,30 @@ pub struct Bool(pub bool);
 pub struct Null;
 /// `prim(undefined)`.
 pub struct Undef;
-/// `never`: the runtime never fills the slot (an optional key).
+/// `never`: no layout-selected writer fills this optional key. Ordinary
+/// property operations on a program-selected destination may create it.
 pub enum Never {}
 /// `arg(N)`: the value the birth received as its argument `N`.
 pub struct Arg<const N: usize>(f64);
+/// A Get of a runtime symbol on a constructor's live prototype. The atom
+/// is selected by the layout operand. Only the read can create its witness.
+pub struct PrototypeSymbol<const INDEX: u32>(f64);
+
+impl<const INDEX: u32> PrototypeSymbol<INDEX> {
+    pub(crate) fn read(prototype: f64) -> Self {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let prototype = scope.root_nanbox_f64(prototype);
+        let key = super::runtime_layouts::symbol_value_at::<INDEX>();
+        Self(crate::object::native_module::constructor_shapes::capture_property_get(
+            prototype.get_nanbox_f64(), key,
+        ))
+    }
+}
+
+impl<const INDEX: u32> SlotValue for PrototypeSymbol<INDEX> {
+    fn bits(self) -> f64 { self.0 }
+}
+
 /// `fresh(..)` / `born(..)`: an object the runtime made for the slot;
 /// `native(..)`: the named runtime intrinsic.
 pub struct Obj(f64);
@@ -118,6 +152,10 @@ impl<A: SlotValue, B: SlotValue> SlotValue for Or<A, B> {
 /// The Rust type of a declared slot type (the operand tokens of
 /// `ATOM: (operand)`). A form without a Rust type does not compile.
 macro_rules! slot_ty {
+    (accessor(get = $get:literal, set = $set:literal)) => { $crate::object::accessor_pair::LayoutPair<true, true> };
+    (accessor(set = $set:literal, get = $get:literal)) => { $crate::object::accessor_pair::LayoutPair<true, true> };
+    (accessor(get = $get:literal)) => { $crate::object::accessor_pair::LayoutPair<true, false> };
+    (accessor(set = $set:literal)) => { $crate::object::accessor_pair::LayoutPair<false, true> };
     (prim(num)) => { $crate::object::slot_value::Num };
     (prim(str)) => { $crate::object::slot_value::Str };
     (prim(bool)) => { $crate::object::slot_value::Bool };
@@ -127,6 +165,9 @@ macro_rules! slot_ty {
         $crate::object::slot_value::Or<$crate::object::slot_value::slot_ty!(prim($a)), $crate::object::slot_value::slot_ty!(prim($($b)|+))>
     };
     (never) => { $crate::object::slot_value::Never };
+    (field(field(native($ctor:literal), prototype), symbol($atom:ident))) => {
+        $crate::object::slot_value::PrototypeSymbol<{ $crate::object::runtime_layouts::$atom::INDEX }>
+    };
     (arg($n:literal)) => { $crate::object::slot_value::Arg<$n> };
     (fresh($($t:tt)*)) => { $crate::object::slot_value::Obj };
     (born($($t:tt)*)) => { $crate::object::slot_value::Obj };

@@ -41,6 +41,10 @@ impl<'a> Gen<'a> {
             // instance (`run_super_construct`): the fields its `fresh` result
             // defines are the instance's first own keys, present from then on
             // when every result defines them.
+            for k in layout.accessors {
+                let key = self.m.atom(k);
+                push_unique(&mut self.m.tmpls[tm as usize].accessor_keys, key);
+            }
             for k in layout.keys {
                 let a = self.m.atom(k);
                 push_unique(&mut keys, a);

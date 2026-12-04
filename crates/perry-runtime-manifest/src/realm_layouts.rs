@@ -231,6 +231,25 @@ impl Constants {
     }
 }
 
+/// Resolve an effect's symbolic property key through the layout source's atom table.
+pub(crate) fn resolve_symbol_steps(value: &mut Value, atoms: &BTreeMap<String, Value>) -> Result<(), String> {
+    match value {
+        Value::Array(values) => values.iter_mut().try_for_each(|v| resolve_symbol_steps(v, atoms)),
+        Value::Object(object) => {
+            if let Some(source) = object.remove("field_symbol_atom") {
+                let name = source.string().ok_or("expected a declared symbol atom")?;
+                let atom = atoms.get(name).ok_or_else(|| format!("unknown symbol atom {name}"))?;
+                if !matches!(atom.get("registered"), Some(Value::Bool(false))) {
+                    return Err(format!("{name} must name a runtime unique symbol"));
+                }
+                object.insert("field_symbol".into(), atom.get("index").ok_or("missing runtime symbol index")?.clone());
+            }
+            object.values_mut().try_for_each(|v| resolve_symbol_steps(v, atoms))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn insert_atom(atoms: &mut BTreeMap<String, Value>, name: &str, atom: Value) -> Result<(), String> {
     if let Some(old) = atoms.insert(name.into(), atom.clone()) {
         if old != atom {
@@ -336,6 +355,10 @@ fn symbol_registrations(
 /// Read source, never a runtime archive or a sampled realm. The fixed ABI
 /// names validate coverage; they are not a second definition of layout facts.
 pub fn read(runtime_src: &Path) -> Result<Vec<Value>, String> {
+    Ok(read_with_atoms(runtime_src)?.0)
+}
+
+pub(crate) fn read_with_atoms(runtime_src: &Path) -> Result<(Vec<Value>, BTreeMap<String, Value>), String> {
     let dir = runtime_src.join("object/runtime_layouts");
     let mut paths = vec![runtime_src.join("object/runtime_layouts.rs")];
     for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
@@ -513,6 +536,9 @@ pub fn read(runtime_src: &Path) -> Result<Vec<Value>, String> {
                 continue;
             }
             let name = args.remove(0)[0].text;
+            if args.first().is_some_and(|field| field.len() == 1 && field[0].text == "untyped") {
+                args.remove(0);
+            }
             let kind = if args
                 .first()
                 .is_some_and(|a| a.len() >= 3 && a[0].text == "kind" && a[1].text == "=")
@@ -587,15 +613,33 @@ pub fn read(runtime_src: &Path) -> Result<Vec<Value>, String> {
                         if close + 1 != slot_at.or(attr_at).unwrap_or(key.len()) {
                             return Err(format!("layout key type of {identifier} in {name} is malformed"));
                         }
-                        Some(
-                            crate::realm_source::effects::layout_key_type(&key[3..close])
-                                .map_err(|e| format!("layout key {identifier} of {name}: {e}"))?,
-                        )
+                        let ty = &key[3..close];
+                        if let [tag, open, inner @ .., end] = ty
+                            && tag.text == "accessor" && open.text == "(" && end.text == ")"
+                        {
+                            let halves = crate::realm_source::accessor_halves(inner)?;
+                            Some(("accessor", Value::Object(halves.into_iter()
+                                .map(|(side, path)| (side, string(path))).collect())))
+                        } else {
+                            let mut value = crate::realm_source::effects::layout_key_type(ty)
+                                .map_err(|e| format!("layout key {identifier} of {name}: {e}"))?;
+                            resolve_symbol_steps(&mut value, &atoms)?;
+                            Some(("value", value))
+                        }
                     }
                     None | Some("@" | "=>") => None,
                     Some(t) => return Err(format!("unexpected `{t}` after layout key {identifier} in {name}")),
                 };
-                let attributes = attr_at.map_or(Ok(0), |at| constants.value(&key[at + 1..]))?;
+                let mut attributes = attr_at.map_or(Ok(0), |at| constants.value(&key[at + 1..]))?;
+                if let Some(("accessor", halves)) = &key_value {
+                    let mut flags = perry_abi::LAYOUT_KEY_ACCESSOR;
+                    if halves.get("get").is_some() { flags |= perry_abi::LAYOUT_KEY_HAS_GET; }
+                    if halves.get("set").is_some() { flags |= perry_abi::LAYOUT_KEY_HAS_SET; }
+                    if attributes & u64::from(perry_abi::LAYOUT_KEY_ACCESSOR | perry_abi::LAYOUT_KEY_HAS_GET | perry_abi::LAYOUT_KEY_HAS_SET) != 0 {
+                        return Err(format!("{name}.{identifier}: accessor halves already supply the accessor flags"));
+                    }
+                    attributes |= u64::from(flags);
+                }
                 let slot = slot_at.map_or(Ok(position as u64), |at| {
                     constants.value(&key[at + 1..attr_at.unwrap_or(key.len())])
                 })?;
@@ -607,8 +651,8 @@ pub fn read(runtime_src: &Path) -> Result<Vec<Value>, String> {
                     ("slot", number(slot)),
                     ("attributes", number(attributes)),
                 ]);
-                if let (Some(ty), Value::Object(fields)) = (key_value, &mut entry) {
-                    fields.insert("value".into(), ty);
+                if let (Some((kind, ty)), Value::Object(fields)) = (key_value, &mut entry) {
+                    fields.insert(kind.into(), ty);
                 }
                 keys.push(entry);
             }
@@ -682,9 +726,34 @@ pub fn read(runtime_src: &Path) -> Result<Vec<Value>, String> {
             ));
         }
     }
-    Ok(layouts.into_values().collect())
+    Ok((layouts.into_values().collect(), atoms))
 }
 
+pub(crate) fn key_text(atom: &Value) -> Result<String, String> {
+    let text = atom.get("text").and_then(Value::string);
+    match atom.get("kind").and_then(|k| match k {
+        Value::Number(n) => n.parse::<u8>().ok(),
+        _ => None,
+    }) {
+        Some(perry_abi::ATOM_KIND_STRING) => text.map(str::to_string).ok_or("string atom without text".into()),
+        Some(perry_abi::ATOM_KIND_PROGRAM_SYMBOL) => {
+            let registered = matches!(atom.get("registered"), Some(Value::Bool(true)));
+            let text = text.ok_or("runtime symbol without description")?;
+            Ok(format!("{}{text}", if registered { "@for:" } else { "@runtime:" }))
+        }
+        Some(perry_abi::ATOM_KIND_WELL_KNOWN_SYMBOL) => {
+            let index = match atom.get("index") {
+                Some(Value::Number(n)) => n.parse::<usize>().map_err(|e| e.to_string())?,
+                _ => return Err("well-known symbol atom without index".into()),
+            };
+            perry_abi::WELL_KNOWN_SYMBOLS
+                .get(index)
+                .map(|n| format!("@@{n}"))
+                .ok_or("unknown well-known symbol".into())
+        }
+        _ => Err("unsupported layout atom kind".into()),
+    }
+}
 /// Rule LAYOUT-BIRTH: every `born(L, proto = P)` operand becomes the object
 /// the runtime builds on layout `L`: `fresh(P)` whose fields are L's program
 /// keys (private entries are none) in key order, each with its declared
@@ -692,7 +761,7 @@ pub fn read(runtime_src: &Path) -> Result<Vec<Value>, String> {
 /// typed `never` (the runtime never fills it) is no field. A born layout
 /// with an untyped program key fails the build: its values would be unknown.
 pub fn resolve_born(declarations: &mut [Value]) -> Result<(), String> {
-    const PRIVATE: u64 = 0x40; // key_attrs::ENTRY_PRIVATE
+    const PRIVATE: u64 = perry_abi::LAYOUT_KEY_PRIVATE as u64;
     const OPTIONAL: u64 = perry_abi::LAYOUT_KEY_OPTIONAL as u64;
     let mut layouts: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for d in declarations.iter() {
@@ -716,31 +785,6 @@ pub fn resolve_born(declarations: &mut [Value]) -> Result<(), String> {
             continue;
         }
         layouts.insert(name.to_string(), keys.to_vec());
-    }
-    fn key_text(atom: &Value) -> Result<String, String> {
-        let text = atom.get("text").and_then(Value::string);
-        match atom.get("kind").and_then(|k| match k {
-            Value::Number(n) => n.parse::<u8>().ok(),
-            _ => None,
-        }) {
-            Some(perry_abi::ATOM_KIND_STRING) => text.map(str::to_string).ok_or("string atom without text".into()),
-            Some(perry_abi::ATOM_KIND_PROGRAM_SYMBOL) => {
-                let registered = matches!(atom.get("registered"), Some(Value::Bool(true)));
-                let text = text.ok_or("runtime symbol without description")?;
-                Ok(format!("{}{text}", if registered { "@for:" } else { "@runtime:" }))
-            }
-            Some(perry_abi::ATOM_KIND_WELL_KNOWN_SYMBOL) => {
-                let index = match atom.get("index") {
-                    Some(Value::Number(n)) => n.parse::<usize>().map_err(|e| e.to_string())?,
-                    _ => return Err("well-known symbol atom without index".into()),
-                };
-                perry_abi::WELL_KNOWN_SYMBOLS
-                    .get(index)
-                    .map(|n| format!("@@{n}"))
-                    .ok_or("unknown well-known symbol".into())
-            }
-            _ => Err("unsupported layout atom kind".into()),
-        }
     }
     fn born(
         layouts: &BTreeMap<String, Vec<Value>>,
@@ -768,6 +812,16 @@ pub fn resolve_born(declarations: &mut [Value]) -> Result<(), String> {
                 continue;
             }
             let text = key_text(key.get("atom").ok_or("layout key without atom")?)?;
+            if let Some(accessor) = key.get("accessor") {
+                if attributes & OPTIONAL != 0 { optional.push(string(&text)); }
+                fields.push(object([
+                    ("key", string(text)),
+                    ("accessor", accessor.clone()),
+                    ("enumerable", Value::Bool(attributes & u64::from(perry_abi::LAYOUT_KEY_NON_ENUMERABLE) == 0)),
+                    ("configurable", Value::Bool(attributes & u64::from(perry_abi::LAYOUT_KEY_NON_CONFIGURABLE) == 0)),
+                ]));
+                continue;
+            }
             let mut value = key
                 .get("value")
                 .cloned()
@@ -779,7 +833,13 @@ pub fn resolve_born(declarations: &mut [Value]) -> Result<(), String> {
             if attributes & OPTIONAL != 0 {
                 optional.push(Value::String(text.clone()));
             }
-            fields.push(object([("key", Value::String(text)), ("value", value)]));
+            let atom = key.get("atom").ok_or("layout key without atom")?;
+            let mut field = object([("key", Value::String(text)), ("value", value)]);
+            if matches!(atom.get("registered"), Some(Value::Bool(false))) {
+                let Value::Object(data) = &mut field else { unreachable!() };
+                data.insert("unique_symbol".into(), atom.get("index").ok_or("missing runtime symbol index")?.clone());
+            }
+            fields.push(field);
         }
         let mut fresh = object([
             ("proto", proto.clone()),
@@ -969,6 +1029,26 @@ mod tests {
         let optional = fresh.get("optional").unwrap().array().unwrap();
         assert_eq!(optional.len(), 1);
         assert_eq!(optional[0].string(), Some("later"));
+        for (attr, half, enumerable, configurable) in [
+            (26, r#"{"get":"G"}"#, false, true),
+            (44, r#"{"set":"S"}"#, true, false),
+            (58, r#"{"get":"G","set":"S"}"#, false, true),
+        ] {
+            let mut rows = decls(&format!(
+                r#"{{"atom":{{"kind":0,"text":"size"}}, "attributes":{attr}, "accessor":{half}}}"#
+            ));
+            resolve_born(&mut rows).unwrap();
+            let effects = rows[1].get("effects").unwrap().array().unwrap();
+            let fresh = effects[0].get("returns").unwrap().get("fresh").unwrap();
+            let fields = fresh.get("fields").unwrap().array().unwrap();
+            assert_eq!(fields.len(), 3);
+            assert_eq!(fields[2], object([
+                ("key", string("size")),
+                ("accessor", crate::realm_json::parse(half).unwrap()),
+                ("enumerable", Value::Bool(enumerable)),
+                ("configurable", Value::Bool(configurable)),
+            ]));
+        }
         let mut untyped = decls(r#"{"atom":{"kind":0,"text":"socket"}}"#);
         assert!(resolve_born(&mut untyped)
             .unwrap_err()

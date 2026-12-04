@@ -142,7 +142,9 @@ pub const LAYOUT_INTEGRITY_NON_EXTENSIBLE: u8 = 0x04;
 /// the key is the field's qualified private name, never a property. A class
 /// family emits it with [`LAYOUT_KEY_OPTIONAL`]: the element is absent until
 /// the field's definition fills its slot.
-pub const LAYOUT_KEY_PRIVATE_FIELD: u8 = 0x42;
+pub const LAYOUT_KEY_PRIVATE_FIELD: u8 = LAYOUT_KEY_PRIVATE | LAYOUT_KEY_NON_ENUMERABLE;
+/// An entry reserved for runtime storage.
+pub const LAYOUT_KEY_PRIVATE: u8 = 0x40;
 
 /// `StaticAtom.kind` (OBJECT_MODEL_2026-10-13.md §6a): a string key.
 pub const ATOM_KIND_STRING: u8 = 0;
