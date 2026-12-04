@@ -860,3 +860,124 @@ assert.equal(wasmInstance.exports.__perry_wasm_depth.value, 0);
         "unguarded:tag:val:URIError:true\nguarded:tag:val:URIError:true"
     );
 }
+
+#[test]
+fn ffi_and_async_reentry_and_throwing_ffi_keep_wasm_depth_clean() {
+    let source = r#"
+declare function ffi_reenter(): string;
+declare function ffi_reenter_raw(): number;
+declare function ffi_throw(): void;
+
+function innerFail(): string {
+  return decodeURIComponent("%E0%A4%A");
+}
+function outerFail(): string {
+  return ["lead", innerFail()].join(":");
+}
+function midReenter(): string {
+  return ffi_reenter() + "|" + String(ffi_reenter_raw());
+}
+function midThrow(): void {
+  ffi_throw();
+}
+async function asyncSyncPrefixReenter(): Promise<string> {
+  return (globalThis as any).invokeBareAndCatch();
+}
+function midAsyncReenter(): Promise<string> {
+  return asyncSyncPrefixReenter();
+}
+function init(): void {
+  const g: any = globalThis;
+  g.__boxes = {
+    fail: () => outerFail(),
+    reenter: () => midReenter(),
+    throwFfi: () => midThrow(),
+    asyncReenter: () => midAsyncReenter(),
+  };
+  if (g.__throwOnBoot) {
+    midThrow();
+  }
+}
+init();
+"#;
+    let (_, script) = build_runtime_harness(
+        source,
+        r#"
+globalThis.__throwOnBoot = false;
+"#,
+        r#"
+const assert = require('node:assert/strict');
+let bareFail = null;
+globalThis.invokeBareAndCatch = () => {
+  const spBefore = wasmInstance.exports.__perry_arg_sp.value;
+  const depthInside = wasmInstance.exports.__perry_wasm_depth.value;
+  let saw = "none";
+  try {
+    bareFail();
+  } catch (e) {
+    saw = e.name;
+  }
+  const spAfter = wasmInstance.exports.__perry_arg_sp.value;
+  return `${depthInside}:${saw}:${spAfter === spBefore}`;
+};
+const rawReenter = () => {
+  const info = globalThis.invokeBareAndCatch();
+  globalThis.__rawInfo = info;
+  return __jsValueToBits(7);
+};
+rawReenter.__rawBigint = true;
+const ffi = {
+  ffi_reenter: () => globalThis.invokeBareAndCatch(),
+  ffi_reenter_raw: rawReenter,
+  ffi_throw: () => { throw new RangeError("ffi-boom"); },
+};
+
+await bootPerryWasm(WASM_B64, ffi);
+bareFail = wasmInstance.exports.__indirect_function_table.get(globalThis.__boxes.fail.funcIdx | 0);
+const reenterFn = wasmInstance.exports.__indirect_function_table.get(globalThis.__boxes.reenter.funcIdx | 0);
+const throwFn = wasmInstance.exports.__indirect_function_table.get(globalThis.__boxes.throwFfi.funcIdx | 0);
+const asyncReenterFn = wasmInstance.exports.__indirect_function_table.get(globalThis.__boxes.asyncReenter.funcIdx | 0);
+
+// 1. Normal + __rawBigint FFI calls from nested Wasm reset depth to 0 so bare export throws into host catch.
+const ffiOut = __bitsToJsValue(__invokeWasmCallback(reenterFn));
+assert.equal(ffiOut, "0:URIError:true|7");
+assert.equal(globalThis.__rawInfo, "0:URIError:true");
+assert.equal(wasmInstance.exports.__perry_wasm_depth.value, 0);
+assert.equal(wasmInstance.exports.__perry_has_exc.value, 0);
+assert.equal(wasmInstance.exports.__perry_arg_sp.value, 0x10000);
+
+// 2. Async import synchronous prefix from nested Wasm resets depth to 0 as well.
+const asyncPromise = __bitsToJsValue(__invokeWasmCallback(asyncReenterFn));
+assert.equal(await asyncPromise, "0:URIError:true");
+assert.equal(wasmInstance.exports.__perry_wasm_depth.value, 0);
+
+// 3. Direct FFI throw when savedDepth === 0 restores depth back to 0 in __runWasmBoundary.
+assert.throws(() => __invokeWasmCallback(throwFn), e => e instanceof RangeError && e.message === "ffi-boom");
+assert.equal(wasmInstance.exports.__perry_wasm_depth.value, 0);
+assert.equal(wasmInstance.exports.__perry_has_exc.value, 0);
+assert.throws(() => bareFail(), e => e instanceof URIError);
+assert.equal(wasmInstance.exports.__perry_arg_sp.value, 0x10000);
+
+// 4. Direct FFI throw through mem_call when savedDepth === 0 also restores depth to 0.
+const closureCallId = stringTable.indexOf("closure_call_0");
+assert.ok(closureCallId >= 0);
+const u64 = new BigUint64Array(wasmMemory.buffer, 0x10000, 1);
+u64[0] = __jsValueToBits(globalThis.__boxes.throwFfi);
+buildImports().rt.mem_call(closureCallId, 1, 0x10000);
+assert.equal(wasmInstance.exports.__perry_wasm_depth.value, 0);
+const captured = __memDispatch.get_exception();
+assert.ok(captured instanceof RangeError && captured.message === "ffi-boom");
+assert.throws(() => bareFail(), e => e instanceof URIError);
+
+// 5. Direct FFI throw during bootPerryWasm restores depth to 0 and SP to 0x10000.
+globalThis.__throwOnBoot = true;
+await assert.rejects(() => bootPerryWasm(WASM_B64, ffi), e => e instanceof RangeError && e.message === "ffi-boom");
+assert.equal(wasmInstance.exports.__perry_wasm_depth.value, 0);
+assert.equal(wasmInstance.exports.__perry_arg_sp.value, 0x10000);
+const bareFail2 = wasmInstance.exports.__indirect_function_table.get(globalThis.__boxes.fail.funcIdx | 0);
+assert.throws(() => bareFail2(), e => e instanceof URIError);
+console.log("ffi-async-depth-clean");
+"#,
+    );
+    assert_eq!(run_node_script(&script), "ffi-async-depth-clean");
+}

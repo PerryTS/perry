@@ -93,16 +93,22 @@ impl<'a> FuncEmitCtx<'a> {
     /// Emit a direct Wasm-to-Wasm call while tracking nested caller depth so an
     /// inner throw unwinds outer argument frames before crossing back into JS.
     pub(super) fn emit_wasm_call(&mut self, func: &mut Function, target_idx: u32) {
-        let depth = self.emitter.wasm_depth_global;
-        func.instruction(&Instruction::GlobalGet(depth));
-        func.instruction(&Instruction::I32Const(1));
-        func.instruction(&Instruction::I32Add);
-        func.instruction(&Instruction::GlobalSet(depth));
+        let is_wasm_callee = target_idx >= self.emitter.num_imports;
+        if is_wasm_callee {
+            let depth = self.emitter.wasm_depth_global;
+            func.instruction(&Instruction::GlobalGet(depth));
+            func.instruction(&Instruction::I32Const(1));
+            func.instruction(&Instruction::I32Add);
+            func.instruction(&Instruction::GlobalSet(depth));
+        }
         func.instruction(&Instruction::Call(target_idx));
-        func.instruction(&Instruction::GlobalGet(depth));
-        func.instruction(&Instruction::I32Const(1));
-        func.instruction(&Instruction::I32Sub);
-        func.instruction(&Instruction::GlobalSet(depth));
+        if is_wasm_callee {
+            let depth = self.emitter.wasm_depth_global;
+            func.instruction(&Instruction::GlobalGet(depth));
+            func.instruction(&Instruction::I32Const(1));
+            func.instruction(&Instruction::I32Sub);
+            func.instruction(&Instruction::GlobalSet(depth));
+        }
         self.emit_exception_guard(func);
     }
 

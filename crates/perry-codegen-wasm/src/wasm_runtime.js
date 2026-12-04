@@ -228,27 +228,36 @@ function __setArgSp(sp) {
   if (__argSpGlobal) __argSpGlobal.value = sp;
 }
 
-function __runWasmBoundary(invoke) {
-  const savedSp = __getArgSp();
-  const savedExc = currentException;
+function __withZeroWasmDepth(invoke) {
+  __refreshWasmGlobals();
   const depthGlobal = __wasmDepthGlobal;
   const savedDepth = depthGlobal ? depthGlobal.value : 0;
-  if (savedDepth !== 0) depthGlobal.value = 0;
-  if (savedExc !== NO_EXCEPTION) __clearException();
+  if (depthGlobal) depthGlobal.value = 0;
   try {
-    const result = invoke();
-    __memDispatch.propagate_exception(true);
-    if (savedExc !== NO_EXCEPTION) __setException(savedExc);
-    return result;
-  } catch (error) {
-    __setArgSp(savedSp);
-    if (savedExc !== NO_EXCEPTION && currentException === NO_EXCEPTION && tryDepth > 0) {
-      __setException(savedExc);
-    }
-    throw error;
+    return invoke();
   } finally {
-    if (savedDepth !== 0) depthGlobal.value = savedDepth;
+    if (depthGlobal) depthGlobal.value = savedDepth;
   }
+}
+
+function __runWasmBoundary(invoke) {
+  return __withZeroWasmDepth(() => {
+    const savedSp = __getArgSp();
+    const savedExc = currentException;
+    if (savedExc !== NO_EXCEPTION) __clearException();
+    try {
+      const result = invoke();
+      __memDispatch.propagate_exception(true);
+      if (savedExc !== NO_EXCEPTION) __setException(savedExc);
+      return result;
+    } catch (error) {
+      __setArgSp(savedSp);
+      if (savedExc !== NO_EXCEPTION && currentException === NO_EXCEPTION && tryDepth > 0) {
+        __setException(savedExc);
+      }
+      throw error;
+    }
+  });
 }
 
 // Expose NaN-box conversion for FFI bridge (bloom_glue.js etc.)
@@ -1508,27 +1517,23 @@ function buildImports() {
         for (let i = 0; i < argc; i++) args.push(__bitsToJsValue(u64View[i]));
         let result;
         const coreFn = __memDispatch[name];
-        __refreshWasmGlobals();
-        const depthGlobal = __wasmDepthGlobal;
-        const savedDepth = depthGlobal ? depthGlobal.value : 0;
-        if (savedDepth !== 0) depthGlobal.value = 0;
-        try {
-          if (coreFn) {
-            result = coreFn(...args);
-          } else {
-            const uiFn = __perryUiDispatch[name];
-            if (uiFn) {
-              result = uiFn(...args);
-            } else if (argc > 0) {
-              result = __classDispatch(args[0], name, args.slice(1));
+        __withZeroWasmDepth(() => {
+          try {
+            if (coreFn) {
+              result = coreFn(...args);
+            } else {
+              const uiFn = __perryUiDispatch[name];
+              if (uiFn) {
+                result = uiFn(...args);
+              } else if (argc > 0) {
+                result = __classDispatch(args[0], name, args.slice(1));
+              }
             }
+          } catch (error) {
+            if (stringTable[nameId | 0] === 'propagate_exception' || base < 0x10000) throw error;
+            __setException(error);
           }
-        } catch (error) {
-          if (stringTable[nameId | 0] === 'propagate_exception' || base < 0x10000) throw error;
-          __setException(error);
-        } finally {
-          if (savedDepth !== 0) depthGlobal.value = savedDepth;
-        }
+        });
         // Write result back to same base address
         const outU64 = new BigUint64Array(wasmMemory.buffer, base, 1);
         outU64[0] = __jsValueToBits(result);
@@ -1543,19 +1548,15 @@ function buildImports() {
         for (let i = 0; i < argc; i++) args.push(__bitsToJsValue(u64View[i]));
         const fn = __memDispatch[name];
         if (!fn) return 0;
-        __refreshWasmGlobals();
-        const depthGlobal = __wasmDepthGlobal;
-        const savedDepth = depthGlobal ? depthGlobal.value : 0;
-        if (savedDepth !== 0) depthGlobal.value = 0;
-        try {
-          return fn(...args) | 0;
-        } catch (error) {
-          if (stringTable[nameId | 0] === 'propagate_exception' || base < 0x10000) throw error;
-          __setException(error);
-          return 0;
-        } finally {
-          if (savedDepth !== 0) depthGlobal.value = savedDepth;
-        }
+        return __withZeroWasmDepth(() => {
+          try {
+            return fn(...args) | 0;
+          } catch (error) {
+            if (stringTable[nameId | 0] === 'propagate_exception' || base < 0x10000) throw error;
+            __setException(error);
+            return 0;
+          }
+        });
       },
 
       // Async function implementations (merged from generated code)
@@ -1684,10 +1685,14 @@ function wrapForI64(fn, coerceNumberToBigInt = true) {
 // the f64 round-trip entirely and also gives wasm-bindgen a plain Number for
 // INT32-tagged values (avoiding `Cannot convert BigInt value to a number`).
 function wrapFfiForI64(fn) {
-  if (fn.__rawBigint === true) return fn;
+  if (fn.__rawBigint === true) {
+    return function(...args) {
+      return __withZeroWasmDepth(() => __reflectApply(fn, this, args));
+    };
+  }
   return function(...args) {
     const convertedArgs = args.map(a => (typeof a === 'bigint') ? __bitsToJsValue(a) : a);
-    const result = __reflectApply(fn, this, convertedArgs);
+    const result = __withZeroWasmDepth(() => __reflectApply(fn, this, convertedArgs));
     if (typeof result === 'bigint') return result;
     if (typeof result === 'number') {
       // #1049 instance 1: the WASM import side declares these as `i64`
@@ -1730,7 +1735,13 @@ function wrapRtNamespace(ns) {
       const v = target[prop];
       if (typeof v === 'function') {
         const coerce = !__NON_I64_RETURN_IMPORTS.has(prop);
-        return wrapForI64(v, coerce);
+        const wrapped = wrapForI64(v, coerce);
+        if (typeof prop === 'string' && prop.startsWith('__async_')) {
+          return function(...args) {
+            return __withZeroWasmDepth(() => __reflectApply(wrapped, this, args));
+          };
+        }
+        return wrapped;
       }
       return v;
     },
@@ -7225,16 +7236,18 @@ async function bootPerryWasm(wasmBase64, ffiImports) {
   wasmInstance = instance;
   wasmMemory = instance.exports.memory;
   __syncExcFlag();
-  const savedSp = __getArgSp();
-  try {
-    // Call the entry point
-    if (instance.exports._start) {
-      instance.exports._start();
-    } else if (instance.exports.main) {
-      instance.exports.main();
+  __withZeroWasmDepth(() => {
+    const savedSp = __getArgSp();
+    try {
+      // Call the entry point
+      if (instance.exports._start) {
+        instance.exports._start();
+      } else if (instance.exports.main) {
+        instance.exports.main();
+      }
+    } catch (error) {
+      __setArgSp(savedSp);
+      throw error;
     }
-  } catch (error) {
-    __setArgSp(savedSp);
-    throw error;
-  }
+  });
 }
