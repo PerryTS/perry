@@ -1,12 +1,12 @@
-//! `Intl.DisplayNames` names (`intl-display-names`): language, region and script
-//! names from ICU4X `icu_experimental` compiled data, composed like ICU4C's
+//! `Intl.DisplayNames` names (`intl-display-names`): language, region, script and
+//! variant names from ICU4X `icu_experimental` compiled data, composed like ICU4C's
 //! LocaleDisplayNamesImpl (dialect names, `{0} ({1})` qualifiers with the
 //! locale's separator); currency names from the currency data; calendar and
 //! date-field names from the generated CLDR tables.
 
 use super::cldr::{self, DATE_FIELDS, DISPLAY_NAMES};
 use icu_experimental::displaynames::provider::{
-    LanguageDisplayNamesV1, LocaleDisplayNamesV1, ScriptDisplayNamesV1,
+    LanguageDisplayNamesV1, LocaleDisplayNamesV1, ScriptDisplayNamesV1, VariantDisplayNamesV1,
 };
 use icu_experimental::provider::Baked;
 use icu_provider::{DataIdentifierBorrowed, DataLocale, DataPayload, DataProvider, DataRequest};
@@ -69,6 +69,15 @@ fn language_only(locale: &str, code: &str, style: &str) -> Option<String> {
         data.names.get(&key)
     };
     found.map(str::to_string)
+}
+
+/// A variant's name (`oxendict`: "Oxford English Dictionary spelling").
+fn variant(locale: &str, code: &str) -> Option<String> {
+    let key = TinyAsciiStr::<8>::try_from_str(&code.to_ascii_lowercase())
+        .ok()?
+        .to_unvalidated();
+    let payload = load::<VariantDisplayNamesV1>(locale)?;
+    payload.get().names.get(&key).map(str::to_string)
 }
 
 fn dialect(locale: &str, tag: &str, style: &str) -> Option<String> {
@@ -181,11 +190,23 @@ pub(crate) fn language(
             None => return None,
         }
     }
-    for v in variants {
-        if !substitute {
-            return None;
+    // ICU names the locale's whole variant field: one variant has a name;
+    // several are sorted and joined (`BISKE_ROZAJ`), which no name matches.
+    if !variants.is_empty() {
+        let name = match variants.as_slice() {
+            [only] => variant(locale, only),
+            _ => None,
+        };
+        match name {
+            Some(n) => qualifiers.push(bracket(&n)),
+            None if substitute => {
+                let mut codes: Vec<String> =
+                    variants.iter().map(|v| v.to_ascii_uppercase()).collect();
+                codes.sort();
+                qualifiers.push(codes.join("_"));
+            }
+            None => return None,
         }
-        qualifiers.push(v.to_ascii_uppercase());
     }
     if qualifiers.is_empty() {
         return Some(name);
