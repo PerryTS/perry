@@ -608,6 +608,10 @@ pub(crate) fn canonical_locale(tag: &str) -> Option<String> {
             out.push_str(&subtag.to_ascii_lowercase());
         } else if subtag.len() == 2 && subtag.bytes().all(|b| b.is_ascii_alphabetic()) {
             out.push_str(&subtag.to_ascii_uppercase());
+        } else if subtag.len() == 4 && subtag.bytes().all(|b| b.is_ascii_alphabetic()) {
+            // A four-letter alphabetic core subtag is a script: title case.
+            out.push_str(&subtag[..1].to_ascii_uppercase());
+            out.push_str(&subtag[1..].to_ascii_lowercase());
         } else {
             out.push_str(subtag);
         }

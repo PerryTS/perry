@@ -290,34 +290,23 @@ fn valid_type_id(s: &str) -> bool {
             .all(|seg| (3..=8).contains(&seg.len()) && is_alphanum(seg))
 }
 
-/// Title-case a 4-letter script subtag (`abcd` → `Abcd`).
-fn titlecase_script(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for (i, ch) in s.chars().enumerate() {
-        if i == 0 {
-            out.extend(ch.to_uppercase());
-        } else {
-            out.extend(ch.to_lowercase());
-        }
-    }
-    out
-}
-
-/// `CanonicalCodeForDisplayNames(type, code)`: structural validation +
-/// canonicalization, throwing `RangeError` on a malformed code.
+/// `CanonicalCodeForDisplayNames(type, code)`: structural validation,
+/// throwing `RangeError` on a malformed code, and the code the name lookup
+/// uses. V8 keeps the case of region, script and calendar codes, so `us` finds
+/// no name; it canonicalizes language tags and uppercases currency codes.
 fn canonical_code(type_: &str, code: &str) -> String {
     match type_ {
         "region" => {
             if !valid_region(code) {
                 throw_range_error("invalid_argument");
             }
-            code.to_ascii_uppercase()
+            code.to_string()
         }
         "script" => {
             if code.len() != 4 || !is_alpha(code) {
                 throw_range_error("invalid_argument");
             }
-            titlecase_script(code)
+            code.to_string()
         }
         "language" => {
             if !valid_language_id(code) {
@@ -332,11 +321,12 @@ fn canonical_code(type_: &str, code: &str) -> String {
             code.to_ascii_uppercase()
         }
         "calendar" => {
-            // V8 maps `gregory`/`ethioaa` to ICU's legacy ids and rejects the legacy spellings.
-            if !valid_type_id(code) || code == "gregorian" || code == "ethiopic-amete-alem" {
+            // V8 maps `gregory` to ICU's legacy id `gregorian` and rejects that
+            // spelling in any case; it accepts `ethiopic-amete-alem`.
+            if !valid_type_id(code) || code.eq_ignore_ascii_case("gregorian") {
                 throw_range_error("invalid_argument");
             }
-            code.to_ascii_lowercase()
+            code.to_string()
         }
         "dateTimeField" => {
             if !DATE_TIME_FIELDS.contains(&code) {
@@ -370,6 +360,9 @@ fn of_value(obj: *const ObjectHeader, code_value: f64) -> f64 {
     }
     if fallback == "none" {
         undefined()
+    } else if type_ == "currency" {
+        // V8 looks the currency up in upper case but hands back the code as written.
+        string_value(&code)
     } else {
         string_value(&canonical)
     }

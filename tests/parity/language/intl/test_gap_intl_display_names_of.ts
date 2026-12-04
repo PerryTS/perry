@@ -24,13 +24,32 @@ console.log("short", short.of("GB"), short.of("HK"));
 const standard = new Intl.DisplayNames(["en"], { type: "language", languageDisplay: "standard" });
 console.log("standard", standard.of("en-GB"), standard.of("zh-Hant-TW"));
 
+// V8 keeps the case of region, script and calendar codes, so only the
+// canonical case finds a name. Currency matches any case but falls back to
+// the code as written; language codes are canonicalized first.
+const caseCodes: Array<[string, string[]]> = [
+  ["region", ["us", "Us", "de", "zz", "qo"]],
+  ["script", ["latn", "LATN", "zzzz"]],
+  ["language", ["EN-GB", "zh-hant-tw", "sr-latn", "XYZ"]],
+  ["currency", ["usd", "Eur", "qqq"]],
+  ["calendar", ["GREGORY", "Gregory", "ETHIOAA", "ethiopic-amete-alem", "ISLAMIC"]],
+];
+for (const fallback of ["code", "none"] as const) {
+  for (const [type, codes] of caseCodes) {
+    const dn = new Intl.DisplayNames(["en"], { type: type as Intl.DisplayNamesType, fallback });
+    console.log("case", fallback, type, codes.map((code) => String(dn.of(code))).join(" | "));
+  }
+}
+
 for (const [type, code] of [
   ["region", "1"],
   ["script", "abc"],
   ["language", "x!"],
   ["currency", "ab"],
   ["calendar", "gregorian"],
+  ["calendar", "GREGORIAN"],
   ["dateTimeField", "foo"],
+  ["dateTimeField", "ERA"],
 ]) {
   try {
     new Intl.DisplayNames(["en"], { type: type as Intl.DisplayNamesType }).of(code);
