@@ -47,18 +47,19 @@ enters closure bodies, which the generic expression walker does not.
 
 A call, construction, `call`, `apply` or `bind` through a binding,
 parameter or call result also retains the tables, unless every definition of
-that local is a fresh function, object, primitive or closed Proxy: the callee
-may be a producer read through a run-time key elsewhere
-(`const f = value[key]; f.call(receiver, pattern)`).
+that local is a fresh function, object, primitive or closed Proxy, and so
+does a read through such a key stored in an object or array literal or a
+property write: the value may be a producer called later
+(`const f = value[key]; f.call(receiver, pattern)`, `{ m: value[key] }.m(pattern)`).
 
 Two routes stay untracked, because no static rule short of treating every
 computed read as a producer covers them: a producer read through a run-time
-key, stored in an object or array and called as a method by name
-(`o.m = value[key]; o.m(pattern)`), and a protocol method read through a
-run-time key and stored where the runtime's own `split` or `matchAll` later
-invokes it. Neither returns a wrong match: compiling a pattern that needs
-membership without the installer panics in Perex, and the process aborts with
-exit status 134, as described below.
+key that reaches a container through another binding or a builtin (`push`,
+`Map.set`) and is then called as a method by name, and a protocol method read
+through a run-time key and stored where the runtime's own `split` or
+`matchAll` later invokes it. Neither returns a wrong match: compiling a
+pattern that needs membership without the installer panics in Perex, and the
+process aborts with exit status 134, as described below.
 
 Native modules, IPC, workers, addons, plugins, UI and deferred dynamic code are
 open producers and retain the database conservatively. These are whole-program

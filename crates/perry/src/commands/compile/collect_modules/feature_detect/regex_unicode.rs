@@ -227,19 +227,35 @@ fn closed_callable(cx: &Cx, callee: &Expr) -> bool {
         | Expr::PropertyGet { .. } => true,
         Expr::IndexGet { index, .. } => !open_key(index),
         Expr::LocalGet(id) => cx.closed_locals.contains(id),
+        // A fresh object may define its own `bind`.
         Expr::Call { callee, .. } => {
             matches!(callee.as_ref(), Expr::PropertyGet { object, property, .. }
-            if property == "bind" && closed_callable(cx, object))
+            if property == "bind"
+                && matches!(object.as_ref(), Expr::FuncRef(_) | Expr::ExternFuncRef { .. } | Expr::Closure { .. }))
         }
         _ => false,
     }
 }
 
+/// A read through a key that may name a producer.
+fn runtime_key_read(expr: &Expr) -> bool {
+    matches!(expr, Expr::IndexGet { index, .. } | Expr::ReflectGet { key: index, .. } if open_key(index))
+}
+
 fn closed_locals(module: &Module) -> HashSet<LocalId> {
     use perry_hir::tdz_check::{for_each_expr_stmt_deep, for_each_stmt_deep};
     fn writes(expr: &Expr, open: &mut HashSet<LocalId>) {
-        if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = expr {
-            open.insert(*id);
+        match expr {
+            Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
+                open.insert(*id);
+            }
+            Expr::Closure { body, .. } => {
+                super::stmts_any_expr(body, &mut |e| {
+                    writes(e, open);
+                    false
+                });
+            }
+            _ => {}
         }
         walk_expr_children(expr, &mut |child| writes(child, open));
     }
@@ -253,10 +269,6 @@ fn closed_locals(module: &Module) -> HashSet<LocalId> {
             });
             if closed { &mut fresh } else { &mut open }.insert(*id);
         }
-        perry_hir::walker::stmt_any_expr(stmt, &mut |e| {
-            writes(e, &mut open);
-            false
-        });
     };
     let bodies = std::iter::once(&module.init)
         .chain(module.functions.iter().map(|f| &f.body))
@@ -278,6 +290,10 @@ fn closed_locals(module: &Module) -> HashSet<LocalId> {
         for_each_expr_stmt_deep(e, &mut visit);
         false
     });
+    super::module_any_expr(module, &mut |e| {
+        writes(e, &mut open);
+        false
+    });
     &fresh - &open
 }
 
@@ -291,6 +307,23 @@ fn expression(cx: &Cx, expr: &Expr) -> bool {
                 !literal_key_binding(stmt)
                     && super::stmts_any_expr(std::slice::from_ref(stmt), &mut |e| expression(cx, e))
             }) =>
+        {
+            return true
+        }
+        // A run-time-key read stored in a container can be called by name.
+        Expr::Object(fields) if fields.iter().any(|(_, v)| runtime_key_read(v)) => return true,
+        Expr::Array(items, _) if items.iter().any(runtime_key_read) => return true,
+        Expr::New {
+            class_name, args, ..
+        } if args.iter().any(runtime_key_read)
+            && declared_class(module, class_name).is_some_and(|c| c.is_literal_shape()) =>
+        {
+            return true
+        }
+        Expr::PropertySet { value, .. }
+        | Expr::IndexSet { value, .. }
+        | Expr::PutValueSet { value, .. }
+            if runtime_key_read(value) =>
         {
             return true
         }
@@ -467,19 +500,23 @@ pub(super) fn needed(module: &Module) -> bool {
                 module,
                 closed_locals: closed_locals(module),
             };
-            super::module_any_expr(module, &mut |e| {
-                // A class's computed member or field key defines that member.
-                if module.classes.iter().any(|class| {
-                    class
-                        .computed_members
-                        .iter()
-                        .any(|m| std::ptr::eq(&m.key_expr, e))
-                        || class
+            // A class's computed member or field key defines that member.
+            let member_keys: HashSet<*const Expr> = module
+                .classes
+                .iter()
+                .flat_map(|class| {
+                    class.computed_members.iter().map(|m| &m.key_expr).chain(
+                        class
                             .fields
                             .iter()
                             .chain(&class.static_fields)
-                            .any(|f| f.key_expr.as_ref().is_some_and(|k| std::ptr::eq(k, e)))
-                }) {
+                            .filter_map(|f| f.key_expr.as_ref()),
+                    )
+                })
+                .map(|k| k as *const Expr)
+                .collect();
+            super::module_any_expr(module, &mut |e| {
+                if member_keys.contains(&(e as *const Expr)) {
                     return !symbol_key(e) && expression(&cx, e);
                 }
                 let needed = expression(&cx, e);
@@ -547,6 +584,10 @@ mod tests {
     #[test]
     fn regex_unicode_selection_covers_protocol_receivers() {
         for source in [
+            r"const r: any = /a/; const box: any = { m: r[process.argv[2]] }; console.log(box.m('\\p{L}', 'u').test('é'));",
+            r"const r: any = /a/; const box: any = {}; box.m = r[process.argv[2]]; console.log(box.m('\\p{L}', 'u').test('é'));",
+            r"const r: any = /a/; const xs: any[] = [r[process.argv[2]]]; console.log(xs[0]('\\p{L}', 'u').test('é'));",
+            r"const r: any = /a/; const o: any = { bind() { return r[process.argv[2]]; } }; console.log(o.bind()('\\p{L}', 'u').test('é'));",
             r"class C { constructor() { return /a/; } } function F(this: any) {} F.prototype = new C(); const o: any = new (F as any)(); console.log(o.source);",
             r"class B { constructor() { return /a/; } } class C extends B {} function F(this: any) {} F.prototype = new C(); console.log(new (F as any)().source);",
             r"const r: any = /a/; const f = r[process.argv[2]]; console.log(f.apply(r, ['\\p{L}', 'u']));",
