@@ -469,6 +469,13 @@ pub enum Cons {
     /// kind (`guard::BOXED_NUM` .. `BOXED_OTHER`, `builtins::to_object_into`). A rule of the program text, like
     /// `NotNullish`.
     Objects { dst: NodeId },
+    /// HOSTSURF `is(slot, I)` and `stores(.., interface: I)`: the WebIDL
+    /// conversion to interface type I (a platform object implementing I,
+    /// else a TypeError). Only the host-born objects whose declared chain
+    /// reaches `proto` (the atom of `I.prototype`; an interface inheriting
+    /// from I included), ⊤ and markers flow into `dst`; no primitive, no
+    /// program object, no Proxy (`host::effects::branded`).
+    Brand { proto: Atom, dst: NodeId },
     /// Every object token reaches a HARD operation.
     Hard { kind: Hard, reason: u32 },
     /// DECISIONS 242 (contract half): another unit's function reads `key`
@@ -1358,6 +1365,7 @@ impl Cons {
             Cons::NotRegExp { .. } => "notregexp",
             Cons::ProtoObjects { .. } => "protoobjects",
             Cons::Objects { .. } => "objects",
+            Cons::Brand { .. } => "brand",
             Cons::Hard { .. } => "hard",
             Cons::Miss { .. } => "miss",
             Cons::DeleteKey { .. } => "deletekey",
@@ -1491,6 +1499,7 @@ impl Cons {
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
+            | Cons::Brand { .. }
             | Cons::FieldTruthy { .. }
             | Cons::Range { .. }
             | Cons::Plus { .. }

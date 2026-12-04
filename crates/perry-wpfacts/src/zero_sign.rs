@@ -138,6 +138,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
  | Cons::SpreadForeign { dst, .. }
         | Cons::TypeIs { dst, .. }
         | Cons::Objects { dst }
+        | Cons::Brand { dst, .. }
         | Cons::NotUndefined { dst } => Use::To(dst),
         Cons::RetInto { call, .. } | Cons::ArgInto { call, .. } => {
             let ret = m.calls[call as usize].ret;

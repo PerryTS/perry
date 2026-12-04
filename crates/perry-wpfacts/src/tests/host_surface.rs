@@ -440,3 +440,4 @@ fn an_interface_objects_prototype_is_its_declared_parent() {
 }
 
 mod util_format;
+mod stores_interface;

@@ -78,6 +78,7 @@ impl Model {
             | Cons::TypeIs { .. }
             | Cons::ProtoObjects { .. }
             | Cons::NotBuffer { .. }
+            | Cons::Brand { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotError { .. }

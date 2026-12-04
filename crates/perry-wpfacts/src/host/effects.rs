@@ -3,7 +3,8 @@
 //! - `pool(p)`: one node per provider pool holding what the declarations
 //!   store into it and the births that name it, nothing else (decision d);
 //! - `native(<birth>)`: the birth's tokens, one per interface;
-//! - `is(slot, I)`: the slot's objects;
+//! - `is(slot, I)` and `stores(.., interface: I)`: the slot's platform
+//!   objects implementing `I` (the WebIDL brand check, `branded`);
 //! - `fresh_by_tag(arg, rel)`: a constant tag in the relation's map gives
 //!   that interface's object, any other tag one object per interface of
 //!   map ∪ default (decision e);
@@ -72,13 +73,44 @@ pub(crate) fn birth_node(m: &mut Model, name: &str) -> NodeId {
     n
 }
 
-/// `is(slot, I)`: the objects of `src`. Narrowing to the instances of `I`
-/// is the manifest's optional precision (§1.4.2); every object of the pool
-/// is a token the solve knows, so the wider set is exact tokens, no ⊤.
-pub(crate) fn is(m: &mut Model, src: NodeId) -> NodeId {
+/// `is(slot, I)` and `stores(src -> dst, interface: I)`: the values of
+/// `src` an argument of WebIDL interface type `I` accepts (the conversion
+/// to an interface type: a platform object implementing `I`, else a
+/// TypeError, §1.4.2). `Cons::Brand` keeps the host-born objects that
+/// `branded` admits, ⊤ and markers; a primitive, a program object, a
+/// Proxy, a function never flows.
+pub(crate) fn is(m: &mut Model, src: NodeId, interface: &str) -> NodeId {
     let dst = m.node_l("host-is");
-    m.cons(src, Cons::Objects { dst });
+    let proto = m.atom(&format!("{interface}.prototype"));
+    m.cons(src, Cons::Brand { proto, dst });
     dst
+}
+
+/// Is `t` a platform object implementing the interface whose prototype is
+/// `proto` (`<provider>:I.prototype`)? Only a provider makes one: a birth,
+/// a `fresh(..)` / `fresh_by_tag(..)` result or a host singleton, each a
+/// `BObj` whose `what` is its host declaration. It implements `I` when
+/// the declared chain from `what` reaches `I.prototype`: `I` itself or an
+/// interface inheriting from it (the manifest's `parent` links, which are
+/// the interfaces' inheritance).
+pub(crate) fn branded(m: &Model, t: Tok, proto: &str) -> bool {
+    let Some(h) = super::current() else {
+        return false;
+    };
+    let TokKind::Obj(tm, _) = m.toks[t as usize] else {
+        return false;
+    };
+    let crate::model::TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind else {
+        return false;
+    };
+    let mut at = h.entry(what);
+    while let Some(e) = at {
+        if e.name == proto {
+            return true;
+        }
+        at = e.proto.and_then(|p| h.entry(p));
+    }
+    false
 }
 
 /// The prototypes `fresh_by_tag(arg, rel)` makes an object of at `call`.

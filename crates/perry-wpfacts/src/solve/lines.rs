@@ -108,6 +108,7 @@ impl Model {
             Cons::NotError { hook, dst } => format!("noterror {n} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
             Cons::Objects { dst } => format!("objects {n} {dst}"),
+            Cons::Brand { proto, dst } => format!("brand {n} {dst} proto={proto}"),
             Cons::TopIfAny { dst, from, reason } => format!(
                 "topifany {n} {dst} {from} {}",
                 reason.map_or(-1, |r| r as i64)

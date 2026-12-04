@@ -269,6 +269,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // Presence: no protocol, no identity.
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::Brand { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
         | Cons::StackOverride { .. }
@@ -438,6 +439,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
     match c {
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::Brand { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
         | Cons::StackOverride { .. }
@@ -1380,6 +1382,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                 k,
                                 Cons::Falsy { .. }
                                     | Cons::Objects { .. }
+                                    | Cons::Brand { .. }
                                     | Cons::NotNullish { .. }
                                     | Cons::NotBuffer { .. }
                                     | Cons::StackOverride { .. }
@@ -1955,6 +1958,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::Fulfil { .. }
                 | Cons::Falsy { .. }
                 | Cons::Objects { .. }
+                | Cons::Brand { .. }
                 | Cons::NotNullish { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::StackOverride { .. }

@@ -311,7 +311,20 @@ pub enum RealmEffect {
         host: bool,
     },
     /// Keeps `src` in `dst` (ordinary [[Set]] into elements or a field).
-    Stores { src: RealmSlot, dst: RealmSlot },
+    /// `interface` (host-surface declarations only, a provider-qualified
+    /// interface as `is(..)` names one): the argument is converted to that
+    /// interface type (WebIDL: a platform object implementing it, else a
+    /// TypeError, which the member's `throws` lists), so only the values of
+    /// `src` that `is(src, interface)` keeps are stored: the platform
+    /// objects of the interface or of an interface inheriting from it. A
+    /// program object or primitive among them is not kept and does not
+    /// escape through this effect. Without it every value of `src` is kept.
+    Stores {
+        src: RealmSlot,
+        dst: RealmSlot,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interface: Option<Cow<'static, str>>,
+    },
     /// Hands the slot's values to code no declaration describes (fetch's
     /// `init.body`: node iterates an async-iterable body, which calls the
     /// program's methods): they escape, and what they reach.
@@ -626,7 +639,10 @@ fn host_forms(
                 .enumerate()
                 .try_for_each(|(i, o)| arg(i, args.len(), o))
         }
-        RealmEffect::Stores { src, dst } => {
+        RealmEffect::Stores { src, dst, interface } => {
+            if let Some(i) = interface {
+                form(at, host, "stores(.., interface)", i, |h, n| h.interface(n))?;
+            }
             slot(src)?;
             slot(dst)
         }
@@ -677,7 +693,7 @@ pub fn validate_realm_wide<'a>(
         let mut ints: Vec<&RealmOperand> = Vec::new();
         for e in effects {
             match e {
-                RealmEffect::Stores { src, dst } => {
+                RealmEffect::Stores { src, dst, .. } => {
                     slots.push(src);
                     if let RealmSlotRoot::Pool(PoolName(p)) = dst.root {
                         stored.insert(p, at);
@@ -880,7 +896,10 @@ fn effect_shapes(
                     })
                 })?;
             }
-            RealmEffect::Stores { src, dst } => {
+            RealmEffect::Stores { src, dst, interface } => {
+                if interface.as_deref() == Some("") {
+                    return Err(format!("{at}: stores(..) names an empty interface"));
+                }
                 // The call's own result may be kept as it is (`watchFile`
                 // keeps the watcher it returns, which a later call on the
                 // same path returns again).
@@ -1063,10 +1082,14 @@ pub mod emit {
                         operand(p, this),
                         list(args, |a| operand(p, a))
                     ),
-                    RealmEffect::Stores { src, dst } => format!(
-                        "{p}RealmEffect::Stores {{ src: {}, dst: {} }}",
+                    RealmEffect::Stores { src, dst, interface } => format!(
+                        "{p}RealmEffect::Stores {{ src: {}, dst: {}, interface: {} }}",
                         slot(p, src),
-                        slot(p, dst)
+                        slot(p, dst),
+                        match interface {
+                            Some(i) => format!("Some(::std::borrow::Cow::Borrowed({i:?}))"),
+                            None => "None".to_string(),
+                        }
                     ),
                     RealmEffect::Returns(o) => format!("{p}RealmEffect::Returns({})", operand(p, o)),
                     RealmEffect::Escapes(s) => format!("{p}RealmEffect::Escapes({})", slot(p, s)),
@@ -1192,11 +1215,22 @@ mod operand_tests {
                   {"is":{"slot":{"root":{"pool":"toy:nodes"}},"interface":"toy:Element"}}]}}]"#,
         );
         let makes = parse(r#"[{"returns":{"fresh_by_tag":{"arg":0,"relation":"toy:tags"}}}]"#);
+        // STORESIS: a store of an interface-typed argument.
+        let brands = parse(
+            r#"[{"stores":{"src":{"root":{"arg":0}},"dst":{"root":{"pool":"toy:nodes"}},
+                "interface":"toy:Element"}}]"#,
+        );
+        assert!(matches!(
+            brands[0],
+            RealmEffect::Stores { interface: Some(ref i), .. } if i == "toy:Element"
+        ));
+        assert!(matches!(keeps[0], RealmEffect::Stores { interface: None, .. }));
+        assert!(!serde_json::to_string(&keeps).unwrap().contains("interface"));
         assert!(matches!(
             keeps[0],
             RealmEffect::Stores { ref dst, .. } if dst.root == RealmSlotRoot::Pool(PoolName("toy:nodes"))
         ));
-        for effects in [&keeps, &finds, &makes] {
+        for effects in [&keeps, &finds, &makes, &brands] {
             let err = validate_effects("t", effects, &names).unwrap_err();
             assert!(err.contains("host-surface form"), "{err}");
             validate_host_effects("t", effects, &names, &Scope).unwrap();
@@ -1212,6 +1246,12 @@ mod operand_tests {
             "{emitted}"
         );
         assert!(emitted.contains("p::RealmOperand::Is {"), "{emitted}");
+        let emitted = super::emit::effects("p::", &brands);
+        assert!(
+            emitted.contains("interface: Some(::std::borrow::Cow::Borrowed(\"toy:Element\"))"),
+            "{emitted}"
+        );
+        assert!(super::emit::effects("p::", &keeps).contains("interface: None"));
         assert!(
             super::emit::effects("p::", &makes).contains("p::RealmOperand::FreshByTag { arg: 0,")
         );
@@ -1219,6 +1259,7 @@ mod operand_tests {
             r#"[{"returns":{"slot":{"root":{"pool":"toy:listeners"}}}}]"#,
             r#"[{"returns":{"is":{"slot":{"root":"this"},"interface":"toy:Text"}}}]"#,
             r#"[{"returns":{"fresh_by_tag":{"arg":0,"relation":"toy:svg"}}}]"#,
+            r#"[{"stores":{"src":{"root":{"arg":0}},"dst":{"root":"this"},"interface":"toy:Text"}}]"#,
         ] {
             let err = validate_host_effects("t", &parse(unknown), &names, &Scope).unwrap_err();
             assert!(

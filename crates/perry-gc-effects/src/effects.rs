@@ -360,6 +360,7 @@ mod tests {
                     steps: Cow::Borrowed(&[]),
                 }),
                 args: Cow::Borrowed(&[]),
+                host: false,
             },
             wrong[0].clone(),
         ];
@@ -381,6 +382,7 @@ mod tests {
         let stores = [RealmEffect::Stores {
             src: this(),
             dst: this(),
+            interface: None,
         }];
         assert!(violations(&stores, false, true).is_empty());
         // `stores(fresh)` keeps values only in the call's own births.
@@ -402,6 +404,7 @@ mod tests {
             callee: slot(RealmSlotRoot::Arg(0)),
             this: RealmOperand::Prim(Cow::Borrowed(&[RealmPrim::Undefined])),
             args: Cow::Borrowed(&[]),
+            host: false,
         };
         let returns =
             |n| RealmEffect::Returns(RealmOperand::Slot(slot(RealmSlotRoot::Returned(n))));
@@ -422,6 +425,7 @@ mod tests {
         let store = RealmEffect::Stores {
             src: this(),
             dst: slot(RealmSlotRoot::Returned(0)),
+            interface: None,
         };
         assert!(ok(&[call, store])
             .unwrap_err()
