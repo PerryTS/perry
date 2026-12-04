@@ -92,7 +92,7 @@ impl Prov {
         if counted.is_some() && counted != only {
             stop = STOP_NONE;
         }
-        let why = (stop != STOP_NONE
+        let why_rec = (stop != STOP_NONE
             || env("PERRY_FACTS_WHY").as_deref() == Some("1"))
         .then(|| {
             let solve = counted
@@ -124,12 +124,12 @@ impl Prov {
                 arrive: env("PERRY_FACTS_WHY_ARRIVE").as_deref() == Some("1"),
             }
         });
-        if out.is_none() && why.is_none() {
+        if out.is_none() && why_rec.is_none() {
             return None;
         }
         Some(Box::new(Prov {
             out,
-            why,
+            why: why_rec,
             edges: Default::default(),
             lines: 0,
             in_tok: 0,

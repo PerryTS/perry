@@ -176,6 +176,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("stored into a builtin function value")
             || starts("store through an unknown prototype chain")
             || starts("native prototype may be written")
+            || starts("keys of a replaced Object member")
             || starts("E21 native parent")
         {
             Route::Intrinsic
@@ -184,6 +185,9 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("accessor under a computed key")
         {
             Route::Computed
+        } else if starts("[[IsExtensible]] / TestIntegrityLevel") {
+            // Rule PXINV: the meta operation runs a Proxy's traps.
+            Route::Reflective
         } else if starts("E20 ") {
             // Stored on a builtin/global object: any code can read it.
             Route::Unknown
@@ -192,7 +196,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
         } else if code(w, 'B') {
             Route::Buffer
         } else if starts("node:module")
-            || (starts("globalThis.") && w.ends_with("unmodeled code"))
+            || ((starts("globalThis.") || starts("globalThis[")) && w.ends_with("unmodeled code"))
             || starts("process event handler")
             || starts("FinalizationRegistry")
         {
@@ -242,11 +246,28 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("spread argument iteration")
             || starts("JSON.stringify")
             || starts("console argument")
+            // An Error constructor's ToString of its message argument.
+            || starts("Error message ToString")
             || starts("groupBy key")
             || starts("structuredClone source")
             || starts("typed-array source")
             || starts("Symbol.hasInstance")
             || starts("Reflect.get receiver")
+            // A Worker's script name, its cloned options, argv/env values
+            // and posted messages (HTML structured clone, ToString).
+            || starts("Worker ")
+            // A primitive's wrapper method or container builtin on its
+            // operand (`gen_rest` primbox).
+            || starts("primitive container builtin")
+            || starts("primitive builtin operand")
+            || starts("Error.captureStackTrace ")
+            // The stack getter an Error subclass initializer installs reads
+            // the same formatter hook (`stack_hook_escape`).
+            || starts("Error subclass stack accessor ")
+            || starts("DataView offset / value conversion")
+            // RegExp builtins on the object a program species constructor
+            // made (22.2.6.14 @@split).
+            || starts("regexp a program species constructor made")
             || w.contains(" on ")
         {
             Route::Builtin
@@ -326,6 +347,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
     Some(
         if starts("member of a builtin prototype written through")
             || starts("property of a written builtin function value")
+            || starts("own descriptor value of a written global key")
         {
             IntrinsicPrototypeTopStore
         } else if starts("argument from another unit") || starts("argument of another unit's") {
@@ -378,12 +400,18 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             OpaqueBuiltin
         } else if starts("global ")
             || starts("globalThis.")
+            // A global under a shaped (computed) key (`loads.rs`).
+            || starts("globalThis[")
             || starts("process")
             || starts("require.")
             || starts("extern value")
             || starts("runtime extern value")
             || starts("native module ref")
             || starts("result of native module")
+            // What a registered native handle's property dispatcher returns.
+            || starts("registered native handle property result")
+            // A realm (host) accessor getter's result (`accessor_lookup.rs`).
+            || starts("result of a realm accessor: a host value")
             || starts("import from native/unresolved module")
             || starts("thrown value")
         {
@@ -459,11 +487,25 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
             Some(Route::Unmodeled) => UnmodeledConstruct,
             None => return Some(Err(why.clone())),
         }
-    } else if starts("hard: ") || starts("chain: ") {
+    } else if starts("hard: ")
+        || starts("chain: ")
+        // A relinked JSON object's prototype chain is not closed
+        // (`json_relink_closed`).
+        || starts("relink: ")
+        || starts("the chain may end at a null prototype")
+    {
         HardLayout
-    } else if starts("slots differ") || starts("receivers mix") {
+    } else if starts("slots differ")
+        || starts("receivers mix")
+        // The store judge's same obligations (`derive/store/judge.rs`).
+        || starts("store: slots differ")
+        || starts("store: receivers mix")
+    {
         PolymorphicBeyondSet
-    } else if starts("key not a definite") || starts("method not found on the chain") {
+    } else if starts("key not a definite")
+        || starts("method not found on the chain")
+        || starts("the key may be read before its store has run")
+    {
         KeyNotDefinite
     } else if starts("a computed key may hold it") {
         ComputedKey
@@ -477,11 +519,18 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
         IntrinsicPrototypeTopStore
     } else if starts("native member: a builtin prototype may be redefined") {
         ReflectiveOperation
-    } else if starts("primitive receiver") {
+    } else if starts("primitive receiver")
+        // A primitive whose wrapper family is not described
+        // (`derive/absence/own_data.rs`): a BigInt or Symbol receiver.
+        || starts("a primitive of no String/Number/Boolean family")
+    {
         PrimitiveReceiver
     } else if starts("receiver is a builtin/function value") {
         BuiltinReceiver
-    } else if starts("receiver is not a fact unit") {
+    } else if starts("receiver is not a fact unit")
+        // A JSON.parse object under the optimistic JSON-key rule.
+        || starts("optimistic JSON-key rule on")
+    {
         ReceiverNotALayout
     } else if starts("callee set holds ⊤") {
         TopCallee
