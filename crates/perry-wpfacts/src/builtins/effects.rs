@@ -669,7 +669,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
         ) || (s.root == RealmSlotRoot::Result
             && s.steps
                 .iter()
-                .all(|st| matches!(st, RealmSlotStep::Field(_) | RealmSlotStep::FieldArg(_) | RealmSlotStep::Internal(_))))
+                .all(|st| matches!(st, RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_) | RealmSlotStep::FieldArg(_) | RealmSlotStep::Internal(_))))
     }
     fn operand(o: &RealmOperand) -> bool {
         operand_in(o, false)
@@ -2021,7 +2021,33 @@ fn run_some(
                     );
                 }
             }
-            RealmEffect::Calls { callee, this, args, host, if_callable } => {
+            // `constructs(slot, args)`: [[Construct]] of the slot's values
+            // (`new server[kIncomingMessage](socket)`); the object is
+            // `returned(N)`, one per run, so a later operand naming it
+            // names the same object.
+            RealmEffect::Calls { callee, args, host, construct: true, .. } => {
+                let ret = match run.node(m, callee) {
+                    Some(ctor) => {
+                        let args: Vec<NodeId> = args
+                            .iter()
+                            .map(|a| match a {
+                                RealmOperand::Slot(s) => run
+                                    .channel(m, s)
+                                    .unwrap_or_else(|| run.operand(m, a)),
+                                _ => run.operand(m, a),
+                            })
+                            .collect();
+                        let thrown = match host {
+                            true => m.host_report,
+                            false => m.thrown,
+                        };
+                        super::collections::cb_construct_in(m, call, ctor, args, thrown)
+                    }
+                    None => m.node_l("cb-ret"),
+                };
+                run.returned.push(ret);
+            }
+            RealmEffect::Calls { callee, this, args, host, if_callable, construct: false } => {
                 let checked = if_callable.map(|i| {
                     let n = run.operand(m, &args[usize::from(i)]);
                     let dst = m.node_l("native-callable");
@@ -2029,9 +2055,18 @@ fn run_some(
                     (usize::from(i), dst)
                 });
                 let target = if let Some((_, callback)) = checked {
-                    // Validation requires field(this, key). Even reading the method can
-                    // run a getter, so gate the receiver before the property lookup.
-                    let from = run.recv(m);
+                    // Validation requires field(this, key) or field(result, key). Even
+                    // reading the method can run a getter, so gate the receiver before
+                    // the property lookup.
+                    let from = match callee.root {
+                        RealmSlotRoot::This => run.recv(m),
+                        root => {
+                            let v = run.root(m, root);
+                            let n = m.node_l("native-registration-holder");
+                            flow(m, &v, n);
+                            n
+                        }
+                    };
                     let dst = m.node_l("native-registration-receiver");
                     m.cons(callback, Cons::Guard { test: crate::model::guard::TRUTHY, from, dst });
                     let key = step_key(m, &callee.steps[0]);

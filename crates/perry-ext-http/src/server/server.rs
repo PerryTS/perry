@@ -431,6 +431,36 @@ pub extern "C" fn js_node_http_create_server(handler: i64) -> i64 {
 
 perry_ffi::realm_decl! {
     "node:http.createServer", effects = {
+        // `new Server(options, requestListener)` (object.rs `init`): the
+        // listener (argument 0 when callable, node's swap, else argument 1)
+        // is registered through the server's own `on`.
+        calls(field(result, on), this = result, args = [str("request"), arg(0)], if_callable = 1);
+        calls(field(result, on), this = result, args = [str("request"), arg(1)], if_callable = 1);
+        // Per request (turnloop_serve/conn.rs, request_payload.rs
+        // alloc_parsed_request): `new server[kIncomingMessage](socket)`,
+        // then the parser's [[Set]]s.
+        constructs(field(result, symbol(NP_SYMBOL_HTTP_INCOMING_MESSAGE)),
+            args = [fresh(node:net.Socket.prototype)], throws = host);
+        stores(prim(num) -> field(returned(2), httpVersionMajor));
+        stores(prim(num) -> field(returned(2), httpVersionMinor));
+        stores(prim(str) -> field(returned(2), httpVersion));
+        stores(prim(str) -> field(returned(2), url));
+        stores(prim(str) -> field(returned(2), method));
+        stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawHeaders));
+        stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_HEADERS_COUNT)));
+        // response_turnloop.rs: `new server[kServerResponse](req,
+        // { highWaterMark, rejectNonStandardBodyWrites })`.
+        constructs(field(result, symbol(NP_SYMBOL_HTTP_SERVER_RESPONSE)), args = [returned(2),
+            fresh(Object.prototype, fields = {highWaterMark: prim(num | undefined),
+                rejectNonStandardBodyWrites: field(result, rejectNonStandardBodyWrites)})], throws = host);
+        // server.rs process_pending, upgrade.rs, client_error.rs: the
+        // runtime emits through the server's own `emit`.
+        calls(field(result, emit), this = result, args = [str("request"), returned(2), returned(3)], throws = host);
+        calls(field(result, emit), this = result, args = [str("checkContinue"), returned(2), returned(3)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
         returns(born(HTTP_SERVER, proto = "node:http.Server.prototype"))
     }
@@ -442,6 +472,36 @@ pub extern "C" fn js_node_http_create_server_with_options(first: f64, second: f6
 
 perry_ffi::realm_decl! {
     "node:http.Server", effects = {
+        // `new Server(options, requestListener)` (object.rs `init`): the
+        // listener (argument 0 when callable, node's swap, else argument 1)
+        // is registered through the server's own `on`.
+        calls(field(result, on), this = result, args = [str("request"), arg(0)], if_callable = 1);
+        calls(field(result, on), this = result, args = [str("request"), arg(1)], if_callable = 1);
+        // Per request (turnloop_serve/conn.rs, request_payload.rs
+        // alloc_parsed_request): `new server[kIncomingMessage](socket)`,
+        // then the parser's [[Set]]s.
+        constructs(field(result, symbol(NP_SYMBOL_HTTP_INCOMING_MESSAGE)),
+            args = [fresh(node:net.Socket.prototype)], throws = host);
+        stores(prim(num) -> field(returned(2), httpVersionMajor));
+        stores(prim(num) -> field(returned(2), httpVersionMinor));
+        stores(prim(str) -> field(returned(2), httpVersion));
+        stores(prim(str) -> field(returned(2), url));
+        stores(prim(str) -> field(returned(2), method));
+        stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawHeaders));
+        stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_HEADERS_COUNT)));
+        // response_turnloop.rs: `new server[kServerResponse](req,
+        // { highWaterMark, rejectNonStandardBodyWrites })`.
+        constructs(field(result, symbol(NP_SYMBOL_HTTP_SERVER_RESPONSE)), args = [returned(2),
+            fresh(Object.prototype, fields = {highWaterMark: prim(num | undefined),
+                rejectNonStandardBodyWrites: field(result, rejectNonStandardBodyWrites)})], throws = host);
+        // server.rs process_pending, upgrade.rs, client_error.rs: the
+        // runtime emits through the server's own `emit`.
+        calls(field(result, emit), this = result, args = [str("request"), returned(2), returned(3)], throws = host);
+        calls(field(result, emit), this = result, args = [str("checkContinue"), returned(2), returned(3)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
         returns(born(HTTP_SERVER, proto = "node:http.Server.prototype"))
     }
