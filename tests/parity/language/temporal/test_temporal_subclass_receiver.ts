@@ -2,8 +2,9 @@
 // slots, so every inherited prototype getter and method accepts it as `this`:
 // direct reads, method calls, `.call` through the prototype, string coercion,
 // JSON, and `instanceof`. Results of methods are base-type values (subclassing
-// is ignored by Temporal). A plain object, or a Temporal value or subclass
-// instance of another Temporal type, still fails the brand check.
+// is ignored by Temporal). A plain object, an object that merely inherits from
+// a subclass instance, or a Temporal value or subclass instance of another
+// Temporal type, still fails the brand check.
 const T: any = (globalThis as any).Temporal;
 
 function show(label: string, f: () => unknown): void {
@@ -84,3 +85,11 @@ show("wrong kind cell method", () => T.PlainDate.prototype.toString.call(new T.D
 show("wrong kind cell getter", () => Object.getOwnPropertyDescriptor(T.PlainTime.prototype, "hour")!.get!.call(new T.PlainDateTime(2020, 1, 1, 5)));
 show("wrong kind cell equals", () => T.PlainDate.prototype.equals.call(new T.PlainDateTime(2020, 1, 1), new T.PlainDate(2020, 1, 1)));
 show("member reflection", () => Object.getOwnPropertyNames(T.PlainDate.prototype.toString).join() + " " + Object.getOwnPropertyNames(Object.getOwnPropertyDescriptor(T.PlainDate.prototype, "year")!.get).join());
+const heir = Object.create(d);
+show("heir getter", () => heir.year);
+show("heir String", () => String(heir));
+show("heir method .call", () => T.PlainDate.prototype.toString.call(heir));
+show("heir instanceof", () => heir instanceof T.PlainDate);
+show("heir compare", () => T.PlainDate.compare(heir, d));
+show("proto heir instanceof", () => Object.create(T.PlainDate.prototype) instanceof T.PlainDate);
+show("cross-kind instanceof", () => [d instanceof T.PlainTime, new T.Duration(1) instanceof T.PlainDate].join());
