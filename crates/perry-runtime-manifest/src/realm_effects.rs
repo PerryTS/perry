@@ -6,13 +6,14 @@
 //! effects  := "{" effect (";" effect)* ";"? "}"
 //! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(operand -> slot) | stores(fresh)
 //!           | sets_proto(slot, slot)
+//!           | get_once(field(slot, key)) | push(local(N), operand) | unshift(local(N), operand)
 //!           | calls(slot, this = operand, args = [operand, ...][, if_callable = N][, throws = host])
 //!           | constructs(slot, args = [operand, ...][, throws = host])
 //!           | returns(operand) | throws(operand) | identity(slot) | open | path(slot)
 //! slot     := this | result | arg(N) | last_arg | rest(N) | returned(N) | thrown(N) | pool("node:m:what")
-//!           | elems(slot) | field(slot, key)
+//!           | local(N) | elems(slot) | field(slot, key)
 //! operand  := value ("|" value)*
-//! value    := slot | prim(kind | kind ...) | str("literal") | native(Realm.path)
+//! value    := slot | array(operand, ...) | prim(kind | kind ...) | str("literal") | native(Realm.path)
 //!           | fresh(Realm.path, elems = [operand, ...], fields = {key: operand, ...})
 //!           | species(slot, [indices,] args = [operand, ...], elems = [slot, ...])
 //!           | interned("family", prefix = "..", suffix = "..", fields = {key: operand, ...})

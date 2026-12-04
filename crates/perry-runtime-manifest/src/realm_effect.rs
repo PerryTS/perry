@@ -1033,7 +1033,7 @@ fn effect_shapes(
         )),
         _ => value(slot),
     };
-    fn slots_in<'a>(o: &'a RealmOperand, out: &mut Vec<&'a RealmSlot>) {
+    fn inputs<'a>(o: &'a RealmOperand, out: &mut Vec<&'a RealmSlot>, literals: &mut Vec<usize>) {
         match o {
             RealmOperand::Prim(_)
             | RealmOperand::Str(_)
@@ -1052,34 +1052,39 @@ fn effect_shapes(
                 slots,
                 ..
             } => {
-                elems.iter().for_each(|e| slots_in(e, out));
+                elems.iter().for_each(|e| inputs(e, out, literals));
                 fields
                     .iter().filter_map(RealmFreshField::data)
                     .chain(slots.iter())
-                    .for_each(|f| slots_in(&f.value, out));
+                    .for_each(|f| inputs(&f.value, out, literals));
             }
             RealmOperand::Promise { value, reject } => {
                 value
                     .iter()
                     .chain(reject.iter())
-                    .for_each(|v| slots_in(v, out));
+                    .for_each(|v| inputs(v, out, literals));
             }
             RealmOperand::Species { of, args, elems, .. } => {
                 out.push(of);
-                args.iter().for_each(|a| slots_in(a, out));
+                args.iter().for_each(|a| inputs(a, out, literals));
                 out.extend(elems.iter());
             }
-            RealmOperand::Array { items: members, .. } | RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().for_each(|m| slots_in(m, out)),
+            RealmOperand::Array { site, items } => {
+                literals.push(*site);
+                items.iter().for_each(|item| inputs(item, out, literals));
+            }
+            RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().for_each(|m| inputs(m, out, literals)),
             RealmOperand::Is { slot, .. } => out.push(slot),
             // An argument: an input of the call, as `arg(i)` always is.
             RealmOperand::FreshByTag { .. } | RealmOperand::Global => {}
             RealmOperand::Spread(slot) => out.push(slot),
         }
     }
-    let operand = |o: &RealmOperand| {
+    let mut literals = Vec::new();
+    let operand = |o: &RealmOperand, literals: &mut Vec<usize>| {
         o.validate(at, names)?;
         let mut slots = Vec::new();
-        slots_in(o, &mut slots);
+        inputs(o, &mut slots, literals);
         slots.into_iter().try_for_each(value)
     };
     let mut previous_calls = 0usize;
@@ -1144,7 +1149,7 @@ fn effect_shapes(
                     RealmOperand::Slot(s) if later && s.root == RealmSlotRoot::Result => {
                         s.validate(at)?
                     }
-                    _ => operand(this)?,
+                    _ => operand(this, &mut literals)?,
                 }
 
                 // A callback may be handed the result or what it holds
@@ -1168,7 +1173,7 @@ fn effect_shapes(
                 args.iter().try_for_each(|a| {
                     a.validate(at, names)?;
                     let mut slots = Vec::new();
-                    slots_in(a, &mut slots);
+                    inputs(a, &mut slots, &mut literals);
                     slots.into_iter().try_for_each(|s| match s.root {
                         RealmSlotRoot::Result => s.validate(at),
                         _ => value(s),
@@ -1184,7 +1189,7 @@ fn effect_shapes(
                 // same path returns again).
                 match src {
                     RealmOperand::Slot(s) if s.root == RealmSlotRoot::Result && s.steps.is_empty() => s.validate(at)?,
-                    other => operand(other)?,
+                    other => operand(other, &mut literals)?,
                 }
                 // Into the object an earlier `constructs` (or call) made
                 // (the parser's [[Set]]s on node's constructed request).
@@ -1223,7 +1228,7 @@ fn effect_shapes(
                     ));
                 }
             }
-            RealmEffect::Returns(value) | RealmEffect::Throws(value) => operand(value)?,
+            RealmEffect::Returns(value) | RealmEffect::Throws(value) => operand(value, &mut literals)?,
             RealmEffect::Escapes(slot) => not_result(slot)?,
             RealmEffect::StoresBytes(slot) => not_result(slot)?,
             // A constructor can compare a field of the object it is building.
@@ -1240,6 +1245,10 @@ fn effect_shapes(
             RealmEffect::AsyncResource(slot) => slot.validate(at)?,
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
+    }
+    literals.sort_unstable();
+    if literals.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(format!("{at}: two array literals have the same declaration site"));
     }
     Ok(())
 }
@@ -1461,6 +1470,22 @@ fn no_keys(keys: &Cow<'static, [Cow<'static, str>]>) -> bool {
 #[cfg(test)]
 mod operand_tests {
     use super::*;
+
+    #[test]
+    fn bound_reads_must_precede_their_uses_and_array_sites_are_distinct() {
+        let local = |i| RealmSlot { root: RealmSlotRoot::Local(i), steps: Cow::Borrowed(&[]) };
+        let get = RealmEffect::GetOnce(RealmSlot {
+            root: RealmSlotRoot::This,
+            steps: vec![RealmSlotStep::Field("list".into())].into(),
+        });
+        let result = |i| RealmEffect::Returns(RealmOperand::Slot(local(i)));
+        assert!(validate_effects("f", &[get.clone(), result(0)], &|_| true).is_ok());
+        assert!(validate_effects("f", &[result(0), get.clone()], &|_| true).is_err());
+        assert!(validate_effects("f", &[get, result(1)], &|_| true).is_err());
+        let array = RealmOperand::Array { site: 2, items: Cow::Borrowed(&[]) };
+        let nested = RealmOperand::Array { site: 2, items: vec![array].into() };
+        assert!(validate_effects("f", &[RealmEffect::Returns(nested)], &|_| true).is_err());
+    }
 
     #[test]
     fn identity_names_an_input_of_the_call() {
