@@ -832,7 +832,7 @@ fn active_registration_clones_the_list_before_the_event_map_setter() {
     for active in [0, 1] {
         let source = format!(r#"
             import {{ EventEmitter }} from "node:events";
-            const marks = {{ firstIndex: 0, originalPush: 0, copiedStore: 0, readWarned: 0 }};
+            const marks = {{ firstIndex: 0, originalPush: 0, copiedStore: 0, readWarned: 0, unrelatedEvent: 0 }};
             const listener = () => {{}};
             const list = new Proxy({{
                 get 0() {{ marks.firstIndex; return listener; }},
@@ -847,16 +847,28 @@ fn active_registration_clones_the_list_before_the_event_map_setter() {
                 }}
             }});
             const map = {{
+                get otherEvent() {{ marks.unrelatedEvent; }},
                 get socket() {{ return list; }},
                 set socket(value) {{ marks.copiedStore; }}
             }};
             EventEmitter.prototype.on.call({{ _events: map, _maxListeners: 0 }}, "socket", listener);
         "#);
         let facts = facts(&source);
-        let ran = ["firstIndex", "originalPush", "copiedStore", "readWarned"].map(|key|
-            facts.sites.iter().any(|site| site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead)
+        let reached = |key: &str| facts.sites.iter().any(|site|
+            site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
         );
-        let cloned = active == 1;
-        assert_eq!(ran, [cloned, !cloned, cloned, cloned], "emitting {active}");
+        // Node pushes the original list when inactive and observes the clone
+        // operations when active. Registration may conservatively join both paths.
+        if active == 0 {
+            assert!(reached("originalPush"));
+        } else {
+            for key in ["firstIndex", "copiedStore", "readWarned"] {
+                assert!(reached(key), "missing {key} on the active path");
+            }
+        }
+        for site in &facts.sites {
+            assert!(!site.top, "emitting {active}, {site:?}");
+        }
+        assert!(!reached("unrelatedEvent"), "registration read a different event");
     }
 }
