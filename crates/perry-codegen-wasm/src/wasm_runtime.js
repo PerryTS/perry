@@ -2241,6 +2241,121 @@ const __GeneratorPrototype = Object.create(
   },
 );
 
+// A lowered async generator drives its step closure, which takes `(arg, op)` (op 0 next,
+// 1 throw, 2 return) and ends by awaiting a value, with an iterator result, or by
+// rejecting; the bridge it ends through leaves which one here. Requests are served one
+// at a time, in order, and each host `await` below is one of the generator's own.
+const __asyncGenerators = new WeakMap();
+const __STEP_AWAIT = 1, __STEP_REJECT = 2;
+let __asyncStepEnd = 0;
+let __asyncStepError;
+let __inAsyncStep = false;
+async function __asyncGeneratorServe(gen) {
+  gen.active = true;
+  while (gen.queue.length > 0) {
+    const request = gen.queue.shift();
+    let { op, arg } = request;
+    if (op === 2) {
+      try { arg = await arg; } catch (error) { op = 1; arg = error; }
+    }
+    if (gen.completed) {
+      if (op === 1) request.reject(arg);
+      else request.resolve({ value: op === 2 ? arg : undefined, done: true });
+      continue;
+    }
+    for (;;) {
+      let result;
+      const outerStep = __inAsyncStep;
+      __asyncStepEnd = 0;
+      __inAsyncStep = true;
+      try {
+        const fn = wasmInstance.exports.__indirect_function_table.get(gen.step.funcIdx | 0);
+        const args = [arg, op === 2 ? op : op === 1].map(__jsValueToBits);
+        result = __bitsToJsValue(__invokeWasmCallback(fn, ...gen.step.captures, ...args));
+      } catch (error) {
+        __asyncStepEnd = __STEP_REJECT;
+        __asyncStepError = error;
+      } finally {
+        __inAsyncStep = outerStep;
+      }
+      if (__asyncStepEnd === __STEP_AWAIT) {
+        try { arg = await result; op = 0; } catch (error) { arg = error; op = 1; }
+        continue;
+      }
+      if (__asyncStepEnd === __STEP_REJECT) {
+        gen.completed = true;
+        request.reject(__asyncStepError);
+      } else {
+        gen.completed = result.done;
+        request.resolve(result);
+      }
+      break;
+    }
+  }
+  gen.active = false;
+}
+function __asyncGeneratorRequest(receiver, op, arg, method) {
+  const gen = __asyncGenerators.get(receiver);
+  return new Promise((resolve, reject) => {
+    if (!gen) throw new TypeError(`AsyncGenerator.prototype.${method} called on incompatible receiver`);
+    gen.queue.push({ op, arg, resolve, reject });
+    if (!gen.active) __asyncGeneratorServe(gen);
+  });
+}
+const __AsyncGeneratorPrototype = Object.create(
+  Object.getPrototypeOf(Object.getPrototypeOf((async function* () {}).prototype)),
+  {
+    next: { value(v) { return __asyncGeneratorRequest(this, 0, v, "next"); }, writable: true, configurable: true },
+    return: { value(v) { return __asyncGeneratorRequest(this, 2, v, "return"); }, writable: true, configurable: true },
+    throw: { value(e) { return __asyncGeneratorRequest(this, 1, e, "throw"); }, writable: true, configurable: true },
+    [Symbol.toStringTag]: { value: "AsyncGenerator", configurable: true },
+  },
+);
+// What `for await` and `yield*` in an async generator walk for a value with no
+// `Symbol.asyncIterator`: its sync iterator, each value awaited.
+class __AsyncFromSyncIterator {
+  #iter;
+  #next;
+  constructor(iter) {
+    this.#iter = iter;
+    this.#next = iter.next;
+  }
+  async #settle(method, args, closes) {
+    const result = __memDispatch.rt_iteratorResultValidate(__callIteratorMethod(method, this.#iter, args));
+    const done = Boolean(result.done);
+    const value = result.value;
+    try {
+      return { value: await value, done };
+    } catch (error) {
+      if (closes && !done) { try { __iteratorClose(this.#iter); } catch (_) {} }
+      throw error;
+    }
+  }
+  next(...args) { return this.#settle(this.#next, args, true); }
+  return(...args) {
+    let method;
+    try { method = this.#iter.return; } catch (error) { return Promise.reject(error); }
+    if (method === undefined || method === null) return Promise.resolve({ value: args[0], done: true });
+    return this.#settle(method, args, false);
+  }
+  throw(...args) {
+    try {
+      const method = this.#iter.throw;
+      if (method !== undefined && method !== null) return this.#settle(method, args, true);
+      __iteratorClose(this.#iter);
+      throw new TypeError("The iterator does not provide a 'throw' method");
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+}
+// The host methods that hand their arguments on to compiled code.
+const __programArgFns = new Set([__GeneratorPrototype, __AsyncGeneratorPrototype, __AsyncFromSyncIterator.prototype]
+  .flatMap((proto) => [proto.next, proto.return, proto.throw]));
+function __callIteratorMethod(method, receiver, args) {
+  return __jsMethodInvoke({ r: receiver, m: __typeOf(method), f: method }, args);
+}
+
 // The `__perry_runtime` iterator-record intrinsics the HIR lowers for...of and array
 // destructuring to (perry-hir/src/iterator_record.rs). `iteratorStep` returns `done`
 // and leaves the value for the `iteratorStepOutput()` read emitted right after it.
@@ -2267,8 +2382,8 @@ function __isObject(v) {
 function __iteratorClose(iter) {
   const ret = iter.return;
   if (ret === undefined || ret === null) return;
-  if (typeof ret !== "function") throw new TypeError(`${String(ret)} is not a function`);
-  const result = __reflectApply(ret, iter, []);
+  if (__typeOf(ret) !== "function") throw new TypeError(`${String(ret)} is not a function`);
+  const result = __callIteratorMethod(ret, iter, []);
   if (!__isObject(result)) throw new TypeError(`Iterator result ${String(result)} is not an object`);
 }
 function __iteratorStep(iter, next, read) {
@@ -2340,6 +2455,25 @@ const __memDispatch = {
   },
   rt_getIterator: (v) => v !== null && v !== undefined && typeof v[Symbol.iterator] === "function"
     ? v[Symbol.iterator]() : v,
+  rt_getAsyncIterator: (v) => {
+    const own = v?.[Symbol.asyncIterator];
+    const isAsync = own !== undefined && own !== null;
+    const method = isAsync ? own : v?.[Symbol.iterator];
+    if (__typeOf(method) !== "function") throw new TypeError(`${__typeOf(v)} is not async iterable`);
+    const iter = __callIteratorMethod(method, v, []);
+    if (!__isObject(iter)) throw new TypeError(`Result of the ${isAsync ? "Symbol.asyncIterator" : "Symbol.iterator"} method is not an object`);
+    return isAsync ? iter : new __AsyncFromSyncIterator(iter);
+  },
+  rt_iteratorResultValidate: (v) => {
+    // An awaited result is never a promise or another thenable: where the body cannot
+    // suspend, or the host cannot call a compiled `then`, the loop would read `done` off
+    // the thenable itself and never end.
+    const then = __isObject(v) ? v.then : undefined;
+    if (v instanceof Promise || typeof then === "function") throw new TypeError("for await needs an async function declaration or an async generator on the web target");
+    if (__isPerryClosure(then)) throw new TypeError("for await cannot await a thenable object that is not a promise on the web target");
+    if (!__isObject(v)) throw new TypeError(`Iterator result ${String(v)} is not an object`);
+    return v;
+  },
   rt_iterableToArray: (v) => __iterableToArray(v),
   rt_arrayIterationPatched: () => __arrayIterationPatched(),
   rt_requireObjectCoercible: (v) => {
@@ -2350,6 +2484,20 @@ const __memDispatch = {
     const gen = Object.create(__GeneratorPrototype);
     __generatorRecords.set(gen, { record, nextOnly: paramCount === 1 });
     return gen;
+  },
+  async_generator_new: (step) => {
+    const gen = Object.create(__AsyncGeneratorPrototype);
+    __asyncGenerators.set(gen, { step, queue: [], active: false, completed: false });
+    return gen;
+  },
+  async_generator_await: (value) => { __asyncStepEnd = __STEP_AWAIT; return value; },
+  async_generator_done: (result) => { __asyncStepEnd = 0; return result; },
+  async_generator_reject: (error) => {
+    __asyncStepEnd = __STEP_REJECT;
+    __asyncStepError = error;
+    const rejected = Promise.reject(error);
+    rejected.catch(() => {});
+    return rejected;
   },
   // A cell holds a local that closures capture and mutate, so all of them share it.
   box_new: (value) => ({ value }),
@@ -3658,7 +3806,14 @@ const __memDispatch = {
     });
     return newP;
   },
-  await_promise: (val) => val,
+  await_promise: (val) => {
+    // Only a lowered `yield*` that forwards `return` or `throw` awaits inside a step, which
+    // cannot suspend there; running on would take the promise for its result.
+    if (__inAsyncStep && val instanceof Promise) {
+      throw new TypeError("yield* cannot forward return() or throw() to an async delegate on the web target");
+    }
+    return val;
+  },
 
   // === perry/thread — Web Worker parallelism ===
   thread_parallel_map: (array, closure) => {
@@ -6786,6 +6941,7 @@ const __intrinsicApply = Function.prototype.apply;
 // The arguments of a host function; a property key argument goes through `__hostKey`. Only
 // the first `callbacks` arguments are callbacks the host calls.
 function __hostArgs(fn, args, receiver, callbacks = args.length) {
+  if (__programArgFns.has(fn) || (fn === __intrinsicCall && __programArgFns.has(receiver))) return args;
   const hostArgs = args.map((a, i) => i < callbacks ? __hostCallback(a) : a);
   if (__hostKeyFns.has(fn)) hostArgs[0] = __hostKey(args[0]);
   else if (__hostKeyFns.has(receiver)) {
@@ -6831,6 +6987,10 @@ function __toLength(v) {
   const n = Math.trunc(Number(v)) || 0;
   return n <= 0 ? 0 : Math.min(n, Number.MAX_SAFE_INTEGER);
 }
+function __listFromArrayLike(list) {
+  if (!__isObject(list)) throw new TypeError('CreateListFromArrayLike called on non-object');
+  return Array.from({ length: __toLength(list.length) }, (_, i) => list[i]);
+}
 function __closureReceiverCheck(fn, method) {
   if (!__isPerryClosure(fn)) {
     throw new TypeError(`Function.prototype.${method} called on a value that is not a function`);
@@ -6852,10 +7012,7 @@ for (const [key, value] of Object.entries({
   },
   apply(thisArg, list) {
     __closureReceiverCheck(this, 'apply');
-    if (list !== null && list !== undefined && typeof list !== 'object' && typeof list !== 'function') {
-      throw new TypeError('CreateListFromArrayLike called on non-object');
-    }
-    return __callClosureMethod(this, thisArg, list == null ? [] : Array.from({ length: __toLength(list.length) }, (_, i) => list[i]));
+    return __callClosureMethod(this, thisArg, list == null ? [] : __listFromArrayLike(list));
   },
   // There is no source text to give back: a native function's form, with the name.
   toString() {
