@@ -181,9 +181,18 @@ pub(crate) fn construct_layout(identity: &str) -> Option<ConstructLayout> {
         let RealmEffect::Returns(o) = fx else {
             continue;
         };
-        let own: Vec<&'static str> = match o {
-            RealmOperand::Fresh { fields, .. } => fields.iter().map(|f| f.key.as_ref()).collect(),
-            _ => Vec::new(),
+        let (own, sure): (Vec<&'static str>, Vec<&'static str>) = match o {
+            RealmOperand::Fresh {
+                fields, optional, ..
+            } => (
+                fields.iter().map(|f| f.key.as_ref()).collect(),
+                fields
+                    .iter()
+                    .map(|f| f.key.as_ref())
+                    .filter(|k| !optional.iter().any(|o| o == k))
+                    .collect(),
+            ),
+            _ => (Vec::new(), Vec::new()),
         };
         for k in &own {
             if !keys.contains(k) {
@@ -191,8 +200,8 @@ pub(crate) fn construct_layout(identity: &str) -> Option<ConstructLayout> {
             }
         }
         definite = Some(match definite {
-            None => own,
-            Some(d) => d.into_iter().filter(|k| own.contains(k)).collect(),
+            None => sure,
+            Some(d) => d.into_iter().filter(|k| sure.contains(k)).collect(),
         });
     }
     Some(ConstructLayout {
@@ -639,6 +648,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                 elems,
                 fields,
                 slots,
+                ..
             } => {
                 (match (&proto[..], elems.is_empty(), fields.is_empty()) {
                     (_, true, true) => true,
@@ -1093,8 +1103,9 @@ impl Run {
                 elems,
                 fields,
                 slots,
+                optional,
             } => {
-                let out = self.fresh(m, proto, elems, fields, false);
+                let out = self.fresh(m, proto, elems, fields, optional, false);
                 self.slots(m, out, slots);
                 let n = m.node_l("native-fresh");
                 m.add_tok(n, out);
@@ -1153,7 +1164,7 @@ impl Run {
             RealmOperand::FreshByTag { arg, relation } => {
                 let out = m.node_l("native-fresh");
                 for p in crate::host::effects::tag_protos(m, self.call, *arg, relation) {
-                    let t = self.fresh(m, &Cow::Borrowed(p), &[], &[], false);
+                    let t = self.fresh(m, &Cow::Borrowed(p), &[], &[], &[], false);
                     m.add_tok(out, t);
                 }
                 out
@@ -1209,6 +1220,7 @@ impl Run {
         proto: &Cow<'static, str>,
         elems: &[RealmOperand],
         fields: &[RealmField],
+        optional: &[Cow<'static, str>],
         result: bool,
     ) -> Tok {
         // `own`: an object of the realm prototype itself (no hand model
@@ -1271,15 +1283,22 @@ impl Run {
         // The birth defines its fields as own data properties
         // (CreateDataProperty, as a literal's), before any program code
         // sees the object: definite birth keys of the template, kept only
-        // where every declared birth of the template defines them.
+        // where every declared birth of the template defines them. An
+        // optional key (`born(..)`: a layout key the birth leaves a hole) is
+        // a birth key, never definite.
         if let (true, Some(tm)) = (own, m.tmpl_of(out)) {
             let keys: Vec<Atom> = fields.iter().map(|f| m.atom(&f.key)).collect();
+            let sure: Vec<Atom> = fields
+                .iter()
+                .filter(|f| !optional.iter().any(|o| *o == f.key))
+                .map(|f| m.atom(&f.key))
+                .collect();
             let first = m.realm_born.insert(tm);
             let tp = &mut m.tmpls[tm as usize];
             if first {
-                tp.definite = keys.clone();
+                tp.definite = sure;
             } else {
-                tp.definite.retain(|a| keys.contains(a));
+                tp.definite.retain(|a| sure.contains(a));
             }
             for a in keys {
                 if !tp.birth_keys.contains(&a) {
@@ -1491,8 +1510,9 @@ impl Run {
                 elems,
                 fields,
                 slots,
+                optional,
             } => {
-                let out = self.fresh(m, proto, elems, fields, true);
+                let out = self.fresh(m, proto, elems, fields, optional, true);
                 self.slots(m, out, slots);
                 ret_tok(m, self.call, out);
             }
@@ -1523,7 +1543,7 @@ impl Run {
             }
             RealmOperand::FreshByTag { arg, relation } => {
                 for p in crate::host::effects::tag_protos(m, self.call, *arg, relation) {
-                    let t = self.fresh(m, &Cow::Borrowed(p), &[], &[], true);
+                    let t = self.fresh(m, &Cow::Borrowed(p), &[], &[], &[], true);
                     ret_tok(m, self.call, t);
                 }
             }
@@ -1567,7 +1587,7 @@ impl Run {
                         m.arr_copy_len(out, t);
                         out
                     }
-                    None => self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], true),
+                    None => self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], &[], true),
                 };
                 if let Some(t) = self.t {
                     let args = args.iter().map(|a| self.operand(m, a)).collect();

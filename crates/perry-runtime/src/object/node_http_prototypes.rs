@@ -22,6 +22,8 @@
 use crate::closure::ClosureHeader;
 use crate::codegen_abi::LayoutWord;
 use crate::object::runtime_layouts as layouts;
+use crate::object::runtime_layouts::INCOMING_MESSAGE as im;
+use crate::object::slot_value::{Arg, Bool, LayoutKey, Null, Num, Obj, Or, SlotValue, Str};
 use crate::object::ObjectHeader;
 use crate::value::JSValue;
 
@@ -749,18 +751,23 @@ fn message_header_view(receiver: f64, view: HeaderView) -> f64 {
     }
     let dst = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
     if incoming_field(this.get_nanbox_f64(), view.slot()).is_some() {
-        incoming_set(
-            this.get_nanbox_f64(),
-            view.slot(),
-            b"",
-            dst.get_nanbox_f64(),
-        );
+        let v = Or::B(Obj::of(dst.get_nanbox_f64()));
+        match view {
+            HeaderView::Headers => {
+                incoming_set::<im::NP_SYMBOL_K_HEADERS>(this.get_nanbox_f64(), b"", v)
+            }
+            HeaderView::Trailers => {
+                incoming_set::<im::NP_SYMBOL_K_TRAILERS>(this.get_nanbox_f64(), b"", v)
+            }
+        }
     } else {
+        // The same value as the slot's type, by its symbol.
+        let v: <im::NP_SYMBOL_K_HEADERS as LayoutKey>::Value = Or::B(Obj::of(dst.get_nanbox_f64()));
         unsafe {
             crate::symbol::js_object_set_symbol_property(
                 this.get_nanbox_f64(),
                 layouts::runtime_symbol_value(view.symbol()),
-                dst.get_nanbox_f64(),
+                v.bits(),
             )
         };
     }
@@ -1079,17 +1086,16 @@ unsafe fn incoming_init(
             crate::string::js_string_from_bytes(b"".as_ptr(), 0),
         )),
     };
-    let null = f64::from_bits(crate::value::TAG_NULL);
-    let f = bool_value(false);
+    // Each value has its key's declared type (`im::*`, `slot_value`).
     let (major, minor, version, method, count) = match parsed {
         Some(p) if one_pass => (
-            p.major,
-            p.minor,
-            p.version.get_nanbox_f64(),
-            p.method.get_nanbox_f64(),
+            Or::A(Num(p.major)),
+            Or::A(Num(p.minor)),
+            Or::A(Str::of(p.version.get_nanbox_f64())),
+            Or::A(Str::of(p.method.get_nanbox_f64())),
             p.count,
         ),
-        _ => (null, null, null, null, 0.0),
+        _ => (Or::B(Null), Or::B(Null), Or::B(Null), Or::B(Null), 0.0),
     };
     // The stores below run in the layout's key order, from `socket` on, and
     // the one later key (`_eventsCount`, the first listener's) is absent:
@@ -1144,52 +1150,45 @@ unsafe fn incoming_init(
             crate::symbol::js_object_set_symbol_property(this.get_nanbox_f64(), symbol, value);
         }
     };
-    put(s::SOCKET, b"socket", socket.get_nanbox_f64());
-    put(s::HTTP_VERSION_MAJOR, b"httpVersionMajor", major);
-    put(s::HTTP_VERSION_MINOR, b"httpVersionMinor", minor);
-    put(s::HTTP_VERSION, b"httpVersion", version);
-    put(s::COMPLETE, b"complete", f);
-    put(s::RAW_HEADERS, b"rawHeaders", raw_headers.get_nanbox_f64());
-    put(
-        s::RAW_TRAILERS,
-        b"rawTrailers",
-        raw_trailers.get_nanbox_f64(),
-    );
-    put(s::JOIN_DUPLICATE_HEADERS, b"joinDuplicateHeaders", f);
-    put(s::ABORTED, b"aborted", f);
-    put(s::UPGRADE, b"upgrade", null);
-    put(s::URL, b"url", url.get_nanbox_f64());
-    put(s::METHOD, b"method", method);
-    put(s::STATUS_CODE, b"statusCode", null);
-    put(s::STATUS_MESSAGE, b"statusMessage", null);
-    put(s::CLIENT, b"client", socket.get_nanbox_f64());
-    put(s::CONSUMING, b"_consuming", f);
-    put(s::DUMPED, b"_dumped", f);
-    use layouts as p;
-    put_symbol(s::K_HEADERS, &p::NP_SYMBOL_K_HEADERS, null);
-    put_symbol(s::K_HEADERS_COUNT, &p::NP_SYMBOL_K_HEADERS_COUNT, count);
-    put_symbol(s::K_TRAILERS, &p::NP_SYMBOL_K_TRAILERS, null);
-    put_symbol(s::K_TRAILERS_COUNT, &p::NP_SYMBOL_K_TRAILERS_COUNT, 0.0);
-    put_symbol(
-        s::K_ABORT_CONTROLLER,
-        &p::NP_SYMBOL_K_ABORT_CONTROLLER,
-        null,
-    );
-    put_symbol(
-        s::K_ABORT_SIGNAL_SOCKET,
-        &p::NP_SYMBOL_K_ABORT_SIGNAL_SOCKET,
-        null,
-    );
-    put_symbol(
-        s::K_ABORT_SIGNAL_LISTENER,
-        &p::NP_SYMBOL_K_ABORT_SIGNAL_LISTENER,
-        null,
-    );
-    put_symbol(
-        s::K_ABORT_SIGNAL_DETACHED,
-        &p::NP_SYMBOL_K_ABORT_SIGNAL_DETACHED,
-        f,
-    );
+    // The typed writers: key `K`'s slot, its name, a value of its type.
+    macro_rules! put {
+        ($k:ident, $name:expr, $v:expr) => {{
+            let v: <im::$k as LayoutKey>::Value = $v;
+            put(<im::$k as LayoutKey>::SLOT, $name, v.bits())
+        }};
+    }
+    macro_rules! put_symbol {
+        ($k:ident, $v:expr) => {{
+            let v: <im::$k as LayoutKey>::Value = $v;
+            put_symbol(<im::$k as LayoutKey>::SLOT, &layouts::$k, v.bits())
+        }};
+    }
+    let f = || Bool(false);
+    put!(NP_ATOM_SOCKET, b"socket", Arg::of(socket.get_nanbox_f64()));
+    put!(HI_ATOM_HTTP_VERSION_MAJOR, b"httpVersionMajor", major);
+    put!(HI_ATOM_HTTP_VERSION_MINOR, b"httpVersionMinor", minor);
+    put!(HI_ATOM_HTTP_VERSION, b"httpVersion", version);
+    put!(HI_ATOM_COMPLETE, b"complete", f());
+    put!(HI_ATOM_RAW_HEADERS, b"rawHeaders", Obj::of(raw_headers.get_nanbox_f64()));
+    put!(HI_ATOM_RAW_TRAILERS, b"rawTrailers", Obj::of(raw_trailers.get_nanbox_f64()));
+    put!(HI_ATOM_JOIN_DUPLICATE_HEADERS, b"joinDuplicateHeaders", f());
+    put!(HI_ATOM_ABORTED, b"aborted", f());
+    put!(HI_ATOM_UPGRADE, b"upgrade", Or::A(Null));
+    put!(HI_ATOM_URL, b"url", Str::of(url.get_nanbox_f64()));
+    put!(HI_ATOM_METHOD, b"method", method);
+    put!(NP_ATOM_STATUS_CODE, b"statusCode", Or::B(Null));
+    put!(NP_ATOM_STATUS_MESSAGE, b"statusMessage", Or::B(Null));
+    put!(HI_ATOM_CLIENT, b"client", Arg::of(socket.get_nanbox_f64()));
+    put!(HI_ATOM_U_CONSUMING, b"_consuming", f());
+    put!(HI_ATOM_U_DUMPED, b"_dumped", f());
+    put_symbol!(NP_SYMBOL_K_HEADERS, Or::A(Null));
+    put_symbol!(NP_SYMBOL_K_HEADERS_COUNT, Num(count));
+    put_symbol!(NP_SYMBOL_K_TRAILERS, Or::A(Null));
+    put_symbol!(NP_SYMBOL_K_TRAILERS_COUNT, Num(0.0));
+    put_symbol!(NP_SYMBOL_K_ABORT_CONTROLLER, Or::A(Null));
+    put_symbol!(NP_SYMBOL_K_ABORT_SIGNAL_SOCKET, Null);
+    put_symbol!(NP_SYMBOL_K_ABORT_SIGNAL_LISTENER, Null);
+    put_symbol!(NP_SYMBOL_K_ABORT_SIGNAL_DETACHED, f());
     one_pass
 }
 
@@ -1225,9 +1224,11 @@ fn incoming_field(receiver: f64, slot: u32) -> Option<f64> {
     }
 }
 
-/// Store `value` as `name` (slot `slot`) of a request: a present data key of
-/// its layout is one slot store, anything else the ordinary [[Set]].
-fn incoming_set(receiver: f64, slot: u32, name: &'static [u8], value: f64) {
+/// Store `value` as `name` (key `K` of the request layout) of a request: a
+/// present data key of its layout is one slot store, anything else the
+/// ordinary [[Set]]. The value has the key's declared type.
+pub(crate) fn incoming_set<K: LayoutKey>(receiver: f64, name: &'static [u8], value: K::Value) {
+    let (slot, value) = (K::SLOT, value.bits());
     if incoming_field(receiver, slot).is_some() {
         let obj = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)
             .expect("a live request");
@@ -1570,27 +1571,46 @@ pub unsafe extern "C" fn js_node_http_incoming_message_birth(
     if incoming_init(&obj, &socket, Some(&parsed)) {
         return obj.get_nanbox_f64();
     }
-    let put = |slot: u32, name: &'static [u8], value: f64| {
-        incoming_set(obj.get_nanbox_f64(), slot, name, value);
-    };
-    put(s::HTTP_VERSION_MAJOR, b"httpVersionMajor", major);
-    put(s::HTTP_VERSION_MINOR, b"httpVersionMinor", minor);
-    put(s::HTTP_VERSION, b"httpVersion", version.get_nanbox_f64());
-    put(s::URL, b"url", url.get_nanbox_f64());
-    put(s::METHOD, b"method", method.get_nanbox_f64());
+    let o = obj.get_nanbox_f64();
+    incoming_set::<im::HI_ATOM_HTTP_VERSION_MAJOR>(o, b"httpVersionMajor", Or::A(Num(major)));
+    incoming_set::<im::HI_ATOM_HTTP_VERSION_MINOR>(o, b"httpVersionMinor", Or::A(Num(minor)));
+    incoming_set::<im::HI_ATOM_HTTP_VERSION>(o, b"httpVersion", Or::A(Str::of(version.get_nanbox_f64())));
+    incoming_set::<im::HI_ATOM_URL>(o, b"url", Str::of(url.get_nanbox_f64()));
+    incoming_set::<im::HI_ATOM_METHOD>(o, b"method", Or::A(Str::of(method.get_nanbox_f64())));
     if count > 0.0 {
-        put(s::RAW_HEADERS, b"rawHeaders", raw.get_nanbox_f64());
+        incoming_set::<im::HI_ATOM_RAW_HEADERS>(o, b"rawHeaders", Obj::of(raw.get_nanbox_f64()));
         if incoming_field(obj.get_nanbox_f64(), s::K_HEADERS_COUNT).is_some() {
-            incoming_set(obj.get_nanbox_f64(), s::K_HEADERS_COUNT, b"", count);
+            incoming_set::<im::NP_SYMBOL_K_HEADERS_COUNT>(obj.get_nanbox_f64(), b"", Num(count));
         } else {
+            let v: <im::NP_SYMBOL_K_HEADERS_COUNT as LayoutKey>::Value = Num(count);
             crate::symbol::js_object_set_symbol_property(
                 obj.get_nanbox_f64(),
                 layouts::runtime_symbol_value(&layouts::NP_SYMBOL_K_HEADERS_COUNT),
-                count,
+                v.bits(),
             );
         }
     }
     obj.get_nanbox_f64()
+}
+
+/// The parser's `this.complete = true` at the message's end, by the typed
+/// writer of the request layout (the http extension's).
+///
+/// # Safety
+/// FFI entry: `this` is a live JS value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_incoming_message_set_complete(this: f64) {
+    incoming_set::<im::HI_ATOM_COMPLETE>(this, b"complete", Bool(true));
+}
+
+/// `_dump`'s `this._dumped = true`, by the typed writer (the http
+/// extension's).
+///
+/// # Safety
+/// FFI entry: `this` is a live JS value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_incoming_message_set_dumped(this: f64) {
+    incoming_set::<im::HI_ATOM_U_DUMPED>(this, b"_dumped", Bool(true));
 }
 
 /// node's `IncomingMessage.prototype.signal` getter: `this[kAbortController]`,
@@ -1611,22 +1631,13 @@ fn message_signal(receiver: f64) -> f64 {
     if crate::value::js_is_truthy(controller) == 0 {
         controller = boxed(unsafe { js_abort_controller_new() });
         let c = scope.root_nanbox_f64(controller);
+        let v: <im::NP_SYMBOL_K_ABORT_CONTROLLER as LayoutKey>::Value =
+            Or::B(Obj::of(c.get_nanbox_f64()));
         if incoming_field(this.get_nanbox_f64(), s::K_ABORT_CONTROLLER).is_some() {
-            incoming_set(
-                this.get_nanbox_f64(),
-                s::K_ABORT_CONTROLLER,
-                b"",
-                c.get_nanbox_f64(),
-            );
+            incoming_set::<im::NP_SYMBOL_K_ABORT_CONTROLLER>(this.get_nanbox_f64(), b"", v);
         } else {
             let key = layouts::runtime_symbol_value(&layouts::NP_SYMBOL_K_ABORT_CONTROLLER);
-            unsafe {
-                crate::symbol::js_object_set_symbol_property(
-                    this.get_nanbox_f64(),
-                    key,
-                    c.get_nanbox_f64(),
-                )
-            };
+            unsafe { crate::symbol::js_object_set_symbol_property(this.get_nanbox_f64(), key, v.bits()) };
         }
         controller = c.get_nanbox_f64();
     }

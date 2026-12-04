@@ -59,6 +59,11 @@ fn truthy(value: f64) -> bool {
     crate::value::js_is_truthy(value) != 0
 }
 
+// The request layout's keys are written by its typed writer (`slot_value`).
+use crate::object::node_http_prototypes::incoming_set as typed;
+use crate::object::runtime_layouts::INCOMING_MESSAGE as im;
+use crate::object::slot_value::Bool;
+
 fn flag(on: bool) -> f64 {
     f64::from_bits(if on { TAG_TRUE } else { TAG_FALSE })
 }
@@ -117,7 +122,7 @@ pub(crate) fn dump(receiver: f64) {
         if truthy(get(this.get_nanbox_f64(), b"_dumped")) {
             return;
         }
-        set(this.get_nanbox_f64(), b"_dumped", flag(true));
+        typed::<im::HI_ATOM_U_DUMPED>(this.get_nanbox_f64(), b"_dumped", Bool(true));
         call(
             this.get_nanbox_f64(),
             b"removeAllListeners",
@@ -185,7 +190,7 @@ extern "C" fn im_read(
     match pristine(this.get_nanbox_f64()) {
         // SAFETY: a pristine request.
         Some(obj) => unsafe { set_slot(obj, s::CONSUMING, flag(true)) },
-        None => set(this.get_nanbox_f64(), b"_consuming", flag(true)),
+        None => typed::<im::HI_ATOM_U_CONSUMING>(this.get_nanbox_f64(), b"_consuming", Bool(true)),
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -365,7 +370,7 @@ fn abort(receiver: f64) {
     if truthy(get(this.get_nanbox_f64(), b"aborted")) {
         return;
     }
-    set(this.get_nanbox_f64(), b"aborted", flag(true));
+    typed::<im::HI_ATOM_ABORTED>(this.get_nanbox_f64(), b"aborted", Bool(true));
     call(this.get_nanbox_f64(), b"emit", &[event.get_nanbox_f64()]);
 }
 

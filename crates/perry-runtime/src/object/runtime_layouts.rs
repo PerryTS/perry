@@ -162,8 +162,23 @@ macro_rules! runtime_layout {
     (@attrs $attrs:expr_2021) => { $attrs };
     (@slot) => { None };
     (@slot $slot:expr_2021) => { Some($slot) };
-    ($name:ident, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($atom:ident $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
-        runtime_layout!($name, kind = 0, $family, $variant, $proto, [$($atom $(@ $slot)? $(=> $attrs)?),*]);
+    // A typed key (`ATOM: (operand) @ slot`) is a `LayoutKey` of the layout,
+    // named after its atom (a type: the atom's static keeps its value
+    // name); its writers take the declared type (`slot_value`).
+    (@key $atom:ident : $ty:tt @ $slot:expr_2021) => {
+        #[allow(non_camel_case_types)]
+        pub struct $atom {}
+        impl $crate::object::slot_value::LayoutKey for $atom {
+            const SLOT: u32 = $slot;
+            type Value = $crate::object::slot_value::slot_ty! $ty;
+        }
+    };
+    (@key $atom:ident : $ty:tt) => {
+        compile_error!(concat!("typed layout key ", stringify!($atom), " needs its `@ slot`"));
+    };
+    (@key $atom:ident $(@ $slot:expr_2021)?) => {};
+    ($name:ident, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
+        runtime_layout!($name, kind = 0, $family, $variant, $proto, [$($atom $(: $ty)? $(@ $slot)? $(=> $attrs)?),*]);
     };
     // `kind`: the layout's `ShapeObjectKind` code (an ordinary-family kind).
     // The declaration is the one source of the layout's facts. The compiler
@@ -174,10 +189,11 @@ macro_rules! runtime_layout {
     // `<NAME>::desc()`, a weak reference to that symbol. Tests, which link
     // no program, expand the same declaration into a definition of their own
     // (item 10): `image_keys` null, so their births take the heap-list path.
-    ($name:ident, kind = $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($atom:ident $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
+    ($name:ident, kind = $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
         #[allow(non_snake_case)]
         pub mod $name {
             use super::*;
+            $(runtime_layout!(@key $atom $(: $ty)? $(@ $slot)?);)*
             pub(crate) const ATOMS: &[LayoutAtom] = &[$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@attrs $($attrs)?), runtime_layout!(@slot $($slot)?))),*];
             pub const SLOT_COUNT: usize = ATOMS.len();
             /// The layout's fixed native word (`perry_abi::native_layout_word`):
