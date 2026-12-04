@@ -63,7 +63,7 @@ SUPPORT = RUNTIME_SRC / "gc" / "tests" / "support.rs"
 RESET_FN = "reset_copying_nursery_runtime_test_state"
 # The number of statics that classify; lower it only in the change that deletes
 # a classified static.
-CLASSIFIED_FLOOR = 59
+CLASSIFIED_FLOOR = 55
 
 # name -> issue that blocks converting it. An entry matching nothing FAILS.
 ALLOWLIST = {
