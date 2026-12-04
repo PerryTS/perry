@@ -131,11 +131,7 @@ pub(super) fn configure(obj: *mut ObjectHeader, options_arg: f64) {
             }
             v
         }
-        None => throw_type_error(if cfg!(feature = "intl-display-names") {
-            "invalid_argument"
-        } else {
-            "Intl.DisplayNames: options.type is required"
-        }),
+        None => throw_type_error("invalid_argument"),
     };
     let fallback = dn_enum_option(
         current_options.get_nanbox_f64(),
@@ -313,56 +309,38 @@ fn canonical_code(type_: &str, code: &str) -> String {
     match type_ {
         "region" => {
             if !valid_region(code) {
-                #[cfg(feature = "intl-display-names")]
                 throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-display-names"))]
-                throw_range_error(&format!("Invalid region code: {code}"));
             }
             code.to_ascii_uppercase()
         }
         "script" => {
             if code.len() != 4 || !is_alpha(code) {
-                #[cfg(feature = "intl-display-names")]
                 throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-display-names"))]
-                throw_range_error(&format!("Invalid script code: {code}"));
             }
             titlecase_script(code)
         }
         "language" => {
             if !valid_language_id(code) {
-                #[cfg(feature = "intl-display-names")]
                 throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-display-names"))]
-                throw_range_error(&format!("Invalid language code: {code}"));
             }
             canonicalize_language_tag(code).unwrap_or_else(|| code.to_string())
         }
         "currency" => {
             if code.len() != 3 || !is_alpha(code) {
-                #[cfg(feature = "intl-display-names")]
                 throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-display-names"))]
-                throw_range_error(&format!("Invalid currency code: {code}"));
             }
             code.to_ascii_uppercase()
         }
         "calendar" => {
             // V8 maps `gregory`/`ethioaa` to ICU's legacy ids and rejects the legacy spellings.
             if !valid_type_id(code) || code == "gregorian" || code == "ethiopic-amete-alem" {
-                #[cfg(feature = "intl-display-names")]
                 throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-display-names"))]
-                throw_range_error(&format!("Invalid calendar code: {code}"));
             }
             code.to_ascii_lowercase()
         }
         "dateTimeField" => {
             if !DATE_TIME_FIELDS.contains(&code) {
-                #[cfg(feature = "intl-display-names")]
                 throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-display-names"))]
-                throw_range_error(&format!("Invalid dateTimeField code: {code}"));
             }
             code.to_string()
         }
