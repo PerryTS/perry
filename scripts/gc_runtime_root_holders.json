@@ -3216,6 +3216,18 @@
         "why": "A bool recording that this thread loop entered a timers phase; it holds no heap word."
     },
     {
+        "file": "crates/perry-runtime/src/node_stream_event_emitter_capture.rs",
+        "name": "OPTIONS",
+        "verdict": "not_a_gc_pointer",
+        "why": "A test-only count of how often the capture-rejections option getter ran; it holds no heap word."
+    },
+    {
+        "file": "crates/perry-runtime/src/node_stream_constructors/birth_memo.rs",
+        "name": "GETS",
+        "verdict": "not_a_gc_pointer",
+        "why": "A test-only count of how often the read option getter ran; it holds no heap word."
+    },
+    {
       "file": "crates/perry-runtime/src/object/host_mutation.rs",
       "name": "DELETE",
       "verdict": "not_a_gc_pointer",

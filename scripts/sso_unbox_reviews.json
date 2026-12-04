@@ -181,7 +181,7 @@
       "path": "crates/perry-runtime/src/node_stream_event_emitter_shape.rs",
       "function": "shape_set",
       "body_sha256": "fb680ba7b905fcdc16d46e35ae878cd8b3b5f2ef1e7537fc510173ae69db5eae",
-      "claim": "The non-heap key arm uses supplied key bytes to look up its interned atom; a missing atom returns false for the ordinary setter. Inline bytes are not dereferenced as a header. Re-audited 2026-12-03: with_string_bytes still accepts inline strings and the interned lookup still declines on a missing atom; the later changes to the emitter source add birth presets and layout-built wrapper bags only.",
+      "claim": "The non-heap key arm uses supplied key bytes to look up its interned atom; a missing atom returns false for the ordinary setter. Inline bytes are not dereferenced as a header. Re-audited 2026-12-03: with_string_bytes still accepts inline strings and the interned lookup still declines on a missing atom; the later changes to the emitter source add birth presets and layout-built wrapper bags only. Re-audited 2026-12-04: the main merge rewrites stream-event births, the shape-mode symbol and capture defaults; with_string_bytes and the interned lookup are unchanged.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-runtime/src/node_stream_event_emitter.rs"
@@ -191,7 +191,7 @@
       "path": "crates/perry-runtime/src/node_stream_event_emitter_shape.rs",
       "function": "shape_set",
       "body_sha256": "fb680ba7b905fcdc16d46e35ae878cd8b3b5f2ef1e7537fc510173ae69db5eae",
-      "claim": "The non-heap key arm uses supplied key bytes to look up its interned atom; a missing atom returns false for the ordinary setter. Inline bytes are not dereferenced as a header. Re-audited 2026-12-03: with_string_bytes still accepts inline strings and the interned lookup still declines on a missing atom; the later changes to the emitter source add birth presets and layout-built wrapper bags only.",
+      "claim": "The non-heap key arm uses supplied key bytes to look up its interned atom; a missing atom returns false for the ordinary setter. Inline bytes are not dereferenced as a header. Re-audited 2026-12-03: with_string_bytes still accepts inline strings and the interned lookup still declines on a missing atom; the later changes to the emitter source add birth presets and layout-built wrapper bags only. Re-audited 2026-12-04: the main merge rewrites stream-event births, the shape-mode symbol and capture defaults; with_string_bytes and the interned lookup are unchanged.",
       "rule": "heap-tag-only",
       "support_files": [
         "crates/perry-runtime/src/node_stream_event_emitter.rs"
@@ -487,7 +487,7 @@
     }
   ],
   "support_files": {
-    "crates/perry-runtime/src/node_stream_event_emitter.rs": "4ed220160a4e738d94905bcf1200cbfb70a074077ae655d58cb6a8784fa46cc4",
+    "crates/perry-runtime/src/node_stream_event_emitter.rs": "b82cae95c1d148113c1313bf14a47a91c2c5d40ce52e21e39f06b43b3bddc0b7",
     "crates/perry-runtime/src/string/concat.rs": "209ab4e7642b37f2d8b0d9aa9af2402f142479be7eb929367b9eef4f1f4eca43",
     "crates/perry-runtime/src/object/builtin_proto_entries.rs": "c420d6feedf3820ff4933bb91aca114022f7912a24c18c2fe777e0e0a0fca810",
     "crates/perry-runtime/src/object/property_ops/put_value.rs": "8f606f573ef2074d479bfeb468271136e7308b4e2c2f2bb18846960744a3111b",
