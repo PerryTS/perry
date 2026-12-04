@@ -34,6 +34,10 @@ pub(super) use buffers::{typed_array_new, TYPED_ARRAY_CTORS};
 pub(super) use iterator_records::BRIDGES as ITERATOR_RECORD_BRIDGES;
 pub(super) use iterator_records::EAGER as ITERATOR_RECORD_EAGER;
 pub(super) use objects::reflection_bridge;
+pub(super) use url_process_path::{
+    path_export_operands, path_module_bridge, path_namespace_bridge, path_operands,
+    path_win32_bridge,
+};
 
 impl<'a> FuncEmitCtx<'a> {
     pub(super) fn emit_expr(&mut self, func: &mut Function, expr: &Expr) {
