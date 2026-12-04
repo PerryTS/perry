@@ -88,9 +88,9 @@ wasm-discard = []
 # app* and absent from binaries that never use them.
 default = ["full", "regex-engine", "temporal", "url-engine", "intl-namespace", "intl-datetime", "intl-display-names", "diagnostics", "bun-cli-utils", "dyn-eval", "keepalive-anchors", "alloc-mimalloc", "gc-instruments", "hot-diag"]
 # Compile the ~490 `#[used]` keep-alive anchor statics (`KEEP_*`, `keep!`,
-# `K*`/`G*` fn-pointer statics) that pin codegen-facing `#[no_mangle]` entry
+# `K*`/`G*` fn-pointer statics) that pin codegen-facing `#[unsafe(no_mangle)]` entry
 # points so they survive into the staticlib archive. Without these anchors,
-# rustc dead-code-eliminates `#[no_mangle] pub extern "C" fn` symbols that are
+# rustc dead-code-eliminates `#[unsafe(no_mangle)] pub extern "C" fn` symbols that are
 # only called from the program's generated object files (not from within the
 # perry-runtime crate itself), producing an incomplete `libperry_runtime.a`
 # that fails to link with "Undefined symbols" when the codegen emits calls to

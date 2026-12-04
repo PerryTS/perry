@@ -1,6 +1,6 @@
 use super::*;
 
-use std::fs;
+use crate::agent_state::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
@@ -24,7 +24,10 @@ pub(crate) unsafe fn js_fs_truncate_result(
     } else {
         0
     };
-    match fs::OpenOptions::new().write(true).open(&path_str) {
+    match fs::OpenOptions::new()
+        .write(true)
+        .open(crate::agent_state::os_path_str(&path_str))
+    {
         Ok(file) => match file.set_len(len) {
             Ok(()) => Ok(()),
             Err(err) => Err(fs_error(&err, "ftruncate", &path_str)),

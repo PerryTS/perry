@@ -169,7 +169,7 @@ fn optional_suffix_from_header_or_throw(ptr: *const StringHeader) -> String {
 }
 
 pub(crate) fn posix_cwd() -> String {
-    let cwd = std::env::current_dir()
+    let cwd = crate::agent_state::cwd()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     #[cfg(windows)]
@@ -403,7 +403,7 @@ fn normalize_win32_str(input: &str) -> String {
 }
 
 fn posix_cwd_as_win32_path() -> String {
-    std::env::current_dir()
+    crate::agent_state::cwd()
         .map(|cwd| cwd.to_string_lossy().replace('/', "\\"))
         .unwrap_or_else(|_| "\\".to_string())
 }
@@ -1413,7 +1413,7 @@ pub extern "C" fn js_path_win32_format(obj_f64: f64) -> *mut StringHeader {
 }
 
 fn current_dir_as_win32() -> Option<String> {
-    std::env::current_dir()
+    crate::agent_state::cwd()
         .ok()
         .map(|cwd| normalize_win32_str(&cwd.to_string_lossy()))
 }

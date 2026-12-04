@@ -104,6 +104,7 @@ pub mod agent;
 #[cfg(test)]
 mod agent_dispatch_tests;
 pub mod agent_ptrs;
+pub mod agent_state;
 #[cfg(feature = "alloc-census")]
 pub mod alloc_census;
 /// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
@@ -198,6 +199,7 @@ pub(crate) mod eh_walker;
 #[cfg(not(windows))]
 pub(crate) mod eh_unwind_info;
 pub mod embedded;
+pub mod embedded_agent;
 pub mod entry_contracts;
 pub mod error;
 pub mod event_pump;
@@ -1431,7 +1433,7 @@ pub extern "C" fn perry_runtime_widget_init() {
         // Write to stderr (may not be visible on iOS)
         eprintln!("{}", full);
         // Write to a file in the app's Documents directory
-        if let Ok(home) = std::env::var("HOME") {
+        if let Ok(home) = crate::agent_state::env::std_var("HOME") {
             let path = format!("{}/Documents/perry-crash.log", home);
             let _ = std::fs::write(&path, full.as_bytes());
         }

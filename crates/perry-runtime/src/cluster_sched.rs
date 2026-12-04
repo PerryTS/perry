@@ -127,7 +127,7 @@ fn worker_state() -> &'static WorkerState {
 /// non-Windows default). The primary forwards its policy via
 /// `NODE_CLUSTER_SCHED_POLICY` in the worker env.
 pub fn worker_sched_is_rr() -> bool {
-    std::env::var("NODE_CLUSTER_SCHED_POLICY")
+    crate::agent_state::env::std_var("NODE_CLUSTER_SCHED_POLICY")
         .map(|p| p != "none")
         .unwrap_or(true)
 }

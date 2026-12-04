@@ -23,7 +23,7 @@ pub extern "C" fn js_process_chdir(dir_ptr: *const StringHeader) {
         let Ok(target) = std::str::from_utf8(bytes) else {
             return;
         };
-        if let Err(err) = std::env::set_current_dir(target) {
+        if let Err(err) = crate::agent_state::set_cwd(target) {
             throw_chdir_error(&err, target);
         }
     }
@@ -68,9 +68,7 @@ fn chdir_error_errno(code: &str) -> i32 {
 unsafe fn throw_chdir_error(err: &std::io::Error, target: &str) -> ! {
     let code = chdir_error_code(err);
     let desc = chdir_error_description(code);
-    let cwd = std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
+    let cwd = crate::agent_state::cwd_string();
     let message = format!("{code}: {desc}, chdir '{cwd}' -> '{target}'");
     let msg_ptr = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg_ptr, code);

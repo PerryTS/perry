@@ -111,7 +111,7 @@ pub extern "C" fn js_child_process_spawn_background(
                         .and_then(|m| m.get("PATH"))
                         .and_then(|v| v.as_str())
                         .map(str::to_string)
-                        .or_else(|| std::env::var("PATH").ok())
+                        .or_else(|| crate::agent_state::env::std_var("PATH").ok())
                         .unwrap_or_default();
                     super::cp_resolve_program_path(&cmd_str, &path)
                 };

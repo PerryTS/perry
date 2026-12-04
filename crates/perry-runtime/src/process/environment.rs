@@ -1,6 +1,6 @@
 //! Agent-owned native environment state; no managed values cross threads.
 use std::cell::RefCell;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 type Entries = Vec<(String, String)>;
 
@@ -31,8 +31,31 @@ impl Environment {
     }
 }
 
+/// The block of every thread that installed none of its own: the OS block,
+/// or, while this image runs as an embedded program (`agent_state`), the
+/// program's own block from its configuration.
+static IMAGE: RwLock<Option<Arc<Mutex<Entries>>>> = RwLock::new(None);
+
+pub(super) fn install_image(entries: Option<Entries>) {
+    *IMAGE.write().unwrap_or_else(|e| e.into_inner()) = entries.map(|e| Arc::new(Mutex::new(e)));
+}
+
+fn image_default() -> Environment {
+    if !crate::agent_state::active() {
+        return Environment::Os;
+    }
+    IMAGE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map_or(Environment::Os, |entries| Environment::Private(entries.clone()))
+}
+
 pub(super) fn current() -> Environment {
-    CURRENT.with(|current| current.borrow().clone())
+    CURRENT.with(|current| match &*current.borrow() {
+        Environment::Os => image_default(),
+        private => private.clone(),
+    })
 }
 
 pub(super) fn get(name: &str) -> Option<String> {

@@ -785,6 +785,65 @@ fn ensure_win_console_ctrl_handler() {
     }
 }
 
+/// The pending/listener counters of signal `name` on this platform.
+fn agent_signal_slot(name: &str) -> Option<(&'static AtomicUsize, &'static AtomicUsize)> {
+    #[cfg(unix)]
+    {
+        slot_by_name(name).map(|slot| (slot.pending, slot.listeners))
+    }
+    #[cfg(windows)]
+    {
+        win_slot_by_name(name).map(|slot| (slot.pending, slot.listeners))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = name;
+        None
+    }
+}
+
+/// `perry_embedded_agent_signal_v1` and `process.kill(process.pid, sig)` in an
+/// embedded agent: the host is the only signal source (no OS handler is
+/// installed for an agent). A signal with a `process.on` listener is queued
+/// for the agent's loop exactly as an OS signal would be (1); with none it
+/// ends the agent with exit code 1, as the signal would end a process (0);
+/// SIGKILL always ends it. -1: not a signal an agent receives.
+pub(crate) fn deliver_agent_signal(signo: i32) -> i32 {
+    const SIGKILL: i32 = 9;
+    let name = match signo {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        15 => "SIGTERM",
+        21 => "SIGBREAK",
+        SIGKILL => {
+            return if crate::agent_state::request_termination(1) {
+                0
+            } else {
+                -1
+            };
+        }
+        _ => return -1,
+    };
+    let Some((pending, listeners)) = agent_signal_slot(name) else {
+        return if crate::agent_state::request_termination(1) {
+            0
+        } else {
+            -1
+        };
+    };
+    if listeners.load(Ordering::Acquire) > 0 {
+        pending.fetch_add(1, Ordering::Release);
+        crate::event_pump::js_notify_main_thread();
+        return 1;
+    }
+    if crate::agent_state::request_termination(1) {
+        0
+    } else {
+        -1
+    }
+}
+
 pub(crate) fn is_process_signal_name(name: &str) -> bool {
     #[cfg(unix)]
     {
@@ -811,7 +870,10 @@ pub(crate) fn set_process_signal_listener_count(name: &str, count: usize) {
             return;
         };
         slot.listeners.store(count, Ordering::Release);
-        if count > 0 {
+        // An embedded agent's signals come from its host, never a
+        // process-wide OS handler.
+        if crate::agent_state::active() {
+        } else if count > 0 {
             install_process_signal_handler(slot);
         } else {
             uninstall_process_signal_handler(slot);
@@ -828,7 +890,9 @@ pub(crate) fn set_process_signal_listener_count(name: &str, count: usize) {
             // stale pending count can't keep the event loop alive or fire
             // into a re-registered listener later.
             slot.pending.store(0, Ordering::Release);
-        } else if slot.ctrl_event.is_some() {
+        } else if slot.ctrl_event.is_some() && !crate::agent_state::active() {
+            // An embedded agent's signals come from its host
+            // (`perry_embedded_agent_signal_v1`), never the console.
             ensure_win_console_ctrl_handler();
         }
     }
@@ -1302,6 +1366,24 @@ pub extern "C" fn js_process_kill(pid: f64, signal: f64) -> f64 {
 
     let pid_i = pid_jv.as_number() as i32;
     let sig_i = normalize_process_signal(signal);
+    // An embedded agent shares its pid with the host: a signal to that pid
+    // (or to 0, the process group) is a signal to this agent, and a pid of a
+    // child the host claimed goes to the host.
+    if crate::agent_state::active() {
+        let own = crate::os::current_process_id() as i32;
+        if pid_i == own || pid_i == 0 {
+            if sig_i != 0 && deliver_agent_signal(sig_i) < 0 {
+                throw_kill_error_code("ENOSYS");
+            }
+            return f64::from_bits(TAG_TRUE);
+        }
+        if let Some(delivered) = crate::agent_state::spawn::kill_by_pid(pid_i as u32, sig_i) {
+            if !delivered {
+                throw_kill_error_code("ESRCH");
+            }
+            return f64::from_bits(TAG_TRUE);
+        }
+    }
     #[cfg(unix)]
     unsafe {
         if libc::kill(pid_i, sig_i) != 0 {

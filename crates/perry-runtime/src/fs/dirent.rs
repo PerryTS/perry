@@ -1,7 +1,7 @@
 //! Dirent object + `readdirSync` + `unlinkSync`/`chmodSync`/`rmSync`
 //! + `is_directory` + binary `readFileSync` helpers.
 
-use std::fs;
+use crate::agent_state::fs;
 #[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;

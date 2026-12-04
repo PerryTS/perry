@@ -6,13 +6,12 @@ use read_file::{read_file_bytes_with_options, read_file_string_with_options};
 mod errors;
 pub(crate) use errors::*;
 
+use crate::agent_state::fs;
 use std::cell::RefCell;
 use std::collections::HashMap as StdHashMap;
-use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::closure::ClosureHeader;
@@ -119,6 +118,16 @@ fn inherited_unix_fds() -> Vec<i32> {
 /// The duplicate shares the open file description, so reads and writes land on
 /// the same terminal/pipe.
 fn std_fd_registry() -> FdTable {
+    // An embedded agent's descriptors 0..N are the handles its host passed
+    // (including fd 3 and up), never the process's.
+    if let Some(seed) = crate::agent_state::stdio::registry_seed() {
+        let mut map = FdTable::default();
+        for (fd, file) in seed {
+            NEXT_FD.fetch_max(fd + 1, Ordering::Relaxed);
+            map.insert(fd, file);
+        }
+        return map;
+    }
     #[allow(unused_mut)] // populated only by the Unix descriptor-duplication arm
     let mut map = FdTable::default();
     // Unix: descriptors above stderr that the process inherited across exec
@@ -659,7 +668,7 @@ fn open_file_for_read_flag(path: &str, flag: &str) -> std::io::Result<fs::File> 
             opts.read(true);
         }
     }
-    opts.open(path)
+    opts.open(crate::agent_state::os_path_str(path))
 }
 
 /// Write content to a file synchronously.
@@ -800,7 +809,7 @@ pub extern "C" fn js_fs_exists_sync(path_value: f64) -> i32 {
             return 0;
         }
 
-        if Path::new(&path_str).exists() {
+        if crate::agent_state::fs::path_exists(&path_str) {
             1
         } else {
             0
@@ -912,7 +921,7 @@ pub extern "C" fn js_fs_mkdir_sync(path_value: f64) -> i32 {
 /// separator, walking up while the OS parent is missing. None when the path
 /// already exists (node returns undefined then).
 fn mkdirp_first_created(path: &str) -> Option<String> {
-    if Path::new(path).exists() {
+    if fs::path_exists(path) {
         return None;
     }
     #[cfg(windows)]
@@ -921,9 +930,9 @@ fn mkdirp_first_created(path: &str) -> Option<String> {
     let is_sep = |c: char| c == '/';
     let mut cur = path;
     loop {
-        let parent_missing = Path::new(cur)
+        let parent_missing = std::path::Path::new(cur)
             .parent()
-            .is_some_and(|p| !p.as_os_str().is_empty() && !p.exists());
+            .is_some_and(|p| !p.as_os_str().is_empty() && !fs::path_exists(p));
         if !parent_missing {
             return Some(cur.to_string());
         }
@@ -997,7 +1006,7 @@ pub extern "C" fn js_fs_is_directory(path_value: f64) -> i32 {
             None => return 0,
         };
 
-        if Path::new(&path_str).is_dir() {
+        if crate::agent_state::fs::is_dir(&path_str) {
             1
         } else {
             0
@@ -1279,7 +1288,11 @@ pub(crate) unsafe fn js_fs_lchmod_result(
         let Some(path_str) = decode_path_value(path_value) else {
             return Ok(());
         };
-        let Ok(c_path) = std::ffi::CString::new(path_str.clone()) else {
+        let Ok(c_path) = std::ffi::CString::new(
+            crate::agent_state::os_path_str(&path_str)
+                .to_string_lossy()
+                .into_owned(),
+        ) else {
             return Ok(());
         };
         let rc = lchmod(c_path.as_ptr(), mode as libc::mode_t);
@@ -1351,7 +1364,11 @@ pub(crate) unsafe fn js_fs_chown_result(
         let Some(path_str) = decode_path_value(path_value) else {
             return Ok(());
         };
-        let Ok(c_path) = std::ffi::CString::new(path_str.clone()) else {
+        let Ok(c_path) = std::ffi::CString::new(
+            crate::agent_state::os_path_str(&path_str)
+                .to_string_lossy()
+                .into_owned(),
+        ) else {
             return Ok(());
         };
         let uid = uid_value as libc::uid_t;
@@ -1525,7 +1542,7 @@ fn open_file_for_write_flag(
             opts.create(true).truncate(true).write(true);
         }
     }
-    opts.open(path)
+    opts.open(crate::agent_state::os_path_str(path))
 }
 
 /// Core `rename` op. Returns `Ok(())` on success or a NaN-boxed Node-shaped
@@ -1598,7 +1615,7 @@ pub(crate) unsafe fn js_fs_copy_file_result(
         None => return Ok(()),
     };
     let excl = flags_value.is_finite() && (flags_value as i64 & 1) == 1;
-    if excl && Path::new(&to).exists() {
+    if excl && crate::agent_state::fs::path_exists(&to) {
         // Node: `EEXIST: file already exists, copyfile '<src>' -> '<dst>'`.
         let err = std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
@@ -1646,7 +1663,11 @@ pub(crate) unsafe fn js_fs_access_result(
     };
     #[cfg(unix)]
     {
-        let Ok(c_path) = std::ffi::CString::new(path_str.clone()) else {
+        let Ok(c_path) = std::ffi::CString::new(
+            crate::agent_state::os_path_str(&path_str)
+                .to_string_lossy()
+                .into_owned(),
+        ) else {
             return Ok(());
         };
         if libc::access(c_path.as_ptr(), mode) == 0 {
@@ -1662,7 +1683,7 @@ pub(crate) unsafe fn js_fs_access_result(
     #[cfg(not(unix))]
     {
         let _ = mode;
-        if Path::new(&path_str).exists() {
+        if crate::agent_state::fs::path_exists(&path_str) {
             Ok(())
         } else {
             Err(fs_error(
@@ -2031,9 +2052,9 @@ pub(crate) unsafe fn js_fs_symlink_result(
         None => return Ok(()),
     };
     #[cfg(unix)]
-    let res = std::os::unix::fs::symlink(&target, &path);
+    let res = crate::agent_state::fs::symlink(&target, &path);
     #[cfg(windows)]
-    let res = std::os::windows::fs::symlink_file(&target, &path);
+    let res = crate::agent_state::fs::symlink_file(&target, &path);
     #[cfg(target_os = "wasi")]
     let res = std::os::wasi::fs::symlink_path(&target, &path);
     match res {

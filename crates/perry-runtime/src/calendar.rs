@@ -134,7 +134,7 @@ pub fn host_time_zone_name() -> &'static str {
             use std::sync::OnceLock;
             static TZ: OnceLock<String> = OnceLock::new();
             crate::once_init::get_or_init(&TZ, || {
-                if let Some(raw) = std::env::var_os("TZ") {
+                if let Some(raw) = crate::agent_state::env::std_var_os("TZ") {
                     if let Some(s) = raw.to_str() {
                         // A `TZ` of `:Europe/Berlin` / `:/path/zoneinfo/Europe/Berlin`
                         // (leading colon) or a bare IANA id. Empty `TZ` means UTC.

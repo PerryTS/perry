@@ -409,11 +409,22 @@ mod platform_impl {
         let name = pty_string_field(opts, b"name").unwrap_or_else(|| "xterm".to_string());
         let cols = pty_i32_field(opts, b"cols", 80) as u16;
         let rows = pty_i32_field(opts, b"rows", 24) as u16;
-        let cwd = pty_string_field(opts, b"cwd");
+        // The child starts in `options.cwd` (relative to this program's
+        // directory) or this program's own directory, never the host
+        // process's when the program is an embedded agent.
+        let cwd = match pty_string_field(opts, b"cwd") {
+            Some(dir) => Some(
+                crate::agent_state::os_path_str(&dir)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            None => crate::agent_state::active().then(crate::agent_state::cwd_string),
+        };
 
         // Child env: options.env (full replacement) or the parent
         // environment, with TERM forced to the requested terminal name.
-        let mut env = pty_env_field(opts).unwrap_or_else(|| std::env::vars().collect());
+        let mut env =
+            pty_env_field(opts).unwrap_or_else(|| crate::agent_state::env::std_vars().collect());
         env.retain(|(k, _)| k != "TERM");
         env.push(("TERM".to_string(), name));
 

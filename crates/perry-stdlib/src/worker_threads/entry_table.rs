@@ -161,7 +161,7 @@ fn worker_path(filename: f64) -> PathBuf {
             return normalize(path);
         }
         if text.starts_with("./") || text.starts_with("../") {
-            let cwd = std::env::current_dir().unwrap_or_default();
+            let cwd = perry_runtime::agent_state::cwd().unwrap_or_default();
             return normalize(&cwd.join(path));
         }
         throw_with_code(
