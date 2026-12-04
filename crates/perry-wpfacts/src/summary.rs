@@ -299,6 +299,9 @@ pub struct SumState {
     pub inst_key: FxHashMap<(u8, u32, Tok, u32), u32>,
     /// Calls that exist when summaries are built: the program's calls.
     pub n_prog: usize,
+    /// Templates already allocated when summaries begin. A constructor's
+    /// receiver from one of these templates at a text birth is a finite key.
+    pub n_prog_tmpls: usize,
     /// Atoms that exist when summaries are built: the program's strings
     /// and keys (`Model::text_key`: a value the program text names).
     pub n_prog_atoms: usize,
@@ -851,6 +854,7 @@ impl Model {
     pub fn summarize_and_replay(&mut self) {
         let t0 = std::time::Instant::now();
         self.sum.n_prog = self.calls.len();
+        self.sum.n_prog_tmpls = self.tmpls.len();
         self.sum.n_prog_atoms = self.atoms.len();
         build_summaries(self);
         for n in 0..self.nodes.len() {
