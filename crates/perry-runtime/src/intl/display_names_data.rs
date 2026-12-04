@@ -138,12 +138,11 @@ pub(crate) fn language(
             variants.push(s);
         }
     }
-    if lang == "und" && script_tag.is_none() && region_tag.is_none() && variants.is_empty() {
-        // ICU renders the root locale's id.
-        return substitute.then(|| "root".to_string());
-    }
+    // ICU names no `und`: it substitutes the root locale's id,
+    // `root (United States)`.
+    let root = lang == "und";
     let mut name: Option<String> = None;
-    if dialect_names {
+    if dialect_names && !root {
         // ICU (as V8 shows it): with both a script and a region only the full
         // `lang-Script-REGION` dialect name counts (`zh-Hant-TW` is
         // "Chinese (Traditional, Taiwan)", not "Traditional Chinese (Taiwan)").
@@ -170,9 +169,13 @@ pub(crate) fn language(
             (None, None) => {}
         }
     }
-    let name = match name.or_else(|| language_only(locale, lang, style)) {
+    let name = match name.or_else(|| {
+        (!root)
+            .then(|| language_only(locale, lang, style))
+            .flatten()
+    }) {
         Some(n) => n,
-        None if substitute => lang.to_string(),
+        None if substitute => if root { "root" } else { lang }.to_string(),
         None => return None,
     };
     let mut qualifiers: Vec<String> = Vec::new();

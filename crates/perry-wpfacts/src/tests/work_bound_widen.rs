@@ -164,6 +164,58 @@ fn fallback_proves_independent_method_and_observes_second_receiver() {
     }
 }
 
+#[test]
+fn finite_constructor_pairs_each_birth_with_its_argument() {
+    let source = include_str!("finite-constructor-birth.ts");
+    for bound in [0, 1] {
+        let facts = run(source, bound);
+        assert_eq!(facts.stats.widened, bound == 1);
+        let mut sites: Vec<_> = facts
+            .sites
+            .iter()
+            .filter(|s| s.key == "tag" && s.is_call)
+            .collect();
+        sites.sort_by_key(|s| s.byte_offset);
+        assert_eq!(sites.len(), 2);
+        for (site, class) in sites.into_iter().zip(["First", "Second"]) {
+            assert_eq!(site.verdict, Verdict::T0Mono);
+            assert_eq!(site.targets.len(), 1);
+            assert!(
+                site.targets[0].contains(&format!(":{class}::tag#")),
+                "{:?}",
+                site.targets
+            );
+        }
+    }
+}
+
+#[test]
+fn finite_captured_assign_writes_only_its_call_target() {
+    let source = include_str!("finite-captured-assign.ts");
+    for bound in [0, 1] {
+        let facts = run(source, bound);
+        assert_eq!(facts.stats.widened, bound == 1);
+        let mut sites: Vec<_> = facts
+            .sites
+            .iter()
+            .filter(|s| s.key == "tag" && s.is_call)
+            .collect();
+        sites.sort_by_key(|s| s.byte_offset);
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0].verdict, Verdict::T0Mono);
+        assert_eq!(sites[0].targets.len(), 1);
+        assert!(sites[0].targets[0].contains(":First::tag#"));
+        assert_eq!(sites[1].verdict, Verdict::T0Set);
+        assert_eq!(sites[1].targets.len(), 2);
+        for class in ["First", "Second"] {
+            assert!(sites[1]
+                .targets
+                .iter()
+                .any(|t| t.contains(&format!(":{class}::tag#"))));
+        }
+    }
+}
+
 fn bound_marker(source: &str, expected: Verdict) {
     let facts = run(source, 0);
     assert!(!facts.stats.aborted);

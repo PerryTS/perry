@@ -891,7 +891,7 @@ fn format_value(obj: *const ObjectHeader, duration: f64) -> f64 {
 /// `Temporal.Duration.prototype.toLocaleString`: initialize an ephemeral
 /// DurationFormat with the supplied locales/options and format the receiver.
 pub(super) fn format_temporal_duration(duration: f64, locales: f64, options: f64) -> f64 {
-    let locale = locale_or_default(locales);
+    let locale = locale_or_default(locales, KIND_DURATION_FORMAT);
     let obj = js_object_alloc(0, 8);
     set_internal_field(obj, KEY_KIND, string_value(KIND_DURATION_FORMAT));
     set_internal_field(obj, KEY_LOCALE, string_value(&locale));

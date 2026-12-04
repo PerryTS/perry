@@ -130,32 +130,50 @@ fn builtin_members_of_each_family_are_native_members() {
     }
 }
 
+/// A generic site can have a decided outcome for each receiver kind
+/// (R9READ6/R9READ10), or an unresolved arm. Exercise the single module
+/// both as the whole program and as a unit with unknown code beside it.
+fn check_generic(src: &str, key: &str, call: bool, unit: bool, per_kind: bool) {
+    let pf = facts_with(
+        src,
+        FactsConfig {
+            unit,
+            ..FactsConfig::default()
+        },
+    );
+    let v = verdicts_in(&pf, 0, key, call);
+    if per_kind {
+        assert_eq!(v, [Verdict::PerKind], "unit={unit} {src}");
+    } else {
+        assert!(
+            matches!(v.as_slice(), [Verdict::No(_)]),
+            "unit={unit} {src}: {v:?}"
+        );
+    }
+}
+
 /// Obligation 1: one family.
 #[test]
 fn a_receiver_of_two_families_is_no_native_member() {
-    for (make, use_, key) in [
+    for (make, use_, key, per_kind) in [
         // A string or an array.
         (
             "const v: any = process.argv.length > 2 ? \"abc\" : [1, 2];",
             "v.slice(1)",
             "slice",
+            false,
         ),
-        // A string or undefined is a two-kind receiver the claim covers
-        // (the String member or the TypeError): tests/prim_recv.rs.
         // A Map or a Set (both define `has`).
         (
             "const v: any = process.argv.length > 2 ? new Map() : new Set();",
             "v.has(1)",
             "has",
+            true,
         ),
     ] {
         for units in [false, true] {
-            let pf = one(
-                &format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());"),
-                units,
-            );
-            let v = verdicts_in(&pf, 0, key, true);
-            assert!(none_native(&v), "units={units} {make}: {v:?}");
+            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+            check_generic(&src, key, true, units, per_kind);
         }
     }
 }
@@ -164,20 +182,30 @@ fn a_receiver_of_two_families_is_no_native_member() {
 #[test]
 fn a_key_the_family_does_not_define_is_no_native_member() {
     for units in [false, true] {
-        for (make, use_, key, call) in [
-            ("const a: any = [1];", "a.foo()", "foo", true),
-            ("const s: any = new Set();", "s.get(1)", "get", true),
-            ("const s: any = new Map();", "s.add(1)", "add", true),
-            ("const w: any = new WeakMap();", "w.size", "size", false),
-            ("const w: any = new WeakSet();", "w.clear()", "clear", true),
-            ("const s: any = \"ab\";", "s.foo()", "foo", true),
+        // A missing Array or String method is a TypeError arm when no
+        // unseen unit can supply the missing member (R9READ10).
+        for (make, use_, key, call, per_kind) in [
+            ("const a: any = [1];", "a.foo()", "foo", true, !units),
+            ("const s: any = new Set();", "s.get(1)", "get", true, false),
+            ("const s: any = new Map();", "s.add(1)", "add", true, false),
+            (
+                "const w: any = new WeakMap();",
+                "w.size",
+                "size",
+                false,
+                false,
+            ),
+            (
+                "const w: any = new WeakSet();",
+                "w.clear()",
+                "clear",
+                true,
+                false,
+            ),
+            ("const s: any = \"ab\";", "s.foo()", "foo", true, !units),
         ] {
-            let pf = one(
-                &format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());"),
-                units,
-            );
-            let v = verdicts_in(&pf, 0, key, call);
-            assert!(none_native(&v), "units={units} {make} {use_}: {v:?}");
+            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+            check_generic(&src, key, call, units, per_kind);
         }
     }
 }
@@ -519,26 +547,24 @@ fn a_regexp_method_call_is_a_native_member() {
 #[test]
 fn a_regexp_key_not_described_or_a_mixed_receiver_is_no_native_member() {
     for units in [false, true] {
-        for (make, use_, key) in [
-            ("const r: any = /a/;", "r.toString()", "toString"),
-            ("const r: any = /a/;", "r.foo()", "foo"),
+        for (make, use_, key, per_kind) in [
+            ("const r: any = /a/;", "r.toString()", "toString", false),
+            ("const r: any = /a/;", "r.foo()", "foo", false),
             (
                 "const r: any = process.argv.length > 2 ? /a/ : \"a\";",
                 "r.test(\"a\")",
                 "test",
+                !units,
             ),
             (
                 "const r: any = process.argv.length > 2 ? /a/ : new Set();",
                 "r.test(\"a\")",
                 "test",
+                false,
             ),
         ] {
-            let pf = one(
-                &format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());"),
-                units,
-            );
-            let v = verdicts_in(&pf, 0, key, true);
-            assert!(none_native(&v), "units={units} {make} {use_}: {v:?}");
+            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+            check_generic(&src, key, true, units, per_kind);
         }
     }
 }

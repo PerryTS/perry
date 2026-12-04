@@ -11,6 +11,9 @@
 //! the primary-coordinated shared ephemeral port for `listen(0)` are tracked
 //! in #4962.
 
+#[cfg(unix)]
+pub(crate) mod listen_index;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -31,7 +34,9 @@ const CLUSTER_SHAPE_ID: u32 = 0x7FFF_FC80;
 
 #[derive(Default)]
 struct ClusterState {
-    setup_called: bool,
+    // The primary freezes its scheduling policy on the first setupPrimary.
+    primary_policy: Option<i32>,
+    default_policy: i32,
     next_worker_id: u32,
     settings_bits: u64,
     workers_bits: u64,
@@ -44,6 +49,12 @@ impl ClusterState {
     fn new() -> Self {
         Self {
             next_worker_id: 1,
+            default_policy: match std::env::var("NODE_CLUSTER_SCHED_POLICY").as_deref() {
+                Ok("rr") => 2,
+                Ok("none") => 1,
+                _ if cfg!(windows) => 1,
+                _ => 2,
+            },
             ..Self::default()
         }
     }
@@ -79,7 +90,9 @@ fn empty_object_value() -> f64 {
 /// True when this process was `cluster.fork()`ed — Node's convention is a
 /// non-empty `NODE_UNIQUE_ID` in the worker's environment.
 pub fn is_cluster_worker() -> bool {
-    cluster_worker_id().is_some()
+    // A worker_thread has its own module instance and no fork IPC channel.
+    // Only the child process's JS agent owns the cluster child module.
+    cluster_worker_id().is_some() && !crate::process::worker_restrictions::in_node_worker()
 }
 
 /// Stable cross-crate worker check for the separately linked HTTP/Fastify
@@ -187,7 +200,10 @@ pub fn cluster_property(property: &str) -> Option<f64> {
         "worker" => Some(TAG_UNDEFINED_F64),
         "workers" => Some(workers_value()),
         "settings" => Some(settings_value()),
-        "schedulingPolicy" | "SCHED_RR" => Some(2.0),
+        "schedulingPolicy" => {
+            Some(CLUSTER_STATE.with(|state| state.borrow().default_policy as f64))
+        }
+        "SCHED_RR" => Some(2.0),
         "SCHED_NONE" => Some(1.0),
         "_events" => Some(empty_object_value()),
         "_eventsCount" => Some(0.0),
@@ -597,7 +613,7 @@ pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
 
     // node's fork() always calls setupPrimary(): the first call applies the
     // default settings, every later one only emits `setup` again (one tick).
-    let needs_setup = CLUSTER_STATE.with(|state| !state.borrow().setup_called);
+    let needs_setup = CLUSTER_STATE.with(|state| state.borrow().primary_policy.is_none());
     if needs_setup {
         apply_setup_primary(TAG_UNDEFINED_F64);
     } else {
@@ -981,7 +997,9 @@ fn is_self_worker_value(value: f64) -> bool {
 }
 
 fn apply_setup_primary(settings_arg: f64) {
-    let policy = scheduling_policy_value();
+    let policy = CLUSTER_STATE
+        .with(|state| state.borrow().primary_policy)
+        .unwrap_or_else(scheduling_policy_value);
     if !matches!(policy, 1 | 2) {
         crate::fs::validate::throw_error_with_code(
             "Bad cluster scheduling policy: must be one of SCHED_RR or SCHED_NONE",
@@ -995,7 +1013,7 @@ fn apply_setup_primary(settings_arg: f64) {
 
     CLUSTER_STATE.with(|state| {
         let mut state = state.borrow_mut();
-        state.setup_called = true;
+        state.primary_policy = Some(policy);
         state.settings_bits = next.to_bits();
     });
     defer_cluster_setup_event(next);
@@ -1136,7 +1154,7 @@ fn build_worker_env(env_arg: f64, worker_id: u32) -> f64 {
 /// SCHED_RR (2); a user assignment lands in the native-namespace override table
 /// (CJS exports are mutable), so we read it back from there. SCHED_NONE is `1`.
 fn scheduling_policy_is_sched_none() -> bool {
-    scheduling_policy_value() == 1
+    CLUSTER_STATE.with(|state| state.borrow().primary_policy == Some(1))
 }
 
 fn scheduling_policy_value() -> i32 {
@@ -1148,7 +1166,7 @@ fn scheduling_policy_value() -> i32 {
             return n;
         }
     }
-    2
+    CLUSTER_STATE.with(|state| state.borrow().default_policy)
 }
 
 fn decorate_worker(worker: f64, id: u32) {
@@ -1200,33 +1218,69 @@ fn decorate_worker(worker: f64, id: u32) {
 }
 
 pub(crate) fn consume_internal_message(worker: f64, message: f64) -> bool {
-    let marker = get_field(worker, b"__clusterWorker");
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let worker = scope.root_nanbox_f64(worker);
+    let message = scope.root_nanbox_f64(message);
+    let marker = get_field(worker.get_nanbox_f64(), b"__clusterWorker");
     if marker.to_bits() != TAG_TRUE_F64.to_bits() {
         return false;
     }
 
-    let Some(cmd) = value_to_string(get_field(message, b"cmd")) else {
+    let Some(cmd) = value_to_string(get_field(message.get_nanbox_f64(), b"cmd")) else {
         return false;
     };
     if cmd != "NODE_CLUSTER" {
         return false;
     }
 
-    if let Some(act) = value_to_string(get_field(message, b"act")) {
+    if let Some(act) = value_to_string(get_field(message.get_nanbox_f64(), b"act")) {
         match act.as_str() {
-            "online" => mark_worker_online(worker),
-            "queryServer" => primary_handle_query_server(worker, message),
+            "online" => mark_worker_online(worker.get_nanbox_f64()),
+            #[cfg(unix)]
+            "queryListener" | "closeListener" => {
+                let Some(handle) = worker_reactor_handle(worker.get_nanbox_f64()) else {
+                    return true;
+                };
+                let field = |key| value_to_string(get_field(message.get_nanbox_f64(), key));
+                let Some(key) = field(b"key") else {
+                    return true;
+                };
+                let Some(request) = field(b"request").and_then(|s| s.parse().ok()) else {
+                    return true;
+                };
+                if act == "closeListener" {
+                    crate::cluster_sched::indexed::remove(handle, request, &key);
+                } else if let Some(address) = field(b"address").and_then(|s| s.parse().ok()) {
+                    let backlog = number_field(message.get_nanbox_f64(), b"backlog") as u32;
+                    let rr = !scheduling_policy_is_sched_none();
+                    crate::cluster_sched::indexed::query(
+                        handle, request, &key, address, backlog, rr,
+                    );
+                }
+            }
+            "queryServer" => {
+                primary_handle_query_server(worker.get_nanbox_f64(), message.get_nanbox_f64())
+            }
             "listening" => {
                 // Worker reported a successful SO_REUSEPORT bind (#4914).
                 // Mirror Node: `worker.on('listening', address)` and
                 // `cluster.on('listening', (worker, address))`.
-                let address = alloc_object_value(3);
-                set_field(address, b"address", get_field(message, b"address"));
-                set_field(address, b"port", get_field(message, b"port"));
-                set_field(address, b"addressType", get_field(message, b"addressType"));
-                set_field(worker, b"__clusterState", box_string("listening"));
-                emit(worker, "listening", &[address]);
-                cluster_emit_event("listening", &[worker, address]);
+                let address = scope.root_nanbox_f64(alloc_object_value(3));
+                for key in [b"address".as_slice(), b"port", b"addressType"] {
+                    let value = get_field(message.get_nanbox_f64(), key);
+                    set_field(address.get_nanbox_f64(), key, value);
+                }
+                let listening = box_string("listening");
+                set_field(worker.get_nanbox_f64(), b"__clusterState", listening);
+                emit(
+                    worker.get_nanbox_f64(),
+                    "listening",
+                    &[address.get_nanbox_f64()],
+                );
+                cluster_emit_event(
+                    "listening",
+                    &[worker.get_nanbox_f64(), address.get_nanbox_f64()],
+                );
             }
             _ => {}
         }
@@ -1589,15 +1643,22 @@ fn str_key(bytes: &[u8]) -> *mut StringHeader {
 }
 
 fn get_field(value: f64, name: &[u8]) -> f64 {
-    match object_ptr(value) {
-        Some(obj) => js_object_get_field_by_name_f64(obj, str_key(name)),
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let key = str_key(name);
+    match object_ptr(value.get_nanbox_f64()) {
+        Some(obj) => js_object_get_field_by_name_f64(obj, key),
         None => TAG_UNDEFINED_F64,
     }
 }
 
 fn set_field(value: f64, name: &[u8], field_value: f64) {
-    if let Some(obj) = object_ptr(value) {
-        js_object_set_field_by_name(obj, str_key(name), field_value);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let field_value = scope.root_nanbox_f64(field_value);
+    let key = str_key(name);
+    if let Some(obj) = object_ptr(value.get_nanbox_f64()) {
+        js_object_set_field_by_name(obj, key, field_value.get_nanbox_f64());
     }
 }
 

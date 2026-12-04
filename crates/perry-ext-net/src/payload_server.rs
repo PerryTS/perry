@@ -10,7 +10,12 @@ use perry_ffi::turnloop_net as tl;
 use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
 unsafe extern "C" {
+    #[cfg(unix)]
+    fn perry_cluster_is_worker() -> i32;
+    #[cfg(unix)]
+    fn perry_cluster_worker_listening(host: *const u8, len: u32, port: i32, family: i32);
     fn js_net_validate_listen_port(port: f64);
+    fn js_is_truthy(value: f64) -> i32;
     fn js_number_from_value(value: f64) -> f64;
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
 }
@@ -130,31 +135,33 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
             js_number_from_value(third.get())
         }
     };
-    let (path, host, port, backlog) = unsafe {
+    let (path, requested_host, port, backlog, exclusive) = unsafe {
         let value = JsValue::from_bits(first.get().to_bits());
         let path = crate::jsvalue_to_owned_string(first.get())
             .filter(|_| !(js_number_from_value(first.get()) >= 0.0));
         if let Some(path) = path {
-            (Some(path), String::new(), 0.0, backlog_arg())
+            (Some(path), None, 0.0, backlog_arg(), false)
         } else if value.is_pointer() && !socket::is_callback(first.get()) {
             let path = crate::get_object_string_field(first.get(), "path");
-            let host =
-                crate::get_object_string_field(first.get(), "host").unwrap_or_else(|| "::".into());
+            let host = crate::get_object_string_field(first.get(), "host");
             let port = crate::get_object_number_field(first.get(), "port").unwrap_or(0.0);
             let backlog = crate::get_object_number_field(first.get(), "backlog")
                 .filter(|n| *n != 0.0)
                 .unwrap_or_else(backlog_arg);
-            (path, host, port, backlog)
+            let exclusive = crate::get_object_value_field(first.get(), "exclusive")
+                .is_some_and(|v| js_is_truthy(v) != 0);
+            (path, host, port, backlog, exclusive)
         } else {
-            let host = crate::jsvalue_to_owned_string(second.get()).unwrap_or_else(|| "::".into());
+            let host = crate::jsvalue_to_owned_string(second.get());
             let port = if args.is_empty() || socket::is_callback(first.get()) {
                 0.0
             } else {
                 js_number_from_value(first.get())
             };
-            (None, host, port, backlog_arg())
+            (None, host, port, backlog_arg(), false)
         }
     };
+    let host = requested_host.as_deref().unwrap_or("::");
     let backlog = if backlog > 0.0 { backlog as u32 } else { 511 };
     if path.is_none() {
         // SAFETY: The validator consumes scalar arguments on this agent; no payload borrow is held
@@ -199,12 +206,29 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     once(owner.get(), "listening", callback.get());
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
+    #[cfg(unix)]
+    let shared = !exclusive && path.is_none() && unsafe { perry_cluster_is_worker() } != 0;
+    #[cfg(not(unix))]
+    let _ = exclusive;
     let result = unsafe {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
         let result = match &path {
+            #[cfg(unix)]
+            None if shared => tl::link_cluster_listen(
+                &mut *core,
+                server,
+                requested_host.as_deref().unwrap_or(""),
+                port as u16,
+                backlog,
+            )
+            .map(|registration| {
+                let payload =
+                    p::server_ptr(server).unwrap_or_else(super::payload_prototype::throw_miss);
+                (*payload).ext.cluster = Some(registration);
+            }),
             Some(path) => tl::link_pipe_listen(&mut *core, server, path, backlog),
             None => {
-                tl::link_tcp_listen(&mut *core, server, &host, port as u16, backlog, false, true)
+                tl::link_tcp_listen(&mut *core, server, host, port as u16, backlog, false, true)
             }
         };
         result.and_then(|_| tl::link_accept_start(&mut *core, server))
@@ -212,7 +236,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     if let Err(failure) = result {
         let (address, port) = match &path {
             Some(path) => (path.as_str(), -1),
-            None => (host.as_str(), port as i32),
+            None => (host, port as i32),
         };
         let errno = if failure.errno != 0 {
             failure.errno
@@ -224,6 +248,24 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
         events::queue_emit(owner.get(), "error", &[error]);
         close(owner.get(), p::undefined());
         return owner.get();
+    }
+    #[cfg(unix)]
+    if shared {
+        let local = unsafe {
+            p::server_core(server)
+                .ok()
+                .and_then(|core| tl::link_local_address(&mut *core, server))
+        };
+        if let Some(local) = local {
+            unsafe {
+                perry_cluster_worker_listening(
+                    local.address.as_ptr(),
+                    local.address.len() as u32,
+                    i32::from(local.port),
+                    local.family,
+                );
+            }
+        }
     }
     finish_listen(owner.get(), path);
     owner.get()
@@ -444,6 +486,18 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
             return owner.get();
         }
     };
+    #[cfg(unix)]
+    {
+        // Release after the driver accepted close, outside every payload borrow.
+        let token = unsafe {
+            p::server_ptr(server)
+                .ok()
+                .and_then(|p| (*p).ext.cluster.take())
+        };
+        if let Some(token) = token {
+            token.release();
+        }
+    }
     // SAFETY: The rooted owner retains these family-checked links; memory-only release follows the
     // native borrow, and owed completions retain their own cell references.
     unsafe {

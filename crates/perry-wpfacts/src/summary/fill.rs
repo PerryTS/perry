@@ -258,10 +258,16 @@ impl Model {
         vc: u32,
         nodes: &[NodeId],
     ) -> Tok {
-        // One lexical environment per closure definition in the finite
-        // solve. The bidirectional capture edges below join all makers.
+        // A lexical maker named by a program call has finitely many
+        // environments: one per (closure definition, maker site). An
+        // outer-only capture inherits the maker's lexical layout. Keep
+        // synthetic layouts and value chains out of the finite key.
         let (key, lay, vc) = if self.finite_fallback {
-            (0, LAY_NONE, NO_VC)
+            if lay & !LAY_MASK == LAY_SITE && self.call_place.contains_key(&(lay & LAY_MASK)) {
+                (lay, lay, NO_VC)
+            } else {
+                (0, LAY_NONE, NO_VC)
+            }
         } else {
             (key, lay, vc)
         };
