@@ -114,8 +114,25 @@ fn earlier_hard_mark_seeds() {
 #[test]
 fn unknown_descriptor_seeds() {
     let def = "Object.defineProperty(this, \"id\", (globalThis as any).desc)";
-    let v = recv(&facts(&unseen(&prog("", def, ""))));
-    assert!(v.len() > 1, "{v:?}");
+    let pf = facts(&unseen(&prog("", def, "")));
+    // Reading id can call a foreign getter with A as its receiver.
+    let a = tmpl(&pf, "A");
+    assert!(a.escape.is_some(), "{a:?}");
+    for key in ["id", "uuid"] {
+        let kind = &field(a, key).kind;
+        assert!(kind.top, "{key}: {kind:?}");
+        assert_eq!(kind.prims, prim::ALL, "{key}");
+    }
+
+    // byRoot[a.uuid] can read the writable Object.prototype.constructor
+    // (DEC 250). Its replacement in the unseen module can be any value.
+    let reads: Vec<_> = pf.sites.iter().filter(|s| s.key == "p" && !s.is_call).collect();
+    assert_eq!(reads.len(), 2);
+    for s in reads {
+        assert!(s.top, "p at {}", s.byte_offset);
+        assert_eq!(s.receiver_prims, prim::ALL, "p at {}", s.byte_offset);
+        assert!(s.receivers.iter().any(|r| r == "t.ts:B"), "{:?}", s.receivers);
+    }
 }
 
 /// A descriptor from `JSON.parse` holds no function: a get/set it names
