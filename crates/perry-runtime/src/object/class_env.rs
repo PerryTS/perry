@@ -148,8 +148,18 @@ pub unsafe extern "C" fn js_class_env_refresh(cid: u32, class_value: f64, caps: 
 /// inherited static runs in its defining evaluation; an instance answers with
 /// its recorded brand's ancestor for `cid`.
 fn member_evaluation(receiver: f64, cid: u32) -> Option<u64> {
+    let lexical = super::field_get_set::current_private_lexical_brand_value(cid);
+    // A frame entered at the template's own class value names its first
+    // evaluation: the owner. Only the frame says so; a static dispatch or a
+    // receiver naming the template still walks to its own evaluation.
+    if lexical.is_some_and(|brand| super::class_ref_id(brand) == Some(cid)) {
+        let owner = with_env(cid, |env| env.owner);
+        if owner != 0 {
+            return Some(owner);
+        }
+    }
     let candidates = [
-        super::field_get_set::current_private_lexical_brand_value(cid),
+        lexical,
         super::static_private_owner_current(),
         Some(receiver),
     ];
@@ -162,11 +172,6 @@ fn member_evaluation(receiver: f64, cid: u32) -> Option<u64> {
 }
 
 fn recorded_evaluation(candidate: f64, cid: u32) -> Option<f64> {
-    // The template's own class value is its first evaluation: the owner.
-    if super::class_ref_id(candidate) == Some(cid) {
-        return Some(f64::from_bits(with_env(cid, |env| env.owner)))
-            .filter(|owner| owner.to_bits() != 0);
-    }
     if super::class_registry::is_class_object_value(candidate)
         || super::class_ref_id(candidate).is_some()
     {
