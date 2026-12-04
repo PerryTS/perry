@@ -322,7 +322,7 @@ fn set_difference_calls_the_captured_set_record_on_direct_and_extracted_calls() 
             const s: any = new Set([new Entry()]);
             const f = s.difference;
             const result = {call};
-            for (const v of result) console.log(v.mark);
+            result.forEach((v: any) => console.log(v.mark));
         "#));
         for key in ["readSize", "readHas", "readKeys"] {
             holds(&pf, key, &["Trace"]);
@@ -346,7 +346,7 @@ fn set_union_steps_the_iterator_returned_by_keys() {
         }
         const s: any = new Set();
         const result = s.union(new Other());
-        for (const v of result) console.log(v.mark);
+        result.forEach((v: any) => console.log(v.mark));
     "#);
     holds(&pf, "owner", &["Other"]);
     holds(&pf, "cursor", &["Iter"]);
