@@ -288,8 +288,10 @@ impl Model {
             return k;
         }
         match key {
-            Key::Named(a) if self.atoms[a as usize].starts_with(builtins::WK_PREFIX)
-                || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX) => {
+            Key::Named(a)
+                if self.atoms[a as usize].starts_with(builtins::WK_PREFIX)
+                    || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX) =>
+            {
                 let names = self.str_set(&[a]);
                 self.add_s(k, &[], prim::STR | prim::SYMBOL, names);
             }
@@ -711,7 +713,14 @@ impl Model {
                 },
             );
         }
-        for name in ["enumerable", "configurable", "value", "writable", "get", "set"] {
+        for name in [
+            "enumerable",
+            "configurable",
+            "value",
+            "writable",
+            "get",
+            "set",
+        ] {
             let a = self.atom(name);
             self.proxy_apply(
                 NO_NODE,
@@ -1548,9 +1557,14 @@ impl Model {
             Some(&th) => th,
             None => {
                 let th = self.node_l("proxy-apply-this");
-                self.proxies[p as usize].ops.insert(ProxyOp::Apply(call), th);
+                self.proxies[p as usize]
+                    .ops
+                    .insert(ProxyOp::Apply(call), th);
                 let t = self.proxies[p as usize].target;
-                let (ret, region) = (self.calls[call as usize].ret, self.calls[call as usize].region);
+                let (ret, region) = (
+                    self.calls[call as usize].ret,
+                    self.calls[call as usize].region,
+                );
                 let arr = self.proxy_args_array(call);
                 self.proxy_trap_in(p, "apply", None, vec![t, th, arr], ret, region);
                 let call2 = self.proxy_fwd_call(call, ThisArg::Node(th), ret);
@@ -1584,7 +1598,10 @@ impl Model {
             let fresh = !self.proxies[p as usize]
                 .ops
                 .contains_key(&ProxyOp::ConstructFwd(root));
-            let nts = match self.proxies[p as usize].ops.get(&ProxyOp::ConstructFwd(root)) {
+            let nts = match self.proxies[p as usize]
+                .ops
+                .get(&ProxyOp::ConstructFwd(root))
+            {
                 Some(&g) => g,
                 None => {
                     let g = self.node_l("proxy-fwd-new-target");
@@ -1610,7 +1627,10 @@ impl Model {
             return;
         }
         let t = self.proxies[p as usize].target;
-        let (ret, region) = (self.calls[call as usize].ret, self.calls[call as usize].region);
+        let (ret, region) = (
+            self.calls[call as usize].ret,
+            self.calls[call as usize].region,
+        );
         let arr = self.proxy_args_array(call);
         let pt = self.tok(TokKind::Proxy(p));
         let nt = self.node_l("proxy-new-target");
@@ -1766,7 +1786,14 @@ impl Model {
     /// The one rule that sees a Proxy token: operation `c` on Proxy `p`.
     /// [[Set]] (10.5.9) of `key` with the Proxy as the Receiver
     /// (`proxy_set`).
-    pub(crate) fn proxy_store(&mut self, p: u32, key: Key, src: NodeId, site: SiteId, region: NodeId) {
+    pub(crate) fn proxy_store(
+        &mut self,
+        p: u32,
+        key: Key,
+        src: NodeId,
+        site: SiteId,
+        region: NodeId,
+    ) {
         let recv = self.tok(TokKind::Proxy(p));
         self.proxy_set(p, key, src, site, region, recv);
         // Rule PXDEFINE: the forward's OrdinarySet ends at the

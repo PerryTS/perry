@@ -63,7 +63,10 @@ impl Model {
                     }
                     let parent_key = self.unshadowed_chain_key(q, key);
                     if parent_key != Some(key) {
-                        self.stopped_shared.entry(q).or_default().push((key, dst, builtin));
+                        self.stopped_shared
+                            .entry(q)
+                            .or_default()
+                            .push((key, dst, builtin));
                     }
                     let Some(key) = parent_key else { continue };
                     if builtins::chain_link(self, of, q) != q {

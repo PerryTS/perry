@@ -121,7 +121,8 @@ pub(crate) fn try_desugar_reactive_text(
     };
 
     let mut outer_body: Vec<Stmt> = Vec::new();
-    outer_body.push(Stmt::Let { lexical: false,
+    outer_body.push(Stmt::Let {
+        lexical: false,
         byte_offset: call.span.lo.0,
         id: widget_id,
         name: "__perry_reactive_text_h".to_string(),

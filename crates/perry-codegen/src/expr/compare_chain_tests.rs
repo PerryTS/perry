@@ -183,7 +183,8 @@ fn mixed_graph_does_not_classify_a_constructively_numeric_local() {
             right: Box::new(Expr::Number(200.0)),
         }),
     };
-    let local = Stmt::Let { lexical: false,
+    let local = Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 2,
         name: "number".into(),

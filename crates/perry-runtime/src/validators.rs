@@ -463,7 +463,9 @@ pub fn validate_event_listener(listener: f64, add: bool) -> bool {
             let kind = if value.is_null() { "null" } else { "undefined" };
             let scope = crate::gc::RuntimeHandleScope::new();
             let message = scope.root_nanbox_f64(crate::value::js_nanbox_string(
-                crate::string::js_string_from_str(&format!("addEventListener called with {kind} which has no effect.")) as i64,
+                crate::string::js_string_from_str(&format!(
+                    "addEventListener called with {kind} which has no effect."
+                )) as i64,
             ));
             let name = scope.root_nanbox_f64(crate::value::js_nanbox_string(
                 crate::string::js_string_from_str("AddEventListenerArgumentTypeWarning") as i64,
@@ -481,4 +483,3 @@ pub fn validate_event_listener(listener: f64, add: bool) -> bool {
     }
     true
 }
-

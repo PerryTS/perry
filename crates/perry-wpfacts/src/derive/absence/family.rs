@@ -191,15 +191,17 @@ pub(in crate::derive) fn native_own_free(
                 return false;
             };
             let writes = m.builtin_property_writes.get(&tm);
-            let owns_key = writes.is_some_and(|ws| ws.iter().any(|&(writer_ctx, key, site)| {
-                // A template-wide token also denotes every birth context.
-                (ctx == NO_CTX || writer_ctx == NO_CTX || writer_ctx == ctx)
-                    && match key {
-                        Key::Named(k) => k == a,
-                        Key::Any(_) => m.any_store_may_name(tm, site, key, a),
-                    }
-                    && (m.own_define_site(site) || !fam.refuses_own_set(&m.atoms[a as usize]))
-            }));
+            let owns_key = writes.is_some_and(|ws| {
+                ws.iter().any(|&(writer_ctx, key, site)| {
+                    // A template-wide token also denotes every birth context.
+                    (ctx == NO_CTX || writer_ctx == NO_CTX || writer_ctx == ctx)
+                        && match key {
+                            Key::Named(k) => k == a,
+                            Key::Any(_) => m.any_store_may_name(tm, site, key, a),
+                        }
+                        && (m.own_define_site(site) || !fam.refuses_own_set(&m.atoms[a as usize]))
+                })
+            });
             !owns_key
                 && !m.super_relink.contains(&t)
                 && !m.is_escaped(t)

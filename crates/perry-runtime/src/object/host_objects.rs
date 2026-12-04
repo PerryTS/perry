@@ -149,7 +149,8 @@ pub(crate) unsafe fn root_native_property_key<'scope>(
         let header = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
         if !header.is_null() && crate::string::is_property_atom(header) {
             let len = (*header).byte_len as usize;
-            let bytes = std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
+            let bytes =
+                std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
             let owned = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
             return scope.root_nanbox_f64(crate::value::js_nanbox_string(owned as i64));
         }
@@ -229,7 +230,8 @@ pub(crate) fn own_keys_native(receiver: f64, mode: u32) -> f64 {
         let count = crate::array::js_array_length(
             (source.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::ArrayHeader,
         );
-        output.set_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(count) as u64);
+        output
+            .set_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(count) as u64);
         let key = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
         let mut strings = std::collections::HashSet::new();
         let mut symbols = std::collections::HashSet::new();
@@ -255,12 +257,15 @@ pub(crate) fn own_keys_native(receiver: f64, mode: u32) -> f64 {
                 let string = crate::value::js_get_string_pointer_unified(key.get_nanbox_f64())
                     as *const crate::StringHeader;
                 let string_root = scope.root_raw_const_ptr(string);
-                let string = string_root.get_raw_const_ptr::<crate::StringHeader>();
-                let length = crate::string::js_string_length(string);
-                assert!(length <= i32::MAX as u32);
-                let units: Vec<u16> = (0..length)
-                    .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
-                    .collect();
+                let (length, units) =
+                    string_root.with_const_ptr::<crate::StringHeader, _>(|string| {
+                        let length = crate::string::js_string_length(string);
+                        assert!(length <= i32::MAX as u32);
+                        let units: Vec<u16> = (0..length)
+                            .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
+                            .collect();
+                        (length, units)
+                    });
                 if !strings.insert(units) {
                     break 'keys Some(b"Native [[OwnPropertyKeys]] returned a duplicate key");
                 }
@@ -560,12 +565,19 @@ fn native_object(receiver: *const ObjectHeader) -> Option<*const ObjectHeader> {
 /// a registry handle, a class prototype or another allocation kind.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_object_is_ordinary_v1(receiver: u64) -> bool {
+    host_owned_regular_object(receiver).is_some_and(|object| unsafe { (*object).class_id == 0 })
+}
+
+/// A host-owned pointer whose allocation holds a whole regular object and is
+/// not a declared class prototype. The header is read only after the host
+/// confirms it owns that exact payload.
+pub(crate) fn host_owned_regular_object(receiver: u64) -> Option<*const ObjectHeader> {
     if receiver >> 48 != 0x7ffd {
-        return false;
+        return None;
     }
     let raw = (receiver & 0x0000ffffffffffff) as usize;
     if !crate::gc::host_owns_payload(raw) {
-        return false;
+        return None;
     }
     unsafe {
         let header =
@@ -573,12 +585,12 @@ pub extern "C" fn perry_host_object_is_ordinary_v1(receiver: u64) -> bool {
         if ((*header).size as usize)
             < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
         {
-            return false;
+            return None;
         }
         let object = raw as *const ObjectHeader;
-        super::object_is_regular(object)
-            && (*object).class_id == 0
-            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none()
+        (super::object_is_regular(object)
+            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none())
+        .then_some(object)
     }
 }
 
@@ -610,7 +622,9 @@ pub(crate) fn get_key(target: f64, key: f64, receiver: f64) -> Option<f64> {
     let target = scope.root_nanbox_f64(target);
     let receiver = scope.root_nanbox_f64(receiver);
     let key = scope.root_nanbox_f64(key);
-    let key = unsafe { root_native_property_key(&scope, super::js_to_property_key(key.get_nanbox_f64())) };
+    let key = unsafe {
+        root_native_property_key(&scope, super::js_to_property_key(key.get_nanbox_f64()))
+    };
     let result = callback(
         target.get_nanbox_u64(),
         key.get_nanbox_u64(),

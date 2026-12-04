@@ -147,7 +147,11 @@ fn an_export_alias_with_no_binding_of_its_name_holds_the_local() {
 }
 
 fn verdicts(pf: &ProgramFacts, key: &str) -> Vec<Verdict> {
-    pf.sites.iter().filter(|s| s.key == key && s.is_call).map(|s| s.verdict.clone()).collect()
+    pf.sites
+        .iter()
+        .filter(|s| s.key == key && s.is_call)
+        .map(|s| s.verdict.clone())
+        .collect()
 }
 
 /// BFRECV1: a call `ns.k( … )` on a module namespace reads the one binding
@@ -159,7 +163,11 @@ fn a_call_on_a_namespace_calls_the_binding_its_name_resolves_to() {
     let b = "export function inc(x: number) { return x + 1; }";
     let a = "export * from './b';\nexport function own(x: number) { return x + 2; }";
     let m = "import * as ns from './a';\nconsole.log(ns.inc(1), ns.own(1));";
-    let pf = whole(&[("b".into(), b.into()), ("a".into(), a.into()), ("m".into(), m.into())]);
+    let pf = whole(&[
+        ("b".into(), b.into()),
+        ("a".into(), a.into()),
+        ("m".into(), m.into()),
+    ]);
     for key in ["inc", "own"] {
         let v = verdicts(&pf, key);
         assert!(
@@ -185,5 +193,9 @@ fn a_call_of_an_ambiguous_star_name_stays_unproven() {
         ("m".into(), m.into()),
     ]);
     let v = verdicts(&pf, "f");
-    assert!(!v.is_empty() && v.iter().all(|v| matches!(v, Verdict::No(_))), "{v:?}\n{}", pf.dump_text());
+    assert!(
+        !v.is_empty() && v.iter().all(|v| matches!(v, Verdict::No(_))),
+        "{v:?}\n{}",
+        pf.dump_text()
+    );
 }

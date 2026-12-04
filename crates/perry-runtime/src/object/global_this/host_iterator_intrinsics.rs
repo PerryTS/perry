@@ -18,7 +18,10 @@ use super::host_core_intrinsics::{
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
     gc::RuntimeHandleScope,
-    object::{host_objects::HostObjectResult, js_object_alloc, js_object_get_field, js_object_set_field, ObjectHeader},
+    object::{
+        host_objects::HostObjectResult, js_object_alloc, js_object_get_field, js_object_set_field,
+        ObjectHeader,
+    },
     value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED},
 };
 
@@ -144,7 +147,10 @@ fn describe(value: f64) -> String {
         let tag = unsafe { crate::object::js_object_to_string(value) };
         let tag = crate::string::string_as_str(crate::value::js_jsvalue_to_string(tag)).to_string();
         // "[object Object]" -> "#<Object>"
-        format!("#<{}>", tag.trim_start_matches("[object ").trim_end_matches(']'))
+        format!(
+            "#<{}>",
+            tag.trim_start_matches("[object ").trim_end_matches(']')
+        )
     }
 }
 
@@ -176,16 +182,17 @@ fn alloc_internal(owner: f64, class_id: u32, fields: u32, family: u32) -> f64 {
     let owner = scope.root_nanbox_f64(owner);
     let object = scope.root_raw_mut_ptr(js_object_alloc(class_id, fields));
     for index in 0..fields {
-        js_object_set_field(object.get_raw_mut_ptr(), index, JSValue::undefined());
+        object.with_mut_ptr(|o| js_object_set_field(o, index, JSValue::undefined()));
     }
-    let value = crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<ObjectHeader>() as i64);
+    let value =
+        object.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
     let prototype = intrinsic_default_prototype(owner.get_nanbox_f64(), family)
         .unwrap_or_else(|| type_error("Iterator helper lacks its realm prototype"));
     crate::object::prototype_chain::object_set_static_prototype(
         (value.to_bits() & POINTER_MASK) as usize,
         prototype.to_bits(),
     );
-    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<ObjectHeader>() as i64)
+    object.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
 }
 
 fn iter_result(value: f64, done: bool) -> f64 {
@@ -245,9 +252,10 @@ fn close(iterator: f64, thrown: Option<f64>) {
     }
     match inner {
         Err(reason) => crate::exception::throw_open(reason),
-        Ok(Some(result)) if !is_object(result) => {
-            type_error(&format!("Iterator result {} is not an object", to_string_safe(result)))
-        }
+        Ok(Some(result)) if !is_object(result) => type_error(&format!(
+            "Iterator result {} is not an object",
+            to_string_safe(result)
+        )),
         Ok(_) => {}
     }
 }
@@ -310,7 +318,9 @@ fn argument(arguments: f64, index: u32) -> f64 {
     crate::array::js_array_get_f64(raw, index)
 }
 fn count(arguments: f64) -> u32 {
-    crate::array::js_array_length((arguments.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader)
+    crate::array::js_array_length(
+        (arguments.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader,
+    )
 }
 
 /// Create a helper over `iterator`/`next` for `op`.
@@ -383,7 +393,13 @@ fn helper_step(object: f64) -> Option<f64> {
     if op == OP_MAP {
         let value = scope.root_nanbox_f64(step_value(it(), next.get_nanbox_f64())?);
         let counter = field(o(), F_COUNTER);
-        let mapped = or_close(it(), || call(arg.get_nanbox_f64(), undefined(), &[value.get_nanbox_f64(), counter]));
+        let mapped = or_close(it(), || {
+            call(
+                arg.get_nanbox_f64(),
+                undefined(),
+                &[value.get_nanbox_f64(), counter],
+            )
+        });
         set_field(o(), F_COUNTER, counter + 1.0);
         return Some(mapped);
     }
@@ -391,7 +407,13 @@ fn helper_step(object: f64) -> Option<f64> {
         loop {
             let value = scope.root_nanbox_f64(step_value(it(), next.get_nanbox_f64())?);
             let counter = field(o(), F_COUNTER);
-            let keep = or_close(it(), || call(arg.get_nanbox_f64(), undefined(), &[value.get_nanbox_f64(), counter]));
+            let keep = or_close(it(), || {
+                call(
+                    arg.get_nanbox_f64(),
+                    undefined(),
+                    &[value.get_nanbox_f64(), counter],
+                )
+            });
             set_field(o(), F_COUNTER, counter + 1.0);
             if crate::value::js_is_truthy(keep) != 0 {
                 return Some(value.get_nanbox_f64());
@@ -428,9 +450,11 @@ fn helper_step(object: f64) -> Option<f64> {
         if !is_undefined(inner) {
             let inner = scope.root_nanbox_f64(inner);
             let inner_next = field(o(), F_INNER_NEXT);
-            let stepped = or_close(it(), || match step_value(inner.get_nanbox_f64(), inner_next) {
-                Some(value) => value,
-                None => f64::from_bits(INNER_DONE),
+            let stepped = or_close(it(), || {
+                match step_value(inner.get_nanbox_f64(), inner_next) {
+                    Some(value) => value,
+                    None => f64::from_bits(INNER_DONE),
+                }
             });
             if stepped.to_bits() != INNER_DONE {
                 return Some(stepped);
@@ -441,7 +465,11 @@ fn helper_step(object: f64) -> Option<f64> {
         let value = scope.root_nanbox_f64(step_value(it(), next.get_nanbox_f64())?);
         let counter = field(o(), F_COUNTER);
         let mapped = scope.root_nanbox_f64(or_close(it(), || {
-            call(arg.get_nanbox_f64(), undefined(), &[value.get_nanbox_f64(), counter])
+            call(
+                arg.get_nanbox_f64(),
+                undefined(),
+                &[value.get_nanbox_f64(), counter],
+            )
         }));
         set_field(o(), F_COUNTER, counter + 1.0);
         let pair = or_close(it(), || {
@@ -546,11 +574,27 @@ fn limit_argument(this: f64, limit: f64) -> f64 {
     let this = scope.root_nanbox_f64(this);
     let number = or_close(this.get_nanbox_f64(), || to_number(limit));
     if number.is_nan() {
-        close(this.get_nanbox_f64(), Some(range_error_value(&format!("{} must be positive", to_string(number)))));
+        close(
+            this.get_nanbox_f64(),
+            Some(range_error_value(&format!(
+                "{} must be positive",
+                to_string(number)
+            ))),
+        );
     }
-    let integer = if number.is_infinite() { number } else { number.trunc() + 0.0 };
+    let integer = if number.is_infinite() {
+        number
+    } else {
+        number.trunc() + 0.0
+    };
     if integer < 0.0 {
-        close(this.get_nanbox_f64(), Some(range_error_value(&format!("{} must be positive", to_string(number)))));
+        close(
+            this.get_nanbox_f64(),
+            Some(range_error_value(&format!(
+                "{} must be positive",
+                to_string(number)
+            ))),
+        );
     }
     integer
 }
@@ -570,7 +614,13 @@ fn type_error_value(message: &str) -> f64 {
 /// The callable check of the callback-taking methods (closes the receiver).
 fn require_callable(this: f64, function: f64) {
     if !crate::object::value_is_callable(function) {
-        close(this, Some(type_error_value(&format!("{} is not a function", describe(function)))));
+        close(
+            this,
+            Some(type_error_value(&format!(
+                "{} is not a function",
+                describe(function)
+            ))),
+        );
     }
 }
 
@@ -578,8 +628,10 @@ fn prototype_method(kind: u32, this: f64, arguments: f64, owner: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let arguments = scope.root_nanbox_f64(arguments);
     let arg = |i| argument(arguments.get_nanbox_f64(), i);
-    let name = ["map", "filter", "take", "drop", "flatMap", "reduce", "toArray", "forEach", "some", "every", "find"]
-        [kind as usize];
+    let name = [
+        "map", "filter", "take", "drop", "flatMap", "reduce", "toArray", "forEach", "some",
+        "every", "find",
+    ][kind as usize];
     let this = scope.root_nanbox_f64(this_object(this, name));
     let o = || this.get_nanbox_f64();
     match kind {
@@ -593,7 +645,13 @@ fn prototype_method(kind: u32, this: f64, arguments: f64, owner: f64) -> f64 {
         2 | 3 => {
             let limit = limit_argument(o(), arg(0));
             let next = direct_next(o());
-            helper(owner, o(), next, if kind == 2 { OP_TAKE } else { OP_DROP }, limit)
+            helper(
+                owner,
+                o(),
+                next,
+                if kind == 2 { OP_TAKE } else { OP_DROP },
+                limit,
+            )
         }
         5 => {
             let reducer = scope.root_nanbox_f64(arg(0));
@@ -613,7 +671,11 @@ fn prototype_method(kind: u32, this: f64, arguments: f64, owner: f64) -> f64 {
                     call(
                         reducer.get_nanbox_f64(),
                         undefined(),
-                        &[accumulator.get_nanbox_f64(), value.get_nanbox_f64(), counter],
+                        &[
+                            accumulator.get_nanbox_f64(),
+                            value.get_nanbox_f64(),
+                            counter,
+                        ],
                     )
                 });
                 accumulator.set_nanbox_f64(result);
@@ -625,9 +687,11 @@ fn prototype_method(kind: u32, this: f64, arguments: f64, owner: f64) -> f64 {
             let next = scope.root_nanbox_f64(direct_next(o()));
             let items = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
             while let Some(value) = step_value(o(), next.get_nanbox_f64()) {
-                items.set_raw_mut_ptr(crate::array::js_array_push_f64(items.get_raw_mut_ptr(), value));
+                items.set_raw_mut_ptr(
+                    items.with_mut_ptr(|a| crate::array::js_array_push_f64(a, value)),
+                );
             }
-            f64::from_bits(JSValue::array_ptr(items.get_raw_mut_ptr()).bits())
+            f64::from_bits(items.with_mut_ptr(JSValue::array_ptr).bits())
         }
         _ => {
             // forEach / some / every / find
@@ -638,7 +702,11 @@ fn prototype_method(kind: u32, this: f64, arguments: f64, owner: f64) -> f64 {
             while let Some(value) = step_value(o(), next.get_nanbox_f64()) {
                 let value = scope.root_nanbox_f64(value);
                 let result = or_close(o(), || {
-                    call(function.get_nanbox_f64(), undefined(), &[value.get_nanbox_f64(), counter])
+                    call(
+                        function.get_nanbox_f64(),
+                        undefined(),
+                        &[value.get_nanbox_f64(), counter],
+                    )
                 });
                 counter += 1.0;
                 let truthy = crate::value::js_is_truthy(result) != 0;
@@ -684,7 +752,12 @@ fn iterator_from(value: f64, owner: f64) -> f64 {
         }
         cursor = crate::proxy::js_reflect_get_prototype_of(cursor);
     }
-    let wrapper = alloc_internal(owner, HOST_WRAP_FOR_VALID_ITERATOR_CLASS_ID, 2, FAMILY_WRAP_PROTOTYPE);
+    let wrapper = alloc_internal(
+        owner,
+        HOST_WRAP_FOR_VALID_ITERATOR_CLASS_ID,
+        2,
+        FAMILY_WRAP_PROTOTYPE,
+    );
     set_field(wrapper, F_ITERATOR, iterator.get_nanbox_f64());
     set_field(wrapper, F_NEXT, next.get_nanbox_f64());
     wrapper
@@ -698,16 +771,26 @@ fn iterator_concat(arguments: f64, owner: f64) -> f64 {
     for index in 0..count(arguments.get_nanbox_f64()) {
         let item = scope.root_nanbox_f64(argument(arguments.get_nanbox_f64(), index));
         if !is_object(item.get_nanbox_f64()) {
-            type_error(&format!("{} is not an object", describe(item.get_nanbox_f64())));
+            type_error(&format!(
+                "{} is not an object",
+                describe(item.get_nanbox_f64())
+            ));
         }
         let method = scope.root_nanbox_f64(get(item.get_nanbox_f64(), symbol("iterator")));
         if !crate::object::value_is_callable(method.get_nanbox_f64()) {
-            type_error(&format!("{} is not iterable", describe(item.get_nanbox_f64())));
+            type_error(&format!(
+                "{} is not iterable",
+                describe(item.get_nanbox_f64())
+            ));
         }
-        list.set_raw_mut_ptr(crate::array::js_array_push_f64(list.get_raw_mut_ptr(), item.get_nanbox_f64()));
-        list.set_raw_mut_ptr(crate::array::js_array_push_f64(list.get_raw_mut_ptr(), method.get_nanbox_f64()));
+        list.set_raw_mut_ptr(
+            list.with_mut_ptr(|a| crate::array::js_array_push_f64(a, item.get_nanbox_f64())),
+        );
+        list.set_raw_mut_ptr(
+            list.with_mut_ptr(|a| crate::array::js_array_push_f64(a, method.get_nanbox_f64())),
+        );
     }
-    let items = f64::from_bits(JSValue::array_ptr(list.get_raw_mut_ptr()).bits());
+    let items = f64::from_bits(list.with_mut_ptr(JSValue::array_ptr).bits());
     helper(owner, items, undefined(), OP_CONCAT, undefined())
 }
 
@@ -749,7 +832,9 @@ fn ignoring_setter(this: f64, home_family: u32, owner: f64, key: f64, value: f64
     );
     if is_undefined(own) {
         let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let bits = crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64).to_bits();
+        let bits = descriptor
+            .with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
+            .to_bits();
         for (name, field) in [
             ("value", value.get_nanbox_u64()),
             ("writable", TAG_TRUE),
@@ -758,8 +843,12 @@ fn ignoring_setter(this: f64, home_family: u32, owner: f64, key: f64, value: f64
         ] {
             define_data(bits, name, field, true, true, true);
         }
-        if crate::proxy::js_reflect_define_property(this.get_nanbox_f64(), key.get_nanbox_f64(), f64::from_bits(bits))
-            .to_bits()
+        if crate::proxy::js_reflect_define_property(
+            this.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+            f64::from_bits(bits),
+        )
+        .to_bits()
             != TAG_TRUE
         {
             type_error("Cannot define property on a non-extensible object");
@@ -815,14 +904,30 @@ extern "C" fn get_constructor_thunk(closure: *const ClosureHeader, _this: JsThis
     intrinsic_default_prototype(owner_of(closure), FAMILY_ITERATOR_CONSTRUCTOR)
         .unwrap_or_else(undefined)
 }
-extern "C" fn set_constructor_thunk(closure: *const ClosureHeader, this: JsThis, value: f64) -> f64 {
-    ignoring_setter(this.as_f64(), FAMILY_ITERATOR_PROTOTYPE, owner_of(closure), text("constructor"), value)
+extern "C" fn set_constructor_thunk(
+    closure: *const ClosureHeader,
+    this: JsThis,
+    value: f64,
+) -> f64 {
+    ignoring_setter(
+        this.as_f64(),
+        FAMILY_ITERATOR_PROTOTYPE,
+        owner_of(closure),
+        text("constructor"),
+        value,
+    )
 }
 extern "C" fn get_tag_thunk(_closure: *const ClosureHeader, _this: JsThis) -> f64 {
     text("Iterator")
 }
 extern "C" fn set_tag_thunk(closure: *const ClosureHeader, this: JsThis, value: f64) -> f64 {
-    ignoring_setter(this.as_f64(), FAMILY_ITERATOR_PROTOTYPE, owner_of(closure), symbol("toStringTag"), value)
+    ignoring_setter(
+        this.as_f64(),
+        FAMILY_ITERATOR_PROTOTYPE,
+        owner_of(closure),
+        symbol("toStringTag"),
+        value,
+    )
 }
 
 type Method = (&'static str, &'static JsFunctionInfo, u32);
@@ -860,7 +965,9 @@ fn other_infos() -> [&'static JsFunctionInfo; 10] {
     }
 }
 pub(crate) fn is_method_info(info: &JsFunctionInfo) -> bool {
-    prototype_methods().iter().any(|entry| std::ptr::eq(entry.1, info))
+    prototype_methods()
+        .iter()
+        .any(|entry| std::ptr::eq(entry.1, info))
         || other_infos().iter().any(|entry| std::ptr::eq(*entry, info))
 }
 
@@ -871,7 +978,9 @@ fn define_accessor(target: f64, key: f64, getter: f64, setter: f64) {
     let getter = scope.root_nanbox_f64(getter);
     let setter = scope.root_nanbox_f64(setter);
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-    let bits = crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64).to_bits();
+    let bits = descriptor
+        .with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
+        .to_bits();
     for (name, value) in [
         ("get", getter.get_nanbox_u64()),
         ("set", setter.get_nanbox_u64()),
@@ -880,14 +989,20 @@ fn define_accessor(target: f64, key: f64, getter: f64, setter: f64) {
     ] {
         define_data(bits, name, value, true, true, true);
     }
-    crate::object::js_object_define_property(target.get_nanbox_f64(), key.get_nanbox_f64(), f64::from_bits(bits));
+    crate::object::js_object_define_property(
+        target.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+        f64::from_bits(bits),
+    );
 }
 
 fn define_tag(target: u64, tag: &str) {
     let scope = RuntimeHandleScope::new();
     let tag = scope.root_nanbox_f64(text(tag));
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-    let bits = crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64).to_bits();
+    let bits = descriptor
+        .with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
+        .to_bits();
     for (name, value) in [
         ("value", tag.get_nanbox_u64()),
         ("writable", TAG_FALSE),
@@ -896,7 +1011,11 @@ fn define_tag(target: u64, tag: &str) {
     ] {
         define_data(bits, name, value, true, true, true);
     }
-    crate::object::js_object_define_property(f64::from_bits(target), symbol("toStringTag"), f64::from_bits(bits));
+    crate::object::js_object_define_property(
+        f64::from_bits(target),
+        symbol("toStringTag"),
+        f64::from_bits(bits),
+    );
 }
 
 /// Populate a realm's iterator intrinsics: %Iterator.prototype%'s helper
@@ -927,7 +1046,14 @@ pub extern "C" fn perry_host_iterator_intrinsics_install_v1(
         }
         for (name, info, length) in prototype_methods() {
             let method = scope.root_nanbox_f64(make(name, info, length));
-            define_data(iterator_proto.get_nanbox_u64(), name, method.get_nanbox_u64(), true, false, true);
+            define_data(
+                iterator_proto.get_nanbox_u64(),
+                name,
+                method.get_nanbox_u64(),
+                true,
+                false,
+                true,
+            );
         }
         let infos = other_infos();
         let get_ctor = scope.root_nanbox_f64(make("get constructor", infos[6], 0));
@@ -957,9 +1083,23 @@ pub extern "C" fn perry_host_iterator_intrinsics_install_v1(
         }
         define_tag(helper_proto.get_nanbox_u64(), "Iterator Helper");
         let from = scope.root_nanbox_f64(make("from", infos[4], 1));
-        define_data(constructor.get_nanbox_u64(), "from", from.get_nanbox_u64(), true, false, true);
+        define_data(
+            constructor.get_nanbox_u64(),
+            "from",
+            from.get_nanbox_u64(),
+            true,
+            false,
+            true,
+        );
         let concat = scope.root_nanbox_f64(make("concat", infos[5], 0));
-        define_data(constructor.get_nanbox_u64(), "concat", concat.get_nanbox_u64(), true, false, true);
+        define_data(
+            constructor.get_nanbox_u64(),
+            "concat",
+            concat.get_nanbox_u64(),
+            true,
+            false,
+            true,
+        );
         undefined()
     }))
 }
@@ -973,7 +1113,11 @@ pub(crate) fn host_iterator_from(value: f64) -> f64 {
         .unwrap_or_else(|| type_error("Iterator.from requires an entered realm"));
     let constructor = scope.root_nanbox_f64(get_named(global, "Iterator"));
     let from = get_named(constructor.get_nanbox_f64(), "from");
-    call(from, constructor.get_nanbox_f64(), &[value.get_nanbox_f64()])
+    call(
+        from,
+        constructor.get_nanbox_f64(),
+        &[value.get_nanbox_f64()],
+    )
 }
 
 #[cfg(test)]

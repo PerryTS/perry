@@ -198,7 +198,10 @@ impl Model {
                     self.own_names_of(t, dst);
                 }
             }
-            Cons::OwnDescriptor { key, fields: [value, get, set] } => {
+            Cons::OwnDescriptor {
+                key,
+                fields: [value, get, set],
+            } => {
                 let key = key.unwrap_or(Key::any());
                 if prim & prim::STR != 0 {
                     self.prim_own_load(prim::STR, key, value);

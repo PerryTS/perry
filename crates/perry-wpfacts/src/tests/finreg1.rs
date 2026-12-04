@@ -34,7 +34,10 @@ fn stop_blocks(src: &str) -> Vec<String> {
 /// back from an array (an ordinary method call).
 const REGS: [(&str, &str); 2] = [
     ("const fr: any = new FinalizationRegistry(CB);", "fr"),
-    ("const regs: any[] = [new FinalizationRegistry(CB)];", "regs[0]"),
+    (
+        "const regs: any[] = [new FinalizationRegistry(CB)];",
+        "regs[0]",
+    ),
 ];
 
 /// The callback gets the held values, never the target nor the token.

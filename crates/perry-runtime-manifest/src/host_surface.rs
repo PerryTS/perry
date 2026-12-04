@@ -505,7 +505,10 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                         }
                     }
                 }
-                slots.to_mut().iter_mut().for_each(|f| operand(&mut f.value, q));
+                slots
+                    .to_mut()
+                    .iter_mut()
+                    .for_each(|f| operand(&mut f.value, q));
             }
             RealmOperand::Promise { value, reject } => value
                 .to_mut()
@@ -513,7 +516,9 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 .chain(reject.to_mut().iter_mut())
                 .for_each(|v| operand(v, q)),
             RealmOperand::Native(path) | RealmOperand::Namespace(path) => name(path, q),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slot(of, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
                 elems.to_mut().iter_mut().for_each(|s| slot(s, q));
@@ -540,12 +545,18 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)
             | RealmEffect::Identity(s) => slot(s, q),
-            RealmEffect::Calls { callee, this, args, .. } => {
+            RealmEffect::Calls {
+                callee, this, args, ..
+            } => {
                 slot(callee, q);
                 operand(this, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
             }
-            RealmEffect::Stores { src, dst, interface } => {
+            RealmEffect::Stores {
+                src,
+                dst,
+                interface,
+            } => {
                 operand(src, q);
                 slot(dst, q);
                 if let Some(i) = interface {
@@ -901,7 +912,9 @@ fn construct(
     let at = format!("{}.<construct>", o.name);
     let local = o.name.split_once(':').map_or("", |(_, l)| l);
     if local != base {
-        err(format!("{at}: only an interface object `I` has a construct"));
+        err(format!(
+            "{at}: only an interface object `I` has a construct"
+        ));
     }
     let proto = format!("{}.prototype", o.name);
     let holds = o.members.iter().any(|m| {
@@ -919,9 +932,7 @@ fn construct(
             s, &at, entry, &c.args, &c.effects, &c.throws, true, index, scope, err,
         ),
         None => {
-            if !c.args.is_empty()
-                || !c.effects.is_empty()
-                || c.throws != [ILLEGAL_CONSTRUCT_THROWS]
+            if !c.args.is_empty() || !c.effects.is_empty() || c.throws != [ILLEGAL_CONSTRUCT_THROWS]
             {
                 err(format!(
                     "{at}: a construct without an entry is the illegal constructor: exactly throws [{ILLEGAL_CONSTRUCT_THROWS}], no args, no effects"

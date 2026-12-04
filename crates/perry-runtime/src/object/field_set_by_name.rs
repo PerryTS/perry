@@ -28,10 +28,10 @@ pub use attr_variants::{
 };
 pub use fast_paths::js_object_set_field_by_name_transition_fast;
 pub(crate) use fast_paths::{
-    add_absent_key_to_null_proto_object, leaf_key_add, leaf_key_add_verdict, LeafKeyAdd,
+    add_absent_key_to_null_proto_object, leaf_key_add, leaf_key_add_verdict,
     object_set_field_by_name_transition_chain_proven_value,
     object_set_field_by_name_transition_only_fast_value, try_existing_own_data_overwrite,
-    try_existing_own_data_overwrite_by_content, try_readd_stable_tombstone,
+    try_existing_own_data_overwrite_by_content, try_readd_stable_tombstone, LeafKeyAdd,
 };
 #[cfg(test)]
 pub(crate) use fast_paths::{test_reset_transition_fast_hits, test_transition_fast_hits};

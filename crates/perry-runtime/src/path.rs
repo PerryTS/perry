@@ -144,7 +144,9 @@ pub(crate) fn path_basename_args(args: &[f64], win32: bool) -> *mut StringHeader
     let path = path_arg_str(args, 0);
     let ext = match args.get(1) {
         None => std::ptr::null(),
-        Some(&v) if crate::value::JSValue::from_bits(v.to_bits()).is_undefined() => std::ptr::null(),
+        Some(&v) if crate::value::JSValue::from_bits(v.to_bits()).is_undefined() => {
+            std::ptr::null()
+        }
         Some(_) => path_arg_str(args, 1),
     };
     match (win32, ext.is_null()) {

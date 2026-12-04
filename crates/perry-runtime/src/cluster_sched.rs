@@ -153,7 +153,11 @@ pub fn worker_query_listen(host: &str, req_port: i32, address_type: i32, rr: boo
 
 #[cfg(unix)]
 fn round_trip(key: &str, message: &str) -> std::io::Result<Reply> {
-    worker_state().queries.lock().unwrap().insert(key.to_owned(), None);
+    worker_state()
+        .queries
+        .lock()
+        .unwrap()
+        .insert(key.to_owned(), None);
     if !crate::process::ipc::process_ipc_send_raw_json(message) {
         worker_state().queries.lock().unwrap().remove(key);
         return Err(std::io::Error::from_raw_os_error(libc::EPIPE));
@@ -241,7 +245,9 @@ pub fn worker_recv_loop(
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let flags = 0;
         let n = unsafe { libc::recvmsg(fd, &mut msg, flags) };
-        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted { continue; }
+        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
         if n <= 0 {
             break; // EOF or error
         }
@@ -293,7 +299,10 @@ pub fn worker_recv_loop(
     {
         let mut queries = worker_state().queries.lock().unwrap();
         for reply in queries.values_mut().filter(|reply| reply.is_none()) {
-            *reply = Some(Reply { port: -libc::EPIPE, descriptor: None });
+            *reply = Some(Reply {
+                port: -libc::EPIPE,
+                descriptor: None,
+            });
         }
     }
     worker_state().query_cv.notify_all();
@@ -311,23 +320,30 @@ const LISTENER_REPLY_LEN: usize = 1 + 8 + 4 + 1;
 fn receive_listener_reply(frame: &[u8], fds: &mut VecDeque<RawFd>) {
     let request = u64::from_be_bytes(frame[1..9].try_into().unwrap());
     let port = i32::from_be_bytes(frame[9..13].try_into().unwrap());
-    let descriptor = if port < 0 { None } else {
+    let descriptor = if port < 0 {
+        None
+    } else {
         // SAFETY: recvmsg transferred ownership of this frame's descriptor.
-        fds.pop_front().map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+        fds.pop_front()
+            .map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
     };
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let (port, descriptor) = match descriptor.as_ref() {
         // SAFETY: this reply owns the freshly received file descriptor.
         Some(fd) if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 => {
-            let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
+            let errno = std::io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EIO);
             (-errno, None)
         }
         _ => (port, descriptor),
     };
-    let descriptor = descriptor.map(|fd| if frame[13] == 1 {
-        indexed::ListenerDescriptor::AcceptedSocketChannel(fd)
-    } else {
-        indexed::ListenerDescriptor::ListeningSocket(fd)
+    let descriptor = descriptor.map(|fd| {
+        if frame[13] == 1 {
+            indexed::ListenerDescriptor::AcceptedSocketChannel(fd)
+        } else {
+            indexed::ListenerDescriptor::ListeningSocket(fd)
+        }
     });
     let mut queries = worker_state().queries.lock().unwrap();
     if let Some(slot) = queries.get_mut(&request.to_string()) {
@@ -372,7 +388,9 @@ fn drain_json_frames(
             break;
         }
         if acc[pos] == LISTENER_REPLY_TAG {
-            let Some(frame) = acc[pos..].get(..LISTENER_REPLY_LEN) else { break };
+            let Some(frame) = acc[pos..].get(..LISTENER_REPLY_LEN) else {
+                break;
+            };
             receive_listener_reply(frame, fd_queue);
             pos += LISTENER_REPLY_LEN;
             continue;
@@ -429,7 +447,9 @@ fn drain_advanced_frames(
             break;
         }
         if acc[pos] == LISTENER_REPLY_TAG {
-            let Some(frame) = acc[pos..].get(..LISTENER_REPLY_LEN) else { break };
+            let Some(frame) = acc[pos..].get(..LISTENER_REPLY_LEN) else {
+                break;
+            };
             receive_listener_reply(frame, fd_queue);
             pos += LISTENER_REPLY_LEN;
             continue;
@@ -485,7 +505,10 @@ fn try_consume_advanced_query_reply(payload: &[u8]) -> bool {
     let port = fields.port.unwrap_or(-1);
     let mut queries = worker_state().queries.lock().unwrap();
     if let Some(slot) = queries.get_mut(&req_key) {
-        *slot = Some(Reply { port, descriptor: None });
+        *slot = Some(Reply {
+            port,
+            descriptor: None,
+        });
         drop(queries);
         worker_state().query_cv.notify_all();
     }
@@ -627,7 +650,10 @@ fn try_consume_query_reply(line: &[u8]) -> bool {
     let port = json_num_field(s, "port").unwrap_or(-1);
     let mut q = worker_state().queries.lock().unwrap();
     if let Some(slot) = q.get_mut(&req_key) {
-        *slot = Some(Reply { port, descriptor: None });
+        *slot = Some(Reply {
+            port,
+            descriptor: None,
+        });
         drop(q);
         worker_state().query_cv.notify_all();
     }
@@ -889,15 +915,28 @@ pub fn send_fd_over(sock_fd: RawFd, key_id: u32, payload_fd: RawFd) -> bool {
 }
 
 #[cfg(unix)]
-fn send_rights(socket: &std::os::unix::net::UnixStream, frame: &[u8], payload_fd: RawFd, flags: i32) -> std::io::Result<()> {
+fn send_rights(
+    socket: &std::os::unix::net::UnixStream,
+    frame: &[u8],
+    payload_fd: RawFd,
+    flags: i32,
+) -> std::io::Result<()> {
     use std::os::fd::AsFd;
     send_frame(socket.as_fd(), frame, payload_fd, flags)
 }
 
 #[cfg(unix)]
-fn send_frame(socket: std::os::fd::BorrowedFd<'_>, frame: &[u8], payload_fd: RawFd, flags: i32) -> std::io::Result<()> {
+fn send_frame(
+    socket: std::os::fd::BorrowedFd<'_>,
+    frame: &[u8],
+    payload_fd: RawFd,
+    flags: i32,
+) -> std::io::Result<()> {
     use std::io;
-    let mut iov = libc::iovec { iov_base: frame.as_ptr().cast_mut().cast(), iov_len: frame.len() };
+    let mut iov = libc::iovec {
+        iov_base: frame.as_ptr().cast_mut().cast(),
+        iov_len: frame.len(),
+    };
     let mut control = [0_usize; 8];
     // SAFETY: msghdr is zero-initialized, then points at live payload and aligned control storage.
     unsafe {
@@ -917,13 +956,18 @@ fn send_frame(socket: std::os::fd::BorrowedFd<'_>, frame: &[u8], payload_fd: Raw
             let n = libc::sendmsg(socket.as_raw_fd(), &msg, flags | libc::MSG_NOSIGNAL);
             if n < 0 {
                 let error = io::Error::last_os_error();
-                if error.kind() == io::ErrorKind::Interrupted { continue; }
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
                 return Err(error);
             }
-            if n == 0 { return Err(io::ErrorKind::WriteZero.into()); }
+            if n == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
             offset += n as usize;
-            iov.iov_base = frame[offset..].as_ptr().cast_mut().cast();
-            iov.iov_len = frame.len() - offset;
+            // `msg.msg_iov` points at `iov`; the next sendmsg reads it there.
+            (*msg.msg_iov).iov_base = frame[offset..].as_ptr().cast_mut().cast();
+            (*msg.msg_iov).iov_len = frame.len() - offset;
             msg.msg_control = std::ptr::null_mut();
             msg.msg_controllen = 0;
         }

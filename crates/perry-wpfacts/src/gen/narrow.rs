@@ -925,7 +925,10 @@ fn needs_iterator_of(e: &Expr) -> Option<&Expr> {
             object: None,
             args,
             ..
-        } if module == "__perry_runtime" && method == "arrayRecordNeedsIterator" && args.len() == 1 => {
+        } if module == "__perry_runtime"
+            && method == "arrayRecordNeedsIterator"
+            && args.len() == 1 =>
+        {
             args.first()
         }
         _ => None,
@@ -1120,7 +1123,9 @@ fn implied<'p>(
         // only when it is that object (7.2.15 step 1, 7.2.16 step 2). The
         // global's other values let every value through
         // (`guard::NOT_OBJECT_CTOR`).
-        Expr::Compare { op, left, right, .. } if object_prototype(left) || object_prototype(right) => {
+        Expr::Compare {
+            op, left, right, ..
+        } if object_prototype(left) || object_prototype(right) => {
             let x = if object_prototype(right) { left } else { right };
             let holds = matches!(
                 (op, positive),

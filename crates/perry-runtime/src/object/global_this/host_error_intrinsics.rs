@@ -408,11 +408,11 @@ pub extern "C" fn perry_host_error_constructor_new_v1(
         let prototype = scope.root_nanbox_u64(error_prototype);
         let constructor =
             scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
-        crate::closure::closure_set_static_prototype(
-            constructor.get_raw_mut_ptr::<ClosureHeader>() as usize,
-            parent.get_nanbox_u64(),
-        );
-        let value = scope.root_nanbox_f64(boxed(constructor.get_raw_mut_ptr::<ClosureHeader>()));
+        constructor.with_mut_ptr::<ClosureHeader, _>(|p| {
+            crate::closure::closure_set_static_prototype(p as usize, parent.get_nanbox_u64())
+        });
+        let value =
+            scope.root_nanbox_f64(constructor.with_mut_ptr::<ClosureHeader, _>(|p| boxed(p)));
         let name = scope.root_nanbox_f64(text(identity.name()));
         define_data(
             value.get_nanbox_u64(),

@@ -46,8 +46,9 @@ fn show(s: &[&SiteFacts]) -> String {
 fn check(pf: &ProgramFacts, src: &str, marker: &str, key: &str, ran: bool) {
     let s = at(pf, src, marker, key);
     assert!(
-        s.iter()
-            .all(|s| !s.top && !matches!(s.verdict, Verdict::No(_)) && (!ran || !s.receivers.is_empty())),
+        s.iter().all(|s| !s.top
+            && !matches!(s.verdict, Verdict::No(_))
+            && (!ran || !s.receivers.is_empty())),
         "{marker} `{key}`: {}",
         show(&s)
     );

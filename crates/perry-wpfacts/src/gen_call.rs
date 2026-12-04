@@ -1,8 +1,8 @@
 //! Constraint generation, part 3: calls, closures, `new`, `super`, class
 //! environments and runtime externs (`ExternFuncRef js_*`).
 
-use crate::r#gen::{Fx, Gen, ReadSite};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen, ReadSite};
 use perry_hir::{Expr, Stmt};
 
 mod class_binding;
@@ -221,7 +221,14 @@ impl<'a> Gen<'a> {
                     }
                     Key::Any(_) => {
                         let shape = self.key_shape(fx.module, key);
-                        self.m.cons(o, Cons::IdxMCall { idx: i, call, shape });
+                        self.m.cons(
+                            o,
+                            Cons::IdxMCall {
+                                idx: i,
+                                call,
+                                shape,
+                            },
+                        );
                     }
                 }
                 self.raise_on(o);
@@ -451,7 +458,9 @@ impl<'a> Gen<'a> {
                     _ => false,
                 };
                 let c = if foreign {
-                    let Expr::ExternFuncRef { name, .. } = callee else { unreachable!() };
+                    let Expr::ExternFuncRef { name, .. } = callee else {
+                        unreachable!()
+                    };
                     self.m.top_val(&format!("runtime extern value {name}"))
                 } else {
                     self.expr(fx, callee)

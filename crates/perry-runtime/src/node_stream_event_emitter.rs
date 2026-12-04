@@ -694,14 +694,21 @@ pub(super) fn keeps_removed_keys(target: f64) -> bool {
 }
 
 pub(crate) fn set_shape_mode(target: f64, on: bool) {
-    use crate::object::runtime_layouts::{runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE};
+    use crate::object::runtime_layouts::{
+        runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE,
+    };
     use crate::object::slot_value::{Bool, LayoutKey, SlotValue};
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let key = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
     let value: <EVENT_EMITTER::NP_SYMBOL_SHAPE_MODE as LayoutKey>::Value = Bool(on);
     unsafe {
-        crate::symbol::set_symbol_property_with_strictness(target.get_nanbox_f64(), key, value.bits(), 1);
+        crate::symbol::set_symbol_property_with_strictness(
+            target.get_nanbox_f64(),
+            key,
+            value.bits(),
+            1,
+        );
     }
 }
 
@@ -1735,7 +1742,12 @@ fn write_capture(
     let value = scope.root_nanbox_f64(value.bits());
     let key = runtime_symbol_value(&NP_SYMBOL_K_CAPTURE);
     unsafe {
-        crate::symbol::set_symbol_property_with_strictness(target.get_nanbox_f64(), key, value.get_nanbox_f64(), 1);
+        crate::symbol::set_symbol_property_with_strictness(
+            target.get_nanbox_f64(),
+            key,
+            value.get_nanbox_f64(),
+            1,
+        );
     }
 }
 
@@ -1764,9 +1776,16 @@ pub(crate) fn init_event_emitter_capture(target: f64, options: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let options = scope.root_nanbox_f64(options);
-    let read = || get_named(options.get_nanbox_f64(), crate::runtime_state_key!(b"captureRejections"));
-    if matches!(options.get_nanbox_u64(), super::TAG_NULL | super::TAG_UNDEFINED)
-        || crate::value::js_is_truthy(read()) == 0
+    let read = || {
+        get_named(
+            options.get_nanbox_f64(),
+            crate::runtime_state_key!(b"captureRejections"),
+        )
+    };
+    if matches!(
+        options.get_nanbox_u64(),
+        super::TAG_NULL | super::TAG_UNDEFINED
+    ) || crate::value::js_is_truthy(read()) == 0
     {
         let default = capture_default::read_default();
         write_capture(target.get_nanbox_f64(), Or::B(default));

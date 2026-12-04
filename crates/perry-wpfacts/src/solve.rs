@@ -42,8 +42,8 @@ pub(crate) mod proxy;
 #[path = "solve/store.rs"]
 mod store;
 
-mod escape;
 mod descriptor;
+mod escape;
 mod fields;
 mod has_prop;
 mod json_pos;
@@ -271,7 +271,12 @@ impl Model {
                     .to_sorted()
                     .into_iter()
                     .filter(|&t| {
-                        escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+                        escaped_beside_top(
+                            &self.esc_writer_bits,
+                            &self.param_marker,
+                            &self.arg_bits,
+                            t,
+                        )
                     })
                     .collect();
                 self.ledger_again_beside_top(n, &gone);
@@ -456,7 +461,10 @@ impl Model {
     /// `n` first.
     fn ledger_again_beside_top(&mut self, n: NodeId, toks: &[Tok]) {
         if let Some(h) = self.k3_held.as_mut() {
-            let fs = toks.iter().copied().filter(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
+            let fs = toks
+                .iter()
+                .copied()
+                .filter(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
             h.entry(n).or_default().extend(fs);
         }
         let sinks: Vec<(u32, Option<Tok>)> = self.nodes[n as usize]
@@ -475,7 +483,12 @@ impl Model {
             let root = l.enter_sink(n);
             for &t in toks {
                 if retained != Some(t)
-                    && escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+                    && escaped_beside_top(
+                        &self.esc_writer_bits,
+                        &self.param_marker,
+                        &self.arg_bits,
+                        t,
+                    )
                 {
                     l.again(t, reason, std::panic::Location::caller());
                 }
@@ -888,7 +901,10 @@ impl Model {
         if self.foreign_rule(n) {
             let f = self.cur_fn;
             let a = self.act.as_mut().unwrap();
-            a.foreign.entry(f).or_default().push(crate::model::Foreign::Cons(n, ci, c, false));
+            a.foreign
+                .entry(f)
+                .or_default()
+                .push(crate::model::Foreign::Cons(n, ci, c, false));
             return;
         }
         self.own_refuted_cons(n, c);
@@ -1058,9 +1074,7 @@ impl Model {
                             self.add_tok(n, pt);
                         }
                     }
-                    None => {
-                        self.seed_chain(n, t, objproto)
-                    }
+                    None => self.seed_chain(n, t, objproto),
                 },
             },
             TokKind::Proto(tm) => match (
@@ -1153,9 +1167,7 @@ impl Model {
             }
             // Rule OPROTO (M1): a builtin-made receiver's chain starts at
             // its exact intrinsic prototype (`builtins::intrinsic_proto_seeds`).
-            TokKind::Func(_, _)
-            | TokKind::BuiltinFn(_)
-            | TokKind::Builtin(_) => {
+            TokKind::Func(_, _) | TokKind::BuiltinFn(_) | TokKind::Builtin(_) => {
                 self.seed_chain(n, t, objproto)
             }
             TokKind::ClassObj(tm) => match self.tmpls[tm as usize].parent {
@@ -1184,9 +1196,7 @@ impl Model {
                                 None => self.add_tok(n, objproto),
                             }
                         }
-                        _ => {
-                            self.seed_chain(n, t, objproto)
-                        }
+                        _ => self.seed_chain(n, t, objproto),
                     },
                 },
             },

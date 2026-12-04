@@ -317,34 +317,36 @@ fn string_this_or_throw(
 /// code, so the string stays a plain local. Any other `pos` takes the rooted
 /// path.
 #[inline(always)]
-fn string_receiver_and_index(
+fn string_receiver_and_index<R>(
     this: crate::closure::JsThis,
     pos: f64,
     method: &str,
-) -> (*mut crate::string::StringHeader, i32) {
+    f: impl FnOnce(*mut crate::string::StringHeader, i32) -> R,
+) -> R {
     if crate::value::JSValue::from_bits(pos.to_bits()).is_number() {
         let s = string_this_or_throw(this, method);
-        return (s, crate::string::js_string_index_to_i32(pos));
+        return f(s, crate::string::js_string_index_to_i32(pos));
     }
-    string_receiver_and_converted_index(this, pos, method)
+    string_receiver_and_converted_index(this, pos, method, f)
 }
 
 /// The receiver's `ToString` can run user code that collects and moves an
 /// object `pos`; `pos`'s `valueOf`/`toString` can collect and move the
 /// receiver string. Each stays in a runtime handle across the other's call.
-/// The string is read back after the last conversion, and the caller reads
-/// its unit before it allocates the result.
+/// The string is read back after the last conversion and handed to `f`, which
+/// reads its unit before it allocates the result.
 #[inline(never)]
-fn string_receiver_and_converted_index(
+fn string_receiver_and_converted_index<R>(
     this: crate::closure::JsThis,
     pos: f64,
     method: &str,
-) -> (*mut crate::string::StringHeader, i32) {
+    f: impl FnOnce(*mut crate::string::StringHeader, i32) -> R,
+) -> R {
     let scope = crate::gc::RuntimeHandleScope::new();
     let pos = scope.root_nanbox_f64(pos);
     let s = scope.root_string_ptr(string_this_or_throw(this, method));
     let idx = crate::string::js_string_index_to_i32(pos.get_nanbox_f64());
-    (s.get_raw_mut_ptr(), idx)
+    s.with_mut_ptr(|s| f(s, idx))
 }
 
 pub(super) extern "C" fn string_proto_char_at_thunk(
@@ -352,9 +354,10 @@ pub(super) extern "C" fn string_proto_char_at_thunk(
     this: crate::closure::JsThis,
     pos: f64,
 ) -> f64 {
-    let (s, idx) = string_receiver_and_index(this, pos, "charAt");
-    let r = crate::string::js_string_char_at(s, idx);
-    f64::from_bits(crate::value::JSValue::string_ptr(r).bits())
+    string_receiver_and_index(this, pos, "charAt", |s, idx| {
+        let r = crate::string::js_string_char_at(s, idx);
+        f64::from_bits(crate::value::JSValue::string_ptr(r).bits())
+    })
 }
 
 pub(super) extern "C" fn string_proto_char_code_at_thunk(
@@ -362,8 +365,9 @@ pub(super) extern "C" fn string_proto_char_code_at_thunk(
     this: crate::closure::JsThis,
     pos: f64,
 ) -> f64 {
-    let (s, idx) = string_receiver_and_index(this, pos, "charCodeAt");
-    crate::string::js_string_char_code_at(s, idx)
+    string_receiver_and_index(this, pos, "charCodeAt", |s, i| {
+        crate::string::js_string_char_code_at(s, i)
+    })
 }
 
 pub(super) extern "C" fn string_proto_code_point_at_thunk(
@@ -371,8 +375,9 @@ pub(super) extern "C" fn string_proto_code_point_at_thunk(
     this: crate::closure::JsThis,
     pos: f64,
 ) -> f64 {
-    let (s, idx) = string_receiver_and_index(this, pos, "codePointAt");
-    crate::string::js_string_code_point_at(s, idx)
+    string_receiver_and_index(this, pos, "codePointAt", |s, i| {
+        crate::string::js_string_code_point_at(s, i)
+    })
 }
 
 pub(super) extern "C" fn string_proto_at_thunk(
@@ -380,8 +385,7 @@ pub(super) extern "C" fn string_proto_at_thunk(
     this: crate::closure::JsThis,
     index: f64,
 ) -> f64 {
-    let (s, idx) = string_receiver_and_index(this, index, "at");
-    crate::string::js_string_at(s, idx)
+    string_receiver_and_index(this, index, "at", |s, i| crate::string::js_string_at(s, i))
 }
 
 pub(super) extern "C" fn string_proto_symbol_iterator_thunk(
@@ -490,9 +494,13 @@ fn native_generic(this: crate::closure::JsThis, rest: f64, name: &'static str) -
     let refreshed = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     unsafe {
         super::native_call_method::string_native_method(
-            crate::value::js_nanbox_string(source.get_raw_const_ptr::<crate::StringHeader>() as i64),
-            name, &refreshed,
-        ).unwrap_or_else(|| super::throw_object_type_error(b"Missing native String method body"))
+            source.with_const_ptr::<crate::StringHeader, _>(|p| {
+                crate::value::js_nanbox_string(p as i64)
+            }),
+            name,
+            &refreshed,
+        )
+        .unwrap_or_else(|| super::throw_object_type_error(b"Missing native String method body"))
     }
 }
 
@@ -553,9 +561,17 @@ pub(crate) fn native_specs() -> Vec<(&'static str, &'static crate::closure::JsFu
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
     let mut specs = native_generic_specs();
-    macro_rules! add { ($name:literal,$body:ident,$arity:tt,$length:literal) => {
-        specs.push(($name, unsafe { &*crate::fn_info!($body, $arity; with_declared($arity), with_flags(FLAGS)) }, $length));
-    } }
+    macro_rules! add {
+        ($name:literal,$body:ident,$arity:tt,$length:literal) => {
+            specs.push((
+                $name,
+                unsafe {
+                    &*crate::fn_info!($body, $arity; with_declared($arity), with_flags(FLAGS))
+                },
+                $length,
+            ));
+        };
+    }
     add!("at", string_proto_at_thunk, 1, 1);
     add!("charAt", string_proto_char_at_thunk, 1, 1);
     add!("charCodeAt", string_proto_char_code_at_thunk, 1, 1);

@@ -72,6 +72,9 @@ mod decl_method_slots_tests;
 #[cfg(test)]
 #[path = "class_registry/decl_prototype_birth_tests.rs"]
 mod decl_prototype_birth_tests;
+#[cfg(test)]
+#[path = "class_registry/evaluation_dispatch_tests.rs"]
+mod evaluation_dispatch_tests;
 mod function_prototype;
 mod gc_roots;
 pub(crate) mod parent_static;
@@ -111,8 +114,7 @@ pub(crate) use state::{
     class_static_key_deleted, class_static_key_deleted_bytes, class_static_prototype,
     class_static_prototype_root_clear, class_static_prototype_root_store,
     class_static_set_defined_attrs, class_static_set_defined_attrs_bytes,
-    creation_realm_object_prototype_bits, decl_prototype_identity_id,
-    global_object_prototype_bits,
+    creation_realm_object_prototype_bits, decl_prototype_identity_id, global_object_prototype_bits,
     is_bound_native_constructor_closure_value, is_non_constructable_builtin_function_value,
     parent_closure_in_chain, proto_member_has_no_string_key_bytes, template_has_class_objects,
     throw_non_constructable_builtin_function, ClassDeclarationValueKind, CLASS_OBJECT_EVER,

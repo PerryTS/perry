@@ -479,7 +479,10 @@ fn closure_proto_chain_get(
                 );
                 #[cfg(feature = "native-host-objects")]
                 if crate::gc::host_active() {
-                    let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits() };
+                    let value = unsafe {
+                        crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64())
+                            .bits()
+                    };
                     return Some(f64::from_bits(value));
                 }
                 let getter_bits = clone_closure_rebind_this(acc.get, receiver.get_nanbox_f64());
@@ -534,7 +537,9 @@ fn closure_proto_chain_get(
             }
             #[cfg(feature = "native-host-objects")]
             if crate::gc::host_active() {
-                let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits() };
+                let value = unsafe {
+                    crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits()
+                };
                 return Some(f64::from_bits(value));
             }
             let getter_bits = clone_closure_rebind_this(acc.get, receiver.get_nanbox_f64());
@@ -621,7 +626,8 @@ pub(crate) fn function_prototype_inherited_get(
         if acc.get != 0 {
             #[cfg(feature = "native-host-objects")]
             if crate::gc::host_active() {
-                let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver).bits() };
+                let value =
+                    unsafe { crate::object::invoke_accessor_getter(acc.get, receiver).bits() };
                 return Some(f64::from_bits(value));
             }
             let getter =

@@ -555,7 +555,9 @@ pub(crate) unsafe fn runtime_symbol_of_atom(
 /// (`None` before its first use: no object can list it yet).
 pub(crate) fn bound_runtime_symbol(atom: &'static StaticAtom) -> Option<usize> {
     let n = atom.index as usize;
-    let bound = RUNTIME_SYMBOLS.get(n)?.load(std::sync::atomic::Ordering::Acquire);
+    let bound = RUNTIME_SYMBOLS
+        .get(n)?
+        .load(std::sync::atomic::Ordering::Acquire);
     (bound != 0).then_some(bound)
 }
 
@@ -571,7 +573,6 @@ pub(crate) fn runtime_symbol_value(atom: &'static StaticAtom) -> f64 {
 pub(crate) fn symbol_value_at<const INDEX: u32>() -> f64 {
     runtime_symbol_value(RUNTIME_SYMBOL_ATOMS[INDEX as usize].0)
 }
-
 
 // `EventEmitter.prototype`: node's own keys, in node's order.
 runtime_layout!(EVENT_EMITTER_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500010, 0,

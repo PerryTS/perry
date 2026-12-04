@@ -12,8 +12,8 @@ use crate::{
     gc::RuntimeHandleScope,
     object::host_objects::HostObjectResult,
     typedarray::{
-        KIND_BIGINT64, KIND_BIGUINT64, KIND_INT16, KIND_INT32, KIND_INT8, KIND_UINT16,
-        KIND_UINT32, KIND_UINT8,
+        KIND_BIGINT64, KIND_BIGUINT64, KIND_INT16, KIND_INT32, KIND_INT8, KIND_UINT16, KIND_UINT32,
+        KIND_UINT8,
     },
     value::JSValue,
 };
@@ -56,26 +56,43 @@ fn typed_kind(value: f64) -> Option<u8> {
     if !jv.is_pointer() {
         return None;
     }
-    crate::typedarray::lookup_typed_array_kind((value.to_bits() & crate::value::POINTER_MASK) as usize)
+    crate::typedarray::lookup_typed_array_kind(
+        (value.to_bits() & crate::value::POINTER_MASK) as usize,
+    )
 }
 
 /// ValidateIntegerTypedArray(typedArray, waitable).
 fn validate(value: f64, waitable: bool) -> u8 {
     let Some(kind) = typed_kind(value) else {
-        type_error(&format!("{} is not an integer typed array.", describe(value)));
+        type_error(&format!(
+            "{} is not an integer typed array.",
+            describe(value)
+        ));
     };
     if waitable {
         if kind != KIND_INT32 && kind != KIND_BIGINT64 {
-            type_error(&format!("{} is not an int32 or BigInt64 typed array.", describe(value)));
+            type_error(&format!(
+                "{} is not an int32 or BigInt64 typed array.",
+                describe(value)
+            ));
         }
         return kind;
     }
     if !matches!(
         kind,
-        KIND_INT8 | KIND_UINT8 | KIND_INT16 | KIND_UINT16 | KIND_INT32 | KIND_UINT32
-            | KIND_BIGINT64 | KIND_BIGUINT64
+        KIND_INT8
+            | KIND_UINT8
+            | KIND_INT16
+            | KIND_UINT16
+            | KIND_INT32
+            | KIND_UINT32
+            | KIND_BIGINT64
+            | KIND_BIGUINT64
     ) {
-        type_error(&format!("{} is not an integer typed array.", describe(value)));
+        type_error(&format!(
+            "{} is not an integer typed array.",
+            describe(value)
+        ));
     }
     kind
 }
@@ -104,7 +121,8 @@ fn validate_index(array: f64, request: f64) -> u32 {
         range_error("Invalid atomic access index");
     }
     let length = crate::typedarray::js_typed_array_length(
-        (array.to_bits() & crate::value::POINTER_MASK) as *const crate::typedarray::TypedArrayHeader,
+        (array.to_bits() & crate::value::POINTER_MASK)
+            as *const crate::typedarray::TypedArrayHeader,
     ) as f64;
     if index >= length {
         range_error("Invalid atomic access index");
@@ -147,7 +165,9 @@ fn value_of(kind: u8, raw: u64) -> f64 {
         KIND_UINT16 => raw as u16 as f64,
         KIND_INT32 => raw as u32 as i32 as f64,
         KIND_UINT32 => raw as u32 as f64,
-        KIND_BIGINT64 => crate::value::js_nanbox_bigint(crate::bigint::js_bigint_from_i64(raw as i64) as i64),
+        KIND_BIGINT64 => {
+            crate::value::js_nanbox_bigint(crate::bigint::js_bigint_from_i64(raw as i64) as i64)
+        }
         _ => crate::value::js_nanbox_bigint(crate::bigint::js_bigint_from_u64(raw) as i64),
     }
 }
@@ -183,9 +203,16 @@ fn read_modify_write(arguments: f64, op: Op) -> f64 {
     let arguments = scope.root_nanbox_f64(arguments);
     let array = scope.root_nanbox_f64(argument(arguments.get_nanbox_f64(), 0));
     let kind = validate(array.get_nanbox_f64(), false);
-    let index = validate_index(array.get_nanbox_f64(), argument(arguments.get_nanbox_f64(), 1));
+    let index = validate_index(
+        array.get_nanbox_f64(),
+        argument(arguments.get_nanbox_f64(), 1),
+    );
     let operand = scope.root_nanbox_f64(convert(kind, argument(arguments.get_nanbox_f64(), 2)));
-    let mask = if bits_of(kind) == 64 { u64::MAX } else { (1u64 << bits_of(kind)) - 1 };
+    let mask = if bits_of(kind) == 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits_of(kind)) - 1
+    };
     let old = raw_bits(kind, load(array.get_nanbox_f64(), index)) & mask;
     let v = raw_bits(kind, operand.get_nanbox_f64()) & mask;
     let new = match op {
@@ -215,7 +242,11 @@ fn execute(kind: u32, arguments: f64) -> f64 {
             let index = validate_index(array.get_nanbox_f64(), arg(1));
             let expected = scope.root_nanbox_f64(convert(kind, arg(2)));
             let replacement = scope.root_nanbox_f64(convert(kind, arg(3)));
-            let mask = if bits_of(kind) == 64 { u64::MAX } else { (1u64 << bits_of(kind)) - 1 };
+            let mask = if bits_of(kind) == 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits_of(kind)) - 1
+            };
             let old = raw_bits(kind, load(array.get_nanbox_f64(), index)) & mask;
             if old == raw_bits(kind, expected.get_nanbox_f64()) & mask {
                 let new = raw_bits(kind, replacement.get_nanbox_f64()) & mask;
@@ -234,8 +265,15 @@ fn execute(kind: u32, arguments: f64) -> f64 {
             let array = scope.root_nanbox_f64(arg(0));
             let kind = validate(array.get_nanbox_f64(), false);
             let index = validate_index(array.get_nanbox_f64(), arg(1));
-            let mask = if bits_of(kind) == 64 { u64::MAX } else { (1u64 << bits_of(kind)) - 1 };
-            value_of(kind, raw_bits(kind, load(array.get_nanbox_f64(), index)) & mask)
+            let mask = if bits_of(kind) == 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits_of(kind)) - 1
+            };
+            value_of(
+                kind,
+                raw_bits(kind, load(array.get_nanbox_f64(), index)) & mask,
+            )
         }
         6 => {
             // notify(typedArray, index, count): an unshared buffer has no waiters.
@@ -321,10 +359,11 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
     let function = scope.root_nanbox_u64(function_proto);
     completion(protected(|| {
         let namespace = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let bits = crate::value::js_nanbox_pointer(
-            namespace.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
-        )
-        .to_bits();
+        let bits = namespace
+            .with_mut_ptr(|p: *mut crate::object::ObjectHeader| {
+                crate::value::js_nanbox_pointer(p as i64)
+            })
+            .to_bits();
         crate::object::prototype_chain::object_set_static_prototype(
             (bits & crate::value::POINTER_MASK) as usize,
             object.get_nanbox_u64(),
@@ -346,16 +385,17 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
         ));
         let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
         for (name, value) in [
-            ("value", JSValue::string_ptr(tag.get_raw_mut_ptr()).bits()),
+            ("value", tag.with_mut_ptr(JSValue::string_ptr).bits()),
             ("writable", crate::value::TAG_FALSE),
             ("enumerable", crate::value::TAG_FALSE),
             ("configurable", crate::value::TAG_TRUE),
         ] {
             define_data(
-                crate::value::js_nanbox_pointer(
-                    descriptor.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
-                )
-                .to_bits(),
+                descriptor
+                    .with_mut_ptr(|p: *mut crate::object::ObjectHeader| {
+                        crate::value::js_nanbox_pointer(p as i64)
+                    })
+                    .to_bits(),
                 name,
                 value,
                 true,
@@ -366,9 +406,9 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
         crate::object::js_object_define_property(
             f64::from_bits(bits),
             symbol.get_nanbox_f64(),
-            crate::value::js_nanbox_pointer(
-                descriptor.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
-            ),
+            descriptor.with_mut_ptr(|p: *mut crate::object::ObjectHeader| {
+                crate::value::js_nanbox_pointer(p as i64)
+            }),
         );
         f64::from_bits(bits)
     }))

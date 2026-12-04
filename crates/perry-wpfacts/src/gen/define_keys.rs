@@ -376,7 +376,9 @@ impl<'a> Gen<'a> {
             if !lets.is_empty() {
                 let mut written: crate::pts::FxHashSet<u32> = Default::default();
                 w.each_expr(&mut |e| match e {
-                    Expr::LocalSet(x, _) | Expr::Update { id: x, .. } | Expr::ScopedTemp { id: x, .. } => {
+                    Expr::LocalSet(x, _)
+                    | Expr::Update { id: x, .. }
+                    | Expr::ScopedTemp { id: x, .. } => {
                         written.insert(*x);
                     }
                     Expr::WithSet {

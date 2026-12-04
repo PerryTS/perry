@@ -114,7 +114,9 @@ impl Model {
                 reason.map_or(-1, |r| r as i64)
             ),
             Cons::RequireSpec { call } => format!("requirespec {n} {call}"),
-            Cons::ImportSpec { call, loaders } => format!("importspec {n} {call} {}", *loaders as u8),
+            Cons::ImportSpec { call, loaders } => {
+                format!("importspec {n} {call} {}", *loaders as u8)
+            }
             Cons::TopIfTop { dst, reason } => format!("topiftop {n} {dst} {reason}"),
             Cons::Hard { kind, reason } => format!("hard {n} {} {reason}", kind.code()),
             Cons::DeleteKey { key, reason } => {
@@ -282,7 +284,9 @@ impl Model {
             Cons::EnumChain { dst, of, .. } => format!("enumchain {n} {of} {dst}"),
             Cons::EnumLoad { dst, .. } => format!("enumload {n} {dst}"),
             Cons::ForInAcc { probe, .. } => format!("forinacc {n} {probe}"),
-            Cons::DescriptorKey { object, fields } => format!("descriptorkey {n} {object} {fields:?}"),
+            Cons::DescriptorKey { object, fields } => {
+                format!("descriptorkey {n} {object} {fields:?}")
+            }
             Cons::ForInMeet { other, gate, .. } => format!("forinmeet {n} {other} {gate}"),
             Cons::IdxKey { obj, dst, .. } => format!("idxkey {n} {obj} {dst}"),
             Cons::ElemUndef { obj, key, dst } => format!("elemundef {n} {obj} {key} {dst}"),
@@ -309,7 +313,9 @@ impl Model {
                 enum_subject,
             } => format!("deletekeyed {n} {o} {reason} {}", *enum_subject as u8),
             Cons::DeleteEnum { reason } => format!("deleteenum {n} {reason}"),
-            Cons::DeleteEnumWhen { t, key, reason } => format!("deleteenumwhen {n} {t} {key:?} {reason}"),
+            Cons::DeleteEnumWhen { t, key, reason } => {
+                format!("deleteenumwhen {n} {t} {key:?} {reason}")
+            }
             Cons::StoreKeyed {
                 o, src, site, subj, ..
             } => {
@@ -342,7 +348,9 @@ impl Model {
             Cons::RetInto { call, run } => format!("retinto {n} {call} {run}"),
             Cons::ArgInto { call, run, i } => format!("arginto {n} {call} {run} {i}"),
             Cons::Spread { into, site } => format!("spread {n} {into} {site}"),
-            Cons::JsonCopy { dst, site, arr, at } => format!("jsoncopy {n} {dst} {site} {arr} {at}"),
+            Cons::JsonCopy { dst, site, arr, at } => {
+                format!("jsoncopy {n} {dst} {site} {arr} {at}")
+            }
             Cons::SpreadFrom { src, site, .. } => format!("spreadfrom {n} {src} {site}"),
             Cons::OwnComputedKey { key, val } => format!("owncomputedkey {n} {key} {val}"),
             Cons::ProtoKeySet { target, val, site } => {

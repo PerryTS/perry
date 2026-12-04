@@ -522,7 +522,8 @@ mod tests {
         let mut m = Module::new("ctors");
         m.init = vec![
             // var B = function () {}; var C; C = function () {};
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "B".into(),
@@ -532,7 +533,8 @@ mod tests {
             },
             Stmt::Expr(Expr::LocalSet(2, Box::new(closure(22)))),
             // var M = function () {}: only ever called, never constructed.
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "M".into(),

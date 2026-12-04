@@ -76,10 +76,13 @@ pub(super) fn static_parent_matches(class_id: u32, requested: ShapeId, parent_bi
         // Under a host with more than the published realm, the class's
         // creation realm names it (as for its parent resolution).
         #[cfg(feature = "native-host-objects")]
-        if let Some(proto) = crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(
-            super::state::class_realm_owner(class_id),
-        ) {
-            return crate::value::POINTER_TAG | (proto as u64 & crate::value::POINTER_MASK) == parent_bits;
+        if let Some(proto) =
+            crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(
+                super::state::class_realm_owner(class_id),
+            )
+        {
+            return crate::value::POINTER_TAG | (proto as u64 & crate::value::POINTER_MASK)
+                == parent_bits;
         }
         let ctor = crate::object::OBJECT_INTRINSIC_PTR.load(std::sync::atomic::Ordering::Acquire);
         let proto =

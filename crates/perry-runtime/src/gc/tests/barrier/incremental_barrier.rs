@@ -243,6 +243,23 @@ fn test_incremental_barrier_marks_closure_capture_store() {
     remembered_set_clear();
 }
 
+/// Allocations made while it lives are born marked, as in a real cycle.
+struct BlackBirthGuard(u8);
+
+impl BlackBirthGuard {
+    fn new() -> Self {
+        let prior = gc_birth_extra_flags();
+        crate::gc::barrier::set_birth_extra_flags(prior | GC_FLAG_MARKED);
+        Self(prior)
+    }
+}
+
+impl Drop for BlackBirthGuard {
+    fn drop(&mut self) {
+        crate::gc::barrier::set_birth_extra_flags(self.0);
+    }
+}
+
 #[test]
 fn test_incremental_barrier_marks_closure_static_prototype_store() {
     let _guard = GcTestIsolationGuard::new();
@@ -257,6 +274,10 @@ fn test_incremental_barrier_marks_closure_static_prototype_store() {
     mark_user_ptr(closure as usize);
     let valid_ptrs = build_valid_pointer_set();
     let _barrier = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
+    // The link allocates its state record and the record's keys array after
+    // `valid_ptrs` was snapshotted, so the drain cannot trace into them
+    // unless they are born black, as in a real cycle.
+    let _black = BlackBirthGuard::new();
 
     crate::closure::closure_set_static_prototype(closure as usize, ptr_bits(proto));
     drain_incremental_mark_barrier_seeds(&valid_ptrs);

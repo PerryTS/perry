@@ -41,9 +41,12 @@ fn live_builtin_prototype_own_keys_equal_the_realm_declaration() {
         }
         // External families' members are their provider's (the stdlib's
         // streams install, not linked here): perry-stdlib's
-        // `stream_prototypes_hold_the_declared_keys` checks them.
-        if crate::object::BuiltinConstructorIdentity::for_name(ctor)
-            .is_some_and(|identity| identity.declaration().external)
+        // `stream_prototypes_hold_the_declared_keys` checks them. Headers'
+        // members are perry-stdlib's too (`install_headers_prototype`, a hook
+        // this binary leaves unset).
+        if ctor == "Headers"
+            || crate::object::BuiltinConstructorIdentity::for_name(ctor)
+                .is_some_and(|identity| identity.declaration().external)
         {
             continue;
         }
@@ -169,11 +172,16 @@ fn live_builtin_accessor_functions_and_proxy_own_keys_equal_the_realm_declaratio
         assert!(checked.iter().any(|c| c == must), "{must} was not reached");
     }
     let declared = proxy.expect("the realm declares Proxy");
-    assert!(!declared.contains("prototype"), "Proxy declares an own prototype");
+    assert!(
+        !declared.contains("prototype"),
+        "Proxy declares an own prototype"
+    );
     let ctor = field(crate::object::js_get_global_this(), "Proxy");
     let (live, described) = function_keys(ctor);
     if live != declared || described {
-        mismatches.push(format!("Proxy: live {live:?} (descriptor: {described}), declared {declared:?}"));
+        mismatches.push(format!(
+            "Proxy: live {live:?} (descriptor: {described}), declared {declared:?}"
+        ));
     }
     assert!(
         mismatches.is_empty(),

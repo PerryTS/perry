@@ -550,10 +550,10 @@ pub extern "C" fn js_os_version() -> *mut StringHeader {
     }
 }
 
-/// Get the process uptime in seconds (time since process started)
 // `process.uptime` (dispatch ("process", "uptime")): reads the host clock;
 // no argument and no `this` is read, nothing is thrown.
 crate::realm_decl! { "process.uptime", effects = { returns(prim(num)) } }
+/// Get the process uptime in seconds (time since process started)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_uptime() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
@@ -1486,9 +1486,7 @@ pub extern "C" fn js_os_cpus() -> *mut ArrayHeader {
 
     fn build_times_object(times: CpuTimes) -> *mut ObjectHeader {
         let mut values = [times.user, times.nice, times.sys, times.idle, times.irq];
-        unsafe {
-            crate::object::runtime_layouts::RECORD_F412_0::build_record(&mut values)
-        }
+        unsafe { crate::object::runtime_layouts::RECORD_F412_0::build_record(&mut values) }
     }
 
     fn build_cpu_object(info: CpuInfo) -> *mut ObjectHeader {

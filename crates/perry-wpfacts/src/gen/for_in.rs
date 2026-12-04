@@ -281,8 +281,7 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
                 init: Some(Expr::ForInKeys(of)),
                 ..
             }, Stmt::Let {
-                init: Some(bound),
-                ..
+                init: Some(bound), ..
             }, Stmt::For { body: fb, .. }] = w
             else {
                 continue;
@@ -290,7 +289,8 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
             if !matches!(of.as_ref(), Expr::LocalGet(o) if o == obj) || !bounds_by(bound, *keys) {
                 continue;
             }
-            let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn))) else {
+            let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn)))
+            else {
                 continue;
             };
             let mut defines = false;
@@ -321,7 +321,9 @@ impl<'a> Gen<'a> {
         }
         let keys_of = |k| self.for_in_keys_of.get(&(mi, k)).copied();
         let f = for_in_shape(body, keys_of).or_else(|| {
-            for_of_keys_shape(body, keys_of, |a, i| self.for_of_walks.contains(&(mi, a, i)))
+            for_of_keys_shape(body, keys_of, |a, i| {
+                self.for_of_walks.contains(&(mi, a, i))
+            })
         })?;
         if self.unstable_locals(mi).contains(&f.key) || !runs_in_place(f.body) {
             return None;

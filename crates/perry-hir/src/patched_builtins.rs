@@ -876,8 +876,7 @@ pub fn namespace_call_guarded() -> bool {
 /// [`namespace_call_guarded`] without the facts lowering's pairs: what the
 /// syntactic scan alone guards.
 pub fn namespace_call_guarded_by_scan() -> bool {
-    with_set(|s| s.contains(&(GLOBAL_ANY_KEY.to_string(), ANY_MEMBER.to_string())))
-        .unwrap_or(false)
+    with_set(|s| s.contains(&(GLOBAL_ANY_KEY.to_string(), ANY_MEMBER.to_string()))).unwrap_or(false)
 }
 
 /// Was a method named `member` written onto the prototype of a builtin whose

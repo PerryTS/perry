@@ -419,7 +419,9 @@ impl Model {
 
     pub(super) fn packet_key(&self, key: Key) -> String {
         match key {
-            Key::Named(a) if self.is_internal_atom(a) => format!("internal {:?}", self.atoms[a as usize]),
+            Key::Named(a) if self.is_internal_atom(a) => {
+                format!("internal {:?}", self.atoms[a as usize])
+            }
             Key::Named(a) => format!("named {:?}", self.atoms[a as usize]),
             Key::Any(shape) => format!("computed {:?}", self.packet_shape(shape)),
         }

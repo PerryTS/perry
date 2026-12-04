@@ -1005,7 +1005,8 @@ mod tests {
             2,
             "forward",
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 99,
                     name: "result".to_string(),
@@ -1065,7 +1066,8 @@ mod tests {
             }],
             return_type: Type::Number,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 51,
                     name: "number".to_string(),

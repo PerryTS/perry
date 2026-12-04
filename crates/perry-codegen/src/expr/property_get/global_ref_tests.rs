@@ -37,6 +37,7 @@ fn go_body(ir: &str) -> &str {
 }
 
 /// The Perry console / timer intrinsics a call instruction reaches.
+#[cfg(feature = "native-frontend-host")]
 fn intrinsic_calls(ir: &str) -> Vec<&str> {
     ir.lines()
         .filter(|line| line.contains("call ") && !line.trim_start().starts_with("declare"))
@@ -107,7 +108,10 @@ fn default_target_keeps_console_and_timer_intrinsics() {
             .any(|l| l.contains("call ") && l.contains("@js_nm_install_console")),
         "console.log lost its intrinsic: {console}"
     );
-    assert!(!reads_global_object(&console), "console.log reads the global: {console}");
+    assert!(
+        !reads_global_object(&console),
+        "console.log reads the global: {console}"
+    );
     let timer = ir(PROGRAMS[1].1);
     assert!(
         timer

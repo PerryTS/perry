@@ -122,10 +122,9 @@ extern "C" fn compare_bridge(
     let closure = scope.root_raw_const_ptr(closure);
     let left = scope.root_nanbox_f64(left);
     let right = scope.root_nanbox_f64(right);
-    let target = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(
-        closure.get_raw_const_ptr(),
-        0,
-    ));
+    let target = scope.root_nanbox_f64(
+        closure.with_const_ptr(|closure| crate::closure::js_closure_get_capture_f64(closure, 0)),
+    );
     invoke(
         target.get_nanbox_f64(),
         undefined(),
@@ -154,15 +153,15 @@ extern "C" fn to_sorted(_closure: *const ClosureHeader, this: JsThis, comparator
             crate::fn_info!(compare_bridge, 2; with_flags(FN_BUILTIN | FN_NON_CONSTRUCTOR)),
             1,
         ));
-        crate::closure::js_closure_set_capture_f64(
-            bridge.get_raw_mut_ptr(),
-            0,
-            comparator.get_nanbox_f64(),
-        );
-        crate::array::js_array_sort_with_comparator(
-            crate::value::js_nanbox_get_pointer(result.get_nanbox_f64()) as *mut ArrayHeader,
-            bridge.get_raw_mut_ptr(),
-        )
+        bridge.with_mut_ptr(|bridge| {
+            crate::closure::js_closure_set_capture_f64(bridge, 0, comparator.get_nanbox_f64())
+        });
+        bridge.with_mut_ptr(|bridge| {
+            crate::array::js_array_sort_with_comparator(
+                crate::value::js_nanbox_get_pointer(result.get_nanbox_f64()) as *mut ArrayHeader,
+                bridge,
+            )
+        })
     };
     boxed(sorted)
 }
@@ -257,10 +256,9 @@ extern "C" fn to_locale_string(
     );
     for k in 0..count {
         if k != 0 {
-            output.set_raw_mut_ptr(crate::string::js_string_concat(
-                output.get_raw_mut_ptr(),
-                comma.get_raw_mut_ptr(),
-            ));
+            output.set_raw_mut_ptr(output.with_mut_ptr(|output| {
+                comma.with_mut_ptr(|comma| crate::string::js_string_concat(output, comma))
+            }));
         }
         let value = scope.root_nanbox_f64(get(object.get_nanbox_f64(), k));
         if matches!(
@@ -282,12 +280,11 @@ extern "C" fn to_locale_string(
         ));
         let text =
             scope.root_raw_mut_ptr(crate::value::js_jsvalue_to_string(result.get_nanbox_f64()));
-        output.set_raw_mut_ptr(crate::string::js_string_concat(
-            output.get_raw_mut_ptr(),
-            text.get_raw_mut_ptr(),
-        ));
+        output.set_raw_mut_ptr(output.with_mut_ptr(|output| {
+            text.with_mut_ptr(|text| crate::string::js_string_concat(output, text))
+        }));
     }
-    f64::from_bits(JSValue::string_ptr(output.get_raw_mut_ptr()).bits())
+    output.with_mut_ptr(|output| f64::from_bits(JSValue::string_ptr(output).bits()))
 }
 
 fn methods() -> [(&'static str, &'static JsFunctionInfo, u32); 6] {

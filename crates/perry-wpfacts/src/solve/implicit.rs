@@ -312,7 +312,12 @@ impl Model {
         let looked_up: Option<Vec<Atom>> = match &keys {
             Some(ks) => Some(ks.clone()),
             None if proto == Protocol::Callback => None,
-            None => Some(Protocol::runtime_keys().iter().map(|k| self.atom(k)).collect()),
+            None => Some(
+                Protocol::runtime_keys()
+                    .iter()
+                    .map(|k| self.atom(k))
+                    .collect(),
+            ),
         };
         let mut reads: Vec<Key> = proto
             .reads()

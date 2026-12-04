@@ -728,11 +728,13 @@ unsafe fn construct_registered_class_ref_entry(
     // newTarget that is no class (`Reflect.construct(C, [], function F() {})`):
     // the instance's [[Prototype]] is `F.prototype`, read before the birth
     // (the read may allocate) and installed before the constructor body runs.
-    let custom_proto = new_target_class_id(new_target)
-        .is_none()
-        .then(|| constructor_prototype_bits(new_target))
-        .flatten()
-        .map(|bits| scope.root_nanbox_u64(bits));
+    // A class evaluation's `prototype` is its own, never the one its shared
+    // template id names, so its newTarget is read like any other object.
+    let custom_proto = (new_target_class_id(new_target).is_none()
+        || is_class_object_value(new_target))
+    .then(|| constructor_prototype_bits(new_target))
+    .flatten()
+    .map(|bits| scope.root_nanbox_u64(bits));
     let inst = allocate_class_instance(instance_cid, birth_args).0;
     // #2768: a registered-class constructor reached through this path — static
     // `new ClassName()`, a first-class ClassRef `new`, or `Reflect.construct`

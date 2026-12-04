@@ -24,11 +24,10 @@ fn escaped(src: &str) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     for t in 0..g.m.toks.len() as crate::model::Tok {
         if g.m.is_escaped(t) {
-            let w = g
-                .m
-                .writer_escape_why(t)
-                .map(|w| format!(" writer[{w}]"))
-                .unwrap_or_default();
+            let w =
+                g.m.writer_escape_why(t)
+                    .map(|w| format!(" writer[{w}]"))
+                    .unwrap_or_default();
             out.push(format!("{}{w}", g.m.tok_name(t)));
         }
     }

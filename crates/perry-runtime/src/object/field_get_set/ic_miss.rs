@@ -565,6 +565,11 @@ fn current_private_lexical_brand(declaring_class_id: u32) -> Option<u64> {
     PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
         let bits = *stack.borrow().last()?;
         let value = f64::from_bits(bits);
+        // The template's own class value is its first evaluation, which no
+        // pinned chain walk can name.
+        if super::super::class_ref_id(value) == Some(declaring_class_id) {
+            return Some(bits);
+        }
         // Ordinary inherited dispatch can publish the most-derived evaluation.
         // Resolve the declaring template on that pinned chain; an explicitly
         // bound ancestor method already starts at its exact lexical owner.

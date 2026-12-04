@@ -33,12 +33,8 @@ pub(super) unsafe fn module_bytes(bytes: &[u8], owner: f64, prototype: f64) -> f
     if native.is_null() {
         crate::exception::throw_open(engine_error(owner.get_nanbox_f64(), 5, reason))
     }
-    owners::adopt(cell.get_raw_mut_ptr(), owners::Kind::Module, native);
-    surface::new(
-        Family::Module,
-        cell.get_raw_mut_ptr(),
-        prototype.get_nanbox_f64(),
-    )
+    cell.with_mut_ptr(|cell| owners::adopt(cell, owners::Kind::Module, native));
+    cell.with_mut_ptr(|cell| surface::new(Family::Module, cell, prototype.get_nanbox_f64()))
 }
 pub(super) fn value_type(kind: u32) -> d::ValueType {
     match kind {
@@ -150,15 +146,16 @@ pub(super) unsafe fn external(native: *mut c_void, kind: u8, owner: f64) -> f64 
         owner.get_nanbox_f64(),
         ffi::perry_wasm_host_extern_drop,
     ));
-    owners::adopt(cell.get_raw_mut_ptr(), owners::Kind::External, native);
+    cell.with_mut_ptr(|cell| owners::adopt(cell, owners::Kind::External, native));
     let value = if kind == 0 {
         let function = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(export_info(), 1));
-        crate::closure::js_closure_set_capture_f64(
-            function.get_raw_mut_ptr(),
-            0,
-            boxed(cell.get_raw_mut_ptr::<NativeHandleHeader>()),
-        );
-        let function = scope.root_nanbox_f64(boxed(function.get_raw_mut_ptr::<ClosureHeader>()));
+        function.with_mut_ptr(|function| {
+            cell.with_mut_ptr::<NativeHandleHeader, _>(|cell| {
+                crate::closure::js_closure_set_capture_f64(function, 0, boxed(cell))
+            })
+        });
+        let function = scope
+            .root_nanbox_f64(function.with_mut_ptr::<ClosureHeader, _>(|function| boxed(function)));
         crate::closure::closure_set_static_prototype(
             (function.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
             prototype(owner.get_nanbox_f64(), 1).to_bits(),
@@ -203,11 +200,8 @@ pub(super) unsafe fn external(native: *mut c_void, kind: u8, owner: f64) -> f64 
             3 => Family::Global,
             _ => fail(b"Invalid WebAssembly external kind"),
         };
-        surface::new(
-            family,
-            cell.get_raw_mut_ptr(),
-            prototype(owner.get_nanbox_f64(), 30 + family as u32),
-        )
+        let prototype = prototype(owner.get_nanbox_f64(), 30 + family as u32);
+        cell.with_mut_ptr(|cell| surface::new(family, cell, prototype))
     };
     let value = scope.root_nanbox_f64(value);
     if kind == 2 {
@@ -228,7 +222,7 @@ unsafe extern "C" fn invoke(
 ) -> u32 {
     let scope = RuntimeHandleScope::new();
     let cell = scope.root_raw_mut_ptr(context as *mut NativeHandleHeader);
-    let imports = scope.root_nanbox_f64(owners::imports(cell.get_raw_mut_ptr()));
+    let imports = scope.root_nanbox_f64(cell.with_mut_ptr(|cell| owners::imports(cell)));
     let callback = scope.root_nanbox_f64(crate::array::js_array_get_f64(
         crate::JSValue::from_bits(imports.get_nanbox_u64()).as_pointer(),
         slot,
@@ -276,7 +270,7 @@ unsafe extern "C" fn invoke(
     match result {
         Ok(_) => 1,
         Err(reason) => {
-            owners::park_abrupt(cell.get_raw_mut_ptr(), reason);
+            cell.with_mut_ptr(|cell| owners::park_abrupt(cell, reason));
             2
         }
     }
@@ -289,7 +283,7 @@ pub(super) unsafe fn instance(module: f64, imports: f64, owner: f64, prototype: 
     let prototype = scope.root_nanbox_f64(prototype);
     let module_cell =
         scope.root_raw_mut_ptr(surface::cell(module.get_nanbox_f64(), Family::Module));
-    let native_module = handle(module_cell.get_raw_mut_ptr());
+    let native_module = module_cell.with_mut_ptr(|cell| handle(cell));
     let count = ffi::perry_wasm_host_module_imports_len(native_module);
     if count != 0 && !crate::object::value_is_object_like(imports.get_nanbox_f64()) {
         fail(b"WebAssembly imports argument must be an object")
@@ -321,7 +315,9 @@ pub(super) unsafe fn instance(module: f64, imports: f64, owner: f64, prototype: 
             fail(b"WebAssembly import module must be an object")
         }
         let value = scope.root_nanbox_f64(get(namespace.get_nanbox_f64(), name));
-        crate::array::js_array_set_f64(values.get_raw_mut_ptr(), i as u32, value.get_nanbox_f64());
+        values.with_mut_ptr(|values| {
+            crate::array::js_array_set_f64(values, i as u32, value.get_nanbox_f64())
+        });
         let (external, flags) = if kind == 0 {
             if is_exported(value.get_nanbox_f64()) {
                 (function_handle(value.get_nanbox_f64()), 2)
@@ -354,21 +350,23 @@ pub(super) unsafe fn instance(module: f64, imports: f64, owner: f64, prototype: 
     }
     let cell = scope.root_raw_mut_ptr(owners::new(
         owners::Kind::Instance,
-        boxed(values.get_raw_mut_ptr::<crate::array::ArrayHeader>()),
+        values.with_mut_ptr::<crate::array::ArrayHeader, _>(|values| boxed(values)),
         owner.get_nanbox_f64(),
         ffi::perry_wasm_host_instance_drop,
     ));
     let mut reason = std::ptr::null_mut();
-    let native = ffi::perry_wasm_host_instance_new_v2(
-        native_module,
-        records.as_ptr(),
-        records.len(),
-        cell.get_raw_mut_ptr::<NativeHandleHeader>() as u64,
-        invoke,
-        &mut reason,
-    );
+    let native = cell.with_mut_ptr::<NativeHandleHeader, _>(|cell| {
+        ffi::perry_wasm_host_instance_new_v2(
+            native_module,
+            records.as_ptr(),
+            records.len(),
+            cell as u64,
+            invoke,
+            &mut reason,
+        )
+    });
     drop(records);
-    if let Some(abrupt) = owners::take_abrupt(cell.get_raw_mut_ptr()) {
+    if let Some(abrupt) = cell.with_mut_ptr(|cell| owners::take_abrupt(cell)) {
         if !reason.is_null() {
             ffi::perry_wasm_host_string_free(reason)
         }
@@ -377,12 +375,10 @@ pub(super) unsafe fn instance(module: f64, imports: f64, owner: f64, prototype: 
     if native.is_null() {
         crate::exception::throw_open(engine_error(owner.get_nanbox_f64(), 6, reason))
     }
-    owners::adopt(cell.get_raw_mut_ptr(), owners::Kind::Instance, native);
-    let result = scope.root_nanbox_f64(surface::new(
-        Family::Instance,
-        cell.get_raw_mut_ptr(),
-        prototype.get_nanbox_f64(),
-    ));
+    cell.with_mut_ptr(|cell| owners::adopt(cell, owners::Kind::Instance, native));
+    let result = scope.root_nanbox_f64(
+        cell.with_mut_ptr(|cell| surface::new(Family::Instance, cell, prototype.get_nanbox_f64())),
+    );
     let exports = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
     for i in 0..ffi::perry_wasm_host_module_exports_len(native_module) {
         let (mut name, mut length, mut kind) = (std::ptr::null(), 0, 0);
@@ -400,18 +396,21 @@ pub(super) unsafe fn instance(module: f64, imports: f64, owner: f64, prototype: 
         let value = scope.root_nanbox_f64(self::external(external, kind, owner.get_nanbox_f64()));
         let name = std::str::from_utf8(std::slice::from_raw_parts(name.cast(), length))
             .expect("Wasm UTF8 export name");
-        define(
-            boxed(exports.get_raw_mut_ptr::<crate::ObjectHeader>()),
-            name,
-            value.get_nanbox_f64(),
-            false,
-            true,
-            false,
-        );
+        exports.with_mut_ptr::<crate::ObjectHeader, _>(|exports| {
+            define(
+                boxed(exports),
+                name,
+                value.get_nanbox_f64(),
+                false,
+                true,
+                false,
+            )
+        });
     }
-    let exports = boxed(exports.get_raw_mut_ptr::<crate::ObjectHeader>());
-    crate::object::js_object_prevent_extensions(exports);
-    surface::set_exports(result.get_nanbox_f64(), exports);
+    let exports = scope
+        .root_nanbox_f64(exports.with_mut_ptr::<crate::ObjectHeader, _>(|exports| boxed(exports)));
+    crate::object::js_object_prevent_extensions(exports.get_nanbox_f64());
+    surface::set_exports(result.get_nanbox_f64(), exports.get_nanbox_f64());
     refresh();
     result.get_nanbox_f64()
 }
@@ -450,7 +449,7 @@ extern "C" fn exported_call(
             crate::JSValue::from_bits(cell.get_nanbox_u64()).as_pointer::<NativeHandleHeader>()
                 as *mut NativeHandleHeader,
         );
-        let native = handle(cell.get_raw_mut_ptr());
+        let native = cell.with_mut_ptr(|cell| handle(cell));
         // Custody of the callee's graph for the whole call: `cell` is rooted
         // above, its edge bag is made exact for the current reference epoch
         // here (O(1) when unchanged), and any bag a nested refresh supersedes
@@ -532,7 +531,7 @@ extern "C" fn exported_call(
         // A JS abrupt completion is parked only by an import whose failure
         // also failed this call; a successful call never consumes one.
         let abrupt = if ok != 1 {
-            owners::take_reachable_abrupt(cell.get_raw_mut_ptr())
+            cell.with_mut_ptr(|cell| owners::take_reachable_abrupt(cell))
         } else {
             None
         };
@@ -567,13 +566,11 @@ extern "C" fn exported_call(
             let array = scope
                 .root_raw_mut_ptr(crate::array::js_array_alloc_with_length(values.len() as u32));
             for (i, v) in values.iter().enumerate() {
-                crate::array::js_array_set_f64(
-                    array.get_raw_mut_ptr(),
-                    i as u32,
-                    v.get_nanbox_f64(),
-                )
+                array.with_mut_ptr(|array| {
+                    crate::array::js_array_set_f64(array, i as u32, v.get_nanbox_f64())
+                })
             }
-            boxed(array.get_raw_mut_ptr::<crate::array::ArrayHeader>())
+            array.with_mut_ptr::<crate::array::ArrayHeader, _>(|array| boxed(array))
         }
     }
 }

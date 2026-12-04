@@ -898,9 +898,14 @@ impl CallSite {
     /// An explicit operand may move right when an earlier spread yields.
     /// Synthesized lists without provenance admit every such shift.
     pub fn has_shifted_args(&self) -> bool {
-        !self.args.is_empty() && !self.spread.is_empty() && self.spread_pos.is_none()
+        !self.args.is_empty()
+            && !self.spread.is_empty()
+            && self.spread_pos.is_none()
             && (self.ordered_spreads.is_empty()
-                || self.ordered_spreads.iter().any(|op| op.before < self.args.len()))
+                || self
+                    .ordered_spreads
+                    .iter()
+                    .any(|op| op.before < self.args.len()))
     }
 
     /// Argument position `i` as a builtin model reads it (ECMA-262 13.3.8.1
@@ -1587,7 +1592,8 @@ pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
 /// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
 /// ObjTagProbe uses each position to interpret its result.
-pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
+pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
+    [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
 /// lower_decl/class_members.rs); the formatter calls it by that name
 /// (`class_method_slot_target`, perry-runtime builtins/formatting.rs).
@@ -2689,6 +2695,9 @@ pub struct Model {
     /// The escaped tokens such code holds (`escaped_beside_top`): unknown
     /// code may write any key of them, so beside ⊤ they are that ⊤.
     pub esc_writer_bits: Vec<u64>,
+    /// How many distinct intrinsics have reached unknown code
+    /// (`Model::escape_writes`).
+    pub handed_intrinsics: u32,
     /// The reason each token of `esc_writer_bits` was first held with:
     /// what derive names where such code may change the layout.
     pub esc_writer_why: crate::pts::FxHashMap<Tok, u32>,

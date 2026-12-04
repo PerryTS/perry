@@ -88,7 +88,9 @@ impl Model {
                         // new.target's (`host::construct`). An unknown
                         // instance (⊤) is `this` already: the construct runs
                         // on its own object, which is sunk.
-                        TokKind::Obj(..) if crate::host::construct::entry(self, parent).is_some() => {
+                        TokKind::Obj(..)
+                            if crate::host::construct::entry(self, parent).is_some() =>
+                        {
                             let e = crate::host::construct::entry(self, parent).expect("guarded");
                             if origin != TOP {
                                 self.with_native(call, |m, call| {

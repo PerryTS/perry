@@ -189,7 +189,11 @@ fn site_template(
     hole_free: bool,
     plain: bool,
 ) -> TmplId {
-    let site = if m.finite_fallback { m.fallback_origin(site) } else { site };
+    let site = if m.finite_fallback {
+        m.fallback_origin(site)
+    } else {
+        site
+    };
     let key = (site, what, plain);
     if let Some(&t) = m.site_tmpls.get(&key) {
         return m.tmpl_of(t).expect("site template");
@@ -383,8 +387,16 @@ pub(crate) fn clone_site(m: &mut Model, call: CallId) -> (Tok, Tok) {
 /// 2.7.6: Map, Set, Date, RegExp, Error, ArrayBuffer, a view), as the
 /// worker message tree has them (`Gen::message_clone_tree`).
 pub(crate) fn clone_kinds(m: &mut Model, call: CallId) -> Vec<Tok> {
-    ["Map", "Set", "Date", "RegExp", "Error", "ArrayBuffer", "TypedArray"]
-        .into_iter()
-        .map(|what| site_tmpl(m, call, what))
-        .collect()
+    [
+        "Map",
+        "Set",
+        "Date",
+        "RegExp",
+        "Error",
+        "ArrayBuffer",
+        "TypedArray",
+    ]
+    .into_iter()
+    .map(|what| site_tmpl(m, call, what))
+    .collect()
 }

@@ -463,7 +463,7 @@ pub(super) fn dispatch(
             let mut initialized = !reducing || args.len() > 1;
             let output = if method == "map" {
                 let default =
-                    scope.root_nanbox_f64(default_constructor(function.get_raw_const_ptr(), 15));
+                    scope.root_nanbox_f64(function.with_const_ptr(|p| default_constructor(p, 15)));
                 let species = scope.root_nanbox_f64(species_constructor(
                     owner.get_nanbox_f64(),
                     default.get_nanbox_f64(),
@@ -546,7 +546,7 @@ pub(super) fn dispatch(
                 output.as_ref().unwrap().get_nanbox_f64()
             } else if method == "filter" {
                 let default =
-                    scope.root_nanbox_f64(default_constructor(function.get_raw_const_ptr(), 15));
+                    scope.root_nanbox_f64(function.with_const_ptr(|p| default_constructor(p, 15)));
                 let species = scope.root_nanbox_f64(species_constructor(
                     owner.get_nanbox_f64(),
                     default.get_nanbox_f64(),
@@ -573,7 +573,7 @@ pub(super) fn dispatch(
             };
             let count = last.saturating_sub(first);
             let default =
-                scope.root_nanbox_f64(default_constructor(function.get_raw_const_ptr(), 15));
+                scope.root_nanbox_f64(function.with_const_ptr(|p| default_constructor(p, 15)));
             let species = scope.root_nanbox_f64(species_constructor(
                 owner.get_nanbox_f64(),
                 default.get_nanbox_f64(),
@@ -653,7 +653,7 @@ pub(super) fn dispatch(
             } else {
                 let proto = scope.root_nanbox_f64(
                     intrinsic_default_prototype(
-                        boxed(function.get_raw_const_ptr::<ClosureHeader>() as usize),
+                        function.with_const_ptr::<ClosureHeader, _>(|p| boxed(p as usize)),
                         15,
                     )
                     .unwrap_or_else(|| fail(b"TypedArray method realm missing")),
@@ -691,7 +691,7 @@ pub(super) fn dispatch(
             });
             let proto = scope.root_nanbox_f64(
                 intrinsic_default_prototype(
-                    boxed(function.get_raw_const_ptr::<ClosureHeader>() as usize),
+                    function.with_const_ptr::<ClosureHeader, _>(|p| boxed(p as usize)),
                     15,
                 )
                 .unwrap_or_else(|| fail(b"TypedArray method realm missing")),
@@ -717,7 +717,7 @@ pub(super) fn dispatch(
         "toLocaleString" => {
             let proto = scope.root_nanbox_f64(
                 intrinsic_default_prototype(
-                    boxed(function.get_raw_const_ptr::<ClosureHeader>() as usize),
+                    function.with_const_ptr::<ClosureHeader, _>(|p| boxed(p as usize)),
                     29,
                 )
                 .unwrap_or_else(|| fail(b"TypedArray lacks native Number prototype")),

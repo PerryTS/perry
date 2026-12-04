@@ -2252,11 +2252,9 @@ unsafe fn store_grown(obj_bits: u64, key_bits: u64, value: f64, strict: i32) -> 
         crate::object::builtin_proto::Mutation::Add(crate::object::builtin_proto::Key::Str(key)),
         "probe add",
     );
-    if let Some(stored) =
-        crate::object::object_set_field_by_name_transition_chain_proven_value(
-            obj, key, value, &mut None,
-        )
-    {
+    if let Some(stored) = crate::object::object_set_field_by_name_transition_chain_proven_value(
+        obj, key, value, &mut None,
+    ) {
         return stored;
     }
     let obj = f64::from_bits(obj_bits);

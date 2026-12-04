@@ -518,7 +518,15 @@ impl Model {
 
     /// The program-owned own keys of source `s` a copy into `d` takes
     /// (`spread_into`; `fa_d`: `d`'s any-key field), now and later.
-    fn spread_fields(&mut self, s: Tok, d: Tok, site: SiteId, fa_d: NodeId, px: bool, opaque: bool) {
+    fn spread_fields(
+        &mut self,
+        s: Tok,
+        d: Tok,
+        site: SiteId,
+        fa_d: NodeId,
+        px: bool,
+        opaque: bool,
+    ) {
         self.spread_to.entry(s).or_default().push((d, site));
         for a in self.field_keys.get(&s).cloned().unwrap_or_default() {
             if self.is_private_atom(a) || self.is_internal_atom(a) {
@@ -567,7 +575,10 @@ impl Model {
         // Getters of `s` (own and on the chain) run; their results have no
         // known key here.
         let act = ChainAct::Load(fa_d, self.thrown);
-        self.any_walk_holders.entry(s).or_default().push((s, Key::any(), act));
+        self.any_walk_holders
+            .entry(s)
+            .or_default()
+            .push((s, Key::any(), act));
         self.accessor_hit(s, s, Key::any(), act);
     }
 
@@ -889,7 +900,10 @@ impl Model {
         let act = ChainAct::Load(dst, self.thrown);
         // Any-key lookups subscribe through the holder relation;
         // named-key replay in `visits` does not cover them.
-        self.any_walk_holders.entry(t).or_default().push((t, Key::any(), act));
+        self.any_walk_holders
+            .entry(t)
+            .or_default()
+            .push((t, Key::any(), act));
         self.accessor_hit(t, t, Key::any(), act);
     }
 
@@ -1062,7 +1076,10 @@ impl Model {
         self.num_fields.insert(t, n);
         // Rule W10-IDX: the global object's Number-key stores
         // (`builtins::global_num_field`).
-        if let Some(g) = self.global_num_field.filter(|_| builtins::global_object(self, t)) {
+        if let Some(g) = self
+            .global_num_field
+            .filter(|_| builtins::global_object(self, t))
+        {
             self.edge(g, n);
         }
         let fa = self.field_any(t);

@@ -24,9 +24,15 @@ impl<'a> Gen<'a> {
                 // literal it is a presence test, no identity.
                 // `-0 === 0`: the compare absorbs the sign (`zero_sign`).
                 let l = self.expr_zs(fx, left);
-                let lo = self.typeof_operand.take().filter(|_| matches!(left, Expr::TypeOf(_)));
+                let lo = self
+                    .typeof_operand
+                    .take()
+                    .filter(|_| matches!(left, Expr::TypeOf(_)));
                 let r = self.expr_zs(fx, right);
-                let ro = self.typeof_operand.take().filter(|_| matches!(right, Expr::TypeOf(_)));
+                let ro = self
+                    .typeof_operand
+                    .take()
+                    .filter(|_| matches!(right, Expr::TypeOf(_)));
                 self.raise_on(l);
                 self.raise_on(r);
                 if !primitive_literal(left) && !primitive_literal(right) {

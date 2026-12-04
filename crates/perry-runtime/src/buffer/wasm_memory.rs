@@ -23,18 +23,20 @@ pub(crate) unsafe fn wasm_memory_buffer(
         backing,
         length,
     ));
-    let properties = super::store::bag_ensure(buffer.get_raw_mut_ptr::<BufferHeader>() as usize);
+    let properties =
+        buffer.with_mut_ptr::<BufferHeader, _>(|buffer| super::store::bag_ensure(buffer as usize));
+    let owner = cell
+        .with_mut_ptr::<NativeHandleHeader, _>(|cell| crate::value::js_nanbox_pointer(cell as i64));
     owned_state_bag::store(
         properties as usize,
         owned_state_bag::NATIVE_WASM_BUFFER_OWNER,
-        crate::value::js_nanbox_pointer(cell.get_raw_mut_ptr::<NativeHandleHeader>() as i64),
+        owner,
     );
     let key = "WebAssembly.Memory".encode_utf16().collect();
-    assert!(super::header::native_set_detach_key(
-        buffer.get_raw_mut_ptr::<BufferHeader>() as usize,
-        key
-    ));
-    buffer.get_raw_mut_ptr()
+    buffer.with_mut_ptr(|buffer: *mut BufferHeader| {
+        assert!(super::header::native_set_detach_key(buffer as usize, key));
+        buffer
+    })
 }
 
 pub(crate) unsafe fn wasm_memory_buffer_detach(address: usize) {
@@ -48,7 +50,9 @@ pub(crate) unsafe fn wasm_memory_buffer_detach(address: usize) {
             f64::from_bits(crate::value::TAG_UNDEFINED),
         );
     }
-    super::detach::detach_array_buffer(buffer.get_raw_mut_ptr::<BufferHeader>() as usize);
+    buffer.with_mut_ptr::<BufferHeader, _>(|buffer| {
+        super::detach::detach_array_buffer(buffer as usize)
+    });
 }
 
 #[cfg(test)]

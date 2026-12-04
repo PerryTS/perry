@@ -129,7 +129,9 @@ pub(crate) unsafe fn class_shape_reaches(
             if !build {
                 return false;
             }
-            let mut next = crate::object::prototype_chain::realm_default_prototype_addr(obj as usize) as *mut ObjectHeader;
+            let mut next =
+                crate::object::prototype_chain::realm_default_prototype_addr(obj as usize)
+                    as *mut ObjectHeader;
             if next.is_null() {
                 next = crate::array::object_prototype_addr() as *mut ObjectHeader;
             }

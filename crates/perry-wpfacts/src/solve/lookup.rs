@@ -59,7 +59,11 @@ impl Model {
 
     pub(crate) fn internal_read_atom(&self, key: Key, dst: NodeId) -> Option<Atom> {
         match key {
-            Key::Named(a) if self.is_internal_atom(a) && !self.ordinary_channel_reads.contains(&dst) => Some(a),
+            Key::Named(a)
+                if self.is_internal_atom(a) && !self.ordinary_channel_reads.contains(&dst) =>
+            {
+                Some(a)
+            }
             _ => None,
         }
     }
@@ -294,8 +298,7 @@ impl Model {
         // key; what an own key holds reaches the read through its field.
         let chain_defined =
             matches!(key, Key::Named(a) if builtins::locked_chain_defines(self, t, a));
-        if !present && !private && !realm && !first && !ctor_proto && !chain_defined
-        {
+        if !present && !private && !realm && !first && !ctor_proto && !chain_defined {
             self.add_prim(dst, prim::UNDEF);
         }
         // What a closed marker's own load gives (its classes' chain through
@@ -819,7 +822,10 @@ impl Model {
         let Key::Any(s) = key else {
             return (!self.stops_at(q, key)).then_some(key);
         };
-        let stops: Vec<_> = self.stopping_members(q).iter().copied()
+        let stops: Vec<_> = self
+            .stopping_members(q)
+            .iter()
+            .copied()
             .filter(|&a| self.key_may_name(key, a))
             .collect();
         if stops.is_empty() {

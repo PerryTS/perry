@@ -875,7 +875,12 @@ unsafe fn push_listener_record(
 
 /// `NodeEventTarget.prototype.on/once(type, listener)`: a node-style record in
 /// the target's one listener list, in registration order.
-pub(crate) fn add_node_style_listener(target: *mut ObjectHeader, type_value: f64, listener: f64, once: bool) {
+pub(crate) fn add_node_style_listener(
+    target: *mut ObjectHeader,
+    type_value: f64,
+    listener: f64,
+    once: bool,
+) {
     // A function or a handleEvent object (the caller validated it).
     if !JSValue::from_bits(listener.to_bits()).is_pointer() {
         return;
@@ -940,7 +945,9 @@ pub(crate) fn remove_all_listeners(target: *mut ObjectHeader, type_value: f64) {
                 .map(|i| f64::from_bits(js_array_get(keys, i).bits()))
                 .collect()
         } else {
-            vec![crate::value::js_nanbox_string(string_from_value(type_value) as i64)]
+            vec![crate::value::js_nanbox_string(
+                string_from_value(type_value) as i64,
+            )]
         };
         for name in names {
             let name_ptr = crate::value::js_get_string_pointer_unified(name) as *const StringHeader;
@@ -974,7 +981,8 @@ pub(crate) fn hybrid_dispatch(
         let mut any = false;
         let mut any_web = false;
         unsafe {
-            if let Some(arr) = listeners_bag(target_h.get_raw_mut_ptr())
+            if let Some(arr) = target_h
+                .with_mut_ptr(|target| listeners_bag(target))
                 .and_then(|bag| event_array(bag, name, false))
             {
                 for i in 0..js_array_length(arr) {
@@ -994,12 +1002,16 @@ pub(crate) fn hybrid_dispatch(
     let event = any_web.then(|| scope.root_nanbox_f64(make_event()));
     let name_h = scope.root_string_ptr(string_from_value(type_h.get_nanbox_f64()));
     unsafe {
-        dispatch_records(
-            target_h.get_raw_mut_ptr(),
-            name_h.get_raw_const_ptr(),
-            event.as_ref().map(|event| event.get_nanbox_f64()),
-            Some(node_value.get_nanbox_f64()),
-        );
+        target_h.with_mut_ptr(|target| {
+            name_h.with_const_ptr(|name| {
+                dispatch_records(
+                    target,
+                    name,
+                    event.as_ref().map(|event| event.get_nanbox_f64()),
+                    Some(node_value.get_nanbox_f64()),
+                )
+            })
+        });
     }
     true
 }
@@ -1133,12 +1145,9 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
     let Some(event_name) = event_type_ptr(event_h.get_nanbox_f64()) else {
         return bool_value(true);
     };
-    dispatch_records(
-        target_h.get_raw_mut_ptr(),
-        event_name,
-        Some(event_h.get_nanbox_f64()),
-        None,
-    );
+    target_h.with_mut_ptr(|target| {
+        dispatch_records(target, event_name, Some(event_h.get_nanbox_f64()), None)
+    });
     bool_value(
         !(event_bool_field(
             crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
@@ -1149,7 +1158,6 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
         )),
     )
 }
-
 
 /// Run the listeners of one type in registration order. With an event it is
 /// marked target/dispatched for the run; node-style records get `node_value`

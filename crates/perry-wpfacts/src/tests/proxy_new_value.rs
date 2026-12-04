@@ -52,7 +52,11 @@ fn cases(ctor: &str, callee: &str) -> Vec<String> {
         ("Object.create(null)", GET_KEEP, "px.onDidChange;", true),
     ];
     (runs.iter())
-        .filter_map(|&(t, h, op, p)| site(ctor, callee, t, h, op, p).err().map(|e| format!("[{ctor} | {t} | {h} | {op}] {e}")))
+        .filter_map(|&(t, h, op, p)| {
+            site(ctor, callee, t, h, op, p)
+                .err()
+                .map(|e| format!("[{ctor} | {t} | {h} | {op}] {e}"))
+        })
         .collect()
 }
 
@@ -61,9 +65,15 @@ fn cases(ctor: &str, callee: &str) -> Vec<String> {
 #[test]
 fn new_of_the_proxy_constructor_value_is_proxy_create() {
     let mut open = cases("const P: any = Proxy;", "P");
-    open.extend(cases("const P: any = Math.random() > 0.5 ? Proxy : undefined;", "P"));
+    open.extend(cases(
+        "const P: any = Math.random() > 0.5 ? Proxy : undefined;",
+        "P",
+    ));
     open.extend(cases("const P: any = globalThis.Proxy;", "P"));
-    let short: Vec<_> = open.iter().map(|e| e.lines().take(2).collect::<Vec<_>>().join(" ")).collect();
+    let short: Vec<_> = open
+        .iter()
+        .map(|e| e.lines().take(2).collect::<Vec<_>>().join(" "))
+        .collect();
     assert!(open.is_empty(), "{short:#?}");
 }
 
@@ -83,6 +93,9 @@ fn new_of_an_unknown_constructor_value_escapes_its_arguments() {
 #[test]
 fn native_host_new_proxy_by_name_is_proxy_create() {
     let open = cases("", "Proxy");
-    let short: Vec<_> = open.iter().map(|e| e.lines().take(2).collect::<Vec<_>>().join(" ")).collect();
+    let short: Vec<_> = open
+        .iter()
+        .map(|e| e.lines().take(2).collect::<Vec<_>>().join(" "))
+        .collect();
     assert!(open.is_empty(), "{short:#?}");
 }

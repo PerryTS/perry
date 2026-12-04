@@ -118,7 +118,10 @@ fn emitter_new(
     let options = scope.root_nanbox_f64(options);
     let instance = emitter_birth(proto, layout, initialize);
     let instance = scope.root_nanbox_f64(instance);
-    crate::node_stream::init_event_emitter_capture(instance.get_nanbox_f64(), options.get_nanbox_f64());
+    crate::node_stream::init_event_emitter_capture(
+        instance.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    );
     instance.get_nanbox_f64()
 }
 

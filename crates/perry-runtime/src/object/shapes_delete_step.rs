@@ -188,26 +188,28 @@ unsafe fn mint_delete_target(
     let obj_h = scope.root_raw_mut_ptr(obj);
     let key_h = scope.root_string_ptr(key);
     let keys = crate::object::canonical_keys::rebuild_removing(&proof, d.keys_view(), p);
-    let to = publish_shape_result(shape_descriptor_intern_with_special(
-        keys.view(),
-        d.logical_key_count - 1,
-        d.live_inline_slot_count - 1,
-        d.semantic_generation,
-        d.object_kind,
-        0,
-        d.proto_id,
-        0,
-        rep,
-        &infos,
-        &[],
-        None,
-        0,
-    ));
+    let ((to, obj), key) = key_h.across_const::<crate::StringHeader, _>(|| {
+        obj_h.across_mut::<crate::object::ObjectHeader, _>(|| {
+            publish_shape_result(shape_descriptor_intern_with_special(
+                keys.view(),
+                d.logical_key_count - 1,
+                d.live_inline_slot_count - 1,
+                d.semantic_generation,
+                d.object_kind,
+                0,
+                d.proto_id,
+                0,
+                rep,
+                &infos,
+                &[],
+                None,
+                0,
+            ))
+        })
+    });
     if let Some(record) = ShapeSlab::agent_record_for_word_present(from) {
         (*record).note_delete_target(p, d.logical_key_count, to);
     }
-    let obj = obj_h.get_raw_mut_ptr::<crate::object::ObjectHeader>();
-    let key = key_h.with_const_ptr::<crate::StringHeader, _>(|k| k);
     (to, obj, key)
 }
 

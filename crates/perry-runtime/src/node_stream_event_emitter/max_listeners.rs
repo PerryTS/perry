@@ -5,7 +5,11 @@ pub(super) fn write_max_listeners(
     stream: f64,
     value: <crate::object::runtime_layouts::EVENT_EMITTER::NP_ATOM_U_MAX_LISTENERS as LayoutKey>::Value,
 ) {
-    state_set(stream, crate::runtime_state_key!(MAX_LISTENERS_KEY), value.bits());
+    state_set(
+        stream,
+        crate::runtime_state_key!(MAX_LISTENERS_KEY),
+        value.bits(),
+    );
 }
 
 pub(super) fn set_stream_max_listeners(stream: f64, value: f64) -> f64 {

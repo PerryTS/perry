@@ -134,7 +134,9 @@ impl WordDict {
                         .words
                         .get(index + 1)
                         .is_some_and(|next| next.starts_with(prefix));
-                    let value = self.costs.get(index * 4..index * 4 + 4)
+                    let value = self
+                        .costs
+                        .get(index * 4..index * 4 + 4)
                         .map_or(0, |bytes| u32::from_le_bytes(bytes.try_into().unwrap()));
                     Step::Word { value, longer }
                 } else {
@@ -196,11 +198,41 @@ enum Engine {
 }
 
 fn dictionary(engine: Engine) -> &'static WordDict {
-    static CJ: WordDict = WordDict { words: Rows { text: data::CJ, offsets: data::CJ_OFFSETS }, costs: data::CJ_COST };
-    static THAI: WordDict = WordDict { words: Rows { text: data::THAI, offsets: data::THAI_OFFSETS }, costs: &[] };
-    static KHMER: WordDict = WordDict { words: Rows { text: data::KHMER, offsets: data::KHMER_OFFSETS }, costs: &[] };
-    static LAO: WordDict = WordDict { words: Rows { text: data::LAO, offsets: data::LAO_OFFSETS }, costs: &[] };
-    static BURMESE: WordDict = WordDict { words: Rows { text: data::BURMESE, offsets: data::BURMESE_OFFSETS }, costs: &[] };
+    static CJ: WordDict = WordDict {
+        words: Rows {
+            text: data::CJ,
+            offsets: data::CJ_OFFSETS,
+        },
+        costs: data::CJ_COST,
+    };
+    static THAI: WordDict = WordDict {
+        words: Rows {
+            text: data::THAI,
+            offsets: data::THAI_OFFSETS,
+        },
+        costs: &[],
+    };
+    static KHMER: WordDict = WordDict {
+        words: Rows {
+            text: data::KHMER,
+            offsets: data::KHMER_OFFSETS,
+        },
+        costs: &[],
+    };
+    static LAO: WordDict = WordDict {
+        words: Rows {
+            text: data::LAO,
+            offsets: data::LAO_OFFSETS,
+        },
+        costs: &[],
+    };
+    static BURMESE: WordDict = WordDict {
+        words: Rows {
+            text: data::BURMESE,
+            offsets: data::BURMESE_OFFSETS,
+        },
+        costs: &[],
+    };
     match engine {
         Engine::Cjk => &CJ,
         Engine::Thai => &THAI,
@@ -425,16 +457,32 @@ struct PossibleWord {
 }
 
 impl PossibleWord {
-    fn candidates(&mut self, text: &[char], dict: &WordDict, range_end: usize, pos: &mut usize) -> usize {
+    fn candidates(
+        &mut self,
+        text: &[char],
+        dict: &WordDict,
+        range_end: usize,
+        pos: &mut usize,
+    ) -> usize {
         let start = *pos;
         if self.offset != Some(start) {
             self.offset = Some(start);
             let mut found = Vec::new();
-            self.prefix = dict.matches(&text[..range_end], start, range_end - start, POSSIBLE_WORD_LIST_MAX, &mut found);
+            self.prefix = dict.matches(
+                &text[..range_end],
+                start,
+                range_end - start,
+                POSSIBLE_WORD_LIST_MAX,
+                &mut found,
+            );
             self.lengths = found.into_iter().map(|(length, _)| length).collect();
             self.count = self.lengths.len();
         }
-        *pos = if self.count > 0 { start + self.lengths[self.count - 1] } else { start };
+        *pos = if self.count > 0 {
+            start + self.lengths[self.count - 1]
+        } else {
+            start
+        };
         self.current = self.count as isize - 1;
         self.mark = self.current.max(0) as usize;
         self.count
@@ -442,14 +490,18 @@ impl PossibleWord {
 
     fn accept_marked(&self, pos: &mut usize) -> usize {
         let length = self.lengths[self.mark];
-        *pos = self.offset.expect("accepted a candidate without candidates") + length;
+        *pos = self
+            .offset
+            .expect("accepted a candidate without candidates")
+            + length;
         length
     }
 
     fn back_up(&mut self, pos: &mut usize) -> bool {
         if self.current > 0 {
             self.current -= 1;
-            *pos = self.offset.expect("backed up without candidates") + self.lengths[self.current as usize];
+            *pos = self.offset.expect("backed up without candidates")
+                + self.lengths[self.current as usize];
             true
         } else {
             false
@@ -522,10 +574,12 @@ impl Engine {
         match self {
             Engine::Thai => (0x0E01..=0x0E2E).contains(&v) || (0x0E40..=0x0E44).contains(&v),
             Engine::Lao => {
-                (0x0E81..=0x0EAE).contains(&v) || (0x0EDC..=0x0EDD).contains(&v) || (0x0EC0..=0x0EC4).contains(&v)
+                (0x0E81..=0x0EAE).contains(&v)
+                    || (0x0EDC..=0x0EDD).contains(&v)
+                    || (0x0EC0..=0x0EC4).contains(&v)
             }
             Engine::Khmer => (0x1780..=0x17B3).contains(&v),
-            Engine::Burmese => (0x1000..=0x102A).contains(&v),
+            Engine::Burmese => matches!(v, 0x1000..=0x102A),
             Engine::Cjk => false,
         }
     }
@@ -641,7 +695,9 @@ fn divide_sea(engine: Engine, text: &[char], out: &mut Vec<usize>) {
         // Thai suffixes, when no dictionary word follows.
         if p.suffixes && pos < range_end && cu_length > 0 {
             let wn = words_found % LOOKAHEAD;
-            if words[wn].candidates(text, dict, range_end, &mut pos) == 0 && is_thai_suffix(text[pos]) {
+            if words[wn].candidates(text, dict, range_end, &mut pos) == 0
+                && is_thai_suffix(text[pos])
+            {
                 let mut uc = Some(text[pos]);
                 if uc == Some(THAI_PAIYANNOI) {
                     if !is_thai_suffix(text[pos - 1]) {
@@ -784,22 +840,43 @@ mod tests {
             (Engine::Burmese, 30_000),
         ] {
             let dict = dictionary(engine);
-            assert!(dict.words.len() >= min_words, "{engine:?}: {} words", dict.words.len());
-            assert!((1..dict.words.len()).all(|i| dict.words.get(i - 1) < dict.words.get(i)), "{engine:?}: sorted, no duplicates");
+            assert!(
+                dict.words.len() >= min_words,
+                "{engine:?}: {} words",
+                dict.words.len()
+            );
+            assert!(
+                (1..dict.words.len()).all(|i| dict.words.get(i - 1) < dict.words.get(i)),
+                "{engine:?}: sorted, no duplicates"
+            );
         }
         // Chromium's cjdict.patch lines use spaces, not a tab, before the cost.
-        assert!(matches!(dictionary(Engine::Cjk).step("七国集团"), Step::Word { value: 126, .. }));
-        assert!(matches!(dictionary(Engine::Thai).step("สวัสดี"), Step::Word { value: 0, .. }));
+        assert!(matches!(
+            dictionary(Engine::Cjk).step("七国集团"),
+            Step::Word { value: 126, .. }
+        ));
+        assert!(matches!(
+            dictionary(Engine::Thai).step("สวัสดี"),
+            Step::Word { value: 0, .. }
+        ));
     }
 
     #[test]
     fn segmenter_word_dictionary_matches_electron() {
-        assert_eq!(words("你好世界，今天天气很好。"), ["你好", "世界", "，", "今天", "天气", "很好", "。"]);
+        assert_eq!(
+            words("你好世界，今天天气很好。"),
+            ["你好", "世界", "，", "今天", "天气", "很好", "。"]
+        );
         assert_eq!(
             words("今日は良い天気です。東京へ行きます"),
-            ["今日", "は", "良い", "天気", "です", "。", "東京", "へ", "行き", "ます"]
+            [
+                "今日", "は", "良い", "天気", "です", "。", "東京", "へ", "行き", "ます"
+            ]
         );
-        assert_eq!(words("สวัสดีครับ ยินดีต้อนรับ"), ["สวัสดี", "ครับ", " ", "ยินดี", "ต้อนรับ"]);
+        assert_eq!(
+            words("สวัสดีครับ ยินดีต้อนรับ"),
+            ["สวัสดี", "ครับ", " ", "ยินดี", "ต้อนรับ"]
+        );
     }
 
     #[test]

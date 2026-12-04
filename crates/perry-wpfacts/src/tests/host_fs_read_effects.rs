@@ -206,8 +206,18 @@ fn an_encoding_literal_picks_the_string_result() {
     );
     for key in ["q1", "q2"] {
         let s = site(&pf, key);
-        assert!(!s.top && s.receivers == ["primitive:string"], "{key} {:?}\n{}", s.receivers, pf.dump_text());
+        assert!(
+            !s.top && s.receivers == ["primitive:string"],
+            "{key} {:?}\n{}",
+            s.receivers,
+            pf.dump_text()
+        );
     }
     let s = site(&pf, "q3");
-    assert!(!s.top && s.receivers.len() == 1 && s.receivers[0].contains("Buffer"), "q3 {:?}\n{}", s.receivers, pf.dump_text());
+    assert!(
+        !s.top && s.receivers.len() == 1 && s.receivers[0].contains("Buffer"),
+        "q3 {:?}\n{}",
+        s.receivers,
+        pf.dump_text()
+    );
 }

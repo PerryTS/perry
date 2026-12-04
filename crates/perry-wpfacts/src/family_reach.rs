@@ -756,7 +756,10 @@ fn observe_tokens(m: &Model, v: &mut Verdicts) {
         // A birth in a body the program never runs is no birth: generation
         // made the template, the solve never activated its maker (that body
         // is live by its text, L3).
-        if m.tmpl_fn.get(&(i as crate::model::TmplId)).is_some_and(|&f| m.fn_inert(f)) {
+        if m.tmpl_fn
+            .get(&(i as crate::model::TmplId))
+            .is_some_and(|&f| m.fn_inert(f))
+        {
             continue;
         }
         if let TmplKind::BObj { what, .. } = tm.kind {

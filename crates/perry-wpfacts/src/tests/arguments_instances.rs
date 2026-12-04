@@ -68,8 +68,18 @@ fn each_child_parent_is_only_its_own_receiver() {
     let pf = whole(&format!(
         "{HEAD}\n a.add(x); b.add(y); console.log(y.parent.p2, x.parent.p1);"
     ));
-    assert_eq!(site(&pf, "p2").receivers, ["t.cts:P2", UNDEFINED], "{}", pf.dump_text());
-    assert_eq!(site(&pf, "p1").receivers, ["t.cts:P1", UNDEFINED], "{}", pf.dump_text());
+    assert_eq!(
+        site(&pf, "p2").receivers,
+        ["t.cts:P2", UNDEFINED],
+        "{}",
+        pf.dump_text()
+    );
+    assert_eq!(
+        site(&pf, "p1").receivers,
+        ["t.cts:P1", UNDEFINED],
+        "{}",
+        pf.dump_text()
+    );
 }
 
 /// `b.kids` holds only `y`.
@@ -78,7 +88,12 @@ fn each_receiver_kids_hold_only_its_own_child() {
     let pf = whole(&format!(
         "{HEAD}\n a.add(x); b.add(y); console.log(b.kids[0].yy);"
     ));
-    assert_eq!(site(&pf, "yy").receivers, ["t.cts:Y", UNDEFINED], "{}", pf.dump_text());
+    assert_eq!(
+        site(&pf, "yy").receivers,
+        ["t.cts:Y", UNDEFINED],
+        "{}",
+        pf.dump_text()
+    );
 }
 
 /// The result of `b.add(y)` is only `b`.
@@ -87,8 +102,18 @@ fn each_call_result_is_only_its_own_receiver() {
     let pf = whole(&format!(
         "{HEAD}\n const r = a.add(x); const q = b.add(y); console.log(q.p2, r.p1);"
     ));
-    assert_eq!(site(&pf, "p2").receivers, ["t.cts:P2"], "{}", pf.dump_text());
-    assert_eq!(site(&pf, "p1").receivers, ["t.cts:P1"], "{}", pf.dump_text());
+    assert_eq!(
+        site(&pf, "p2").receivers,
+        ["t.cts:P2"],
+        "{}",
+        pf.dump_text()
+    );
+    assert_eq!(
+        site(&pf, "p1").receivers,
+        ["t.cts:P1"],
+        "{}",
+        pf.dump_text()
+    );
 }
 
 /// Two children in one call: `arguments[i]` reads each argument of this
@@ -98,8 +123,18 @@ fn every_argument_of_one_call_is_added() {
     let pf = whole(&format!(
         "{HEAD}\n a.add(x, x); b.add(y); console.log(x.parent.p1, b.kids[0].yy);"
     ));
-    assert_eq!(site(&pf, "p1").receivers, ["t.cts:P1", UNDEFINED], "{}", pf.dump_text());
-    assert_eq!(site(&pf, "yy").receivers, ["t.cts:Y", UNDEFINED], "{}", pf.dump_text());
+    assert_eq!(
+        site(&pf, "p1").receivers,
+        ["t.cts:P1", UNDEFINED],
+        "{}",
+        pf.dump_text()
+    );
+    assert_eq!(
+        site(&pf, "yy").receivers,
+        ["t.cts:Y", UNDEFINED],
+        "{}",
+        pf.dump_text()
+    );
 }
 
 const SUM: &str = "const unknown: any = new Function(process.argv[2])();

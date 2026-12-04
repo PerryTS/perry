@@ -3015,8 +3015,7 @@ fn copy_map_into_new(src: *const MapHeader) -> *mut MapHeader {
                 ptr::read(entries.add(i * 2 + 1)),
             )
         };
-        let map = map_handle.get_raw_mut_ptr::<MapHeader>();
-        js_map_set(map, key, value);
+        map_handle.with_mut_ptr::<MapHeader, _>(|map| js_map_set(map, key, value));
     }
     map_handle.get_raw_mut_ptr::<MapHeader>()
 }
@@ -3088,8 +3087,7 @@ pub extern "C" fn js_map_from_array(arr: *const crate::array::ArrayHeader) -> *m
         }
         let key = crate::array::js_array_get_f64(inner_ptr, 0);
         let value = crate::array::js_array_get_f64(inner_ptr, 1);
-        let map = map_handle.get_raw_mut_ptr::<MapHeader>();
-        js_map_set(map, key, value);
+        map_handle.with_mut_ptr::<MapHeader, _>(|map| js_map_set(map, key, value));
     }
     map_handle.get_raw_mut_ptr::<MapHeader>()
 }

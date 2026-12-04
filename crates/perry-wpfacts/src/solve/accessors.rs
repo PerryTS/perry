@@ -415,7 +415,11 @@ impl Model {
                 None => {
                     let recv = self.node_l("acc-call-this");
                     let arg = self.node_l("acc-call-arg");
-                    let ret = self.node_l(if setter { "acc-call-setret" } else { "acc-call-ret" });
+                    let ret = self.node_l(if setter {
+                        "acc-call-setret"
+                    } else {
+                        "acc-call-ret"
+                    });
                     let region = self.node_l("acc-call-raise");
                     let call = self.calls.len() as CallId;
                     self.calls.push(CallSite {
@@ -589,7 +593,14 @@ impl Model {
 
     /// A native birth may arrive after an earlier use of the same template.
     /// Publish its declared half and replay any walks that already reached it.
-    pub(crate) fn install_birth_accessor(&mut self, holder: Tok, key: Atom, f: Tok, setter: bool, enumerable: bool) {
+    pub(crate) fn install_birth_accessor(
+        &mut self,
+        holder: Tok,
+        key: Atom,
+        f: Tok,
+        setter: bool,
+        enumerable: bool,
+    ) {
         if let Some(tm) = self.tmpl_of(holder) {
             let keys = &mut self.tmpls[tm as usize].accessor_keys;
             if !keys.contains(&key) {
@@ -606,7 +617,9 @@ impl Model {
         if !side.contains(&f) {
             side.push(f);
             let keys = self.accessor_keys.entry(holder).or_default();
-            if !keys.contains(&key) { keys.push(key); }
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
             self.accessor_installed(holder, key, f, setter, true);
         }
     }

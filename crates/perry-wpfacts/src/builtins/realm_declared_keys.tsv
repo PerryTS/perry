@@ -253,6 +253,8 @@ accessor	MessageEvent.prototype	source	MessageEvent.prototype.source.<get>
 accessor	MessagePort	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	MessagePort	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	MessagePort	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	MessagePort.prototype	onmessage	MessagePort.prototype.onmessage.<get>	MessagePort.prototype.onmessage.<set>
+accessor	MessagePort.prototype	onmessageerror	MessagePort.prototype.onmessageerror.<get>	MessagePort.prototype.onmessageerror.<set>
 accessor	Navigator	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Navigator	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	Navigator	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -1309,6 +1311,17 @@ native	%Global%	unescape	unescape
 native	%Global%	valueOf	Object.prototype.valueOf
 native	%IteratorPrototype%	@@iterator	%IteratorPrototype%["@@iterator"]
 native	%MapIteratorPrototype%	next	%MapIteratorPrototype%.next
+native	%NodeEventTarget.prototype%	addListener	%NodeEventTarget.prototype%.addListener
+native	%NodeEventTarget.prototype%	emit	%NodeEventTarget.prototype%.emit
+native	%NodeEventTarget.prototype%	eventNames	%NodeEventTarget.prototype%.eventNames
+native	%NodeEventTarget.prototype%	getMaxListeners	%NodeEventTarget.prototype%.getMaxListeners
+native	%NodeEventTarget.prototype%	listenerCount	%NodeEventTarget.prototype%.listenerCount
+native	%NodeEventTarget.prototype%	off	%NodeEventTarget.prototype%.off
+native	%NodeEventTarget.prototype%	on	%NodeEventTarget.prototype%.on
+native	%NodeEventTarget.prototype%	once	%NodeEventTarget.prototype%.once
+native	%NodeEventTarget.prototype%	removeAllListeners	%NodeEventTarget.prototype%.removeAllListeners
+native	%NodeEventTarget.prototype%	removeListener	%NodeEventTarget.prototype%.removeListener
+native	%NodeEventTarget.prototype%	setMaxListeners	%NodeEventTarget.prototype%.setMaxListeners
 native	%SetIteratorPrototype%	next	%SetIteratorPrototype%.next
 native	%StringIteratorPrototype%	next	%StringIteratorPrototype%.next
 native	%TypedArray%	@@hasInstance	Function.prototype["@@hasInstance"]

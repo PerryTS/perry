@@ -191,11 +191,12 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
     .unwrap_or(false);
     let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
     let socket = scope.root_nanbox(response_socket(handle_of(response.get())));
-    let high_water_mark = scope.root_nanbox(if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
-        unsafe { perry_ffi::runtime_get(socket.get(), b"writableHighWaterMark") }
-    } else {
-        f64::from_bits(TAG_UNDEFINED)
-    });
+    let high_water_mark =
+        scope.root_nanbox(if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+            unsafe { perry_ffi::runtime_get(socket.get(), b"writableHighWaterMark") }
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        });
     unsafe {
         perry_ffi::runtime_set(options.get(), b"highWaterMark", high_water_mark.get());
         perry_ffi::runtime_set(

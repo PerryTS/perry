@@ -41,7 +41,11 @@ const METHODS_UNWRITTEN: u8 = 2;
 /// solve, before module codegen).
 pub fn set_program_array_chain_facts(index_locked: bool, methods_unwritten: bool) {
     let bits = if index_locked { INDEX_CHAIN_LOCKED } else { 0 }
-        | if index_locked && methods_unwritten { METHODS_UNWRITTEN } else { 0 };
+        | if index_locked && methods_unwritten {
+            METHODS_UNWRITTEN
+        } else {
+            0
+        };
     ARRAY_CHAIN_FACTS.store(bits, std::sync::atomic::Ordering::Relaxed);
 }
 

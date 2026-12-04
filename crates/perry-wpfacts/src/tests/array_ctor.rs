@@ -53,12 +53,7 @@ fn array_length_is_not_an_element() {
         .filter(|r| r.as_str() != "primitive:null (TypeError)")
         .cloned()
         .collect();
-    assert_eq!(
-        objects,
-        vec!["t.ts:E".to_string()],
-        "{}",
-        pf.dump_text()
-    );
+    assert_eq!(objects, vec!["t.ts:E".to_string()], "{}", pf.dump_text());
 }
 
 /// One argument that is not a Number is the array's only element.

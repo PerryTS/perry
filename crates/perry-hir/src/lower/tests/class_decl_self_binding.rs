@@ -333,10 +333,19 @@ fn class_decl_self_binding_is_never_a_shared_cell() {
                 if name.starts_with("__perry_class_expr_capture_owner_"))
         })
         .collect();
-    assert!(!owners.is_empty(), "the self-binding owner is declared: {factory:?}");
+    assert!(
+        !owners.is_empty(),
+        "the self-binding owner is declared: {factory:?}"
+    );
     for owner in owners {
         assert!(
-            !matches!(owner, crate::ir::Stmt::Let { init: Some(crate::ir::Expr::Array(..)), .. }),
+            !matches!(
+                owner,
+                crate::ir::Stmt::Let {
+                    init: Some(crate::ir::Expr::Array(..)),
+                    ..
+                }
+            ),
             "the self-binding must hold the class, not a cell: {owner:?}"
         );
     }
@@ -349,4 +358,55 @@ fn class_decl_self_binding_is_never_a_shared_cell() {
             m.name
         );
     }
+}
+
+/// A class declared in a `for (let i …)` body that reads `i` clears its
+/// self-binding at the top of each iteration. That clear precedes the
+/// evaluation's own store, so it must not make the binding a shared-mutable
+/// cell: codegen stores the evaluated class into the binding itself, and a
+/// cell would receive the class where its box pointer was.
+#[test]
+fn loop_head_class_self_binding_stays_a_plain_binding() {
+    let hir = lower(
+        "for (let i = 0; i < 1; i++) { class LR { x = i; static self() { return LR; } } LR; }",
+    );
+    let owner = hir
+        .init
+        .iter()
+        .find_map(|s| match s {
+            crate::ir::Stmt::Let { name, init, .. }
+                if name.starts_with("__perry_class_expr_capture_owner_") =>
+            {
+                init.as_ref()
+            }
+            _ => None,
+        })
+        .expect("the class evaluation owner is declared at module level");
+    assert!(
+        matches!(owner, crate::ir::Expr::Undefined),
+        "owner must be a plain binding, got {owner:?}"
+    );
+}
+
+/// After the loop, the refresh re-reads the expired head `i` from the class
+/// the owner still holds. The shared first evaluation has no
+/// `__perry_ctor_caps` array, so that read falls back to the class
+/// environment slot instead of indexing `undefined`.
+#[test]
+fn expired_loop_head_capture_falls_back_to_the_class_environment() {
+    let hir = lower(
+        "for (let i = 0; i < 1; i++) { class LR { x = i; static self() { return LR; } } LR; }",
+    );
+    let refresh = hir
+        .init
+        .iter()
+        .rev()
+        .find_map(|s| match s {
+            crate::ir::Stmt::Expr(e @ crate::ir::Expr::RefreshClassExprCaptures { .. }) => {
+                Some(format!("{e:?}"))
+            }
+            _ => None,
+        })
+        .expect("a refresh follows the loop");
+    assert!(refresh.contains("ClassEnvGet"), "{refresh}");
 }

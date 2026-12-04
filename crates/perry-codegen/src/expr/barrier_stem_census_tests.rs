@@ -565,7 +565,8 @@ fn idxset_inbounds_ir_for_target(target: Option<&str>) -> String {
         }],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARR_ID,
                 name: "a".to_string(),
@@ -574,7 +575,8 @@ fn idxset_inbounds_ir_for_target(target: Option<&str>) -> String {
                 init: Some(Expr::Array(Vec::new(), None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: IDX_ID,
                     name: "i".to_string(),
@@ -628,7 +630,8 @@ fn idxset_inbounds_ir_for_target(target: Option<&str>) -> String {
 fn idxset_recv_global_ir() -> String {
     const G_ID: u32 = 30;
     let mut m = Module::new("idxset_recv_global_census.ts");
-    m.init = vec![Stmt::Let { lexical: false,
+    m.init = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: G_ID,
         name: "g".to_string(),
@@ -657,7 +660,8 @@ fn idxset_recv_global_ir() -> String {
         return_type: Type::Any,
         body: vec![
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: IDX_ID,
                     name: "i".to_string(),
@@ -758,7 +762,8 @@ fn idxset_recv_captured_ir() -> String {
         }],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARR_ID,
                 name: "a".to_string(),
@@ -766,7 +771,8 @@ fn idxset_recv_captured_ir() -> String {
                 mutable: true,
                 init: Some(Expr::Array(Vec::new(), None)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: FILL_ID,
                 name: "fill".to_string(),
@@ -779,7 +785,8 @@ fn idxset_recv_captured_ir() -> String {
                     params: Vec::new(),
                     return_type: Type::Any,
                     body: vec![Stmt::For {
-                        init: Some(Box::new(Stmt::Let { lexical: false,
+                        init: Some(Box::new(Stmt::Let {
+                            lexical: false,
                             byte_offset: 0,
                             id: IDX_ID,
                             name: "i".to_string(),
@@ -853,7 +860,8 @@ fn apush_ir() -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARR_ID,
                 name: "a".to_string(),
@@ -1030,7 +1038,8 @@ fn idxset_bounded_ir_with(quiet: bool) -> String {
         }],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARR_ID,
                 name: "a".to_string(),
@@ -1039,7 +1048,8 @@ fn idxset_bounded_ir_with(quiet: bool) -> String {
                 init: Some(Expr::Array(Vec::new(), None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: IDX_ID,
                     name: "i".to_string(),
@@ -1221,7 +1231,8 @@ fn generator_state_ir() -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "confined".into(),

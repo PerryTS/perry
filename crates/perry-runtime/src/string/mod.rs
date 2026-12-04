@@ -174,8 +174,8 @@ mod tests_wtf8_collation;
 
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
-pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub(crate) use alloc::addref_heap_string_bits;
+pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub use alloc::{
     js_string_addref, js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
     js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,
@@ -1457,11 +1457,13 @@ pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
 };
-#[cfg(feature = "external-gc")]
-pub(crate) use intern::{native_program_atom_directory_is_empty, reset_native_program_atom_directory};
 pub(crate) use intern::{
     key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom, short_key_atom_indexed,
     KEY_WORD_MIN,
+};
+#[cfg(feature = "external-gc")]
+pub(crate) use intern::{
+    native_program_atom_directory_is_empty, reset_native_program_atom_directory,
 };
 
 pub(crate) mod byte_scan;

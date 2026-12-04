@@ -23,7 +23,8 @@ pub(super) fn new(data: impl FnOnce() -> *const RegExpData) -> *mut RegExpHeader
     if crate::gc::host_active() {
         let scope = RuntimeHandleScope::new();
         let data = scope.root_raw_const_ptr(data());
-        let receiver = scope.root_raw_mut_ptr(crate::object::object_alloc_plain_born(2, LayoutWord(0)).0);
+        let receiver =
+            scope.root_raw_mut_ptr(crate::object::object_alloc_plain_born(2, LayoutWord(0)).0);
         let owner = receiver.with_const_ptr::<RegExpHeader, _>(|r| js_nanbox_pointer(r as i64));
         let prototype = scope.root_nanbox_f64(
             crate::object::global_this::host_regexp_intrinsics::owner_prototype(owner, 28),
@@ -120,7 +121,8 @@ pub(crate) fn new_with_prototype(
 ) -> *mut RegExpHeader {
     let scope = RuntimeHandleScope::new();
     let prototype = scope.root_nanbox_f64(prototype);
-    let receiver = scope.root_raw_mut_ptr(crate::object::object_alloc_plain_born(2, LayoutWord(0)).0);
+    let receiver =
+        scope.root_raw_mut_ptr(crate::object::object_alloc_plain_born(2, LayoutWord(0)).0);
     initialize_native(&receiver, data, prototype.get_nanbox_f64())
 }
 
@@ -130,7 +132,7 @@ fn initialize_native(
     data: &crate::gc::RuntimeHandle<'_>,
     prototype: f64,
 ) -> *mut RegExpHeader {
-    let receiver = prepare_shape_for(receiver.get_raw_mut_ptr(), prototype, false);
+    let receiver = receiver.with_mut_ptr(|receiver| prepare_shape_for(receiver, prototype, false));
     unsafe {
         crate::object::store_object_field_slot_layout_deferred(
             receiver,

@@ -161,6 +161,9 @@ fn worker_global_native_values_run_their_models() {
         close(); removeEventListener(\"message\", () => {});\n\
         const c: any = close; c();\nexport {};\n";
     let (tops, held, _, _) = solve(&[("main", B_MAIN), ("w", w)], &["w.ts"], &["./w.ts"]);
-    assert!(!has(&tops, "Other.close") && !has(&tops, "Other.removeEventListener"), "{tops:?}");
+    assert!(
+        !has(&tops, "Other.close") && !has(&tops, "Other.removeEventListener"),
+        "{tops:?}"
+    );
     assert!(!held, "the realm is not held: {tops:?}");
 }

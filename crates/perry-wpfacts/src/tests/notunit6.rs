@@ -44,15 +44,23 @@ const SRC: &str = "const c = Math.random() > 0.5;\n\
 fn a_number_key_runs_no_named_getter() {
     let pf = one(&format!("{SRC}const e: any = arr[i];\nconsole.log(e.q);\n"));
     let v = sites(&pf, "q");
-    assert!(!v.is_empty() && v.iter().all(|v| !v.contains("TypedArray")), "{v:?}");
+    assert!(
+        !v.is_empty() && v.iter().all(|v| !v.contains("TypedArray")),
+        "{v:?}"
+    );
 }
 
 /// Control: the named read runs the getter.
 #[test]
 fn a_named_read_runs_the_getter() {
-    let pf = one(&format!("{SRC}const w: any = v.width;\nconsole.log(w.k1);\n"));
+    let pf = one(&format!(
+        "{SRC}const w: any = v.width;\nconsole.log(w.k1);\n"
+    ));
     let v = sites(&pf, "k1");
-    assert!(!v.is_empty() && v.iter().all(|v| v.contains("TypedArray")), "{v:?}");
+    assert!(
+        !v.is_empty() && v.iter().all(|v| v.contains("TypedArray")),
+        "{v:?}"
+    );
 }
 
 /// Control: a getter under a numeric name runs for a Number key.
@@ -60,5 +68,8 @@ fn a_named_read_runs_the_getter() {
 fn a_number_key_runs_a_numeric_getter() {
     let pf = one(&format!("{SRC}const m: any = n[i];\nconsole.log(m.k2);\n"));
     let v = sites(&pf, "k2");
-    assert!(!v.is_empty() && v.iter().all(|v| v.contains("TypedArray")), "{v:?}");
+    assert!(
+        !v.is_empty() && v.iter().all(|v| v.contains("TypedArray")),
+        "{v:?}"
+    );
 }

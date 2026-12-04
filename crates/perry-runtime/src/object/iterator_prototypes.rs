@@ -614,7 +614,9 @@ pub(crate) fn iterator_prototype_for_class_id(class_id: u32) -> Option<f64> {
         crate::string::STRING_ITERATOR_CLASS_ID => &STRING_ITERATOR_PROTOTYPE_PTR,
         crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => &REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
         crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => &ITERATOR_HELPER_PROTOTYPE_PTR,
-        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
+            &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR
+        }
         _ => return None,
     };
     let ptr = slot.load(Ordering::Acquire);
@@ -640,8 +642,8 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
         {
             let scope = crate::gc::RuntimeHandleScope::new();
             let owner = scope.root_raw_mut_ptr(obj_ptr);
-            let value =
-                crate::value::js_nanbox_pointer(owner.get_raw_mut_ptr::<ObjectHeader>() as i64);
+            let value = owner
+                .with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
             let prototype = super::global_this::host_core_intrinsics::intrinsic_default_prototype(
                 value, family,
             )
@@ -651,10 +653,12 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
                 )
             });
             let prototype = scope.root_nanbox_f64(prototype);
-            super::prototype_chain::object_set_static_prototype(
-                owner.get_raw_mut_ptr::<ObjectHeader>() as usize,
-                prototype.get_nanbox_u64(),
-            );
+            owner.with_mut_ptr::<ObjectHeader, _>(|p| {
+                super::prototype_chain::object_set_static_prototype(
+                    p as usize,
+                    prototype.get_nanbox_u64(),
+                )
+            });
             return;
         }
         // IteratorHelper has no native realm graph/provider family yet. Do not
@@ -673,7 +677,9 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
         crate::string::STRING_ITERATOR_CLASS_ID => &STRING_ITERATOR_PROTOTYPE_PTR,
         crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => &REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
         crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => &ITERATOR_HELPER_PROTOTYPE_PTR,
-        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
+            &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR
+        }
         _ => return,
     };
     let proto_ptr = slot.load(Ordering::Acquire);
@@ -706,7 +712,9 @@ pub(crate) fn native_iterator_method_info(family: u32) -> &'static crate::closur
             1 => crate::fn_info!(array_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
             2 => crate::fn_info!(map_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
             3 => crate::fn_info!(set_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
-            4 => crate::fn_info!(string_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
+            4 => {
+                crate::fn_info!(string_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS))
+            }
             _ => super::throw_object_type_error(b"Unknown native iterator prototype family"),
         }
     }

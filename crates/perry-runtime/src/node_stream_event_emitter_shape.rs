@@ -386,7 +386,11 @@ fn emitter_state(
         }
     }
     let events = state_slot_in(target, obj, EVENTS_KEY)?;
-    Some((events, state_slot_in(target, obj, EVENTS_COUNT_KEY).map(Count::Slot), false))
+    Some((
+        events,
+        state_slot_in(target, obj, EVENTS_COUNT_KEY).map(Count::Slot),
+        false,
+    ))
 }
 
 /// `target` as an ordinary emitter whose state keys are own plain data (or
@@ -403,8 +407,7 @@ fn emitter_view(target: f64, meta: &[u8]) -> Option<EmitterView> {
     // SAFETY: the position was resolved on the live object.
     let events = f64::from_bits(unsafe { state_bits(obj, events_slot) });
     let (events_obj, events_flags) = ordinary_object(events)?;
-    if events_flags & ADD_REFUSING_FLAGS != 0
-        || !meta_event_absent(events_obj, events_flags, meta)
+    if events_flags & ADD_REFUSING_FLAGS != 0 || !meta_event_absent(events_obj, events_flags, meta)
     {
         return None;
     }
@@ -451,7 +454,9 @@ fn chain_lacks_meta_events(events: *const crate::object::ObjectHeader) -> bool {
         proto.is_pointer() && proto.as_pointer::<u8>() as usize == object_proto as usize
     };
     object_proto
-        && crate::object::builtin_proto::pristine(crate::object::builtin_proto::BuiltinProto::Object)
+        && crate::object::builtin_proto::pristine(
+            crate::object::builtin_proto::BuiltinProto::Object,
+        )
 }
 
 impl EmitterView {
@@ -502,7 +507,10 @@ impl EmitterView {
         let max = if self.on_layout {
             // SAFETY: the layout's fixed inline slot of the live emitter.
             f64::from_bits(unsafe {
-                slot_bits(self.target.0, crate::object::runtime_layouts::emitter_slot::MAX_LISTENERS)
+                slot_bits(
+                    self.target.0,
+                    crate::object::runtime_layouts::emitter_slot::MAX_LISTENERS,
+                )
             })
         } else {
             state_get(target, crate::runtime_state_key!(MAX_LISTENERS_KEY))
@@ -549,7 +557,11 @@ pub(super) fn add_listener_fast(target: f64, event: f64, listener: f64, prepend:
                 // SAFETY: an own plain data slot of the live, extensible,
                 // descriptor-free map; the funnel runs the barrier.
                 unsafe {
-                    crate::object::store_object_field_slot(events_obj, slot as usize, listener.to_bits())
+                    crate::object::store_object_field_slot(
+                        events_obj,
+                        slot as usize,
+                        listener.to_bits(),
+                    )
                 };
                 view.store_count(count + 1.0);
                 return true;
@@ -620,7 +632,7 @@ fn add_more_listener(
         };
     }
     let len = crate::array::js_array_length(
-        super::super::raw_ptr_from_value(list.get_nanbox_f64()) as *const _,
+        super::super::raw_ptr_from_value(list.get_nanbox_f64()) as *const _
     ) as f64;
     if max > 0.0 && len > max {
         check_listener_limit(
@@ -907,7 +919,16 @@ mod method_body_tests {
         );
         assert_eq!(
             own_key_names(events(d)),
-            names(&["close", "error", "prefinish", "finish", "drain", "data", "end", "readable"])
+            names(&[
+                "close",
+                "error",
+                "prefinish",
+                "finish",
+                "drain",
+                "data",
+                "end",
+                "readable"
+            ])
         );
         // node's literal: Object.prototype, which (unwritten) holds no meta-event.
         let (map, map_flags) = ordinary_object(events(r)).unwrap();
@@ -917,11 +938,17 @@ mod method_body_tests {
         // listener, which fills it in place.
         let (obj, _) = ordinary_object(r).unwrap();
         assert!(unsafe { crate::object::native_instance_layout::instance_layout(obj) }.is_some());
-        assert_eq!(unsafe { slot_bits(obj, emitter_slot::EVENTS_COUNT) }, crate::value::TAG_HOLE);
+        assert_eq!(
+            unsafe { slot_bits(obj, emitter_slot::EVENTS_COUNT) },
+            crate::value::TAG_HOLE
+        );
         assert_eq!(count(r), 0.0);
         let end = name_key(b"end");
         assert!(add_listener_fast(r, end, 1.0, false));
-        assert_eq!(unsafe { slot_bits(obj, emitter_slot::EVENTS_COUNT) }, 1f64.to_bits());
+        assert_eq!(
+            unsafe { slot_bits(obj, emitter_slot::EVENTS_COUNT) },
+            1f64.to_bits()
+        );
         assert_eq!(count(r), 1.0);
         assert_eq!(get_key(events(r), end), 1.0);
         assert_eq!(listeners_of_fast(r, end), Some(1.0));
@@ -950,7 +977,10 @@ mod method_body_tests {
         assert!(!remove_only_listener_fast(w, finish, 6.0));
         assert!(remove_only_listener_fast(w, finish, 5.0));
         assert_eq!(count(w), 0.0);
-        assert_eq!(listeners_of_fast(w, finish).map(f64::to_bits), Some(crate::value::TAG_UNDEFINED));
+        assert_eq!(
+            listeners_of_fast(w, finish).map(f64::to_bits),
+            Some(crate::value::TAG_UNDEFINED)
+        );
         assert_eq!(
             own_key_names(events(w)),
             names(&["close", "error", "prefinish", "finish", "drain"])
@@ -977,14 +1007,17 @@ mod method_body_tests {
         let (map, map_flags) = ordinary_object(events).unwrap();
         assert!(!null_prototype(map, map_flags));
         assert!(chain_lacks_meta_events(map));
-        assert_eq!(get_key(events, name_key(b"finish")).to_bits(), crate::value::TAG_UNDEFINED);
+        assert_eq!(
+            get_key(events, name_key(b"finish")).to_bits(),
+            crate::value::TAG_UNDEFINED
+        );
         // node's `function wrapper` with `wrapper.listener`: length 0, name
         // "wrapper", and `listener` read through the closure's keyed shape.
         let r = crate::node_stream::js_node_stream_readable_new(undefined_value());
-        let listener = crate::value::js_nanbox_pointer(
-            crate::closure::js_closure_alloc(crate::fn_info!(native_args super::super::ns_once_wrapper, 0), 4)
-                as i64,
-        );
+        let listener = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+            crate::fn_info!(native_args super::super::ns_once_wrapper, 0),
+            4,
+        ) as i64);
         let wrapper = super::super::once_wrap(r, name_key(b"end"), listener);
         let ptr = crate::value::js_nanbox_get_pointer(wrapper) as usize;
         assert_eq!(
@@ -992,7 +1025,10 @@ mod method_body_tests {
             listener.to_bits()
         );
         assert_eq!(
-            with_string_bytes(crate::closure::closure_get_dynamic_prop(ptr, "name"), <[u8]>::to_vec),
+            with_string_bytes(
+                crate::closure::closure_get_dynamic_prop(ptr, "name"),
+                <[u8]>::to_vec
+            ),
             Some(b"wrapper".to_vec())
         );
         assert_eq!(crate::closure::closure_get_dynamic_prop(ptr, "length"), 0.0);

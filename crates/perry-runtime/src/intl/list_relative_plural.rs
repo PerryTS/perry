@@ -533,7 +533,10 @@ pub(crate) fn rtf_parts(
 /// Cardinal plural category of a rendered number (`formatToParts` segments):
 /// the integer and fraction digits are reassembled into the decimal string the
 /// CLDR operands are read from. `None` without plural data.
-fn rendered_plural_category(locale: &str, parts: &[(&'static str, String)]) -> Option<&'static str> {
+fn rendered_plural_category(
+    locale: &str,
+    parts: &[(&'static str, String)],
+) -> Option<&'static str> {
     #[cfg(feature = "intl-full-data")]
     {
         let mut digits = String::new();
@@ -604,7 +607,9 @@ pub(crate) fn rtf_instance_parts_and_unit(
     }
     let Some(unit) = rtf_singular_unit(&unit_str) else {
         #[cfg(not(feature = "intl-full-data"))]
-        throw_range_error(&format!("Value {unit_str} out of range for Intl.RelativeTimeFormat.format() unit"));
+        throw_range_error(&format!(
+            "Value {unit_str} out of range for Intl.RelativeTimeFormat.format() unit"
+        ));
         #[cfg(feature = "intl-full-data")]
         throw_range_error(&format!(
             "Invalid unit argument for Intl.RelativeTimeFormat.prototype.format() '{unit_str}'"
@@ -867,14 +872,8 @@ pub(super) fn configure_plural_rules(
             1,
         )
     });
-    obj_handle.with_mut_ptr(|obj| {
-        install_function(
-            obj,
-            "selectRange",
-            instance_select_range_info(),
-            2,
-        )
-    });
+    obj_handle
+        .with_mut_ptr(|obj| install_function(obj, "selectRange", instance_select_range_info(), 2));
     let (_, obj) = obj_handle.across_mut::<ObjectHeader, _>(|| {
         obj_handle.with_mut_ptr(|obj| {
             install_bound_instance_function(
@@ -1043,7 +1042,10 @@ fn plural_operand_digits(
     };
     let use_sig =
         get_field_from_raw_handle(obj, KEY_PR_USE_SIG).to_bits() == crate::value::TAG_TRUE;
-    let (min_sig, max_sig) = (num(KEY_PR_MIN_SIG, 1.0) as u32, num(KEY_PR_MAX_SIG, 21.0) as u32);
+    let (min_sig, max_sig) = (
+        num(KEY_PR_MIN_SIG, 1.0) as u32,
+        num(KEY_PR_MAX_SIG, 21.0) as u32,
+    );
     let (min_frac, max_frac) = (
         num(KEY_PR_MIN_FRAC, 0.0) as usize,
         num(KEY_PR_MAX_FRAC, 3.0) as usize,

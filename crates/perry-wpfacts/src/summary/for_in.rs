@@ -33,7 +33,10 @@ impl Model {
             self.for_in_named.push((call, ft, t, list));
             return;
         }
-        if self.for_in_key_runs(call, ft, &keys, list == KeyList::OwnNames).is_some() {
+        if self
+            .for_in_key_runs(call, ft, &keys, list == KeyList::OwnNames)
+            .is_some()
+        {
             self.for_in_runs.push((call, ft, t, list));
         }
     }
@@ -745,7 +748,11 @@ impl Model {
             let names = |v: &mut dyn Iterator<Item = Atom>| -> Vec<String> {
                 v.map(|a| {
                     let late = self.spelled_atoms.is_some_and(|n| a as usize >= n);
-                    format!("{}{}", self.atoms[a as usize], if late { "(late)" } else { "" })
+                    format!(
+                        "{}{}",
+                        self.atoms[a as usize],
+                        if late { "(late)" } else { "" }
+                    )
                 })
                 .collect()
             };

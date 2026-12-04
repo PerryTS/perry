@@ -1758,8 +1758,7 @@ pub extern "C" fn js_set_from_array(arr: *const crate::array::ArrayHeader) -> *m
             .expect("non-null array should have a runtime handle")
             .get_raw_const_ptr::<crate::array::ArrayHeader>();
         let element = crate::array::js_array_get_f64(arr, i);
-        let set = set_handle.get_raw_mut_ptr::<SetHeader>();
-        js_set_add(set, element);
+        set_handle.with_mut_ptr::<SetHeader, _>(|set| js_set_add(set, element));
     }
     set_handle.get_raw_mut_ptr::<SetHeader>()
 }

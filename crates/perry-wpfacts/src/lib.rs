@@ -19,7 +19,6 @@
 pub mod bindings;
 mod booleans;
 mod born_with;
-mod k3_census;
 mod builtins;
 pub mod call_kinds;
 pub mod canonical_numbers;
@@ -48,6 +47,7 @@ mod gen_sources;
 mod held_lengths;
 mod hold_ledger;
 pub mod host;
+mod k3_census;
 mod ledger;
 pub mod list_caps;
 mod literal_strings;
@@ -932,7 +932,16 @@ fn activation_pass<'a>(
         sabotage,
         ..Default::default()
     };
-    let (mut g, _, _) = generate(sorted, cfg, None, None, Some(act), Hold::Midway, *finite_fallback, t0);
+    let (mut g, _, _) = generate(
+        sorted,
+        cfg,
+        None,
+        None,
+        Some(act),
+        Hold::Midway,
+        *finite_fallback,
+        t0,
+    );
     crate::diagnostics::keysnap_plan(&mut g);
     g.m.solve();
     while !g.m.aborted && g.walk_activated() {
@@ -1005,14 +1014,20 @@ fn compute_act<'a>(
     // DECISIONS 225 (the whole program): the facts are over the bodies that
     // can run. Per unit every body runs (its published functions are called
     // by units it cannot see).
-    let new_act = || Some(model::Act {
-        inert: true,
-        sabotage: cfg.sabotage.as_deref()
-            .and_then(|s| s.strip_prefix("activation:"))
-            .map(str::to_string),
-        ..Default::default()
-    });
-    let mut finite_fallback = gate.as_ref().and_then(Option::as_ref)
+    let new_act = || {
+        Some(model::Act {
+            inert: true,
+            sabotage: cfg
+                .sabotage
+                .as_deref()
+                .and_then(|s| s.strip_prefix("activation:"))
+                .map(str::to_string),
+            ..Default::default()
+        })
+    };
+    let mut finite_fallback = gate
+        .as_ref()
+        .and_then(Option::as_ref)
         .is_some_and(|given| given.finite_fallback);
     let whole = gate.is_some();
     let mut act = match gate {
@@ -1023,7 +1038,16 @@ fn compute_act<'a>(
     let (mut g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms) = loop {
         let activation = act.as_ref().map(|a| a.on.len());
         let again = act.clone();
-        let (mut g, mut gen_ms, mut t1) = generate(&sorted, cfg, published, view, act.take(), Hold::Once, finite_fallback, t0);
+        let (mut g, mut gen_ms, mut t1) = generate(
+            &sorted,
+            cfg,
+            published,
+            view,
+            act.take(),
+            Hold::Once,
+            finite_fallback,
+            t0,
+        );
         crate::diagnostics::keysnap_plan(&mut g);
         let activation = activation.map(|n| format!("active={n} functions={}", g.m.funcs.len()));
         // The whole program: a hold met in generation or the solve restarts the
@@ -1034,7 +1058,16 @@ fn compute_act<'a>(
             let why = g.m.hold_why.take();
             drop(g);
             let t2 = std::time::Instant::now();
-            let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), finite_fallback, t2);
+            let (g2, _, t3) = generate(
+                &sorted,
+                cfg,
+                published,
+                view,
+                again,
+                Hold::Seeded(why),
+                finite_fallback,
+                t2,
+            );
             g = g2;
             gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
             t1 = t3;
@@ -1075,7 +1108,9 @@ fn compute_act<'a>(
             .filter(|&f| a.state.get(f as usize) != Some(&model::FN_INERT))
             .collect();
         let walked = live.into_iter().map(|f| g.m.act_key(f)).collect();
-        let seen = (0..g.m.funcs.len() as u32).map(|f| g.m.act_key(f)).collect();
+        let seen = (0..g.m.funcs.len() as u32)
+            .map(|f| g.m.act_key(f))
+            .collect();
         // An inert body's sites get no verdict (generic code), as an
         // unwalked body's never had one.
         let inert = |m: &model::Model, f: model::FnIdx| m.fn_inert(f);
@@ -1264,12 +1299,7 @@ fn compute_act<'a>(
     // Value records: a verdict per literal template, after
     // the templates and sites, before any representation reads them.
     g.m.record_array_join_sabotage = cfg.sabotage.as_deref() == Some("vrarrjoin");
-    let record_arrays = records::derive(
-        &g,
-        &mut templates,
-        &sites,
-        cfg.sabotage.as_deref(),
-    );
+    let record_arrays = records::derive(&g, &mut templates, &sites, cfg.sabotage.as_deref());
     g.m.records = templates
         .iter()
         .filter(|t| t.record.is_ok())
@@ -1455,7 +1485,13 @@ fn compute_act<'a>(
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
         contexts: g.m.sum.ctx_nodes.len() as u64,
-        num_runs: g.m.sum.insts.iter().filter(|i| g.m.num_run_of(i.f, i.val).is_some()).count() as u64,
+        num_runs: g
+            .m
+            .sum
+            .insts
+            .iter()
+            .filter(|i| g.m.num_run_of(i.f, i.val).is_some())
+            .count() as u64,
         work: g.m.work.get(),
         aborted: g.m.aborted,
         widened: g.m.widened,

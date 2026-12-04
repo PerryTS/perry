@@ -75,15 +75,20 @@ unsafe fn read_constructor(owner: usize, kind: u8) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_raw_const_ptr(owner as *const u8);
     let key = scope.root_raw_const_ptr(crate::string::static_key_atom(b"constructor"));
-    let proto = crate::object::prototype_chain::object_static_prototype(
-        owner.get_raw_const_ptr::<u8>() as usize,
-    )
-    .unwrap_or_else(|| crate::object::builtin_prototype_value(name_for_kind(kind)).to_bits());
-    let inherited = crate::object::prototype_chain::resolve_inherited_field_from_prototype(
-        owner.get_raw_const_ptr::<u8>() as usize,
-        proto,
-        key.get_raw_const_ptr(),
-    );
+    let proto = owner
+        .with_const_ptr::<u8, _>(|owner| {
+            crate::object::prototype_chain::object_static_prototype(owner as usize)
+        })
+        .unwrap_or_else(|| crate::object::builtin_prototype_value(name_for_kind(kind)).to_bits());
+    let inherited = owner.with_const_ptr::<u8, _>(|owner| {
+        key.with_const_ptr(|key| {
+            crate::object::prototype_chain::resolve_inherited_field_from_prototype(
+                owner as usize,
+                proto,
+                key,
+            )
+        })
+    });
     f64::from_bits(inherited.unwrap_or_else(JSValue::undefined).bits())
 }
 

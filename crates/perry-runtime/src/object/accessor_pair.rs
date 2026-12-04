@@ -177,6 +177,7 @@ impl LayoutPair<true, false> {
     }
 }
 
+#[cfg(test)]
 impl LayoutPair<false, true> {
     pub(crate) unsafe fn set(set: *mut crate::closure::ClosureHeader) -> Self {
         Self(pair_new(Accessor {
@@ -188,7 +189,10 @@ impl LayoutPair<false, true> {
 
 impl LayoutPair<true, true> {
     /// Both closures and the receiver are rooted by the caller.
-    pub(crate) unsafe fn both(get: *mut crate::closure::ClosureHeader, set: *mut crate::closure::ClosureHeader) -> Self {
+    pub(crate) unsafe fn both(
+        get: *mut crate::closure::ClosureHeader,
+        set: *mut crate::closure::ClosureHeader,
+    ) -> Self {
         Self(pair_new(Accessor {
             get: crate::value::js_nanbox_pointer(get as i64).to_bits(),
             set: crate::value::js_nanbox_pointer(set as i64).to_bits(),

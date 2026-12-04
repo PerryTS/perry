@@ -116,7 +116,13 @@ impl Model {
                     spread_pos: None,
                     this: ThisArg::Undef,
                     args,
-                    spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
+                    spread: self
+                        .bound_list_spread
+                        .get(&b)
+                        .copied()
+                        .into_iter()
+                        .chain(c.spread.iter().copied())
+                        .collect(),
                     ret: c.ret,
                     site: c.site,
                     region: self.calls[call as usize].region,

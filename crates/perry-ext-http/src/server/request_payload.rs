@@ -42,6 +42,8 @@ unsafe extern "C" {
         url: f64,
         method: f64,
     ) -> f64;
+}
+unsafe extern "C-unwind" {
     fn js_new_function_construct(class: f64, args: *const f64, len: usize) -> f64;
 }
 pub(crate) fn value(handle: i64) -> f64 {
@@ -128,9 +130,9 @@ pub(crate) unsafe fn alloc_parsed_request(im: IncomingMessage, socket: f64, clas
                 method.get(),
             );
         }
-        let owner = roots.root_nanbox(js_node_http_incoming_message_create(
-            f64::from_bits(TAG_UNDEFINED),
-        ));
+        let owner = roots.root_nanbox(js_node_http_incoming_message_create(f64::from_bits(
+            TAG_UNDEFINED,
+        )));
         let bytes = retained_bytes(&im);
         if !payload::attach(owner.get(), &FAMILY, im, bytes) {
             return f64::from_bits(TAG_UNDEFINED);
@@ -201,9 +203,6 @@ fn retained_bytes(im: &IncomingMessage) -> usize {
 }
 fn truthy(v: f64) -> bool {
     super::response_payload::truthy(v)
-}
-fn bool_value(b: bool) -> f64 {
-    f64::from_bits(JsValue::from_bool(b).bits())
 }
 /// The body as node's parser delivers it once the handler has run
 /// (`parserOnBody` then `parserOnMessageComplete`): `push(body)` when there
@@ -280,7 +279,7 @@ pub(crate) unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64
             // `_dump`: drop the body without a reader.
             "_dump" | "_dumpAndCloseReadable" => {
                 if !truthy(perry_ffi::runtime_get(owner.get(), b"_dumped")) {
-                    unsafe { js_node_http_incoming_message_set_dumped(owner.get()) };
+                    js_node_http_incoming_message_set_dumped(owner.get());
                     let data = roots.root_nanbox(string_value("data"));
                     perry_ffi::runtime_call(owner.get(), b"removeAllListeners", &[data.get()]);
                     perry_ffi::runtime_call(owner.get(), b"resume", &[]);

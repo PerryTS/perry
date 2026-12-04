@@ -48,13 +48,13 @@ impl Model {
                             }
                         }
                         None => {
-                            if self
-                                .idx_done
-                                .insert((n, TOP, dst, crate::model::IDX_PRIM_GENERAL | recv))
-                            {
-                                self.with_b(|m| {
-                                    builtins::prim_load(m, recv, Key::Any(shape), dst)
-                                });
+                            if self.idx_done.insert((
+                                n,
+                                TOP,
+                                dst,
+                                crate::model::IDX_PRIM_GENERAL | recv,
+                            )) {
+                                self.with_b(|m| builtins::prim_load(m, recv, Key::Any(shape), dst));
                             }
                         }
                     }

@@ -36,7 +36,10 @@ fn check(src: &str, get_async_iterator: bool, seen: &[&str]) {
     assert!(stops.is_empty(), "{}", stops.join("\n"));
     assert!(pf.body_reach.complete);
     for class in seen {
-        assert!(runs(&hir, &pf, class), "{class}.probe must run on the loop variable");
+        assert!(
+            runs(&hir, &pf, class),
+            "{class}.probe must run on the loop variable"
+        );
     }
     assert!(!runs(&hir, &pf, "Unused"), "Unused.probe must not run");
 }
@@ -66,13 +69,20 @@ fn for_await_over_a_literal_async_iterable_gets_its_values() {
 /// awaited (a promise's settled value).
 #[test]
 fn for_await_over_an_array_gets_the_awaited_elements() {
-    check(include_str!("for_await_values_array.ts"), true, &["Plain", "Settled"]);
+    check(
+        include_str!("for_await_values_array.ts"),
+        true,
+        &["Plain", "Settled"],
+    );
 }
 
 /// A sync generator: CreateAsyncFromSyncIterator over the generator; each
 /// yielded value is awaited.
 #[test]
 fn for_await_over_a_sync_generator_gets_the_awaited_values() {
-    check(include_str!("for_await_values_syncgen.ts"), true, &["Plain", "Settled"]);
+    check(
+        include_str!("for_await_values_syncgen.ts"),
+        true,
+        &["Plain", "Settled"],
+    );
 }
-

@@ -210,7 +210,8 @@ impl Model {
                 let digits = (toks.is_empty() || ret_node)
                     && prim & prim::BIGINT != 0
                     && prim & !(prim::NUM | prim::BIGINT) == 0;
-                let any = not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
+                let any =
+                    not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
                 // An Any store under no shape or the any-String shape (this
                 // pop's or an earlier one's) is every name's.
                 if shape == 0

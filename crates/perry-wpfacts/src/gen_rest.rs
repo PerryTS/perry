@@ -183,7 +183,8 @@ impl<'a> Gen<'a> {
                     }
                     if method == "getBuiltinModule" {
                         if let Some(Expr::String(specifier)) = args.first() {
-                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret) {
+                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret)
+                            {
                                 process_ret = Some(ret);
                             }
                         }

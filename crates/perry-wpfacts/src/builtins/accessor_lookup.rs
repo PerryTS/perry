@@ -66,17 +66,35 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
     // `RegExp.prototype.flags` [[Get]]s the flag keys of `this` (program
     // getters run on it) and only applies ToBoolean to them (22.2.6.4): the
     // values reach no result.
-    let got = m.node_l("realm-accessor-get");
-    m.cons(
-        n,
-        Cons::Load {
-            key: Key::any(),
-            dst: got,
-        },
-    );
+    // The read meets a `__proto__` getter again (any key may name it), whose
+    // call reads again: once per receiver, its result reaches nothing.
+    if m.bind_done.insert((u32::MAX, r, u32::MAX - 6)) {
+        let got = m.node_l("realm-accessor-get");
+        m.cons(
+            n,
+            Cons::Load {
+                key: Key::any(),
+                dst: got,
+            },
+        );
+    }
     m.cons(n, Cons::ProtoOf { dst: c.ret });
     m.add_prim(c.ret, prim::NULL);
     if has_arg {
+        // The data-property store below meets this setter again (any key may
+        // name `__proto__`), passing its source as the argument. A lone
+        // argument is stored as the node it is, so the second round names the
+        // same (argument, receiver) pair and ends here instead of minting a
+        // call and a store without end.
+        let src = match (c.arg(0), c.spread.is_empty()) {
+            (Some(&a), true) => {
+                if !m.bind_done.insert((a, r, u32::MAX - 7)) {
+                    return;
+                }
+                a
+            }
+            _ => v,
+        };
         let reason = m.reason("E6 __proto__ setter");
         m.cons(
             n,
@@ -85,13 +103,13 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
                 reason,
             },
         );
-        m.cons(n, Cons::ProtoFrom { src: v });
+        m.cons(n, Cons::ProtoFrom { src });
         let site = m.anon_post_site("realm accessor setter (data property)");
         m.cons(
             n,
             Cons::Store {
                 key: Key::any(),
-                src: v,
+                src,
                 site,
                 region: m.thrown,
             },
@@ -187,7 +205,13 @@ pub(crate) fn annexb_lookup(m: &mut Model, origin: Option<Tok>, call: CallId, se
 /// Native member descriptions do not distinguish data from accessor descriptors.
 /// A described member can therefore return an unknown function; its value and
 /// unrelated member functions are never read or invoked by a descriptor query.
-pub(crate) fn lookup_own_native_descriptor(m: &mut Model, holder: Tok, key: Key, dst: NodeId, setter: bool) {
+pub(crate) fn lookup_own_native_descriptor(
+    m: &mut Model,
+    holder: Tok,
+    key: Key,
+    dst: NodeId,
+    setter: bool,
+) {
     use perry_hir::realm_manifest::RealmOwnValue;
     if super::global_object(m, holder) && crate::host::current().is_some() {
         m.add_top(dst, |_| "own accessor of a provider global".into());
@@ -196,7 +220,9 @@ pub(crate) fn lookup_own_native_descriptor(m: &mut Model, holder: Tok, key: Key,
     let own = match m.toks[holder as usize] {
         _ if super::global_object(m, holder) => members::realm_entry("%Global%").map(|e| e.own),
         TokKind::Builtin(ns) => members::realm_declared_own(ns),
-        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity).map(|e| e.own),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+            members::realm_entry(identity).map(|e| e.own)
+        }
         // A realm prototype every link of which the realm declares
         // (`realm_proto_of`): the runtime builds it with exactly the
         // declared own properties (`descriptor_data`), its accessors among
@@ -233,12 +259,15 @@ fn lookup_accessor_writes(m: &mut Model, holder: Tok, key: Key, dst: NodeId, set
         }
         Key::Any(shape) => {
             let star = m.atom(crate::STAR_KEY);
-            let unknown = super::native_protocol::shaped_accessor_writes(m, holder, star, shape, dst, setter);
+            let unknown =
+                super::native_protocol::shaped_accessor_writes(m, holder, star, shape, dst, setter);
             (star, NativeMiss::ShapedLookup(dst, setter, shape), unknown)
         }
     };
     if unknown {
-        m.add_top(dst, |_| "accessor descriptor of a written intrinsic key".into());
+        m.add_top(dst, |_| {
+            "accessor descriptor of a written intrinsic key".into()
+        });
     } else {
         m.native_missing.push((holder, a, miss));
     }

@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// How many intrinsics handed to unknown code stay precise
+/// (`Model::escape_writes`). Ordinary programs hand a few; the ones that
+/// stall hand about a thousand.
+const PRECISE_HANDED_INTRINSICS: u32 = 64;
+
 impl Model {
     /// Unknown code calls `fi`: every argument is unknown (`args_all`), and
     /// its `arguments` object holds ⊤ at any index: an element store, which
@@ -10,7 +15,10 @@ impl Model {
     /// rest array does, below.)
     fn args_unknown(&mut self, fi: &FuncInfo, why: impl Fn(&Self) -> String + Copy) {
         self.add_top(fi.args_all, why);
-        if let Some((o, _)) = fi.arguments.filter(|a| fi.has_arguments && fi.rest != Some(a.0)) {
+        if let Some((o, _)) = fi
+            .arguments
+            .filter(|a| fi.has_arguments && fi.rest != Some(a.0))
+        {
             let d = self.rest_elem_node(o, None);
             self.add_top(d, why);
             self.add_prim(d, prim::ALL);
@@ -55,6 +63,11 @@ impl Model {
             _ => false,
         }
     }
+    /// A builtin function or a builtin namespace or constructor object.
+    fn is_intrinsic(&self, t: Tok) -> bool {
+        builtins::builtin_function(self, t) || matches!(self.toks[t as usize], TokKind::Builtin(_))
+    }
+
     /// May the code `t` escapes to (`reason`) write `t` under any key?
     /// Code no builtin contract describes may (`writes_any`), and so may any
     /// code holding a value no contract covers (`contracted_tok`), except an
@@ -65,14 +78,18 @@ impl Model {
     /// (owner premise 2026-11-19), so its keys hold what the program stored
     /// there (`Model::field`), nothing else. Only foreign code (per unit, an
     /// unseen module, interpreted code) may write an intrinsic.
+    ///
+    /// The precision has a cost: the unknown-code model replays every
+    /// precise intrinsic it is handed against every other, so a program that
+    /// hands it about a thousand never finishes solving. Past
+    /// `PRECISE_HANDED_INTRINSICS` an intrinsic joins the escaped top
+    /// instead, which is coarser and equally sound.
     pub(crate) fn escape_writes(&self, t: Tok, reason: u32) -> bool {
         if self.literal_shape_proto(t) {
             return false;
         }
-        if builtins::builtin_function(self, t)
-            || matches!(self.toks[t as usize], TokKind::Builtin(_))
-        {
-            return self.foreign_code();
+        if self.is_intrinsic(t) {
+            return self.foreign_code() || self.handed_intrinsics > PRECISE_HANDED_INTRINSICS;
         }
         self.writes_any(reason) || !self.contracted_tok(t)
     }
@@ -536,6 +553,9 @@ impl Model {
         }
         let fresh = self.esc_bits[w] & (1 << (t & 63)) == 0;
         self.esc_bits[w] |= 1 << (t & 63);
+        if fresh && self.is_intrinsic(t) {
+            self.handed_intrinsics += 1;
+        }
         if fresh
             && self.stop_top.is_some()
             && super::escaped_beside_top(&self.esc_bits, &self.param_marker, &self.arg_bits, t)
@@ -569,7 +589,12 @@ impl Model {
         self.esc_writer_bits[w] |= 1 << (t & 63);
         if fresh
             && self.stop_top.is_some()
-            && super::escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+            && super::escaped_beside_top(
+                &self.esc_writer_bits,
+                &self.param_marker,
+                &self.arg_bits,
+                t,
+            )
         {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
@@ -1165,7 +1190,8 @@ impl Model {
         if self.props_escaped.insert(t, reason).is_some() {
             return;
         }
-        let published = self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
+        let published =
+            self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
         let pa = self.atom("prototype");
         let keys: Vec<Atom> = self.field_keys.get(&t).cloned().unwrap_or_default();
         for a in keys {
@@ -1316,7 +1342,10 @@ impl Model {
         // beyond any contract too (DECISIONS 203), its contract functions
         // included (`escape`).
         let reason = self.beyond_contract(reason);
-        if matches!(self.toks[t as usize], TokKind::BuiltinFn(Native::StackGetter(_))) {
+        if matches!(
+            self.toks[t as usize],
+            TokKind::BuiltinFn(Native::StackGetter(_))
+        ) {
             builtins::stack_hook_escape(self, reason);
         }
         self.mark_escape_why(t, &|m: &Self| match m

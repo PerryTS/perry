@@ -354,7 +354,9 @@ fn an_open_getter_is_named_by_the_stop() {
     let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
     let blocks = crate::topstop::take_captured();
     assert!(
-        blocks.iter().any(|b| b.contains("t-dom:Node.prototype.nodeValue.<get>")),
+        blocks
+            .iter()
+            .any(|b| b.contains("t-dom:Node.prototype.nodeValue.<get>")),
         "{blocks:#?}"
     );
 }
@@ -439,9 +441,9 @@ fn an_interface_objects_prototype_is_its_declared_parent() {
     );
 }
 
-mod util_format;
-mod stores_interface;
 mod host_construct;
+mod stores_interface;
+mod util_format;
 
 /// A writer reads one computed key and stores under another on the actual
 /// arguments of the call. Calling the destination reaches only that source.
@@ -452,22 +454,32 @@ fn declared_store_uses_the_calls_source_and_destination_keys() {
         r#"[{"stores":{"src":{"root":{"arg":0},"steps":[{"field_arg":1}]},"dst":{"root":{"arg":2},"steps":[{"field_arg":3}]}}},{"returns":{"prim":["undefined"]}}]"#,
     );
     for (called, expected) in [("run", [true, false]), ("skip", [false, true])] {
-        let src = format!(r#"
+        let src = format!(
+            r#"
             const marks = {{ chosen: 1, ignored: 2 }};
             const choices = {{ a: () => marks.chosen, b: () => marks.ignored }};
             const destination: any = {{ skip: choices.b }};
             console.error(choices, 'a', destination, 'run');
             destination.{called}();
-        "#);
+        "#
+        );
         let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
         let ast = perry_parser::parse_typescript(&src, "keys.ts").unwrap();
         let hir = perry_hir::lower_module(&ast, "keys", "keys.ts").unwrap();
-        let cfg = FactsConfig { host: Some(host), ..Default::default() };
+        let cfg = FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        };
         let facts = compute(&[("keys.ts".into(), &hir)], &cfg);
         assert!(facts.body_reach.complete);
-        let reached = ["chosen", "ignored"].map(|key| facts.sites.iter().any(|site|
-            site.key == key && !site.is_call && !site.receivers.is_empty() && site.verdict != Verdict::Dead
-        ));
+        let reached = ["chosen", "ignored"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key
+                    && !site.is_call
+                    && !site.receivers.is_empty()
+                    && site.verdict != Verdict::Dead
+            })
+        });
         assert_eq!(reached, expected, "{called}");
     }
 }
@@ -491,14 +503,29 @@ fn declared_store_joins_an_incoming_message_layout_slot() {
         req.client.checkClient;
     "#;
     let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
-    let facts = facts_with(src, FactsConfig { host: Some(host), ..Default::default() });
+    let facts = facts_with(
+        src,
+        FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        },
+    );
     let socket = site(&facts, "checkSocket");
     let client = site(&facts, "checkClient");
     for s in [socket, client] {
-        assert!(!s.top && s.receivers.iter().any(|r| r.contains("original")), "{s:?}");
+        assert!(
+            !s.top && s.receivers.iter().any(|r| r.contains("original")),
+            "{s:?}"
+        );
     }
-    assert!(socket.receivers.iter().any(|r| r.contains("cb")), "{socket:?}");
-    assert!(!client.receivers.iter().any(|r| r.contains("cb")), "{client:?}");
+    assert!(
+        socket.receivers.iter().any(|r| r.contains("cb")),
+        "{socket:?}"
+    );
+    assert!(
+        !client.receivers.iter().any(|r| r.contains("cb")),
+        "{client:?}"
+    );
 }
 
 /// A fresh store source can contain a value from the writer invocation.
@@ -519,11 +546,22 @@ fn computed_store_keeps_the_declared_fresh_array_operand() {
             &effects,
         );
         let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
-        let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+        let facts = facts_with(
+            source,
+            FactsConfig {
+                host: Some(host),
+                ..Default::default()
+            },
+        );
         assert!(facts.body_reach.complete);
-        let reached = ["first", "second"].map(|key| facts.sites.iter().any(|site|
-            site.key == key && !site.is_call && !site.receivers.is_empty() && site.verdict != Verdict::Dead
-        ));
+        let reached = ["first", "second"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key
+                    && !site.is_call
+                    && !site.receivers.is_empty()
+                    && site.verdict != Verdict::Dead
+            })
+        });
         assert_eq!(reached, expected);
     }
 }

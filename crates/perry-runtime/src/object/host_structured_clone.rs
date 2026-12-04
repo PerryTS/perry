@@ -188,16 +188,12 @@ pub extern "C" fn perry_host_structured_collection_entries_v1(bits: u64) -> u64 
                 }
                 let value = scope.root_nanbox_u64(value);
                 let key = host_owned(key);
-                let pushed = crate::array::js_array_push_f64(
-                    array.get_raw_mut_ptr() as *mut _,
-                    f64::from_bits(key),
-                );
+                let pushed =
+                    array.with_mut_ptr(|a| crate::array::js_array_push_f64(a, f64::from_bits(key)));
                 array.set_raw_mut_ptr(pushed as *mut u8);
                 let value = host_owned(value.get_nanbox_u64());
-                let pushed = crate::array::js_array_push_f64(
-                    array.get_raw_mut_ptr() as *mut _,
-                    f64::from_bits(value),
-                );
+                let pushed = array
+                    .with_mut_ptr(|a| crate::array::js_array_push_f64(a, f64::from_bits(value)));
                 array.set_raw_mut_ptr(pushed as *mut u8);
             }
         } else {
@@ -213,14 +209,12 @@ pub extern "C" fn perry_host_structured_collection_entries_v1(bits: u64) -> u64 
                     continue;
                 }
                 let value = host_owned(value);
-                let pushed = crate::array::js_array_push_f64(
-                    array.get_raw_mut_ptr() as *mut _,
-                    f64::from_bits(value),
-                );
+                let pushed = array
+                    .with_mut_ptr(|a| crate::array::js_array_push_f64(a, f64::from_bits(value)));
                 array.set_raw_mut_ptr(pushed as *mut u8);
             }
         }
-        JSValue::pointer(array.get_raw_mut_ptr() as *const u8).bits()
+        array.with_const_ptr(|a: *const u8| JSValue::pointer(a).bits())
     }
 }
 
@@ -323,28 +317,20 @@ pub extern "C" fn perry_host_structured_error_new_v1(name: u64, message: u64, st
     let name_root = scope.root_nanbox_u64(name);
     let message_root = scope.root_nanbox_u64(message);
     let stack_root = scope.root_nanbox_u64(stack);
-    unsafe {
-        let name_bytes =
-            string_bytes(name_root.get_nanbox_u64()).unwrap_or_else(|| b"Error".to_vec());
-        let kind = crate::error::error_kind_for_name(&name_bytes);
-        let message_ptr = if message_root.get_nanbox_u64() & TAG_MASK == crate::value::STRING_TAG {
-            (message_root.get_nanbox_u64() & POINTER_MASK) as *mut crate::string::StringHeader
-        } else {
-            std::ptr::null_mut()
-        };
-        let err = crate::error::js_error_new_kind_with_options(
-            kind,
-            message_ptr,
-            f64::from_bits(TAG_UNDEFINED),
-        );
-        if stack_root.get_nanbox_u64() & TAG_MASK == crate::value::STRING_TAG {
-            crate::error::error_set_stack(
-                err,
-                (stack_root.get_nanbox_u64() & POINTER_MASK) as *mut crate::string::StringHeader,
-            );
-        }
-        JSValue::pointer(err as *const u8).bits()
+    let name_bytes =
+        crate::string::with_string_value_bytes(name_root.get_nanbox_f64(), |b| b.to_vec())
+            .unwrap_or_else(|| b"Error".to_vec());
+    let kind = crate::error::error_kind_for_name(&name_bytes);
+    let err = crate::error::js_error_new_kind_from_value(kind, message_root.get_nanbox_f64());
+    let err_root = scope.root_raw_mut_ptr(err);
+    let stack = JSValue::from_bits(stack_root.get_nanbox_u64());
+    if stack.is_string() || stack.is_short_string() {
+        // Materializing a short stack allocates, so `err` is re-read after it.
+        let stack = crate::value::js_get_string_pointer_unified(f64::from_bits(stack.bits()))
+            as *mut crate::string::StringHeader;
+        err_root.with_mut_ptr(|err| unsafe { crate::error::error_set_stack(err, stack) });
     }
+    err_root.with_const_ptr(|err: *const u8| JSValue::pointer(err).bits())
 }
 
 /// An Error's own `cause` (V8 serializes an own data `cause`; the clone gets
@@ -374,16 +360,6 @@ pub extern "C" fn perry_host_structured_error_set_cause_v1(error: u64, cause: u6
             f64::from_bits(cause),
         );
     }
-}
-
-unsafe fn string_bytes(bits: u64) -> Option<Vec<u8>> {
-    if bits & TAG_MASK != crate::value::STRING_TAG {
-        return None;
-    }
-    let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
-    Some(std::slice::from_raw_parts(data, len).to_vec())
 }
 
 /// A primitive wrapper's [[BooleanData]]/[[NumberData]]/[[StringData]]/
@@ -458,28 +434,11 @@ pub extern "C" fn perry_host_structured_value_description_v1(bits: u64) -> u64 {
 /// Callers still reject callables and Proxies before asking.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_object_is_structured_ordinary_v1(receiver: u64) -> bool {
-    if receiver >> 48 != 0x7ffd {
-        return false;
-    }
-    let raw = (receiver & 0x0000ffffffffffff) as usize;
-    if !crate::gc::host_owns_payload(raw) {
-        return false;
-    }
-    unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        if ((*header).size as usize)
-            < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<super::ObjectHeader>()
-        {
-            return false;
-        }
-        let object = raw as *const super::ObjectHeader;
-        super::object_is_regular(object)
-            && !super::shapes::object_shape_descriptor(object).is_some_and(|shape| {
-                shape.object_kind == super::shapes::ShapeObjectKind::NativeNamespace
-            })
-            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none()
-    }
+    super::host_objects::host_owned_regular_object(receiver).is_some_and(|object| unsafe {
+        !super::shapes::object_shape_descriptor(object).is_some_and(|shape| {
+            shape.object_kind == super::shapes::ShapeObjectKind::NativeNamespace
+        })
+    })
 }
 
 #[cfg(test)]
