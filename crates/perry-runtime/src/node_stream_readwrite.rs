@@ -1293,8 +1293,27 @@ fn option_hook(
     }
     Some(key.read_value(opts.get_nanbox_f64()))
 }
-pub(super) fn read_callback_from_options(opts: &RuntimeHandle<'_>) -> Option<f64> {
+/// The second Get of the constructor option `read`, rooted across the
+/// public setter. The callable test in `option_hook` applies to the first Get.
+pub(super) struct ReadOption<'scope>(RuntimeHandle<'scope>);
+
+pub(super) fn read_callback_from_options<'scope>(
+    scope: &'scope crate::gc::RuntimeHandleScope,
+    opts: &RuntimeHandle<'_>,
+) -> Option<ReadOption<'scope>> {
     option_hook(opts, crate::runtime_state_key!(b"read"))
+        .map(|value| ReadOption(scope.root_nanbox_f64(value)))
+}
+
+impl ReadOption<'_> {
+    pub(super) fn install(self, stream: &RuntimeHandle<'_>) {
+        super::constructors::birth::stream_birth_field!(
+            stream.get_nanbox_f64(),
+            crate::runtime_state_key!(b"_read"),
+            self.0.get_nanbox_f64()
+        );
+        set_hidden_value(stream.get_nanbox_f64(), hidden_read_key(), self.0.get_nanbox_f64());
+    }
 }
 pub(super) fn write_callback_from_options(opts: &RuntimeHandle<'_>) -> Option<f64> {
     option_hook(opts, crate::runtime_state_key!(b"write"))

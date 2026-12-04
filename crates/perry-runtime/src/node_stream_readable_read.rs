@@ -15,8 +15,7 @@ pub(super) fn read_stream_with_size_arg(stream: f64, size: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let s = scope.root_nanbox_f64(stream);
     let chunk = scope.root_nanbox_f64(read_stream_with_size_arg_inner(stream, size));
-    // node's `read()` calls `_read` once the buffer is below the mark: a
-    // Transform's held write completion runs, a parked codec resumes.
+    // A native codec can resume after the buffer drops below the mark.
     super::write_state::readable_maybe_read_more(s.get_nanbox_f64());
     chunk.get_nanbox_f64()
 }

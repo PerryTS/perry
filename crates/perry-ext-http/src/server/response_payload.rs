@@ -16,7 +16,6 @@ unsafe extern "C" {
     fn js_node_http_response_state_set(owner: f64, state: f64);
     fn js_array_from_jsvalue(elements: *const u64, count: u32) -> *mut perry_ffi::ArrayHeader;
     fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64;
-    fn js_node_http_response_enter_shape_mode(response: f64);
     fn js_node_http_server_response_init(this: f64, req: f64);
     fn js_node_http_response_set_status(response: f64, code: f64, message: f64);
     fn js_node_http_response_store_header(response: f64, head: f64);
@@ -58,7 +57,6 @@ pub(crate) unsafe fn alloc(state: ResponseState, req: f64) -> i64 {
         if !payload::attach(owner.get(), &FAMILY, state, bytes) {
             return 0;
         }
-        js_node_http_response_enter_shape_mode(owner.get());
         (owner.get().to_bits() & PTR_MASK) as i64
     }
 }
@@ -75,7 +73,6 @@ pub(crate) unsafe fn attach_to(this: f64, state: ResponseState, req: f64) -> boo
             return false;
         }
         js_node_http_server_response_init(this.get(), req.get());
-        js_node_http_response_enter_shape_mode(this.get());
         true
     }
 }

@@ -72,10 +72,7 @@ pub(crate) fn process_config_value() -> f64 {
         0,
         JSValue::from_bits(
             (module_object_value(unsafe {
-                crate::realm_decl! { birth crate::object::runtime_layouts::perry_build_runtime_record(
-                    crate::object::runtime_layouts::RECORD_PCHECKED031::desc(),
-                    std::ptr::NonNull::<f64>::dangling().as_ptr(),
-                ); realm { process.config.target_defaults.configurations.Release, kind = namespace, members = { }; "node:process.config.target_defaults.configurations.Release", kind = namespace, members = { }; } }
+                crate::realm_decl! { birth crate::object::runtime_layouts::RECORD_PCHECKED031::build_record(&mut []); realm { process.config.target_defaults.configurations.Release, kind = namespace, members = { }; "node:process.config.target_defaults.configurations.Release", kind = namespace, members = { }; } }
             }))
             .to_bits(),
         ),

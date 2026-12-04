@@ -932,9 +932,7 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
                 let scope = perry_ffi::TransientRootScope::enter();
                 let map = scope.root_nanbox(empty_object_f64());
 
-                let object = perry_ffi::runtime_layouts::alloc_runtime_record(
-                    perry_ffi::runtime_layouts::RECORD_F6_0::desc(),
-                );
+                let object = perry_ffi::runtime_layouts::RECORD_F6_0::alloc_record();
                 if object.is_null() {
                     f64::from_bits(TAG_UNDEFINED)
                 } else {
@@ -1732,9 +1730,7 @@ pub(crate) fn create_socket_override(handle: Handle) -> i64 {
 /// allocation failure.
 pub(crate) unsafe fn build_connect_options(handle: Option<Handle>, host: &str, port: u16) -> f64 {
     unsafe {
-        let obj: *mut perry_ffi::ObjectHeader = perry_ffi::runtime_layouts::alloc_runtime_record(
-            perry_ffi::runtime_layouts::RECORD_F7_0::desc(),
-        );
+        let obj: *mut perry_ffi::ObjectHeader = perry_ffi::runtime_layouts::RECORD_F7_0::alloc_record();
         if obj.is_null() {
             return f64::from_bits(TAG_UNDEFINED);
         }

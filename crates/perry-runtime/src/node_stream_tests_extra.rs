@@ -1539,3 +1539,67 @@ fn stream_native_receiver_methods_update_hidden_state() {
     let _ = crate::promise::js_promise_run_microtasks();
     assert!(js_node_stream_hidden_error_after_read(destroyed.get_nanbox_f64()).is_some());
 }
+
+/// A public native method can receive a different runtime layout as its event map.
+#[test]
+fn listener_store_follows_the_programs_events_object_and_key() {
+    use crate::object::{node_http_prototypes as http, runtime_layouts::incoming_slot};
+    crate::gc::initialize_runtime_fixture();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let req = scope.root_nanbox_f64(unsafe { http::js_node_http_incoming_message_create(undef) });
+    unsafe { http::js_node_http_incoming_message_init(req.get_nanbox_f64(), undef) };
+    let socket_slot = || {
+        let obj = object_ptr_from_value(req.get_nanbox_f64()).unwrap();
+        crate::object::js_object_get_field(obj, incoming_slot::SOCKET).bits()
+    };
+    assert_eq!(socket_slot(), TAG_UNDEFINED);
+    let emitter = scope.root_nanbox_f64(js_event_emitter_object_new(undef));
+    crate::runtime_state_key!(b"_events").write_value(emitter.get_nanbox_f64(), req.get_nanbox_f64());
+    let cb = scope.root_nanbox_f64(box_pointer(js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast()));
+    let event = scope.root_nanbox_f64(string_value("socket"));
+    let register = |listener: f64| {
+        js_node_stream_method_on(
+            raw_ptr_from_value(emitter.get_nanbox_f64()) as i64,
+            event.get_nanbox_f64(),
+            listener,
+        );
+    };
+    register(cb.get_nanbox_f64());
+    assert_eq!(crate::runtime_state_key!(b"socket").read_value(req.get_nanbox_f64()).to_bits(), cb.get_nanbox_u64());
+    assert_eq!(socket_slot(), cb.get_nanbox_u64());
+
+    let next = scope.root_nanbox_f64(box_pointer(js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast()));
+    let socket_list = || {
+        let value = f64::from_bits(socket_slot());
+        assert_eq!(crate::array::js_array_is_array(value).to_bits(), TAG_TRUE);
+        raw_ptr_from_value(value) as *const crate::array::ArrayHeader
+    };
+    register(next.get_nanbox_f64());
+    assert_eq!(crate::array::js_array_length(socket_list()), 2);
+    assert_eq!(crate::array::js_array_get_f64(socket_list(), 0).to_bits(), cb.get_nanbox_u64());
+    assert_eq!(crate::array::js_array_get_f64(socket_list(), 1).to_bits(), next.get_nanbox_u64());
+
+    register(cb.get_nanbox_f64());
+    assert_eq!(crate::array::js_array_length(socket_list()), 3);
+    assert_eq!(crate::array::js_array_get_f64(socket_list(), 2).to_bits(), cb.get_nanbox_u64());
+}
+
+#[test]
+fn readable_reinitialization_fills_an_incoming_message_hook() {
+    use crate::object::node_http_prototypes as http;
+    crate::gc::initialize_runtime_fixture();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let req = scope.root_nanbox_f64(unsafe { http::js_node_http_incoming_message_create(undef) });
+    unsafe { http::js_node_http_incoming_message_init(req.get_nanbox_f64(), undef) };
+    let own_read = || unsafe {
+        crate::runtime_state_key!(b"_read").read_own(object_ptr_from_value(req.get_nanbox_f64()).unwrap())
+    };
+    assert!(own_read().is_none());
+    let opts = scope.root_nanbox_f64(box_pointer(crate::object::js_object_alloc_plain(1).cast()));
+    let cb = scope.root_nanbox_f64(box_pointer(js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast()));
+    crate::runtime_state_key!(b"read").write_value(opts.get_nanbox_f64(), cb.get_nanbox_f64());
+    js_node_stream_readable_subclass_init(req.get_nanbox_f64(), opts.get_nanbox_f64());
+    assert_eq!(own_read().map(f64::to_bits), Some(cb.get_nanbox_u64()));
+}

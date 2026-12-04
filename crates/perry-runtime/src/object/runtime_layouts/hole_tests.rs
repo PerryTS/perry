@@ -66,7 +66,7 @@ const OPT: u8 = crate::object::key_attrs::ENTRY_OPTIONAL;
 
 // Optional first and third keys, slot = position.
 runtime_layout!(
-    HOLEY,
+    HOLEY, untyped,
     0x7f000011,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -75,7 +75,7 @@ runtime_layout!(
 
 // The same keys with permuted slots: a's slot is 3, c's slot is 0.
 runtime_layout!(
-    HOLEY_PERMUTED,
+    HOLEY_PERMUTED, untyped,
     0x7f000012,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -84,7 +84,7 @@ runtime_layout!(
 
 // No optional key: must keep every fast lane.
 runtime_layout!(
-    SOLID,
+    SOLID, untyped,
     0x7f000013,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -132,7 +132,7 @@ const DEFINED: u8 = OPT
     | crate::object::key_attrs::ENTRY_NON_ENUMERABLE
     | crate::object::key_attrs::ENTRY_NON_CONFIGURABLE;
 runtime_layout!(
-    DEFINED_HOLE,
+    DEFINED_HOLE, untyped,
     0x7f000018,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -140,7 +140,7 @@ runtime_layout!(
 );
 
 runtime_layout!(
-    LITERAL_OPTIONAL,
+    LITERAL_OPTIONAL, untyped,
     0x7f000014,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1163,7 +1163,7 @@ runtime_atom!(H_LATE, "holes_late", "686f6c65735f6c617465");
 // iterator key, then a key a store site declares ahead of its first store
 // (optional, its slot born holding the hole).
 runtime_layout!(
-    ARRAY_LATE,
+    ARRAY_LATE, untyped,
     0x7f000017,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,

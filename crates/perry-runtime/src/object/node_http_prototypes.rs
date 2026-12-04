@@ -977,46 +977,16 @@ unsafe fn incoming_init(
     };
     let receiver =
         || crate::object::field_get_set::runtime_read_site::object_receiver(this.get_nanbox_f64());
-    // One chain check here, then each store fills its slot while the object
-    // stays on the layout's keys.
-    let plain_chain = receiver().is_some_and(|obj| {
+    let plain_chain = || receiver().is_some_and(|obj| {
         crate::node_stream::instance_birth::on_layout_with_plain_chain(
             obj,
             layouts::INCOMING_MESSAGE::WORD,
         )
     });
-    // node: `streamOptions = { highWaterMark: socket.readableHighWaterMark }`
-    // when there is a socket.
-    let high_water_mark = scope.root_nanbox_f64(
-        if crate::value::js_is_truthy(socket.get_nanbox_f64()) != 0 {
-            read(socket.get_nanbox_f64(), b"readableHighWaterMark")
-        } else {
-            undefined()
-        },
-    );
-    if plain_chain {
-        // `Readable.call(this, opts)` on a receiver whose chain is
-        // IncomingMessage.prototype's: a Readable, so node's constructor runs
-        // in place, its stores fill the layout's Readable slots, and its
-        // state is born from the number the options object would hold.
-        crate::node_stream::init_readable_native(
-            this.get_nanbox_f64(),
-            high_water_mark.get_nanbox_f64(),
-        );
+    let native_readable = plain_chain();
+    if native_readable {
+        crate::node_stream::init_readable_native(this.get_nanbox_f64());
     } else {
-        let options = if crate::value::js_is_truthy(socket.get_nanbox_f64()) != 0 {
-            let options = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 1)));
-            crate::runtime_state_key::js_runtime_state_key_set(
-                options.get_nanbox_f64(),
-                b"highWaterMark".as_ptr(),
-                13,
-                high_water_mark.get_nanbox_f64(),
-            );
-            options.get_nanbox_f64()
-        } else {
-            undefined()
-        };
-        let options = scope.root_nanbox_f64(options);
         // Reuse the Readable explicit-this path, including its instanceof
         // check: an unrelated receiver gets a fresh discarded Readable, as in
         // Node.
@@ -1024,28 +994,34 @@ unsafe fn incoming_init(
         let readable = scope.root_nanbox_f64(crate::object::bound_native_callable_export_value(
             "stream", "Readable",
         ));
-        let args = [options.get_nanbox_f64()];
         let _ = crate::object::native_this_alias::maybe_run_stream_subclass_init_via_this(
             readable.get_nanbox_f64(),
             this.get_nanbox_f64(),
-            args.as_ptr(),
-            args.len(),
+            std::ptr::null(),
+            0,
         );
     }
-    let on_layout = plain_chain && receiver().is_some_and(|obj| on_incoming_layout(obj));
-    // `this._readableState.readingMore = true`.
-    let state = scope.root_nanbox_f64(match receiver() {
-        Some(obj) if on_layout => {
-            let bits = *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64)
-                .add(crate::object::runtime_layouts::readable_slot::STATE as usize);
-            f64::from_bits(if bits == crate::value::TAG_HOLE {
-                crate::value::TAG_UNDEFINED
-            } else {
-                bits
-            })
+    // IncomingMessage copies this value after Readable.call(this). Both the
+    // socket getter and the state's property access can run JavaScript.
+    if crate::value::js_is_truthy(socket.get_nanbox_f64()) != 0 {
+        let hwm = scope.root_nanbox_f64(read(socket.get_nanbox_f64(), b"readableHighWaterMark"));
+        let key = crate::value::nanbox_string_key(
+            crate::string::intern_ascii_literal(b"highWaterMark"),
+        );
+        let key = scope.root_nanbox_f64(key);
+        let state = read(this.get_nanbox_f64(), b"_readableState");
+        let current = crate::value::js_dyn_index_get(state, key.get_nanbox_f64());
+        if crate::value::js_jsvalue_equals(current, hwm.get_nanbox_f64()) == 0 {
+            let state = read(this.get_nanbox_f64(), b"_readableState");
+            crate::value::js_dyn_index_set_strict(
+                state,
+                key.get_nanbox_f64(),
+                hwm.get_nanbox_f64(),
+                1,
+            );
         }
-        _ => read(this.get_nanbox_f64(), b"_readableState"),
-    });
+    }
+    let state = scope.root_nanbox_f64(read(this.get_nanbox_f64(), b"_readableState"));
     let state_value = JSValue::from_bits(state.get_nanbox_u64());
     if state_value.is_undefined() || state_value.is_null() {
         crate::object::object_ops::throw_object_type_error(if state_value.is_null() {
@@ -1067,6 +1043,7 @@ unsafe fn incoming_init(
             bool_value(true),
         );
     }
+    let on_layout = native_readable && plain_chain();
     let one_pass = on_layout && parsed.is_some();
     // Every value is allocated before the first store, so the stores below
     // allocate nothing on the layout path and the object does not move.
@@ -1192,17 +1169,6 @@ unsafe fn incoming_init(
     one_pass
 }
 
-/// Is `obj` on the request layout's keys (born on it, on its keys under a
-/// derived chain, or on keys added after them; no shadow bit), so each of
-/// the layout's keys names its slot?
-///
-/// # Safety
-/// `obj` is a live object header.
-#[inline]
-unsafe fn on_incoming_layout(obj: *const ObjectHeader) -> bool {
-    on_runtime_layout(obj, layouts::INCOMING_MESSAGE::WORD)
-}
-
 /// Is `obj` on the keys of runtime layout `word` (born on it and still on
 /// it, or on a shape that descends from it by key adds, whose record names
 /// it as its runtime base), so each of the layout's keys names its slot? A
@@ -1215,7 +1181,7 @@ unsafe fn on_runtime_layout(obj: *const ObjectHeader, word: u32) -> bool {
     crate::object::shapes::runtime_base_of_word((*obj).parent_class_id) == word
 }
 
-/// The word in `slot` of a request on its layout ([`on_incoming_layout`]),
+/// The word in `slot` of a request on its IncomingMessage layout,
 /// `None` when the receiver is not on it or the slot holds the hole (the key
 /// is absent; the caller's ordinary read decides).
 fn incoming_field(receiver: f64, slot: u32) -> Option<f64> {
@@ -1468,7 +1434,8 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
         );
         decide(emitter_slot::EVENTS);
         put!(NP_ATOM_U_EVENTS, b"_events", Obj::of(events));
-        put!(NP_ATOM_U_MAX_LISTENERS, b"_maxListeners", Undef);
+        crate::node_stream::set_shape_mode(this.get_nanbox_f64(), true);
+        put!(NP_ATOM_U_MAX_LISTENERS, b"_maxListeners", Or::A(Undef));
     } else {
         // SAFETY: a live receiver and a static key.
         let current = unsafe {
@@ -1485,10 +1452,11 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
             );
             put!(NP_ATOM_U_EVENTS, b"_events", Obj::of(events));
         }
-        // The shape-mode bit waits for the native payload (it holds the
-        // state record): `js_node_http_response_enter_shape_mode`.
-        crate::node_stream::init_event_emitter_fields(this.get_nanbox_f64(), None);
+        crate::node_stream::init_event_emitter_state(this.get_nanbox_f64());
     }
+    crate::node_stream::init_event_emitter_capture(this.get_nanbox_f64(), undefined());
+    // Reading the live prototype can run a program getter.
+    decide(s::OUTPUT_DATA);
     // OutgoingMessage's fields, in its constructor's order.
     let output = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::array::js_array_alloc(0) as i64,
@@ -2158,6 +2126,19 @@ mod incoming_init_tests {
                 read(receiver, b"complete").to_bits(),
                 crate::value::TAG_FALSE
             );
+            let marker = boxed(crate::object::js_object_alloc(0, 0));
+            for hwm in [marker, undefined()] {
+                crate::runtime_state_key::js_runtime_state_key_set(
+                    socket,
+                    b"readableHighWaterMark".as_ptr(),
+                    b"readableHighWaterMark".len(),
+                    hwm,
+                );
+                let req = js_node_http_incoming_message_create(undefined());
+                js_node_http_incoming_message_init(req, socket);
+                let state = read(req, b"_readableState");
+                assert_eq!(read(state, b"highWaterMark").to_bits(), hwm.to_bits());
+            }
         }
     }
 }

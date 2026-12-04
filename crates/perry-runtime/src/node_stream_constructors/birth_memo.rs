@@ -453,6 +453,53 @@ mod tests {
     extern "C" fn read_hook(_: *const ClosureHeader, _: crate::closure::JsThis, _: f64) -> f64 {
         f64::from_bits(TAG_UNDEFINED)
     }
+    #[test]
+    fn read_option_checks_first_get_and_installs_second_value() {
+        thread_local! {
+            static GETS: Cell<u32> = const { Cell::new(0) };
+        }
+        extern "C" fn get_read(c: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
+            let count = GETS.with(|n| n.replace(n.get() + 1));
+            if count == 0 && crate::closure::js_closure_get_capture_f64(c, 0) == 1.0 {
+                box_pointer(c.cast())
+            } else {
+                42.0
+            }
+        }
+
+        for new in [
+            crate::node_stream::js_node_stream_readable_new as extern "C" fn(f64) -> f64,
+            crate::node_stream::js_node_stream_duplex_new,
+        ] {
+            for callable_first in [true, false] {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let opts = scope.root_raw_mut_ptr(crate::object::js_object_alloc_plain(1));
+                let getter = scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(get_read, 0), 1));
+                getter.with_mut_ptr(|g| {
+                    crate::closure::js_closure_set_capture_f64(g, 0, u8::from(callable_first) as f64)
+                });
+                crate::object::install_fresh_accessor_property(
+                    opts.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
+                    "read".to_owned(),
+                    crate::object::AccessorDescriptor {
+                        get: box_pointer(getter.get_raw_mut_ptr::<ClosureHeader>().cast()).to_bits(),
+                        set: 0,
+                    },
+                    crate::object::PropertyAttrs::new(true, true, true),
+                );
+                GETS.with(|n| n.set(0));
+                let stream = new(opts.with_mut_ptr(|obj: *mut crate::object::ObjectHeader| {
+                    box_pointer(obj.cast())
+                }));
+                assert_eq!(GETS.with(Cell::get), if callable_first { 2 } else { 1 });
+                let stored = unsafe {
+                    crate::runtime_state_key!(b"_read").read_own(object_ptr_from_value(stream).unwrap())
+                };
+                assert_eq!(stored, callable_first.then_some(42.0));
+            }
+        }
+    }
+
     // A direct birth on a layout replays nothing: an option dropped between
     // births leaves no own hook behind.
     #[test]

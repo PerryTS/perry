@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! effects  := "{" effect (";" effect)* ";"? "}"
-//! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(slot -> slot) | stores(fresh)
+//! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(operand -> slot) | stores(fresh)
 //!           | calls(slot, this = operand, args = [operand, ...][, throws = host])
 //!           | returns(operand) | identity(slot) | open | path(slot)
 //! slot     := this | result | arg(N) | rest(N) | returned(N) | thrown(N) | pool("node:m:what")
@@ -73,6 +73,7 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         ("arg" | "rest" | "returned" | "thrown", Some(_)) => {
             (tagged(name, index(name, inner)?), Vec::new())
         }
+        ("native", Some(inner)) => (tagged("native", Value::String(super::facts::path(inner)?)), Vec::new()),
         ("pool", Some(inner)) => {
             let name = string(inner).ok_or("pool(\"node:<module>:<what>\") takes one string")?;
             (tagged("pool", Value::String(name)), Vec::new())
@@ -95,17 +96,24 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
             let [of, key] = parts.as_slice() else {
                 return Err(format!("{step}(slot, key) takes a slot and a key"));
             };
-            let key = match key {
-                [t] => t.string.clone().unwrap_or_else(|| t.text.to_owned()),
-                _ => return Err(format!("field key must be one word or string, got `{}`", info::text(key))),
+            let field = match key {
+                [t] => {
+                    let key = t.string.clone().unwrap_or_else(|| t.text.to_owned());
+                    if key.is_empty() { return Err("field key is empty".into()); }
+                    tagged(if step == "field" { "field" } else { "internal" }, Value::String(key))
+                }
+                _ if step == "field" => {
+                    match call(key)? {
+                        ("arg", Some(inner)) => tagged("field_arg", index("arg", Some(inner))?),
+                        ("symbol", Some([atom])) => tagged("field_symbol_atom", Value::String(atom.text.to_owned())),
+                        _ => return Err("computed field key must be arg(N) or a declared symbol atom".into()),
+                    }
+                }
+                _ => return Err(format!("internal slot name must be literal, got `{}`", info::text(key))),
             };
-            if key.is_empty() {
-                return Err("field key is empty".into());
-            }
             let Value::Object(mut base) = slot(of)? else { unreachable!() };
             let Some(Value::Array(mut steps)) = base.remove("steps") else { unreachable!() };
-            let tag = if step == "field" { "field" } else { "internal" };
-            steps.push(tagged(tag, Value::String(key)));
+            steps.push(field);
             (base.remove("root").unwrap(), steps)
         }
         _ => {
@@ -477,10 +485,14 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 .windows(2)
                 .position(|w| w[0].text == "-" && w[1].text == ">")
                 .ok_or("stores(src -> dst) needs `->`")?;
+            let src = match operand(&inner[..arrow])? {
+                Value::Object(mut obj) if obj.contains_key("slot") => obj.remove("slot").unwrap(),
+                other => other,
+            };
             tagged(
                 "stores",
                 object(vec![
-                    ("src", slot(&inner[..arrow])?),
+                    ("src", src),
                     ("dst", slot(&inner[arrow + 2..])?),
                 ]),
             )
@@ -626,6 +638,21 @@ mod tests {
             parse_text("{ returns(never) }").unwrap(),
             r#"[{"returns":"never"}]"#
         );
+    }
+
+    #[test]
+    fn computed_field_binds_the_key_to_the_writer_argument() {
+        assert_eq!(
+            parse_text("{ stores(elems(field(field(this, events), arg(0))) -> field(field(this, events), arg(1))) }").unwrap(),
+            r#"[{"stores":{"dst":{"root":"this","steps":[{"field":"events"},{"field_arg":1}]},"src":{"root":"this","steps":[{"field":"events"},{"field_arg":0},"elems"]}}}]"#
+        );
+        assert!(parse_text("{ returns(islot(this, arg(0))) }").is_err());
+    }
+
+    #[test]
+    fn fresh_array_can_be_stored_under_an_argument_key() {
+        let json = parse_text("{ stores(fresh(Array.prototype, elems = [arg(1), arg(2)]) -> field(arg(0), arg(3))) }").unwrap();
+        assert_eq!(json, r#"[{"stores":{"dst":{"root":{"arg":0},"steps":[{"field_arg":3}]},"src":{"fresh":{"elems":[{"slot":{"root":{"arg":1},"steps":[]}},{"slot":{"root":{"arg":2},"steps":[]}}],"fields":[],"proto":"Array.prototype"}}}}]"#);
     }
 
     #[test]

@@ -79,3 +79,24 @@ fn k1_a_computed_write_on_the_prototype_keeps_the_call() {
     assert!(matches!(f.verdict, Verdict::No(_)), "{d}");
     assert!(!esc(&pf, "H"), "{d}");
 }
+
+/// A definite own key from a native birth may still invoke its accessor.
+#[test]
+fn fresh_accessor_is_present_without_proving_an_own_data_read() {
+    use crate::model::{Model, Native, TokKind};
+    let mut m = Model::default();
+    m.tok(TokKind::Top);
+    let holder = crate::builtins::anon_tmpl(&mut m, "hostrecord");
+    let tm = m.tmpl_of(holder).unwrap();
+    let key = m.atom("size");
+    m.realm_born.insert(tm);
+    m.tmpls[tm as usize].definite.push(key);
+    assert!(m.surely_own_data(holder, key));
+
+    let getter = m.tok(TokKind::BuiltinFn(Native::Member { identity: "Object.keys", holder: None }));
+    m.add_accessor_atom(key);
+    m.install_birth_accessor(holder, key, getter, false, false);
+    assert!(!m.surely_own_data(holder, key));
+    assert_eq!(m.accessors[&(holder, key)], (vec![getter], vec![]));
+    assert!(m.fields.get(&(holder, key)).is_none_or(|&n| !m.nodes[n as usize].enum_key));
+}

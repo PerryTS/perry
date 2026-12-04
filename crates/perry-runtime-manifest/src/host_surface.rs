@@ -462,10 +462,11 @@ impl HostMember {
 
 fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     fn slot(s: &mut RealmSlot, q: &dyn Fn(&str) -> String) {
-        if let RealmSlotRoot::Pool(PoolName(name)) = s.root {
-            if !name.contains(':') {
-                s.root = RealmSlotRoot::Pool(PoolName(Box::leak(q(name).into_boxed_str())));
+        match &mut s.root {
+            RealmSlotRoot::Native(n) | RealmSlotRoot::Pool(n) if !n.0.contains(':') => {
+                *n = PoolName(Box::leak(q(n.0).into_boxed_str()));
             }
+            _ => {}
         }
     }
     fn name(n: &mut Cow<'static, str>, q: &dyn Fn(&str) -> String) {
@@ -490,11 +491,17 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                     name(proto, q);
                 }
                 elems.to_mut().iter_mut().for_each(|e| operand(e, q));
-                fields
-                    .to_mut()
-                    .iter_mut()
-                    .chain(slots.to_mut().iter_mut())
-                    .for_each(|f| operand(&mut f.value, q));
+                for f in fields.to_mut() {
+                    match f {
+                        super::RealmFreshField::Data(f) => operand(&mut f.value, q),
+                        super::RealmFreshField::Accessor { accessor, .. } => {
+                            for path in accessor.get.iter_mut().chain(&mut accessor.set) {
+                                name(path, q);
+                            }
+                        }
+                    }
+                }
+                slots.to_mut().iter_mut().for_each(|f| operand(&mut f.value, q));
             }
             RealmOperand::Promise { value, reject } => value
                 .to_mut()
@@ -535,7 +542,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
             }
             RealmEffect::Stores { src, dst, interface } => {
-                slot(src, q);
+                operand(src, q);
                 slot(dst, q);
                 if let Some(i) = interface {
                     name(i, q);

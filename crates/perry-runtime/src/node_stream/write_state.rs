@@ -23,7 +23,35 @@ pub(super) const WRITABLE_SYNC_KEY: Slot = Slot::WritableSync;
 pub(super) const WRITABLE_BUFFER_PROCESSING_KEY: Slot = Slot::WritableBufferProcessing;
 /// A Transform's held write completion (node's `kCallback`): a closure that
 /// finishes the write when the readable side has room again.
-pub(super) const TRANSFORM_HELD_CALLBACK_KEY: Slot = Slot::TransformHeldCallback;
+/// The callback belongs to the receiver of the stream operation, including
+/// a borrowed Transform method. A program can replace it or its descriptor.
+pub(super) fn set_transform_callback(stream: f64, value: f64) {
+    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_TRANSFORM_CALLBACK};
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let value = scope.root_nanbox_f64(value);
+    let key = runtime_symbol_value(&NP_SYMBOL_TRANSFORM_CALLBACK);
+    unsafe {
+        crate::symbol::set_symbol_property_with_strictness(stream.get_nanbox_f64(), key, value.get_nanbox_f64(), 1);
+    }
+}
+
+pub(super) fn take_transform_callback(stream: f64) {
+    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_TRANSFORM_CALLBACK};
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let key = runtime_symbol_value(&NP_SYMBOL_TRANSFORM_CALLBACK);
+    let read = || unsafe { crate::object::js_object_get_property_key(stream.get_nanbox_f64(), key) };
+    if crate::value::js_is_truthy(read()) != 0 {
+        let callback = scope.root_nanbox_f64(read());
+        set_transform_callback(stream.get_nanbox_f64(), f64::from_bits(TAG_NULL));
+        unsafe {
+            crate::closure::js_native_call_value(callback.get_nanbox_f64(),
+                crate::closure::plain_call_receiver(), std::ptr::null(), 0);
+        }
+    }
+}
+
 
 #[inline]
 fn flag(stream: f64, key: Slot) -> bool {
@@ -469,11 +497,7 @@ fn transform_write_done(stream: f64, len: f64, callback: f64, length_before: f64
         js_closure_set_capture_f64(held, 0, s.get_nanbox_f64());
         js_closure_set_capture_f64(held, 1, len);
         js_closure_set_capture_f64(held, 2, callback.get_nanbox_f64());
-        set_internal_value(
-            s.get_nanbox_f64(),
-            TRANSFORM_HELD_CALLBACK_KEY,
-            box_pointer(held as *const u8),
-        );
+        set_transform_callback(s.get_nanbox_f64(), box_pointer(held as *const u8));
     }
 }
 
@@ -491,9 +515,7 @@ extern "C" fn ns_transform_held_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// node's Transform `_read` (and a native stream's resume): the readable side
-/// was consumed below its highWaterMark, so a held write completion runs and
-/// a parked codec resumes. Called wherever the runtime consumes readable data.
+/// Resume a parked native codec after its readable side drops below the mark.
 pub(super) fn readable_maybe_read_more(stream: f64) {
     if !js_node_stream_has_writable_side(stream) {
         return;
@@ -502,23 +524,6 @@ pub(super) fn readable_maybe_read_more(stream: f64) {
     let hwm = get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false));
     if rlen >= hwm {
         return;
-    }
-    if let Some(held) =
-        get_hidden_value(stream, TRANSFORM_HELD_CALLBACK_KEY).filter(|v| is_callable_value(*v))
-    {
-        set_internal_value(
-            stream,
-            TRANSFORM_HELD_CALLBACK_KEY,
-            f64::from_bits(TAG_UNDEFINED),
-        );
-        unsafe {
-            let _ = crate::closure::js_native_call_value(
-                held,
-                crate::closure::plain_call_receiver(),
-                std::ptr::null(),
-                0,
-            );
-        }
     }
     super::native_hooks::resume_parked(stream);
 }

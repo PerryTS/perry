@@ -77,7 +77,7 @@ pub(crate) const ENTRY_HAS_SET: u8 = 0x20;
 /// private name: an element of the receiver, not a property. A private field
 /// is never deleted, so the entry being in the shape's list IS the field being
 /// initialized. Always written as [`PRIVATE_FIELD_ENTRY`].
-pub(crate) const ENTRY_PRIVATE: u8 = 0x40;
+pub(crate) const ENTRY_PRIVATE: u8 = crate::codegen_abi::LAYOUT_KEY_PRIVATE;
 /// A private field's entry: also non-enumerable, so every enumerable-only
 /// reader (`Object.keys`, `for…in`, `JSON.stringify`, spread, `assign`)
 /// skips it by the attribute it already honors. Readers that list or probe

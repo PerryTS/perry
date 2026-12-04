@@ -505,7 +505,7 @@ impl RealmManifest {
                     ..
                 } => {
                     elems.iter().any(unknown)
-                        || fields.iter().chain(slots.iter()).any(|f| unknown(&f.value))
+                        || fields.iter().filter_map(RealmFreshField::data).chain(slots.iter()).any(|f| unknown(&f.value))
                 }
                 O::Promise { value, reject } => value.iter().chain(reject.iter()).any(unknown),
                 O::Species { args, .. } => args.iter().any(unknown),

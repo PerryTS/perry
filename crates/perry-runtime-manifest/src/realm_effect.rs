@@ -29,6 +29,8 @@ pub enum RealmSlotRoot {
     /// threw as `context.error`, then rethrows it).
     Thrown(u8),
     Callee,
+    /// A native callable from the realm that owns its declaration.
+    Native(RealmName),
     /// A store of program-visible values the realm keeps program-wide: a
     /// provider's (`pool(feather-dom:nodes)`: the nodes of the program's
     /// documents), named by a host-surface manifest (HOSTSURF §1.4.1), or
@@ -40,19 +42,21 @@ pub enum RealmSlotRoot {
     Pool(PoolName),
 }
 
-/// The provider-qualified name of a pool (`feather-dom:nodes`). Read from a
-/// host-surface manifest once per compile and leaked, as the host table is
-/// (HOSTSURF §2.1), so a slot root stays `Copy`.
+/// A static realm reference. A deserialized manifest owns its names for the
+/// lifetime of the host table, so slot roots can be copied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PoolName(pub &'static str);
+pub struct RealmName(pub &'static str);
 
-impl Serialize for PoolName {
+/// The qualified name of a host or runtime pool.
+pub use RealmName as PoolName;
+
+impl Serialize for RealmName {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(self.0)
     }
 }
 
-impl<'de> Deserialize<'de> for PoolName {
+impl<'de> Deserialize<'de> for RealmName {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let name = String::deserialize(d)?;
         Ok(PoolName(Box::leak(name.into_boxed_str())))
@@ -85,6 +89,10 @@ pub enum RealmSlotStep {
     /// there is read by every String key but those names.
     StrKey,
     Field(Cow<'static, str>),
+    /// An ordinary property keyed by ToPropertyKey of this invocation's argument.
+    FieldArg(u8),
+    /// A runtime unique symbol identified by its declaring atom index.
+    FieldSymbol(u32),
     Internal(Cow<'static, str>),
     /// The prototype of the slot's value (`proto(s)`): ToObject, then
     /// [[GetPrototypeOf]] (ECMA-262 7.1.18, 10.1.1; the `__proto__` getter,
@@ -151,9 +159,9 @@ pub enum RealmOperand {
         proto: Cow<'static, str>,
         #[serde(default)]
         elems: Cow<'static, [RealmOperand]>,
-        /// Own data fields the call defines on the object, with their values.
+        /// Own property descriptors in birth order.
         #[serde(default)]
-        fields: Cow<'static, [RealmField]>,
+        fields: Cow<'static, [RealmFreshField]>,
         /// Internal slots the call gives the object (`islot` steps read
         /// them), with their values.
         #[serde(default, skip_serializing_if = "no_slots")]
@@ -265,10 +273,51 @@ pub enum RealmOperand {
     Never,
 }
 
+/// Native functions installed as the two halves of an own accessor.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RealmAccessor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub get: Option<Cow<'static, str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<Cow<'static, str>>,
+}
+
+/// A fresh object's own property. Internal slots always contain data.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum RealmFreshField {
+    Data(RealmField),
+    Accessor {
+        key: Cow<'static, str>,
+        accessor: RealmAccessor,
+        enumerable: bool,
+        configurable: bool,
+    },
+}
+
+impl RealmFreshField {
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Data(f) => &f.key,
+            Self::Accessor { key, .. } => key,
+        }
+    }
+
+    pub fn data(&self) -> Option<&RealmField> {
+        match self {
+            Self::Data(f) => Some(f),
+            Self::Accessor { .. } => None,
+        }
+    }
+}
+
 /// One own data field of a fresh object: its key and its value.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RealmField {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_symbol: Option<u32>,
     pub key: Cow<'static, str>,
     pub value: RealmOperand,
 }
@@ -327,7 +376,8 @@ pub enum RealmEffect {
     /// inherits from). Without `construct`, such an instance is a program
     /// object and is not kept.
     Stores {
-        src: RealmSlot,
+        #[serde(with = "store_source")]
+        src: RealmOperand,
         dst: RealmSlot,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         interface: Option<Cow<'static, str>>,
@@ -360,6 +410,32 @@ pub enum RealmEffect {
     Identity(RealmSlot),
     /// Unknown code: today's handling, named.
     Open,
+}
+
+// Preserve the existing manifest representation of a slot source.
+mod store_source {
+    use super::{RealmOperand, RealmSlot};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &RealmOperand, s: S) -> Result<S::Ok, S::Error> {
+        match value {
+            RealmOperand::Slot(slot) => slot.serialize(s),
+            other => other.serialize(s),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<RealmOperand, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Source {
+            Slot(RealmSlot),
+            Operand(RealmOperand),
+        }
+        Ok(match Source::deserialize(d)? {
+            Source::Slot(s) => RealmOperand::Slot(s),
+            Source::Operand(o) => o,
+        })
+    }
 }
 
 impl RealmSlot {
@@ -395,7 +471,7 @@ impl RealmOperand {
                 slots,
                 optional,
             } => {
-                if let Some(k) = optional.iter().find(|k| !fields.iter().any(|f| f.key == **k)) {
+                if let Some(k) = optional.iter().find(|k| !fields.iter().any(|f| f.key() == k.as_ref())) {
                     return Err(format!("{at}: optional key {k} is no field of the fresh object"));
                 }
                 if proto != "null" && !names(proto) {
@@ -403,12 +479,22 @@ impl RealmOperand {
                         "{at}: fresh object prototype {proto} is not a realm node"
                     ));
                 }
-                if fields.iter().chain(slots.iter()).any(|f| f.key.is_empty()) {
+                if fields.iter().any(|f| f.key().is_empty()) || slots.iter().any(|f| f.key.is_empty()) {
                     return Err(format!("{at}: fresh field key is empty"));
+                }
+                for f in fields.iter() {
+                    if let RealmFreshField::Accessor { accessor, .. } = f {
+                        if accessor.get.is_none() && accessor.set.is_none() {
+                            return Err(format!("{at}: accessor needs a getter or setter"));
+                        }
+                        for path in accessor.get.iter().chain(&accessor.set) {
+                            if !names(path) { return Err(format!("{at}: unknown accessor function {path}")); }
+                        }
+                    }
                 }
                 elems.iter().try_for_each(|e| e.validate(at, names))?;
                 fields
-                    .iter()
+                    .iter().filter_map(RealmFreshField::data)
                     .chain(slots.iter())
                     .try_for_each(|f| f.value.validate(at, names))
             }
@@ -589,7 +675,7 @@ fn host_forms(
             } => {
                 each(&elems[..])?;
                 fields
-                    .iter()
+                    .iter().filter_map(RealmFreshField::data)
                     .chain(slots.iter())
                     .try_for_each(|f| operand(at, host, &f.value, slot))
             }
@@ -650,7 +736,7 @@ fn host_forms(
             if let Some(i) = interface {
                 form(at, host, "stores(.., interface)", i, |h, n| h.interface(n))?;
             }
-            slot(src)?;
+            operand(src)?;
             slot(dst)
         }
         RealmEffect::Escapes(s)
@@ -682,7 +768,7 @@ pub fn validate_realm_wide<'a>(
             }
             RealmOperand::Fresh { elems, fields, slots: ss, .. } => {
                 elems.iter().for_each(|e| operand(e, slots, ints));
-                fields.iter().chain(ss.iter()).for_each(|f| operand(&f.value, slots, ints));
+                fields.iter().filter_map(RealmFreshField::data).chain(ss.iter()).for_each(|f| operand(&f.value, slots, ints));
             }
             RealmOperand::Promise { value, reject } => {
                 value.iter().chain(reject.iter()).for_each(|v| operand(v, slots, ints))
@@ -701,7 +787,7 @@ pub fn validate_realm_wide<'a>(
         for e in effects {
             match e {
                 RealmEffect::Stores { src, dst, .. } => {
-                    slots.push(src);
+                    operand(src, &mut slots, &mut ints);
                     if let RealmSlotRoot::Pool(PoolName(p)) = dst.root {
                         stored.insert(p, at);
                     }
@@ -777,6 +863,9 @@ fn effect_shapes(
         .filter(|e| matches!(e, RealmEffect::Calls { .. }))
         .count();
     let value = |slot: &RealmSlot| match slot.root {
+        RealmSlotRoot::Native(RealmName(n)) if !names(n) => {
+            Err(format!("{at}: native({n}) is not a declared realm node"))
+        }
         RealmSlotRoot::Result => Err(format!(
             "{at}: `result` names the call's own result; only `stores(.. -> ..)` may target it"
         )),
@@ -819,7 +908,7 @@ fn effect_shapes(
             } => {
                 elems.iter().for_each(|e| slots_in(e, out));
                 fields
-                    .iter()
+                    .iter().filter_map(RealmFreshField::data)
                     .chain(slots.iter())
                     .for_each(|f| slots_in(&f.value, out));
             }
@@ -910,10 +999,9 @@ fn effect_shapes(
                 // The call's own result may be kept as it is (`watchFile`
                 // keeps the watcher it returns, which a later call on the
                 // same path returns again).
-                if src.root == RealmSlotRoot::Result && src.steps.is_empty() {
-                    src.validate(at)?;
-                } else {
-                    value(src)?;
+                match src {
+                    RealmOperand::Slot(s) if s.root == RealmSlotRoot::Result && s.steps.is_empty() => s.validate(at)?,
+                    other => operand(other)?,
                 }
                 if let RealmSlotRoot::Returned(n) | RealmSlotRoot::Thrown(n) = dst.root {
                     return Err(format!(
@@ -940,7 +1028,14 @@ fn effect_shapes(
             RealmEffect::Returns(value) => operand(value)?,
             RealmEffect::Escapes(slot) => not_result(slot)?,
             RealmEffect::StoresBytes(slot) => not_result(slot)?,
-            // An input of the call: not its result, not a call's return.
+            // A constructor can compare a field of the object it is building.
+            // The field's value is the identity operand, even for native super.
+            RealmEffect::Identity(slot)
+                if slot.root == RealmSlotRoot::Result && !slot.steps.is_empty()
+                    && slot.steps.iter().all(|s| matches!(s, RealmSlotStep::Field(_))) =>
+            {
+                slot.validate(at)?;
+            }
             RealmEffect::Identity(slot) => not_result(slot)?,
             // The runtime hands over the object it made and returns.
             RealmEffect::AsyncResource(slot) => slot.validate(at)?,
@@ -970,6 +1065,9 @@ pub mod emit {
             RealmSlotRoot::Returned(i) => format!("{p}RealmSlotRoot::Returned({i})"),
             RealmSlotRoot::Thrown(i) => format!("{p}RealmSlotRoot::Thrown({i})"),
             RealmSlotRoot::Callee => format!("{p}RealmSlotRoot::Callee"),
+            RealmSlotRoot::Native(PoolName(name)) => {
+                format!("{p}RealmSlotRoot::Native({p}PoolName({name:?}))")
+            }
             RealmSlotRoot::Pool(PoolName(name)) => {
                 format!("{p}RealmSlotRoot::Pool({p}PoolName({name:?}))")
             }
@@ -980,6 +1078,8 @@ pub mod emit {
             RealmSlotStep::OwnValues => format!("{p}RealmSlotStep::OwnValues"),
             RealmSlotStep::StrKey => format!("{p}RealmSlotStep::StrKey"),
             RealmSlotStep::Proto => format!("{p}RealmSlotStep::Proto"),
+            RealmSlotStep::FieldSymbol(i) => format!("{p}RealmSlotStep::FieldSymbol({i})"),
+            RealmSlotStep::FieldArg(i) => format!("{p}RealmSlotStep::FieldArg({i})"),
             RealmSlotStep::Field(k) => {
                 format!("{p}RealmSlotStep::Field(::std::borrow::Cow::Borrowed({k:?}))")
             }
@@ -1011,15 +1111,24 @@ pub mod emit {
             } => {
                 let field = |f: &RealmField| {
                     format!(
-                        "{p}RealmField {{ key: ::std::borrow::Cow::Borrowed({:?}), value: {} }}",
-                        f.key,
+                        "{p}RealmField {{ unique_symbol: {:?}, key: ::std::borrow::Cow::Borrowed({:?}), value: {} }}",
+                        f.unique_symbol, f.key,
                         operand(p, &f.value)
                     )
                 };
                 format!(
                     "{p}RealmOperand::Fresh {{ proto: ::std::borrow::Cow::Borrowed({proto:?}), elems: {}, fields: {}, slots: {}, optional: {} }}",
                     list(elems, |e| operand(p, e)),
-                    list(fields, field),
+                    list(fields, |f| match f {
+                        RealmFreshField::Data(data) => format!("{p}RealmFreshField::Data({})", field(data)),
+                        RealmFreshField::Accessor { key, accessor, enumerable, configurable } => {
+                            let side = |path: &Option<Cow<'static, str>>| match path {
+                                Some(path) => format!("Some(::std::borrow::Cow::Borrowed({path:?}))"),
+                                None => "None".to_owned(),
+                            };
+                            format!("{p}RealmFreshField::Accessor {{ key: ::std::borrow::Cow::Borrowed({key:?}), accessor: {p}RealmAccessor {{ get: {}, set: {} }}, enumerable: {enumerable}, configurable: {configurable} }}", side(&accessor.get), side(&accessor.set))
+                        }
+                    }),
                     list(slots, field),
                     list(optional, |k| format!("::std::borrow::Cow::Borrowed({k:?})"))
                 )
@@ -1062,8 +1171,8 @@ pub mod emit {
             } => format!(
                 "{p}RealmOperand::Interned {{ family: ::std::borrow::Cow::Borrowed({family:?}), prefix: ::std::borrow::Cow::Borrowed({prefix:?}), suffix: ::std::borrow::Cow::Borrowed({suffix:?}), fields: {} }}",
                 list(fields, |f: &RealmField| format!(
-                    "{p}RealmField {{ key: ::std::borrow::Cow::Borrowed({:?}), value: {} }}",
-                    f.key,
+                    "{p}RealmField {{ unique_symbol: {:?}, key: ::std::borrow::Cow::Borrowed({:?}), value: {} }}",
+                    f.unique_symbol, f.key,
                     operand(p, &f.value)
                 ))
             ),
@@ -1091,7 +1200,7 @@ pub mod emit {
                     ),
                     RealmEffect::Stores { src, dst, interface } => format!(
                         "{p}RealmEffect::Stores {{ src: {}, dst: {}, interface: {} }}",
-                        slot(p, src),
+                        operand(p, src),
                         slot(p, dst),
                         match interface {
                             Some(i) => format!("Some(::std::borrow::Cow::Borrowed({i:?}))"),
@@ -1148,6 +1257,10 @@ mod operand_tests {
         for bad in [RealmSlotRoot::Result, RealmSlotRoot::Returned(0)] {
             assert!(validate_effects("t", &[RealmEffect::Identity(slot(bad))], &names).is_err());
         }
+        let field: RealmEffect = serde_json::from_str(
+            r#"{"identity":{"root":"result","steps":[{"field":"state"},{"field":"value"}]}}"#,
+        ).unwrap();
+        validate_effects("t", &[field], &names).unwrap();
         let e: RealmEffect =
             serde_json::from_str(r#"{"identity":{"root":{"arg":0},"steps":["elems"]}}"#).unwrap();
         assert!(matches!(e, RealmEffect::Identity(ref s) if s.root == RealmSlotRoot::Arg(0)));

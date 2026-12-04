@@ -125,10 +125,7 @@ pub extern "C" fn js_module_module_new(id: f64, parent: f64) -> f64 {
         crate::object::shapes::store_kind::restamp_object_store_kind(module);
     }
     let exports = scope.root_nanbox_f64(module_object_value(unsafe {
-        crate::object::runtime_layouts::perry_build_runtime_record(
-            crate::object::runtime_layouts::RECORD_PCHECKED031::desc(),
-            std::ptr::NonNull::<f64>::dangling().as_ptr(),
-        )
+        crate::object::runtime_layouts::RECORD_PCHECKED031::build_record(&mut [])
     }));
     let children = scope.root_nanbox_f64(f64::from_bits(
         JSValue::array_ptr(crate::array::js_array_alloc_with_length(0)).bits(),

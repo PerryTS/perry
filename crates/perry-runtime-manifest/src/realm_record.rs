@@ -21,7 +21,10 @@ pub(super) fn layouts(source: &str, name: &str) -> Result<Vec<Vec<String>>, Stri
             continue;
         }
         let end = super::closing_paren(&ts, i + 2)?;
-        let args = info::split(&ts[i + 3..end], ",");
+        let mut args = info::split(&ts[i + 3..end], ",");
+        if args.get(1).is_some_and(|field| info::text(field) == "untyped") {
+            args.remove(1);
+        }
         // An optional sixth field names the owning realm cells (`realm = [..]`).
         let owned = args.len() == 6 && info::text(args[5]).starts_with("realm=");
         if !(args.len() == 5 || owned)
