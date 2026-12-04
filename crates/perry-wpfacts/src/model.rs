@@ -2255,6 +2255,15 @@ pub struct Model {
     /// later.
     /// (copy, site, site's Array token).
     pub json_rt_to: FxHashMap<Tok, Vec<(Tok, Tok, Tok)>>,
+    /// RTOBJ33 message clone sites (`Model::clone_value`): the site's `json`
+    /// object token -> the call that clones there. A JSON-RT site absent
+    /// here is a `JSON.parse(JSON.stringify(x))` site.
+    pub clone_sites: FxHashMap<Tok, CallId>,
+    /// RTOBJ33: a JSON-RT or clone copy -> the token it copies first (never
+    /// itself a copy). A clone of a copy is the clone of that token, which
+    /// also takes the copy's values: copies stay finitely many when clones
+    /// flow back into a clone (`port.postMessage(e.data)` in a handler).
+    pub copy_root: FxHashMap<Tok, Tok>,
     /// What `toJSON` returns on a token (`Protocol::Json`'s result node).
     pub json_rt_ret: FxHashMap<Tok, NodeId>,
     /// An array's values under a key no store named (`Model::named_any`):

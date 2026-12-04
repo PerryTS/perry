@@ -65,6 +65,7 @@ pub(crate) use call_effects::host_events::{
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
 pub(crate) use call_effects::site_births::json_value;
+pub(crate) use call_effects::site_births::{clone_kinds, clone_site};
 pub(crate) use call_effects::site_births::{
     buffer_pool, native_new_instance, site_dense_arr_result, site_tmpl_result, slice_births_enabled,
     to_object, to_object_into,

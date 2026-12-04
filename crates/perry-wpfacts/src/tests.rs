@@ -200,6 +200,7 @@ mod hub_wrap;
 mod decls;
 mod hub_install;
 mod json_rt;
+mod message_port_model;
 mod identity_routes;
 mod idx_prim_call;
 mod in_bounds;

@@ -333,7 +333,9 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
             RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Never => false,
-            RealmOperand::Is { slot: s, .. } | RealmOperand::Spread(s) => slot(s),
+            RealmOperand::Is { slot: s, .. } | RealmOperand::Spread(s) | RealmOperand::Clone(s) => {
+                slot(s)
+            }
             // The tag argument `arg` (HOSTSURF §1.4.4).
             RealmOperand::FreshByTag { arg, .. } => slot(&RealmSlot {
                 root: RealmSlotRoot::Arg(*arg),
@@ -355,7 +357,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             steps: Cow::Borrowed(&[]),
         }),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
-        RealmEffect::Calls { callee, this, args } => {
+        RealmEffect::Calls { callee, this, args, .. } => {
             slot(callee) || operand(this) || args.iter().any(operand)
         }
         RealmEffect::Stores { src, dst } => slot(src) || slot(dst),
@@ -672,6 +674,8 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             // Host-surface forms (HOSTSURF §1.4, `host::effects`); a spread
             // is a calls argument only (the manifest's check).
             RealmOperand::Is { slot: s, .. } | RealmOperand::Spread(s) => slot(s),
+            // A message clone: fresh copies of the slot's values.
+            RealmOperand::Clone(s) => slot(s),
             RealmOperand::FreshByTag { .. } | RealmOperand::Global => true,
         }
     }
@@ -679,7 +683,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
         && effects.iter().all(|e| match e {
             RealmEffect::Reads(ss) => ss.iter().all(slot),
             RealmEffect::Coerce { slot: s, .. } => slot(s),
-            RealmEffect::Calls { callee, this, args } => {
+            RealmEffect::Calls { callee, this, args, .. } => {
                 slot(callee) && operand(this) && args.iter().all(operand)
             }
             RealmEffect::Stores { src, dst } => slot(src) && slot(dst),
@@ -1162,6 +1166,15 @@ impl Run {
                 fields,
             } => self.interned(m, family, prefix, suffix, fields),
             RealmOperand::Spread(_) => unreachable!("a spread is a calls argument only"),
+            // A posted message's clone (`Model::clone_value`).
+            RealmOperand::Clone(s) => match self.node(m, s) {
+                Some(n) => m.clone_value(self.call, n),
+                None => {
+                    let n = m.node_l("native-absent");
+                    m.add_prim(n, prim::UNDEF);
+                    n
+                }
+            },
             // What JSON.parse makes (`builtins::json_value`).
             RealmOperand::Json => {
                 let n = m.node_l("native-json");
@@ -1491,6 +1504,7 @@ impl Run {
             | RealmOperand::Namespace(_)
             | RealmOperand::Interned { .. }
             | RealmOperand::Json
+            | RealmOperand::Clone(_)
             | RealmOperand::Unknown => {
                 let n = self.operand(m, o);
                 m.edge(n, self.c.ret);
@@ -1835,7 +1849,7 @@ fn run_some(
                     );
                 }
             }
-            RealmEffect::Calls { callee, this, args } => {
+            RealmEffect::Calls { callee, this, args, host } => {
                 let ret = match run.node(m, callee) {
                     Some(cb) => {
                         let this = run.this_arg(m, this);
@@ -1867,8 +1881,13 @@ fn run_some(
                         }
                         {
                             // A declared effect says nothing of when the
-                            // callback runs: its throws stay program-wide.
-                            let thrown = m.thrown;
+                            // callback runs: its throws stay program-wide,
+                            // but for `throws = host` (a later task, or a
+                            // listener whose throw the host reports).
+                            let thrown = match host {
+                                true => m.host_report,
+                                false => m.thrown,
+                            };
                             cb_call_spread_in(m, call, cb, this, args, spread, thrown)
                         }
                     }
