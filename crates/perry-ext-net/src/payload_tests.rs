@@ -159,14 +159,14 @@ fn listener_reopens_the_same_cell_before_its_previous_closed_is_dispatched() {
         ));
         let link = server::link(owner.get());
         let host = scope.root_nanbox(events::string("127.0.0.1"));
-        server::listen(owner.get(), 0.0, host.get(), p::undefined());
+        server::listen(owner.get(), &[0.0, host.get()]);
         let old = unsafe {
             perry_ffi::turnloop_net::link_snapshot_handle(&mut *p::server_core(link).unwrap(), link)
                 .unwrap()
         };
         server::close(owner.get(), p::undefined());
         close_listener(owner.get());
-        server::listen(owner.get(), 0.0, host.get(), p::undefined());
+        server::listen(owner.get(), &[0.0, host.get()]);
         assert_eq!(server::link(owner.get()), link);
         assert!(!unsafe {
             perry_ffi::turnloop_net::link_handle_matches(
@@ -836,7 +836,7 @@ fn relisten_keeps_children_of_both_listener_incarnations_in_the_ownership_graph(
         let host = scope.root_nanbox(events::string("127.0.0.1"));
         let mut peers = Vec::new();
         for count in 1..=2 {
-            server::listen(owner.get(), 0.0, host.get(), p::undefined());
+            server::listen(owner.get(), &[0.0, host.get()]);
             assert_eq!(server::link(owner.get()), cell);
             let port = unsafe {
                 perry_ffi::turnloop_net::link_local_address(
@@ -896,7 +896,7 @@ fn n6_socket_worker_teardown_with_closed_queued_releases_fds_without_js() {
         let owner = scope.root_nanbox(p::boxed_addr(raw));
         close_listener(owner.get());
         let host = scope.root_nanbox(events::string("127.0.0.1"));
-        server::listen(owner.get(), 0.0, host.get(), p::undefined());
+        server::listen(owner.get(), &[0.0, host.get()]);
         let cell = server::link(owner.get());
         let port = unsafe {
             perry_ffi::turnloop_net::link_local_address(&mut *p::server_core(cell).unwrap(), cell)
