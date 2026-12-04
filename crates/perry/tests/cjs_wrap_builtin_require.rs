@@ -442,3 +442,33 @@ fn cjs_wrap_computed_require_and_cache_writer_keep_create_require() {
         assert!(log.contains("method: \"createRequire\""), "{log}");
     }
 }
+
+/// pino constructs its tracing channel through the CommonJS builtin binding
+/// before it registers subscribers. An opaque callee seeds ⊤ at construction.
+#[test]
+fn tracing_channel_require_creates_no_top() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("main.cjs");
+    std::fs::write(&entry, r#"
+        const dc = require("node:diagnostics_channel");
+        const channel = dc.tracingChannel("pino_asJson");
+        module.exports = channel.hasSubscribers;
+    "#).expect("write fixture");
+
+    let out = Command::new(perry_bin())
+        .current_dir(dir.path())
+        .env("PERRY_NO_CACHE", "1")
+        .env("PERRY_FACTS_ONLY", "1")
+        .env("PERRY_FACTS_REPORT", "1")
+        .env("PERRY_FACTS_STOP_ON_TOP", "1")
+        .env("PERRY_FACTS_WHY", "1")
+        .arg("compile")
+        .arg(&entry)
+        .arg("-o")
+        .arg(dir.path().join("main_bin"))
+        .output()
+        .expect("compile CommonJS fixture");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "compile failed\n{stderr}");
+    assert!(stderr.contains("read/call sites proven"), "missing facts report\n{stderr}");
+}
