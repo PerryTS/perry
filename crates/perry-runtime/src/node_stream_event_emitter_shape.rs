@@ -936,17 +936,17 @@ mod method_body_tests {
         assert_eq!(count(r), 1.0);
         // A key the preset lacks, on an Object.prototype map: the full path.
         let foo = name_key(b"foo");
-        assert!(!add_listener_fast(r, foo, 4.0, false));
+        assert!(!add_listener_fast(r, foo, l1, false));
         assert!(listeners_of_fast(r, foo).is_none());
         assert_eq!(count(r), 1.0);
         // Shape mode (the preset map): removing the only listener keeps the
         // key, holding undefined.
         let finish = name_key(b"finish");
         assert!(keeps_removed_keys(w));
-        assert!(add_listener_fast(w, finish, 5.0, false));
+        assert!(add_listener_fast(w, finish, l1, false));
         assert_eq!(count(w), 1.0);
-        assert!(!remove_only_listener_fast(w, finish, 6.0));
-        assert!(remove_only_listener_fast(w, finish, 5.0));
+        assert!(!remove_only_listener_fast(w, finish, l2));
+        assert!(remove_only_listener_fast(w, finish, l1));
         assert_eq!(count(w), 0.0);
         assert_eq!(listeners_of_fast(w, finish).map(f64::to_bits), Some(crate::value::TAG_UNDEFINED));
         assert_eq!(
@@ -955,8 +955,8 @@ mod method_body_tests {
         );
         // A `newListener` listener on the map: every add takes node's full
         // algorithm (it announces the listener first).
-        set_key(events(w), name_key(b"newListener"), 7.0);
-        assert!(!add_listener_fast(w, name_key(b"drain"), 8.0, false));
+        set_key(events(w), name_key(b"newListener"), l2);
+        assert!(!add_listener_fast(w, name_key(b"drain"), l3, false));
         assert_eq!(count(w), 0.0);
     }
 
