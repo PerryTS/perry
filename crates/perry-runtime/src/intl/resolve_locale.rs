@@ -87,13 +87,19 @@ fn best_available(service: char, base: &str) -> Option<&str> {
 
 /// `tag` split into its subtags before the first singleton and its `-u-`
 /// keywords as `key[-value]` strings; attributes and other extensions drop.
+/// Everything after the private-use singleton `x` is opaque.
 fn split_extension(tag: &str) -> (String, Vec<String>) {
-    let mut subtags = tag.split('-');
-    let base: Vec<&str> = subtags.by_ref().take_while(|s| s.len() != 1).collect();
+    let subtags: Vec<&str> = tag.split('-').collect();
+    let base_len = subtags
+        .iter()
+        .position(|s| s.len() == 1)
+        .unwrap_or(subtags.len());
     let mut keywords: Vec<String> = Vec::new();
-    let mut in_unicode = tag.split('-').nth(base.len()) == Some("u");
-    for subtag in subtags {
-        if subtag.len() == 1 {
+    let mut in_unicode = false;
+    for &subtag in &subtags[base_len..] {
+        if subtag == "x" {
+            break;
+        } else if subtag.len() == 1 {
             in_unicode = subtag == "u";
         } else if in_unicode && subtag.len() == 2 {
             keywords.push(subtag.to_string());
@@ -102,7 +108,7 @@ fn split_extension(tag: &str) -> (String, Vec<String>) {
             keyword.push_str(subtag);
         }
     }
-    (base.join("-"), keywords)
+    (subtags[..base_len].join("-"), keywords)
 }
 
 /// LookupSupportedLocales' test: `tag` (canonical) has an available prefix.
@@ -190,6 +196,11 @@ mod tests {
         );
         assert_eq!(
             resolve(&["en-u-foo-nu-thai-x-a"], KIND_NUMBER),
+            "en-u-nu-thai"
+        );
+        assert_eq!(resolve(&["en-x-u-nu-thai"], KIND_NUMBER), "en");
+        assert_eq!(
+            resolve(&["en-u-nu-thai-x-u-ca-gregory"], KIND_DATE_TIME),
             "en-u-nu-thai"
         );
         assert_eq!(resolve(&["en-u-kn"], KIND_COLLATOR), "en-u-kn");
