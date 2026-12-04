@@ -244,11 +244,10 @@ intl-namespace = ["dep:icu_decimal", "dep:icu_provider"]
 # CLDR-accurate Intl.DateTimeFormat / toLocaleString date-time patterns and a
 # compiled IANA database for explicit named `timeZone` options.
 intl-collation = ["dep:perry-intl-data", "perry-intl-data/collation", "dep:icu_provider", "dep:icu_collator", "dep:icu_normalizer"]
-# The CLDR tables `Intl.DisplayNames.prototype.of` reads (~3.7 MB of names,
-# date fields and parent locales, plus ~3.2 MB of ICU4X language, script and
-# currency names), reached only through the slot
-# `js_runtime_install_intl_display_names` fills. The compiler installs it on
-# any `Intl.DisplayNames` use, so other programs link none of it.
+# The CLDR and ICU4X name tables `Intl.DisplayNames.prototype.of` reads,
+# reached only through the slot `js_runtime_install_intl_display_names` fills.
+# The compiler installs it on any `Intl.DisplayNames` use, so other programs
+# link none of it (sizes: docs/src/contributing/architecture.md).
 intl-display-names = ["dep:perry-intl-data", "perry-intl-data/display-names", "dep:icu_provider", "dep:icu_experimental", "dep:tinystr", "dep:potential_utf"]
 intl-full-data = ["dep:perry-intl-data", "perry-intl-data/full", "intl-display-names", "intl-namespace", "intl-datetime", "icu_decimal/unstable", "dep:icu_list", "dep:icu_experimental", "dep:icu_properties", "dep:tinystr", "dep:potential_utf", "dep:icu_plurals", "dep:fixed_decimal"]
 intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:timezone_provider", "dep:writeable"]
