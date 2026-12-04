@@ -76,9 +76,14 @@ mod function_prototype;
 mod gc_roots;
 pub(crate) mod parent_static;
 mod prototype_methods;
+mod realm_forget;
+#[cfg(test)]
+#[path = "class_registry/realm_forget_tests.rs"]
+mod realm_forget_tests;
 pub(crate) mod prototype_objects;
 mod registration;
 mod state;
+pub use realm_forget::perry_class_registry_forget_range_v1;
 mod vm_brand;
 
 // Static accessors are accessor properties of the class function object
