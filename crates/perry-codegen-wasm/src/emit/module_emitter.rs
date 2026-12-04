@@ -102,6 +102,9 @@ pub(super) struct WasmModuleEmitter {
     /// The declarations and closures `new` may call (`__FnInfo.constructible`): neither
     /// an arrow nor an async or generator function.
     pub(super) fn_constructors: std::collections::BTreeSet<u32>,
+    /// The function declarations that take their call's receiver on entry, by wasm
+    /// function index (`function_receives_this`).
+    pub(super) fn_receivers: std::collections::BTreeSet<u32>,
     /// Set of WASM function indices that return void (no return value).
     /// Used to push TAG_UNDEFINED after calling void functions via FuncRef.
     pub(super) void_funcs: std::collections::BTreeSet<u32>,
@@ -191,6 +194,7 @@ impl WasmModuleEmitter {
             fn_lengths: BTreeMap::new(),
             fn_info_globals: BTreeMap::new(),
             fn_constructors: std::collections::BTreeSet::new(),
+            fn_receivers: std::collections::BTreeSet::new(),
             void_funcs: std::collections::BTreeSet::new(),
             func_param_counts: BTreeMap::new(),
             rest_params: BTreeMap::new(),
