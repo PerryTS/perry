@@ -125,6 +125,7 @@ mod finreg1;
 mod als1;
 mod procon1;
 mod procon2;
+mod procchdir;
 mod procon3;
 mod procon8;
 mod procon4;
