@@ -585,7 +585,9 @@ pub fn read(runtime_src: &Path) -> Result<Vec<Value>, String> {
                             .transpose()?
                             .ok_or_else(|| format!("layout key type of {identifier} in {name} is no (operand) group"))?;
                         if close + 1 != slot_at.or(attr_at).unwrap_or(key.len()) {
-                            return Err(format!("layout key type of {identifier} in {name} is malformed"));
+                            return Err(format!(
+                                "layout key type of {identifier} in {name} is malformed"
+                            ));
                         }
                         Some(
                             crate::realm_source::effects::layout_key_type(&key[3..close])
@@ -593,7 +595,11 @@ pub fn read(runtime_src: &Path) -> Result<Vec<Value>, String> {
                         )
                     }
                     None | Some("@" | "=>") => None,
-                    Some(t) => return Err(format!("unexpected `{t}` after layout key {identifier} in {name}")),
+                    Some(t) => {
+                        return Err(format!(
+                            "unexpected `{t}` after layout key {identifier} in {name}"
+                        ))
+                    }
                 };
                 let attributes = attr_at.map_or(Ok(0), |at| constants.value(&key[at + 1..]))?;
                 let slot = slot_at.map_or(Ok(position as u64), |at| {
@@ -696,21 +702,32 @@ pub fn resolve_born(declarations: &mut [Value]) -> Result<(), String> {
     const OPTIONAL: u64 = perry_abi::LAYOUT_KEY_OPTIONAL as u64;
     let mut layouts: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for d in declarations.iter() {
-        let Some(storage) = d.get("storage") else { continue };
+        let Some(storage) = d.get("storage") else {
+            continue;
+        };
         if storage.get("kind").and_then(Value::string) != Some("runtime_layout") {
             continue;
         }
         let name = d.get("name").and_then(Value::string).unwrap_or_default();
-        let Some(name) = name.strip_prefix("%Layout:").and_then(|n| n.strip_suffix('%')) else {
+        let Some(name) = name
+            .strip_prefix("%Layout:")
+            .and_then(|n| n.strip_suffix('%'))
+        else {
             continue;
         };
-        let variants = storage.get("variants").and_then(Value::array).unwrap_or_default();
+        let variants = storage
+            .get("variants")
+            .and_then(Value::array)
+            .unwrap_or_default();
         let keys = variants
             .first()
             .and_then(|v| v.get("keys"))
             .and_then(Value::array)
             .unwrap_or_default();
-        if variants.iter().any(|v| v.get("keys").and_then(Value::array) != Some(keys)) {
+        if variants
+            .iter()
+            .any(|v| v.get("keys").and_then(Value::array) != Some(keys))
+        {
             // A target-dependent key list cannot be born target-free.
             layouts.insert(name.to_string(), Vec::new());
             continue;
@@ -723,11 +740,16 @@ pub fn resolve_born(declarations: &mut [Value]) -> Result<(), String> {
             Value::Number(n) => n.parse::<u8>().ok(),
             _ => None,
         }) {
-            Some(perry_abi::ATOM_KIND_STRING) => text.map(str::to_string).ok_or("string atom without text".into()),
+            Some(perry_abi::ATOM_KIND_STRING) => text
+                .map(str::to_string)
+                .ok_or("string atom without text".into()),
             Some(perry_abi::ATOM_KIND_PROGRAM_SYMBOL) => {
                 let registered = matches!(atom.get("registered"), Some(Value::Bool(true)));
                 let text = text.ok_or("runtime symbol without description")?;
-                Ok(format!("{}{text}", if registered { "@for:" } else { "@runtime:" }))
+                Ok(format!(
+                    "{}{text}",
+                    if registered { "@for:" } else { "@runtime:" }
+                ))
             }
             Some(perry_abi::ATOM_KIND_WELL_KNOWN_SYMBOL) => {
                 let index = match atom.get("index") {
@@ -755,7 +777,9 @@ pub fn resolve_born(declarations: &mut [Value]) -> Result<(), String> {
             .get(layout)
             .ok_or_else(|| format!("born({layout}) names no runtime layout"))?;
         if keys.is_empty() {
-            return Err(format!("born({layout}): the layout has no target-free key list"));
+            return Err(format!(
+                "born({layout}): the layout has no target-free key list"
+            ));
         }
         let mut fields = Vec::new();
         let mut optional = Vec::new();

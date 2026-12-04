@@ -279,8 +279,11 @@ impl Model {
                         }
                     }
                 }
-                false if d.desc == NO_NODE && self.exact_key_define_holder(t)
-                    && self.const_str_keys(d.key).is_some() => {
+                false
+                    if d.desc == NO_NODE
+                        && self.exact_key_define_holder(t)
+                        && self.const_str_keys(d.key).is_some() =>
+                {
                     for a in self.const_str_keys(d.key).unwrap() {
                         self.ordinary_define_part(d, t, Key::Named(a));
                     }
@@ -388,8 +391,7 @@ impl Model {
     /// every key of the prototype.)
     fn exact_key_define_holder(&self, t: Tok) -> bool {
         self.ordinary_symbol_holder(t)
-            || (!self.unit_mode
-                && matches!(self.toks[t as usize], TokKind::Proto(_)))
+            || (!self.unit_mode && matches!(self.toks[t as usize], TokKind::Proto(_)))
     }
 
     fn ordinary_define_part(&mut self, d: DefineAny, t: Tok, key: Key) {

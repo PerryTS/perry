@@ -11,7 +11,9 @@ impl SlotGuard {
     fn new() -> Self {
         reset_host_realm_pristine_for_test();
         SlotGuard {
-            slots: (0..FAMILIES).map(crate::agent_ptrs::intrinsic_proto).collect(),
+            slots: (0..FAMILIES)
+                .map(crate::agent_ptrs::intrinsic_proto)
+                .collect(),
         }
     }
 }
@@ -51,7 +53,11 @@ unsafe fn thrown_message(exception: f64) -> String {
         return String::new();
     }
     let data = crate::string::string_data(message);
-    String::from_utf8_lossy(std::slice::from_raw_parts(data, (*message).byte_len as usize)).into_owned()
+    String::from_utf8_lossy(std::slice::from_raw_parts(
+        data,
+        (*message).byte_len as usize,
+    ))
+    .into_owned()
 }
 
 /// A program store `obj[key] = value`; the thrown message if refused.
@@ -73,12 +79,24 @@ fn publishing_marks_the_realm_prototypes_and_withdraws_absent_families() {
         let mut words = [0u64; FAMILIES];
         words[BuiltinProto::Object as usize] = word(object);
         words[BuiltinProto::String as usize] = word(string);
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32), 1);
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32),
+            1
+        );
         assert_eq!(host_realm_pristine_state(), 1);
-        assert!(pristine(BuiltinProto::String), "the realm's String.prototype, unmodified");
+        assert!(
+            pristine(BuiltinProto::String),
+            "the realm's String.prototype, unmodified"
+        );
         assert!(pristine(BuiltinProto::Object));
-        assert!(!pristine(BuiltinProto::Map), "a family the host did not supply is withdrawn");
-        assert_eq!(crate::agent_ptrs::intrinsic_proto(BuiltinProto::String as usize), string as *const _);
+        assert!(
+            !pristine(BuiltinProto::Map),
+            "a family the host did not supply is withdrawn"
+        );
+        assert_eq!(
+            crate::agent_ptrs::intrinsic_proto(BuiltinProto::String as usize),
+            string as *const _
+        );
         // DEC 250: the published prototype is a sealed intrinsic like the
         // agent's own. The program's store into an image member is refused
         // before anything changes, so the fact stands.
@@ -87,11 +105,20 @@ fn publishing_marks_the_realm_prototypes_and_withdraws_absent_families() {
             program_store(string, b"k", 7.0),
             Err("Cannot replace built-in member String.prototype.k: built-in objects are read-only in a compiled program (adding a new member is allowed)".into())
         );
-        assert_eq!(crate::object::js_object_get_field_by_name_f64(string, key), 1.0);
-        assert!(pristine(BuiltinProto::String), "a refused write changes nothing");
+        assert_eq!(
+            crate::object::js_object_get_field_by_name_f64(string, key),
+            1.0
+        );
+        assert!(
+            pristine(BuiltinProto::String),
+            "a refused write changes nothing"
+        );
         // An added member is admitted: it withdraws the fact at once.
         assert_eq!(program_store(string, b"p", 7.0), Ok(()));
-        assert!(!pristine(BuiltinProto::String), "the add withdrew the fact at once");
+        assert!(
+            !pristine(BuiltinProto::String),
+            "the add withdrew the fact at once"
+        );
         assert!(pristine(BuiltinProto::Object), "only its own family");
         assert_eq!(program_store(string, b"p", 1.0), Ok(()));
         assert!(!pristine(BuiltinProto::String), "set-only: never reopened");
@@ -113,7 +140,10 @@ fn an_object_prototype_relink_or_write_is_refused_and_constructor_withdraws_stri
         let mut words = [0u64; FAMILIES];
         words[BuiltinProto::Object as usize] = word(object);
         words[BuiltinProto::String as usize] = word(string);
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32), 1);
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32),
+            1
+        );
         assert!(pristine(BuiltinProto::String));
         let thrown = crate::exception::catch_js_throw(|| {
             crate::object::js_object_set_prototype_of(
@@ -126,10 +156,16 @@ fn an_object_prototype_relink_or_write_is_refused_and_constructor_withdraws_stri
             thrown_message(thrown),
             "Cannot change the prototype of built-in String.prototype: built-in objects are read-only in a compiled program"
         );
-        assert!(pristine(BuiltinProto::String), "a refused relink changes nothing");
+        assert!(
+            pristine(BuiltinProto::String),
+            "a refused relink changes nothing"
+        );
         assert_eq!(program_store(object, b"constructor", 1.0), Ok(()));
         assert!(!pristine(BuiltinProto::Object));
-        assert!(!pristine(BuiltinProto::String), "Object.prototype is on every family's chain");
+        assert!(
+            !pristine(BuiltinProto::String),
+            "Object.prototype is on every family's chain"
+        );
         // Object.prototype gains no key, written or not.
         assert_eq!(
             program_store(object, b"charCodeAt", 1.0),
@@ -153,19 +189,33 @@ fn a_second_realm_on_the_thread_withdraws_every_family_for_good() {
         let mut words = [0u64; FAMILIES];
         words[BuiltinProto::Object as usize] = word(realm_proto());
         words[BuiltinProto::String as usize] = word(realm_proto());
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32), 1);
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32),
+            1
+        );
         assert!(pristine(BuiltinProto::String));
         let mut second = [0u64; FAMILIES];
         second[BuiltinProto::Object as usize] = word(realm_proto());
         second[BuiltinProto::String as usize] = word(realm_proto());
-        assert_eq!(perry_host_realm_publish_pristine_v1(second.as_ptr(), FAMILIES as u32), 2);
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(second.as_ptr(), FAMILIES as u32),
+            2
+        );
         assert_eq!(host_realm_pristine_state(), 2);
         for (family, _) in BuiltinProto::ALL {
             assert!(!pristine(family), "{family:?}");
         }
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32), 2, "never reopened");
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32),
+            2,
+            "never reopened"
+        );
         assert!(!pristine(BuiltinProto::String));
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), 3), 0, "wrong family count");
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), 3),
+            0,
+            "wrong family count"
+        );
     }
 }
 
@@ -178,7 +228,10 @@ fn the_host_withdrawal_patches_every_slot() {
         let mut words = [0u64; FAMILIES];
         words[BuiltinProto::Object as usize] = word(realm_proto());
         words[BuiltinProto::String as usize] = word(realm_proto());
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32), 1);
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32),
+            1
+        );
         perry_host_realm_withdraw_pristine_v1();
         assert_eq!(host_realm_pristine_state(), 2);
         assert!(!pristine(BuiltinProto::String));
@@ -207,19 +260,37 @@ fn a_patch_after_a_fast_path_call_is_refused_and_the_next_call_runs_the_builtin(
         let mut words = [0u64; FAMILIES];
         words[BuiltinProto::Object as usize] = object_proto.to_bits();
         words[BuiltinProto::String as usize] = string_proto.to_bits();
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32), 1);
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32),
+            1
+        );
         let abc = scope.root_nanbox_f64(s("abc"));
-        assert!(pristine(BuiltinProto::String), "premise: the fast path is taken");
-        assert_eq!(crate::object::builtin_proto_entries::js_string_m_charCodeAt1(abc.get_nanbox_f64(), 1.0), 98.0);
+        assert!(
+            pristine(BuiltinProto::String),
+            "premise: the fast path is taken"
+        );
+        assert_eq!(
+            crate::object::builtin_proto_entries::js_string_m_charCodeAt1(
+                abc.get_nanbox_f64(),
+                1.0
+            ),
+            98.0
+        );
 
         let proto = (string_proto.to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
         assert_eq!(
             program_store(proto, b"charCodeAt", 1.0),
             Err("Cannot replace built-in member String.prototype.charCodeAt: built-in objects are read-only in a compiled program (adding a new member is allowed)".into())
         );
-        assert!(pristine(BuiltinProto::String), "the refused patch changed nothing");
+        assert!(
+            pristine(BuiltinProto::String),
+            "the refused patch changed nothing"
+        );
         assert_eq!(
-            crate::object::builtin_proto_entries::js_string_m_charCodeAt1(abc.get_nanbox_f64(), 1.0),
+            crate::object::builtin_proto_entries::js_string_m_charCodeAt1(
+                abc.get_nanbox_f64(),
+                1.0
+            ),
             98.0,
             "the next call runs the builtin"
         );
@@ -239,12 +310,20 @@ fn publication_clears_a_shadow_bit_left_by_the_hosts_construction() {
         let object = realm_proto();
         let string = realm_proto();
         crate::object::shadow::set_bit(string);
-        assert!(crate::object::layout_desc::word_is_shadowed((*string).parent_class_id), "premise");
+        assert!(
+            crate::object::layout_desc::word_is_shadowed((*string).parent_class_id),
+            "premise"
+        );
         let mut words = [0u64; FAMILIES];
         words[BuiltinProto::Object as usize] = word(object);
         words[BuiltinProto::String as usize] = word(string);
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32), 1);
-        assert!(!crate::object::layout_desc::word_is_shadowed((*string).parent_class_id));
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32),
+            1
+        );
+        assert!(!crate::object::layout_desc::word_is_shadowed(
+            (*string).parent_class_id
+        ));
         assert!(pristine(BuiltinProto::String));
     }
 }
@@ -258,14 +337,27 @@ fn an_ecma262_only_realm_publishes_its_families_and_withdraws_the_rest() {
         let string = realm_proto();
         let mut words = [0u64; BuiltinProto::REALM_INTRINSICS];
         words[BuiltinProto::String as usize] = word(string);
-        assert_eq!(perry_host_realm_publish_pristine_v1(words.as_ptr(), 0), 0, "invalid count");
+        assert_eq!(
+            perry_host_realm_publish_pristine_v1(words.as_ptr(), 0),
+            0,
+            "invalid count"
+        );
         assert_eq!(host_realm_pristine_state(), 0);
         assert_eq!(
-            perry_host_realm_publish_pristine_v1(words.as_ptr(), BuiltinProto::REALM_INTRINSICS as u32),
+            perry_host_realm_publish_pristine_v1(
+                words.as_ptr(),
+                BuiltinProto::REALM_INTRINSICS as u32
+            ),
             1
         );
         assert!(pristine(BuiltinProto::String));
-        assert!(!pristine(BuiltinProto::Buffer), "a family past count is withdrawn");
-        assert_eq!(crate::agent_ptrs::intrinsic_proto(BuiltinProto::String as usize), string as *const _);
+        assert!(
+            !pristine(BuiltinProto::Buffer),
+            "a family past count is withdrawn"
+        );
+        assert_eq!(
+            crate::agent_ptrs::intrinsic_proto(BuiltinProto::String as usize),
+            string as *const _
+        );
     }
 }

@@ -313,7 +313,8 @@ pub(super) fn configure(obj: *mut ObjectHeader, options: f64) {
 
 /// The own instance methods (name, info, length). Their infos are the exact
 /// records a native host authenticates (`intl::host_auth`).
-pub(crate) fn instance_methods() -> [(&'static str, *const crate::closure::JsFunctionInfo, u32); 3] {
+pub(crate) fn instance_methods() -> [(&'static str, *const crate::closure::JsFunctionInfo, u32); 3]
+{
     [
         ("format", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)), 1),
         ("formatToParts", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)), 1),

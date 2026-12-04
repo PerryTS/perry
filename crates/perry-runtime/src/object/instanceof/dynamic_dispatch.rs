@@ -249,7 +249,8 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
                 if let Some(Some(prototype)) =
                     unsafe { crate::closure::shape::closure_own_prototype_by_shape(closure) }
                 {
-                    if let Some(matches) = terminal_prototype_matches_id(terminal, prototype, value) {
+                    if let Some(matches) = terminal_prototype_matches_id(terminal, prototype, value)
+                    {
                         return f64::from_bits(if matches {
                             crate::value::TAG_TRUE
                         } else {

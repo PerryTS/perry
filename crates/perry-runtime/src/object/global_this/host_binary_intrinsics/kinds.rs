@@ -56,7 +56,11 @@ pub(super) fn factory_identity(kind: u32) -> Option<Identity> {
 
 /// `length` of the kind-3..=14 constructors: DataView 1, typed arrays 3.
 pub(super) fn constructor_length(kind: u32) -> u32 {
-    if kind == DATA_VIEW_FACTORY_KIND { 1 } else { 3 }
+    if kind == DATA_VIEW_FACTORY_KIND {
+        1
+    } else {
+        3
+    }
 }
 
 /// The family of a host-owned byte cell of these kinds, by its type byte:
@@ -64,7 +68,9 @@ pub(super) fn constructor_length(kind: u32) -> u32 {
 /// bytes or view them.
 pub(super) fn owner_family(obj_type: u8) -> Option<u32> {
     match obj_type & !crate::codegen_abi::BYTES_TYPE_VIEW {
-        crate::gc::GC_TYPE_BUFFER_DATA_VIEW if obj_type & crate::codegen_abi::BYTES_TYPE_VIEW != 0 => {
+        crate::gc::GC_TYPE_BUFFER_DATA_VIEW
+            if obj_type & crate::codegen_abi::BYTES_TYPE_VIEW != 0 =>
+        {
             Some(DATA_VIEW_FAMILY)
         }
         brand @ 0x41..=0x4b => Some(TYPED_BRAND_FAMILY_BASE + (brand & 0x1f) as u32),
@@ -81,15 +87,24 @@ pub(super) fn is_constructor_identity(identity: Identity) -> bool {
 /// ToIndex, detach, bounds, alignment, iterable and array-like forms,
 /// BigInt element conversion) and build the byte cell over the actual owner;
 /// OrdinaryCreateFromConstructor then reads the realm prototype.
-pub(super) fn construct(identity: Identity, target: f64, arg: &dyn Fn(usize) -> f64) -> Option<f64> {
+pub(super) fn construct(
+    identity: Identity,
+    target: f64,
+    arg: &dyn Fn(usize) -> f64,
+) -> Option<f64> {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     if identity == Identity::DataView {
         let buffer = scope.root_nanbox_f64(arg(0));
-        let raw =
-            scope.root_nanbox_f64(crate::buffer::js_data_view_new(buffer.get_nanbox_f64(), arg(1), arg(2)));
-        let prototype = scope
-            .root_nanbox_f64(get_prototype_from_constructor(target.get_nanbox_f64(), DATA_VIEW_FAMILY));
+        let raw = scope.root_nanbox_f64(crate::buffer::js_data_view_new(
+            buffer.get_nanbox_f64(),
+            arg(1),
+            arg(2),
+        ));
+        let prototype = scope.root_nanbox_f64(get_prototype_from_constructor(
+            target.get_nanbox_f64(),
+            DATA_VIEW_FAMILY,
+        ));
         // The prototype Get can run author code that detaches the buffer.
         if crate::buffer::is_detached_buffer((buffer.get_nanbox_u64() & POINTER_MASK) as usize) {
             fail(b"Cannot perform Construct on a detached ArrayBuffer")
@@ -122,9 +137,20 @@ pub(super) fn install_accessors(kind: u32, proto: u64, function_proto: u64) {
     let proto = scope.root_nanbox_u64(proto);
     let fp = scope.root_nanbox_u64(function_proto);
     for (name, info) in crate::object::dataview_proto_thunks::native_dataview_accessors() {
-        let getter =
-            scope.root_nanbox_f64(factory_function(&format!("get {name}"), info, 0, false, fp.get_nanbox_u64()));
-        descriptor(proto.get_nanbox_u64(), text(name), getter.get_nanbox_u64(), true, false)
+        let getter = scope.root_nanbox_f64(factory_function(
+            &format!("get {name}"),
+            info,
+            0,
+            false,
+            fp.get_nanbox_u64(),
+        ));
+        descriptor(
+            proto.get_nanbox_u64(),
+            text(name),
+            getter.get_nanbox_u64(),
+            true,
+            false,
+        )
     }
 }
 
@@ -137,19 +163,46 @@ pub(super) fn install_members(kind: u32, ctor: u64, proto: u64, function_proto: 
     let fp = scope.root_nanbox_u64(function_proto);
     if kind == DATA_VIEW_FACTORY_KIND {
         for (name, len, info) in crate::object::dataview_proto_thunks::native_dataview_methods() {
-            let f = scope.root_nanbox_f64(factory_function(name, info, len, false, fp.get_nanbox_u64()));
-            define_data(proto.get_nanbox_u64(), name, f.get_nanbox_u64(), true, false, true)
+            let f = scope.root_nanbox_f64(factory_function(
+                name,
+                info,
+                len,
+                false,
+                fp.get_nanbox_u64(),
+            ));
+            define_data(
+                proto.get_nanbox_u64(),
+                name,
+                f.get_nanbox_u64(),
+                true,
+                false,
+                true,
+            )
         }
         let tag = scope.root_nanbox_f64(text("DataView"));
-        descriptor(proto.get_nanbox_u64(), symbol("toStringTag"), tag.get_nanbox_u64(), false, false);
+        descriptor(
+            proto.get_nanbox_u64(),
+            symbol("toStringTag"),
+            tag.get_nanbox_u64(),
+            false,
+            false,
+        );
         return;
     }
     let Some(brand) = typed_brand_of_factory_kind(kind) else {
         return;
     };
-    let size = crate::typedarray::elem_size_for_kind(crate::byte_cell_support::kind_for_brand(brand));
+    let size =
+        crate::typedarray::elem_size_for_kind(crate::byte_cell_support::kind_for_brand(brand));
     for owner in [&ctor, &proto] {
-        define_data(owner.get_nanbox_u64(), "BYTES_PER_ELEMENT", (size as f64).to_bits(), false, false, false)
+        define_data(
+            owner.get_nanbox_u64(),
+            "BYTES_PER_ELEMENT",
+            (size as f64).to_bits(),
+            false,
+            false,
+            false,
+        )
     }
 }
 
@@ -171,19 +224,31 @@ mod tests {
         for brand in 1u8..=11 {
             let identity = TYPED_BRAND_IDENTITIES[brand as usize - 1];
             assert_eq!(typed_brand_of_identity(identity), Some(brand));
-            assert_eq!(factory_identity(TYPED_BRAND_FACTORY_BASE + brand as u32), Some(identity));
+            assert_eq!(
+                factory_identity(TYPED_BRAND_FACTORY_BASE + brand as u32),
+                Some(identity)
+            );
             assert!(is_constructor_identity(identity));
-            assert!(is_typed_brand_family(TYPED_BRAND_FAMILY_BASE + brand as u32));
+            assert!(is_typed_brand_family(
+                TYPED_BRAND_FAMILY_BASE + brand as u32
+            ));
             let kind = crate::byte_cell_support::kind_for_brand(brand);
             assert_eq!(crate::typedarray::type_for_kind(kind) & 0x1f, brand);
-            assert_eq!(owner_family(crate::typedarray::type_for_kind(kind)), Some(44 + brand as u32));
+            assert_eq!(
+                owner_family(crate::typedarray::type_for_kind(kind)),
+                Some(44 + brand as u32)
+            );
             let expected = match identity {
                 Identity::Uint8ClampedArray | Identity::Int8Array => 1,
                 Identity::Uint16Array | Identity::Int16Array | Identity::Float16Array => 2,
                 Identity::Uint32Array | Identity::Int32Array | Identity::Float32Array => 4,
                 _ => 8,
             };
-            assert_eq!(crate::typedarray::elem_size_for_kind(kind), expected, "{brand}");
+            assert_eq!(
+                crate::typedarray::elem_size_for_kind(kind),
+                expected,
+                "{brand}"
+            );
         }
         assert_eq!(factory_identity(3), Some(Identity::DataView));
         assert_eq!(typed_brand_of_identity(Identity::Uint8Array), None);
@@ -200,12 +265,24 @@ mod tests {
     fn data_view_tables_are_complete_and_pointer_stable() {
         let methods = crate::object::dataview_proto_thunks::native_dataview_methods();
         for suffix in [
-            "Int8", "Uint8", "Int16", "Uint16", "Int32", "Uint32", "Float16", "Float32", "Float64",
-            "BigInt64", "BigUint64",
+            "Int8",
+            "Uint8",
+            "Int16",
+            "Uint16",
+            "Int32",
+            "Uint32",
+            "Float16",
+            "Float32",
+            "Float64",
+            "BigInt64",
+            "BigUint64",
         ] {
             for (prefix, length) in [("get", 1), ("set", 2)] {
                 let name = format!("{prefix}{suffix}");
-                let entry = methods.iter().find(|(n, _, _)| *n == name).expect("method listed");
+                let entry = methods
+                    .iter()
+                    .find(|(n, _, _)| *n == name)
+                    .expect("method listed");
                 assert_eq!(entry.1, length, "{name}.length");
                 assert!(is_method_info(entry.2));
             }

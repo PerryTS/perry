@@ -65,11 +65,18 @@ fn a_computed_key_on_a_wrapper_reads_its_realm_chain() {
 fn object_of_a_primitive_is_a_wrapper_of_its_kind() {
     let recv = |w: &str| site(&read(w, ""), "probe").receivers.clone();
     let num = recv("Object(1)");
-    assert!(num.iter().any(|r| r.contains("Number.prototype.")), "{num:?}");
-    assert!(!num.iter().any(|r| r.contains("String.prototype.")), "{num:?}");
+    assert!(
+        num.iter().any(|r| r.contains("Number.prototype.")),
+        "{num:?}"
+    );
+    assert!(
+        !num.iter().any(|r| r.contains("String.prototype.")),
+        "{num:?}"
+    );
     let nul = recv("Object(null)");
     assert!(
-        !nul.iter().any(|r| r.contains("Number.prototype.") || r.contains("String.prototype.")),
+        !nul.iter()
+            .any(|r| r.contains("Number.prototype.") || r.contains("String.prototype.")),
         "{nul:?}"
     );
 }

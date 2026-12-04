@@ -174,8 +174,8 @@ mod tests_wtf8_collation;
 
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
-pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub(crate) use alloc::addref_heap_string_bits;
+pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub use alloc::{
     js_string_addref, js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
     js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,

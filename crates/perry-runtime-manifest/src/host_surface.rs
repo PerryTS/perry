@@ -461,7 +461,9 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 .chain(reject.to_mut().iter_mut())
                 .for_each(|v| operand(v, q)),
             RealmOperand::Native(path) | RealmOperand::Namespace(path) => name(path, q),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slot(of, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
                 elems.to_mut().iter_mut().for_each(|s| slot(s, q));
@@ -488,7 +490,9 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)
             | RealmEffect::Identity(s) => slot(s, q),
-            RealmEffect::Calls { callee, this, args, .. } => {
+            RealmEffect::Calls {
+                callee, this, args, ..
+            } => {
                 slot(callee, q);
                 operand(this, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));

@@ -655,9 +655,7 @@ pub(crate) fn creation_realm_object_prototype(owner: usize) -> Option<usize> {
 
 #[inline(never)]
 fn creation_realm_object_prototype_called(owner: usize) -> Option<usize> {
-    if owner == 0
-        || PROTOTYPE_PROVIDER.load(Ordering::Acquire).is_null()
-    {
+    if owner == 0 || PROTOTYPE_PROVIDER.load(Ordering::Acquire).is_null() {
         return None;
     }
     let value = intrinsic_default_prototype(crate::value::js_nanbox_pointer(owner as i64), 0)?;

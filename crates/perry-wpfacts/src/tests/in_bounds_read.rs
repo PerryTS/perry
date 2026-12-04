@@ -242,7 +242,11 @@ fn a_later_shrink_by_any_route_withdraws_the_read() {
             "function cut(a: number[]): void { a.length = 0; }\nfunction run(",
         );
         // `external` (undeclared) is the unseen module's code.
-        let src = if after.starts_with("external(") { super::unseen(&src) } else { src };
+        let src = if after.starts_with("external(") {
+            super::unseen(&src)
+        } else {
+            src
+        };
         let d = dump(&src);
         assert_eq!(reads(&d), (0, 0, 1), "{name}\n{d}");
         assert!(!sink_is_int(&d), "{name}\n{d}");

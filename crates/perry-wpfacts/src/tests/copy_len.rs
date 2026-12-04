@@ -61,7 +61,12 @@ fn a_read_at_the_copied_length_keeps_undefined() {
 /// element.
 #[test]
 fn the_negative_control_copies_one_more_index() {
-    reads(&facts_with(&past_the_end(), sabotage("copylen")), "a", "A", false);
+    reads(
+        &facts_with(&past_the_end(), sabotage("copylen")),
+        "a",
+        "A",
+        false,
+    );
 }
 
 /// The source grew before the copy: the copy's length is at least the
@@ -115,7 +120,12 @@ fn a_map_keeps_its_source_holes() {
 /// Negative control `copyholes`: the result takes none of the holes.
 #[test]
 fn the_negative_control_drops_the_source_holes() {
-    reads(&facts_with(&holes(), sabotage("copyholes")), "b", "B", false);
+    reads(
+        &facts_with(&holes(), sabotage("copyholes")),
+        "b",
+        "B",
+        false,
+    );
 }
 
 /// The binding `name` of a program that grows its source after the copy:

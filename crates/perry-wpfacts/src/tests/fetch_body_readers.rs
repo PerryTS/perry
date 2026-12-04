@@ -41,7 +41,14 @@ const BOX: &str = "class Box { v = 2; get() { return this.v; } }\nconst box = ne
 
 /// Every body method the HIR folds on a Response.
 const METHODS: [&str; 8] = [
-    "arrayBuffer", "text", "json", "blob", "bytes", "formData", "clone", "textStream",
+    "arrayBuffer",
+    "text",
+    "json",
+    "blob",
+    "bytes",
+    "formData",
+    "clone",
+    "textStream",
 ];
 
 /// Responses the HIR knows: a constructed one and the result of the folded
@@ -58,7 +65,11 @@ fn body_method_receiver_does_not_escape() {
                 "{BOX}const r = {mk};\n(r as any).k = box;\nconst v: any = r.{m}();\nconsole.log(v);\nbox.get();\n"
             ));
             let v = calls(&pf, "get");
-            assert!(mono(&v), "{mk}.{m}(): box.get() stays Box::get: {v:?}\n{}", pf.dump_text());
+            assert!(
+                mono(&v),
+                "{mk}.{m}(): box.get() stays Box::get: {v:?}\n{}",
+                pf.dump_text()
+            );
         }
     }
 }
@@ -75,7 +86,13 @@ fn body_method_result_per_declaration() {
             let rs = reads(&pf, "q");
             assert!(!rs.is_empty(), "{mk}.{m}(): no read of q");
             for s in rs {
-                assert!(!s.top, "{mk}.{m}(): {:?} top={}\n{}", s.receivers, s.top, pf.dump_text());
+                assert!(
+                    !s.top,
+                    "{mk}.{m}(): {:?} top={}\n{}",
+                    s.receivers,
+                    s.top,
+                    pf.dump_text()
+                );
             }
         }
     }
@@ -92,7 +109,13 @@ fn fetched_array_buffer_into_buffer() {
         let rs = reads(&pf, key);
         assert!(!rs.is_empty(), "no read of {key}");
         for s in rs {
-            assert!(!s.top, "{key}: {:?} top={}\n{}", s.receivers, s.top, pf.dump_text());
+            assert!(
+                !s.top,
+                "{key}: {:?} top={}\n{}",
+                s.receivers,
+                s.top,
+                pf.dump_text()
+            );
         }
     }
 }

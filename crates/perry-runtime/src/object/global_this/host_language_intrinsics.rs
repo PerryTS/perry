@@ -469,7 +469,9 @@ pub extern "C" fn perry_host_language_intrinsic_new_v1(
             2 => Identity::Date,
             3 => Identity::Number,
             5 => Identity::Proxy,
-            _ => kinds::identity(kind).unwrap_or_else(|| fail(b"Unknown native language intrinsic")),
+            _ => {
+                kinds::identity(kind).unwrap_or_else(|| fail(b"Unknown native language intrinsic"))
+            }
         };
         let constructor = scope.root_nanbox_f64(boxed(
             global_this_tables::alloc_builtin_constructor(identity),
@@ -964,23 +966,51 @@ fn number_statics() -> [Spec; 6] {
 fn global_function_specs() -> [Spec; 8] {
     use super::builtin_thunks::*;
     [
-        ("isNaN", unsafe { &*crate::fn_info!(global_this_is_nan_thunk, 1; with_flags(METHOD)) }, 1),
-        ("isFinite", unsafe { &*crate::fn_info!(global_this_is_finite_thunk, 1; with_flags(METHOD)) }, 1),
-        ("encodeURI", unsafe { &*crate::fn_info!(global_this_encode_uri_thunk, 1; with_flags(METHOD)) }, 1),
-        ("decodeURI", unsafe { &*crate::fn_info!(global_this_decode_uri_thunk, 1; with_flags(METHOD)) }, 1),
+        (
+            "isNaN",
+            unsafe { &*crate::fn_info!(global_this_is_nan_thunk, 1; with_flags(METHOD)) },
+            1,
+        ),
+        (
+            "isFinite",
+            unsafe { &*crate::fn_info!(global_this_is_finite_thunk, 1; with_flags(METHOD)) },
+            1,
+        ),
+        (
+            "encodeURI",
+            unsafe { &*crate::fn_info!(global_this_encode_uri_thunk, 1; with_flags(METHOD)) },
+            1,
+        ),
+        (
+            "decodeURI",
+            unsafe { &*crate::fn_info!(global_this_decode_uri_thunk, 1; with_flags(METHOD)) },
+            1,
+        ),
         (
             "encodeURIComponent",
-            unsafe { &*crate::fn_info!(global_this_encode_uri_component_thunk, 1; with_flags(METHOD)) },
+            unsafe {
+                &*crate::fn_info!(global_this_encode_uri_component_thunk, 1; with_flags(METHOD))
+            },
             1,
         ),
         (
             "decodeURIComponent",
-            unsafe { &*crate::fn_info!(global_this_decode_uri_component_thunk, 1; with_flags(METHOD)) },
+            unsafe {
+                &*crate::fn_info!(global_this_decode_uri_component_thunk, 1; with_flags(METHOD))
+            },
             1,
         ),
         // Annex B.
-        ("escape", unsafe { &*crate::fn_info!(global_this_escape_thunk, 1; with_flags(METHOD)) }, 1),
-        ("unescape", unsafe { &*crate::fn_info!(global_this_unescape_thunk, 1; with_flags(METHOD)) }, 1),
+        (
+            "escape",
+            unsafe { &*crate::fn_info!(global_this_escape_thunk, 1; with_flags(METHOD)) },
+            1,
+        ),
+        (
+            "unescape",
+            unsafe { &*crate::fn_info!(global_this_unescape_thunk, 1; with_flags(METHOD)) },
+            1,
+        ),
     ]
 }
 
@@ -1000,7 +1030,11 @@ pub extern "C" fn perry_host_global_functions_install_v1(
         let function_proto = scope.root_nanbox_u64(function_proto);
         let number = scope.root_nanbox_u64(number_constructor);
         for spec in global_function_specs() {
-            method(global.get_nanbox_u64(), function_proto.get_nanbox_u64(), spec);
+            method(
+                global.get_nanbox_u64(),
+                function_proto.get_nanbox_u64(),
+                spec,
+            );
         }
         kinds::install_window_globals(global.get_nanbox_u64(), function_proto.get_nanbox_u64());
         for name in ["parseFloat", "parseInt"] {
@@ -1009,7 +1043,14 @@ pub extern "C" fn perry_host_global_functions_install_v1(
                 crate::builtins::arithmetic::js_value_is_object(value.get_nanbox_f64()),
                 "Number.{name} is missing"
             );
-            define_data(global.get_nanbox_u64(), name, value.get_nanbox_u64(), true, false, true);
+            define_data(
+                global.get_nanbox_u64(),
+                name,
+                value.get_nanbox_u64(),
+                true,
+                false,
+                true,
+            );
         }
         undefined()
     }))

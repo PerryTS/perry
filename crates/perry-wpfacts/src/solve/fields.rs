@@ -514,7 +514,15 @@ impl Model {
 
     /// The program-owned own keys of source `s` a copy into `d` takes
     /// (`spread_into`; `fa_d`: `d`'s any-key field), now and later.
-    fn spread_fields(&mut self, s: Tok, d: Tok, site: SiteId, fa_d: NodeId, px: bool, opaque: bool) {
+    fn spread_fields(
+        &mut self,
+        s: Tok,
+        d: Tok,
+        site: SiteId,
+        fa_d: NodeId,
+        px: bool,
+        opaque: bool,
+    ) {
         self.spread_to.entry(s).or_default().push((d, site));
         for a in self.field_keys.get(&s).cloned().unwrap_or_default() {
             if self.is_private_atom(a) || builtins::is_internal_key(&self.atoms[a as usize]) {

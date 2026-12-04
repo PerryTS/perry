@@ -1959,7 +1959,9 @@ pub(crate) use stack_frames::{
 mod subclass_stack;
 pub use subclass_stack::js_error_subclass_capture_stack;
 #[cfg(feature = "native-host-objects")]
-pub(crate) use {capture_stack::is_stack_accessor_closure, subclass_stack::is_subclass_stack_accessor_closure};
+pub(crate) use {
+    capture_stack::is_stack_accessor_closure, subclass_stack::is_subclass_stack_accessor_closure,
+};
 
 #[cfg(test)]
 #[path = "error_tostring_tests.rs"]

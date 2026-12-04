@@ -65,7 +65,10 @@ fn bufcall_result_is_a_buffer_view() {
 /// through `globalThis`), makes no unknown value.
 #[test]
 fn bufcall_statics_on_the_value() {
-    for root in ["const B: any = Buffer;\n", "const B: any = (globalThis as any).Buffer;\n"] {
+    for root in [
+        "const B: any = Buffer;\n",
+        "const B: any = (globalThis as any).Buffer;\n",
+    ] {
         clean(&format!(
             "{root}const a: any = B.alloc(4, 1);\n\
              const u: any = B.allocUnsafe(4);\n\
@@ -136,7 +139,13 @@ fn kind_of(pf: &ProgramFacts, f: &str) -> String {
         .lines()
         .find(|l| l.contains(&format!(" F {f} ")))
         .unwrap_or_else(|| panic!("no field {f}\n{d}"));
-    l.split(" kind=").nth(1).unwrap().split(' ').next().unwrap().to_string()
+    l.split(" kind=")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string()
 }
 
 /// `Buffer.from` read on the value of `Buffer` is its own static alone

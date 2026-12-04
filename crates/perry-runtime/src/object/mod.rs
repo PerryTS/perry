@@ -128,8 +128,8 @@ mod constfn_key_add;
 pub(crate) mod field_rep;
 pub(crate) mod field_rep_store;
 pub(crate) mod key_attrs;
-pub mod slot_value;
 pub(crate) mod key_view;
+pub mod slot_value;
 pub(crate) use census::object_tables_census;
 #[cfg(test)]
 mod bound_method_receiver_tests;
@@ -174,9 +174,9 @@ pub(crate) use global_this::{
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
+mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
-mod builtin_proto_entries;
 pub(crate) mod chain_desc;
 pub mod handle_expando;
 pub(crate) mod http_handle_prototype;

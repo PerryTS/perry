@@ -102,7 +102,8 @@ unsafe fn publish_one(family: usize, bits: u64) {
             crate::agent_ptrs::publish_intrinsic_proto(family, proto);
         }
         crate::gc::GC_TYPE_ARRAY => {
-            let bag = crate::array::array_property_bag_ensure(addr as *mut crate::array::ArrayHeader);
+            let bag =
+                crate::array::array_property_bag_ensure(addr as *mut crate::array::ArrayHeader);
             if bag.is_null() {
                 crate::agent_ptrs::publish_patched_intrinsic(family);
             } else if crate::object::overflow::has_overflow(bag) {
@@ -129,7 +130,10 @@ unsafe fn publish_one(family: usize, bits: u64) {
 /// `protos` points at `count` words; each non-zero word is a live value of
 /// this thread's heap. Called before any author code of the realm runs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn perry_host_realm_publish_pristine_v1(protos: *const u64, count: u32) -> u32 {
+pub unsafe extern "C" fn perry_host_realm_publish_pristine_v1(
+    protos: *const u64,
+    count: u32,
+) -> u32 {
     let count = count as usize;
     if protos.is_null() || (count != FAMILIES && count != BuiltinProto::REALM_INTRINSICS) {
         return 0;
@@ -217,9 +221,12 @@ unsafe fn bind_thread_realm_cells(words: &[u64]) -> u8 {
     {
         return 0;
     }
-    crate::object::OBJECT_INTRINSIC_PTR
-        .store((ctor & POINTER_MASK) as i64, std::sync::atomic::Ordering::Release);
-    crate::object::OBJECT_INTRINSIC_PROTO_PTR.store(proto as i64, std::sync::atomic::Ordering::Release);
+    crate::object::OBJECT_INTRINSIC_PTR.store(
+        (ctor & POINTER_MASK) as i64,
+        std::sync::atomic::Ordering::Release,
+    );
+    crate::object::OBJECT_INTRINSIC_PROTO_PTR
+        .store(proto as i64, std::sync::atomic::Ordering::Release);
     crate::array::note_object_prototype_intrinsic(proto);
     let array = word(BuiltinProto::Array);
     let array_addr = (array & POINTER_MASK) as usize;

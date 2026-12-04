@@ -50,6 +50,8 @@ pub(crate) mod browser_constructor;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_array_intrinsics;
 #[cfg(feature = "native-host-objects")]
+pub(crate) mod host_atomics_intrinsics;
+#[cfg(feature = "native-host-objects")]
 pub(crate) mod host_binary_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_collection_intrinsics;
@@ -58,15 +60,17 @@ pub(crate) mod host_core_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_error_intrinsics;
 #[cfg(feature = "native-host-objects")]
+pub(crate) mod host_finalization_registry;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_kind_intrinsics;
+#[cfg(feature = "native-host-objects")]
 pub(crate) mod host_function_source;
-#[cfg(feature = "native-host-objects")]
-pub(crate) mod host_language_intrinsics;
-#[cfg(feature = "native-host-objects")]
-pub(crate) mod host_atomics_intrinsics;
+#[cfg(all(feature = "native-host-objects", feature = "intl-namespace"))]
+pub(crate) mod host_intl_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_iterator_intrinsics;
 #[cfg(feature = "native-host-objects")]
-pub(crate) mod host_finalization_registry;
+pub(crate) mod host_language_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_promise_intrinsics;
 #[cfg(feature = "native-host-objects")]
@@ -77,10 +81,6 @@ pub(crate) mod host_regexp_intrinsics;
 pub(crate) mod host_string_intrinsics;
 mod object_intrinsic;
 pub(super) mod phase_rows;
-#[cfg(feature = "native-host-objects")]
-pub(crate) mod host_function_kind_intrinsics;
-#[cfg(all(feature = "native-host-objects", feature = "intl-namespace"))]
-pub(crate) mod host_intl_intrinsics;
 mod populate;
 pub(crate) use populate::learn_prototype_lanes;
 mod proto_methods;
@@ -253,4 +253,3 @@ pub(crate) fn global_name_key(name: impl AsRef<[u8]>) -> *mut crate::StringHeade
 }
 #[cfg(feature = "native-host-objects")]
 pub(crate) use array_error::native_function_proto_intrinsic;
-

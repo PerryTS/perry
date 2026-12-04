@@ -20,6 +20,9 @@ fn persistent_symbols_are_the_process_lifetime_ones() {
         perry_host_symbol_is_persistent_v1(crate::value::POINTER_TAG | 0x1234_5678_9abc),
         0
     );
-    assert_eq!(perry_host_symbol_is_persistent_v1(crate::value::TAG_NULL), 0);
+    assert_eq!(
+        perry_host_symbol_is_persistent_v1(crate::value::TAG_NULL),
+        0
+    );
     assert_eq!(perry_host_symbol_is_persistent_v1(1.5f64.to_bits()), 0);
 }

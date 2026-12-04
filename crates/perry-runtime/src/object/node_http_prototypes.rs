@@ -399,7 +399,10 @@ fn pending_data_nop() -> f64 {
     f64::from_bits(unsafe { (*meta).native_state })
 }
 
-pub(crate) extern "C" fn http_nop_thunk(_c: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+pub(crate) extern "C" fn http_nop_thunk(
+    _c: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
     undefined()
 }
 
@@ -1169,8 +1172,16 @@ unsafe fn incoming_init(
     put!(HI_ATOM_HTTP_VERSION_MINOR, b"httpVersionMinor", minor);
     put!(HI_ATOM_HTTP_VERSION, b"httpVersion", version);
     put!(HI_ATOM_COMPLETE, b"complete", f());
-    put!(HI_ATOM_RAW_HEADERS, b"rawHeaders", Obj::of(raw_headers.get_nanbox_f64()));
-    put!(HI_ATOM_RAW_TRAILERS, b"rawTrailers", Obj::of(raw_trailers.get_nanbox_f64()));
+    put!(
+        HI_ATOM_RAW_HEADERS,
+        b"rawHeaders",
+        Obj::of(raw_headers.get_nanbox_f64())
+    );
+    put!(
+        HI_ATOM_RAW_TRAILERS,
+        b"rawTrailers",
+        Obj::of(raw_trailers.get_nanbox_f64())
+    );
     put!(HI_ATOM_JOIN_DUPLICATE_HEADERS, b"joinDuplicateHeaders", f());
     put!(HI_ATOM_ABORTED, b"aborted", f());
     put!(HI_ATOM_UPGRADE, b"upgrade", Or::A(Null));
@@ -1285,7 +1296,11 @@ pub unsafe extern "C" fn js_node_http_response_set_status(response: f64, code: f
     use crate::object::runtime_layouts::SERVER_RESPONSE as sr;
     let scope = crate::gc::RuntimeHandleScope::new();
     let response = scope.root_nanbox_f64(response);
-    response_set::<sr::NP_ATOM_STATUS_MESSAGE>(response.get_nanbox_f64(), b"statusMessage", Str::of(message));
+    response_set::<sr::NP_ATOM_STATUS_MESSAGE>(
+        response.get_nanbox_f64(),
+        b"statusMessage",
+        Str::of(message),
+    );
     response_set::<sr::NP_ATOM_STATUS_CODE>(response.get_nanbox_f64(), b"statusCode", Num(code));
 }
 
@@ -1328,7 +1343,11 @@ pub unsafe extern "C" fn js_node_http_response_mark_ended(response: f64) {
     use crate::object::runtime_layouts::SERVER_RESPONSE as sr;
     let scope = crate::gc::RuntimeHandleScope::new();
     let response = scope.root_nanbox_f64(response);
-    response_set::<sr::HI_ATOM_U_HEADER_SENT>(response.get_nanbox_f64(), b"_headerSent", Bool(true));
+    response_set::<sr::HI_ATOM_U_HEADER_SENT>(
+        response.get_nanbox_f64(),
+        b"_headerSent",
+        Bool(true),
+    );
     response_set::<sr::HI_ATOM_FINISHED>(response.get_nanbox_f64(), b"finished", Bool(true));
 }
 
@@ -1370,7 +1389,11 @@ pub unsafe extern "C" fn js_node_http_response_set_max_requests_per_socket(respo
     if !JSValue::from_bits(n.to_bits()).is_number() {
         return;
     }
-    response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(response, b"_maxRequestsPerSocket", Num(n));
+    response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(
+        response,
+        b"_maxRequestsPerSocket",
+        Num(n),
+    );
 }
 
 /// [`js_node_http_server_response_init`] with `req`, and its
@@ -1493,16 +1516,28 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     let output = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::array::js_array_alloc(0) as i64,
     ));
-    put!(HI_ATOM_OUTPUT_DATA, b"outputData", Obj::of(output.get_nanbox_f64()));
+    put!(
+        HI_ATOM_OUTPUT_DATA,
+        b"outputData",
+        Obj::of(output.get_nanbox_f64())
+    );
     put!(HI_ATOM_OUTPUT_SIZE, b"outputSize", Num(0.0));
     put!(NP_ATOM_WRITABLE, b"writable", t());
     put!(NP_ATOM_DESTROYED, b"destroyed", f());
     put!(HI_ATOM_U_LAST, b"_last", f());
     put!(HI_ATOM_CHUNKED_ENCODING, b"chunkedEncoding", f());
     put!(HI_ATOM_SHOULD_KEEP_ALIVE, b"shouldKeepAlive", t());
-    put!(HI_ATOM_MAX_REQUESTS_ON_CONNECTION_REACHED, b"maxRequestsOnConnectionReached", f());
+    put!(
+        HI_ATOM_MAX_REQUESTS_ON_CONNECTION_REACHED,
+        b"maxRequestsOnConnectionReached",
+        f()
+    );
     put!(HI_ATOM_U_DEFAULT_KEEP_ALIVE, b"_defaultKeepAlive", t());
-    put!(HI_ATOM_USE_CHUNKED_ENCODING_BY_DEFAULT, b"useChunkedEncodingByDefault", t());
+    put!(
+        HI_ATOM_USE_CHUNKED_ENCODING_BY_DEFAULT,
+        b"useChunkedEncodingByDefault",
+        t()
+    );
     put!(HI_ATOM_SEND_DATE, b"sendDate", f());
     put!(HI_ATOM_U_REMOVED_CONNECTION, b"_removedConnection", f());
     put!(HI_ATOM_U_REMOVED_CONT_LEN, b"_removedContLen", f());
@@ -1518,7 +1553,11 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     put!(HI_ATOM_U_HEADER, b"_header", Or::A(Null));
     put!(HI_ATOM_U_KEEP_ALIVE_TIMEOUT, b"_keepAliveTimeout", Num(0.0));
     let nop = scope.root_nanbox_f64(pending_data_nop());
-    put!(HI_ATOM_U_ON_PENDING_DATA, b"_onPendingData", Obj::of(nop.get_nanbox_f64()));
+    put!(
+        HI_ATOM_U_ON_PENDING_DATA,
+        b"_onPendingData",
+        Obj::of(nop.get_nanbox_f64())
+    );
     let Some(req) = req else {
         return;
     };
@@ -1563,7 +1602,11 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
                 .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                 .any(|word| word == "chunked")
         });
-        put!(HI_ATOM_USE_CHUNKED_ENCODING_BY_DEFAULT, b"useChunkedEncodingByDefault", Bool(chunked));
+        put!(
+            HI_ATOM_USE_CHUNKED_ENCODING_BY_DEFAULT,
+            b"useChunkedEncodingByDefault",
+            Bool(chunked)
+        );
         put!(HI_ATOM_SHOULD_KEEP_ALIVE, b"shouldKeepAlive", f());
     }
 }
@@ -1690,7 +1733,11 @@ pub unsafe extern "C" fn js_node_http_incoming_message_birth(
     let o = obj.get_nanbox_f64();
     incoming_set::<im::HI_ATOM_HTTP_VERSION_MAJOR>(o, b"httpVersionMajor", Or::A(Num(major)));
     incoming_set::<im::HI_ATOM_HTTP_VERSION_MINOR>(o, b"httpVersionMinor", Or::A(Num(minor)));
-    incoming_set::<im::HI_ATOM_HTTP_VERSION>(o, b"httpVersion", Or::A(Str::of(version.get_nanbox_f64())));
+    incoming_set::<im::HI_ATOM_HTTP_VERSION>(
+        o,
+        b"httpVersion",
+        Or::A(Str::of(version.get_nanbox_f64())),
+    );
     incoming_set::<im::HI_ATOM_URL>(o, b"url", Str::of(url.get_nanbox_f64()));
     incoming_set::<im::HI_ATOM_METHOD>(o, b"method", Or::A(Str::of(method.get_nanbox_f64())));
     if count > 0.0 {
@@ -1753,7 +1800,9 @@ fn message_signal(receiver: f64) -> f64 {
             incoming_set::<im::NP_SYMBOL_K_ABORT_CONTROLLER>(this.get_nanbox_f64(), b"", v);
         } else {
             let key = layouts::runtime_symbol_value(&layouts::NP_SYMBOL_K_ABORT_CONTROLLER);
-            unsafe { crate::symbol::js_object_set_symbol_property(this.get_nanbox_f64(), key, v.bits()) };
+            unsafe {
+                crate::symbol::js_object_set_symbol_property(this.get_nanbox_f64(), key, v.bits())
+            };
         }
         controller = c.get_nanbox_f64();
     }

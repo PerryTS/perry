@@ -549,7 +549,9 @@ pub(crate) unsafe fn runtime_symbol_of_atom(
 /// (`None` before its first use: no object can list it yet).
 pub(crate) fn bound_runtime_symbol(atom: &'static StaticAtom) -> Option<usize> {
     let n = atom.index as usize;
-    let bound = RUNTIME_SYMBOLS.get(n)?.load(std::sync::atomic::Ordering::Acquire);
+    let bound = RUNTIME_SYMBOLS
+        .get(n)?
+        .load(std::sync::atomic::Ordering::Acquire);
     (bound != 0).then_some(bound)
 }
 

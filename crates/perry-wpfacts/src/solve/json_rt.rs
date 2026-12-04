@@ -126,7 +126,15 @@ impl Model {
             },
         );
         let dst = self.node_l("message-clone");
-        self.cons(src, Cons::JsonCopy { dst, site, arr, at: JSON_AT_ROOT });
+        self.cons(
+            src,
+            Cons::JsonCopy {
+                dst,
+                site,
+                arr,
+                at: JSON_AT_ROOT,
+            },
+        );
         dst
     }
 

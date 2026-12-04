@@ -115,7 +115,9 @@ pub mod alloc_census;
 pub unsafe extern "C" fn perry_alloc_census_dump_v1(label: *const u8, len: usize) -> u32 {
     #[cfg(feature = "alloc-census")]
     {
-        let label = if label.is_null() { "" } else {
+        let label = if label.is_null() {
+            ""
+        } else {
             std::str::from_utf8(std::slice::from_raw_parts(label, len)).unwrap_or("")
         };
         alloc_census::alloc_census_dump(label);

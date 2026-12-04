@@ -337,7 +337,13 @@ pub extern "C" fn perry_host_finalization_registry_cleanup_v1(registry: u64) -> 
     field(r, F_CLEANUP).to_bits()
 }
 
-extern "C" fn register_thunk(_c: *const ClosureHeader, this: JsThis, target: f64, held: f64, token: f64) -> f64 {
+extern "C" fn register_thunk(
+    _c: *const ClosureHeader,
+    this: JsThis,
+    target: f64,
+    held: f64,
+    token: f64,
+) -> f64 {
     finalization_registry_register(this.as_f64(), target, held, token)
 }
 extern "C" fn unregister_thunk(_c: *const ClosureHeader, this: JsThis, token: f64) -> f64 {

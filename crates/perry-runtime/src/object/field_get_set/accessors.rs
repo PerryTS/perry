@@ -388,7 +388,9 @@ unsafe fn default_object_prototype_property_value(
     // host with that realm: nothing to bootstrap.
     #[cfg(feature = "native-host-objects")]
     if let Some(proto_addr) =
-        crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(receiver_addr)
+        crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(
+            receiver_addr,
+        )
     {
         if proto_addr == 0 {
             return None;

@@ -15,8 +15,8 @@
 
 use super::generator::*;
 use super::generator_state::{
-    birth_prototype_holder, classify_prototype, default_prototype_bits, owner_ptr, record_birth_shape,
-    shape_held_birth_shape_for, Holder, PROTO_SLOT, STATE_READ,
+    birth_prototype_holder, classify_prototype, default_prototype_bits, owner_ptr,
+    record_birth_shape, shape_held_birth_shape_for, Holder, PROTO_SLOT, STATE_READ,
 };
 use super::*;
 use crate::closure::{js_closure_alloc, ClosureHeader};

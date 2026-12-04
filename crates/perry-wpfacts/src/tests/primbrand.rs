@@ -62,7 +62,10 @@ fn a_regexp_or_collection_member_on_a_primitive_sinks_no_argument() {
         let src = case(f, this);
         let pf = facts(&src);
         if !proven(&pf, &src, "// SITE", "x") {
-            open.push(format!("{f} on {this}: {}", verdicts(&pf, &src, "// SITE", "x")));
+            open.push(format!(
+                "{f} on {this}: {}",
+                verdicts(&pf, &src, "// SITE", "x")
+            ));
         }
     }
     assert!(open.is_empty(), "{open:#?}");

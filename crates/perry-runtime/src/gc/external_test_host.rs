@@ -84,7 +84,10 @@ pub(crate) fn install_test_host() {
         transfer: Some(transfer),
         identity: Some(identity),
     };
-    assert_eq!(unsafe { array_growth::perry_gc_set_host_array_growth_v1(&growth) }, 1);
+    assert_eq!(
+        unsafe { array_growth::perry_gc_set_host_array_growth_v1(&growth) },
+        1
+    );
     let bytes = HostExternalBytesV1 {
         version: 1,
         size: std::mem::size_of::<HostExternalBytesV1>() as u32,

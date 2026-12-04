@@ -32,8 +32,26 @@ const F1: &str = r#"
 #[test]
 fn incoming_message_keys_have_their_slot_types() {
     let pf = facts(F1);
-    show(&pf, &["url", "method", "rawHeaders", "length", "socket", "tag", "httpVersionMajor"]);
-    for k in ["url", "method", "rawHeaders", "socket", "httpVersionMajor", "tag"] {
+    show(
+        &pf,
+        &[
+            "url",
+            "method",
+            "rawHeaders",
+            "length",
+            "socket",
+            "tag",
+            "httpVersionMajor",
+        ],
+    );
+    for k in [
+        "url",
+        "method",
+        "rawHeaders",
+        "socket",
+        "httpVersionMajor",
+        "tag",
+    ] {
         assert!(!site(&pf, k).top, "{k} is unknown\n{}", pf.dump_text());
     }
     // `url.length`: the receiver is a string and nothing else.
@@ -50,7 +68,10 @@ fn incoming_message_keys_have_their_slot_types() {
     );
     // `socket.tag`: the argument's class.
     assert!(
-        site(&pf, "tag").receivers.iter().any(|r| r.contains("Sock")),
+        site(&pf, "tag")
+            .receivers
+            .iter()
+            .any(|r| r.contains("Sock")),
         "{}",
         pf.dump_text()
     );
@@ -97,7 +118,13 @@ const F3: &str = r#"
 fn server_response_keys_have_their_slot_types() {
     let pf = facts(F3);
     let keys = [
-        "statusCode", "_header", "finished", "outputData", "req", "_contentLength", "_trailer",
+        "statusCode",
+        "_header",
+        "finished",
+        "outputData",
+        "req",
+        "_contentLength",
+        "_trailer",
         "_onPendingData",
     ];
     show(&pf, &keys);

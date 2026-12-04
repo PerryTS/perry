@@ -25,7 +25,12 @@ fn verdict(src: &str, marker: &str, key: &str, proven: bool) {
 }
 
 fn effect(f: &str, alias: &str, change: &str, call: &str, proven: bool) {
-    verdict(&effect_src(f, alias, change, call), "// OBSERVE", "field", proven);
+    verdict(
+        &effect_src(f, alias, change, call),
+        "// OBSERVE",
+        "field",
+        proven,
+    );
 }
 
 fn effect_src(f: &str, alias: &str, change: &str, call: &str) -> String {
@@ -198,7 +203,12 @@ fn anonymous_native_getter_and_exposure_reach_identified_values() {
         );
         // `external` is the unseen module's: a declared function alone
         // runs no code (owner 2026-11-29).
-        let src = effect_src(f, "[1][process.argv[2] ?? 'map']", "external(alias);", "f.zap(o);");
+        let src = effect_src(
+            f,
+            "[1][process.argv[2] ?? 'map']",
+            "external(alias);",
+            "f.zap(o);",
+        );
         verdict(&unseen(&src), "// OBSERVE", "field", false);
     }
 }
@@ -659,7 +669,9 @@ fn inherited_namespace_function_values_keep_distinct_identities() {
         let v: Vec<_> = pf
             .sites
             .iter()
-            .filter(|s| !s.is_call && s.key == "field" && (start..end as u32).contains(&s.byte_offset))
+            .filter(|s| {
+                !s.is_call && s.key == "field" && (start..end as u32).contains(&s.byte_offset)
+            })
             .map(|s| s.verdict.clone())
             .collect();
         assert_eq!(v, vec![Verdict::Throws], "{holder}");

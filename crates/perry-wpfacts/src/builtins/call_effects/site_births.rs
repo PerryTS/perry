@@ -387,8 +387,16 @@ pub(crate) fn clone_site(m: &mut Model, call: CallId) -> (Tok, Tok) {
 /// 2.7.6: Map, Set, Date, RegExp, Error, ArrayBuffer, a view), as the
 /// worker message tree has them (`Gen::message_clone_tree`).
 pub(crate) fn clone_kinds(m: &mut Model, call: CallId) -> Vec<Tok> {
-    ["Map", "Set", "Date", "RegExp", "Error", "ArrayBuffer", "TypedArray"]
-        .into_iter()
-        .map(|what| site_tmpl(m, call, what))
-        .collect()
+    [
+        "Map",
+        "Set",
+        "Date",
+        "RegExp",
+        "Error",
+        "ArrayBuffer",
+        "TypedArray",
+    ]
+    .into_iter()
+    .map(|what| site_tmpl(m, call, what))
+    .collect()
 }

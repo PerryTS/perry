@@ -35,7 +35,12 @@ fn assert_kept(src: &str) {
 fn assert_kept_keys(src: &str, keys: &[&str]) {
     let pf = whole(src);
     for &key in keys {
-        assert_eq!(escape_with_field(&pf, key), None, "{key}\n{}", pf.dump_text());
+        assert_eq!(
+            escape_with_field(&pf, key),
+            None,
+            "{key}\n{}",
+            pf.dump_text()
+        );
     }
 }
 

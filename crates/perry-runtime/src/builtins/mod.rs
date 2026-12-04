@@ -172,8 +172,6 @@ pub use formatting::{
     js_util_strip_vt_control_characters,
 };
 
-#[cfg(feature = "native-host-objects")]
-pub(crate) use formatting::{native_boolean_object, native_number_object, native_string_object};
 #[cfg(test)]
 pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{
@@ -183,6 +181,8 @@ pub(crate) use formatting::{
     InspectDepthLimitGuard, InspectGettersGuard, InspectShowHiddenGuard, InspectSortedGuard,
     INT_EXACT_FASTPATH_LIMIT,
 };
+#[cfg(feature = "native-host-objects")]
+pub(crate) use formatting::{native_boolean_object, native_number_object, native_string_object};
 
 pub use globals::{
     js_decode_uri, js_decode_uri_component, js_drain_queued_microtasks, js_encode_uri,

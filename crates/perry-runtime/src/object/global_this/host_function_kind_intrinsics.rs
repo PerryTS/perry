@@ -54,7 +54,7 @@ pub(crate) fn define_symbol_data(target: u64, symbol: &str, value: u64, writable
     let value = scope.root_nanbox_u64(value);
     let key = scope.root_nanbox_f64(boxed(crate::symbol::well_known_symbol(symbol) as usize));
     let descriptor = scope.root_nanbox_f64(boxed(
-        crate::object::js_object_alloc_null_proto(0, 0) as usize,
+        crate::object::js_object_alloc_null_proto(0, 0) as usize
     ));
     for (field, bits) in [
         ("value", value.get_nanbox_u64()),
@@ -77,7 +77,8 @@ pub(crate) fn define_symbol_data(target: u64, symbol: &str, value: u64, writable
 }
 
 fn set_parent(target: u64, parent: u64) {
-    let result = crate::object::js_object_set_prototype_of(f64::from_bits(target), f64::from_bits(parent));
+    let result =
+        crate::object::js_object_set_prototype_of(f64::from_bits(target), f64::from_bits(parent));
     assert_eq!(result.to_bits(), target, "Intrinsic parent link failed");
 }
 
@@ -117,12 +118,33 @@ pub extern "C" fn perry_host_generator_prototype_initialize_v1(
         }
         let infos = super::generator::generator_method_infos(kind == 2);
         for (name, info) in ["next", "return", "throw"].into_iter().zip(infos) {
-            let method =
-                scope.root_nanbox_f64(factory_function(name, info, 1, false, function.get_nanbox_u64()));
-            define_data(prototype.get_nanbox_u64(), name, method.get_nanbox_u64(), true, false, true);
+            let method = scope.root_nanbox_f64(factory_function(
+                name,
+                info,
+                1,
+                false,
+                function.get_nanbox_u64(),
+            ));
+            define_data(
+                prototype.get_nanbox_u64(),
+                name,
+                method.get_nanbox_u64(),
+                true,
+                false,
+                true,
+            );
         }
-        let tag = scope.root_nanbox_f64(text(if kind == 2 { "AsyncGenerator" } else { "Generator" }));
-        define_symbol_data(prototype.get_nanbox_u64(), "toStringTag", tag.get_nanbox_u64(), false);
+        let tag = scope.root_nanbox_f64(text(if kind == 2 {
+            "AsyncGenerator"
+        } else {
+            "Generator"
+        }));
+        define_symbol_data(
+            prototype.get_nanbox_u64(),
+            "toStringTag",
+            tag.get_nanbox_u64(),
+            false,
+        );
         prototype.get_nanbox_f64()
     }))
 }
@@ -149,7 +171,9 @@ static FUNCTION_KIND_CONSTRUCTORS: [crate::closure::JsFunctionInfo; 3] = [
 /// Whether `info` is one of this module's realm intrinsic method/constructor
 /// bodies (native-intrinsic authentication is by exact info identity).
 pub(crate) fn is_method_info(info: &crate::closure::JsFunctionInfo) -> bool {
-    FUNCTION_KIND_CONSTRUCTORS.iter().any(|entry| std::ptr::eq(entry, info))
+    FUNCTION_KIND_CONSTRUCTORS
+        .iter()
+        .any(|entry| std::ptr::eq(entry, info))
         || std::ptr::eq(super::generator::async_iterator_self_info(), info)
         || [false, true]
             .into_iter()
@@ -186,7 +210,11 @@ pub extern "C" fn perry_host_function_kind_initialize_v1(
         let prototype = scope.root_nanbox_u64(prototype);
         let function = scope.root_nanbox_u64(function_proto);
         let instance = scope.root_nanbox_u64(instance_proto);
-        let name = ["AsyncFunction", "GeneratorFunction", "AsyncGeneratorFunction"][kind as usize];
+        let name = [
+            "AsyncFunction",
+            "GeneratorFunction",
+            "AsyncGeneratorFunction",
+        ][kind as usize];
         set_parent(prototype.get_nanbox_u64(), function.get_nanbox_u64());
         let constructor = scope.root_nanbox_f64(factory_function(
             name,
@@ -230,7 +258,12 @@ pub extern "C" fn perry_host_function_kind_initialize_v1(
             );
         }
         let tag = scope.root_nanbox_f64(text(name));
-        define_symbol_data(prototype.get_nanbox_u64(), "toStringTag", tag.get_nanbox_u64(), false);
+        define_symbol_data(
+            prototype.get_nanbox_u64(),
+            "toStringTag",
+            tag.get_nanbox_u64(),
+            false,
+        );
         constructor.get_nanbox_f64()
     }))
 }
@@ -252,9 +285,14 @@ mod tests {
         let sync = super::super::generator::generator_method_infos(false);
         let async_ = super::super::generator::generator_method_infos(true);
         for (a, b) in sync.iter().zip(async_.iter()) {
-            assert!(!std::ptr::eq(*a, *b), "sync and async generator methods differ");
+            assert!(
+                !std::ptr::eq(*a, *b),
+                "sync and async generator methods differ"
+            );
         }
-        assert!(is_method_info(super::super::generator::async_iterator_self_info()));
+        assert!(is_method_info(
+            super::super::generator::async_iterator_self_info()
+        ));
         for constructor in &FUNCTION_KIND_CONSTRUCTORS {
             assert!(is_method_info(constructor));
             assert_eq!(constructor.flags & crate::closure::FN_NON_CONSTRUCTOR, 0);

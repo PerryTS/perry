@@ -2,11 +2,11 @@
 mod call;
 pub(crate) use call::{call_function, initialize_native_binding, try_call_function};
 #[cfg(test)]
-#[path = "host_global_hostcall_tests.rs"]
-mod hostcall_tests;
-#[cfg(test)]
 #[path = "host_global_binding_tests.rs"]
 mod binding_tests;
+#[cfg(test)]
+#[path = "host_global_hostcall_tests.rs"]
+mod hostcall_tests;
 
 use super::host_objects::HostObjectResult;
 use crate::gc::RuntimeHandleScope;

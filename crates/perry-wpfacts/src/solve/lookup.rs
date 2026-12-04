@@ -279,8 +279,7 @@ impl Model {
         // Rule CHAN (`effects::Run::channel`): an internal slot handed to
         // a declared callback holds what the declarations store there.
         let channel = self.channel_reads.contains(&dst);
-        if !present && !private && !realm && !first && !ctor_proto && !chain_defined && !channel
-        {
+        if !present && !private && !realm && !first && !ctor_proto && !chain_defined && !channel {
             self.add_prim(dst, prim::UNDEF);
         }
         // What a closed marker's own load gives (its classes' chain through

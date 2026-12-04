@@ -375,8 +375,13 @@ impl RealmOperand {
                 slots,
                 optional,
             } => {
-                if let Some(k) = optional.iter().find(|k| !fields.iter().any(|f| f.key == **k)) {
-                    return Err(format!("{at}: optional key {k} is no field of the fresh object"));
+                if let Some(k) = optional
+                    .iter()
+                    .find(|k| !fields.iter().any(|f| f.key == **k))
+                {
+                    return Err(format!(
+                        "{at}: optional key {k} is no field of the fresh object"
+                    ));
                 }
                 if proto != "null" && !names(proto) {
                     return Err(format!(
@@ -413,7 +418,9 @@ impl RealmOperand {
                 }
                 Ok(())
             }
-            Self::Species { of, args, elems, .. } => {
+            Self::Species {
+                of, args, elems, ..
+            } => {
                 of.validate(at)?;
                 args.iter().try_for_each(|a| a.validate(at, names))?;
                 elems.iter().try_for_each(|slot| slot.validate(at))
@@ -442,7 +449,9 @@ impl RealmOperand {
                         return Err(format!("{at}: interned field key is empty"));
                     }
                     let flat = match &f.value {
-                        Self::Union(us) => us.iter().all(|u| matches!(u, Self::Prim(_) | Self::Native(_))),
+                        Self::Union(us) => us
+                            .iter()
+                            .all(|u| matches!(u, Self::Prim(_) | Self::Native(_))),
                         v => matches!(v, Self::Prim(_) | Self::Native(_)),
                     };
                     if !flat {
@@ -577,7 +586,9 @@ fn host_forms(
                 each(&value[..])?;
                 each(&reject[..])
             }
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slot(of)?;
                 each(&args[..])?;
                 elems.iter().try_for_each(slot)
@@ -619,7 +630,9 @@ fn host_forms(
         RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
-        RealmEffect::Calls { callee, this, args, .. } => {
+        RealmEffect::Calls {
+            callee, this, args, ..
+        } => {
             slot(callee)?;
             operand(this)?;
             args.iter()
@@ -648,22 +661,37 @@ pub fn validate_realm_wide<'a>(
     decls: impl Iterator<Item = (&'a str, &'a [RealmEffect])>,
 ) -> Result<(), String> {
     use std::collections::BTreeMap;
-    fn operand<'a>(o: &'a RealmOperand, slots: &mut Vec<&'a RealmSlot>, ints: &mut Vec<&'a RealmOperand>) {
+    fn operand<'a>(
+        o: &'a RealmOperand,
+        slots: &mut Vec<&'a RealmSlot>,
+        ints: &mut Vec<&'a RealmOperand>,
+    ) {
         match o {
             RealmOperand::Slot(s) | RealmOperand::Spread(s) => slots.push(s),
             RealmOperand::Is { slot, .. } => slots.push(slot),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slots.push(of);
                 slots.extend(elems.iter());
                 args.iter().for_each(|a| operand(a, slots, ints));
             }
-            RealmOperand::Fresh { elems, fields, slots: ss, .. } => {
+            RealmOperand::Fresh {
+                elems,
+                fields,
+                slots: ss,
+                ..
+            } => {
                 elems.iter().for_each(|e| operand(e, slots, ints));
-                fields.iter().chain(ss.iter()).for_each(|f| operand(&f.value, slots, ints));
+                fields
+                    .iter()
+                    .chain(ss.iter())
+                    .for_each(|f| operand(&f.value, slots, ints));
             }
-            RealmOperand::Promise { value, reject } => {
-                value.iter().chain(reject.iter()).for_each(|v| operand(v, slots, ints))
-            }
+            RealmOperand::Promise { value, reject } => value
+                .iter()
+                .chain(reject.iter())
+                .for_each(|v| operand(v, slots, ints)),
             RealmOperand::Union(us) => us.iter().for_each(|u| operand(u, slots, ints)),
             RealmOperand::Interned { .. } => ints.push(o),
             _ => {}
@@ -689,7 +717,9 @@ pub fn validate_realm_wide<'a>(
                 | RealmEffect::AsyncResource(slot)
                 | RealmEffect::StoresBytes(slot)
                 | RealmEffect::Identity(slot) => slots.push(slot),
-                RealmEffect::Calls { callee, this, args, .. } => {
+                RealmEffect::Calls {
+                    callee, this, args, ..
+                } => {
                     slots.push(callee);
                     operand(this, &mut slots, &mut ints);
                     args.iter().for_each(|a| operand(a, &mut slots, &mut ints));
@@ -704,7 +734,9 @@ pub fn validate_realm_wide<'a>(
             }
         }
         for i in ints {
-            let RealmOperand::Interned { family, fields, .. } = i else { unreachable!() };
+            let RealmOperand::Interned { family, fields, .. } = i else {
+                unreachable!()
+            };
             match families.get(&family[..]) {
                 Some((first, f)) if *f != &fields[..] => {
                     return Err(format!(
@@ -720,12 +752,16 @@ pub fn validate_realm_wide<'a>(
     }
     for (p, at) in stored.iter().filter(|(p, _)| runtime_pool(p)) {
         if !used.contains_key(p) {
-            return Err(format!("{at}: pool({p}) is stored into but no declaration uses it"));
+            return Err(format!(
+                "{at}: pool({p}) is stored into but no declaration uses it"
+            ));
         }
     }
     for (p, at) in used.iter().filter(|(p, _)| runtime_pool(p)) {
         if !stored.contains_key(p) {
-            return Err(format!("{at}: pool({p}) is used but no declaration stores into it"));
+            return Err(format!(
+                "{at}: pool({p}) is used but no declaration stores into it"
+            ));
         }
     }
     Ok(())
@@ -763,9 +799,9 @@ fn effect_shapes(
         RealmSlotRoot::Thrown(n) if usize::from(n) >= calls => Err(format!(
             "{at}: `thrown({n})` names no declared call ({calls} declared)"
         )),
-        RealmSlotRoot::Thrown(n) if !slot.steps.is_empty() => Err(format!(
-            "{at}: `thrown({n})` takes no step"
-        )),
+        RealmSlotRoot::Thrown(n) if !slot.steps.is_empty() => {
+            Err(format!("{at}: `thrown({n})` takes no step"))
+        }
         _ => slot.validate(at),
     };
     let not_result = |slot: &RealmSlot| match slot.root {
@@ -806,7 +842,9 @@ fn effect_shapes(
                     .chain(reject.iter())
                     .for_each(|v| slots_in(v, out));
             }
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 out.push(of);
                 args.iter().for_each(|a| slots_in(a, out));
                 out.extend(elems.iter());
@@ -834,7 +872,9 @@ fn effect_shapes(
             }
             // A call's result may be coerced (sort: ToNumber of the comparator's result).
             RealmEffect::Coerce { slot, .. } => value(slot)?,
-            RealmEffect::Calls { callee, this, args, .. } => {
+            RealmEffect::Calls {
+                callee, this, args, ..
+            } => {
                 // A function the result holds may be called later (a
                 // signal's `onabort` when its timer fires), with the
                 // result as `this`; the result itself is no function the

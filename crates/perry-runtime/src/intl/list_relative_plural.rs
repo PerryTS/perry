@@ -872,14 +872,8 @@ pub(super) fn configure_plural_rules(
             1,
         )
     });
-    obj_handle.with_mut_ptr(|obj| {
-        install_function(
-            obj,
-            "selectRange",
-            instance_select_range_info(),
-            2,
-        )
-    });
+    obj_handle
+        .with_mut_ptr(|obj| install_function(obj, "selectRange", instance_select_range_info(), 2));
     let (_, obj) = obj_handle.across_mut::<ObjectHeader, _>(|| {
         obj_handle.with_mut_ptr(|obj| {
             install_bound_instance_function(

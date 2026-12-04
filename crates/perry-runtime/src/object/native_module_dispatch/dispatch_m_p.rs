@@ -480,7 +480,9 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         // themselves platform-dispatching; the closure-based arms select the
         // family with `cfg!(windows)`.
         ("path", "dirname") => str_to_f64(crate::path::js_path_dirname(require_path_str_ptr(0))),
-        ("path", "basename") => str_to_f64(crate::path::path_basename_args(path_args, cfg!(windows))),
+        ("path", "basename") => {
+            str_to_f64(crate::path::path_basename_args(path_args, cfg!(windows)))
+        }
         ("path", "extname") => str_to_f64(crate::path::js_path_extname(require_path_str_ptr(0))),
         ("path", "normalize") => {
             str_to_f64(crate::path::js_path_normalize(require_path_str_ptr(0)))

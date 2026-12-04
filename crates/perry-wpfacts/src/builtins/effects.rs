@@ -277,7 +277,9 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
                 .chain(reject.iter())
                 .map(|v| operand(v))
                 .fold(0, |a, b| a | b),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slot(of)
                     | args
                         .iter()
@@ -332,7 +334,9 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
                 .any(|v| operand(v, slot, this_tok)),
             RealmOperand::Native(_) | RealmOperand::Namespace(_) => false,
             // A species slot names `this` (`interpretable`).
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 this_tok
                     || slot(of)
                     || args.iter().any(|a| operand(a, slot, this_tok))
@@ -366,9 +370,9 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             steps: Cow::Borrowed(&[]),
         }),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
-        RealmEffect::Calls { callee, this, args, .. } => {
-            slot(callee) || operand(this) || args.iter().any(operand)
-        }
+        RealmEffect::Calls {
+            callee, this, args, ..
+        } => slot(callee) || operand(this) || args.iter().any(operand),
         RealmEffect::Stores { src, dst } => slot(src) || slot(dst),
         RealmEffect::Escapes(s)
         | RealmEffect::AsyncResource(s)
@@ -693,9 +697,9 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
         && effects.iter().all(|e| match e {
             RealmEffect::Reads(ss) => ss.iter().all(slot),
             RealmEffect::Coerce { slot: s, .. } => slot(s),
-            RealmEffect::Calls { callee, this, args, .. } => {
-                slot(callee) && operand(this) && args.iter().all(operand)
-            }
+            RealmEffect::Calls {
+                callee, this, args, ..
+            } => slot(callee) && operand(this) && args.iter().all(operand),
             RealmEffect::Stores { src, dst } => slot(src) && slot(dst),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh => true,
             // Bytes into a byte view's backing store: no value flows.
@@ -705,7 +709,9 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmEffect::Escapes(s) => slot(s),
             RealmEffect::AsyncResource(s) => slot(s),
             RealmEffect::Returns(RealmOperand::Bound) => true,
-            RealmEffect::Returns(RealmOperand::Species { of, args, elems, .. }) => {
+            RealmEffect::Returns(RealmOperand::Species {
+                of, args, elems, ..
+            }) => {
                 of.root == RealmSlotRoot::This
                     && of.steps.is_empty()
                     && args.iter().all(operand)
@@ -1587,7 +1593,9 @@ impl Run {
                         m.arr_copy_len(out, t);
                         out
                     }
-                    None => self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], &[], true),
+                    None => {
+                        self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], &[], true)
+                    }
                 };
                 if let Some(t) = self.t {
                     let args = args.iter().map(|a| self.operand(m, a)).collect();
@@ -1871,7 +1879,12 @@ fn run_some(
                     );
                 }
             }
-            RealmEffect::Calls { callee, this, args, host } => {
+            RealmEffect::Calls {
+                callee,
+                this,
+                args,
+                host,
+            } => {
                 let ret = match run.node(m, callee) {
                     Some(cb) => {
                         let this = run.this_arg(m, this);
@@ -1892,9 +1905,9 @@ fn run_some(
                         let mut args: Vec<NodeId> = args
                             .iter()
                             .map(|a| match a {
-                                RealmOperand::Slot(s) => run
-                                    .channel(m, s)
-                                    .unwrap_or_else(|| run.operand(m, a)),
+                                RealmOperand::Slot(s) => {
+                                    run.channel(m, s).unwrap_or_else(|| run.operand(m, a))
+                                }
                                 _ => run.operand(m, a),
                             })
                             .collect();

@@ -290,28 +290,44 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
             let [family, rest @ ..] = parts.as_slice() else {
                 return Err(format!("{usage} takes a family"));
             };
-            let family = string(family).ok_or_else(|| format!("{usage}: the family is a string"))?;
+            let family =
+                string(family).ok_or_else(|| format!("{usage}: the family is a string"))?;
             let mut out = vec![("family", Value::String(family))];
             for part in rest {
                 match part.first().map(|t| t.text) {
                     Some(k @ ("prefix" | "suffix")) if !out.iter().any(|(o, _)| *o == k) => {
                         let v = string(keyword(k, part)?)
                             .ok_or_else(|| format!("{usage}: {k} is a string"))?;
-                        out.push((if k == "prefix" { "prefix" } else { "suffix" }, Value::String(v)));
+                        out.push((
+                            if k == "prefix" { "prefix" } else { "suffix" },
+                            Value::String(v),
+                        ));
                     }
                     Some("fields") if !out.iter().any(|(o, _)| *o == "fields") => {
                         let block = match keyword("fields", part)? {
-                            [open, inner @ .., close] if open.text == "{" && close.text == "}" => inner,
-                            _ => return Err(format!("{usage}: fields must be a {{key: operand, ...}} block")),
+                            [open, inner @ .., close] if open.text == "{" && close.text == "}" => {
+                                inner
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "{usage}: fields must be a {{key: operand, ...}} block"
+                                ))
+                            }
                         };
                         let mut keys: Vec<String> = Vec::new();
                         let mut list = Vec::new();
                         for field in info::split(block, ",") {
                             let [key, colon, value @ ..] = field else {
-                                return Err(format!("malformed interned field `{}`", info::text(field)));
+                                return Err(format!(
+                                    "malformed interned field `{}`",
+                                    info::text(field)
+                                ));
                             };
                             if colon.text != ":" || value.is_empty() {
-                                return Err(format!("malformed interned field `{}`", info::text(field)));
+                                return Err(format!(
+                                    "malformed interned field `{}`",
+                                    info::text(field)
+                                ));
                             }
                             let key = key.text.trim_matches('"').to_string();
                             if keys.contains(&key) {
@@ -350,7 +366,10 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                     "born",
                     object(vec![
                         ("layout", Value::String(layout.text.to_string())),
-                        ("proto", Value::String(super::facts::path(keyword("proto", proto)?)?)),
+                        (
+                            "proto",
+                            Value::String(super::facts::path(keyword("proto", proto)?)?),
+                        ),
                     ]),
                 )),
                 _ => Err(format!("{usage}: malformed `{}`", info::text(inner))),
@@ -679,8 +698,10 @@ mod tests {
             r#"[{"returns":{"species":{"args":[{"prim":["num"]}],"elems":[{"root":"this","steps":["elems"]}],"of":{"root":"this","steps":[]}}}}]"#
         );
         assert_eq!(
-            parse_text("{ returns(species(this, indices, args = [prim(num)], elems = [returned(0)])) }")
-                .unwrap(),
+            parse_text(
+                "{ returns(species(this, indices, args = [prim(num)], elems = [returned(0)])) }"
+            )
+            .unwrap(),
             r#"[{"returns":{"species":{"args":[{"prim":["num"]}],"elems":[{"root":{"returned":0},"steps":[]}],"indices":true,"of":{"root":"this","steps":[]}}}}]"#
         );
     }
