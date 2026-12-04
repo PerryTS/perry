@@ -1170,6 +1170,15 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             b"Super constructor null is not a constructor",
         );
     }
+    // A bound parent constructs its target with the bound arguments first
+    // (BoundFunctionExoticObjects.[[Construct]]); its bound `this` plays no
+    // part and `new.target` stays the derived class, so the target takes the
+    // super call on this same receiver.
+    if let Some((target, args, _)) = super::super::class_registry::unwrap_bound_construct_chain(
+        parent_val, args_ptr, args_len, undef,
+    ) {
+        return js_fetch_or_value_super(target, this_box, args.as_ptr(), args.len());
+    }
     // A dynamic parent that resolved to a ClassRef (INT32-tagged) is a
     // real registered Perry class — `class X extends _mod.default`
     // where the default export is a user class (Next.js
