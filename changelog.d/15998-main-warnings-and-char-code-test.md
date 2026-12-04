@@ -43,3 +43,8 @@
   intrinsics handed to unknown code, the whole-program analysis treats the
   rest coarsely instead of tracking each one, so replacing many global
   constructors no longer stalls the compiler.
+- **Two more programs that replace built-ins compile again.** A realm
+  `__proto__` accessor read and stored under any key, which met the same
+  accessor again without end, and a write onto a token that records no native
+  writes was reported new on every settle pass; both analysis loops now
+  converge.
