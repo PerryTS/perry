@@ -536,7 +536,9 @@ pub(crate) fn auto_optimized_cross_features(
             cross_features.push(format!("perry-runtime/{feat}"));
         }
     }
-    if ctx.uses_intl_locale {
+    // Every Intl constructor canonicalizes its locales (CLDR aliases, RangeError
+    // on grandfathered tags), so the Intl surface needs the ICU4X canonicalizer.
+    if ctx.uses_intl_locale || ctx.uses_intl_namespace || needs_dyn_eval {
         cross_features.push("perry-runtime/intl-locale".to_string());
     }
     if ctx.uses_intl_datetime {

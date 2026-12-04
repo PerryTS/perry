@@ -1039,11 +1039,6 @@ pub struct CompilationContext {
     /// `perry-runtime/intl-display-names` (the CLDR name tables `of` reads,
     /// several MB); without it `of` returns the fallback.
     pub uses_intl_display_names: bool,
-    /// Whether any TS module canonicalizes a locale tag via
-    /// `Intl.getCanonicalLocales` or `Intl.*.supportedLocalesOf`. Installs
-    /// `perry-runtime/intl-locale` (`icu_locale_core`'s data-free BCP-47 / UTS #35
-    /// structural parser). A program that never canonicalizes a locale runs a
-    /// lighter hand-rolled fallback instead.
     /// The program can reach the `Intl.*` namespace surface (any `Intl`
     /// token or locale-formatting API). Gates `perry-runtime/intl-namespace`
     /// (~219 KB of constructor/option/format machinery). Over-approximates:
@@ -1076,6 +1071,10 @@ pub struct CompilationContext {
     pub uses_global_webfetch: bool,
     /// `process.send`/`disconnect`/`connected`/`channel` — installs `proc-ipc`.
     pub uses_proc_ipc: bool,
+    /// `Intl.Locale`, `Intl.getCanonicalLocales` or `Intl.*.supportedLocalesOf`.
+    /// Installs `perry-runtime/intl-locale` (ICU4X UTS #35 canonicalization and
+    /// likely subtags), which `uses_intl_namespace` also installs. A program
+    /// with neither runs the hand-rolled structural fallback.
     pub uses_intl_locale: bool,
     /// Whether any TS module localizes a date/time — `Intl.DateTimeFormat`, or
     /// `Date.prototype.toLocale{,Date,Time}String`. Gates
