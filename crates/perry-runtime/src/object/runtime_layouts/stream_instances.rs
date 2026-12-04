@@ -73,17 +73,18 @@ pub(crate) mod duplex_slot {
 }
 
 // `new EventEmitter()`: node's `EventEmitter.init`.
+// The public initializer receives the object before any of these own keys exist.
 runtime_layout!(
     EVENT_EMITTER,
     0x53490001,
     0,
     &raw const EVENT_EMITTER_PROTO_FAMILY,
     [
-        NP_ATOM_U_EVENTS: (fresh(null)) @ emitter_slot::EVENTS,
-        NP_ATOM_U_EVENTS_COUNT: (prim(num)) @ emitter_slot::EVENTS_COUNT,
-        NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE,
-        NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS,
-        NP_SYMBOL_K_CAPTURE: (prim(bool) | field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE))) @ emitter_slot::CAPTURE,
+        NP_ATOM_U_EVENTS: (fresh(null)) @ emitter_slot::EVENTS => OPT,
+        NP_ATOM_U_EVENTS_COUNT: (prim(num)) @ emitter_slot::EVENTS_COUNT => OPT,
+        NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE => OPT,
+        NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS => OPT,
+        NP_SYMBOL_K_CAPTURE: (prim(bool) | field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE))) @ emitter_slot::CAPTURE => OPT,
     ],
     realm = ["node:events.EventEmitter"]
 );

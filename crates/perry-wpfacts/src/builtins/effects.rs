@@ -521,10 +521,19 @@ pub(crate) fn declared_member_receiver(identity: &str) -> bool {
 /// A normal constructor body that initializes the receiver allocated by new.
 pub(crate) fn declared_initializer(identity: &str) -> Option<&'static RealmEntry> {
     let entry = declared_receiver_method(identity)?;
-    (entry.kind == RealmKind::Constructor &&
-        entry.effects.iter().filter_map(|fx| match fx { RealmEffect::Returns(o) => Some(o), _ => None })
-            .all(|o| matches!(o, RealmOperand::Prim(kinds) if kinds.as_ref() == [RealmPrim::Undefined])))
-        .then_some(entry)
+    if entry.kind != RealmKind::Constructor {
+        return None;
+    }
+    // Manifest validation confines returns to the outer block. Require the
+    // declaration to specify what ordinary construction discards.
+    let mut returns = entry.effects.iter().filter_map(|effect| match effect {
+        RealmEffect::Returns(value) => Some(value),
+        _ => None,
+    });
+    let Some(RealmOperand::Prim(kinds)) = returns.next() else {
+        return None;
+    };
+    (kinds.as_ref() == [RealmPrim::Undefined] && returns.next().is_none()).then_some(entry)
 }
 
 pub(crate) fn run_initializer(m: &mut Model, entry: &'static RealmEntry, call: CallId, inst: Tok) {
