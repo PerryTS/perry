@@ -232,3 +232,15 @@ for (const [outer, inner] of [["once", "on"], ["prependOnceListener", "prependLi
         assert.deepEqual(Reflect.ownKeys(child), ['token']);
     } finally { Object.defineProperty(EventEmitter, 'init', original); }
 }
+
+{
+    const ctor: any = EventEmitter;
+    const receiver = Object.create(ctor.prototype);
+    assert.equal(ctor.init.call(receiver), undefined);
+    assert.equal(Object.getPrototypeOf(receiver._events), null);
+    assert.equal(Object.hasOwn(ctor, "_events"), false);
+    assert.equal(ctor.init(), undefined);
+    assert.equal(Object.hasOwn(ctor, "_events"), true);
+    assert.equal(Object.getPrototypeOf(ctor._events), null);
+    assert.equal(ctor._eventsCount, 0);
+}
