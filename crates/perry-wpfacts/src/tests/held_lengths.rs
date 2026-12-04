@@ -268,8 +268,10 @@ fn the_birth_function_running_again_below_the_loop_is_no_event() {
 
 #[test]
 fn a_slice_has_a_stable_length_and_no_defined_one() {
-    // A `slice` birth records no length (`solve::arr_len`).
-    assert_held("copied", "ys", false);
+    // Rule COPY-LEN: a `slice` copy is born with its source's length
+    // (23.1.3.28: `count` = `len`) and follows the source's growth
+    // (`Cons::CopyLen`): `ys` has a defined length, so its front is stable.
+    assert_held("copied", "ys", true);
 }
 
 #[test]
