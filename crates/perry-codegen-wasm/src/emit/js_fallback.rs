@@ -315,6 +315,40 @@ impl WasmModuleEmitter {
             let args: Vec<String> = args.iter().map(|a| self.emit_js_expr(a, locals)).collect();
             return format!("fromJsValue(__memDispatch.{bridge}({}))", host_args(&args));
         }
+        if let Some((bridge, args)) = super::expr::private_accessor_bridge(expr) {
+            let args: Vec<String> = args.iter().map(|a| self.emit_js_expr(a, locals)).collect();
+            return format!("fromJsValue(__memDispatch.{bridge}({}))", host_args(&args));
+        }
+        if let Some((guard_args, call_args)) = super::expr::private_accessor_call(expr) {
+            let guard_js: Vec<String> = guard_args
+                .iter()
+                .map(|a| self.emit_js_expr(a, locals))
+                .collect();
+            let list = call_args
+                .iter()
+                .map(|arg| match arg {
+                    CallArg::Expr(e) => format!("toJsValue({})", self.emit_js_expr(e, locals)),
+                    CallArg::Spread(e) => {
+                        format!("...toJsValue({})", self.emit_js_expr(e, locals))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            return format!(
+                "fromJsValue(__jsMethodInvoke(__memDispatch.private_method_ref({}), [{list}]))",
+                host_args(&guard_js)
+            );
+        }
+        if let Some(renamed) = super::expr::private_member_by_source_name(expr) {
+            return self.emit_js_expr(&renamed, locals);
+        }
+        if let Some((bridge, object, literals)) = super::expr::private_bridge(expr) {
+            let args: Vec<String> = std::iter::once(object)
+                .chain(literals.iter())
+                .map(|a| self.emit_js_expr(a, locals))
+                .collect();
+            return format!("fromJsValue(__memDispatch.{bridge}({}))", host_args(&args));
+        }
         match expr {
             // Rust spells an infinity `inf`, which is not a JS literal.
             Expr::Number(n) if n.is_infinite() => {

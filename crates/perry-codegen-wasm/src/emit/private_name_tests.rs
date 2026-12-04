@@ -1,0 +1,108 @@
+//! Private names (`#x`) on the web target.
+
+use super::run_web_source;
+
+// Calling through a private getter (`this.#f(a)`, `this.#f(...xs)`, static or async)
+// runs the getter once before evaluating the arguments and invokes its return value
+// with the guarded receiver as `this`. Expected output is Node's.
+#[test]
+fn calls_through_a_private_getter_invoke_its_result() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const log: string[] = [];
+class C {
+  v = 10;
+  get #f() {
+    log.push("get:" + this.v);
+    return function (this: any, a: number, b: number) {
+      log.push("call:" + this.v + ":" + a + ":" + b);
+      return this.v + a + b;
+    };
+  }
+  get #notFn(): any { return 42; }
+  static sv = 100;
+  static get #sf() {
+    log.push("sget:" + this.sv);
+    return function (this: any, a: number) {
+      log.push("scall:" + this.sv + ":" + a);
+      return this.sv + a;
+    };
+  }
+  run(c: C) {
+    const pick = () => { log.push("pick"); return c; };
+    const arg = () => { log.push("arg"); return 2; };
+    const r1 = pick().#f(arg(), 3);
+    const r2 = pick().#f(...[arg(), 4]);
+    const r3 = C.#sf(arg());
+    const r4 = C.#sf(...[arg()]);
+    return [r1, r2, r3, r4].join(" ");
+  }
+  async runAsync(c: C) {
+    const pick = () => { log.push("apick"); return c; };
+    const arg = async () => { await null; log.push("aarg"); return 5; };
+    const r1 = pick().#f(await arg(), 6);
+    const r2 = pick().#f(...[await arg(), 7]);
+    const r3 = C.#sf(await arg());
+    console.log("async", r1, r2, r3, log.join(","));
+  }
+  bad() { try { this.#notFn(); } catch (e: any) { return e instanceof TypeError; } return false; }
+  static wrong(o: any) {
+    let ran = 0;
+    try { o.#f(++ran); } catch (e: any) { return (e instanceof TypeError) + ":" + ran; }
+    return "no";
+  }
+}
+const c = new C();
+console.log(c.run(c), c.bad(), C.wrong({}));
+c.runAsync(c);
+"#
+        ),
+        "15 16 102 102 true true:0\n\
+async 21 22 105 pick,get:10,arg,call:10:2:3,pick,get:10,arg,call:10:2:4,sget:100,arg,scall:100:2,sget:100,arg,scall:100:2,apick,get:10,aarg,call:10:5:6,apick,get:10,aarg,call:10:5:7,sget:100,aarg,scall:100:5"
+    );
+}
+
+// Private fields, methods, accessors and statics read and write through their guards in a
+// synchronous and an async body, including a destructuring target, `#x in` checks the
+// brand, a receiver without the element throws Node's TypeError, and the program's
+// enumeration does not list a private field. Expected output is Node's.
+#[test]
+fn private_members_read_write_and_check_their_brand() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class Counter {
+  #n = 1;
+  #step: number;
+  static #made = 0;
+  constructor(step: number) { this.#step = step; Counter.#made++; }
+  #bump() { this.#n += this.#step; return this.#n; }
+  get #twice() { return this.#n * 2; }
+  set #value(v: number) { this.#n = v; }
+  static get #count() { return Counter.#made; }
+  next() { return this.#bump(); }
+  reset(v: number) { this.#value = v; this.#n++; return this.#twice; }
+  take() { [this.#n, this.#value] = [8, 9]; return this.#n; }
+  async log() { await null; this.#n *= 10; console.log("async", this.#n, this.#twice, #n in this); }
+  static made() { return Counter.#count; }
+  static has(o: any) { return #n in o; }
+  static read(o: any) { return o.#n; }
+  static call(o: any) { return o.#bump(); }
+}
+class Sub extends Counter { more() { return this.next() + 100; } }
+const c = new Counter(2);
+console.log(c.next(), c.next(), c.reset(5), new Sub(3).more(), Counter.made(), c.take());
+console.log(Counter.has(c), Counter.has({}), Counter.has(new Sub(1)), Object.keys(c).length, JSON.stringify(c));
+for (const f of [() => Counter.read({}), () => Counter.call({}), () => Counter.has(1)]) {
+  try { f(); } catch (e: any) { console.log(e.constructor.name, e.message); }
+}
+c.log();
+"#
+        ),
+        "3 5 12 104 2 9\ntrue false true 0 {}\n\
+TypeError Cannot read private member #n from an object whose class did not declare it\n\
+TypeError Receiver must be an instance of class Counter\n\
+TypeError Cannot use 'in' operator to search for '#n' in 1\nasync 90 180 true"
+    );
+}
