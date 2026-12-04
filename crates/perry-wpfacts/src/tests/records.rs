@@ -234,6 +234,15 @@ fn a_retaining_native_rejects() {
     );
 }
 
+/// A format boundary may display the record. A separate call retaining
+/// that same value still needs its own materialized object.
+#[test]
+fn displaying_a_record_does_not_admit_a_retaining_use() {
+    admitted("console.log(u);");
+    let r = rejected("console.log(u); const m = new Map<number, unknown>(); m.set(1, u); console.log(m.size);");
+    assert!(r.starts_with("R5StoreHeap(") || r.starts_with("R5Native("), "{r}");
+}
+
 const XS: &str = "const xs: { a: number; b: boolean }[] = [];\nxs.push(u);\n";
 
 #[test]
