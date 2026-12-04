@@ -92,6 +92,7 @@ pub(crate) use effects::{
     run_function, run_member, run_native, run_super_construct,
 };
 pub(crate) use effects::{getter_load, interpretable};
+pub(crate) use intrinsic::brand_this::primitive_this_throws;
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
