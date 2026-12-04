@@ -235,7 +235,7 @@ pub(crate) fn temporal_locale_string_at(
     let use_24h = resolve_24h(hour12, hour_cycle.as_deref());
     let secs = (epoch_ms as i64).div_euclid(1000);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
-    let locale = crate::intl::locale_or_default(locale_arg);
+    let locale = crate::intl::locale_or_default(locale_arg, crate::intl::KIND_DATE_TIME);
 
     // #9414: `dateStyle` / `timeStyle` used to be rendered here by the bespoke
     // `format_date_style` / `format_time_style` pair, which hard-codes the
