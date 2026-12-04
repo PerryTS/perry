@@ -34,6 +34,7 @@ pub(crate) fn family_chain_lacks(fam: NativeFamily, name: &str) -> bool {
         NativeFamily::Str => members::Family::Str,
         NativeFamily::Num => members::Family::Num,
         NativeFamily::Bool => members::Family::Bool,
+        NativeFamily::BigInt => members::Family::BigInt,
         _ => return false,
     };
     members::member(f, name).is_none()
@@ -290,6 +291,7 @@ pub(crate) fn native_locked(m: &Model, fam: NativeFamily, a: Atom) -> bool {
         NativeFamily::Num => members::locked_read(Family::Num, None, name),
         NativeFamily::Promise => members::locked_read(Family::Promise, None, name),
         NativeFamily::Bool => members::locked_read(Family::Bool, None, name),
+        NativeFamily::BigInt => members::locked_read(Family::BigInt, None, name),
         // `%TypedArray%.prototype` is no locked prototype: its writes are
         // obligation 4's (`derive::builtin_protos_unwritten`).
         NativeFamily::TypedArray => false,

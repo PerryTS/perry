@@ -192,7 +192,7 @@ pub(crate) fn wrapper_own_props_are_stores(what: &str) -> bool {
 /// May a wrapper of kind `what` wrap a String (`wrapper_own_props_are_stores`):
 /// its own index properties are the characters of the string (10.4.3.5).
 pub(crate) fn wrapper_may_wrap_string(what: &str) -> bool {
-    matches!(what, "BoxedString" | "Object()" | "Object(prim)")
+    matches!(what, "BoxedString" | "Object(prim)")
 }
 
 /// A builtin object whose template is a container the model fills

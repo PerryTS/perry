@@ -182,6 +182,12 @@ impl Model {
         // declares without naming `this` runs its declaration, whatever the
         // receiver (`Performance.prototype.toJSON` as JSON's protocol call).
         let Some((fam, what, name)) = builtins::native_model(self, t) else {
+            if this_tok.is_none()
+                && matches!(self.calls[call as usize].this, ThisArg::Undef)
+                && brand_checked_method(identity)
+            {
+                return self.method_undefined_this(call, t, Family::Opaque, "");
+            }
             return self.declared_proto_call(call, t, identity, this_tok);
         };
         let key = self.atom(&name.replace("@@", builtins::WK_PREFIX));
@@ -208,6 +214,9 @@ impl Model {
                             | Family::BigInt
                     ) =>
             {
+                return self.method_undefined_this(call, t, fam, name);
+            }
+            (None, ThisArg::Undef) if brand_checked_method(identity) => {
                 return self.method_undefined_this(call, t, fam, name);
             }
             (None, ThisArg::Undef) => return self.declared_proto_call(call, t, identity, None),
@@ -634,4 +643,22 @@ impl Model {
             });
         }
     }
+}
+
+/// A method of an ECMAScript prototype whose every method first checks its
+/// receiver's internal slot: `%TypedArray%.prototype` (ValidateTypedArray,
+/// ECMA-262 23.2.4.4), `Uint8Array.prototype`'s base64/hex methods
+/// (ValidateUint8Array), `ArrayBuffer`, `SharedArrayBuffer` and `DataView`
+/// prototypes (RequireInternalSlot, 25.1.6, 25.2.5, 25.3.4). Called with
+/// `this` undefined it throws a TypeError before it reads an argument.
+fn brand_checked_method(identity: &str) -> bool {
+    [
+        "%TypedArray%.prototype.",
+        "Uint8Array.prototype.",
+        "ArrayBuffer.prototype.",
+        "SharedArrayBuffer.prototype.",
+        "DataView.prototype.",
+    ]
+    .iter()
+    .any(|p| identity.strip_prefix(p).is_some_and(|k| k != "constructor"))
 }
