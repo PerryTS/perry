@@ -67,6 +67,10 @@ show("Reflect.construct", () => {
   const r: any = Reflect.construct(B, [3], S);
   return [r.args, r.nt, r instanceof S].join();
 });
+show("Reflect.construct with the bound function as newTarget", () => {
+  const r: any = Reflect.construct(SB, [9], BB);
+  return [r.args, r.nt, Object.getPrototypeOf(r) === F.prototype].join();
+});
 show("new bound", () => {
   const n: any = new B(8);
   return [n.args, n.nt, n instanceof F].join();

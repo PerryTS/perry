@@ -1171,12 +1171,21 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
         );
     }
     // A bound parent constructs its target with the bound arguments first
-    // (BoundFunctionExoticObjects.[[Construct]]); its bound `this` plays no
-    // part and `new.target` stays the derived class, so the target takes the
-    // super call on this same receiver.
-    if let Some((target, args, _)) = super::super::class_registry::unwrap_bound_construct_chain(
-        parent_val, args_ptr, args_len, undef,
-    ) {
+    // (BoundFunctionExoticObjects.[[Construct]]): its bound `this` plays no
+    // part, so the target takes the super call on this same receiver. The
+    // active `new.target` becomes the target only where it is the bound
+    // function itself (`Reflect.construct(S, [], B)`); `_new_target` restores
+    // it on return.
+    let active_new_target = crate::object::js_new_target_get();
+    if let Some((target, args, new_target)) =
+        super::super::class_registry::unwrap_bound_construct_chain(
+            parent_val,
+            args_ptr,
+            args_len,
+            active_new_target,
+        )
+    {
+        crate::object::js_new_target_set(new_target);
         return js_fetch_or_value_super(target, this_box, args.as_ptr(), args.len());
     }
     // A dynamic parent that resolved to a ClassRef (INT32-tagged) is a
