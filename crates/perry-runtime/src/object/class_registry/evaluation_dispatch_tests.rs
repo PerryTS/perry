@@ -106,3 +106,23 @@ fn a_first_evaluation_frame_wins_over_the_receivers_later_evaluation() {
     crate::object::private_lexical_brand_pop();
     assert_eq!(current.to_bits(), first.to_bits());
 }
+
+/// Only a frame names the first evaluation by the template's class value. A
+/// static dispatch that found an inherited static on the template still runs
+/// in the receiver's evaluation: `class B extends make("b") {}` then
+/// `B.tagv()` reads `"b"`, not the first evaluation's capture.
+#[test]
+fn a_static_dispatch_naming_the_template_keeps_the_receivers_evaluation() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let cid = 0x6F43;
+    register(cid, b"Expr");
+    let first = crate::object::class_constructor_ref_value(cid);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    unsafe { crate::object::js_class_env_evaluate(cid, first, undefined) };
+    let later = evaluation(cid);
+    unsafe { crate::object::js_class_env_evaluate(cid, later, undefined) };
+    crate::object::static_private_owner_push(first);
+    let current = crate::object::js_class_env_current(later, cid);
+    crate::object::static_private_owner_pop();
+    assert_eq!(current.to_bits(), later.to_bits());
+}
