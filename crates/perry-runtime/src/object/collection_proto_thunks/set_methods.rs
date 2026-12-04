@@ -16,7 +16,7 @@ pub(crate) fn methods() -> [(&'static str, *const JsFunctionInfo, bool); 7] {
                     identity(islot(this, SetData));
                     returns(fresh(Set.prototype, elems = [islot(this, SetData), field(returned(1), value)]))
             })]
-            export crate::object::collection_proto_thunks::set_methods::union, 1;
+            export unwind crate::object::collection_proto_thunks::set_methods::union, 1;
             with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT)
         ), true),
         ("intersection", crate::fn_info!(
@@ -33,7 +33,7 @@ pub(crate) fn methods() -> [(&'static str, *const JsFunctionInfo, bool); 7] {
                     identity(islot(this, SetData));
                     returns(fresh(Set.prototype, elems = [islot(this, SetData), field(returned(2), value)]))
             })]
-            export crate::object::collection_proto_thunks::set_methods::intersection, 1;
+            export unwind crate::object::collection_proto_thunks::set_methods::intersection, 1;
             with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT)
         ), true),
         ("difference", crate::fn_info!(
@@ -50,7 +50,7 @@ pub(crate) fn methods() -> [(&'static str, *const JsFunctionInfo, bool); 7] {
                     identity(islot(this, SetData));
                     returns(fresh(Set.prototype, elems = [islot(this, SetData)]))
             })]
-            export crate::object::collection_proto_thunks::set_methods::difference, 1;
+            export unwind crate::object::collection_proto_thunks::set_methods::difference, 1;
             with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT)
         ), true),
         ("symmetricDifference", crate::fn_info!(
@@ -66,7 +66,7 @@ pub(crate) fn methods() -> [(&'static str, *const JsFunctionInfo, bool); 7] {
                     identity(islot(this, SetData));
                     returns(fresh(Set.prototype, elems = [islot(this, SetData), field(returned(1), value)]))
             })]
-            export crate::object::collection_proto_thunks::set_methods::symmetric_difference, 1;
+            export unwind crate::object::collection_proto_thunks::set_methods::symmetric_difference, 1;
             with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT)
         ), true),
         ("isSubsetOf", crate::fn_info!(
@@ -77,7 +77,7 @@ pub(crate) fn methods() -> [(&'static str, *const JsFunctionInfo, bool); 7] {
                     calls(field(arg(0), has), this = arg(0), args = [islot(this, SetData)]);
                     returns(prim(bool))
             })]
-            export crate::object::collection_proto_thunks::set_methods::is_subset_of, 1;
+            export unwind crate::object::collection_proto_thunks::set_methods::is_subset_of, 1;
             with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT)
         ), false),
         ("isSupersetOf", crate::fn_info!(
@@ -92,7 +92,7 @@ pub(crate) fn methods() -> [(&'static str, *const JsFunctionInfo, bool); 7] {
                     calls(field(returned(0), "return"), this = returned(0), args = []);
                     returns(prim(bool))
             })]
-            export crate::object::collection_proto_thunks::set_methods::is_superset_of, 1;
+            export unwind crate::object::collection_proto_thunks::set_methods::is_superset_of, 1;
             with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT)
         ), false),
         ("isDisjointFrom", crate::fn_info!(
@@ -108,7 +108,7 @@ pub(crate) fn methods() -> [(&'static str, *const JsFunctionInfo, bool); 7] {
                     calls(field(returned(1), "return"), this = returned(1), args = []);
                     returns(prim(bool))
             })]
-            export crate::object::collection_proto_thunks::set_methods::is_disjoint_from, 1;
+            export unwind crate::object::collection_proto_thunks::set_methods::is_disjoint_from, 1;
             with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT)
         ), false),
     ]
