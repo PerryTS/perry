@@ -91,18 +91,36 @@ pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Opt
     // `RegExp.prototype.flags` [[Get]]s the flag keys of `this` (program
     // getters run on it) and only applies ToBoolean to them (22.2.6.4): the
     // values reach no result.
-    let got = m.node_l("realm-accessor-get");
-    m.cons(
-        n,
-        Cons::Load {
-            key: Key::any(),
-            dst: got,
-            region: m.thrown,
-        },
-    );
+    // The read meets a `__proto__` getter again (any key may name it), whose
+    // call reads again: once per receiver, its result reaches nothing.
+    if m.bind_done.insert((u32::MAX, r, u32::MAX - 6)) {
+        let got = m.node_l("realm-accessor-get");
+        m.cons(
+            n,
+            Cons::Load {
+                key: Key::any(),
+                dst: got,
+                region: m.thrown,
+            },
+        );
+    }
     m.cons(n, Cons::ProtoOf { dst: c.ret });
     m.add_prim(c.ret, prim::NULL);
     if has_arg {
+        // The data-property store below meets this setter again (any key may
+        // name `__proto__`), passing its source as the argument. A lone
+        // argument is stored as the node it is, so the second round names the
+        // same (argument, receiver) pair and ends here instead of minting a
+        // call and a store without end.
+        let src = match (c.arg(0), c.spread.is_empty()) {
+            (Some(&a), true) => {
+                if !m.bind_done.insert((a, r, u32::MAX - 7)) {
+                    return;
+                }
+                a
+            }
+            _ => v,
+        };
         let reason = m.reason("E6 __proto__ setter");
         m.cons(
             n,
@@ -111,13 +129,13 @@ pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Opt
                 reason,
             },
         );
-        m.cons(n, Cons::ProtoFrom { src: v });
+        m.cons(n, Cons::ProtoFrom { src });
         let site = m.anon_post_site("realm accessor setter (data property)");
         m.cons(
             n,
             Cons::Store {
                 key: Key::any(),
-                src: v,
+                src,
                 site,
                 region: m.thrown,
             },

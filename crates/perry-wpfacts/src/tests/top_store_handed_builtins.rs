@@ -291,3 +291,32 @@ for (const row of rows) console.log(row);
     let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
     assert!(!pf.stats.aborted, "the solve ran past its time budget");
 }
+
+fn solves_within_budget(src: &str) {
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let cfg = FactsConfig {
+        budget_secs: Some(60),
+        ..Default::default()
+    };
+    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    assert!(!pf.stats.aborted, "the solve ran past its time budget");
+}
+
+/// Patching `Function.prototype.bind` and binding through it hands the
+/// builtin function set to unknown code over and over; the solve finishes.
+#[test]
+fn function_receiver_bind_shape_still_solves() {
+    solves_within_budget(include_str!(
+        "../../../../tests/parity/language/function/test_gap_function_receiver_bind_shape.ts"
+    ));
+}
+
+/// A replaced `Array.prototype[Symbol.iterator]` read through descriptors
+/// and spread forms still solves.
+#[test]
+fn array_proto_iterator_replaced_still_solves() {
+    solves_within_budget(include_str!(
+        "../../../../tests/parity/language/array/test_gap_array_proto_iterator_replaced_7542.ts"
+    ));
+}
