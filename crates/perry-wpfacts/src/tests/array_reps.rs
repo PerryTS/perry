@@ -246,15 +246,20 @@ fn a_runtime_born_array_is_not_plain() {
     assert_eq!(rep(src, "K"), Rep::Boxed);
 }
 
-/// A `slice` of an Array bears a plain Array (`builtins::site_slice_arr`):
-/// floor 0, not dense, not fixed, with the elements it holds.
+/// A `slice` of an Array bears a plain Array (`builtins::site_slice_arr`)
+/// with the elements it holds. Rule COPY-LEN: the copy is born with its
+/// source's length (23.1.3.28: `count` = `len`; the default species
+/// allocates that many slots, runtime `default_species_array`), and
+/// CreateDataProperty fills every index of a source without holes: floor 3,
+/// dense; `K[1] = 7` is an in-bounds store and nothing grows `L` or `K`, so
+/// the length is fixed.
 #[test]
 fn a_slice_of_an_array_is_plain() {
     let src = "const L = [3, 1, 2];\nconst K = L.slice();\nK[1] = 7;\nconsole.log(K[0]);";
     let k = arr(src, "K");
     assert_eq!(
         (k.floor, k.dense, k.fixed, k.im, k.at_rest),
-        (0, false, false, false, false)
+        (3, true, true, false, false)
     );
     assert_ne!(k.elem, ElemRep::Boxed);
     // A string stored into the copy makes its elements Boxed; the source's
