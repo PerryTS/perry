@@ -1100,22 +1100,15 @@ impl<'a> Gen<'a> {
                     .resolved_path
                     .as_ref()
                     .and_then(|p| self.path_index.get(p).copied());
-                // A module outside the program that is no builtin is unseen
-                // code run at load: it may write any key of the global
-                // object (rule G reads an unresolved global as `native_written`
-                // then). It holds the global object as unknown code does, so
-                // every built-in is in its reach by name and a store into ⊤
-                // may write one (`global_in_top`, as for the global object
-                // given to unknown code). In per-unit mode a missing target
-                // is another unit.
-                // A module the realm declares (`builtin_module_tok`: its
-                // namespace object) is no unseen code either.
-                // An unresolved import (UNRES-IMPORT) is no module at all: no
-                // file backs it, nothing loads one at run time, so it runs no
-                // code and writes no global; its binding is the value the
-                // compiled program binds (`unresolved_import_value`).
+                // A resolved script outside the whole program can write the
+                // global object at load (rule G). A native binding loads no
+                // script. Calling it can hand values to foreign code. A
+                // compiled sibling unit publishes its own writes.
                 if target.is_none()
                     && !self.m.unit_mode
+                    && !imp.runtime_erased
+                    && !imp.is_native
+                    && imp.module_kind != perry_hir::ModuleKind::NativeRust
                     && !self.unresolved_import(imp)
                     && !crate::builtins::is_builtin_module(&imp.source)
                     && crate::builtins::builtin_module_tok(&mut self.m, &imp.source).is_none()

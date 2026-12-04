@@ -390,17 +390,15 @@ fn a_key_written_onto_a_namespace_is_a_member() {
     }
 }
 
-/// The global object's runtime functions called as its methods
-/// (`global.gc()`, tsc's `sys.gc`) ignore `this`: the call gives the global
-/// object to no one, so a store into ⊤ stays no write of a program-owned
-/// global. Soundness: a global function the program writes (before or after
-/// the call) is an unknown function that receives the global object.
+/// The runtime's gc ignores its receiver. A replacement called as a
+/// method receives the global object as its `this` (EvaluateCall,
+/// ECMA-262 13.3.6.2), and can write the field through that receiver.
 #[test]
 fn a_runtime_global_function_called_on_the_global_object_hands_nothing() {
     let body = |before: &str, after: &str| {
         format!(
             "{CLASSES}{M}
-            declare const unknown: any;
+            declare function hostValue(): any; const unknown: any = hostValue();
             {before}
             const g: any = globalThis;
             g.__perry_t_held = new M();
@@ -412,17 +410,14 @@ fn a_runtime_global_function_called_on_the_global_object_hands_nothing() {
             console.log(new A().a);"
         )
     };
-    let w = "(globalThis as any).gc = unknown.f;";
-    // ABM3 (static rule, CWN 10-27): the store into ⊤ under
-    // `__perry_t_held` writes that key of `Object.prototype`, which the
-    // global object's lookup reaches beside its own field (the model holds
-    // no flow-sensitive "own key present"): the read is unknown with or
-    // without the global object handed over. What the call hands over still
-    // decides the global field itself.
-    // DEC 250 Q2: `Object.prototype` takes no new key, so only a global
-    // object handed to unknown code (a program-written `gc`) loses it.
+    // P-N1 excludes the global object from the store through unknown.value,
+    // even after an unknown replacement receives the global object.
+    let opaque = "(globalThis as any).gc = unknown.f;";
+    let w = "(globalThis as any).gc = function (this: any) { this.__perry_t_held = unknown.value; };";
     for (src, want) in [
         (body("", ""), true),
+        (body(opaque, ""), true),
+        (body("", opaque), true),
         (body(w, ""), false),
         (body("", w), false),
     ] {

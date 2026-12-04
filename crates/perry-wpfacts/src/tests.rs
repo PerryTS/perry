@@ -458,7 +458,7 @@ fn facts_with(src: &str, mut cfg: FactsConfig) -> ProgramFacts {
 }
 
 /// A module a fixture imports but does not include stands for code outside
-/// the compiled program that runs at load: a native module, unknown code.
+/// the compiled program that runs at load: its resolved body is unseen.
 /// (A specifier no file and no native module backs is an unresolved import,
 /// which runs nothing and binds `true`: UNRES-IMPORT.) Builtin and realm
 /// modules keep their kind.
@@ -487,8 +487,7 @@ fn mark_foreign(hir: &mut perry_hir::Module, relative: bool) {
         {
             continue;
         }
-        imp.is_native = true;
-        imp.module_kind = perry_hir::ModuleKind::NativeRust;
+        imp.resolved_path = Some(fixture_source_path(s));
     }
 }
 
