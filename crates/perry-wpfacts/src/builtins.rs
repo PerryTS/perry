@@ -188,6 +188,7 @@ pub(super) use proto_chain::family_any::family_any;
 use proto_chain::links::intrinsic_proto_seed;
 pub(crate) use proto_chain::links::{
     born_links_above, bound_root, builtin_proto_tok, chain_link, chain_ns,
+    generator_realm_proto,
 };
 pub(crate) use proto_chain::own_props::{
     bobj_may_be_array, is_collection, iterates_indices, ns_may_be_array, own_values_filled,

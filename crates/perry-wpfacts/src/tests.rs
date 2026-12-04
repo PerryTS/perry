@@ -1829,6 +1829,7 @@ mod evteff;
 mod getter_result_decls;
 mod url_setter_decls;
 mod realm_ctor_value_new;
+mod generator_proto_of;
 mod deferred_class_parent;
 mod fetch_body_readers;
 mod diag_channel_model;
