@@ -696,3 +696,55 @@ fn reading_a_request_body_moves_the_bytes_out_of_the_record() {
     ));
     REQUEST_REGISTRY.lock().unwrap().remove(&id);
 }
+
+/// The members this crate installs on `Headers.prototype` are the string keys
+/// the realm declaration gives it, its `constructor` (the runtime's) aside.
+#[test]
+fn headers_prototype_holds_the_declared_keys() {
+    let _band = crate::fetch::handle_band_test_lock();
+    crate::test_runtime::initialize();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let proto = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 16));
+    proto.with_mut_ptr(|proto| headers::install_headers_prototype(proto));
+    let names = scope.root_nanbox_f64(proto.with_mut_ptr(
+        |proto: *mut perry_runtime::ObjectHeader| {
+            perry_runtime::object::js_object_get_own_property_names(
+                perry_runtime::value::js_nanbox_pointer(proto as i64),
+            )
+        },
+    ));
+    let names = || {
+        perry_runtime::value::js_nanbox_get_pointer(names.get_nanbox_f64())
+            as *const perry_runtime::ArrayHeader
+    };
+    let mut keys: Vec<String> = (0..perry_runtime::array::js_array_length(names()))
+        .map(|i| {
+            let key = perry_runtime::array::js_array_get_f64(names(), i);
+            let key = perry_runtime::value::js_get_string_pointer_unified(key);
+            unsafe { string_from_header(key as *const StringHeader) }.expect("a string key")
+        })
+        .collect();
+    keys.sort();
+    let realm = perry_runtime_manifest::realm_source::read(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../perry-runtime/src"
+    )))
+    .expect("the realm declaration");
+    let declaration = realm
+        .get("declarations")
+        .and_then(|declarations| declarations.array())
+        .expect("declarations")
+        .iter()
+        .find(|d| d.get("name").and_then(|name| name.string()) == Some("Headers.prototype"))
+        .expect("Headers.prototype");
+    let mut declared: Vec<&str> = declaration
+        .get("own_key_order")
+        .and_then(|keys| keys.array())
+        .expect("own_key_order")
+        .iter()
+        .map(|key| key.string().expect("key"))
+        .filter(|key| *key != "constructor")
+        .collect();
+    declared.sort();
+    assert_eq!(keys, declared);
+}

@@ -420,6 +420,8 @@ windows-sys = { version = "0.61", features = [
 # Test-only runtime layout definitions (DESIGN 3.2 item 10): these tests
 # link the runtime without a compiled program.
 perry-runtime = { workspace = true, features = ["test-layout-descriptors"] }
+# The realm declaration, which the prototype-key tests compare with.
+perry-runtime-manifest.workspace = true
 # Property tests for the container FFI bridge (gated behind `container` feature
 # at the test-file level via `#[cfg(feature = "container")]`).
 proptest = "1"
