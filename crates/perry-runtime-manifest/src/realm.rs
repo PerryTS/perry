@@ -55,6 +55,9 @@ pub struct RealmProperty {
     /// Ordinary spelling, or `@@iterator` / `@@toStringTag`, etc.
     pub key: String,
     pub symbol: bool,
+    /// Runtime layout atom index for an unregistered symbol key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_symbol: Option<u32>,
     /// writable | enumerable << 1 | configurable << 2.
     pub attributes: u8,
     #[serde(default)]
@@ -282,6 +285,8 @@ pub struct RealmOwn {
     /// Ordinary spelling, or `@@species` for a symbol key.
     pub key: &'static str,
     pub symbol: bool,
+    /// The process-wide runtime atom index of an unregistered symbol key.
+    pub unique_symbol: Option<u32>,
     /// Its [[Enumerable]] attribute (`RealmProperty::attributes` bit 1):
     /// a copy of own enumerable properties (`Object.assign`, `{...o}`,
     /// 7.3.25 CopyDataProperties) reads it.
@@ -347,9 +352,10 @@ impl RealmProperty {
             (get, set, _) => format!("Accessor {{ get: {get:?}, set: {set:?} }}"),
         };
         format!(
-            "{p}RealmOwn {{ key: {:?}, symbol: {}, enumerable: {}, writable: {}, value: {p}RealmOwnValue::{value} }}",
+            "{p}RealmOwn {{ key: {:?}, symbol: {}, unique_symbol: {:?}, enumerable: {}, writable: {}, value: {p}RealmOwnValue::{value} }}",
             self.key,
             self.symbol,
+            self.unique_symbol,
             self.attributes & 2 != 0,
             self.get.is_none() && self.set.is_none() && self.attributes & 1 != 0
         )

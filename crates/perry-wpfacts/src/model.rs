@@ -1067,12 +1067,24 @@ pub struct NativeWrite {
     pub getters: Vec<Tok>,
     pub setters: Vec<Tok>,
     pub opaque: bool,
+    /// An unrepresented data value may have been stored. A known getter
+    /// makes an ordinary Get opaque without adding a descriptor [[Value]].
+    pub opaque_data: bool,
+    /// The union of this write entry's data values, when a descriptor observes it.
+    pub descriptor_value: Option<NodeId>,
     pub stored: Vec<NodeId>,
     /// Some write may expose this key to EnumerateObjectProperties.
     pub enumerable: bool,
     /// Values of this entry linked to an enumerable read, owned by that entry.
     pub enum_values: Option<NodeId>,
     pub absent: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DescriptorPart {
+    Value,
+    Getter,
+    Setter,
 }
 
 /// A lookup that passed a native prototype not defining its key.
@@ -1084,7 +1096,7 @@ pub enum NativeMiss {
     /// answered into this node.
     Lookup(NodeId, bool),
     ShapedLookup(NodeId, bool, KeyShapeId),
-    OwnData(NodeId, Key),
+    OwnField(NodeId, Key, DescriptorPart),
     Enumerable(NodeId),
     /// A method call with this receiver.
     Call(Tok, CallId),

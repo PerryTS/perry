@@ -53,13 +53,7 @@ impl Model {
     /// flow through the field graph. Accessor invocation is an ordinary Get.
     pub(super) fn descriptor_data(&mut self, t: Tok, key: Key, dst: NodeId) {
         self.rest_used(t);
-        // A realm prototype every link of which the realm declares
-        // (`realm_proto_of`: `node:module.Module.prototype`) is built by the
-        // runtime with exactly its declared own properties: their data
-        // values are `descriptor_birth_values`' (below), as its reads take
-        // them (`tok_read`'s `realm_proto_of` arm), beside the program's
-        // stores (the key's field).
-        let declared_proto = !self.unit_mode && builtins::realm_proto_of(self, t).is_some();
+        let declared_proto = self.with_b(|m| builtins::prototype_descriptor_data(m, t, key, dst));
         if t == TOP || (!self.own_props_modelled(t) && !declared_proto
             && (self.unit_mode || crate::host::current().is_some() || !builtins::global_object(self, t))) {
             self.add_top(dst, |_| "own values of an unmodeled object".into());
@@ -103,6 +97,8 @@ impl Model {
             let f = self.field_r(t, li);
             self.edge(f, dst);
         }
-        self.with_b(|m| builtins::descriptor_birth_values(m, t, key, dst));
+        if !declared_proto {
+            self.with_b(|m| builtins::descriptor_birth_values(m, t, key, dst));
+        }
     }
 }

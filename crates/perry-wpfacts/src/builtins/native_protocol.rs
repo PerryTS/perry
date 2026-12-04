@@ -429,23 +429,43 @@ pub(super) fn shaped_accessor_writes(
     false
 }
 
-/// A descriptor's data field observes writes of values through either
-/// global alias or an unknown receiver. A known accessor supplies no value.
-fn descriptor_data_writes(m: &mut Model, t: Tok, a: Atom, key: Key, dst: NodeId) -> bool {
+/// A descriptor sees the holder's own definitions and writes through a
+/// receiver that may alias it. A native prototype's parent is a different
+/// holder even when ordinary member lookup would observe its writes.
+fn descriptor_writes(
+    m: &mut Model, t: Tok, a: Atom, key: Key, dst: NodeId, part: DescriptorPart,
+) -> bool {
     if realm_replaced(m, t, a) {
         return true;
     }
-    for entry in written_entries(m, t, a, false) {
-        if entry.1.is_some_and(|k| m.atoms[k as usize] != crate::STAR_KEY && !m.key_may_name(key, k)
+    for (holder, written) in written_entries(m, t, a, false) {
+        if matches!(m.toks[t as usize], TokKind::NativeProto(..)) && holder != t && holder != TOP {
+            continue;
+        }
+        if written.is_some_and(|k| m.atoms[k as usize] != crate::STAR_KEY && !m.key_may_name(key, k)
             && m.atoms[k as usize] != crate::PROGRAM_GLOBAL_KEY && m.atoms[k as usize] != crate::model::NUM_KEY) {
             continue;
         }
-        let write = &m.native_writes[&entry];
-        if write.opaque {
-            return true;
-        }
-        for src in write.stored.clone() {
-            m.edge(src, dst);
+        let write = &m.native_writes[&(holder, written)];
+        match part {
+            DescriptorPart::Value => {
+                if write.opaque_data { return true; }
+                let values = if let Some(values) = write.descriptor_value {
+                    values
+                } else {
+                    let stored = write.stored.clone();
+                    let values = m.node_l("native descriptor data");
+                    m.native_writes.get_mut(&(holder, written)).unwrap().descriptor_value = Some(values);
+                    for src in stored { m.edge(src, values); }
+                    values
+                };
+                m.edge(values, dst);
+            }
+            DescriptorPart::Getter | DescriptorPart::Setter => {
+                if write.accessor { return true; }
+                let functions = if part == DescriptorPart::Getter { &write.getters } else { &write.setters };
+                for f in functions.clone() { m.add_tok(dst, f); }
+            }
         }
     }
     false
@@ -499,9 +519,15 @@ pub(super) fn global_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeI
         m.edge(f, dst);
     }
     global_any_read_key(m, key, dst);
+    observe_descriptor_writes(m, t, key, dst, DescriptorPart::Value);
+}
+
+pub(super) fn observe_descriptor_writes(
+    m: &mut Model, t: Tok, key: Key, dst: NodeId, part: DescriptorPart,
+) {
     let a = match key { Key::Named(a) => a, Key::Any(_) => m.atom(crate::STAR_KEY) };
-    let miss = NativeMiss::OwnData(dst, key);
-    if descriptor_data_writes(m, t, a, key, dst) {
+    let miss = NativeMiss::OwnField(dst, key, part);
+    if descriptor_writes(m, t, a, key, dst, part) {
         answer_opaque(m, t, a, miss);
     } else {
         m.native_missing.push((t, a, miss));
@@ -613,6 +639,8 @@ fn written_by(
         getters: Vec::new(),
         setters: Vec::new(),
         opaque: false,
+        opaque_data: false,
+        descriptor_value: None,
         stored: Vec::new(),
         enumerable: false,
         enum_values: None,
@@ -1048,7 +1076,7 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
     }
     let covers = |x: &crate::model::NativeWrite| {
         (x.accessor || !accessor)
-            && (x.opaque
+            && (x.opaque_data
                 || match value {
                     WriteValue::Opaque | WriteValue::Accessor => false,
                     WriteValue::Value(n) => x.enumerable && x.stored.contains(&n),
@@ -1112,7 +1140,7 @@ fn note_write(
             .get(&(t, k))
             .is_some_and(|w| if setter { &w.setters } else { &w.getters }.contains(&f))
     });
-    if !new_fn && write_covered(m, t, k, accessor, value) {
+    if !new_fn && (known.is_some() || write_covered(m, t, k, accessor, value)) {
         return;
     }
     let fresh = !m.native_writes.contains_key(&(t, k));
@@ -1143,6 +1171,8 @@ fn note_write(
             getters: Vec::new(),
             setters: Vec::new(),
             opaque: false,
+            opaque_data: false,
+            descriptor_value: None,
             stored: Vec::new(),
             enumerable: false,
             enum_values: None,
@@ -1159,7 +1189,10 @@ fn note_write(
     let first_enumerable = !w.enumerable && matches!(value, WriteValue::Value(_));
     w.enumerable |= first_enumerable;
     match value {
-        WriteValue::Opaque => w.opaque = true,
+        WriteValue::Opaque => {
+            w.opaque = true;
+            w.opaque_data |= known.is_none();
+        }
         WriteValue::Value(n) | WriteValue::NonEnumerable(n) => {
             if !w.stored.contains(&n) {
                 w.stored.push(n);
@@ -1181,8 +1214,13 @@ fn note_write(
     // A later value of a key already visible to enumeration reaches its
     // readers. When the key first becomes enumerable, the replay below
     // links the entry with all of its values.
-    if let (Some(to), WriteValue::Value(n) | WriteValue::NonEnumerable(n)) = (w.enum_values, value) {
+    let (enum_values, descriptor_value) = (w.enum_values, w.descriptor_value);
+    if let (Some(to), WriteValue::Value(n) | WriteValue::NonEnumerable(n)) = (enum_values, value) {
         m.edge(n, to);
+    }
+    // An own descriptor sees every data value, enumerable or not.
+    if let (Some(dst), WriteValue::Value(src) | WriteValue::NonEnumerable(src)) = (descriptor_value, value) {
+        m.edge(src, dst);
     }
     // ENUM-DEL: a write of a global object a for-in delete reaches
     // (`Model::delete_global_enum`) makes its key one the for-in may yield.
@@ -1597,7 +1635,7 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
                 }
                 NativeMiss::New(_) => native_value_written(m, np, a),
                 NativeMiss::Enumerable(dst) => enumerable_writes(m, np, a, dst),
-                NativeMiss::OwnData(dst, key) => descriptor_data_writes(m, np, a, key, dst),
+                NativeMiss::OwnField(dst, key, part) => descriptor_writes(m, np, a, key, dst, part),
                 NativeMiss::ShapedLookup(dst, setter, shape) => shaped_accessor_writes(m, np, a, shape, dst, setter),
                 NativeMiss::Lookup(dst, setter) => {
                     let unknown = native_accessor_written(m, np, a);
@@ -1802,13 +1840,14 @@ fn answer_opaque(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) {
             old
         });
     match miss {
-        NativeMiss::Lookup(dst, _) | NativeMiss::ShapedLookup(dst, _, _) => {
+        NativeMiss::Lookup(dst, _) | NativeMiss::ShapedLookup(dst, _, _)
+        | NativeMiss::OwnField(dst, _, DescriptorPart::Getter | DescriptorPart::Setter) => {
             m.add_top(dst, |_| {
                 "accessor descriptor of a written intrinsic key".into()
             });
         }
-        NativeMiss::OwnData(dst, _) => {
-            m.add_top(dst, |_| "own descriptor value of a written global key".into());
+        NativeMiss::OwnField(dst, _, DescriptorPart::Value) => {
+            m.add_top(dst, |_| "own descriptor value of a written intrinsic key".into());
             m.add_prim(dst, prim::ALL);
         }
         NativeMiss::Load(dst) | NativeMiss::Enumerable(dst) => {

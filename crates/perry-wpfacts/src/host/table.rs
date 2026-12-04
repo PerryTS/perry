@@ -326,6 +326,7 @@ fn own_member(holder: &str, m: &HostMember, out: &mut Vec<RealmEntry>) -> RealmO
     RealmOwn {
         key: leak(m.key.clone()),
         symbol: m.key.starts_with("@@"),
+        unique_symbol: None,
         enumerable: m.attributes & 2 != 0,
         writable: m.kind != HostMemberKind::Accessor && m.attributes & 1 != 0,
         value,

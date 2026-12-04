@@ -805,6 +805,75 @@ pub(crate) fn declared_own_values(m: &mut Model, t: Tok, dst: NodeId) {
     }
 }
 
+/// OrdinaryGetOwnProperty inspects only the holder. Its parent's family
+/// and the completeness of the inherited chain do not affect its own keys.
+pub(crate) fn descriptor_prototype(
+    m: &Model,
+    t: Tok,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    use perry_hir::realm_manifest::RealmKind;
+    if m.unit_mode {
+        return None;
+    }
+    let entry = match &m.toks[t as usize] {
+        TokKind::ObjectProto => members::realm_entry("Object.prototype"),
+        TokKind::NativeProto(name, _) => members::realm_entry(&format!("{name}.prototype"))
+            .or_else(|| super::merged_realm_proto(name))
+            .or_else(|| members::realm_entry(name)),
+        _ => None,
+    };
+    entry.filter(|e| e.kind == RealmKind::Prototype)
+}
+
+pub(super) fn descriptor_key_matches(
+    m: &mut Model,
+    key: Key,
+    p: &perry_hir::realm_manifest::RealmOwn,
+) -> bool {
+    if !p.symbol {
+        return m.key_may_name_str(key, p.key);
+    }
+    if let Some(index) = p.unique_symbol {
+        let a = m.runtime_symbol_atom(index);
+        return m.key_may_name(key, a);
+    }
+    if let Some(name) = p.key.strip_prefix("@for:") {
+        return m.key_may_name_str(key, &format!("{}{name}", crate::model::SF_PREFIX));
+    }
+    p.key.strip_prefix("@@").is_some_and(|s| m.key_may_name_str(key, &format!("{WK_PREFIX}{s}")))
+}
+
+/// Project the holder's own data slots, including the program's later
+/// replacements. An accessor has no [[Value]] and reading its descriptor
+/// never invokes it. An unrepresented value keeps the ordinary unknown arm.
+pub(crate) fn prototype_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
+    use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
+    let Some(entry) = descriptor_prototype(m, t) else { return false };
+    let mut complete = true;
+    for p in entry.own {
+        if !descriptor_key_matches(m, key, p) || matches!(p.value, V::Accessor { .. }) {
+            continue;
+        }
+        if let Some(bits) = realm_prim(p) {
+            m.add_prim(dst, bits);
+            continue;
+        }
+        let V::Reference(name) = p.value else { complete = false; continue };
+        let Some(value) = members::realm_entry(name) else { complete = false; continue };
+        let token = match value.kind {
+            K::Prototype => realm_proto_tok(m, value.name),
+            K::Function | K::Method | K::Constructor => m.tok(TokKind::BuiltinFn(Native::Member {
+                identity: value.name,
+                holder: None,
+            })),
+            _ => { complete = false; continue; }
+        };
+        m.add_tok(dst, token);
+    }
+    super::native_protocol::observe_descriptor_writes(m, t, key, dst, DescriptorPart::Value);
+    complete
+}
+
 /// Data properties present at birth, including non-enumerable properties.
 /// A declared accessor has no [[Value]]. Writes are joined by the field
 /// graph and the native-write subscriptions used for declared data.

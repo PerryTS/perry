@@ -251,3 +251,136 @@ fn worker_descriptor_projects_only_matching_worker_births() {
         }
     }
 }
+
+#[test]
+fn typed_array_descriptor_preserves_its_declared_getter() {
+    use crate::model::{Native, WK_TO_STRING_TAG};
+    let mut m = copy_solver_model();
+    let proto = crate::builtins::realm_proto_tok(&mut m, "%TypedArray%.prototype");
+    let holder = m.node_l("typed array prototype");
+    m.add_tok(holder, proto);
+    let symbol = Key::Named(m.atom(WK_TO_STRING_TAG));
+    let fields = ["value", "get", "set"].map(|name| m.node_l(name));
+    m.cons(holder, Cons::OwnDescriptor { key: Some(symbol), fields });
+    m.solve();
+
+    let getter = m.tok(TokKind::BuiltinFn(Native::Member {
+        identity: "%TypedArray%.prototype[\"@@toStringTag\"].<get>",
+        holder: None,
+    }));
+    assert!(m.nodes[fields[0] as usize].pts.is_empty());
+    assert_eq!(m.nodes[fields[0] as usize].prim, 0);
+    assert_eq!(m.nodes[fields[1] as usize].pts.to_sorted(), vec![getter]);
+    assert!(m.nodes[fields[2] as usize].pts.is_empty());
+}
+
+#[test]
+fn extracted_typed_array_tag_getter_runs_its_declared_effects() {
+    let source = r#"
+        const value = new Int8Array();
+        const proto = Object.getPrototypeOf(Object.getPrototypeOf(value));
+        const descriptor = Object.getOwnPropertyDescriptor(proto, Symbol.toStringTag);
+        class Box { tag: any; constructor(v: any) { this.tag = v; } }
+        console.log(typeof descriptor.get, new Box(descriptor.get.call(value)).tag);
+    "#;
+    crate::topstop::capture_on();
+    let pf = facts(source);
+    let stops = crate::topstop::take_captured();
+    assert!(stops.is_empty(), "{stops:#?}");
+    let tag = &field(tmpl(&pf, "Box"), "tag").kind;
+    assert!(!tag.top && tag.prims & prim::STR != 0, "{tag:?}");
+    assert_eq!(tag.prims & !(prim::STR | prim::UNDEF), 0);
+}
+
+#[test]
+fn prototype_descriptor_excludes_inherited_keys_and_preserves_data_aliases() {
+    use crate::model::{Native, WK_TO_STRING_TAG};
+    let mut m = copy_solver_model();
+    let typed = crate::builtins::realm_proto_tok(&mut m, "%TypedArray%.prototype");
+    let int8 = crate::builtins::realm_proto_tok(&mut m, "Int8Array.prototype");
+    let mut query = |holder, name: &str| {
+        let o = m.node_l("prototype");
+        m.add_tok(o, holder);
+        let key = Key::Named(m.atom(name));
+        let fields = ["value", "get", "set"].map(|name| m.node_l(name));
+        m.cons(o, Cons::OwnDescriptor { key: Some(key), fields });
+        m.solve();
+        fields
+    };
+    let inherited = query(int8, WK_TO_STRING_TAG);
+    let inherited_object_method = query(int8, "hasOwnProperty");
+    let bytes = query(int8, "BYTES_PER_ELEMENT");
+    let iter = query(typed, crate::builtins::WK_ITERATOR);
+    let values = query(typed, "values");
+    for absent in [inherited, inherited_object_method] {
+        assert!(absent.iter().all(|n| m.nodes[*n as usize].pts.is_empty()));
+    }
+    assert_eq!(m.nodes[bytes[0] as usize].prim, prim::NUM);
+    let f = m.tok(TokKind::BuiltinFn(Native::Member {
+        identity: "%TypedArray%.prototype.values",
+        holder: None,
+    }));
+    for fields in [iter, values] {
+        assert_eq!(m.nodes[fields[0] as usize].pts.to_sorted(), vec![f]);
+        assert!(m.nodes[fields[1] as usize].pts.is_empty());
+    }
+}
+
+#[test]
+fn prototype_descriptor_distinguishes_private_registered_and_string_keys() {
+    use crate::model::{Native, SF_PREFIX};
+    let mut m = copy_solver_model();
+    let proto = crate::builtins::realm_proto_tok(&mut m, "node:http.IncomingMessage.prototype");
+    let stream = crate::builtins::realm_proto_tok(&mut m, "node:stream.Readable.prototype");
+    let runtime = crate::builtins::descriptor_prototype(&m, proto).unwrap().own.iter()
+        .find(|p| p.key == "@runtime:kAttachAbortSignal").unwrap();
+    let private = m.runtime_symbol_atom(runtime.unique_symbol.unwrap());
+    let registry = m.atom(&format!("{SF_PREFIX}nodejs.rejection"));
+    let plain = m.atom("kAttachAbortSignal");
+    for (holder, key, expected) in [
+        (proto, private, Some("node:http.IncomingMessage.prototype[\"@runtime:kAttachAbortSignal\"]")),
+        (proto, plain, None),
+        (stream, registry, Some("node:stream.Readable.prototype[\"@runtime:nodejs.rejection\"]")),
+        (stream, private, None),
+    ] {
+        let o = m.node_l("prototype");
+        m.add_tok(o, holder);
+        let fields = ["value", "get", "set"].map(|name| m.node_l(name));
+        m.cons(o, Cons::OwnDescriptor { key: Some(Key::Named(key)), fields });
+        m.solve();
+        let wanted = expected.map(|identity| m.tok(TokKind::BuiltinFn(Native::Member {
+            identity, holder: None,
+        })));
+        assert_eq!(m.nodes[fields[0] as usize].pts.to_sorted(), wanted.into_iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn own_prototype_descriptor_follows_only_writes_to_its_holder() {
+    use crate::builtins::{note_native_accessor, note_native_data_write, WriteValue};
+    let mut m = copy_solver_model();
+    let proto = crate::builtins::realm_proto_tok(&mut m, "%TypedArray%.prototype");
+    let parent = m.tok(TokKind::ObjectProto);
+    let getter = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Array));
+    let o = m.node_l("prototype");
+    m.add_tok(o, proto);
+    let key = Key::Named(m.atom("extra"));
+    let fields = ["value", "get", "set"].map(|name| m.node_l(name));
+    m.cons(o, Cons::OwnDescriptor { key: Some(key), fields });
+    m.solve();
+    note_native_accessor(&mut m, parent, Some(key), getter, false);
+    m.solve();
+    assert!(fields.iter().all(|n| m.nodes[*n as usize].pts.is_empty()));
+    note_native_accessor(&mut m, proto, Some(key), getter, false);
+    m.solve();
+    assert_eq!(m.nodes[fields[1] as usize].pts.to_sorted(), vec![getter]);
+    assert!(m.nodes[fields[0] as usize].pts.is_empty());
+    assert_eq!(m.nodes[fields[0] as usize].prim, 0);
+    for bit in [prim::NUM, prim::STR] {
+        let v = m.node_l("written data");
+        m.add_prim(v, bit);
+        note_native_data_write(&mut m, proto, Some(key), "store", WriteValue::Value(v));
+        m.solve();
+    }
+    assert_eq!(m.nodes[fields[0] as usize].prim, prim::NUM | prim::STR);
+}

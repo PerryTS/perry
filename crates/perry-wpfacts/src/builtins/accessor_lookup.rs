@@ -193,15 +193,23 @@ pub(crate) fn lookup_own_native_descriptor(m: &mut Model, holder: Tok, key: Key,
         m.add_top(dst, |_| "own accessor of a provider global".into());
         return;
     }
+    if let Some(entry) = loads::descriptor_prototype(m, holder) {
+        for p in entry.own {
+            let RealmOwnValue::Accessor { get, set } = p.value else { continue };
+            if loads::descriptor_key_matches(m, key, p) {
+                if let Some(identity) = if setter { set } else { get } {
+                    let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                    m.add_tok(dst, f);
+                }
+            }
+        }
+        let part = if setter { DescriptorPart::Setter } else { DescriptorPart::Getter };
+        return super::native_protocol::observe_descriptor_writes(m, holder, key, dst, part);
+    }
     let own = match m.toks[holder as usize] {
         _ if super::global_object(m, holder) => members::realm_entry("%Global%").map(|e| e.own),
         TokKind::Builtin(ns) => members::realm_declared_own(ns),
         TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity).map(|e| e.own),
-        // A realm prototype every link of which the realm declares
-        // (`realm_proto_of`): the runtime builds it with exactly the
-        // declared own properties (`descriptor_data`), its accessors among
-        // them.
-        TokKind::NativeProto(..) if !m.unit_mode => super::realm_proto_of(m, holder).map(|e| e.own),
         _ => None,
     };
     let Some(own) = own else {
