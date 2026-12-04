@@ -664,3 +664,44 @@ fn a_getter_only_member_refuses_set_but_an_own_definition_shadows_it() {
         }
     }
 }
+
+/// UNRES-IMPORT has no module body. NativeRust binds a runtime
+/// implementation, and a call can expose only the values passed to it.
+#[test]
+fn import_only_preserves_the_map_until_a_foreign_call_receives_it() {
+    // The WebSocket handle has native dispatch without a namespace object.
+    // The loader has no script to run in either native case.
+    for (specifier, native_rust) in [
+        ("__websocket__", true),
+        ("@parcel/watcher", true),
+        ("missing-fixture-package", false),
+    ] {
+        for (handoff, call) in [(false, ""), (true, "take(a);")] {
+            let src = format!("import '{specifier}'; declare function take(x: any): void;
+                function main() {{ const a: any = new Map(); {call} return a.get(1); }}
+                console.log(main());");
+            let ast = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
+            let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+            let import = hir.imports.iter().find(|i| i.source == specifier).unwrap();
+            assert_eq!(import.is_native, native_rust, "{specifier}");
+            assert!(!import.type_only && !import.runtime_erased, "{specifier}");
+            assert!(import.resolved_path.is_none(), "{specifier}");
+            if native_rust {
+                assert_eq!(import.module_kind, perry_hir::ModuleKind::NativeRust);
+            }
+            for unit in [false, true] {
+                let cfg = FactsConfig { unit, max_work: Some(50_000_000), ..FactsConfig::default() };
+                let pf = compute(&[("t.ts".into(), &hir)], &cfg);
+                let mut sites = pf.sites.iter().filter(|s| s.module == 0 && s.is_call && s.key == "get");
+                let site = sites.next().expect("map call site");
+                assert!(sites.next().is_none(), "{specifier}, unit={unit}");
+                assert!(!site.top, "{specifier}, unit={unit}, handoff={handoff}: {site:?}");
+                if handoff {
+                    assert!(matches!(site.verdict, Verdict::No(_)), "{specifier}, unit={unit}: {site:?}");
+                } else {
+                    assert_eq!(site.verdict, Verdict::NativeMember, "{specifier}, unit={unit}");
+                }
+            }
+        }
+    }
+}
