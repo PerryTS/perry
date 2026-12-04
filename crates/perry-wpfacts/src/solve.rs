@@ -1227,6 +1227,9 @@ impl Model {
                 // an operation through it is on it alone, and the lookups
                 // that pass it ask it under its identity
                 // (`builtins::intrinsic_miss_on`).
+                // An own descriptor observes only the declared holder.
+                TokKind::NativeProto(..) if matches!(c, Cons::OwnDescriptor { .. })
+                    && builtins::descriptor_prototype(self, *t).is_some() => {}
                 TokKind::NativeProto(..) if builtins::realm_proto_of(self, *t).is_some() => {}
                 TokKind::NativeProto(..) => native = true,
                 _ => {}

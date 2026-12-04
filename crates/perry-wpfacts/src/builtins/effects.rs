@@ -473,6 +473,9 @@ pub(crate) fn declared_static(identity: &str) -> Option<&'static RealmEntry> {
 /// result, whatever the receiver (a receiver of another brand throws
 /// before any of it: the declaration is a superset).
 pub(crate) fn declared_proto_method(identity: &str) -> Option<&'static RealmEntry> {
+    if let Some(e) = accessor_effects(identity) {
+        return (!names_this(e.effects)).then_some(e);
+    }
     let (owner, key) = identity.rsplit_once('.')?;
     if !owner.ends_with(".prototype") || key.starts_with('<') {
         return None;
@@ -486,6 +489,9 @@ pub(crate) fn declared_proto_method(identity: &str) -> Option<&'static RealmEntr
 /// token (`Model::declared_proto_call`). A receiver of another brand
 /// throws before any of it (the declaration is a superset).
 pub(crate) fn declared_receiver_method(identity: &str) -> Option<&'static RealmEntry> {
+    if let Some(e) = accessor_effects(identity) {
+        return names_this(e.effects).then_some(e);
+    }
     let (owner, key) = identity.rsplit_once('.')?;
     if !owner.ends_with(".prototype") || key.starts_with('<') {
         return None;
@@ -501,16 +507,18 @@ pub(super) fn declared_getter(proto: &str, key: &str) -> Option<&'static RealmEn
     declared_at(&format!("{proto}.{key}"), "<get>")
 }
 
-/// The declaration of getter `identity` (`Response.prototype.body.<get>`)
-/// when the runtime declares what a call of it does without naming `this`
-/// or the callee: what the call returns, whatever the receiver (one of
-/// another brand gets no more than the declaration: a superset).
-pub(crate) fn declared_proto_getter(identity: &str) -> Option<&'static RealmEntry> {
-    let (proto, key) = identity.strip_suffix(".<get>")?.rsplit_once('.')?;
-    if !proto.ends_with(".prototype") {
+/// Extracted accessors retain their realm identity, including symbol keys
+/// whose declaration uses bracket notation.
+fn accessor_effects(identity: &str) -> Option<&'static RealmEntry> {
+    let (owner, key) = identity.rsplit_once('.')?;
+    if !matches!(key, "<get>" | "<set>") {
         return None;
     }
-    declared_getter(proto, key).filter(|e| !names_this(e.effects))
+    declared_at(owner, key).filter(|e| matches!(e.kind, RealmKind::Getter | RealmKind::Setter))
+}
+
+pub(crate) fn declared_proto_getter(identity: &str) -> Option<&'static RealmEntry> {
+    accessor_effects(identity).filter(|e| e.kind == RealmKind::Getter && !names_this(e.effects))
 }
 
 /// `PERRY_FACTS_DECLARED_GETTER_RESULTS=0`: a load of an accessor whose

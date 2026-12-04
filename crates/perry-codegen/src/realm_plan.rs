@@ -141,6 +141,7 @@ impl RealmPlan {
                     RealmProperty {
                         key: "__module__".into(),
                         symbol: false,
+                        unique_symbol: None,
                         attributes: 7,
                         value: Some(RealmValue::String(module.clone())),
                         get: None,
@@ -573,6 +574,7 @@ mod tests {
         let mut property = RealmProperty {
             key: "value".into(),
             symbol: false,
+            unique_symbol: None,
             attributes: 5,
             value: Some(RealmValue::Undefined),
             get: None,

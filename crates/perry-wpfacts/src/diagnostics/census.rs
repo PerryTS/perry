@@ -104,7 +104,7 @@ impl Model {
             | NativeMiss::Lookup(n, _)
             | NativeMiss::ShapedLookup(n, _, _)
             | NativeMiss::Enumerable(n)
-            | NativeMiss::OwnData(n, _)
+            | NativeMiss::OwnField(n, _, _)
             | NativeMiss::Global(n, _)
             | NativeMiss::Store(n, _) => (false, n),
             NativeMiss::Call(_, n) | NativeMiss::PrimCall(_, n) | NativeMiss::New(n) => (true, n),

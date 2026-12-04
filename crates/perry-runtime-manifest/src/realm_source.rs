@@ -1195,6 +1195,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
             crate::realm_layouts::resolve_symbol_steps(effects, &atoms)?;
         }
     }
+    crate::realm_layouts::resolve_property_symbols(&mut all, &atoms)?;
     crate::realm_layouts::resolve_born(&mut all)?;
     native::resolve_receivers(&mut all, &native_receivers)?;
     derive::finish(&mut all)?;

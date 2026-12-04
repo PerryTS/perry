@@ -365,7 +365,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
     Some(
         if starts("member of a builtin prototype written through")
             || starts("property of a written builtin function value")
-            || starts("own descriptor value of a written global key")
+            || starts("own descriptor value of a written intrinsic key")
         {
             IntrinsicPrototypeTopStore
         } else if starts("argument from another unit") || starts("argument of another unit's") {
