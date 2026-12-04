@@ -30,7 +30,7 @@ type Get = extern "C" fn(u64, u64, u64) -> HostObjectResult;
 type GetOwnDescriptor = extern "C" fn(u64, u64) -> HostObjectResult;
 type OwnKeys = extern "C" fn(u64) -> HostObjectResult;
 type DefineData = extern "C" fn(u64, u64, u64, u32) -> HostObjectResult;
-thread_local! {
+crate::perry_thread_local! {
     // A process-lifetime code pointer, never a managed value or retaining edge.
     static DEFINE: std::cell::Cell<Option<Define>> = const { std::cell::Cell::new(None) };
     static GET: std::cell::Cell<Option<Get>> = const { std::cell::Cell::new(None) };

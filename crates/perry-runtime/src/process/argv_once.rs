@@ -7,7 +7,7 @@
 
 use crate::array::ArrayHeader;
 
-thread_local! {
+crate::perry_thread_local! {
     static CACHED_ARGV: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 

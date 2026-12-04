@@ -25,7 +25,7 @@ struct Frame {
     token: u64,
     roots: Vec<RootWord>,
 }
-thread_local! {
+crate::perry_thread_local! {
     static NEXT:Cell<u64>=const {Cell::new(1)};
     static FRAMES:RefCell<Vec<Frame>>=const {RefCell::new(Vec::new())};
 }

@@ -16,7 +16,7 @@ const _: () = {
     assert!(std::mem::offset_of!(HostArrayGrowthV1, transfer) == 8);
     assert!(std::mem::offset_of!(HostArrayGrowthV1, identity) == 16);
 };
-thread_local! {static ARRAY_GROWTH:Cell<Option<HostArrayGrowthV1>>=const{Cell::new(None)};}
+crate::perry_thread_local! {static ARRAY_GROWTH:Cell<Option<HostArrayGrowthV1>>=const{Cell::new(None)};}
 fn mutator() -> bool {
     !TRACING.with(Cell::get)
         && PHASE.with(Cell::get) != 1
