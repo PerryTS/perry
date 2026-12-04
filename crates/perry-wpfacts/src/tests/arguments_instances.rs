@@ -28,20 +28,9 @@ fn escape_of(pf: &ProgramFacts, key: &str) -> Option<String> {
         .clone()
 }
 
-/// The receiver set of the one `.key` read site of the program's own code.
-fn recv_of(pf: &ProgramFacts, key: &str) -> String {
-    let d = pf.dump_text();
-    let pat = format!(" .{key} call=");
-    let l = d
-        .lines()
-        .find(|l| l.starts_with("S ") && l.contains(&pat))
-        .unwrap_or_else(|| panic!("no site .{key}\n{d}"));
-    l.split(" recv={")
-        .nth(1)
-        .and_then(|r| r.split('}').next())
-        .unwrap_or_default()
-        .to_string()
-}
+// OrdinaryGet reaches the chain end when a later store (or push) is
+// the only evidence for a property. A member read on that arm throws.
+const UNDEFINED: &str = "primitive:undefined (TypeError)";
 
 const HEAD: &str = "const unknown: any = new Function(process.argv[2])();
      class Node3 {
@@ -79,8 +68,8 @@ fn each_child_parent_is_only_its_own_receiver() {
     let pf = whole(&format!(
         "{HEAD}\n a.add(x); b.add(y); console.log(y.parent.p2, x.parent.p1);"
     ));
-    assert_eq!(recv_of(&pf, "p2"), "t.cts:P2", "{}", pf.dump_text());
-    assert_eq!(recv_of(&pf, "p1"), "t.cts:P1", "{}", pf.dump_text());
+    assert_eq!(site(&pf, "p2").receivers, ["t.cts:P2", UNDEFINED], "{}", pf.dump_text());
+    assert_eq!(site(&pf, "p1").receivers, ["t.cts:P1", UNDEFINED], "{}", pf.dump_text());
 }
 
 /// `b.kids` holds only `y`.
@@ -89,7 +78,7 @@ fn each_receiver_kids_hold_only_its_own_child() {
     let pf = whole(&format!(
         "{HEAD}\n a.add(x); b.add(y); console.log(b.kids[0].yy);"
     ));
-    assert_eq!(recv_of(&pf, "yy"), "t.cts:Y", "{}", pf.dump_text());
+    assert_eq!(site(&pf, "yy").receivers, ["t.cts:Y", UNDEFINED], "{}", pf.dump_text());
 }
 
 /// The result of `b.add(y)` is only `b`.
@@ -98,8 +87,8 @@ fn each_call_result_is_only_its_own_receiver() {
     let pf = whole(&format!(
         "{HEAD}\n const r = a.add(x); const q = b.add(y); console.log(q.p2, r.p1);"
     ));
-    assert_eq!(recv_of(&pf, "p2"), "t.cts:P2", "{}", pf.dump_text());
-    assert_eq!(recv_of(&pf, "p1"), "t.cts:P1", "{}", pf.dump_text());
+    assert_eq!(site(&pf, "p2").receivers, ["t.cts:P2"], "{}", pf.dump_text());
+    assert_eq!(site(&pf, "p1").receivers, ["t.cts:P1"], "{}", pf.dump_text());
 }
 
 /// Two children in one call: `arguments[i]` reads each argument of this
@@ -109,8 +98,8 @@ fn every_argument_of_one_call_is_added() {
     let pf = whole(&format!(
         "{HEAD}\n a.add(x, x); b.add(y); console.log(x.parent.p1, b.kids[0].yy);"
     ));
-    assert_eq!(recv_of(&pf, "p1"), "t.cts:P1", "{}", pf.dump_text());
-    assert_eq!(recv_of(&pf, "yy"), "t.cts:Y", "{}", pf.dump_text());
+    assert_eq!(site(&pf, "p1").receivers, ["t.cts:P1", UNDEFINED], "{}", pf.dump_text());
+    assert_eq!(site(&pf, "yy").receivers, ["t.cts:Y", UNDEFINED], "{}", pf.dump_text());
 }
 
 const SUM: &str = "const unknown: any = new Function(process.argv[2])();
