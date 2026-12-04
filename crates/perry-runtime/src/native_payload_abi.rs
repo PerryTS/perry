@@ -101,11 +101,15 @@ unsafe fn family_cell(
     value: f64,
     family: &PerryPayloadFamily,
 ) -> Option<*mut crate::native_handle::NativeHandleHeader> {
-    let cell = crate::native_payload::payload_cell_of_value(value)?;
-    // The attached cell brands subclasses as well as direct instances.
-    ((*cell).type_id == family_type_id(family)
-        && crate::native_handle::cell_vtable(cell)? as *const _ == family.vtable)
-        .then_some(cell)
+    let matches = |cell: *mut crate::native_handle::NativeHandleHeader| {
+        ((*cell).type_id == family_type_id(family)
+            && crate::native_handle::cell_vtable(cell)? as *const _ == family.vtable)
+            .then_some(cell)
+    };
+    crate::native_payload::payload_cell_of_value(value).and_then(matches).or_else(|| {
+        let state = transport::http_transport_record(value, family)?;
+        crate::native_payload::payload_cell_of_value(state).and_then(matches)
+    })
 }
 
 /// Allocate on the binding's canonical constructor prototype, using the same

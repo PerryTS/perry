@@ -1324,19 +1324,27 @@ pub unsafe extern "C" fn js_node_http_response_clear_send_date(response: f64) {
     response_set::<sr::HI_ATOM_SEND_DATE>(response, b"sendDate", Bool(false));
 }
 
-/// `res._maxRequestsPerSocket = server.maxRequestsPerSocket` (node's
-/// `parserOnIncoming`). The key holds a number: a server value that is not
-/// one (only a program's own odd store makes it so) is not copied.
-///
+/// Copy the live server's property after the response constructor returns.
 /// # Safety
-/// FFI entry: `response` is a live response object.
+/// Both arguments are live values on the same agent.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_response_copy_request_limit(server: f64, response: f64) {
+    use crate::object::{runtime_layouts::SERVER_RESPONSE as sr, slot_value::ArgumentProperty};
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let response = scope.root_nanbox_f64(response);
+    let limit = ArgumentProperty::<0, sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>::read(&scope, server);
+    response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(response.get_nanbox_f64(), b"_maxRequestsPerSocket", Or::A(limit));
+}
+
+/// Write the numeric limit supplied by a native transport.
+/// # Safety
+/// The response is a live object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_response_set_max_requests_per_socket(response: f64, n: f64) {
     use crate::object::runtime_layouts::SERVER_RESPONSE as sr;
-    if !JSValue::from_bits(n.to_bits()).is_number() {
-        return;
+    if JSValue::from_bits(n.to_bits()).is_number() {
+        response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(response, b"_maxRequestsPerSocket", Or::B(Num(n)));
     }
-    response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(response, b"_maxRequestsPerSocket", Num(n));
 }
 
 /// [`js_node_http_server_response_init`] with `req`, and its

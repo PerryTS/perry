@@ -270,6 +270,7 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
     fn operand(o: &RealmOperand) -> u32 {
         match o {
             RealmOperand::Prim(_)
+            | RealmOperand::Str(_)
             | RealmOperand::Native(_)
             | RealmOperand::Namespace(_)
             | RealmOperand::Never => 0,
@@ -328,7 +329,7 @@ fn names_root(effects: &[RealmEffect], root: RealmSlotRoot) -> bool {
 fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bool) -> bool {
     fn operand(o: &RealmOperand, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bool) -> bool {
         match o {
-            RealmOperand::Prim(_) => false,
+            RealmOperand::Prim(_) | RealmOperand::Str(_) => false,
             RealmOperand::Slot(s) => slot(s),
             RealmOperand::Fresh {
                 elems,
@@ -396,7 +397,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
         | RealmEffect::AsyncResource(s)
         | RealmEffect::Identity(s)
         | RealmEffect::StoresBytes(s) => slot(s),
-        RealmEffect::Returns(o) => operand(o),
+        RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => false,
     }
 }
@@ -677,7 +678,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
     // closure native that reads its captures (`callee`) is installed.
     fn operand_in(o: &RealmOperand, field: bool) -> bool {
         match o {
-            RealmOperand::Prim(_) => true,
+            RealmOperand::Prim(_) | RealmOperand::Str(_) => true,
             RealmOperand::Slot(s) => slot(s),
             // An array of its elements, an ordinary object of its own data
             // fields, or another prototype's object with neither.
@@ -755,7 +756,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                     && args.iter().all(operand)
                     && elems.iter().all(slot)
             }
-            RealmEffect::Returns(o) => operand(o),
+            RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
             RealmEffect::Open => false,
         })
 }
@@ -836,6 +837,11 @@ impl Run {
         let mut v = Vals::default();
         match r {
             RealmSlotRoot::This => v.nodes.push(self.recv(m)),
+            RealmSlotRoot::LastArg if self.c.spread.is_empty() => v.nodes.extend(self.c.args.last()),
+            RealmSlotRoot::LastArg => {
+                let raw = m.spread_view_source.get(&self.call).copied().unwrap_or(self.call);
+                v.nodes.push(m.project_argument(raw, crate::model::ArgumentPosition::Last));
+            }
             // Spread positions are not kept: with a spread argument,
             // argument `i` is a direct argument at index `i` or before, or
             // an element a spread argument supplies. A spread argument's
@@ -1165,6 +1171,14 @@ impl Run {
 
     fn operand(&mut self, m: &mut Model, o: &RealmOperand) -> NodeId {
         match o {
+            RealmOperand::Str(s) => {
+                let n = m.node_l("native-string");
+                // Schema validation admits only representable literal keys.
+                let atom = m.atom(s);
+                let strings = m.str_set(&[atom]);
+                m.add_s(n, &[], prim::STR, strings);
+                n
+            }
             RealmOperand::Prim(ps) => {
                 let n = m.node_l("num");
                 m.add_prim(n, prim_bits(ps));
@@ -1584,10 +1598,10 @@ impl Run {
         match o {
             RealmOperand::Prim(ps) => ret_prim(m, self.call, prim_bits(ps)),
             RealmOperand::Slot(s) if s.root == RealmSlotRoot::This && s.steps.is_empty() => {
-                let t = self
-                    .t
-                    .expect("a declaration naming `this` runs on a receiver");
-                ret_tok(m, self.call, t)
+                // A detached receiver method may throw before it can return.
+                if let Some(t) = self.t {
+                    ret_tok(m, self.call, t);
+                }
             }
             RealmOperand::Slot(s) => {
                 let v = self.slot(m, s);
@@ -1628,7 +1642,8 @@ impl Run {
                 let p = self.promise(m, value, reject);
                 ret_tok(m, self.call, p);
             }
-            RealmOperand::Native(_)
+            RealmOperand::Str(_)
+            | RealmOperand::Native(_)
             | RealmOperand::Namespace(_)
             | RealmOperand::Interned { .. }
             | RealmOperand::Json
@@ -2006,8 +2021,27 @@ fn run_some(
                     );
                 }
             }
-            RealmEffect::Calls { callee, this, args, host } => {
-                let ret = match run.node(m, callee) {
+            RealmEffect::Calls { callee, this, args, host, if_callable } => {
+                let checked = if_callable.map(|i| {
+                    let n = run.operand(m, &args[usize::from(i)]);
+                    let dst = m.node_l("native-callable");
+                    m.cons(n, Cons::CallableValues { dst });
+                    (usize::from(i), dst)
+                });
+                let target = if let Some((_, callback)) = checked {
+                    // Validation requires field(this, key). Even reading the method can
+                    // run a getter, so gate the receiver before the property lookup.
+                    let from = run.recv(m);
+                    let dst = m.node_l("native-registration-receiver");
+                    m.cons(callback, Cons::Guard { test: crate::model::guard::TRUTHY, from, dst });
+                    let key = step_key(m, &callee.steps[0]);
+                    let method = m.node_l("native-registration-method");
+                    m.cons(dst, Cons::Load { key, dst: method });
+                    Some(method)
+                } else {
+                    run.node(m, callee)
+                };
+                let ret = match target {
                     Some(cb) => {
                         let this = run.this_arg(m, this);
                         // A last bare `rest(N)` (`Function.prototype.call`'s
@@ -2023,9 +2057,15 @@ fn run_some(
                             Some((RealmOperand::Spread(s), init)) => (init, Some(s)),
                             _ => (&args[..], None),
                         };
+                        let first_literal = match args.first() {
+                            Some(RealmOperand::Str(value)) => Some(m.atom(value)),
+                            _ => None,
+                        };
                         let mut args: Vec<NodeId> = args
                             .iter()
-                            .map(|a| match a {
+                            .enumerate()
+                            .map(|(i, a)| match a {
+                                _ if checked.is_some_and(|(pos, _)| pos == i) => checked.unwrap().1,
                                 RealmOperand::Slot(s) => run
                                     .channel(m, s)
                                     .unwrap_or_else(|| run.operand(m, a)),
@@ -2045,7 +2085,7 @@ fn run_some(
                                 true => m.host_report,
                                 false => m.thrown,
                             };
-                            cb_call_spread_in(m, call, cb, this, args, spread, thrown)
+                            cb_call_spread_in(m, call, cb, this, args, spread, thrown, first_literal)
                         }
                     }
                     None => m.node_l("cb-ret"),
@@ -2185,6 +2225,10 @@ fn run_some(
                     flow(m, &v, d);
                 }
             }
+            RealmEffect::Throws(o) => {
+                let error = run.operand(m, o);
+                m.edge(error, run.c.region);
+            }
             RealmEffect::Returns(o) => {
                 let o = native_exact_result(m, run.name, &run.c, o);
                 run.returns(m, o)
@@ -2319,6 +2363,7 @@ pub(crate) fn strkey_set(
 
 fn slot_text(s: &RealmSlot) -> String {
     let mut out = match s.root {
+        RealmSlotRoot::LastArg => "last_arg".to_string(),
         RealmSlotRoot::This => "this".to_string(),
         RealmSlotRoot::Arg(i) => format!("arg({i})"),
         RealmSlotRoot::Rest(i) => format!("rest({i})"),

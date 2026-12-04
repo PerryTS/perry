@@ -156,7 +156,7 @@ pub(crate) unsafe fn define_on(
         // A symbol the layout names keeps meeting its fixed slot (§3.3), also
         // when it is defined again after a delete.
         if super::overflow::has_overflow(current) {
-            super::overflow::reattach_fixed(current, symbol.get_nanbox_u64());
+            super::overflow::reattach_fixed(current, symbol.get_nanbox_u64(), entry);
             super::overflow::insert_key_bits(
                 current,
                 symbol.get_nanbox_u64(),
@@ -198,7 +198,7 @@ pub(crate) unsafe fn define_on(
                     );
                 if later {
                     super::overflow::ensure(current);
-                    super::overflow::reattach_fixed(current, symbol.get_nanbox_u64());
+                    super::overflow::reattach_fixed(current, symbol.get_nanbox_u64(), entry);
                     super::overflow::insert_key_bits(
                         current,
                         symbol.get_nanbox_u64(),

@@ -384,6 +384,7 @@ impl Model {
                 | Cons::Fulfil { .. }
                 | Cons::Falsy { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }

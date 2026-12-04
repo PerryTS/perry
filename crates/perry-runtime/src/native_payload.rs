@@ -737,7 +737,7 @@ fn alloc_with_cell(
 mod attach;
 #[path = "native_payload_state_slots.rs"]
 mod state_slots;
-pub(crate) use attach::{any_object, attach_external_rooted, set_own};
+pub(crate) use attach::{any_object, attach_external_rooted, attach_transport_rooted, set_own};
 pub use attach::{
     attach_stream_to_object, attach_to_object, define_own_accessor, iter_result_done_value,
     iterator_prototype, prototype, state_get, state_set, PayloadCell,

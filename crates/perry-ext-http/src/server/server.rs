@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use perry_ffi::{
-    alloc_string, get_handle, get_handle_mut, register_handle, JsClosure, JsValue,
+    alloc_string, get_handle, get_handle_mut, JsClosure, JsValue,
     RawClosureHeader, StringHeader,
 };
 
@@ -16,7 +16,7 @@ use crate::server::ensure_gc_scanner_registered;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::ResponseShape;
 use crate::server::types::{
-    js_handle_clear_side_tables, js_promise_run_microtasks, js_promise_state, js_value_is_closure,
+    js_handle_clear_side_tables, js_promise_run_microtasks, js_promise_state,
     jsvalue_to_owned_string, read_string_header, Promise, POINTER_TAG, PTR_MASK, TAG_NULL,
     TAG_UNDEFINED,
 };
@@ -25,7 +25,10 @@ use crate::server::types::{
 // finalizes parked requests. Extracted to keep this file under the 2000-line
 // file-size limit; the dispatch paths here (`process_pending`,
 // `js_node_http_server_close_all_connections`, the pump) call into it.
+mod constructor;
+pub(crate) mod object;
 pub(crate) mod activity;
+pub(crate) mod exchanges;
 mod in_flight;
 #[cfg(test)]
 pub(crate) use in_flight::InFlightRequest;
@@ -49,6 +52,8 @@ pub(crate) use turnloop_listen::{
 
 /// Backing struct for an `http.Server` JS-side handle.
 pub struct HttpServer {
+    next_exchange_slot: usize,
+    free_exchange_slots: Vec<usize>,
     pub async_id: u64,
     /// Traced ordinary net.Server delegate; application ids remain logical.
     pub transport_listener: f64,
@@ -181,6 +186,8 @@ impl HttpServer {
     /// (https / http2 / test fixtures).
     pub fn with_handler(handler: i64) -> Self {
         Self {
+            next_exchange_slot: 0,
+            free_exchange_slots: Vec::new(),
             async_id: 0,
             transport_listener: f64::from_bits(TAG_UNDEFINED),
             handler,
@@ -246,6 +253,7 @@ pub(crate) fn take_server_event_listeners(server: &mut HttpServer, event: &str) 
 
 /// A decoded request queued for the main-thread pump.
 pub struct HttpPendingRequest {
+    pub(crate) exchange_slot: Option<usize>,
     pub server_handle: i64,
     /// The request object word (a registry id boxes as a handle), visited
     /// with `response` while queued.
@@ -287,14 +295,29 @@ pub(crate) fn object_handle(value: f64) -> i64 {
 
 /// Queue a decoded exchange on its server for the pump. A server that is
 /// already gone has no pump to answer it.
-pub(crate) fn queue_server_pending(request: HttpPendingRequest) {
-    let server = request.server_handle;
-    let _ = with_base_server_mut(server, move |s| s.pending.push_back(request));
+pub(crate) fn queue_server_pending(mut request: HttpPendingRequest) {
+    if object::state(request.server_handle).is_some() {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let owner = scope.root_nanbox(object::value(request.server_handle));
+        request.exchange_slot = Some(exchanges::save(owner, request.request, request.response));
+        request.request = f64::from_bits(TAG_UNDEFINED);
+        request.response = f64::from_bits(TAG_UNDEFINED);
+        request.server_handle = 0;
+        with_base_server_mut(object_handle(owner.get()), |s| s.pending.push_back(request));
+    } else {
+        with_base_server_mut(request.server_handle, |s| s.pending.push_back(request));
+    }
 }
 
-/// Take the next decoded exchange of `server_handle`, if any.
 pub(crate) fn take_server_pending(server_handle: i64) -> Option<HttpPendingRequest> {
-    with_base_server_mut(server_handle, |s| s.pending.pop_front()).flatten()
+    let mut request = with_base_server_mut(server_handle, |s| s.pending.pop_front())??;
+    if let Some(slot) = request.exchange_slot.take() {
+        let owner = object::value(server_handle);
+        (request.request, request.response) = exchanges::values(owner, slot);
+        request.server_handle = server_handle;
+        exchanges::release(owner, slot);
+    }
+    Some(request)
 }
 
 /// Whether any server this agent owns satisfies `f`.
@@ -325,7 +348,7 @@ pub(crate) fn owned_server_handles() -> Vec<i64> {
 /// the turnloop connection layer once the connection has been handed to
 /// perry-ext-ws (a WebSocket handshake) or perry-ext-net (a raw upgrade).
 pub struct HttpPendingUpgrade {
-    pub server_handle: i64,
+    pub server: f64,
     pub request_handle: i64,
     /// WebSocket path (real handshakes with a `Sec-WebSocket-Key`): the
     /// perry-ext-ws connection id. 0 on the raw path.
@@ -346,6 +369,9 @@ pub struct HttpPendingUpgrade {
 /// all three (`keepAliveTimeout`, `listening`, `maxRequestsPerSocket`,
 /// `noDelay`, and the listener map) without caring which it has.
 pub(crate) fn with_base_server<R>(handle: i64, f: impl FnOnce(&HttpServer) -> R) -> Option<R> {
+    if let Some(server) = object::state(handle) {
+        return Some(f(unsafe { &*server }));
+    }
     if let Some(server) = get_handle::<HttpServer>(handle) {
         return Some(f(&server));
     }
@@ -362,6 +388,9 @@ pub(crate) fn with_base_server_mut<R>(
     handle: i64,
     f: impl FnOnce(&mut HttpServer) -> R,
 ) -> Option<R> {
+    if let Some(server) = object::state(handle) {
+        return Some(f(unsafe { &mut *server }));
+    }
     if let Some(server) = get_handle_mut::<HttpServer>(handle) {
         return Some(f(server));
     }
@@ -392,49 +421,34 @@ pub(crate) fn signal_connections_close(server_handle: i64, only_idle: bool) {
 // FFI: createServer / listen / close / address
 // ============================================================================
 
-/// `http.createServer(handler)` — register an `HttpServer` handle.
+/// Single-listener ABI for older direct callers; the result is the server address.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_create_server(handler: i64) -> i64 {
-    ensure_gc_scanner_registered();
-    register_handle(HttpServer::with_handler(handler))
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let cb = if handler == 0 { undefined } else { handle_to_pointer_f64(handler) };
+    object_handle(object::new_server(cb, undefined))
 }
 
-/// Issue #2210 — `http.createServer([options][, handler])` (Node 18.4+).
-/// The native-table row passes both user arguments as full NaN-boxed
-/// values so this entry can normalize Node's overloads:
-/// `createServer(handler, options)`, `createServer(options, handler)`,
-/// `createServer(options)`, and `createServer(handler)`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http_create_server_with_options(
-    first_arg: f64,
-    second_arg: f64,
-) -> i64 {
-    unsafe {
-        ensure_gc_scanner_registered();
-        let first_bits = first_arg.to_bits();
-        let second_bits = second_arg.to_bits();
-        let first_is_closure = js_value_is_closure(first_bits as i64) != 0;
-        let second_is_closure = js_value_is_closure(second_bits as i64) != 0;
-        let first_is_options = (first_bits & !PTR_MASK) == POINTER_TAG && !first_is_closure;
-        let second_is_options = (second_bits & !PTR_MASK) == POINTER_TAG && !second_is_closure;
-        let handler = if first_is_closure {
-            (first_bits & PTR_MASK) as i64
-        } else if second_is_closure {
-            (second_bits & PTR_MASK) as i64
-        } else {
-            0
-        };
-        let options_f64 = if first_is_options {
-            first_arg
-        } else if second_is_options {
-            second_arg
-        } else {
-            f64::from_bits(TAG_UNDEFINED)
-        };
-        let mut server = HttpServer::with_handler(handler);
-        apply_server_options(&mut server, options_f64);
-        register_handle(server)
+perry_ffi::realm_decl! {
+    "node:http.createServer", effects = {
+        throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
+        returns(born(HTTP_SERVER, proto = "node:http.Server.prototype"))
     }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_http_create_server_with_options(first: f64, second: f64) -> f64 {
+    js_node_http_server_new(first, second)
+}
+
+perry_ffi::realm_decl! {
+    "node:http.Server", effects = {
+        throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
+        returns(born(HTTP_SERVER, proto = "node:http.Server.prototype"))
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_http_server_new(first: f64, second: f64) -> f64 {
+    object::new_server(first, second)
 }
 
 /// Largest `requestTimeout` Node accepts, mirroring its
@@ -963,9 +977,12 @@ pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
         .unwrap_or_default()
         .into_iter()
         .map(|e| {
+            let owner = object::value(handle);
+            let (request, response) = e.values(owner);
+            e.release(owner);
             (
-                roots.root_nanbox(e.request),
-                roots.root_nanbox(e.response),
+                roots.root_nanbox(request),
+                roots.root_nanbox(response),
                 e.recycle_deadline(),
             )
         })
@@ -1213,6 +1230,17 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
         }
     }
 
+    let roots = perry_ffi::TransientRootScope::enter();
+    for owner in exchanges::owners(&roots) {
+        count += drain_upgrades(object_handle(owner.get()));
+        count += crate::server::client_error::drain_client_errors(object_handle(owner.get()));
+        while let Some(request) = take_server_pending(object_handle(owner.get())) {
+            process_pending(request);
+            count += 1;
+        }
+        exchanges::finish(owner.get());
+    }
+
     let mut https_handles: Vec<i64> = Vec::new();
     perry_ffi::iter_handle_ids_of::<crate::server::https_server::HttpsServer, _>(|id| {
         https_handles.push(id)
@@ -1279,7 +1307,9 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
 /// handle and knows nothing about which of the two queued the record.
 fn drain_upgrades(server_handle: i64) -> i32 {
     let mut count = 0;
-    while let Some(up) = try_recv_upgrade(server_handle) {
+    let roots = perry_ffi::TransientRootScope::enter();
+    let owner = roots.root_nanbox(object::value(server_handle));
+    while let Some(up) = try_recv_upgrade(object_handle(owner.get())) {
         let scope = perry_ffi::TransientRootScope::enter();
         let socket = scope.root_nanbox(up.raw_socket_value);
         // The logical request and WebSocket protocol handles still use the
@@ -1290,7 +1320,7 @@ fn drain_upgrades(server_handle: i64) -> i32 {
         }
         if perry_ext_net::native_transport::socket_link(socket.get()).is_ok() {
             if !crate::server::upgrade::fire_upgrade_listeners(
-                up.server_handle,
+                object_handle(owner.get()),
                 up.request_handle,
                 socket.get(),
                 up.head,
@@ -1302,12 +1332,12 @@ fn drain_upgrades(server_handle: i64) -> i32 {
             }
         } else {
             perry_ext_ws::accept_attached_connection(
-                up.server_handle,
+                object_handle(owner.get()),
                 handle_to_pointer_f64(up.request_handle),
                 up.ws_id,
             );
             crate::server::upgrade::fire_upgrade_listeners(
-                up.server_handle,
+                object_handle(owner.get()),
                 up.request_handle,
                 handle_to_pointer_f64(up.ws_id),
                 Vec::new(),
@@ -1320,7 +1350,7 @@ fn drain_upgrades(server_handle: i64) -> i32 {
 
 fn try_recv_upgrade(server_handle: i64) -> Option<HttpPendingUpgrade> {
     let mut q = TURNLOOP_UPGRADES.lock().ok()?;
-    let index = q.iter().position(|p| p.server_handle == server_handle)?;
+    let index = q.iter().position(|p| object_handle(p.server) == server_handle)?;
     q.remove(index)
 }
 
@@ -1355,6 +1385,9 @@ fn process_pending(mut pending: HttpPendingRequest) {
         return;
     }
     let exchange_roots = perry_ffi::TransientRootScope::enter();
+    let owner = exchange_roots.root_nanbox(handle_to_pointer_f64(pending.server_handle));
+    let typed = object::state(pending.server_handle).is_some();
+    let req_root = exchange_roots.root_nanbox(pending.request);
     let res_root = exchange_roots.root_nanbox(pending.response);
     let incoming_async_id = unsafe {
         crate::js_async_hooks_provider_init(
@@ -1365,8 +1398,6 @@ fn process_pending(mut pending: HttpPendingRequest) {
     if incoming_async_id != 0 {
         unsafe { crate::js_async_hooks_provider_enter(incoming_async_id) };
     }
-    // The request word moves with the collector: every use re-reads the root.
-    let req_root = exchange_roots.root_nanbox(pending.request);
 
     // #6710: this handler is about to run on a possibly-RECYCLED handle id —
     // perry-ffi's bounded freelist hands a freed `IncomingMessage` /
@@ -1384,20 +1415,41 @@ fn process_pending(mut pending: HttpPendingRequest) {
     // id-keyed JS side tables leak.)
     unsafe {
         // A heap request is never a recycled id: no side tables to clear.
-        if !crate::server::request_payload::is_request(pending.request_handle()) {
-            js_handle_clear_side_tables(pending.request_handle());
+        if !crate::server::request_payload::is_request(object_handle(req_root.get())) {
+            js_handle_clear_side_tables(object_handle(req_root.get()));
         }
         // A heap response is never a recycled id: no side tables to clear.
-        if crate::server::response::is_legacy_response_handle(pending.response_handle()) {
-            js_handle_clear_side_tables(pending.response_handle());
+        if crate::server::response::is_legacy_response_handle(object_handle(res_root.get())) {
+            js_handle_clear_side_tables(object_handle(res_root.get()));
         }
     }
 
     let res_root = exchange_roots.root_nanbox(crate::server::response::exchange_response(
-        pending.server_handle,
+        object_handle(owner.get()),
         req_root.get(),
         res_root.get(),
     ));
+
+    if typed {
+        let event = if pending.is_check_continue { "checkContinue" } else { "request" };
+        let event = constructor::key(event);
+        unsafe {
+            perry_ffi::runtime_call(owner.get(), b"emit", &[event, req_root.get(), res_root.get()]);
+        }
+        deliver_heap_body(req_root.get());
+        unsafe { js_promise_run_microtasks() };
+        pending.server_handle = object_handle(owner.get());
+        pending.request = req_root.get();
+        pending.response = res_root.get();
+        finalize_or_park_request(&pending);
+        if incoming_async_id != 0 {
+            unsafe {
+                crate::js_async_hooks_provider_leave(incoming_async_id);
+                crate::js_async_hooks_provider_destroy(incoming_async_id);
+            }
+        }
+        return;
+    }
 
     // Fire `'request'` listeners (Node's `server.on('request', ...)`).
     // Node's emitter invokes them with `this` bound to the server, so the

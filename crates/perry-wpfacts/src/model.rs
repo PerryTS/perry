@@ -869,6 +869,13 @@ pub struct SpreadOperand {
     pub literal: Option<Vec<NodeId>>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ArgumentPosition {
+    At(usize),
+    Rest(usize),
+    Last,
+}
+
 #[derive(Clone, Debug)]
 pub struct CallSite {
     pub ordered_spreads: Vec<SpreadOperand>,
@@ -3167,8 +3174,8 @@ pub struct Model {
     /// (`Model::builtin_args_view`); a view maps to itself.
     pub spread_view: FxHashMap<CallId, CallId>,
     pub spread_view_source: FxHashMap<CallId, CallId>,
-    pub argument_projections: FxHashMap<(CallId, usize, bool), NodeId>,
-    pub argument_guards: std::collections::BTreeMap<(CallId, usize, bool), Option<Vec<usize>>>,
+    pub argument_projections: FxHashMap<(CallId, ArgumentPosition), NodeId>,
+    pub argument_guards: std::collections::BTreeMap<(CallId, ArgumentPosition), Option<Vec<usize>>>,
     pub bound_literal_guards: std::collections::BTreeMap<(CallId, Tok), Option<Vec<usize>>>,
     pub bound_spread_reads: FxHashMap<(NodeId, u32), NodeId>,
     pub bound_list_spread: FxHashMap<u32, NodeId>,

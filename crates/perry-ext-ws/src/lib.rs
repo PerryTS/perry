@@ -233,7 +233,8 @@ pub struct WsServerHandle {
     pub listeners: HashMap<String, Vec<i64>>,
     pub port: u16,
     pub host: String,
-    pub attached_server: Option<Handle>,
+    /// Tagged host receiver, rewritten by the owner agent's GC scanner.
+    pub attached_server: Option<u64>,
     pub no_server: bool,
     pub is_listening: bool,
     pub client_ids: Vec<usize>,
@@ -473,6 +474,9 @@ fn scan_ws_roots(visitor: &mut GcRootVisitor<'_>) {
             return;
         }
         visitor.visit_nanbox_u64_slot(&mut server.clients_bits);
+        if let Some(host) = &mut server.attached_server {
+            visitor.visit_nanbox_u64_slot(host);
+        }
         for cb_vec in server.listeners.values_mut() {
             for cb in cb_vec.iter_mut() {
                 visitor.visit_i64_slot(cb);

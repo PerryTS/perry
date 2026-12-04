@@ -99,7 +99,7 @@ pub(crate) fn next_id() -> i64 {
 /// makes that thread wait for the registration instead of racing past it.
 /// (Found by a multi-threaded `cargo test`: two `enabled()` assertions on
 /// different test threads, one green and one red in the same run.)
-pub(crate) fn enabled() -> bool {
+fn register_sink() {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| {
         // Registration is refused if the runtime's completion layout does not
@@ -112,6 +112,10 @@ pub(crate) fn enabled() -> bool {
         // An attached `WebSocketServer` runs on this connection, so give
         // perry-ext-ws the writer it needs to reach it (see `conn::on_websocket`).
     });
+}
+
+pub(crate) fn enabled() -> bool {
+    register_sink();
     net::enabled() && tl::available(SUBSYSTEM)
 }
 
@@ -256,6 +260,12 @@ pub(crate) fn adopt_connection(server_handle: i64, socket: tl::AdoptedSocket) {
     }));
 }
 
+/// The net.Server emitter already announced this connection. The socket
+/// retains the ordinary HTTP receiver across moving collections.
+pub(crate) fn start_http_connection(socket: f64, server: f64) {
+    conn::start_http_connection(socket, server);
+}
+
 /// The listener's connection handler captures the logical application server,
 /// not a transport identity. Accepted sockets already own their link cell.
 unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, socket: f64) -> f64 {
@@ -358,6 +368,9 @@ pub(crate) fn close_listener(listener: f64, server_handle: i64) {
 
 /// The application's existing traced ownership edge, never a lookup table.
 pub(crate) fn listener_for_server(server_handle: i64) -> Option<f64> {
+    if crate::server::server::object::state(server_handle).is_some() {
+        return Some(crate::server::server::object::value(server_handle));
+    }
     crate::server::server::with_base_server(server_handle, |server| server.transport_listener)
         .filter(|owner| net::server_link(*owner).is_ok())
 }

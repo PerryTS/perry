@@ -511,6 +511,7 @@ impl RealmManifest {
                 O::Species { args, .. } => args.iter().any(unknown),
                 O::Union(members) => members.iter().any(unknown),
                 O::Prim(_)
+                | O::Str(_)
                 | O::Slot(_)
                 | O::Clone(_)
                 | O::Native(_)
@@ -555,7 +556,7 @@ impl RealmManifest {
                         let returns = g.effects.iter().any(|e| matches!(e, E::Returns(_)));
                         let open = g.effects.iter().any(|e| matches!(e, E::Open));
                         let unknown_operand = g.effects.iter().any(|e| match e {
-                            E::Returns(o) => unknown(o),
+                            E::Returns(o) | E::Throws(o) => unknown(o),
                             E::Calls { this, args, .. } => unknown(this) || args.iter().any(unknown),
                             _ => false,
                         });

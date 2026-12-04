@@ -160,7 +160,12 @@ impl Model {
     /// The value at an argument position, or all values in the suffix
     /// starting there (rest). The relay survives loss of a width proof.
     pub(crate) fn argument_projection(&mut self, call: CallId, pos: usize, rest: bool) -> NodeId {
-        let key = (call, pos, rest);
+        let select = if rest { ArgumentPosition::Rest(pos) } else { ArgumentPosition::At(pos) };
+        self.project_argument(call, select)
+    }
+
+    pub(crate) fn project_argument(&mut self, call: CallId, select: ArgumentPosition) -> NodeId {
+        let key = (call, select);
         if let Some(&node) = self.argument_projections.get(&key) {
             return node;
         }
@@ -171,24 +176,53 @@ impl Model {
         node
     }
 
-    fn wire_projection(&mut self, key: (CallId, usize, bool), shape: SpreadShape) {
-        let (call, pos, rest) = key;
+    fn wire_projection(&mut self, key: (CallId, ArgumentPosition), shape: SpreadShape) {
+        let (call, select) = key;
         let dst = self.argument_projections[&key];
         match shape {
             SpreadShape::Pending => { self.argument_guards.insert(key, None); }
             SpreadShape::Fixed(widths) => {
                 let args = self.expanded_arguments(call, &widths);
-                if rest {
-                    for &arg in args.iter().skip(pos) { self.edge(arg, dst); }
-                } else if let Some(&arg) = args.get(pos) {
+                let arg = match select {
+                    ArgumentPosition::Rest(pos) => {
+                        for &arg in args.iter().skip(pos) { self.edge(arg, dst); }
+                        None
+                    }
+                    ArgumentPosition::At(pos) => args.get(pos),
+                    ArgumentPosition::Last => args.last(),
+                };
+                if let Some(&arg) = arg {
                     self.edge(arg, dst);
-                } else {
+                } else if !matches!(select, ArgumentPosition::Rest(_)) {
                     self.add_prim(dst, prim::UNDEF);
                 }
                 self.argument_guards.insert(key, Some(widths));
             }
             SpreadShape::Variable => {
                 let c = self.calls[call as usize].clone();
+                let (pos, rest) = match select {
+                    ArgumentPosition::At(pos) => (pos, false),
+                    ArgumentPosition::Rest(pos) => (pos, true),
+                    ArgumentPosition::Last => {
+                        if let Some(&arg) = c.args.last() {
+                            self.edge(arg, dst);
+                        } else {
+                            self.add_prim(dst, prim::UNDEF);
+                        }
+                        // A spread before a later explicit argument cannot supply the last value.
+                        for (i, &source) in c.spread.iter().enumerate() {
+                            let trailing = c.ordered_spreads.get(i).map_or_else(
+                                || c.spread_pos.map_or(true, |s| s.fixed as usize == c.args.len()),
+                                |s| s.before == c.args.len(),
+                            );
+                            if trailing {
+                                let elems = self.spread_elems_of(source);
+                                self.edge(elems, dst);
+                            }
+                        }
+                        return;
+                    }
+                };
                 let first = c.ordered_spreads.first().map_or(c.first_arg_fixed as usize, |op| op.before);
                 for (i, &arg) in c.args.iter().enumerate() {
                     let may_reach = if rest { i >= pos || i >= first }

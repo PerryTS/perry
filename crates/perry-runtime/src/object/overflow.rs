@@ -777,9 +777,9 @@ pub(crate) unsafe fn find_bytes(t: *const Table, bytes: &[u8]) -> Option<u32> {
 /// every static reader loads, exactly as `store_routed` re-attaches a string
 /// key. A key with a live entry, or one the layout does not name, is left
 /// unchanged.
-pub(crate) unsafe fn reattach_fixed(obj: *mut ObjectHeader, key: u64) {
+pub(crate) unsafe fn reattach_fixed(obj: *mut ObjectHeader, key: u64, attrs: u8) {
     let t = table(obj);
-    if t.is_null() || find(t, key).is_some() {
+    if t.is_null() || find_entry(t, key, attrs).is_some() {
         return;
     }
     let Some(record) = super::shapes::object_shape_record(obj) else {
@@ -795,10 +795,22 @@ pub(crate) unsafe fn reattach_fixed(obj: *mut ObjectHeader, key: u64) {
         return;
     };
     let fixed = super::key_attrs::key_storage_slot(keys, fixed);
-    let entry = insert_key_bits(obj, key, crate::value::TAG_UNDEFINED, 0);
+    let entry = insert_key_bits(obj, key, crate::value::TAG_UNDEFINED, attrs);
     let t = table(obj);
     *value_at(t, entry) = crate::value::INTERNAL_WORD_TAG | fixed as u64;
     *attrs_at(t, entry) |= SLOT_REF;
+}
+
+/// An overflow write and its fixed-slot reservation must select the same
+/// entry, including for a private key that public property lookup hides.
+unsafe fn find_entry(table: *const Table, key: u64, attrs: u8) -> Option<u32> {
+    if super::key_attrs::entry_is_private(attrs) {
+        (0..(*table).length).find(|&index| {
+            *key_at(table, index) == key && super::key_attrs::entry_is_private(*attrs_at(table, index) as u8)
+        })
+    } else {
+        find(table, key)
+    }
 }
 
 /// Is entry `i` a plain writable data property holding its own value (not

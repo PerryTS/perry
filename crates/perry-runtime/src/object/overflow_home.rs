@@ -535,14 +535,7 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
         crate::object::key_attrs::TABLE_KEY_HIDDEN,
     );
     let key = key.get_nanbox_u64();
-    let hit = if crate::object::key_attrs::entry_is_private(attrs) {
-        (0..(*t).length).find(|&i| {
-            *key_at(t, i) == key
-                && crate::object::key_attrs::entry_is_private(*attrs_at(t, i) as u8)
-        })
-    } else {
-        find(t, key)
-    };
+    let hit = super::find_entry(t, key, attrs);
     let slot = hit.unwrap_or((*t).length);
     if slot == (*t).length {
         // DEC 250: an appended entry is a key add (also the re-add of a

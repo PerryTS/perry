@@ -551,6 +551,7 @@ impl Model {
                 | Cons::Fulfil { dst }
                 | Cons::Falsy { dst }
                 | Cons::NotBuffer { dst, .. }
+                | Cons::CallableValues { dst }
                 | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
                 | Cons::NotError { dst, .. }

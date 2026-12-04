@@ -282,6 +282,21 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         let parent = crate::object::builtin_constructor_value("SyntaxError");
         return link_parent(ctor.get_nanbox_f64(), parent);
     }
+    if (module, name) == ("http", "Server") {
+        let proto = prototype(ctor.get_nanbox_f64());
+        let proto = scope.root_nanbox_f64(proto);
+        crate::object::builtin_proto::name_runtime_prototype(
+            crate::value::js_nanbox_get_pointer(proto.get_nanbox_f64()) as *mut ObjectHeader,
+            crate::closure::shape::INTRINSIC_SERIAL_HTTP_SERVER_PROTOTYPE,
+        );
+        let provider = crate::value::JS_NATIVE_HTTP_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
+        if !provider.is_null() {
+            let dispatch: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const f64, usize) -> f64
+                = std::mem::transmute(provider);
+            let name = b"#Server.prototype";
+            dispatch(b"http".as_ptr(), 4, name.as_ptr(), name.len(), &proto.get_nanbox_f64(), 1);
+        }
+    }
     if let Some(parent_value) = native_parent(module, name) {
         let parent = scope.root_nanbox_f64(parent_value());
         if module == "crypto" && matches!(name, "Hash" | "Hmac") {

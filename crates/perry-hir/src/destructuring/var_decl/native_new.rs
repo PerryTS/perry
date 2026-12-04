@@ -171,7 +171,6 @@ pub(crate) fn register_native_from_new_and_calls(
                         // dispatch fell through the class_filter
                         // gate and never invoked the cb closure.
                         let http_class = match (module_name.as_str(), method_name.as_str()) {
-                            ("http", "createServer") => Some("HttpServer"),
                             ("https", "createServer") => Some("HttpsServer"),
                             ("http2", "createSecureServer") => Some("Http2SecureServer"),
                             ("async_hooks", "createHook") => Some("AsyncHook"),

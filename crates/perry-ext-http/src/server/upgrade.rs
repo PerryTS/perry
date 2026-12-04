@@ -30,6 +30,18 @@ pub(crate) fn fire_upgrade_listeners(
     socket: f64,
     head_data: Vec<u8>,
 ) -> bool {
+    if super::server::object::state(server_handle).is_some() {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let server = scope.root_nanbox(handle_to_pointer_f64(server_handle));
+        let req = scope.root_nanbox(handle_to_pointer_f64(im_handle));
+        let socket = scope.root_nanbox(socket);
+        let head = scope.root_nanbox(upgrade_head_arg(&head_data));
+        let event = perry_ffi::alloc_string("upgrade");
+        let event = f64::from_bits(perry_ffi::JsValue::from_string_ptr(event.as_raw()).bits());
+        let handled = unsafe { perry_ffi::runtime_call(server.get(), b"emit", &[event, req.get(), socket.get(), head.get()]) };
+        unsafe extern "C" { fn js_is_truthy(v: f64) -> i32; }
+        return unsafe { js_is_truthy(handled) != 0 };
+    }
     let listeners = crate::server::server::with_base_server_mut(server_handle, |server| {
         crate::server::server::take_server_event_listeners(server, "upgrade")
     })

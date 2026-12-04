@@ -22,6 +22,8 @@ pub enum RealmSlotRoot {
     This,
     Arg(u8),
     Rest(u8),
+    /// Final actual argument after spread expansion.
+    LastArg,
     Result,
     Returned(u8),
     /// The value the N-th declared `calls` (0-based) threw (`thrown(N)`):
@@ -222,6 +224,8 @@ impl<'de> Deserialize<'de> for RealmCloneOf {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RealmOperand {
     Prim(Cow<'static, [RealmPrim]>),
+    /// A specific JavaScript string passed by the native.
+    Str(Cow<'static, str>),
     Slot(RealmSlot),
     Fresh {
         proto: Cow<'static, str>,
@@ -428,6 +432,10 @@ pub enum RealmEffect {
         /// listener): its throw never reaches the caller.
         #[serde(default, skip_serializing_if = "not_host")]
         host: bool,
+        /// For member registration, test this outgoing argument for callability
+        /// before looking up the method, and pass only its callable values.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        if_callable: Option<u8>,
     },
     /// Keeps `src` in `dst` (ordinary [[Set]] into elements or a field).
     /// `interface` (host-surface declarations only, a provider-qualified
@@ -479,6 +487,8 @@ pub enum RealmEffect {
     StoresBytes(RealmSlot),
     /// What the call returns; several `returns` are a union.
     Returns(RealmOperand),
+    /// A synchronous abrupt completion carrying this operand into the caller.
+    Throws(RealmOperand),
     /// Compares the slot's values by identity (SameValue, SameValueZero,
     /// IsStrictlyEqual, a Map hash of an object): the program could tell a
     /// copy from the original there. Reads nothing,
@@ -527,13 +537,22 @@ impl RealmSlot {
     }
 }
 
+/// Spellings that the model can intern as ordinary program string keys.
+/// Its private field and symbol sentinels occupy disjoint key spaces.
+pub fn representable_string_literal(s: &str) -> bool {
+    !s.starts_with('#') && !s.starts_with('\u{1}') && !s.starts_with("@@__perry_")
+}
+
 impl RealmOperand {
     fn validate(&self, at: &str, names: &dyn Fn(&str) -> bool) -> Result<(), String> {
         match self {
             Self::Prim(kinds) if kinds.is_empty() => {
                 Err(format!("{at}: prim() names no primitive kind"))
             }
-            Self::Prim(_) => Ok(()),
+            Self::Str(s) if !representable_string_literal(s) => {
+                Err(format!("{at}: str({s:?}) uses a reserved model key spelling"))
+            }
+            Self::Prim(_) | Self::Str(_) => Ok(()),
             Self::Slot(slot) => slot.validate(at),
             Self::Bound | Self::Json | Self::Unknown => Ok(()),
             Self::Clone(RealmCloneOf::Slot(slot)) => slot.validate(at),
@@ -630,8 +649,8 @@ impl RealmOperand {
                         return Err(format!("{at}: interned field key is empty"));
                     }
                     let flat = match &f.value {
-                        Self::Union(us) => us.iter().all(|u| matches!(u, Self::Prim(_) | Self::Native(_))),
-                        v => matches!(v, Self::Prim(_) | Self::Native(_)),
+                        Self::Union(us) => us.iter().all(|u| matches!(u, Self::Prim(_) | Self::Str(_) | Self::Native(_))),
+                        v => matches!(v, Self::Prim(_) | Self::Str(_) | Self::Native(_)),
                     };
                     if !flat {
                         return Err(format!(
@@ -738,6 +757,7 @@ fn host_forms(
         let each = |os: &[RealmOperand]| os.iter().try_for_each(|o| operand(at, host, o, slot));
         match o {
             RealmOperand::Prim(_)
+            | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
             | RealmOperand::Unknown
@@ -830,7 +850,7 @@ fn host_forms(
         | RealmEffect::AsyncResource(s)
         | RealmEffect::StoresBytes(s)
         | RealmEffect::Identity(s) => slot(s),
-        RealmEffect::Returns(o) => operand(o),
+        RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => Ok(()),
     })
 }
@@ -891,7 +911,7 @@ pub fn validate_realm_wide<'a>(
                     operand(this, &mut slots, &mut ints);
                     args.iter().for_each(|a| operand(a, &mut slots, &mut ints));
                 }
-                RealmEffect::Returns(o) => operand(o, &mut slots, &mut ints),
+                RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o, &mut slots, &mut ints),
                 RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
             }
         }
@@ -980,6 +1000,7 @@ fn effect_shapes(
     fn slots_in<'a>(o: &'a RealmOperand, out: &mut Vec<&'a RealmSlot>) {
         match o {
             RealmOperand::Prim(_)
+            | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
             | RealmOperand::Unknown
@@ -1042,7 +1063,22 @@ fn effect_shapes(
             }
             // A call's result may be coerced (sort: ToNumber of the comparator's result).
             RealmEffect::Coerce { slot, .. } => value(slot)?,
-            RealmEffect::Calls { callee, this, args, .. } => {
+            RealmEffect::Calls { callee, this, args, if_callable, .. } => {
+                if let Some(i) = if_callable {
+                    let receiver_method = callee.root == RealmSlotRoot::This
+                        && matches!(&*callee.steps, [RealmSlotStep::Field(_)]);
+                    let plain_args = args.iter().all(|arg| match arg {
+                        RealmOperand::Prim(_) | RealmOperand::Str(_) => true,
+                        RealmOperand::Slot(s) => s.steps.is_empty() && matches!(s.root, RealmSlotRoot::Arg(_) | RealmSlotRoot::LastArg),
+                        _ => false,
+                    });
+                    if !receiver_method || !plain_args
+                        || !matches!(this, RealmOperand::Slot(s) if s.root == RealmSlotRoot::This && s.steps.is_empty())
+                        || !matches!(args.get(usize::from(*i)), Some(RealmOperand::Slot(s)) if s.steps.is_empty())
+                    {
+                        return Err(format!("{at}: if_callable requires a receiver method and a checked argument slot"));
+                    }
+                }
                 // A function the result holds may be called later (a
                 // signal's `onabort` when its timer fires), with the
                 // result as `this`; the result itself is no function the
@@ -1127,7 +1163,7 @@ fn effect_shapes(
                     ));
                 }
             }
-            RealmEffect::Returns(value) => operand(value)?,
+            RealmEffect::Returns(value) | RealmEffect::Throws(value) => operand(value)?,
             RealmEffect::Escapes(slot) => not_result(slot)?,
             RealmEffect::StoresBytes(slot) => not_result(slot)?,
             // A constructor can compare a field of the object it is building.
@@ -1160,6 +1196,7 @@ pub mod emit {
 
     fn slot(p: &str, s: &RealmSlot) -> String {
         let root = match s.root {
+            RealmSlotRoot::LastArg => format!("{p}RealmSlotRoot::LastArg"),
             RealmSlotRoot::This => format!("{p}RealmSlotRoot::This"),
             RealmSlotRoot::Arg(i) => format!("{p}RealmSlotRoot::Arg({i})"),
             RealmSlotRoot::Rest(i) => format!("{p}RealmSlotRoot::Rest({i})"),
@@ -1198,6 +1235,7 @@ pub mod emit {
                 "{p}RealmOperand::Prim({})",
                 list(kinds, |k| format!("{p}RealmPrim::{k:?}"))
             ),
+            RealmOperand::Str(s) => format!("{p}RealmOperand::Str(::std::borrow::Cow::Borrowed({s:?}))"),
             RealmOperand::Slot(s) => format!("{p}RealmOperand::Slot({})", slot(p, s)),
             RealmOperand::Bound => format!("{p}RealmOperand::Bound"),
             RealmOperand::Json => format!("{p}RealmOperand::Json"),
@@ -1300,8 +1338,8 @@ pub mod emit {
                         "{p}RealmEffect::Coerce {{ slot: {}, protocol: {p}RealmProtocol::{protocol:?} }}",
                         slot(p, s)
                     ),
-                    RealmEffect::Calls { callee, this, args, host } => format!(
-                        "{p}RealmEffect::Calls {{ callee: {}, this: {}, args: {}, host: {host} }}",
+                    RealmEffect::Calls { callee, this, args, host, if_callable } => format!(
+                        "{p}RealmEffect::Calls {{ callee: {}, this: {}, args: {}, host: {host}, if_callable: {if_callable:?} }}",
                         slot(p, callee),
                         operand(p, this),
                         list(args, |a| operand(p, a))
@@ -1320,6 +1358,7 @@ pub mod emit {
                         slot(p, obj),
                         slot(p, proto)
                     ),
+                    RealmEffect::Throws(o) => format!("{p}RealmEffect::Throws({})", operand(p, o)),
                     RealmEffect::Returns(o) => format!("{p}RealmEffect::Returns({})", operand(p, o)),
                     RealmEffect::Escapes(s) => format!("{p}RealmEffect::Escapes({})", slot(p, s)),
                     RealmEffect::AsyncResource(s) => {

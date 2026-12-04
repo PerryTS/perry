@@ -125,6 +125,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Fulfil { dst }
         | Cons::Falsy { dst }
         | Cons::NotBuffer { dst, .. }
+        | Cons::CallableValues { dst }
         | Cons::StackOverride { dst }
         | Cons::NotObjectProto { dst }
         | Cons::NotError { dst, .. }

@@ -169,16 +169,13 @@ pub extern "C" fn js_ws_server_new(opts_f64: f64) -> Handle {
         None
     };
     let no_server = field("noServer").to_bool();
-    let attached = field("server");
-    let attached_server = if attached.is_reference() {
-        Some((attached.bits() & POINTER_MASK) as i64)
-    } else {
-        None
-    };
+    let attached = scope.root_nanbox(f64::from_bits(field("server").bits()));
     let host_value = field("host");
     let host = value_string(host_value).unwrap_or_else(|| "0.0.0.0".into());
     let clients_bits = alloc_set(4).bits();
 
+    let attached = JsValue::from_bits(attached.get().to_bits());
+    let attached_server = attached.is_reference().then_some(attached.bits());
     if no_server || attached_server.is_some() || port.is_none() {
         return register_handle(WsServerHandle {
             owner_agent: perry_ffi::agent_post::current_agent(),
@@ -282,7 +279,7 @@ fn attached_servers(host: Handle) -> Vec<Handle> {
     let mut result = Vec::new();
     perry_ffi::iter_handle_ids_of::<WsServerHandle, _>(|id| result.push(id));
     result.retain(|id| {
-        get_handle_mut::<WsServerHandle>(*id).is_some_and(|s| s.attached_server == Some(host))
+        get_handle_mut::<WsServerHandle>(*id).is_some_and(|s| s.attached_server.is_some_and(|bits| (bits & POINTER_MASK) as i64 == host))
     });
     result
 }
@@ -392,7 +389,7 @@ pub extern "C" fn js_ws_server_address(handle: i64) -> f64 {
         );
     }
     let address = if let Some(host) = attached {
-        HOST_ADDRESS.get().and_then(|reader| reader(host))
+        HOST_ADDRESS.get().and_then(|reader| reader((host & POINTER_MASK) as i64))
     } else if listening {
         Some((host, port))
     } else {

@@ -151,6 +151,15 @@ impl Model {
                     self.cur_range = saved;
                 }
             }
+            Cons::CallableValues { dst } => {
+                for &t in toks {
+                    if let TokKind::Proxy(p) = self.toks[t as usize] {
+                        self.proxy_call(n, c.clone(), p);
+                    } else if self.is_marker(t) || builtins::accessor_callable(self, t) {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
             Cons::StackOverride { dst } => {
                 for &t in toks {
                     let k = &self.toks[t as usize];
