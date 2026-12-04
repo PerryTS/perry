@@ -80,7 +80,9 @@ pub unsafe extern "C" fn perry_embedded_agent_run_v2(
     let termination = crate::loop_interrupt::TerminationHandle::new();
     crate::loop_interrupt::install_current(termination.clone());
     crate::agent_state::arm_termination(termination);
+    crate::agent_state::begin_program_run();
     let code = run_contained(entry);
+    crate::agent_state::end_program_run();
     crate::agent_state::disarm_termination();
     crate::loop_interrupt::clear_current();
     crate::agent_state::uninstall();

@@ -715,3 +715,28 @@ fn a_worker_of_an_embedded_agent_copies_its_environment() {
     assert!(std::env::var_os("PERRY_AGENT_WORKER_ONLY").is_none());
     assert!(!active());
 }
+
+// ─── one program run per image ───────────────────────────────────────
+
+extern "C-unwind" fn enters_program_twice() -> i32 {
+    // Module initialization may repeat within one run.
+    crate::agent_state::enter_program_image();
+    crate::agent_state::enter_program_image();
+    0
+}
+
+#[test]
+fn run_v2_refuses_a_second_run_of_the_same_program_image() {
+    let _cwd_lock = crate::test_support::process_cwd_test_lock();
+    crate::agent_state::forget_program_run_for_tests();
+    let mut config = Config::default();
+    assert_eq!(run(&mut config, enters_program_twice), 0, "first run");
+    // A second run of the image (as a host restarting a crashed child would)
+    // ends with the clear fatal error, not on the first run's state.
+    assert_eq!(run(&mut config, enters_program_twice), 1, "second run");
+    assert_eq!(run(&mut config, enters_program_twice), 1, "third run");
+    // Outside an embedded run (a stock executable, a worker thread) nothing
+    // is checked.
+    crate::agent_state::enter_program_image();
+    crate::agent_state::forget_program_run_for_tests();
+}
