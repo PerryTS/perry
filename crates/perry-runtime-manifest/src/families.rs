@@ -202,7 +202,9 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
     RuntimeFamily {
         id: "turnloop",
         requires: &[],
-        holders: &[],
+        // The response's `_onPendingData` no-op is born only by
+        // `node:http` (a module of this family).
+        holders: &["%HttpNop%"],
         members: &[],
         modules: &[
             "child_process",
