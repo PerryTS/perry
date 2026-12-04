@@ -67,8 +67,9 @@ fn exact(call: &str) {
     assert!(mono(&held), "held: {call} is not replaced: {held:?}");
 }
 
-/// A member whose own rule already hands `o` to unknown code (the stream
-/// keeps its chunk; a native module's argument): exact in both arms.
+/// A member whose own rule hands `o` to unknown code beside foreign code
+/// (unknown code may have replaced the stream's `write`; a native module's
+/// argument).
 fn held_only(call: &str) {
     let body = format!("{OBJ}{call};\nconst r = o.m();\n");
     let held = m_calls(&format!("{FOREIGN}{body}"));
