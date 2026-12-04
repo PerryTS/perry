@@ -49,6 +49,9 @@ fn a_value_stored_on_the_error_prototype_is_read() {
         let b = format!(
             "(TypeError.prototype as any).name = external();\n(TypeError.prototype as any).message = external();\n{b}"
         );
-        assert!(!proven(&b), "{b}");
+        // `external` (undeclared) is the unseen module's.
+        let src = unseen(&format!("{PRE}\nconst o: any = new Svc();\n{b}\nconsole.log(g(o));\n"));
+        let pf = facts(&src);
+        assert!(matches!(site(&pf, "marker").verdict, Verdict::No(_)), "{b}");
     }
 }
