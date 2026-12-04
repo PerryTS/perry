@@ -283,6 +283,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
  | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
+        | Cons::ProxyArmTarget { .. }
         | Cons::DeclaredArm { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }

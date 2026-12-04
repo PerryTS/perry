@@ -171,6 +171,9 @@ fn fresh(o: &RealmOperand) -> bool {
 
 fn runs_code(e: &RealmEffect) -> bool {
     match e {
+        RealmEffect::Choose(block) => block.iter().any(runs_code),
+        RealmEffect::Bind(o) | RealmEffect::Yield(o) => species(o) || matches!(o, RealmOperand::Slot(s) if !s.steps.is_empty()),
+        RealmEffect::NumericStep { .. } => true,
         RealmEffect::When { effects, .. } => effects.iter().any(runs_code),
         RealmEffect::Calls { .. }
         | RealmEffect::UtilFormat(_)
@@ -193,6 +196,9 @@ fn runs_code(e: &RealmEffect) -> bool {
 
 fn keeps(e: &RealmEffect) -> bool {
     match e {
+        RealmEffect::Choose(block) => block.iter().any(keeps),
+        RealmEffect::Bind(o) | RealmEffect::Yield(o) => fresh(o) || species(o),
+        RealmEffect::NumericStep { .. } => false,
         RealmEffect::When { effects, .. } => effects.iter().any(keeps),
         RealmEffect::Stores { .. }
         | RealmEffect::SetsProto { .. }

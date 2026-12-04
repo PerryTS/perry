@@ -1672,6 +1672,13 @@ pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "val
 pub const INSPECT_CUSTOM_METHOD: &str = "__perry_inspect_custom__";
 
 mod cons;
+/// Work waiting for a marker to stand for a value of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GuardWake {
+    Edge(NodeId, NodeId),
+    Rule(NodeId, Cons),
+}
+
 mod node_constraints;
 pub use node_constraints::NodeConstraints;
 pub use cons::*;
@@ -4081,7 +4088,7 @@ pub struct Model {
     /// Per beside argument marker: the guards (`from`, `dst`) it did not
     /// admit (a marker beside its values is no value, DECISIONS 74); their
     /// edges follow if it leaves (75).
-    pub beside_guard: FxHashMap<Tok, Vec<(NodeId, NodeId)>>,
+    pub beside_guard: FxHashMap<Tok, Vec<GuardWake>>,
     /// `PERRY_WPF_FILTER_CHECK=1` (diagnostic only, off by default): per
     /// output of a `Cons::FieldTruthy`, its hosts; a token reaching the
     /// output that no host holds at that moment is printed

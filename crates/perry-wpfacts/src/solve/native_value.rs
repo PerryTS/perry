@@ -313,7 +313,7 @@ impl Model {
     /// unknown code's object: the unknown callee's arm. With `this`
     /// undefined the receiver slot holds nothing (a receiver of another
     /// brand throws a realm TypeError before any of it: a superset).
-    fn declared_proto_call(
+    pub(crate) fn declared_proto_call(
         &mut self,
         call: CallId,
         t: Tok,

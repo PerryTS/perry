@@ -269,7 +269,8 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
     }
     fn operand(o: &RealmOperand) -> u32 {
         match o {
-            RealmOperand::Prim(_)
+            RealmOperand::Integer(_)
+            | RealmOperand::Prim(_)
             | RealmOperand::Str(_)
             | RealmOperand::Native(_)
             | RealmOperand::Namespace(_)
@@ -329,7 +330,7 @@ fn names_root(effects: &[RealmEffect], root: RealmSlotRoot) -> bool {
 fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bool) -> bool {
     fn operand(o: &RealmOperand, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bool) -> bool {
         match o {
-            RealmOperand::Prim(_) | RealmOperand::Str(_) => false,
+            RealmOperand::Integer(_) | RealmOperand::Prim(_) | RealmOperand::Str(_) => false,
             RealmOperand::Slot(s) => slot(s),
             RealmOperand::Fresh {
                 elems,
@@ -382,6 +383,9 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
     }
     let operand = |o: &RealmOperand| operand(o, slot, this_tok);
     match e {
+        RealmEffect::Choose(block) => block.iter().any(|e| effect_names(e, slot, this_tok)),
+        RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
+        RealmEffect::NumericStep { slot: s, .. } => slot(s),
         RealmEffect::When { effects, .. } => effects.iter().any(|e| effect_names(e, slot, this_tok)),
         RealmEffect::GetOnce(s) => slot(s),
         RealmEffect::Reads(ss) => ss.iter().any(slot),
@@ -431,6 +435,7 @@ fn token_dependent(e: &RealmEffect) -> bool {
         }
     }
     match e {
+        RealmEffect::Choose(block) => block.iter().any(token_dependent),
         RealmEffect::When { effects, .. } => effects.iter().any(token_dependent),
         RealmEffect::Returns(o) if returns_this(o) => true,
         RealmEffect::Stores { dst, .. }
@@ -689,7 +694,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
     // closure native that reads its captures (`callee`) is installed.
     fn operand_in(o: &RealmOperand, field: bool) -> bool {
         match o {
-            RealmOperand::Prim(_) | RealmOperand::Str(_) => true,
+            RealmOperand::Integer(_) | RealmOperand::Prim(_) | RealmOperand::Str(_) => true,
             RealmOperand::Slot(s) => slot(s),
             // An array of its elements, an ordinary object of its own data
             // fields, or another prototype's object with neither.
@@ -747,6 +752,9 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
     }
     !effects.is_empty()
         && effects.iter().all(|e| match e {
+            RealmEffect::Choose(block) => interpretable(block),
+            RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
+            RealmEffect::NumericStep { slot: s, .. } => slot(s),
             RealmEffect::When { effects, .. } => interpretable(effects),
             RealmEffect::GetOnce(s) => slot(s),
             RealmEffect::Reads(ss) => ss.iter().all(slot),
@@ -826,6 +834,7 @@ struct Run {
     recv: Option<NodeId>,
     returned: Vec<NodeId>,
     locals: Vec<NodeId>,
+    yield_to: Option<NodeId>,
     /// Rule SINKBIRTH: the call operands the declared result's contents
     /// come from (`result_need`).
     need: u32,
@@ -1188,6 +1197,13 @@ impl Run {
 
     fn operand(&mut self, m: &mut Model, o: &RealmOperand) -> NodeId {
         match o {
+            RealmOperand::Integer(value) => {
+                let n = m.node_l("native-integer");
+                m.nodes[n as usize].ruled = true;
+                m.nodes[n as usize].range = Iv::literal(f64::from(*value));
+                m.add_prim(n, prim::NUM);
+                n
+            }
             // The program-wide source of the literal (`STRLIT`, the node a
             // program literal `"request"` is): it never holds another
             // value, so a callee may decide by it (`emit`'s event name).
@@ -1753,7 +1769,7 @@ impl Run {
             // The call returns no value on any path: it throws (a realm
             // TypeError, THROWN-REALM's), so nothing reaches the result.
             RealmOperand::Never => {}
-            RealmOperand::Array { .. } | RealmOperand::Is { .. } | RealmOperand::Global => {
+            RealmOperand::Integer(_) | RealmOperand::Array { .. } | RealmOperand::Is { .. } | RealmOperand::Global => {
                 let n = self.operand(m, o);
                 m.edge(n, self.c.ret);
             }
@@ -1888,7 +1904,7 @@ pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call
     let calls = entry
         .effects
         .iter()
-        .any(|e| matches!(e, RealmEffect::Calls { .. } | RealmEffect::GetOnce(_)));
+        .any(|e| matches!(e, RealmEffect::Calls { .. } | RealmEffect::GetOnce(_) | RealmEffect::Choose(_) | RealmEffect::Bind(_) | RealmEffect::NumericStep { .. }));
     if dependent && calls {
         return run(m, entry, Some(t), None, call, None);
     }
@@ -1989,7 +2005,6 @@ fn run_some(
         *runs += 1;
         sites.insert(site);
     }
-    let _c = &m.calls[call as usize];
     let mut run = Run {
         name: entry.name,
         t,
@@ -1999,6 +2014,7 @@ fn run_some(
         recv,
         returned: Vec::new(),
         locals: Vec::new(),
+        yield_to: None,
         need: result_need(&entry.effects, new_target.is_some()),
         new_target,
     };
@@ -2009,12 +2025,17 @@ fn run_some(
 #[derive(Clone, Debug)]
 pub(crate) struct DeclaredArm {
     run: Run,
+    native: Option<Tok>,
     effects: &'static [RealmEffect],
 }
 
 impl DeclaredArm {
     pub(crate) fn install(mut self, m: &mut Model) {
-        run_block(m, &mut self.run, self.effects.iter());
+        let call = self.run.call;
+        let receiver = self.run.t;
+        m.native_frame(call, self.native, receiver, |m| {
+            m.per_token_nodes(|m| m.with_b(|m| run_block(m, &mut self.run, self.effects.iter())));
+        });
     }
 }
 
@@ -2022,12 +2043,40 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
     let call = run.call;
     for e in effects {
         match e {
+            RealmEffect::Choose(block) => {
+                let output = m.node_l("native-choice");
+                let mut scope = run.clone();
+                scope.yield_to = Some(output);
+                run_block(m, &mut scope, block.iter());
+                run.locals.push(output);
+            }
+            RealmEffect::Yield(o) => {
+                let input = run.operand(m, o);
+                m.edge(input, run.yield_to.expect("validated choice body"));
+            }
+            RealmEffect::Bind(o) => {
+                let value = run.operand(m, o);
+                run.locals.push(value);
+            }
+            RealmEffect::NumericStep { slot, increment } => {
+                let value = run.operand(m, &RealmOperand::Slot(slot.clone()));
+                let reason = m.reason("ToNumeric");
+                m.cons(value, Cons::Implicit { reason, proto: Protocol::ToPrimitive, region: m.thrown });
+                let dst = m.node_l("native-numeric-step");
+                m.cons(value, Cons::Arith { dst, other: NO_NODE });
+                m.cons(value, Cons::Range {
+                    op: RangeOp::Step(if *increment { 1 } else { -1 }),
+                    other: NO_NODE, dst, right: false,
+                });
+                run.locals.push(dst);
+            }
             RealmEffect::When { local, kind, effects } => {
                 let bound = run.locals[usize::from(*local)];
                 let narrowed = m.node_l("native-arm-value");
                 let mut frame = run.clone();
                 frame.locals[usize::from(*local)] = narrowed;
-                m.declared_arm(bound, *kind, narrowed, DeclaredArm { run: frame, effects });
+                let native = m.native_callees.last().and_then(|&(c, function, _)| (c == call).then_some(function));
+                m.declared_arm(bound, *kind, narrowed, DeclaredArm { run: frame, native, effects });
             }
             RealmEffect::GetOnce(s) => {
                 let value = run.node(m, s).unwrap_or_else(|| m.node_l("native-get"));

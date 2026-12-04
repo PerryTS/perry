@@ -85,6 +85,7 @@ impl Model {
                 "overridethis {n} {tmpl} {} {reason}",
                 self.key_name(Key::Named(*key))
             ),
+            Cons::ProxyArmTarget { owner, index, proxy } => format!("proxyarmtarget {n} {owner} {index} {proxy}"),
             Cons::DeclaredArm { index, kind, dst } => format!("declaredarm {n} {index} {kind:?} {dst}"),
             Cons::Guard { test, from, dst } => format!("guard {n} {test} {from} {dst}"),
             Cons::Defined { dst } => format!("defined {n} {dst}"),

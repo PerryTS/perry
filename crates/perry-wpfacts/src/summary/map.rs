@@ -42,6 +42,7 @@ pub fn map_cons(
         Identity { route } => Identity { route },
         // A solve-time declaration never enters a body template (gen_kind).
         // cons_fields still visits its narrowed result when indexing the graph.
+        ProxyArmTarget { owner, index, proxy } => ProxyArmTarget { owner: n(owner), index, proxy },
         DeclaredArm { index, kind, dst } => DeclaredArm { index, kind, dst: n(dst) },
         Detached => Detached,
         HasProp { key, idx, dst } => HasProp {

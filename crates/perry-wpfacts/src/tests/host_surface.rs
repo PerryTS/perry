@@ -641,3 +641,57 @@ fn declared_arm_installs_the_setter_only_for_a_matching_bound_value() {
         assert_eq!(ran, expected, "{value}");
     }
 }
+
+#[test]
+fn declared_numeric_step_observes_the_bound_value_coercion() {
+    let source = r#"
+        const marks = { stepped: 1, missed: 1 };
+        const target: any = {
+            get count() { return { valueOf() { marks.stepped; return 3n; } }; },
+            get decoy() { marks.missed; return 4; },
+        };
+        console.error(target);
+    "#;
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(r#"{
+        get_once(field(arg(0), count)); increment(local(0));
+        stores(local(1) -> field(arg(0), after)); returns(prim(undefined))
+    }"#).unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, &effects,
+    );
+    let host = crate::host::load(&[("step.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+    let reached = ["stepped", "missed"].map(|key| facts.sites.iter().any(|site|
+        site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+    ));
+    assert_eq!(reached, [true, false]);
+}
+
+#[test]
+fn declared_choice_reads_the_selected_live_destination() {
+    let source = r#"
+        const marks = { chosenWrite: 1, otherWrite: 2, chosenRead: 3, otherRead: 4 };
+        const destinations = {
+            get left() { marks.chosenRead; return { set event(x) { marks.chosenWrite; } }; },
+            get right() { marks.otherRead; return { set event(x) { marks.otherWrite; } }; },
+        };
+        console.error({ kind: undefined }, destinations);
+    "#;
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(r#"{
+        get_once(field(arg(0), kind));
+        choose({
+            when(local(0), undefined, { yield(field(arg(1), left)); });
+            when(local(0), defined, { yield(field(arg(1), right)); });
+        });
+        stores(integer(0) -> field(local(1), event)); returns(prim(undefined))
+    }"#).unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, &effects,
+    );
+    let host = crate::host::load(&[("choice.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+    let reached = ["chosenWrite", "otherWrite", "chosenRead", "otherRead"].map(|key|
+        facts.sites.iter().any(|site| site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead)
+    );
+    assert_eq!(reached, [true, false, true, false]);
+}

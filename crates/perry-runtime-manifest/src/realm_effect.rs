@@ -228,6 +228,7 @@ pub enum RealmOperand {
     Prim(Cow<'static, [RealmPrim]>),
     /// A specific JavaScript string passed by the native.
     Str(Cow<'static, str>),
+    Integer(i32),
     Slot(RealmSlot),
     /// An array literal in the declaration, with its source offset and elements in order.
     Array { site: usize, items: Cow<'static, [RealmOperand]> },
@@ -419,6 +420,9 @@ pub enum RealmFormatArgs {
 #[serde(rename_all = "snake_case")]
 pub enum RealmArmKind {
     Undefined,
+    Defined,
+    Nullish,
+    NonNullish,
     Callable,
     OtherDefined,
 }
@@ -429,6 +433,13 @@ pub enum RealmArmKind {
 pub enum RealmEffect {
     /// Bind one property read, reused through local(N) in this invocation.
     GetOnce(RealmSlot),
+    /// Evaluate an operand once and retain its result in this lexical block.
+    Bind(RealmOperand),
+    /// Bind the union of the yields of reachable paths in a lexical block.
+    Choose(Cow<'static, [RealmEffect]>),
+    Yield(RealmOperand),
+    /// ToNumeric followed by a step of one in the same numeric type.
+    NumericStep { slot: RealmSlot, increment: bool },
     /// On a matching value of local(N), evaluate the nested effects with that binding narrowed.
     When { local: u8, kind: RealmArmKind, effects: Cow<'static, [RealmEffect]> },
     /// Reads properties of the slots (ordinary [[Get]], [[HasProperty]]),
@@ -582,7 +593,7 @@ impl RealmOperand {
             Self::Str(s) if !representable_string_literal(s) => {
                 Err(format!("{at}: str({s:?}) uses a reserved model key spelling"))
             }
-            Self::Prim(_) | Self::Str(_) => Ok(()),
+            Self::Integer(_) | Self::Prim(_) | Self::Str(_) => Ok(()),
             Self::Slot(slot) => slot.validate(at),
             Self::Bound | Self::Json | Self::Unknown => Ok(()),
             Self::Clone(RealmCloneOf::Slot(slot)) => slot.validate(at),
@@ -798,7 +809,8 @@ fn host_forms(
     ) -> Result<(), String> {
         let each = |os: &[RealmOperand]| os.iter().try_for_each(|o| operand(at, host, o, slot));
         match o {
-            RealmOperand::Prim(_)
+            RealmOperand::Integer(_)
+            | RealmOperand::Prim(_)
             | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
@@ -870,6 +882,9 @@ fn host_forms(
             Err(format!("{at}: util_format is a host-surface form"))
         }
         RealmEffect::UtilFormat(_) => Ok(()),
+        RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value),
+        RealmEffect::Choose(block) => host_forms(at, block, host),
+        RealmEffect::NumericStep { slot: s, .. } => slot(s),
         RealmEffect::When { effects, .. } => host_forms(at, effects, host),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } | RealmEffect::GetOnce(s) => slot(s),
@@ -939,6 +954,9 @@ pub fn validate_realm_wide<'a>(
         let mut pending = effects.iter().collect::<Vec<_>>();
         while let Some(e) = pending.pop() {
             match e {
+                RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value, &mut slots, &mut ints),
+                RealmEffect::Choose(block) => pending.extend(block.iter()),
+                RealmEffect::NumericStep { slot, .. } => slots.push(slot),
                 RealmEffect::When { effects, .. } => pending.extend(effects.iter()),
                 RealmEffect::Stores { src, dst, .. } => {
                     operand(src, &mut slots, &mut ints);
@@ -1010,7 +1028,7 @@ fn effect_shapes(
     names: &dyn Fn(&str) -> bool,
 ) -> Result<(), String> {
     let mut literals = Vec::new();
-    effect_block(at, effects, names, 0, 0, &mut literals)?;
+    effect_block(at, effects, names, 0, 0, false, &mut literals)?;
     literals.sort_unstable();
     if literals.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(format!("{at}: two array literals have the same declaration site"));
@@ -1024,8 +1042,12 @@ fn effect_block(
     names: &dyn Fn(&str) -> bool,
     bound: usize,
     prior_calls: usize,
+    in_choice: bool,
     literals: &mut Vec<usize>,
 ) -> Result<(), String> {
+    if in_choice && effects.iter().any(|e| matches!(e, RealmEffect::Open | RealmEffect::Returns(_))) {
+        return Err(format!("{at}: choose takes executable effects and yields"));
+    }
     if effects.len() > 1 && effects.iter().any(|e| matches!(e, RealmEffect::Open)) {
         return Err(format!(
             "{at}: `open` cannot be combined with other effects"
@@ -1067,7 +1089,8 @@ fn effect_block(
     };
     fn inputs<'a>(o: &'a RealmOperand, out: &mut Vec<&'a RealmSlot>, literals: &mut Vec<usize>) {
         match o {
-            RealmOperand::Prim(_)
+            RealmOperand::Integer(_)
+            | RealmOperand::Prim(_)
             | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
@@ -1127,6 +1150,30 @@ fn effect_block(
             _ => not_result(s),
         };
         match effect {
+            RealmEffect::Choose(block) => {
+                fn yields(e: &RealmEffect) -> bool {
+                    match e {
+                        RealmEffect::Yield(_) => true,
+                        RealmEffect::When { effects, .. } => effects.iter().any(yields),
+                        _ => false,
+                    }
+                }
+                if !block.iter().any(yields) {
+                    return Err(format!("{at}: choose requires a yield"));
+                }
+                effect_block(at, block, names, locals.get(), preceding_calls, true, literals)?;
+                locals.set(locals.get() + 1);
+            }
+            RealmEffect::Yield(o) if in_choice => operand(o, literals)?,
+            RealmEffect::Yield(_) => return Err(format!("{at}: yield requires a choose block")),
+            RealmEffect::Bind(o) => {
+                operand(o, literals)?;
+                locals.set(locals.get() + 1);
+            }
+            RealmEffect::NumericStep { slot, .. } => {
+                value(slot)?;
+                locals.set(locals.get() + 1);
+            }
             RealmEffect::When { local, effects: arm, .. } => {
                 if usize::from(*local) >= locals.get() {
                     return Err(format!("{at}: when requires a preceding get_once for local({local})"));
@@ -1134,7 +1181,7 @@ fn effect_block(
                 if arm.is_empty() || arm.iter().any(|e| matches!(e, RealmEffect::Open | RealmEffect::Returns(_))) {
                     return Err(format!("{at}: a when arm must declare executable effects"));
                 }
-                effect_block(at, arm, names, locals.get(), preceding_calls, literals)?;
+                effect_block(at, arm, names, locals.get(), preceding_calls, in_choice, literals)?;
             }
             RealmEffect::GetOnce(s) => {
                 if !matches!(s.steps.last(), Some(RealmSlotStep::Field(_) | RealmSlotStep::FieldArg(_) | RealmSlotStep::FieldSymbol(_))) {
@@ -1339,6 +1386,7 @@ pub mod emit {
 
     fn operand(p: &str, o: &RealmOperand) -> String {
         match o {
+            RealmOperand::Integer(n) => format!("{p}RealmOperand::Integer({n})"),
             RealmOperand::Prim(kinds) => format!(
                 "{p}RealmOperand::Prim({})",
                 list(kinds, |k| format!("{p}RealmPrim::{k:?}"))
@@ -1447,6 +1495,12 @@ pub mod emit {
             effects
                 .iter()
                 .map(|e| match e {
+                    RealmEffect::Choose(block) => format!("{p}RealmEffect::Choose(std::borrow::Cow::Borrowed({}))", self::effects(p, block)),
+                    RealmEffect::Yield(o) => format!("{p}RealmEffect::Yield({})", operand(p, o)),
+                    RealmEffect::Bind(o) => format!("{p}RealmEffect::Bind({})", operand(p, o)),
+                    RealmEffect::NumericStep { slot: s, increment } => format!(
+                        "{p}RealmEffect::NumericStep {{ slot: {}, increment: {increment} }}", slot(p, s)
+                    ),
                     RealmEffect::When { local, kind, effects: arm } => format!(
                         "{p}RealmEffect::When {{ local: {local}, kind: {p}RealmArmKind::{kind:?}, effects: std::borrow::Cow::Borrowed({}) }}",
                         self::effects(p, arm)

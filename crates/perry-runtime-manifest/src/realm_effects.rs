@@ -178,7 +178,11 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
             Ok(tagged("str", Value::String(literal.string.clone().unwrap())))
         }
         ("str", _) => Err("str needs one string literal".into()),
-        ("prim", Some(inner)) => {
+        ("integer", Some(inner)) => {
+            let value: i32 = info::text(inner).parse().map_err(|_| "integer requires an i32 literal")?;
+            Ok(tagged("integer", Value::Number(value.to_string())))
+        }
+                ("prim", Some(inner)) => {
             let kinds = info::split(inner, "|")
                 .into_iter()
                 .map(|kind| match info::text(kind).as_str() {
@@ -433,6 +437,13 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             }
             tagged("reads", Value::Array(read))
         }
+        "choose" => tagged("choose", parse(inner()?)?),
+        "yield" => tagged("yield", operand(inner()?)?),
+        "bind" => tagged("bind", operand(inner()?)?),
+        op @ ("increment" | "decrement") => tagged("numeric_step", object(vec![
+            ("slot", slot(inner()?)?),
+            ("increment", Value::Bool(op == "increment")),
+        ])),
         "when" => {
             let parts = info::split(inner()?, ",");
             let [bound, kind, body] = parts.as_slice() else {
@@ -440,7 +451,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             };
             let ("local", n) = call(bound)? else { return Err("when needs a bound local".into()); };
             let kind = info::text(kind);
-            if !matches!(kind.as_str(), "undefined" | "callable" | "other_defined") {
+            if !matches!(kind.as_str(), "undefined" | "defined" | "nullish" | "non_nullish" | "callable" | "other_defined") {
                 return Err(format!("unknown when kind {kind}"));
             }
             tagged("when", object(vec![

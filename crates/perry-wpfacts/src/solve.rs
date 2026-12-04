@@ -765,11 +765,12 @@ impl Model {
         dst: NodeId, frame: builtins::DeclaredArm,
     ) {
         let index = self.nodes[n as usize].cons.len() as u32;
-        self.attach_constraint(n, Cons::DeclaredArm { index, kind, dst }, Some(Box::new(frame)));
+        let rule = Cons::DeclaredArm { index, kind, dst };
+        self.attach_constraint(n, rule, Some(Box::new((rule, frame))));
     }
 
     #[track_caller]
-    fn attach_constraint(&mut self, n: NodeId, c: Cons, frame: Option<Box<builtins::DeclaredArm>>) {
+    fn attach_constraint(&mut self, n: NodeId, c: Cons, frame: Option<Box<(Cons, builtins::DeclaredArm)>>) {
         let tag = match self.clause {
             Some((f, m)) if self.cur_fn == f => Some(m),
             _ => None,
@@ -784,7 +785,7 @@ impl Model {
     }
 
     #[track_caller]
-    fn cons_untagged(&mut self, n: NodeId, c: Cons, frame: Option<Box<builtins::DeclaredArm>>) {
+    fn cons_untagged(&mut self, n: NodeId, c: Cons, frame: Option<Box<(Cons, builtins::DeclaredArm)>>) {
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Rule(n, c)) {
             return;
@@ -1253,7 +1254,7 @@ impl Model {
     /// the family read a receiver of the builtin's kind makes, which sees
     /// every write of a builtin prototype (`intrinsic_miss`).
     fn native_proto_alias(&mut self, c: &Cons, toks: Tokens<'_>) -> Option<Vec<Tok>> {
-        if matches!(c, Cons::DeclaredArm { .. } | Cons::Load { .. } | Cons::MCall { .. }) {
+        if matches!(c, Cons::DeclaredArm { .. } | Cons::ProxyArmTarget { .. } | Cons::Load { .. } | Cons::MCall { .. }) {
             return None;
         }
         let mut native = false;

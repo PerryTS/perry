@@ -3,6 +3,73 @@
 use super::*;
 
 impl Model {
+    /// Deliver only matching alternatives to the local visible in this arm.
+    /// Following Proxy targets tests their creation-time kind without invoking
+    /// a trap; an accepted target contributes the outermost Proxy value.
+    fn apply_declared_arm(
+        &mut self, n: NodeId, owner: NodeId, index: u32, proxy: Option<Tok>,
+        toks: Tokens<'_>, prim: u16,
+    ) {
+        use perry_hir::realm_manifest::RealmArmKind::*;
+        let arm = self.nodes[owner as usize].cons[index as usize];
+        let Cons::DeclaredArm { kind, dst, .. } = arm else { return };
+        let bits = match kind {
+            Undefined => prim & prim::UNDEF,
+            Defined => prim & !prim::UNDEF,
+            Nullish => prim & (prim::UNDEF | prim::NULL),
+            NonNullish => prim & !(prim::UNDEF | prim::NULL),
+            Callable => 0,
+            OtherDefined => prim & !prim::UNDEF,
+        };
+        let mut admits = bits != 0;
+        for &t in toks {
+            if self.is_marker(t) && self.beside_values(t) {
+                if self.beside_markers.contains(&t) {
+                    let rule = proxy.map_or(arm, |proxy| Cons::ProxyArmTarget { owner, index, proxy });
+                    let wake = GuardWake::Rule(n, rule);
+                    let waiting = self.beside_guard.entry(t).or_default();
+                    if !waiting.contains(&wake) {
+                        waiting.push(wake);
+                    }
+                }
+                continue;
+            }
+            let matches = if t == TOP || self.is_marker(t) {
+                true
+            } else if matches!(kind, Defined | NonNullish) {
+                true
+            } else if let TokKind::Proxy(p) = self.toks[t as usize] {
+                if matches!(kind, Callable | OtherDefined) {
+                    let target = self.proxies[p as usize].target;
+                    self.cons(target, Cons::ProxyArmTarget { owner, index, proxy: proxy.unwrap_or(t) });
+                }
+                false
+            } else {
+                match kind {
+                    Undefined | Nullish => false,
+                    Defined | NonNullish => true,
+                    Callable => builtins::accessor_callable(self, t),
+                    OtherDefined => !builtins::accessor_callable(self, t),
+                }
+            };
+            if matches {
+                self.add_tok(dst, proxy.unwrap_or(t));
+                admits = true;
+            }
+        }
+        if bits != 0 {
+            let strs = self.nodes[n as usize].strs;
+            let saved = self.cur_range.replace(self.rg(n));
+            self.add_s(dst, &[], bits, strs);
+            self.cur_range = saved;
+        }
+        if admits {
+            if let Some(frame) = self.nodes[owner as usize].cons.take_arm(index) {
+                frame.install(self);
+            }
+        }
+    }
+
     pub(in crate::solve::apply) fn apply_narrow(
         &mut self,
         n: NodeId,
@@ -11,40 +78,11 @@ impl Model {
         prim: u16,
     ) {
         match *c {
-            Cons::DeclaredArm { kind, index, dst } => {
-                use perry_hir::realm_manifest::RealmArmKind::*;
-                let bits = match kind {
-                    Undefined => prim & prim::UNDEF,
-                    Callable => 0,
-                    OtherDefined => prim & !prim::UNDEF,
-                };
-                let mut admits = bits != 0;
-                for &t in toks {
-                    let matches = if t == TOP || self.is_marker(t) {
-                        true
-                    } else {
-                        match kind {
-                            Undefined => false,
-                            Callable => builtins::accessor_callable(self, t),
-                            OtherDefined => !builtins::surely_callable(self, t),
-                        }
-                    };
-                    if matches {
-                        self.add_tok(dst, t);
-                        admits = true;
-                    }
-                }
-                if bits != 0 {
-                    let strs = self.nodes[n as usize].strs;
-                    let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], bits, strs);
-                    self.cur_range = saved;
-                }
-                if admits {
-                    if let Some(frame) = self.nodes[n as usize].cons.take_arm(index) {
-                        frame.install(self);
-                    }
-                }
+            Cons::DeclaredArm { index, .. } => {
+                self.apply_declared_arm(n, n, index, None, toks, prim);
+            }
+            Cons::ProxyArmTarget { owner, index, proxy } => {
+                self.apply_declared_arm(n, owner, index, Some(proxy), toks, 0);
             }
             Cons::Guard { test, from, dst } => {
                 // The intrinsic buffer constructor a failed `instanceof`
@@ -81,7 +119,7 @@ impl Model {
                 } else {
                     for &t in toks {
                         if self.beside_markers.contains(&t) {
-                            self.beside_guard.entry(t).or_default().push((from, dst));
+                            self.beside_guard.entry(t).or_default().push(GuardWake::Edge(from, dst));
                         }
                     }
                 }

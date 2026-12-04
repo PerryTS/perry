@@ -489,7 +489,8 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     }
     fn operand(o: &mut RealmOperand, q: &dyn Fn(&str) -> String) {
         match o {
-            RealmOperand::Prim(_)
+            RealmOperand::Integer(_)
+            | RealmOperand::Prim(_)
             | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
@@ -549,6 +550,9 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     }
     for e in effects {
         match e {
+            RealmEffect::Choose(block) => qualify_effects(block.to_mut(), q),
+            RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o, q),
+            RealmEffect::NumericStep { slot: s, .. } => slot(s, q),
             RealmEffect::When { effects, .. } => qualify_effects(effects.to_mut(), q),
             RealmEffect::Reads(slots) => slots.to_mut().iter_mut().for_each(|s| slot(s, q)),
             RealmEffect::GetOnce(s)

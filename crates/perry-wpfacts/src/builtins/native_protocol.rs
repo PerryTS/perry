@@ -2585,6 +2585,19 @@ pub(super) fn native_method(
         return;
     }
     let event_may_be_error = emit_event_may_be_error(m, call);
+    // A summarized parent still maintains its listener/call relations. Its
+    // declared member also performs the ordinary operations on the live receiver.
+    if let Some(proto) = merged_realm_proto(native) {
+        if let Some(identity) = proto.own.iter().find_map(|prop| match prop.value {
+            perry_hir::realm_manifest::RealmOwnValue::Reference(id) if !prop.symbol && prop.key == name => Some(id),
+            _ => None,
+        }) {
+            if super::effects::declared_receiver_method(identity).is_some() {
+                let function = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                m.declared_proto_call(call, function, identity, Some(origin));
+            }
+        }
+    }
     if native == "EventEmitter"
         && event_emitter_method(m, origin, ThisArg::Tok(origin), event_may_be_error, true, name, call)
     {
