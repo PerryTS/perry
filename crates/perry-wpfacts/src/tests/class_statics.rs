@@ -73,6 +73,8 @@ fn a_class_reaching_unknown_code_or_deleted_from_has_no_constant_statics() {
             "console.log(useIt(Pk));",
             &format!("{extra} console.log(useIt(Pk));"),
         );
+        // `external` (undeclared) is the unseen module's.
+        let src = if extra.starts_with("external") { unseen(&src) } else { src };
         let pf = facts(&src);
         assert!(
             tmpl(&pf, "Pk").statics.is_empty(),

@@ -5,7 +5,7 @@
 
 fn dump_with(src: &str, sabotage: Option<&str>) -> String {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     // The probe lines are diagnostics.
     let cfg = crate::FactsConfig {
         diagnostics: true,
@@ -244,6 +244,8 @@ fn a_later_shrink_by_any_route_withdraws_the_read() {
             "function run(",
             "function cut(a: number[]): void { a.length = 0; }\nfunction run(",
         );
+        // `external` (undeclared) is the unseen module's code.
+        let src = if after.starts_with("external(") { super::unseen(&src) } else { src };
         let d = dump(&src);
         assert_eq!(reads(&d), (0, 0, 1), "{name}\n{d}");
         assert!(!sink_is_int(&d), "{name}\n{d}");

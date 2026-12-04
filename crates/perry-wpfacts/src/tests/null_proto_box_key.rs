@@ -48,6 +48,9 @@ fn a_null_prototype_groups_key_reads_no_builtin_member() {
 fn a_value_stored_on_the_groups_object_is_read() {
     for b in uses() {
         let b = format!("if (m) m.groups[k] = external();\n{b}");
-        assert!(!proven(&b), "{b}");
+        // `external` (undeclared) is the unseen module's.
+        let src = unseen(&format!("{PRE}\nconst o: any = new Svc();\n{b}\nconsole.log(g(o));\n"));
+        let pf = facts(&src);
+        assert!(matches!(site(&pf, "marker").verdict, Verdict::No(_)), "{b}");
     }
 }
