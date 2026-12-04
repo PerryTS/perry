@@ -99,25 +99,33 @@ fn declared_class<'a>(module: &'a Module, name: &str) -> Option<&'a perry_hir::C
     module.classes.iter().find(|class| class.name == name)
 }
 
-/// Whether `new` of a declared class yields its own instance: no constructor
-/// on its declared chain returns a value, which could be a RegExp.
+/// Whether `new` of a declared class yields its own instance: its whole
+/// parent chain is declared classes, ending at a root, and no constructor on
+/// it returns a value, which could be a RegExp. A dynamic, native or
+/// shadowed parent can construct anything.
 fn constructs_own_instance<'a>(module: &'a Module, mut name: &'a str) -> bool {
-    while let Some(class) = declared_class(module, name) {
+    loop {
+        let Some(class) = declared_class(module, name) else {
+            return false;
+        };
         let mut returns = false;
         if let Some(ctor) = &class.constructor {
             perry_hir::tdz_check::for_each_stmt_shallow(&ctor.body, &mut |stmt| {
                 returns |= matches!(stmt, Stmt::Return(Some(_), _));
             });
         }
-        if returns {
+        if returns
+            || class.extends_expr.is_some()
+            || class.native_extends.is_some()
+            || class.heritage_lexically_shadowed
+        {
             return false;
         }
         match class.extends_name.as_deref() {
             Some(parent) => name = parent,
-            None => break,
+            None => return class.extends.is_none(),
         }
     }
-    true
 }
 
 /// A value that can be neither a RegExp nor inherit from one. An instance of
@@ -140,10 +148,7 @@ fn fresh_non_regex(module: &Module, expr: &Expr) -> bool {
         | Expr::Object(_)
         | Expr::ObjectSpread { .. }
         | Expr::Array(..) => true,
-        Expr::New { class_name, .. } => {
-            declared_class(module, class_name).is_some()
-                && constructs_own_instance(module, class_name)
-        }
+        Expr::New { class_name, .. } => constructs_own_instance(module, class_name),
         _ => false,
     }
 }
@@ -242,6 +247,16 @@ fn runtime_key_read(expr: &Expr) -> bool {
     matches!(expr, Expr::IndexGet { index, .. } | Expr::ReflectGet { key: index, .. } if open_key(index))
 }
 
+/// A getter returning a run-time-key read hands it to whatever reads the
+/// property, `call` and `apply` included.
+fn getter_returns_runtime_read(body: &[Stmt]) -> bool {
+    let mut found = false;
+    perry_hir::tdz_check::for_each_stmt_shallow(body, &mut |stmt| {
+        found |= matches!(stmt, Stmt::Return(Some(e), _) if runtime_key_read(e));
+    });
+    found
+}
+
 fn closed_locals(module: &Module) -> HashSet<LocalId> {
     use perry_hir::tdz_check::{for_each_expr_stmt_deep, for_each_stmt_deep};
     fn writes(expr: &Expr, open: &mut HashSet<LocalId>) {
@@ -311,6 +326,12 @@ fn expression(cx: &Cx, expr: &Expr) -> bool {
             return true
         }
         // A run-time-key read stored in a container can be called by name.
+        Expr::Call { callee, args, .. }
+            if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. } if name == "js_object_define_accessor")
+                && args.iter().any(|a| matches!(a, Expr::Closure { body, .. } if getter_returns_runtime_read(body))) =>
+        {
+            return true
+        }
         Expr::Object(fields) if fields.iter().any(|(_, v)| runtime_key_read(v)) => return true,
         Expr::Array(items, _) if items.iter().any(runtime_key_read) => return true,
         Expr::New {
@@ -515,7 +536,23 @@ pub(super) fn needed(module: &Module) -> bool {
                 })
                 .map(|k| k as *const Expr)
                 .collect();
-            super::module_any_expr(module, &mut |e| {
+            let field_inits: HashSet<*const Expr> = module
+                .classes
+                .iter()
+                .flat_map(|class| class.fields.iter().chain(&class.static_fields))
+                .filter_map(|f| f.init.as_ref())
+                .map(|e| e as *const Expr)
+                .collect();
+            module.classes.iter().any(|class| {
+                class
+                    .getters
+                    .iter()
+                    .any(|(_, f)| getter_returns_runtime_read(&f.body))
+            }) || super::module_any_expr(module, &mut |e| {
+                // A field stores its initializer like a container.
+                if field_inits.contains(&(e as *const Expr)) && runtime_key_read(e) {
+                    return true;
+                }
                 if member_keys.contains(&(e as *const Expr)) {
                     return !symbol_key(e) && expression(&cx, e);
                 }
@@ -584,6 +621,11 @@ mod tests {
     #[test]
     fn regex_unicode_selection_covers_protocol_receivers() {
         for source in [
+            r"const __e = /q/; __e.test('z'); function B(this: any): any { return /a/; } class X extends (B as any) {} function F() {} F.prototype = new X(); class Y extends (F as any) { source = '\\p{L}'; flags = 'u'; } console.log('aéb1'.split(new Y() as any));",
+            r"const k = process.argv[2]; class C { m = (String.prototype as any)[k]; } console.log(new C().m.call('xa', '(?<α>a)'));",
+            r"const k = process.argv[2]; class C { static m = (String.prototype as any)[k]; } console.log(C.m.call('xa', '(?<α>a)'));",
+            r"const k = process.argv[2]; const o = { get m() { return (String.prototype as any)[k]; } }; console.log(o.m.call('xa', '(?<α>a)'));",
+            r"const k = process.argv[2]; class C { get m() { return (String.prototype as any)[k]; } } console.log(new C().m.call('xa', '(?<α>a)'));",
             r"const r: any = /a/; const box: any = { m: r[process.argv[2]] }; console.log(box.m('\\p{L}', 'u').test('é'));",
             r"const r: any = /a/; const box: any = {}; box.m = r[process.argv[2]]; console.log(box.m('\\p{L}', 'u').test('é'));",
             r"const r: any = /a/; const xs: any[] = [r[process.argv[2]]]; console.log(xs[0]('\\p{L}', 'u').test('é'));",
