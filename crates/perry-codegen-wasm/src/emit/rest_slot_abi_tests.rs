@@ -501,10 +501,13 @@ async function fromAsync(xs: number[]) {
   const asyncObj = new Base(7, 8, 9);
   return fnRest(1, 2, 3) + "|" + fnRest(...(xs as [number, ...number[]])) + "|" + JSON.stringify(asyncObj.info);
 }
-fromAsync([4, 5, 6]).then((val) => console.log("async " + val));
-Promise.resolve(11).then((...rest: any[]) => console.log("then " + JSON.stringify(rest)));
-setTimeout((...rest: any[]) => console.log("timer " + rest.length), 0);
-spawn((...rest: number[]) => rest).then((val: any) => {
+const pAsync = fromAsync([4, 5, 6]).then((val) => console.log("async " + val));
+const pThen = Promise.resolve(11).then((...rest: any[]) => console.log("then " + JSON.stringify(rest)));
+setTimeout((...rest: any[]) => {
+  console.log("timer " + rest.length);
+  (globalThis as any).__resolveTimer();
+}, 0);
+const pSpawn = spawn((...rest: number[]) => rest).then((val: any) => {
   console.log("spawn " + JSON.stringify(val));
   const big: number[] = [];
   for (let idx = 0; idx < 1024; idx++) big.push(idx);
@@ -512,6 +515,7 @@ spawn((...rest: number[]) => rest).then((val: any) => {
     console.log("worker " + out.length + ":" + out[7].length + ":" + out[7][0]);
   });
 });
+(globalThis as any).__done = Promise.all([pAsync, pThen, (globalThis as any).__timerDone, pSpawn]);
 "#;
 
     let (runtime, raw_wasm) = compile_web_bundle(source);
@@ -519,9 +523,12 @@ spawn((...rest: number[]) => rest).then((val: any) => {
         return;
     };
 
-    let dom = format!("{STUB_DOM}{IN_PROCESS_WORKER}");
+    let dom = format!(
+        "{STUB_DOM}{IN_PROCESS_WORKER}\n\
+globalThis.__timerDone = new Promise((resolve) => {{ globalThis.__resolveTimer = resolve; }});\n"
+    );
     let probe_names = r#"
-await new Promise((resolve) => setTimeout(resolve, 250));
+await globalThis.__done;
 const restSlots = Object.keys(wasmInstance.exports)
   .filter((name) => /^__wasm_rest_slot_\d+$/.test(name))
   .sort();
