@@ -1911,7 +1911,7 @@ fn run_some(
             // ctor.prototype, superCtor.prototype)).
             RealmEffect::SetsProto { obj, proto } => {
                 if let (Some(o), Some(p)) = (run.node(m, obj), run.node(m, proto)) {
-                    let reason = m.reason(&format!("{} sets a prototype", entry.name));
+                    let reason = m.reason(&format!("E6 {} sets a prototype", entry.name));
                     super::object_statics::set_prototype_of(m, o, p, reason);
                 }
             }
