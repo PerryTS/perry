@@ -129,6 +129,20 @@ unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
     }
 }
 
+/// What `new` of a bound http constructor runs (perry-runtime's class
+/// registry http arm reaches it through the dispatcher below): each arm
+/// calls the constructor's body, whose declared effects are those of `new`.
+unsafe fn http_native_construct(method: &str, args: Args) -> i64 {
+    unsafe {
+        match method.as_bytes() {
+            b"OutgoingMessage" => super::js_node_http_outgoing_message_new(),
+            b"IncomingMessage" => super::js_node_http_incoming_message_standalone_new(args.get(0)),
+            b"ServerResponse" => super::js_node_http_server_response_standalone_new(args.get(0)),
+            _ => 0,
+        }
+    }
+}
+
 /// Runtime callback for the http/https/http2 (and `bun.serve`) value forms.
 /// Each arm calls the entry point the static native-table row for that export
 /// uses; construction (`new http.Agent(opts)`, `new http.IncomingMessage(s)`)
@@ -169,12 +183,8 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
         let arg = |n: usize| args.get(n);
         let handle = match (module, method) {
             ("bun", "serve") => super::bun_server::js_bun_serve(arg(0)),
-            ("http", "OutgoingMessage") => super::js_node_http_outgoing_message_new(),
-            ("http", "IncomingMessage") => {
-                super::js_node_http_incoming_message_standalone_new(arg(0))
-            }
-            ("http", "ServerResponse") => {
-                super::js_node_http_server_response_standalone_new(arg(0))
+            ("http", "OutgoingMessage" | "IncomingMessage" | "ServerResponse") => {
+                http_native_construct(method, args)
             }
             // `ServerResponse.call(this, req)` / `super(req)` (perry-runtime's
             // native_this_alias): `this` becomes the response.

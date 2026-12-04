@@ -340,6 +340,22 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
         ("clone", Some(inner)) => Ok(tagged("clone", slot(inner)?)),
         ("unknown", None) => Ok(Value::String("unknown".into())),
         ("never", None) => Ok(Value::String("never".into())),
+        // The object the runtime builds on runtime layout `L`
+        // (`runtime_layout!`): its keys and their declared value types
+        // (`realm_layouts::resolve_born` makes it a `fresh`).
+        ("born", Some(inner)) => {
+            let usage = "born(LAYOUT, proto = Prototype)";
+            match info::split(inner, ",").as_slice() {
+                [[layout], proto] if layout.string.is_none() => Ok(tagged(
+                    "born",
+                    object(vec![
+                        ("layout", Value::String(layout.text.to_string())),
+                        ("proto", Value::String(super::facts::path(keyword("proto", proto)?)?)),
+                    ]),
+                )),
+                _ => Err(format!("{usage}: malformed `{}`", info::text(inner))),
+            }
+        }
         ("species", Some(inner)) => {
             let mut parts = info::split(inner, ",");
             let usage = "species(slot, [indices,] args = [operand, ...], elems = [slot, ...])";
@@ -581,6 +597,12 @@ pub(super) fn parse(ts: &[Token<'_>]) -> Result<Value, String> {
         return Err("effects: `open` cannot be combined with other effects".into());
     }
     Ok(Value::Array(effects))
+}
+
+/// A runtime layout key's value type (`ATOM: (operand) @ slot`): an operand
+/// of this grammar, read by `realm_layouts`.
+pub(crate) fn layout_key_type(ts: &[Token<'_>]) -> Result<Value, String> {
+    operand(ts)
 }
 
 /// Text form, for tests and tools: `{ reads(this); returns(prim(num)) }` -> JSON.

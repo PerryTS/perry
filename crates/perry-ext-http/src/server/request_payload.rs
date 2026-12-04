@@ -18,6 +18,8 @@ static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<IncomingMe
 );
 unsafe extern "C" {
     fn js_node_http_incoming_message_create(proto: f64) -> f64;
+    fn js_node_http_incoming_message_set_complete(this: f64);
+    fn js_node_http_incoming_message_set_dumped(this: f64);
     fn js_node_http_incoming_message_birth(
         this: f64,
         socket: f64,
@@ -29,6 +31,7 @@ unsafe extern "C" {
         method: f64,
     ) -> f64;
     fn js_node_http_incoming_message_abort_signal(this: f64);
+    fn js_node_http_incoming_message_init(this: f64, socket: f64);
     fn js_node_http_incoming_message_dump_unread(this: f64);
 }
 pub(crate) fn value(handle: i64) -> f64 {
@@ -106,6 +109,24 @@ pub(crate) unsafe fn alloc(im: IncomingMessage, socket: f64, class: f64) -> f64 
         owner.get()
     }
 }
+/// `new IncomingMessage(socket)` with no connection: the object on
+/// `IncomingMessage.prototype`, the payload, then node's constructor.
+/// Returns the object word (undefined when the payload cannot attach).
+pub(crate) unsafe fn standalone(im: IncomingMessage, socket: f64) -> f64 {
+    unsafe {
+        let roots = TransientRootScope::enter();
+        let socket = roots.root_nanbox(socket);
+        let owner = roots.root_nanbox(js_node_http_incoming_message_create(f64::from_bits(
+            TAG_UNDEFINED,
+        )));
+        let bytes = retained_bytes(&im);
+        if !payload::attach(owner.get(), &FAMILY, im, bytes) {
+            return f64::from_bits(TAG_UNDEFINED);
+        }
+        js_node_http_incoming_message_init(owner.get(), socket.get());
+        owner.get()
+    }
+}
 fn retained_bytes(im: &IncomingMessage) -> usize {
     std::mem::size_of::<IncomingMessage>()
         + im.method.capacity()
@@ -153,7 +174,7 @@ pub(crate) fn deliver_body(handle: i64) {
         unsafe { super::types::js_promise_run_microtasks() };
     }
     unsafe {
-        perry_ffi::runtime_set(owner.get(), b"complete", bool_value(true));
+        js_node_http_incoming_message_set_complete(owner.get());
         perry_ffi::runtime_call(
             owner.get(),
             b"push",
@@ -201,7 +222,7 @@ pub(crate) unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64
             // `_dump`: drop the body without a reader.
             "_dump" | "_dumpAndCloseReadable" => {
                 if !truthy(perry_ffi::runtime_get(owner.get(), b"_dumped")) {
-                    perry_ffi::runtime_set(owner.get(), b"_dumped", bool_value(true));
+                    unsafe { js_node_http_incoming_message_set_dumped(owner.get()) };
                     let data = roots.root_nanbox(string_value("data"));
                     perry_ffi::runtime_call(owner.get(), b"removeAllListeners", &[data.get()]);
                     perry_ffi::runtime_call(owner.get(), b"resume", &[]);

@@ -1,0 +1,136 @@
+//! Typed runtime layout slots (rule LAYOUT-BIRTH, D1). A `runtime_layout!`
+//! key may declare its value type, `ATOM: (operand) @ slot`, in the realm
+//! operand grammar the compiler reads (`realm_layouts`). The declaration
+//! also makes the key a [`LayoutKey`] whose [`LayoutKey::Value`] is the Rust
+//! form of that type ([`slot_ty!`]), and the runtime's writers of the slot
+//! take that type: a write of another kind does not compile, so the type
+//! the compiler reads is the one the runtime stores.
+use crate::value::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
+
+/// A typed key of a runtime layout: its slot and the values stored in it.
+pub trait LayoutKey {
+    const SLOT: u32;
+    type Value: SlotValue;
+}
+
+/// A value of a declared slot type, as the NaN-boxed word stored.
+pub trait SlotValue {
+    fn bits(self) -> f64;
+}
+
+/// `prim(num)`.
+pub struct Num(pub f64);
+/// `prim(str)`: a string value.
+pub struct Str(f64);
+/// `prim(bool)`.
+pub struct Bool(pub bool);
+/// `prim(null)`.
+pub struct Null;
+/// `prim(undefined)`.
+pub struct Undef;
+/// `never`: the runtime never fills the slot (an optional key).
+pub enum Never {}
+/// `arg(N)`: the value the birth received as its argument `N`.
+pub struct Arg<const N: usize>(f64);
+/// `fresh(..)` / `born(..)`: an object the runtime made for the slot.
+pub struct Obj(f64);
+/// `a | b`.
+pub enum Or<A, B> {
+    A(A),
+    B(B),
+}
+
+impl Str {
+    /// A string the runtime allocated.
+    pub fn new(s: *const crate::string::StringHeader) -> Self {
+        Self(crate::value::nanbox_string_key(s))
+    }
+    /// A value the caller holds as a string.
+    pub fn of(v: f64) -> Self {
+        debug_assert!(crate::value::JSValue::from_bits(v.to_bits()).is_string());
+        Self(v)
+    }
+}
+impl<const N: usize> Arg<N> {
+    /// The birth's argument `N`, as it received it.
+    pub fn of(v: f64) -> Self {
+        Self(v)
+    }
+}
+impl Obj {
+    /// An object the runtime allocated for the slot.
+    pub fn of(v: f64) -> Self {
+        debug_assert!(crate::value::JSValue::from_bits(v.to_bits()).is_pointer());
+        Self(v)
+    }
+}
+
+impl SlotValue for Num {
+    fn bits(self) -> f64 {
+        self.0
+    }
+}
+impl SlotValue for Str {
+    fn bits(self) -> f64 {
+        self.0
+    }
+}
+impl SlotValue for Bool {
+    fn bits(self) -> f64 {
+        f64::from_bits(if self.0 { TAG_TRUE } else { TAG_FALSE })
+    }
+}
+impl SlotValue for Null {
+    fn bits(self) -> f64 {
+        f64::from_bits(TAG_NULL)
+    }
+}
+impl SlotValue for Undef {
+    fn bits(self) -> f64 {
+        f64::from_bits(TAG_UNDEFINED)
+    }
+}
+impl SlotValue for Never {
+    fn bits(self) -> f64 {
+        match self {}
+    }
+}
+impl<const N: usize> SlotValue for Arg<N> {
+    fn bits(self) -> f64 {
+        self.0
+    }
+}
+impl SlotValue for Obj {
+    fn bits(self) -> f64 {
+        self.0
+    }
+}
+impl<A: SlotValue, B: SlotValue> SlotValue for Or<A, B> {
+    fn bits(self) -> f64 {
+        match self {
+            Or::A(a) => a.bits(),
+            Or::B(b) => b.bits(),
+        }
+    }
+}
+
+/// The Rust type of a declared slot type (the operand tokens of
+/// `ATOM: (operand)`). A form without a Rust type does not compile.
+macro_rules! slot_ty {
+    (prim(num)) => { $crate::object::slot_value::Num };
+    (prim(str)) => { $crate::object::slot_value::Str };
+    (prim(bool)) => { $crate::object::slot_value::Bool };
+    (prim(null)) => { $crate::object::slot_value::Null };
+    (prim(undefined)) => { $crate::object::slot_value::Undef };
+    (prim($a:ident | $($b:ident)|+)) => {
+        $crate::object::slot_value::Or<$crate::object::slot_value::slot_ty!(prim($a)), $crate::object::slot_value::slot_ty!(prim($($b)|+))>
+    };
+    (never) => { $crate::object::slot_value::Never };
+    (arg($n:literal)) => { $crate::object::slot_value::Arg<$n> };
+    (fresh($($t:tt)*)) => { $crate::object::slot_value::Obj };
+    (born($($t:tt)*)) => { $crate::object::slot_value::Obj };
+    ($k:ident($($x:tt)*) | $($rest:tt)+) => {
+        $crate::object::slot_value::Or<$crate::object::slot_value::slot_ty!($k($($x)*)), $crate::object::slot_value::slot_ty!($($rest)+)>
+    };
+}
+pub(crate) use slot_ty;

@@ -158,6 +158,10 @@ pub enum RealmOperand {
         /// them), with their values.
         #[serde(default, skip_serializing_if = "no_slots")]
         slots: Cow<'static, [RealmField]>,
+        /// Those of `fields` the birth may leave absent (a runtime layout's
+        /// optional keys, `born(..)`): own keys, but not definite.
+        #[serde(default, skip_serializing_if = "no_keys")]
+        optional: Cow<'static, [Cow<'static, str>]>,
     },
     /// A promise born by the call: it fulfills with one of `value` (a
     /// thenable among them is adopted) or rejects with one of `reject`.
@@ -369,7 +373,11 @@ impl RealmOperand {
                 elems,
                 fields,
                 slots,
+                optional,
             } => {
+                if let Some(k) = optional.iter().find(|k| !fields.iter().any(|f| f.key == **k)) {
+                    return Err(format!("{at}: optional key {k} is no field of the fresh object"));
+                }
                 if proto != "null" && !names(proto) {
                     return Err(format!(
                         "{at}: fresh object prototype {proto} is not a realm node"
@@ -973,6 +981,7 @@ pub mod emit {
                 elems,
                 fields,
                 slots,
+                optional,
             } => {
                 let field = |f: &RealmField| {
                     format!(
@@ -982,10 +991,11 @@ pub mod emit {
                     )
                 };
                 format!(
-                    "{p}RealmOperand::Fresh {{ proto: ::std::borrow::Cow::Borrowed({proto:?}), elems: {}, fields: {}, slots: {} }}",
+                    "{p}RealmOperand::Fresh {{ proto: ::std::borrow::Cow::Borrowed({proto:?}), elems: {}, fields: {}, slots: {}, optional: {} }}",
                     list(elems, |e| operand(p, e)),
                     list(fields, field),
-                    list(slots, field)
+                    list(slots, field),
+                    list(optional, |k| format!("::std::borrow::Cow::Borrowed({k:?})"))
                 )
             }
             RealmOperand::Promise { value, reject } => format!(
@@ -1083,6 +1093,10 @@ fn no_slots(slots: &Cow<'static, [RealmField]>) -> bool {
     slots.is_empty()
 }
 
+fn no_keys(keys: &Cow<'static, [Cow<'static, str>]>) -> bool {
+    keys.is_empty()
+}
+
 #[cfg(test)]
 mod operand_tests {
     use super::*;
@@ -1139,6 +1153,7 @@ mod operand_tests {
                 elems: Cow::Borrowed(&[]),
                 fields: Cow::Borrowed(&[]),
                 slots: Cow::Borrowed(&[]),
+                optional: Cow::Borrowed(&[]),
             })
         };
         let names = |_: &str| false;

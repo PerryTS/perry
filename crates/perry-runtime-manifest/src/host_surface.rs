@@ -443,6 +443,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 elems,
                 fields,
                 slots,
+                ..
             } => {
                 if *proto != "null" {
                     name(proto, q);
