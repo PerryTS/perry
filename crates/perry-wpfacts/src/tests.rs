@@ -366,6 +366,7 @@ mod rest_instances;
 mod rest_positions;
 mod rest_shift;
 mod root4162;
+mod core_error_own;
 mod runtime_errors;
 mod solve_singletons;
 mod runtime_helpers;

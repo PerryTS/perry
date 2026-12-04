@@ -302,33 +302,9 @@ fn throw_require_module_not_found(specifier: &str, base: &std::path::Path) -> ! 
     let message = format!("Cannot find module '{specifier}'");
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, "MODULE_NOT_FOUND");
-    let error = crate::error::CoreError::error(msg);
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let error_handle = error.root(&scope);
-    let stack = crate::array::js_array_alloc_with_length(1);
-    let stack_handle = scope.root_raw_mut_ptr(stack);
-    let base_value = string_value(&base.to_string_lossy());
-    stack_handle.with_mut_ptr(|stack: *mut crate::array::ArrayHeader| {
-        crate::array::js_array_set_f64(stack, 0, base_value);
-    });
-    let stack_value = stack_handle.with_mut_ptr(|stack: *mut crate::array::ArrayHeader| {
-        f64::from_bits(JSValue::array_ptr(stack).bits())
-    });
-    {
-        let error_value = error_handle.value();
-        let error =
-            crate::value::js_nanbox_get_pointer(error_value) as *mut crate::object::ObjectHeader;
-        unsafe {
-            crate::object::exotic_expando::exotic_set_property(
-                error as usize,
-                crate::object::exotic_expando::ExoticKind::Error,
-                "requireStack",
-                stack_value,
-                error_value,
-            );
-        }
-    }
-    crate::exception::throw_core(error_handle.error())
+    let base = base.to_string_lossy();
+    let error = crate::error::CoreError::error(msg).with_own_string_array("requireStack", &[&base]);
+    crate::exception::throw_core(error)
 }
 
 fn throw_package_path_not_exported(specifier: &str) -> ! {
