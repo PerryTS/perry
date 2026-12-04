@@ -135,9 +135,10 @@ impl<'a> Gen<'a> {
                 out
             }
             Expr::Unary { op, operand } => match op {
+                // BOOLVAL (13.5.7.1): the Boolean x's values select.
                 UnaryOp::Not => {
-                    let _ = self.expr_zs(fx, operand);
-                    self.prim_node(prim::BOOL)
+                    let v = self.expr_zs(fx, operand);
+                    self.not_value(v)
                 }
                 UnaryOp::Pos => {
                     self.prim_op(fx, &[operand], prim::NUM, "ToNumber", Protocol::ToPrimitive)
@@ -170,7 +171,8 @@ impl<'a> Gen<'a> {
                 }
             },
             Expr::TypeOf(x) => {
-                let _ = self.expr_zs(fx, x);
+                let v = self.expr_zs(fx, x);
+                self.typeof_operand = Some(v);
                 self.prim_node(prim::STR)
             }
             Expr::Void(x) => {
