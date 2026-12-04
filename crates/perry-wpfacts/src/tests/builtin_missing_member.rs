@@ -431,3 +431,8 @@ fn namespace_iteration_call_callee_set() {
         assert!(c.is_empty(), "{ns}: {c:?}");
     }
 }
+
+#[test]
+fn an_own_function_under_an_absent_collection_member_runs() {
+    check("const s: any = new Set(); s.get = g; const f = s.get; f(o);", false);
+}

@@ -181,6 +181,12 @@ pub(super) fn family_member(
         _ => fam,
     };
     match members::member(fam, &name) {
+        // The collection table describes several prototypes. OrdinaryGet
+        // reaches null for a sibling's key (e.g. Set.get). Own fields and
+        // program writes to the prototype are supplied by the caller.
+        Some(_) if fam == Family::Collection && realm_chain_start(what).is_some_and(|start| {
+            matches!(members::realm_chain_find(start, &name), members::RealmFind::Absent)
+        }) => m.add_prim(dst, prim::UNDEF),
         // An accessor of the realm (a getter the model lists as a method):
         // the getter's result, never the getter or a method.
         Some(Mem::Fn) if realm_accessor(m, fam, what, &name) => {
