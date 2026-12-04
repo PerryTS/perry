@@ -11,6 +11,9 @@ struct Cx<'a> {
     module: &'a Module,
     /// Locals whose every definition is a fresh non-RegExp value.
     closed_locals: HashSet<LocalId>,
+    /// Locals with a definition holding a run-time-key read, directly or
+    /// through another such local.
+    key_read_locals: HashSet<LocalId>,
 }
 
 fn pattern_needs_properties(pattern: &str, flags: &str) -> bool {
@@ -66,6 +69,12 @@ fn open_key(key: &Expr) -> bool {
     match key {
         Expr::String(key) => producer_key(key),
         Expr::Number(_) | Expr::Integer(_) => false,
+        // Array destructuring reads elements by an integer counter.
+        Expr::NativeMethodCall { module, method, .. }
+            if module == "__perry_runtime" && method == "arrayRecordIndex" =>
+        {
+            false
+        }
         Expr::WellKnownSymbol(_) => protocol_symbol(key),
         _ => true,
     }
@@ -247,36 +256,58 @@ fn runtime_key_read(expr: &Expr) -> bool {
     matches!(expr, Expr::IndexGet { index, .. } | Expr::ReflectGet { key: index, .. } if open_key(index))
 }
 
+/// A run-time-key read, or a local that may hold one.
+fn derived_read(cx: &Cx, expr: &Expr) -> bool {
+    runtime_key_read(expr) || matches!(expr, Expr::LocalGet(id) if cx.key_read_locals.contains(id))
+}
+
 /// A getter returning a run-time-key read hands it to whatever reads the
 /// property, `call` and `apply` included.
-fn getter_returns_runtime_read(body: &[Stmt]) -> bool {
+fn getter_returns_runtime_read(cx: &Cx, body: &[Stmt]) -> bool {
     let mut found = false;
     perry_hir::tdz_check::for_each_stmt_shallow(body, &mut |stmt| {
-        found |= matches!(stmt, Stmt::Return(Some(e), _) if runtime_key_read(e));
+        found |= matches!(stmt, Stmt::Return(Some(e), _) if derived_read(cx, e));
     });
     found
 }
 
-fn closed_locals(module: &Module) -> HashSet<LocalId> {
+/// Returns the closed locals and the locals that may hold a run-time-key read.
+fn local_facts(module: &Module) -> (HashSet<LocalId>, HashSet<LocalId>) {
     use perry_hir::tdz_check::{for_each_expr_stmt_deep, for_each_stmt_deep};
-    fn writes(expr: &Expr, open: &mut HashSet<LocalId>) {
+    type Defs = Vec<(LocalId, Option<LocalId>)>;
+    /// A definition worth following: a read (`None`) or a copy of a local.
+    fn followed(id: LocalId, value: &Expr, defs: &mut Defs) {
+        match value {
+            Expr::LocalGet(source) => defs.push((id, Some(*source))),
+            _ if runtime_key_read(value) => defs.push((id, None)),
+            _ => {}
+        }
+    }
+    fn writes(expr: &Expr, open: &mut HashSet<LocalId>, defs: &mut Defs) {
         match expr {
-            Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
+            Expr::LocalSet(id, value) => {
+                open.insert(*id);
+                followed(*id, value, defs);
+            }
+            Expr::Update { id, .. } => {
                 open.insert(*id);
             }
             Expr::Closure { body, .. } => {
                 super::stmts_any_expr(body, &mut |e| {
-                    writes(e, open);
+                    writes(e, open, defs);
                     false
                 });
             }
             _ => {}
         }
-        walk_expr_children(expr, &mut |child| writes(child, open));
+        walk_expr_children(expr, &mut |child| writes(child, open, defs));
     }
-    let (mut fresh, mut open) = (HashSet::new(), HashSet::new());
+    let (mut fresh, mut open, mut defs) = (HashSet::new(), HashSet::new(), Defs::new());
     let mut visit = |stmt: &Stmt| {
         if let Stmt::Let { id, init, .. } = stmt {
+            if let Some(init) = init {
+                followed(*id, init, &mut defs);
+            }
             let closed = init.as_ref().is_none_or(|init| {
                 fresh_non_regex(module, init)
                     || matches!(init, Expr::ProxyNew { target, handler }
@@ -306,10 +337,26 @@ fn closed_locals(module: &Module) -> HashSet<LocalId> {
         false
     });
     super::module_any_expr(module, &mut |e| {
-        writes(e, &mut open);
+        writes(e, &mut open, &mut defs);
         false
     });
-    &fresh - &open
+    let mut key_reads: HashSet<LocalId> = defs
+        .iter()
+        .filter(|(_, source)| source.is_none())
+        .map(|(id, _)| *id)
+        .collect();
+    loop {
+        let before = key_reads.len();
+        for (id, source) in &defs {
+            if source.is_some_and(|source| key_reads.contains(&source)) {
+                key_reads.insert(*id);
+            }
+        }
+        if key_reads.len() == before {
+            break;
+        }
+    }
+    (&fresh - &open, key_reads)
 }
 
 fn expression(cx: &Cx, expr: &Expr) -> bool {
@@ -328,15 +375,15 @@ fn expression(cx: &Cx, expr: &Expr) -> bool {
         // A run-time-key read stored in a container can be called by name.
         Expr::Call { callee, args, .. }
             if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. } if name == "js_object_define_accessor")
-                && args.iter().any(|a| matches!(a, Expr::Closure { body, .. } if getter_returns_runtime_read(body))) =>
+                && args.iter().any(|a| matches!(a, Expr::Closure { body, .. } if getter_returns_runtime_read(cx, body))) =>
         {
             return true
         }
-        Expr::Object(fields) if fields.iter().any(|(_, v)| runtime_key_read(v)) => return true,
-        Expr::Array(items, _) if items.iter().any(runtime_key_read) => return true,
+        Expr::Object(fields) if fields.iter().any(|(_, v)| derived_read(cx, v)) => return true,
+        Expr::Array(items, _) if items.iter().any(|v| derived_read(cx, v)) => return true,
         Expr::New {
             class_name, args, ..
-        } if args.iter().any(runtime_key_read)
+        } if args.iter().any(|v| derived_read(cx, v))
             && declared_class(module, class_name).is_some_and(|c| c.is_literal_shape()) =>
         {
             return true
@@ -344,7 +391,7 @@ fn expression(cx: &Cx, expr: &Expr) -> bool {
         Expr::PropertySet { value, .. }
         | Expr::IndexSet { value, .. }
         | Expr::PutValueSet { value, .. }
-            if runtime_key_read(value) =>
+            if derived_read(cx, value) =>
         {
             return true
         }
@@ -517,9 +564,11 @@ pub(super) fn needed(module: &Module) -> bool {
                 .is_some_and(|(_, name)| regexp(name))
     }) || super::global_object::may_escape(module)
         || {
+            let (closed_locals, key_read_locals) = local_facts(module);
             let cx = Cx {
                 module,
-                closed_locals: closed_locals(module),
+                closed_locals,
+                key_read_locals,
             };
             // A class's computed member or field key defines that member.
             let member_keys: HashSet<*const Expr> = module
@@ -547,10 +596,10 @@ pub(super) fn needed(module: &Module) -> bool {
                 class
                     .getters
                     .iter()
-                    .any(|(_, f)| getter_returns_runtime_read(&f.body))
+                    .any(|(_, f)| getter_returns_runtime_read(&cx, &f.body))
             }) || super::module_any_expr(module, &mut |e| {
                 // A field stores its initializer like a container.
-                if field_inits.contains(&(e as *const Expr)) && runtime_key_read(e) {
+                if field_inits.contains(&(e as *const Expr)) && derived_read(&cx, e) {
                     return true;
                 }
                 if member_keys.contains(&(e as *const Expr)) {
@@ -621,6 +670,9 @@ mod tests {
     #[test]
     fn regex_unicode_selection_covers_protocol_receivers() {
         for source in [
+            r"const r: any = /a/; const f = r[process.argv[2]]; const box: any = { m: f }; console.log(box.m('\\p{L}', 'u').test('é'));",
+            r"const r: any = /a/; const f = r[process.argv[2]]; const g = f; const box: any = {}; box.m = g; console.log(box.m('\\p{L}', 'u').test('é'));",
+            r"function mk(n: string) { const v = (String.prototype as any)[n]; return { v }; } console.log(mk(process.argv[2]).v.call('xa', '(?<α>a)'));",
             r"const __e = /q/; __e.test('z'); function B(this: any): any { return /a/; } class X extends (B as any) {} function F() {} F.prototype = new X(); class Y extends (F as any) { source = '\\p{L}'; flags = 'u'; } console.log('aéb1'.split(new Y() as any));",
             r"const k = process.argv[2]; class C { m = (String.prototype as any)[k]; } console.log(new C().m.call('xa', '(?<α>a)'));",
             r"const k = process.argv[2]; class C { static m = (String.prototype as any)[k]; } console.log(C.m.call('xa', '(?<α>a)'));",
@@ -698,6 +750,7 @@ mod tests {
     #[test]
     fn regex_unicode_selection_omits_function_values_and_user_consumers() {
         for source in [
+            r"const [name, qty] = 'a,1'.split(','); const rows = [{ name, qty: Number(qty) }]; console.log(rows);",
             r"const trim = (s: string) => s.trim(); console.log([' a '].map(trim));",
             r"function helper() { return 1; } const g = () => helper(); console.log(g());",
             r"function fmt(this: any, s: string) { return this.p + s; } console.log(fmt.call({ p: '>' }, 'x'), fmt.apply({ p: '<' }, ['y']), fmt.bind({ p: '=' })('z'));",

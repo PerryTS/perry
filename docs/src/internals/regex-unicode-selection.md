@@ -48,8 +48,9 @@ enters closure bodies, which the generic expression walker does not.
 A call, construction, `call`, `apply` or `bind` through a binding,
 parameter or call result also retains the tables, unless every definition of
 that local is a fresh function, object, primitive or closed Proxy. So does a
-run-time-key read stored in an object or array literal, a property write or a
-class field initializer, or returned directly by a getter: the value may be a
+run-time-key read, or a local holding one, stored in an object or array
+literal, a property write or a class field initializer, or returned by a
+getter: the value may be a
 producer called later (`const f = value[key]; f.call(receiver, pattern)`,
 `{ m: value[key] }.m(pattern)`). An instance counts as fresh only when its
 whole parent chain is declared classes ending at a root and no constructor on
@@ -61,8 +62,7 @@ a value that reaches a callee through a return value, a field or a container
 other than an object or array literal, where the callee is a property, an
 indexed element or `call` on one. Examples are
 `[k].map(n => String.prototype[n])[0].call(subject, pattern)` and
-`function mk(n) { const v = String.prototype[n]; return { v }; }
-mk(k).v.call(subject, pattern)`. The same holds for a protocol method read
+`function get(n) { return String.prototype[n]; } get(k).call(subject, pattern)`. The same holds for a protocol method read
 through a run-time key and stored where the runtime's own `split` or
 `matchAll` later invokes it. None of these returns a wrong match: compiling a
 pattern that needs membership without the installer panics in Perex, and the
