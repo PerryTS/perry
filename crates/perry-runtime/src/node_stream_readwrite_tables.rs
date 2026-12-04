@@ -127,7 +127,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_ON2_INFO = crate::nod
                         get_once(field(this, _maxListeners));
                         choose({
                             when(local(5), undefined, { yield(field(native("node:events.EventEmitter"), defaultMaxListeners)); });
-                            when(local(5), defined, { yield(local(5)); });
+                            when(local(5), defined, { yield(field(this, _maxListeners)); });
                         });
                         bind(integer(0));
                         greater_than(local(6), local(7));
@@ -254,7 +254,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_LISTENER2_INF
                         get_once(field(this, _maxListeners));
                         choose({
                             when(local(5), undefined, { yield(field(native("node:events.EventEmitter"), defaultMaxListeners)); });
-                            when(local(5), defined, { yield(local(5)); });
+                            when(local(5), defined, { yield(field(this, _maxListeners)); });
                         });
                         bind(integer(0));
                         greater_than(local(6), local(7));

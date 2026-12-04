@@ -134,7 +134,9 @@ pub(crate) fn declared_member(name: &str) -> Option<&'static RealmEntry> {
 /// otherwise, as every other reference to it does (`hostval_member`).
 pub(crate) fn native_value(path: &str) -> Option<&'static RealmEntry> {
     use perry_hir::realm_manifest::RealmKind as K;
-    declared_member(path).or_else(|| {
+    // Looking up a function value does not execute its body. Its declaration
+    // can itself read this value (a constructor reading its own statics).
+    index().2.get(path).copied().or_else(|| {
         super::members::realm_entry(path)
             .filter(|e| matches!(e.kind, K::Function | K::Method | K::Constructor))
     })
@@ -509,6 +511,11 @@ pub(crate) fn declared_receiver_method(identity: &str) -> Option<&'static RealmE
         return None;
     }
     declared_at(owner, key).filter(|e| names_this(e.effects))
+}
+
+/// A bound module member whose declaration uses the actual call receiver.
+pub(crate) fn declared_member_receiver(identity: &str) -> bool {
+    index().2.contains_key(identity) && declared_receiver_method(identity).is_some()
 }
 
 /// A normal constructor body that initializes the receiver allocated by new.

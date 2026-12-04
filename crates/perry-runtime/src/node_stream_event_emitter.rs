@@ -1437,7 +1437,7 @@ fn warn_listener_limit(target: f64, event: f64, list: f64, max: f64) {
     );
     // node: `process.emitWarning(w)` with the Error itself, which the
     // 'warning' listeners receive as is.
-    emit_process_warning(warning.get_nanbox_f64(), &text, &scope);
+    emit_process_warning(warning.get_nanbox_f64(), &scope);
 }
 
 /// node's `inspect(target, { depth: -1 })`, which is the constructor name in
@@ -1458,11 +1458,9 @@ fn emitter_inspect_label(target: f64) -> String {
     }
 }
 
-/// node's `_addListener` warns through the JS-visible `process.emitWarning(w)`,
-/// so a program that replaces that property intercepts the leak warning (and
-/// the builtin one does the reporting itself). An override that is not callable
-/// falls back to the runtime's own warning queue rather than dereferencing it.
-fn emit_process_warning(warning: f64, text: &str, scope: &crate::gc::RuntimeHandleScope) {
+/// Dispatch through the live process method, with the warning as its argument.
+fn emit_process_warning(warning: f64, scope: &crate::gc::RuntimeHandleScope) {
+    let warning = scope.root_nanbox_f64(warning);
     // The warning is raised by the runtime, not by a `process` reference in the
     // program, so no `js_nm_install_process` need have run. Install the bucket
     // the `emitWarning` property dispatches through (idempotent).
@@ -1482,17 +1480,9 @@ fn emit_process_warning(warning: f64, text: &str, scope: &crate::gc::RuntimeHand
             name_ptr,
         )
     });
-    let callback = scope.root_nanbox_f64(callback);
-    if !is_callable_value(callback.get_nanbox_f64()) {
-        crate::process::schedule_warning(warning, "MaxListenersExceededWarning", "", text, "");
-        return;
-    }
-    let warning = scope.root_nanbox_f64(warning);
-    // SAFETY: the property resolved to a callable value; node calls it with the
-    // process object as `this`.
     unsafe {
         crate::closure::native_call_value_this(
-            callback.get_nanbox_f64(),
+            callback,
             crate::closure::JsThis::from_f64(process.get_nanbox_f64()),
             [warning.get_nanbox_f64()].as_ptr(),
             1,

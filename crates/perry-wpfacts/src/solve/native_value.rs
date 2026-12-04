@@ -150,6 +150,9 @@ impl Model {
             }
             return true;
         }
+        if builtins::declared_member_receiver(identity) {
+            return self.declared_proto_call(call, t, identity, this_tok);
+        }
         if builtins::native_namespace_call(self, t, call, this_tok) {
             return true;
         }
