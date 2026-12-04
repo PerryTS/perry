@@ -277,7 +277,7 @@ impl Model {
         getters: bool,
     ) {
         let name = &self.atoms[a as usize];
-        if self.is_private_atom(a) || builtins::is_internal_key(name) || name.starts_with("@@") {
+        if self.is_private_atom(a) || self.is_internal_atom(a) || name.starts_with("@@") {
             return;
         }
         let src = match getters {

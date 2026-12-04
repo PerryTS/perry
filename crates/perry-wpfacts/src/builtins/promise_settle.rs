@@ -95,7 +95,7 @@ fn settle_fn(m: &mut Model, name: &str, dst: NodeId, plain: bool) -> (Tok, NodeI
 
 /// A promise's settled value is its [[PromiseResult]] internal slot
 /// (ECMA-262 27.2.6), no property: no chain holds it, so a value that is
-/// no promise reads nothing under it (`effects::is_internal_key`).
+/// no promise reads nothing under it (`Model::is_internal_atom`).
 pub(crate) fn promise_result_atom(m: &mut Model) -> Atom {
     effects::internal_atom(m, "PromiseResult")
 }

@@ -70,7 +70,7 @@ pub(super) fn family_load(
     // has it. Its storage is an own field of the object, read by
     // `load_from` under its name only (`Model::field`: no computed key, spread
     // or reflection reaches it); only the chain read stops.
-    if super::effects::is_internal_key(&name) {
+    if m.is_internal_atom(a) {
         return;
     }
     if fam == Family::Iterator && super::collections::async_from_sync_member(m, t, &name, dst) {
@@ -1002,6 +1002,9 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
 // -------------------------------------------------------------- loads
 
 pub fn prim_load(m: &mut Model, prim: u16, key: Key, dst: NodeId) {
+    if m.internal_read_atom(key, dst).is_some() {
+        return;
+    }
     crate::family_reach::primitive(m, prim, key);
     if prim & (prim::NULL | prim::UNDEF) == prim {
         return; // TypeError
@@ -1194,7 +1197,7 @@ fn global_key_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     let star = m.atom(crate::STAR_KEY);
     let fields: Vec<Atom> = m.global_fields.iter().map(|(a, _)| *a).collect();
     for a in fields {
-        if a != star && !done.contains(&a) && m.key_may_name_str(key, &m.atoms[a as usize]) {
+        if a != star && !done.contains(&a) && m.key_may_name(key, a) {
             tok_load(m, t, Key::Named(a), dst);
         }
     }
@@ -1337,7 +1340,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     // object: no declaration has it, so its realm read is nothing; the slot is
     // an own field, read by `load_from` (as `family_load`).
     if let Key::Named(a) = key {
-        if super::effects::is_internal_key(&m.atoms[a as usize]) {
+        if m.is_internal_atom(a) {
             return;
         }
     }

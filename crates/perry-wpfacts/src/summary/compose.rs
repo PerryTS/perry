@@ -166,7 +166,7 @@ pub(super) fn compose(
                     let call = &s.calls[*ci].1;
                     let slot_keys: Vec<Key> = match call.spread.is_empty() && exact {
                         true => (first..call.args.len().max(first))
-                            .map(|i| Key::Named(m.atom(&format!("[[Index{}]]", i - first))))
+                            .map(|i| Key::Named(m.internal_atom(&format!("[[Index{}]]", i - first))))
                             .collect(),
                         false => Vec::new(),
                     };

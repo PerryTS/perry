@@ -57,12 +57,30 @@ impl Model {
         n
     }
 
+    pub(crate) fn internal_read_atom(&self, key: Key, dst: NodeId) -> Option<Atom> {
+        match key {
+            Key::Named(a) if self.is_internal_atom(a) && !self.ordinary_channel_reads.contains(&dst) => Some(a),
+            _ => None,
+        }
+    }
+
     /// dst ⊇ value of `key` read on object `t` (receiver `origin`).
     pub fn load_from(&mut self, origin: Tok, t: Tok, key: Key, dst: NodeId) {
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::LoadFrom(
             origin, t, key, dst,
         )) {
+            return;
+        }
+        if let Some(a) = self.internal_read_atom(key, dst) {
+            // A missing internal slot contributes no value. A present slot
+            // contributes exactly its contents, including a stored undefined.
+            if t == TOP {
+                self.add_tok(dst, TOP);
+            } else {
+                let slot = self.field_r(t, a);
+                self.edge(slot, dst);
+            }
             return;
         }
         self.symbol_access(origin, t, key, ChainAct::Load(dst, self.thrown));
@@ -276,10 +294,7 @@ impl Model {
         // key; what an own key holds reaches the read through its field.
         let chain_defined =
             matches!(key, Key::Named(a) if builtins::locked_chain_defines(self, t, a));
-        // Rule CHAN (`effects::Run::channel`): an internal slot handed to
-        // a declared callback holds what the declarations store there.
-        let channel = self.channel_reads.contains(&dst);
-        if !present && !private && !realm && !first && !ctor_proto && !chain_defined && !channel
+        if !present && !private && !realm && !first && !ctor_proto && !chain_defined
         {
             self.add_prim(dst, prim::UNDEF);
         }
