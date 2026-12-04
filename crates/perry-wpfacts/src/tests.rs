@@ -127,6 +127,7 @@ mod procon1;
 mod procon2;
 mod procchdir;
 mod procon3;
+mod procpath;
 mod procon8;
 mod procon4;
 mod procon4_emit;

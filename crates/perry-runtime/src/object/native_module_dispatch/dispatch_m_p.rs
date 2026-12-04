@@ -463,66 +463,30 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         }
         crate::path::throw_invalid_path_arg_type()
     };
-    let path_join_value = |win32: bool| -> f64 {
-        let args: &[f64] = if args_len == 0 || args_ptr.is_null() {
-            &[]
-        } else {
-            std::slice::from_raw_parts(args_ptr, args_len)
-        };
-        str_to_f64(if win32 {
-            crate::path::join::win32_join_values(args)
-        } else {
-            crate::path::join::posix_join_values(args)
-        })
+    let path_args: &[f64] = if args_len == 0 || args_ptr.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts(args_ptr, args_len)
     };
-    let path_resolve_value = |win32: bool| -> f64 {
-        let mut result = if args_len == 0 {
-            crate::string::js_string_from_bytes(b".".as_ptr(), 1)
-        } else {
-            require_path_str_ptr(0) as *mut crate::StringHeader
-        };
-        for i in 1..args_len {
-            let segment = require_path_str_ptr(i);
-            result = if win32 {
-                crate::path::js_path_win32_resolve_join(result, segment)
-            } else {
-                crate::path::js_path_posix_resolve_join(result, segment)
-            };
-        }
-        if win32 {
-            str_to_f64(crate::path::js_path_win32_resolve(result))
-        } else {
-            str_to_f64(crate::path::js_path_posix_resolve(result))
-        }
-    };
-    let path_basename_value = |win32: bool| -> f64 {
-        let path = require_path_str_ptr(0);
-        let ext = optional_path_str_ptr(1);
-        if win32 {
-            if ext.is_null() {
-                str_to_f64(crate::path::js_path_win32_basename(path))
-            } else {
-                str_to_f64(crate::path::js_path_win32_basename_ext(path, ext))
-            }
-        } else if ext.is_null() {
-            str_to_f64(crate::path::js_path_posix_basename(path))
-        } else {
-            str_to_f64(crate::path::js_path_posix_basename_ext(path, ext))
-        }
-    };
+    let path_join_value =
+        |win32: bool| -> f64 { str_to_f64(crate::path::path_join_args(path_args, win32)) };
+    let path_resolve_value =
+        |win32: bool| -> f64 { str_to_f64(crate::path::path_resolve_args(path_args, win32)) };
+    let path_basename_value =
+        |win32: bool| -> f64 { str_to_f64(crate::path::path_basename_args(path_args, win32)) };
     match (module_name, method_name) {
         // Default `path.*` — platform semantics (Node: `path === path.win32`
         // on Windows). The direct `crate::path::js_path_*` calls below are
         // themselves platform-dispatching; the closure-based arms select the
         // family with `cfg!(windows)`.
         ("path", "dirname") => str_to_f64(crate::path::js_path_dirname(require_path_str_ptr(0))),
-        ("path", "basename") => path_basename_value(cfg!(windows)),
+        ("path", "basename") => str_to_f64(crate::path::path_basename_args(path_args, cfg!(windows))),
         ("path", "extname") => str_to_f64(crate::path::js_path_extname(require_path_str_ptr(0))),
         ("path", "normalize") => {
             str_to_f64(crate::path::js_path_normalize(require_path_str_ptr(0)))
         }
-        ("path", "resolve") => path_resolve_value(cfg!(windows)),
-        ("path", "join") => path_join_value(cfg!(windows)),
+        ("path", "resolve") => str_to_f64(crate::path::path_resolve_args(path_args, cfg!(windows))),
+        ("path", "join") => str_to_f64(crate::path::path_join_args(path_args, cfg!(windows))),
         ("path", "relative") => str_to_f64(crate::path::js_path_relative(
             require_path_str_ptr(0),
             require_path_str_ptr(1),

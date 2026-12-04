@@ -85,6 +85,76 @@ pub(crate) fn throw_invalid_path_arg_type() -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(s))
 }
 
+// The operands of a `path` method call (the dispatch arms of
+// native_module_dispatch/dispatch_m_p.rs). A string operand is read as its
+// text only (`js_string_materialize_to_heap`, `join::with_string_value_bytes`);
+// another value throws a fresh TypeError ERR_INVALID_ARG_TYPE whose message
+// names no operand (`throw_invalid_path_arg_type`): no property of an operand
+// is read and none is coerced. Nothing is kept, nothing else is called, `this`
+// is not read; `resolve` also reads the host's working directory.
+
+/// Operand `n` as a string header; a missing or non-string one throws.
+pub(crate) fn path_arg_str(args: &[f64], n: usize) -> *const StringHeader {
+    if let Some(&v) = args.get(n) {
+        let ptr = js_string_materialize_to_heap(v);
+        if !ptr.is_null() {
+            return ptr;
+        }
+    }
+    throw_invalid_path_arg_type()
+}
+
+crate::realm_decl! { "node:path.join", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.join(...segments)` of the posix or win32 family.
+pub(crate) fn path_join_args(args: &[f64], win32: bool) -> *mut StringHeader {
+    if win32 {
+        join::win32_join_values(args)
+    } else {
+        join::posix_join_values(args)
+    }
+}
+
+crate::realm_decl! { "node:path.resolve", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.resolve(...segments)`: `"."` with no operand, else each operand
+/// joined with reset-on-absolute, then resolved against the working directory.
+pub(crate) fn path_resolve_args(args: &[f64], win32: bool) -> *mut StringHeader {
+    let mut result = if args.is_empty() {
+        js_string_from_bytes(b".".as_ptr(), 1)
+    } else {
+        path_arg_str(args, 0) as *mut StringHeader
+    };
+    for i in 1..args.len() {
+        let segment = path_arg_str(args, i);
+        result = if win32 {
+            js_path_win32_resolve_join(result, segment)
+        } else {
+            js_path_posix_resolve_join(result, segment)
+        };
+    }
+    if win32 {
+        js_path_win32_resolve(result)
+    } else {
+        js_path_posix_resolve(result)
+    }
+}
+
+crate::realm_decl! { "node:path.basename", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.basename(path[, suffix])`: an undefined or missing suffix is none.
+pub(crate) fn path_basename_args(args: &[f64], win32: bool) -> *mut StringHeader {
+    let path = path_arg_str(args, 0);
+    let ext = match args.get(1) {
+        None => std::ptr::null(),
+        Some(&v) if crate::value::JSValue::from_bits(v.to_bits()).is_undefined() => std::ptr::null(),
+        Some(_) => path_arg_str(args, 1),
+    };
+    match (win32, ext.is_null()) {
+        (true, true) => js_path_win32_basename(path),
+        (true, false) => js_path_win32_basename_ext(path, ext),
+        (false, true) => js_path_posix_basename(path),
+        (false, false) => js_path_posix_basename_ext(path, ext),
+    }
+}
+
 fn string_from_header_or_throw(ptr: *const StringHeader) -> String {
     unsafe { string_from_header(ptr) }.unwrap_or_else(|| throw_invalid_path_arg_type())
 }
@@ -389,6 +459,7 @@ fn win32_resolve_inner(path_str: &str) -> String {
     normalize_win32_str(&path)
 }
 
+crate::realm_decl! { "node:path.dirname", effects = { stores(fresh); returns(prim(str)) } }
 /// Get directory name from path — Node's `path.posix.dirname`, which is purely
 /// lexical. The previous implementation delegated to Rust's `Path::parent()`,
 /// whose OS path semantics normalize components away and disagree with Node
@@ -427,6 +498,7 @@ pub(crate) fn js_path_posix_basename(path_ptr: *const StringHeader) -> *mut Stri
     string_to_js(posix_basename_inner(&path_str))
 }
 
+crate::realm_decl! { "node:path.extname", effects = { stores(fresh); returns(prim(str)) } }
 /// Get file extension from path (including the dot)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_extname(path_ptr: *const StringHeader) -> *mut StringHeader {
@@ -453,6 +525,7 @@ pub(crate) fn js_path_posix_extname(path_ptr: *const StringHeader) -> *mut Strin
     }
 }
 
+crate::realm_decl! { "node:path.isAbsolute", effects = { stores(fresh); returns(prim(bool)) } }
 /// Check if path is absolute
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_is_absolute(path_ptr: *const StringHeader) -> i32 {
@@ -659,6 +732,7 @@ fn posix_dirname_inner(path: &str) -> String {
     }
 }
 
+crate::realm_decl! { "node:path.normalize", effects = { stores(fresh); returns(prim(str)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_normalize(path_ptr: *const StringHeader) -> *mut StringHeader {
     if cfg!(windows) {
@@ -726,6 +800,7 @@ static KEEP_PATH_RELATIVE_CHECKED: extern "C" fn(f64, f64) -> *mut StringHeader 
 static KEEP_PATH_WIN32_RELATIVE_CHECKED: extern "C" fn(f64, f64) -> *mut StringHeader =
     js_path_win32_relative_checked;
 
+crate::realm_decl! { "node:path.relative", effects = { stores(fresh); returns(prim(str)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_relative(
     from_ptr: *const StringHeader,
@@ -784,6 +859,7 @@ pub(crate) fn js_path_posix_basename_ext(
     string_to_js(&posix_basename_ext_inner(&path_str, &ext_str))
 }
 
+crate::realm_decl! { "node:path.parse", effects = { stores(fresh); returns(fresh(Object.prototype, fields = {root: prim(str), dir: prim(str), base: prim(str), ext: prim(str), name: prim(str)})) } }
 /// Returns a `{ root, dir, base, ext, name }` object describing the path.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_parse(path_ptr: *const StringHeader) -> *mut crate::object::ObjectHeader {
@@ -918,6 +994,7 @@ fn format_descriptor(obj_f64: f64, sep: char) -> String {
     }
 }
 
+crate::realm_decl! { "node:path.format", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(0), dir), field(arg(0), root), field(arg(0), base), field(arg(0), name), field(arg(0), ext)); coerce(field(arg(0), dir), ToPrimitive); coerce(field(arg(0), root), ToPrimitive); coerce(field(arg(0), base), ToPrimitive); coerce(field(arg(0), name), ToPrimitive); coerce(field(arg(0), ext), ToPrimitive); stores(fresh); returns(prim(str)) } }
 /// Build a path from a `{ dir, base, root, name, ext }` descriptor.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_format(obj_f64: f64) -> *mut StringHeader {
@@ -1010,6 +1087,7 @@ fn string_value_to_namespaced_path(value: f64, win32: bool) -> f64 {
     f64::from_bits(crate::value::JSValue::string_ptr(string_to_js(&result)).bits())
 }
 
+crate::realm_decl! { "node:path._makeLong", effects = { stores(fresh); returns(arg(0) | prim(str)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_to_namespaced_path_value(value: f64) -> f64 {
     string_value_to_namespaced_path(value, cfg!(windows))
@@ -1094,6 +1172,7 @@ fn perex_path_matches_glob(
     }
 }
 
+crate::realm_decl! { "node:path.matchesGlob", effects = { stores(fresh); returns(prim(bool)) } }
 /// `path.matchesGlob(path, pattern)` — Node 22.5+ API. Returns whether the
 /// given path matches the given glob pattern.
 #[unsafe(no_mangle)]
