@@ -215,6 +215,15 @@ pub fn temporal_receiver_cell(value: f64) -> Option<f64> {
     unsafe { crate::object::temporal_subclass_cell((bits & NANBOX_PTR_MASK) as usize) }
 }
 
+/// [`temporal_receiver_cell`] when the cell carries the `expected` brand
+/// (a `TemporalKind` discriminant): RequireInternalSlot for a member of
+/// that kind's prototype.
+#[cfg(feature = "temporal")]
+pub fn temporal_receiver_of_kind(value: f64, expected: u8) -> Option<f64> {
+    temporal_receiver_cell(value)
+        .filter(|&cell| temporal_kind(cell).is_some_and(|k| k as u8 == expected))
+}
+
 /// If `value` is a `Temporal.Duration` (or subclass instance), read its ten unit
 /// values directly from the internal slots — in `[years, months, weeks, days,
 /// hours, minutes, seconds, milliseconds, microseconds, nanoseconds]` order,

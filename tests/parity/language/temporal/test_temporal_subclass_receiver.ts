@@ -2,7 +2,8 @@
 // slots, so every inherited prototype getter and method accepts it as `this`:
 // direct reads, method calls, `.call` through the prototype, string coercion,
 // JSON, and `instanceof`. Results of methods are base-type values (subclassing
-// is ignored by Temporal). A plain object still fails the brand check.
+// is ignored by Temporal). A plain object, or a Temporal value or subclass
+// instance of another Temporal type, still fails the brand check.
 const T: any = (globalThis as any).Temporal;
 
 function show(label: string, f: () => unknown): void {
@@ -77,3 +78,9 @@ show("Duration instanceof", () => [du instanceof MyDuration, du instanceof T.Dur
 show("plain object getter", () => Object.getOwnPropertyDescriptor(T.PlainDate.prototype, "year")!.get!.call({}));
 show("plain object method", () => T.PlainDate.prototype.toString.call({}));
 show("wrong brand getter", () => Object.getOwnPropertyDescriptor(T.PlainTime.prototype, "hour")!.get!.call(d));
+show("wrong kind subclass method", () => T.PlainDate.prototype.toString.call(du));
+show("wrong kind subclass getter", () => Object.getOwnPropertyDescriptor(T.PlainDate.prototype, "day")!.get!.call(dt));
+show("wrong kind cell method", () => T.PlainDate.prototype.toString.call(new T.Duration(1)));
+show("wrong kind cell getter", () => Object.getOwnPropertyDescriptor(T.PlainTime.prototype, "hour")!.get!.call(new T.PlainDateTime(2020, 1, 1, 5)));
+show("wrong kind cell equals", () => T.PlainDate.prototype.equals.call(new T.PlainDateTime(2020, 1, 1), new T.PlainDate(2020, 1, 1)));
+show("member reflection", () => Object.getOwnPropertyNames(T.PlainDate.prototype.toString).join() + " " + Object.getOwnPropertyNames(Object.getOwnPropertyDescriptor(T.PlainDate.prototype, "year")!.get).join());
