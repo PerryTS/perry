@@ -875,6 +875,12 @@ pub extern "C" fn js_create_native_module_namespace(
 
     // Return as NaN-boxed pointer
     let value = crate::value::js_nanbox_pointer(obj as i64);
+    #[cfg(unix)]
+    let value = if module_name == "cluster.default" && crate::cluster::is_cluster_worker() {
+        crate::cluster::listen_index::initialize_module(value)
+    } else {
+        value
+    };
     if module_name == "module" {
         crate::object::js_object_seal(value);
     }

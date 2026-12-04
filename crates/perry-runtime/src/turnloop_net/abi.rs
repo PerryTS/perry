@@ -772,6 +772,48 @@ pub unsafe extern "C" fn js_perry_net_link_tcp_listen(
     finish(result.map(|_| ()), err)
 }
 
+/// Join a primary-managed listen on this link.
+#[cfg(unix)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_link_cluster_listen(
+    core: *mut c_void, link: usize, host: *const u8, host_len: usize,
+    port: u16, backlog: u32, token: *mut *mut c_void, bytes: *mut usize, err: *mut PerryNetError,
+) -> i32 {
+    // SAFETY: the binding passes its rooted owner, live core and UTF-8 bind host.
+    let host = unsafe { str_arg(host, host_len) };
+    let bind_host = if host.is_empty() { "::" } else { host };
+    let result = match parse_bind_addr(bind_host, port) {
+        Ok(addr) => unsafe { transport::cluster_listen(core.cast(), link_arg(link), addr, !host.is_empty(), backlog) },
+        Err(()) => Err(super::errors::invalid_input("listen")),
+    };
+    finish(result.map(|registration| {
+        // SAFETY: the binding supplies its token output slot. It takes the
+        // unique box and returns it on close or worker teardown.
+        unsafe {
+            *bytes = registration.retained_bytes();
+            *token = Box::into_raw(Box::new(registration)).cast();
+        }
+    }), err)
+}
+
+/// Explicit listener close on the owning JS agent.
+#[cfg(unix)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_cluster_listener_release(token: *mut c_void) {
+    // SAFETY: explicit close consumes the unique registration box.
+    let registration = unsafe { Box::from_raw(token.cast::<crate::cluster_sched::indexed::Registration>()) };
+    registration.release();
+}
+
+/// Memory-only worker teardown. Child exit removes primary membership and
+/// the module heap is retired wholesale. No driver, IPC or GC operation.
+#[cfg(unix)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_cluster_listener_drop(token: *mut c_void) {
+    // SAFETY: the payload still owns this box when its worker is torn down.
+    drop(unsafe { Box::from_raw(token.cast::<crate::cluster_sched::indexed::Registration>()) });
+}
+
 /// Link form of [`js_perry_net_pipe_listen`].
 ///
 /// # Safety

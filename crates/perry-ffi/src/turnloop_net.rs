@@ -1105,6 +1105,15 @@ unsafe extern "C" {
         nodelay: i32,
         err: *mut RawNetError,
     ) -> i32;
+    #[cfg(unix)]
+    fn js_perry_net_link_cluster_listen(
+        core: *mut std::ffi::c_void, link: usize, host: *const u8, host_len: usize,
+        port: u16, backlog: u32, token: *mut *mut std::ffi::c_void, bytes: *mut usize, err: *mut RawNetError,
+    ) -> i32;
+    #[cfg(unix)]
+    fn js_perry_net_cluster_listener_release(token: *mut std::ffi::c_void);
+    #[cfg(unix)]
+    fn js_perry_net_cluster_listener_drop(token: *mut std::ffi::c_void);
     fn js_perry_net_link_pipe_listen(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1296,6 +1305,55 @@ pub fn link_tcp_listen(
         },
         {
             let _ = (core, link, host, port, backlog, reuse_port, nodelay);
+            Err(unavailable())
+        }
+    )
+}
+
+/// One worker query. The server payload owns this unique registration, which holds no JS values, for the lifetime of its current listener.
+#[cfg(unix)]
+pub struct ClusterRegistration {
+    pointer: std::ptr::NonNull<std::ffi::c_void>,
+    /// Native registration bytes charged to the owning payload.
+    pub retained_bytes: usize,
+}
+
+#[cfg(unix)]
+impl ClusterRegistration {
+    /// Release this listener index and its membership in the primary listen group.
+    pub fn release(self) {
+        let token = std::mem::ManuallyDrop::new(self);
+        // SAFETY: explicit close consumes the only owner before the payload is dropped.
+        runtime_call!({ unsafe { js_perry_net_cluster_listener_release(token.pointer.as_ptr()) } }, { let _ = token; });
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ClusterRegistration {
+    fn drop(&mut self) {
+        // SAFETY: teardown only deallocates Rust memory. The worker's exit
+        // retires primary membership, and its module owns the GC state.
+        runtime_call!({ unsafe { js_perry_net_cluster_listener_drop(self.pointer.as_ptr()) } }, {});
+    }
+}
+
+/// Join the primary's shared TCP listen group for this worker.
+#[cfg(unix)]
+pub fn link_cluster_listen(
+    core: &mut TransportCore, link: OwnerLink, host: &str, port: u16, backlog: u32,
+) -> Result<ClusterRegistration, NetError> {
+    runtime_call!(
+        {
+            let mut token = std::ptr::null_mut();
+            let mut retained_bytes = 0;
+            link_call(|err| unsafe {
+                js_perry_net_link_cluster_listen(core.raw(), link.raw(), host.as_ptr(), host.len(), port, backlog, &mut token, &mut retained_bytes, err)
+            })?;
+            // SAFETY: success transfers the box returned by Box::into_raw.
+            Ok(ClusterRegistration { pointer: unsafe { std::ptr::NonNull::new_unchecked(token) }, retained_bytes })
+        },
+        {
+            let _ = (core, link, host, port, backlog);
             Err(unavailable())
         }
     )

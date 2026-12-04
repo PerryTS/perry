@@ -32,6 +32,15 @@ use std::sync::{Condvar, Mutex};
 #[cfg(unix)]
 use std::time::Duration;
 
+#[cfg(unix)]
+pub(crate) mod indexed;
+
+#[cfg(unix)]
+struct Reply {
+    port: i32,
+    descriptor: Option<indexed::ListenerDescriptor>,
+}
+
 // Binary fd-frame on the IPC byte stream: a reserved 0xFE tag followed by the
 // 4-byte big-endian routing key id. JSON never starts with this byte, and an
 // advanced IPC length prefix cannot start with it for a representable payload
@@ -84,9 +93,11 @@ struct FdInbox {
 
 #[cfg(unix)]
 struct WorkerState {
+    /// IPC correlation sequence, shared by all pending indexed requests.
+    next_request: std::sync::atomic::AtomicU64,
     /// In-flight queryServer round-trips: reqKey -> resolved port (None until
     /// the primary replies).
-    queries: Mutex<HashMap<String, Option<i32>>>,
+    queries: Mutex<HashMap<String, Option<Reply>>>,
     query_cv: Condvar,
     fd_inbox: Mutex<FdInbox>,
     fd_cv: Condvar,
@@ -96,6 +107,7 @@ struct WorkerState {
 impl WorkerState {
     fn new() -> Self {
         Self {
+            next_request: std::sync::atomic::AtomicU64::new(1),
             queries: Mutex::new(HashMap::new()),
             query_cv: Condvar::new(),
             fd_inbox: Mutex::new(FdInbox::default()),
@@ -128,10 +140,6 @@ pub fn worker_sched_is_rr() -> bool {
 #[cfg(unix)]
 pub fn worker_query_listen(host: &str, req_port: i32, address_type: i32, rr: bool) -> Option<u16> {
     let key = req_key(host, req_port, address_type, rr);
-    {
-        let mut q = worker_state().queries.lock().unwrap();
-        q.insert(key.clone(), None);
-    }
     let json = format!(
         "{{\"cmd\":\"NODE_CLUSTER\",\"act\":\"queryServer\",\"reqKey\":\"{}\",\"host\":\"{}\",\"port\":{},\"addressType\":{},\"rr\":{}}}",
         key.replace('\\', "\\\\").replace('"', "\\\""),
@@ -140,28 +148,29 @@ pub fn worker_query_listen(host: &str, req_port: i32, address_type: i32, rr: boo
         address_type,
         if rr { 1 } else { 0 }
     );
-    if !crate::process::ipc::process_ipc_send_raw_json(&json) {
-        worker_state().queries.lock().unwrap().remove(&key);
-        return None;
-    }
+    u16::try_from(round_trip(&key, &json).ok()?.port).ok()
+}
 
+#[cfg(unix)]
+fn round_trip(key: &str, message: &str) -> std::io::Result<Reply> {
+    worker_state().queries.lock().unwrap().insert(key.to_owned(), None);
+    if !crate::process::ipc::process_ipc_send_raw_json(message) {
+        worker_state().queries.lock().unwrap().remove(key);
+        return Err(std::io::Error::from_raw_os_error(libc::EPIPE));
+    }
     // Absolute deadline: spurious/early wakeups must not extend the total wait
     // past the 10s cap (a per-iteration `wait_timeout(10s)` would).
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut q = worker_state().queries.lock().unwrap();
     loop {
-        if let Some(Some(port)) = q.get(&key).copied() {
-            q.remove(&key);
-            return if (0..=u16::MAX as i32).contains(&port) {
-                Some(port as u16)
-            } else {
-                None
-            };
+        if let Some(reply) = q.get_mut(key).and_then(Option::take) {
+            q.remove(key);
+            return Ok(reply);
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
-            q.remove(&key);
-            return None;
+            q.remove(key);
+            return Err(std::io::Error::from_raw_os_error(libc::ETIMEDOUT));
         }
         q = worker_state()
             .query_cv
@@ -227,7 +236,12 @@ pub fn worker_recv_loop(
         msg.msg_control = cmsg_buf.as_mut_ptr() as *mut libc::c_void;
         msg.msg_controllen = cmsg_buf.len() as _;
 
-        let n = unsafe { libc::recvmsg(fd, &mut msg, 0) };
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let flags = libc::MSG_CMSG_CLOEXEC;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let flags = 0;
+        let n = unsafe { libc::recvmsg(fd, &mut msg, flags) };
+        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted { continue; }
         if n <= 0 {
             break; // EOF or error
         }
@@ -276,7 +290,71 @@ pub fn worker_recv_loop(
             libc::close(fd);
         }
     }
+    {
+        let mut queries = worker_state().queries.lock().unwrap();
+        for reply in queries.values_mut().filter(|reply| reply.is_none()) {
+            *reply = Some(Reply { port: -libc::EPIPE, descriptor: None });
+        }
+    }
+    worker_state().query_cv.notify_all();
     on_closed();
+}
+
+/// A queryListener reply carries its request sequence and the assigned port
+/// (or negative errno). Only a successful reply carries an SCM_RIGHTS fd.
+#[cfg(unix)]
+const LISTENER_REPLY_TAG: u8 = 0xFD;
+#[cfg(unix)]
+const LISTENER_REPLY_LEN: usize = 1 + 8 + 4 + 1;
+
+#[cfg(unix)]
+fn receive_listener_reply(frame: &[u8], fds: &mut VecDeque<RawFd>) {
+    let request = u64::from_be_bytes(frame[1..9].try_into().unwrap());
+    let port = i32::from_be_bytes(frame[9..13].try_into().unwrap());
+    let descriptor = if port < 0 { None } else {
+        // SAFETY: recvmsg transferred ownership of this frame's descriptor.
+        fds.pop_front().map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let (port, descriptor) = match descriptor.as_ref() {
+        // SAFETY: this reply owns the freshly received file descriptor.
+        Some(fd) if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 => {
+            let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
+            (-errno, None)
+        }
+        _ => (port, descriptor),
+    };
+    let descriptor = descriptor.map(|fd| if frame[13] == 1 {
+        indexed::ListenerDescriptor::AcceptedSocketChannel(fd)
+    } else {
+        indexed::ListenerDescriptor::ListeningSocket(fd)
+    });
+    let mut queries = worker_state().queries.lock().unwrap();
+    if let Some(slot) = queries.get_mut(&request.to_string()) {
+        *slot = Some(Reply { port, descriptor });
+        worker_state().query_cv.notify_all();
+    }
+    // A reply after the caller cancelled drops its descriptor here.
+}
+
+#[cfg(unix)]
+pub(crate) fn send_listener_reply(
+    mut socket: &std::os::unix::net::UnixStream,
+    request: u64,
+    result: i32,
+    fd: Option<RawFd>,
+    rr: bool,
+) -> bool {
+    use std::io::Write;
+    let mut frame = [0; LISTENER_REPLY_LEN];
+    frame[0] = LISTENER_REPLY_TAG;
+    frame[1..9].copy_from_slice(&request.to_be_bytes());
+    frame[9..13].copy_from_slice(&result.to_be_bytes());
+    frame[13] = u8::from(rr);
+    match fd {
+        Some(fd) => send_rights(socket, &frame, fd, 0).is_ok(),
+        None => socket.write_all(&frame).is_ok(),
+    }
 }
 
 /// Split `acc` into complete frames in place: NUL-led binary fd-frames route a
@@ -292,6 +370,12 @@ fn drain_json_frames(
     loop {
         if pos >= acc.len() {
             break;
+        }
+        if acc[pos] == LISTENER_REPLY_TAG {
+            let Some(frame) = acc[pos..].get(..LISTENER_REPLY_LEN) else { break };
+            receive_listener_reply(frame, fd_queue);
+            pos += LISTENER_REPLY_LEN;
+            continue;
         }
         if acc[pos] == FD_FRAME_TAG {
             if acc.len() - pos < FD_FRAME_LEN {
@@ -344,6 +428,12 @@ fn drain_advanced_frames(
         if pos >= acc.len() {
             break;
         }
+        if acc[pos] == LISTENER_REPLY_TAG {
+            let Some(frame) = acc[pos..].get(..LISTENER_REPLY_LEN) else { break };
+            receive_listener_reply(frame, fd_queue);
+            pos += LISTENER_REPLY_LEN;
+            continue;
+        }
         if acc[pos] == FD_FRAME_TAG {
             if acc.len() - pos < FD_FRAME_LEN {
                 break;
@@ -395,7 +485,7 @@ fn try_consume_advanced_query_reply(payload: &[u8]) -> bool {
     let port = fields.port.unwrap_or(-1);
     let mut queries = worker_state().queries.lock().unwrap();
     if let Some(slot) = queries.get_mut(&req_key) {
-        *slot = Some(port);
+        *slot = Some(Reply { port, descriptor: None });
         drop(queries);
         worker_state().query_cv.notify_all();
     }
@@ -537,7 +627,7 @@ fn try_consume_query_reply(line: &[u8]) -> bool {
     let port = json_num_field(s, "port").unwrap_or(-1);
     let mut q = worker_state().queries.lock().unwrap();
     if let Some(slot) = q.get_mut(&req_key) {
-        *slot = Some(port);
+        *slot = Some(Reply { port, descriptor: None });
         drop(q);
         worker_state().query_cv.notify_all();
     }
@@ -600,9 +690,15 @@ struct PrimaryKeyInner {
 }
 
 #[cfg(unix)]
-fn primary_keys() -> &'static Mutex<HashMap<String, std::sync::Arc<PrimaryKey>>> {
+enum Binding {
+    Legacy(std::sync::Arc<PrimaryKey>),
+    Indexed(indexed::Group),
+}
+
+#[cfg(unix)]
+fn primary_keys() -> &'static Mutex<HashMap<String, Binding>> {
     use std::sync::OnceLock;
-    static KEYS: OnceLock<Mutex<HashMap<String, std::sync::Arc<PrimaryKey>>>> = OnceLock::new();
+    static KEYS: OnceLock<Mutex<HashMap<String, Binding>>> = OnceLock::new();
     crate::once_init::get_or_init(&KEYS, || Mutex::new(HashMap::new()))
 }
 
@@ -619,7 +715,7 @@ pub fn primary_handle_query(
 ) -> Option<u16> {
     let key = req_key(host, req_port, address_type, rr);
     let mut map = primary_keys().lock().unwrap();
-    if let Some(existing) = map.get(&key) {
+    if let Some(Binding::Legacy(existing)) = map.get(&key) {
         let mut inner = existing.inner.lock().unwrap();
         if !inner.workers.contains(&worker_handle) {
             inner.workers.push(worker_handle);
@@ -663,7 +759,7 @@ pub fn primary_handle_query(
         drop(listener);
     }
 
-    map.insert(key, entry);
+    map.insert(key, Binding::Legacy(entry));
     Some(actual_port)
 }
 
@@ -671,8 +767,12 @@ pub fn primary_handle_query(
 /// targeting it. Called from the cluster `exit` path.
 #[cfg(unix)]
 pub fn primary_remove_worker(worker_handle: u64) {
-    let map = primary_keys().lock().unwrap();
-    for entry in map.values() {
+    let mut map = primary_keys().lock().unwrap();
+    map.retain(|_, binding| {
+        let entry = match binding {
+            Binding::Indexed(group) => return !group.remove(worker_handle, None),
+            Binding::Legacy(entry) => entry,
+        };
         let mut inner = entry.inner.lock().unwrap();
         if let Some(pos) = inner.workers.iter().position(|h| *h == worker_handle) {
             inner.workers.remove(pos);
@@ -680,7 +780,8 @@ pub fn primary_remove_worker(worker_handle: u64) {
                 inner.rr_index = 0;
             }
         }
-    }
+        true
+    });
 }
 
 #[cfg(unix)]
@@ -781,33 +882,53 @@ pub fn send_fd_over(sock_fd: RawFd, key_id: u32, payload_fd: RawFd) -> bool {
     frame[0] = FD_FRAME_TAG;
     frame[1..5].copy_from_slice(&key_id.to_be_bytes());
 
-    let mut iov = libc::iovec {
-        iov_base: frame.as_ptr() as *mut libc::c_void,
-        iov_len: frame.len(),
-    };
-    let cmsg_space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as usize;
-    let mut cmsg_buf = vec![0u8; cmsg_space];
+    use std::os::fd::{AsFd, BorrowedFd};
+    // SAFETY: the live-child lock keeps sock_fd open throughout this send.
+    let socket = unsafe { BorrowedFd::borrow_raw(sock_fd) };
+    send_frame(socket.as_fd(), &frame, payload_fd, 0).is_ok()
+}
 
-    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-    msg.msg_iov = &mut iov;
-    msg.msg_iovlen = 1;
-    msg.msg_control = cmsg_buf.as_mut_ptr() as *mut libc::c_void;
-    msg.msg_controllen = cmsg_buf.len() as _;
+#[cfg(unix)]
+fn send_rights(socket: &std::os::unix::net::UnixStream, frame: &[u8], payload_fd: RawFd, flags: i32) -> std::io::Result<()> {
+    use std::os::fd::AsFd;
+    send_frame(socket.as_fd(), frame, payload_fd, flags)
+}
 
+#[cfg(unix)]
+fn send_frame(socket: std::os::fd::BorrowedFd<'_>, frame: &[u8], payload_fd: RawFd, flags: i32) -> std::io::Result<()> {
+    use std::io;
+    let mut iov = libc::iovec { iov_base: frame.as_ptr().cast_mut().cast(), iov_len: frame.len() };
+    let mut control = [0_usize; 8];
+    // SAFETY: msghdr is zero-initialized, then points at live payload and aligned control storage.
     unsafe {
+        let mut msg: libc::msghdr = std::mem::zeroed();
+        msg.msg_iov = &mut iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = control.as_mut_ptr().cast();
+        msg.msg_controllen = libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as _) as _;
         let cmsg = libc::CMSG_FIRSTHDR(&msg);
-        if cmsg.is_null() {
-            return false;
-        }
         (*cmsg).cmsg_level = libc::SOL_SOCKET;
         (*cmsg).cmsg_type = libc::SCM_RIGHTS;
-        (*cmsg).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as _;
-        // GC_STORE_AUDIT(POINTER_FREE): writes a raw i32 fd into a stack/heap
-        // ancillary-data buffer (never a GC heap slot, never a NaN-boxed ptr).
-        std::ptr::write_unaligned(libc::CMSG_DATA(cmsg) as *mut RawFd, payload_fd);
-        let sent = libc::sendmsg(sock_fd, &msg, 0);
-        sent == frame.len() as isize
+        (*cmsg).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as _) as _;
+        // GC_STORE_AUDIT(POINTER_FREE): this is a file descriptor in the ancillary buffer.
+        std::ptr::write_unaligned(libc::CMSG_DATA(cmsg).cast::<RawFd>(), payload_fd);
+        let mut offset = 0;
+        while offset < frame.len() {
+            let n = libc::sendmsg(socket.as_raw_fd(), &msg, flags | libc::MSG_NOSIGNAL);
+            if n < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted { continue; }
+                return Err(error);
+            }
+            if n == 0 { return Err(io::ErrorKind::WriteZero.into()); }
+            offset += n as usize;
+            iov.iov_base = frame[offset..].as_ptr().cast_mut().cast();
+            iov.iov_len = frame.len() - offset;
+            msg.msg_control = std::ptr::null_mut();
+            msg.msg_controllen = 0;
+        }
     }
+    Ok(())
 }
 
 /// Reconstruct a `std::net::TcpStream` from a passed fd (worker side).
