@@ -130,6 +130,32 @@ impl Model {
         dst
     }
 
+    /// `clone(any)` at call `call`: what StructuredDeserialize (HTML 2.7.6)
+    /// makes of a serialization no program value made (a sender outside
+    /// the program): the site's message clone tree (`json_rt_loose`, the
+    /// tree a clone of a source of unknown content gets) and the fresh
+    /// platform objects `platform` (the manifest's `[Serializable]`
+    /// interfaces), which every object of the tree may hold under any key.
+    /// No source: no getter runs, no identity is kept, nothing is ⊤.
+    pub(crate) fn clone_any(&mut self, call: CallId, platform: &[Tok]) -> NodeId {
+        let (site, arr) = builtins::clone_site(self, call);
+        self.clone_sites.insert(site, call);
+        let (tree, _) = self.json_rt_loose(site, arr);
+        if !platform.is_empty() {
+            let (io, ia) = self.json_inner(site, arr);
+            let mut objs = vec![site, arr, io, ia];
+            objs.extend(builtins::clone_kinds(self, call));
+            for o in objs {
+                let fa = self.field_any(o);
+                platform.iter().for_each(|&p| self.add_tok(fa, p));
+            }
+            platform.iter().for_each(|&p| self.add_tok(tree, p));
+        }
+        let dst = self.node_l("message-clone-any");
+        self.edge(tree, dst);
+        dst
+    }
+
     /// The clone of object `t` at clone site `site` into `dst`: a function
     /// is a DataCloneError (no value); an ordinary object (a class instance
     /// too) or an Array is copied key by key; a MessagePort is transferred
