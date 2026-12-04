@@ -205,6 +205,17 @@ macro_rules! runtime_layout {
         runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?), $crate::native_payload::PayloadCell);
         runtime_layout!(@keys $mode, $($rest)*);
     };
+    (@keys $mode:ident, $atom:ident : (field(arg($n:literal), $name:ident) | $($other:tt)+) $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
+        runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?),
+            $crate::object::slot_value::Or<
+                $crate::object::slot_value::ArgumentProperty<$n, $atom>,
+                $crate::object::slot_value::slot_ty!($($other)+)
+            >);
+        impl $crate::object::slot_value::ArgumentKey for $atom {
+            const NAME: &'static [u8] = stringify!($name).as_bytes();
+        }
+        runtime_layout!(@keys $mode, $($rest)*);
+    };
     (@keys $mode:ident, $atom:ident : (accessor($($side:ident = $path:literal),+)) $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
         runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?),
             $crate::object::slot_value::slot_ty!(accessor($($side = $path),+)));
@@ -1279,6 +1290,9 @@ const fn runtime_layout_word(name: &str) -> u32 {
     }
     if same(name, "FUNCTION_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("FUNCTION_PROTOTYPE", 0);
+    }
+    if same(name, "HTTP_SERVER") {
+        return crate::codegen_abi::native_layout_word("HTTP_SERVER", 1);
     }
     if same(name, "IMMEDIATE") {
         return crate::codegen_abi::native_layout_word("IMMEDIATE", 1);

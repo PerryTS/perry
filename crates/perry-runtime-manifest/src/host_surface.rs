@@ -476,6 +476,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     fn operand(o: &mut RealmOperand, q: &dyn Fn(&str) -> String) {
         match o {
             RealmOperand::Prim(_)
+            | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
             | RealmOperand::Unknown
@@ -556,7 +557,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 slot(obj, q);
                 slot(proto, q);
             }
-            RealmEffect::Returns(o) => operand(o, q),
+            RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o, q),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
     }

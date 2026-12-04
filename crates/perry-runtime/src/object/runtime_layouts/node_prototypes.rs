@@ -481,10 +481,18 @@ runtime_symbol_atom!(NP_SYMBOL_NATIVE_PAYLOAD, "[[NativePayload]]", 13);
 
 runtime_symbol_atom!(NP_SYMBOL_SHAPE_MODE, "shapeMode", 14);
 runtime_symbol_atom!(NP_SYMBOL_TRANSFORM_CALLBACK, "kCallback", 15);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_TRANSPORT, "[[HttpServerTransport]]", 16);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_SERVER_STATE, "[[HttpServerState]]", 17);
+
+runtime_symbol_atom!(NP_SYMBOL_HTTP_INCOMING_MESSAGE, "IncomingMessage", 18);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_SERVER_RESPONSE, "ServerResponse", 19);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS, "OptimizeEmptyRequestsOption", 20);
+runtime_symbol_atom!(NP_SYMBOL_NET_ASYNC_ID, "async_id_symbol", 21);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_UNIQUE_HEADERS, "kUniqueHeaders", 22);
 
 /// The runtime symbol atoms by number, and whether each is a registry symbol
 /// (`Symbol.for(description)`) rather than a symbol of its own.
-static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 16] = [
+static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 23] = [
     (&NP_SYMBOL_K_CAPTURE, false),
     (&NP_SYMBOL_NODEJS_REJECTION, true),
     (&NP_SYMBOL_TO_ASYNC_STREAMABLE, true),
@@ -501,9 +509,16 @@ static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 16] = [
     (&NP_SYMBOL_NATIVE_PAYLOAD, false),
     (&NP_SYMBOL_SHAPE_MODE, false),
     (&NP_SYMBOL_TRANSFORM_CALLBACK, false),
+    (&NP_SYMBOL_HTTP_TRANSPORT, false),
+    (&NP_SYMBOL_HTTP_SERVER_STATE, false),
+    (&NP_SYMBOL_HTTP_INCOMING_MESSAGE, false),
+    (&NP_SYMBOL_HTTP_SERVER_RESPONSE, false),
+    (&NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS, false),
+    (&NP_SYMBOL_NET_ASYNC_ID, false),
+    (&NP_SYMBOL_HTTP_UNIQUE_HEADERS, false),
 ];
-static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 16] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 16];
+static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 23] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 23];
 
 /// The symbol runtime symbol atom `atom` names: created once per process, the
 /// same symbol in every agent (registration binds every layout key to it),

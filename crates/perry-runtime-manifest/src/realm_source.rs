@@ -446,8 +446,8 @@ fn dispatch_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Optio
     sources
         .iter()
         .filter(|(f, _)| {
-            f.components()
-                .any(|c| c.as_os_str() == "native_module_dispatch")
+            f.components().any(|c| c.as_os_str() == "native_module_dispatch")
+                || f.file_name().is_some_and(|name| name == "native_dispatch.rs")
         })
         .find_map(|(_, s)| arm_text(s, s.find(&head)?))
 }

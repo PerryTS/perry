@@ -136,6 +136,9 @@ fn pending_message_reloads_relocated_listener_and_payload() {
 
 #[test]
 fn gc_mutable_scanner_rewrites_client_and_server_listener_roots() {
+    // Register the runtime handle stack as well as the extension scanner.
+    // Both must observe the relocation of the same attached server.
+    perry_runtime::gc::initialize_runtime_fixture();
     let _guard = GcTestGuard::new();
     perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-ws", scan_ws_roots);
 
@@ -153,14 +156,16 @@ fn gc_mutable_scanner_rewrites_client_and_server_listener_roots() {
 
     let server_callback = _guard.scope.root_raw_mut_ptr(young_gc_root() as *mut u64);
     let server_callback_before = server_callback.get_raw_mut_ptr::<u64>() as i64;
+    let host = _guard.scope.root_nanbox_u64(perry_ffi::alloc_object().bits());
     let clients_before = alloc_set(4).bits();
+    let attached_before = host.get_nanbox_u64();
     let server_handle = register_handle(WsServerHandle {
         owner_agent: perry_ffi::agent_post::current_agent(),
         counted: false,
         listeners: HashMap::from([("connection".to_string(), vec![server_callback_before])]),
         port: 0,
         host: "0.0.0.0".into(),
-        attached_server: None,
+        attached_server: Some(attached_before),
         no_server: true,
         is_listening: false,
         client_ids: Vec::new(),
@@ -179,6 +184,8 @@ fn gc_mutable_scanner_rewrites_client_and_server_listener_roots() {
         let server =
             get_handle::<WsServerHandle>(server_handle).expect("server handle should remain live");
         assert_rewritten(server_callback_before, server.listeners["connection"][0]);
+        assert_eq!(server.attached_server, Some(host.get_nanbox_u64()));
+        assert_ne!(host.get_nanbox_u64(), attached_before);
         assert_ne!(server.clients_bits, clients_before);
         let clients =
             JsValue::from_bits(server.clients_bits).as_pointer::<perry_runtime::set::SetHeader>();

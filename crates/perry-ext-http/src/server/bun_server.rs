@@ -674,6 +674,7 @@ pub(crate) fn process_pending_promises() -> i32 {
             continue;
         }
         let mut context = HttpPendingRequest {
+            exchange_slot: None,
             server_handle,
             request: crate::server::request::handle_to_pointer_f64(entry.request_handle),
             response: response.get(),

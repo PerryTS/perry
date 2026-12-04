@@ -2444,7 +2444,8 @@ js_node_http2_server_close	void	i64,i64
 js_node_http2_server_listen	i64	i64,i64
 js_node_http2_server_on	f64	i64,ptr,i64
 js_node_http_create_server	i64	i64
-js_node_http_create_server_with_options	i64	f64,f64
+js_node_http_create_server_with_options	f64	f64,f64
+js_node_http_server_new	f64	f64,f64
 js_node_http_im_aborted	i32s	i64
 js_node_http_im_add_header_line	void	i64,f64,f64,f64
 js_node_http_im_complete	i32s	i64

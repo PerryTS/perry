@@ -885,19 +885,6 @@ fn lower_assignment_target(
                                 // Issue #2210 — `server.headersTimeout = N` etc.
                                 // route to the `__set_<name>` FFI variants. Phase
                                 // 1 just stores; Phase 2 wires hyper deadlines.
-                                ("HttpServer", "headersTimeout") => Some("__set_headersTimeout"),
-                                ("HttpServer", "keepAliveTimeout") => {
-                                    Some("__set_keepAliveTimeout")
-                                }
-                                ("HttpServer", "keepAliveTimeoutBuffer") => {
-                                    Some("__set_keepAliveTimeoutBuffer")
-                                }
-                                ("HttpServer", "requestTimeout") => Some("__set_requestTimeout"),
-                                ("HttpServer", "timeout") => Some("__set_timeout"),
-                                ("HttpServer", "maxHeadersCount") => Some("__set_maxHeadersCount"),
-                                ("HttpServer", "maxRequestsPerSocket") => {
-                                    Some("__set_maxRequestsPerSocket")
-                                }
                                 ("HttpsServer", "headersTimeout") => Some("__set_headersTimeout"),
                                 ("HttpsServer", "keepAliveTimeout") => {
                                     Some("__set_keepAliveTimeout")

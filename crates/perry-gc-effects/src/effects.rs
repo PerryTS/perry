@@ -178,7 +178,7 @@ fn runs_code(e: &RealmEffect) -> bool {
         | RealmEffect::Escapes(_)
         | RealmEffect::AsyncResource(_)
         | RealmEffect::Open => true,
-        RealmEffect::Returns(o) => species(o),
+        RealmEffect::Returns(o) | RealmEffect::Throws(o) => species(o),
         // A comparison runs no program code.
         // [[SetPrototypeOf]] of an ordinary object reads and calls nothing.
         RealmEffect::StoresFresh
@@ -197,7 +197,7 @@ fn keeps(e: &RealmEffect) -> bool {
         | RealmEffect::AsyncResource(_)
         | RealmEffect::Open => true,
 
-        RealmEffect::Returns(o) => fresh(o) || species(o),
+        RealmEffect::Returns(o) | RealmEffect::Throws(o) => fresh(o) || species(o),
         RealmEffect::Calls { args, this, .. } => species(this) || args.iter().any(species),
         RealmEffect::Reads(_)
         | RealmEffect::UtilFormat(_)
@@ -366,6 +366,7 @@ mod tests {
                 }),
                 args: Cow::Borrowed(&[]),
                 host: false,
+                if_callable: None,
             },
             wrong[0].clone(),
         ];
@@ -410,6 +411,7 @@ mod tests {
             this: RealmOperand::Prim(Cow::Borrowed(&[RealmPrim::Undefined])),
             args: Cow::Borrowed(&[]),
             host: false,
+            if_callable: None,
         };
         let returns =
             |n| RealmEffect::Returns(RealmOperand::Slot(slot(RealmSlotRoot::Returned(n))));

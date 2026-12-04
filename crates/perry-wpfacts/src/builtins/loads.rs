@@ -460,7 +460,7 @@ fn realm_chain_load(
     };
     match members::realm_chain_find(start, name) {
         members::RealmFind::Absent => m.add_prim(dst, prim::UNDEF),
-        members::RealmFind::Own(p, _) => {
+        members::RealmFind::Own(p, holder) => {
             if let Some(k) = realm_prim(p) {
                 m.add_prim(dst, k);
             } else if let V::Accessor { get: Some(g), .. } = p.value {
@@ -469,8 +469,18 @@ fn realm_chain_load(
                     None => return false,
                 }
             } else if let V::Reference(r) = p.value {
-                // A provider's data property: the host object or function
-                // it declares (HOSTSURF §2.1).
+                // An inherited data property holds the function declared on its
+                // actual holder, including aliases. Ordinary receiver and
+                // prototype stores still reach the load through its field edges.
+                if let Some(identity) = m.declarations.named(holder.name, m)
+                    .and_then(|h| m.declarations.property(h, name, m))
+                    .and_then(|property| property.native)
+                {
+                    let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                    m.add_tok(dst, f);
+                    return true;
+                }
+                // Provider object references use the provider's birth token.
                 return crate::host::effects::reference_value(m, r, dst);
             } else {
                 return false;

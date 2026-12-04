@@ -6,11 +6,11 @@
 
 use std::time::{Duration, Instant};
 
-use perry_ffi::{get_handle, TransientRootScope};
+use perry_ffi::TransientRootScope;
 
 use super::{
     object_handle, owned_server_handles, with_base_server, with_base_server_mut,
-    HttpPendingRequest, HttpServer,
+    exchanges, object, HttpPendingRequest,
 };
 use crate::server::request::{close_incoming_message, retire_incoming_message};
 use crate::server::response::{is_legacy_response_handle, response_state};
@@ -24,6 +24,7 @@ pub(crate) struct InFlightRequest {
     pub(crate) response: f64,
     /// Quarantine duration after a peer/force close with an unfinished
     /// response. It is not an active-response expiration deadline.
+    exchange_slot: Option<usize>,
     retire_grace: Duration,
 }
 
@@ -34,12 +35,22 @@ impl InFlightRequest {
         Self {
             request: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             response,
+            exchange_slot: None,
             retire_grace: Duration::ZERO,
         }
     }
 }
 
 impl InFlightRequest {
+    pub(super) fn values(&self, owner: f64) -> (f64, f64) {
+        self.exchange_slot.map(|slot| exchanges::values(owner, slot))
+            .unwrap_or((self.request, self.response))
+    }
+
+    pub(super) fn release(&self, owner: f64) {
+        if let Some(slot) = self.exchange_slot { exchanges::release(owner, slot); }
+    }
+
     pub(super) fn recycle_deadline(&self) -> Instant {
         Instant::now()
             .checked_add(self.retire_grace)
@@ -104,7 +115,8 @@ pub(crate) fn retire_response(response_handle: i64, recycle_deadline: Option<Ins
 /// server's handle "active" so the main loop doesn't exit before the
 /// pending response is flushed.
 pub(crate) fn has_in_flight_requests() -> bool {
-    super::any_owned_server(|s| !s.in_flight.is_empty())
+    let roots = TransientRootScope::enter();
+    !exchanges::owners(&roots).is_empty() || super::any_owned_server(|s| !s.in_flight.is_empty())
 }
 
 /// node's `socketOnClose` runs `abortIncoming` before the socket's own
@@ -115,11 +127,14 @@ pub(crate) fn abort_disconnected_requests() {
     let roots = TransientRootScope::enter();
     let mut aborted = Vec::new();
     let mut to_close = Vec::new();
-    for server in owned_server_handles() {
+    let mut servers = exchanges::owners(&roots);
+    servers.extend(owned_server_handles().into_iter().map(|id| roots.root_nanbox(object::value(id))));
+    for owner in servers {
+        let server = object_handle(owner.get());
         let entries = with_base_server(server, |s| {
             s.in_flight
                 .iter()
-                .map(|e| (e.request, e.response))
+                .map(|e| e.values(owner.get()))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
@@ -156,13 +171,15 @@ pub(crate) fn reap_in_flight_requests() {
     let mut heap_drains = Vec::new();
     let mut to_close = Vec::new();
     let mut aborted = Vec::new();
-    for server in owned_server_handles() {
+    let mut servers = exchanges::owners(&roots);
+    servers.extend(owned_server_handles().into_iter().map(|id| roots.root_nanbox(object::value(id))));
+    for owner in servers {
         let mut index = 0;
         loop {
-            let Some((request, response, deadline)) = with_base_server(server, |s| {
+            let Some(((request, response), deadline)) = with_base_server(object_handle(owner.get()), |s| {
                 s.in_flight
                     .get(index)
-                    .map(|e| (e.request, e.response, e.recycle_deadline()))
+                    .map(|e| (e.values(owner.get()), e.recycle_deadline()))
             })
             .flatten() else {
                 break;
@@ -201,7 +218,9 @@ pub(crate) fn reap_in_flight_requests() {
             }
             let closed = crate::server::response::response_close_emitted(handle);
             if closed && (ended || peer_gone) {
-                let _ = with_base_server_mut(server, |s| s.in_flight.remove(index));
+                if let Some(removed) = with_base_server_mut(object_handle(owner.get()), |s| s.in_flight.remove(index)) {
+                    removed.release(owner.get());
+                }
                 to_finalize.push((
                     roots.root_nanbox(request),
                     response,
@@ -248,17 +267,24 @@ pub(crate) fn finalize_or_park_request(pending: &HttpPendingRequest) {
     }
     // Keep the existing late-write retirement grace. Disabled receiving
     // timeouts still use a finite quarantine after explicit teardown.
-    let grace_ms = get_handle::<HttpServer>(pending.server_handle)
-        .map(|s| s.request_timeout)
+    let grace_ms = with_base_server(pending.server_handle, |s| s.request_timeout)
         .filter(|t| *t > 0.0)
         .unwrap_or(300_000.0);
     let retire_grace = Duration::from_millis(grace_ms as u64);
-    let entry = InFlightRequest {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(object::value(pending.server_handle));
+    let mut entry = InFlightRequest {
+        exchange_slot: None,
         request: pending.request,
         response: pending.response,
         retire_grace,
     };
-    if with_base_server_mut(pending.server_handle, move |s| s.in_flight.push(entry)).is_none() {
+    if object::state(pending.server_handle).is_some() {
+        entry.exchange_slot = Some(exchanges::save(owner, entry.request, entry.response));
+        entry.request = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+        entry.response = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+    }
+    if with_base_server_mut(object_handle(owner.get()), move |s| s.in_flight.push(entry)).is_none() {
         // The server is gone: destroy the actual response connection; it
         // must not invent a successful response for an unfinished handler.
         let connection = response_state(response)

@@ -614,6 +614,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "WRITABLE_PROTOTYPE",
     "WRITABLE_STATE",
     "WRITABLE_STATE_PROTO",
+    "HTTP_SERVER",
 ];
 /// The row of [`EMPTY_ORDINARY_BIRTH_LAYOUT_WORD`]: the last native row, after
 /// the descriptors, so no descriptor row moves.

@@ -15,6 +15,8 @@ unsafe extern "C" {
     #[cfg(unix)]
     fn perry_cluster_worker_listening(host: *const u8, len: u32, port: i32, family: i32);
     fn js_net_validate_listen_port(port: f64);
+    fn js_reflect_get(target: f64, key: f64, receiver: f64) -> f64;
+    fn js_value_typeof_tag(value: f64) -> u32;
     fn js_is_truthy(value: f64) -> i32;
     fn js_number_from_value(value: f64) -> f64;
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
@@ -125,6 +127,31 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     let callback = scope.root_nanbox(args.last().copied().unwrap_or_else(p::undefined));
     let server = link(owner.get());
     let _account = p::AccountServer(server);
+    // Node rejects an active listener before registering the new callback.
+    // SAFETY: the rooted owner retains the link. The borrow ends before any JS call.
+    if unsafe { p::server_ptr(server).is_ok_and(|payload| (*payload).ext.listening) } {
+        perry_ffi::throw_with_code(
+            "Listen method has been called more than once without closing.",
+            "ERR_SERVER_ALREADY_LISTEN",
+            perry_ffi::ErrorKind::Error,
+        );
+    }
+    // normalizeArgs selects the last argument when typeof is "function",
+    // including callable proxies. Registration can re-enter or throw before
+    // backlog coercion or port validation.
+    if unsafe { js_value_typeof_tag(callback.get()) } == 5 {
+        let key = events::string("once");
+        let method = scope.root_nanbox(unsafe { js_reflect_get(owner.get(), key, owner.get()) });
+        let event = events::string("listening");
+        // SAFETY: the receiver, callee and callback are rooted through the call.
+        unsafe {
+            perry_ffi::call_value(
+                method.get(),
+                JsThis::from_f64(owner.get()),
+                &[event, callback.get()],
+            );
+        }
+    }
     // Node accepts backlog after a path, port or host. Its first nonzero
     // numeric candidate wins, including a numeric string.
     let backlog_arg = || unsafe {
@@ -190,19 +217,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
             )
             .unwrap_or_else(|_| super::payload_prototype::throw_miss::<()>(PayloadMiss::Closed));
         }
-        let listening = (*p::server_ptr(server)
-            .unwrap_or_else(super::payload_prototype::throw_miss))
-        .ext
-        .listening;
-        if listening {
-            perry_ffi::throw_with_code(
-                "Listen method has been called more than once without closing.",
-                "ERR_SERVER_ALREADY_LISTEN",
-                perry_ffi::ErrorKind::Error,
-            );
-        }
     }
-    once(owner.get(), "listening", callback.get());
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     #[cfg(unix)]

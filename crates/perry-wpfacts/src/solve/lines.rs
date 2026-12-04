@@ -103,6 +103,7 @@ impl Model {
             Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),
+            Cons::CallableValues { dst } => format!("callablevalues {n} {dst}"),
             Cons::StackOverride { dst } => format!("stackoverride {n} {dst}"),
             Cons::NotObjectProto { dst } => format!("notobjectproto {n} {dst}"),
             Cons::NotError { hook, dst } => format!("noterror {n} {hook} {dst}"),

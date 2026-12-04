@@ -1962,7 +1962,7 @@ impl Model {
     /// well-known symbol sentinels) are not the program's key of that
     /// spelling.
     pub(crate) fn str_const_atom(&mut self, s: &str) -> Option<Atom> {
-        if s.starts_with('#') || s.starts_with('\u{1}') || s.starts_with("@@__perry_") {
+        if !perry_hir::realm_manifest::representable_string_literal(s) {
             return None;
         }
         Some(self.atom(s))

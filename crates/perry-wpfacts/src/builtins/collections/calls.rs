@@ -54,7 +54,7 @@ pub(in crate::builtins) fn cb_call_in(
     args: Vec<NodeId>,
     region: NodeId,
 ) -> NodeId {
-    cb_call_spread_in(m, by, cb, this, args, vec![], region)
+    cb_call_spread_in(m, by, cb, this, args, vec![], region, None)
 }
 
 /// `cb_call_in` that also forwards spread arguments (`spread`: arrays whose
@@ -69,6 +69,7 @@ pub(in crate::builtins) fn cb_call_spread_in(
     args: Vec<NodeId>,
     spread: Vec<NodeId>,
     region: NodeId,
+    first_literal: Option<Atom>,
 ) -> NodeId {
     let ret = m.node_l("cb-ret");
     m.set_native_frame(ret, m.call_run(by));
@@ -76,11 +77,11 @@ pub(in crate::builtins) fn cb_call_spread_in(
     m.why_mint_by(site, by);
     m.chain_call(
         by,
-        0,
+        first_literal.map_or(0, |atom| atom + 1),
         cb,
         CallSite {
             ordered_spreads: Vec::new(),
-            first_arg_fixed: false,
+            first_arg_fixed: first_literal.is_some(),
             spread_pos: None,
             this,
             args,
@@ -90,7 +91,14 @@ pub(in crate::builtins) fn cb_call_spread_in(
             region,
             fwd_of: None,
         },
-        |m, tg, c| m.cons(tg, Cons::Call { call: c }),
+        |m, tg, c| {
+            // The literal is part of the call key, so every join supplies
+            // this same first argument, including a forwarded rest tail.
+            if let Some(atom) = first_literal {
+                m.call_lit.insert(c, atom);
+            }
+            m.cons(tg, Cons::Call { call: c })
+        },
     );
     ret
 }

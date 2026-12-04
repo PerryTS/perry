@@ -118,6 +118,7 @@ mod tests {
             let mut server = HttpServer::with_handler(0);
             server.with_client_errors(|errors| {
                 errors.push_back(ClientError {
+                    exchange_slot: None,
                     socket: 0.0,
                     code: "HPE_INVALID_EOF_STATE".into(),
                     kind: crate::server::client_error::ClientErrorKind::Timeout,

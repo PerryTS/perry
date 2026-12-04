@@ -452,7 +452,17 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
         // net.Server's canonical prototype already inherits EventEmitter.
         proto.method(
             "listen",
-            perry_ffi::js_function_info!(listen, 1; with_rest(0), with_flags(perry_ffi::FN_BUILTIN)),
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listen", effects = {
+                calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
+                reads(field(arg(0), path), field(arg(0), host), field(arg(0), port),
+                    field(arg(0), backlog), field(arg(0), exclusive));
+                coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive);
+                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("listening")], throws = host);
+                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("error"), fresh(Error.prototype)], throws = host);
+                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("close")], throws = host);
+                throws(fresh(Error.prototype) | fresh(TypeError.prototype) | fresh(RangeError.prototype));
+                returns(this)
+            })] reference export crate::payload_prototype::listen, 1; with_rest(0), with_flags(perry_ffi::FN_BUILTIN)),
             0,
         );
         methods!(proto; "close" => close_server/1/1,

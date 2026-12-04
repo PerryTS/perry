@@ -239,6 +239,31 @@ pub fn new_socket(route: u8, options: f64) -> f64 {
 pub fn new_server(options: f64, callback: f64) -> f64 {
     crate::payload_server::new_server(ROUTE, options, callback)
 }
+/// Initialize net.Server on HTTP's actual constructor receiver. Node passes
+/// allowHalfOpen=true and pauseOnConnect=false to this constructor.
+pub fn init_http_server(owner: f64) -> bool {
+    crate::payload_io::register();
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    perry_ffi::native_payload::prototype(&p::SERVER, "net");
+    let fields = p::ServerFields { allow_half_open: true, ..Default::default() };
+    // SAFETY: SERVER describes exactly ServerPayload. Its JS edges live on
+    // the receiver's traced record, including for a foreign primary family.
+    if server_link(owner.get()).is_err() && !unsafe {
+        perry_ffi::native_payload::attach_http_transport(
+            owner.get(), &p::SERVER, p::ServerPayload::new(ROUTE, fields),
+            std::mem::size_of::<p::ServerPayload>(),
+        )
+    } {
+        return false;
+    }
+    let state = scope.root_nanbox(server_state(owner.get()));
+    p::record_set(state.get(), "refed", f64::from_bits(JsValue::TRUE.bits()));
+    p::record_set(state.get(), "allowHalfOpen", f64::from_bits(JsValue::TRUE.bits()));
+    p::record_set(state.get(), "pauseOnConnect", f64::from_bits(JsValue::FALSE.bits()));
+    true
+}
+
 pub fn enabled() -> bool {
     io::enabled()
 }
@@ -279,6 +304,11 @@ pub unsafe fn listener_core(owner: f64) -> Result<*mut TransportCore, PayloadMis
 pub fn state(owner: f64) -> f64 {
     socket::state(owner)
 }
+/// The net transport's listening bit. A parser can sample it without running JS.
+pub fn is_listening(link: OwnerLink) -> bool {
+    unsafe { p::server_ptr(link).is_ok_and(|server| (*server).ext.listening) }
+}
+
 pub fn server_state(owner: f64) -> f64 {
     crate::payload_server::state(owner)
 }
@@ -535,6 +565,9 @@ pub fn call(callback: f64, this: perry_ffi::JsThis, args: &[f64]) -> f64 {
 }
 pub fn uncaught(error: f64) {
     crate::payload_events::uncaught(error)
+}
+pub fn close_server_with_callback(owner: f64, callback: f64) -> f64 {
+    crate::payload_server::close(owner, callback)
 }
 pub fn close_server(owner: f64) {
     crate::payload_server::close(owner, p::undefined());

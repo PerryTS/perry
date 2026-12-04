@@ -101,6 +101,12 @@ unsafe extern "C" {
         resource: *mut c_void,
         bytes: usize,
     ) -> i32;
+    fn js_perry_payload_attach_http_transport(
+        value: f64,
+        family: *const PayloadFamily,
+        resource: *mut c_void,
+        bytes: usize,
+    ) -> i32;
     fn js_perry_payload_get(value: f64, family: *const PayloadFamily) -> *mut c_void;
     fn js_perry_payload_close(value: f64, family: *const PayloadFamily) -> i32;
 }
@@ -132,10 +138,33 @@ pub unsafe fn attach<T>(
     payload: T,
     bytes: usize,
 ) -> bool {
+    unsafe { attach_with(value, family, payload, bytes, js_perry_payload_attach) }
+}
+
+/// Install a net transport for HTTP without disturbing another family
+/// on an explicit constructor receiver.
+/// # Safety
+/// T must be the NET_SERVER descriptor's payload type.
+pub unsafe fn attach_http_transport<T>(
+    value: f64,
+    family: &'static PayloadFamily,
+    payload: T,
+    bytes: usize,
+) -> bool {
+    unsafe { attach_with(value, family, payload, bytes, js_perry_payload_attach_http_transport) }
+}
+
+unsafe fn attach_with<T>(
+    value: f64,
+    family: &'static PayloadFamily,
+    payload: T,
+    bytes: usize,
+    install: unsafe extern "C" fn(f64, *const PayloadFamily, *mut c_void, usize) -> i32,
+) -> bool {
     unsafe {
         assert!(abi_matches(), "native payload ABI mismatch");
         let ptr = Box::into_raw(Box::new(payload));
-        if js_perry_payload_attach(value, family, ptr.cast(), bytes) == 0 {
+        if install(value, family, ptr.cast(), bytes) == 0 {
             true
         } else {
             drop(Box::from_raw(ptr));

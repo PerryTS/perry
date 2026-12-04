@@ -183,6 +183,7 @@ impl Model {
             Cons::TypeIs { mask, dst } => format!("TypeIs mask={mask:#x} dst={:?}", dst),
             Cons::ProtoObjects { dst } => format!("ProtoObjects dst={:?}", dst),
             Cons::NotRegExp { dst } => format!("NotRegExp dst={:?}", dst),
+            Cons::CallableValues { dst } => format!("CallableValues dst={dst:?}"),
             Cons::StackOverride { dst } => format!("StackOverride dst={dst:?}"),
             Cons::NotObjectProto { dst } => format!("NotObjectProto dst={:?}", dst),
             Cons::NotError { hook, dst } => format!("NotError hook={:?} dst={:?}", hook, dst),

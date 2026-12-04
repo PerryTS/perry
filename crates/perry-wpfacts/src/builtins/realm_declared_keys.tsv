@@ -5800,6 +5800,7 @@ native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
 native	node:net.Server.prototype	constructor	node:net.Server
+native	node:net.Server.prototype	listen	node:net.Server.prototype.listen
 native	node:net.Socket.prototype	constructor	node:net.Socket
 native	node:net.default	BlockList	node:net.BlockList
 native	node:net.default	Server	node:net.Server

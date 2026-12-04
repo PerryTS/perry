@@ -435,6 +435,8 @@ pub enum Cons {
     /// primitive pass. The binding's other values pass all (a `Guard`,
     /// `guard::NOT_OBJECT_CTOR`, on the read of the global).
     NotObjectProto { dst: NodeId },
+    /// Values that pass IsCallable, including a proxy once its target supplies [[Call]].
+    CallableValues { dst: NodeId },
     /// Values accepted by the runtime stack formatter closure check.
     StackOverride { dst: NodeId },
     /// Rule NOT-ERROR: `x instanceof Error` false of the intrinsic binding:
@@ -1253,6 +1255,7 @@ impl Cons {
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }
@@ -1288,6 +1291,7 @@ impl Cons {
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }
@@ -1362,6 +1366,7 @@ impl Cons {
             Cons::SpreadForeign { .. } => "spreadforeign",
             Cons::TypeIs { .. } => "typeis",
             Cons::NotBuffer { .. } => "notbuffer",
+            Cons::CallableValues { .. } => "callablevalues",
             Cons::StackOverride { .. } => "stackoverride",
             Cons::NotObjectProto { .. } => "notobjectproto",
             Cons::NotError { .. } => "noterror",
@@ -1521,6 +1526,7 @@ impl Cons {
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept
             | Cons::ArrayLenArg { .. }
+            | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotError { .. }

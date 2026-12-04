@@ -273,6 +273,7 @@ mod literal_constructor;
 mod native_module_stream;
 pub(crate) mod native_this_alias;
 pub(crate) mod node_http_prototypes;
+mod node_http_server;
 mod object_literal_ops;
 pub(crate) mod object_ops;
 pub(crate) mod own_override;

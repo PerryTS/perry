@@ -241,6 +241,17 @@ pub(crate) unsafe fn alloc_on_layout(
     sealed_chain(proto, layout).then(|| crate::object::layout_desc::perry_alloc_layout(layout))
 }
 
+/// Allocate declared slots when their prototype is the canonical object.
+/// Unlike a sealed-chain birth, the initializer must perform ordinary Set
+/// for every public property, including on an edited prototype chain.
+///
+/// # Safety
+/// The registered layout names a node prototype family.
+pub(crate) unsafe fn alloc_for_ordinary_set(proto: f64, layout: *const PerryLayoutDesc) -> Option<*mut ObjectHeader> {
+    let identity = crate::object::shapes::identity_prototype_word((*(*layout).proto).serial);
+    (identity == proto.to_bits()).then(|| crate::object::layout_desc::perry_alloc_layout(layout))
+}
+
 /// Store `value` into slot `slot` of a newborn `obj` that nothing has
 /// observed: the constructor creating an own data property node's order puts
 /// at this position (`key_view::fill_hole` decides in-place or append).

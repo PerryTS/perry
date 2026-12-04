@@ -165,6 +165,7 @@ pub fn map_cons(
             shared,
             dst: n(dst),
         },
+        CallableValues { dst } => CallableValues { dst: n(dst) },
         StackOverride { dst } => StackOverride { dst: n(dst) },
         NotObjectProto { dst } => NotObjectProto { dst: n(dst) },
         NotError { hook, dst } => NotError {
@@ -793,6 +794,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Fulfil { .. }
             | Falsy { .. }
             | NotBuffer { .. }
+            | CallableValues { .. }
             | StackOverride { .. }
             | NotObjectProto { .. }
             | NotError { .. }

@@ -172,23 +172,25 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
     unsafe extern "C-unwind" {
         fn js_new_function_construct(class: f64, args: *const f64, len: usize) -> f64;
     }
-    let class = crate::server::server::with_base_server(server_handle, |s| s.response_class)
-        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    if class.to_bits() == TAG_UNDEFINED {
-        return response;
-    }
+    use crate::server::server::object;
     let scope = perry_ffi::TransientRootScope::enter();
-    let class = scope.root_nanbox(class);
-    let response = scope.root_nanbox(response);
-    let handle_of = |value: f64| (value.to_bits() & PTR_MASK) as i64;
     let req = scope.root_nanbox(req);
+    let response = scope.root_nanbox(response);
+    let owner = scope.root_nanbox(object::value(server_handle));
+    let typed = object::state(server_handle).is_some();
+    let class = if typed {
+        object::message_class(&owner, true)
+    } else {
+        let class = crate::server::server::with_base_server(server_handle, |s| s.response_class)
+            .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+        if class.to_bits() == TAG_UNDEFINED { return response.get(); }
+        class
+    };
+    let class = scope.root_nanbox(class);
+    let handle_of = |value: f64| (value.to_bits() & PTR_MASK) as i64;
     // node: `new server[kServerResponse](req, { highWaterMark:
     // socket.writableHighWaterMark, rejectNonStandardBodyWrites:
     // server.rejectNonStandardBodyWrites })`.
-    let reject = crate::server::server::with_base_server(server_handle, |s| {
-        s.reject_non_standard_body_writes
-    })
-    .unwrap_or(false);
     let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
     let socket = scope.root_nanbox(response_socket(handle_of(response.get())));
     let high_water_mark = scope.root_nanbox(if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
@@ -196,12 +198,18 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
     } else {
         f64::from_bits(TAG_UNDEFINED)
     });
+    let reject = scope.root_nanbox(if typed {
+        unsafe { perry_ffi::runtime_get(owner.get(), b"rejectNonStandardBodyWrites") }
+    } else {
+        let flag = crate::server::server::with_base_server(server_handle, |s| s.reject_non_standard_body_writes).unwrap_or(false);
+        f64::from_bits(JsValue::from_bool(flag).bits())
+    });
     unsafe {
         perry_ffi::runtime_set(options.get(), b"highWaterMark", high_water_mark.get());
         perry_ffi::runtime_set(
             options.get(),
             b"rejectNonStandardBodyWrites",
-            f64::from_bits(JsValue::from_bool(reject).bits()),
+            reject.get(),
         );
     }
     let args = [req.get(), options.get()];
@@ -225,13 +233,11 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
     }
     let socket = response_socket(handle_of(response.get()));
     crate::server::response_payload::set(handle_of(custom.get()), ResponseKey::Socket, socket);
-    let max_requests =
-        crate::server::response_payload::field(handle_of(response.get()), b"_maxRequestsPerSocket");
-    if let Some(max_requests) = max_requests {
-        crate::server::response_payload::set_max_requests_per_socket(
-            handle_of(custom.get()),
-            max_requests,
-        );
+    if typed {
+        unsafe extern "C" { fn js_node_http_response_copy_request_limit(server: f64, response: f64); }
+        unsafe { js_node_http_response_copy_request_limit(owner.get(), custom.get()) };
+    } else if let Some(max_requests) = crate::server::response_payload::field(handle_of(response.get()), b"_maxRequestsPerSocket") {
+        crate::server::response_payload::set_max_requests_per_socket(handle_of(custom.get()), max_requests);
     }
     crate::server::response_payload::close(handle_of(response.get()));
     custom.get()

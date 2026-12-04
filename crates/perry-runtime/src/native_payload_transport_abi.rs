@@ -3,6 +3,102 @@
 use super::*;
 use crate::native_payload as np;
 
+/// An HTTP constructor's private child is reached only from its own receiver.
+unsafe fn own_http_record(
+    value: f64,
+    atom: &'static crate::object::layout_desc::StaticAtom,
+) -> Option<f64> {
+    let key = crate::object::runtime_layouts::bound_runtime_symbol(atom)?;
+    let owner = np::any_object(value)?;
+    crate::object::shaped_symbols::own_private(owner, key).map(f64::from_bits)
+}
+
+unsafe fn install_http_record(
+    owner: &crate::gc::RuntimeHandle<'_>,
+    record: &crate::gc::RuntimeHandle<'_>,
+    atom: &'static crate::object::layout_desc::StaticAtom,
+) -> bool {
+    use crate::object::{runtime_layouts, shaped_symbols, ObjectHeader};
+    let symbol = runtime_layouts::runtime_symbol_of_atom(atom)
+        .expect("HTTP record key is a runtime symbol") as usize;
+    owner.with_mut_ptr::<ObjectHeader, _>(|obj| {
+        let word = crate::value::js_nanbox_pointer(record.get_raw_mut_ptr::<ObjectHeader>() as i64).to_bits();
+        shaped_symbols::fill_listed_hole(obj, symbol, word, np::PAYLOAD_ENTRY)
+            || shaped_symbols::define(obj as usize, symbol, word, np::PAYLOAD_ENTRY)
+    })
+}
+
+pub(super) unsafe fn http_transport_record(value: f64, family: &PerryPayloadFamily) -> Option<f64> {
+    if family.class_id != crate::native_class_ids::NET_SERVER {
+        return None;
+    }
+    own_http_record(value, &crate::object::runtime_layouts::NP_SYMBOL_HTTP_TRANSPORT)
+}
+
+/// Allocate the HTTP-specific child on the constructor receiver. Ext-http
+/// attaches its native scalars to the returned child and stores managed
+/// values in the child's ordinary barriered slots.
+/// # Safety
+/// Called on the receiver's agent. The returned child must be rooted
+/// before allocating again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_server_state_create(value: f64) -> f64 {
+    use crate::object::{runtime_layouts::NP_SYMBOL_HTTP_SERVER_STATE, ObjectHeader};
+    if let Some(child) = own_http_record(value, &NP_SYMBOL_HTTP_SERVER_STATE) {
+        return child;
+    }
+    let Some(owner) = np::any_object(value) else { return bytes_undefined() };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_raw_mut_ptr(owner);
+    let child = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    if install_http_record(&owner, &child, &NP_SYMBOL_HTTP_SERVER_STATE) {
+        crate::value::js_nanbox_pointer(child.get_raw_mut_ptr::<ObjectHeader>() as i64)
+    } else {
+        bytes_undefined()
+    }
+}
+
+/// Read the HTTP-specific child without invoking a property getter.
+/// # Safety
+/// Called on the receiver's agent with a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_server_state_get(value: f64) -> f64 {
+    own_http_record(value, &crate::object::runtime_layouts::NP_SYMBOL_HTTP_SERVER_STATE)
+        .unwrap_or_else(bytes_undefined)
+}
+
+/// Initialize the actual HTTP constructor receiver. A second native family
+/// on that receiver retains its own cell, JS state and callback storage.
+/// # Safety
+/// The descriptor and resource have the same lifetime and type contract as
+/// js_perry_payload_attach. Ownership transfers only on success.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_payload_attach_http_transport(
+    value: f64,
+    family: *const PerryPayloadFamily,
+    resource: *mut c_void,
+    bytes: usize,
+) -> i32 {
+    use crate::object::runtime_layouts as layouts;
+    let Some(family) = checked_family(family) else { return -1 };
+    if family.class_id != crate::native_class_ids::NET_SERVER || family.links_owner == 0
+        || resource.is_null() || family_cell(value, family).is_some()
+    {
+        return -1;
+    }
+    let Some(obj) = np::any_object(value) else { return -1 };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_raw_mut_ptr(obj);
+    let primary_occupied = np::payload_cell_of_object(obj).is_some();
+    let state = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    if !install_http_record(&owner, &state, &layouts::NP_SYMBOL_HTTP_TRANSPORT) {
+        return -1;
+    }
+    let holder = if primary_occupied { &state } else { &owner };
+    np::attach_transport_rooted(&owner, holder, resource, family_type_id(family), &*family.vtable, bytes);
+    0
+}
+
 /// Reopen a closed typed cell. Caller retains resource on refusal.
 /// # Safety
 /// Same resource/descriptor contract as js_perry_payload_attach.
@@ -139,6 +235,9 @@ pub unsafe extern "C" fn js_perry_payload_js_state(
     };
     if family_cell(value, family).is_none() {
         return bytes_undefined();
+    }
+    if let Some(record) = http_transport_record(value, family) {
+        return record;
     }
     // family_cell brands source subclasses by the attached cell. JS state is
     // owned by the actual object, whose class id can differ from the family.
@@ -482,12 +581,14 @@ pub unsafe extern "C" fn js_perry_payload_project(
     }
     // family_cell proved the object's class encoding, descriptor and vtable.
     // Reading its existing state cannot allocate or invoke user code.
-    let obj = crate::value::JSValue::from_bits(value.to_bits())
-        .as_pointer::<crate::object::ObjectHeader>()
-        as *mut crate::object::ObjectHeader;
-    let state = np::raw_js_state(obj).map_or_else(bytes_undefined, |state| {
-        f64::from_bits(crate::value::JSValue::object_ptr(state.cast()).bits())
-    });
+    let state = if let Some(record) = http_transport_record(value, family) {
+        record
+    } else {
+        let obj = np::any_object(value).expect("family_cell checked the receiver");
+        np::raw_js_state(obj).map_or_else(bytes_undefined, |state| {
+            crate::value::js_nanbox_pointer(state as i64)
+        })
+    };
     // GC_STORE_AUDIT(STACK): borrowed outputs consumed before any safepoint.
     out_link.write(cell as usize);
     // GC_STORE_AUDIT(STACK): caller roots state before allocating or calling JS.
@@ -523,6 +624,82 @@ mod tests {
             payload_align: std::mem::align_of::<Vec<u8>>(),
         }
     }
+    #[test]
+    fn http_server_receiver_traces_private_child_across_collection() {
+        crate::gc::initialize_runtime_fixture();
+        for use_overflow in [false, true] {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            unsafe {
+                let owner = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+                if use_overflow {
+                    owner.with_mut_ptr(|obj| crate::object::overflow::ensure(obj));
+                }
+                let receiver = || crate::value::js_nanbox_pointer(
+                    owner.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
+                );
+                assert_eq!(js_node_http_server_state_get(receiver()).to_bits(), bytes_undefined().to_bits());
+                {
+                    let local = crate::gc::RuntimeHandleScope::new();
+                    let child = local.root_nanbox_f64(js_node_http_server_state_create(receiver()));
+                    assert!(np::any_object(child.get_nanbox_f64()).is_some());
+                    crate::runtime_state_key::js_runtime_state_key_set(
+                        child.get_nanbox_f64(), b"marker".as_ptr(), 6, 42.0,
+                    );
+                }
+                crate::gc::js_gc_collect();
+                let child = js_node_http_server_state_get(receiver());
+                assert_eq!(crate::runtime_state_key::js_runtime_state_key_get(
+                    child, b"marker".as_ptr(), 6,
+                ), 42.0);
+            }
+        }
+    }
+
+    #[test]
+    fn http_transport_preserves_primary_family_state_and_event_owner() {
+        let primary = family();
+        let server = PerryPayloadFamily { class_id: crate::native_class_ids::NET_SERVER, ..family() };
+        for occupied in [false, true] {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let owner = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+                crate::object::js_object_alloc(0, 0) as i64,
+            ));
+            unsafe {
+                let initial = if occupied {
+                    let ptr = Box::into_raw(Box::new(vec![19u8]));
+                    assert_eq!(js_perry_payload_attach(owner.get_nanbox_f64(), &primary, ptr.cast(), 1), 0);
+                    Some((ptr, scope.root_nanbox_f64(js_perry_payload_js_state(owner.get_nanbox_f64(), &primary, 1))))
+                } else {
+                    None
+                };
+                let ptr = Box::into_raw(Box::new(vec![27u8]));
+                assert_eq!(js_perry_payload_attach_http_transport(owner.get_nanbox_f64(), &server, ptr.cast(), 1), 0);
+                let mut miss = 0;
+                let link = js_perry_payload_receiver_link(owner.get_nanbox_f64(), &server, &mut miss);
+                assert_ne!(link, 0);
+                let mut event_owner = bytes_undefined();
+                assert_eq!(js_perry_payload_link_event_owner(link, &mut event_owner), 1);
+                assert_eq!(event_owner.to_bits(), owner.get_nanbox_f64().to_bits());
+                let state = js_perry_payload_link_js_state(link, &server, 1);
+                assert!(np::any_object(state).is_some());
+                let mut projected = 0;
+                let mut projected_state = bytes_undefined();
+                assert_eq!(js_perry_payload_project(owner.get_nanbox_f64(), &server, &mut projected, &mut projected_state, &mut miss), ptr.cast());
+                assert_eq!(projected, link);
+                assert_eq!(projected_state.to_bits(), state.to_bits());
+                let primary_cell = np::payload_cell_of_value(owner.get_nanbox_f64()).unwrap();
+                assert_eq!(primary_cell as usize == link, !occupied);
+                assert_eq!(js_perry_payload_close(owner.get_nanbox_f64(), &server), 0);
+                if let Some((ptr, original)) = initial {
+                    assert_ne!(original.get_nanbox_u64(), state.to_bits());
+                    assert_eq!(js_perry_payload_get(owner.get_nanbox_f64(), &primary), ptr.cast());
+                    assert_eq!(js_perry_payload_js_state(owner.get_nanbox_f64(), &primary, 0).to_bits(), original.get_nanbox_u64());
+                    assert_eq!(js_perry_payload_close(owner.get_nanbox_f64(), &primary), 0);
+                }
+            }
+        }
+    }
+
     #[test]
     fn binding_reopen_preserves_the_stream_record_cell_and_owner_link() {
         DROPS.store(0, Ordering::SeqCst);

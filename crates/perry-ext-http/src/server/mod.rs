@@ -154,6 +154,7 @@ fn exchange_slot_sabotage() -> bool {
 /// GC root scanner — walk every registered server / request /
 /// response handle and mark every closure pointer they've stashed.
 fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
+    server::exchanges::scan(visitor);
     fn scan_listener_roots(
         listeners: &mut std::collections::HashMap<String, Vec<i64>>,
         visitor: &mut GcRootVisitor<'_>,
@@ -210,6 +211,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
             .iter_mut()
             .filter(|upgrade| upgrade.owner_agent == agent)
         {
+            visitor.visit_nanbox_f64_slot(&mut upgrade.server);
             visitor.visit_nanbox_f64_slot(&mut upgrade.raw_socket_value);
         }
     }
@@ -287,6 +289,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
 /// Remove existing logical objects' Socket edges before a worker heap is unmapped.
 /// The loop is already retired: this hook touches no JS, payload or driver.
 extern "C" fn retire_transport_edges(agent: u64) {
+    if agent == perry_ffi::agent_post::current_agent() { server::exchanges::clear(); }
     let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
     let clear_server = |server: &mut HttpServer| {
         if server.owner_agent == agent {
@@ -735,6 +738,37 @@ mod tests {
         assert_eq!(server.headers_timeout, 222.0);
     }
 
+    #[test]
+    fn public_server_owns_decoded_exchange_across_collection() {
+        perry_ffi::initialize_runtime_fixture();
+        unsafe { native_dispatch::js_ext_http_nm_install() };
+        let guard = GcTestGuard::new();
+        let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+        let owner = guard.roots.root_nanbox_f64(server::js_node_http_create_server_with_options(undefined, undefined));
+        let handle = || server::object_handle(owner.get_nanbox_f64());
+        assert!(server::object::state(handle()).is_some());
+        assert!(perry_ext_net::native_transport::server_link(owner.get_nanbox_f64()).is_ok());
+        assert!(get_handle::<HttpServer>(handle()).is_none());
+        let req = young_gc_value();
+        let res = young_gc_value();
+        server::queue_server_pending(server::HttpPendingRequest {
+            exchange_slot: None,
+            server_handle: handle(),
+            request: req,
+            response: res,
+            skip_default_response: false,
+            h2_stream_handle: 0,
+            h2_stream_headers: Vec::new(),
+            is_check_continue: false,
+        });
+        let _ = perry_runtime::gc::gc_collect_minor();
+        let exchange = server::take_server_pending(handle()).expect("decoded exchange");
+        assert_eq!(exchange.server_handle, handle());
+        assert_nanbox_rewritten(req, exchange.request);
+        assert_nanbox_rewritten(res, exchange.response);
+        server::exchanges::finish(owner.get_nanbox_f64());
+    }
+
     /// NXPB2-P2: a pending or parked exchange's response word lives on its
     /// server, and the server walk is its only root: a moving minor rewrites
     /// it. Under PERRY_TEST_CALLBACK_SABOTAGE=exchange_slot the walk skips the
@@ -747,6 +781,7 @@ mod tests {
         let parked_response = young_gc_value();
         let mut http = HttpServer::with_handler(0);
         http.pending.push_back(server::HttpPendingRequest {
+            exchange_slot: None,
             server_handle: 0,
             request: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             response: pending_response,
@@ -779,6 +814,7 @@ mod tests {
         http.response_class = class;
         http.pending_client_errors
             .push_back(client_error::ClientError {
+                exchange_slot: None,
                 socket,
                 code: "HPE_INVALID_METHOD".into(),
                 kind: client_error::ClientErrorKind::Timeout,

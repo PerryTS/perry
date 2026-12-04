@@ -269,6 +269,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
+        | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
         | Cons::NotError { .. }
@@ -439,6 +440,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
+        | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
         | Cons::NotError { .. }
@@ -1390,6 +1392,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::Brand { .. }
                                     | Cons::NotNullish { .. }
                                     | Cons::NotBuffer { .. }
+                                    | Cons::CallableValues { .. }
                                     | Cons::StackOverride { .. }
                                     | Cons::NotObjectProto { .. }
                                     | Cons::NotError { .. }
@@ -1966,6 +1969,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::Brand { .. }
                 | Cons::NotNullish { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }

@@ -263,7 +263,8 @@ unsafe fn construct_function_impl(
         if (module == "http"
             && matches!(
                 method.as_str(),
-                "OutgoingMessage"
+                "Server"
+                    | "OutgoingMessage"
                     | "Agent"
                     | "ClientRequest"
                     | "IncomingMessage"

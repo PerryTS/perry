@@ -79,6 +79,7 @@ impl Model {
             | Cons::ProtoObjects { .. }
             | Cons::NotBuffer { .. }
             | Cons::Brand { .. }
+            | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotError { .. }

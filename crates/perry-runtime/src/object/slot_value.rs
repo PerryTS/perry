@@ -47,6 +47,23 @@ pub struct Undef;
 pub enum Never {}
 /// `arg(N)`: the value the birth received as its argument `N`.
 pub struct Arg<const N: usize>(f64);
+/// The named property of a constructor argument.
+pub struct ArgumentProperty<const N: usize, K>(f64, std::marker::PhantomData<K>);
+pub trait ArgumentKey { const NAME: &'static [u8]; }
+
+impl<const N: usize, K: ArgumentKey> ArgumentProperty<N, K> {
+    pub(crate) fn read(scope: &crate::gc::RuntimeHandleScope, arg: f64) -> Self {
+        let target = scope.root_nanbox_f64(arg);
+        let key = crate::string::intern_ascii_literal(K::NAME);
+        let key = crate::value::nanbox_string_key(key);
+        let target = target.get_nanbox_f64();
+        Self(crate::proxy::js_reflect_get(target, key, target), std::marker::PhantomData)
+    }
+}
+impl<const N: usize, K> SlotValue for ArgumentProperty<N, K> {
+    fn bits(self) -> f64 { self.0 }
+}
+
 /// A Get of a runtime symbol on a constructor's live prototype. The atom
 /// is selected by the layout operand. Only the read can create its witness.
 pub struct PrototypeSymbol<const INDEX: u32>(f64);

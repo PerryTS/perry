@@ -1453,6 +1453,10 @@ impl Model {
     /// per receiver: a Proxy is none, its call is the `CallArgs` rule.
     fn proxy_call_run(&mut self, c: Cons, p: u32) {
         match c {
+            Cons::CallableValues { dst } => {
+                let t = self.tok(TokKind::Proxy(p));
+                self.add_tok(dst, t);
+            }
             Cons::Call { call } => {
                 let this = self.calls[call as usize].this.clone();
                 self.proxy_invoke(p, call, this);
@@ -2273,6 +2277,7 @@ impl Model {
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept
             | Cons::ArrayLenArg { .. }
+            | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotError { .. }
