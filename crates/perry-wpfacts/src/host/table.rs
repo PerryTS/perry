@@ -290,6 +290,7 @@ fn own_member(holder: &str, m: &HostMember, out: &mut Vec<RealmEntry>) -> RealmO
         key: leak(m.key.clone()),
         symbol: m.key.starts_with("@@"),
         enumerable: m.attributes & 2 != 0,
+        writable: m.kind != HostMemberKind::Accessor && m.attributes & 1 != 0,
         value,
     }
 }

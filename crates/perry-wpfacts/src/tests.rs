@@ -195,6 +195,7 @@ mod gopd_key;
 mod held_lengths;
 mod hold_once;
 mod host_objects;
+mod host_member_store;
 mod host_surface;
 mod spread_global;
 mod hub_tokens;
