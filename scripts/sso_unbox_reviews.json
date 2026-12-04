@@ -376,16 +376,16 @@
     {
       "path": "crates/perry-runtime/src/object/global_this/host_binary_intrinsics.rs",
       "function": "get_property",
-      "body_sha256": "4d2290ef87d58284aa2e1f87fc0b5e1bb184db0a08735fc3688f3d68acf38c48",
-      "claim": "Re-audited 2026-12-03: the key is the result of js_to_property_key (host_heap_to_property_key under the external GC), which returns a Symbol, undefined or a STRING_TAG heap string built by js_jsvalue_to_string, so an inline short string never reaches the STRING_TAG branch unconverted.",
+      "body_sha256": "249ba859580915b6587f3a670e6d06197565589c1eed7101aa0ac37c7b420a62",
+      "claim": "Re-audited 2026-12-04: the key is the result of js_to_property_key (host_heap_to_property_key under the external GC), which returns a Symbol, undefined or a STRING_TAG heap string built by js_jsvalue_to_string, so an inline short string never reaches the STRING_TAG branch unconverted.",
       "rule": "mask-cast",
       "support_files": []
     },
     {
       "path": "crates/perry-runtime/src/object/global_this/host_binary_intrinsics.rs",
       "function": "get_property",
-      "body_sha256": "4d2290ef87d58284aa2e1f87fc0b5e1bb184db0a08735fc3688f3d68acf38c48",
-      "claim": "Re-audited 2026-12-03: the key is the result of js_to_property_key (host_heap_to_property_key under the external GC), which returns a Symbol, undefined or a STRING_TAG heap string built by js_jsvalue_to_string, so an inline short string never reaches the STRING_TAG branch unconverted.",
+      "body_sha256": "249ba859580915b6587f3a670e6d06197565589c1eed7101aa0ac37c7b420a62",
+      "claim": "Re-audited 2026-12-04: the key is the result of js_to_property_key (host_heap_to_property_key under the external GC), which returns a Symbol, undefined or a STRING_TAG heap string built by js_jsvalue_to_string, so an inline short string never reaches the STRING_TAG branch unconverted.",
       "rule": "heap-tag-only",
       "support_files": []
     },
