@@ -1694,8 +1694,9 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
         return message_port::port_post_message(parent_port::id(), data, transfer);
     }
     let str_ptr = unsafe { js_json_stringify(data, 0) };
+    let mut out = perry_runtime::agent_state::stdio::stdout().lock();
     if str_ptr.is_null() {
-        let _ = writeln!(io::stdout(), "undefined");
+        let _ = writeln!(out, "undefined");
     } else {
         let content = unsafe {
             let len = (*str_ptr).byte_len as usize;
@@ -1703,8 +1704,8 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
             let slice = std::slice::from_raw_parts(data_ptr, len);
             String::from_utf8_lossy(slice).into_owned()
         };
-        let _ = writeln!(io::stdout(), "{}", content);
-        let _ = io::stdout().flush();
+        let _ = writeln!(out, "{}", content);
+        let _ = out.flush();
     }
     js_undefined()
 }

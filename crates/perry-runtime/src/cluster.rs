@@ -49,7 +49,7 @@ impl ClusterState {
     fn new() -> Self {
         Self {
             next_worker_id: 1,
-            default_policy: match std::env::var("NODE_CLUSTER_SCHED_POLICY").as_deref() {
+            default_policy: match crate::agent_state::env::std_var("NODE_CLUSTER_SCHED_POLICY").as_deref() {
                 Ok("rr") => 2,
                 Ok("none") => 1,
                 _ if cfg!(windows) => 1,
