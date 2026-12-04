@@ -493,9 +493,12 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 operand(this, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
             }
-            RealmEffect::Stores { src, dst } => {
+            RealmEffect::Stores { src, dst, interface } => {
                 slot(src, q);
                 slot(dst, q);
+                if let Some(i) = interface {
+                    name(i, q);
+                }
             }
             RealmEffect::Returns(o) => operand(o, q),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}

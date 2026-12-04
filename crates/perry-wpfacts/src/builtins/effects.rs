@@ -369,7 +369,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
         RealmEffect::Calls { callee, this, args, .. } => {
             slot(callee) || operand(this) || args.iter().any(operand)
         }
-        RealmEffect::Stores { src, dst } => slot(src) || slot(dst),
+        RealmEffect::Stores { src, dst, .. } => slot(src) || slot(dst),
         RealmEffect::Escapes(s)
         | RealmEffect::AsyncResource(s)
         | RealmEffect::Identity(s)
@@ -540,7 +540,7 @@ pub(super) fn declared_setter(proto: &str, key: &str) -> Option<&'static RealmEn
     e.effects
         .iter()
         .all(|f| match f {
-            RealmEffect::Stores { src, dst } => {
+            RealmEffect::Stores { src, dst, .. } => {
                 src.root == RealmSlotRoot::Arg(0)
                     && src.steps.is_empty()
                     && dst.root == RealmSlotRoot::This
@@ -558,11 +558,16 @@ pub(super) fn declared_setter(proto: &str, key: &str) -> Option<&'static RealmEn
 /// What setter `e` (`declared_setter`) keeps of `src` on receiver `t`.
 pub(super) fn setter_store(m: &mut Model, e: &'static RealmEntry, t: Tok, src: NodeId) {
     for f in e.effects.iter() {
-        let RealmEffect::Stores { dst, .. } = f else {
+        let RealmEffect::Stores { dst, interface, .. } = f else {
             continue;
         };
         let [inner @ .., last] = &*dst.steps else {
             unreachable!("declared_setter() takes receiver slots only")
+        };
+        // An interface-typed value keeps its platform objects only.
+        let src = match interface {
+            Some(i) => crate::host::effects::is(m, src, i),
+            None => src,
         };
         let mut at = m.node_l("native-set-this");
         m.add_tok(at, t);
@@ -696,7 +701,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmEffect::Calls { callee, this, args, .. } => {
                 slot(callee) && operand(this) && args.iter().all(operand)
             }
-            RealmEffect::Stores { src, dst } => slot(src) && slot(dst),
+            RealmEffect::Stores { src, dst, .. } => slot(src) && slot(dst),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh => true,
             // Bytes into a byte view's backing store: no value flows.
             RealmEffect::StoresBytes(s) => slot(s),
@@ -1157,8 +1162,8 @@ impl Run {
             RealmOperand::Bound => unreachable!("interpretable() takes bound as a result only"),
             // The manifest admits `never` as a whole result only.
             RealmOperand::Never => unreachable!("never is a whole result only"),
-            RealmOperand::Is { slot, .. } => match self.node(m, slot) {
-                Some(n) => crate::host::effects::is(m, n),
+            RealmOperand::Is { slot, interface } => match self.node(m, slot) {
+                Some(n) => crate::host::effects::is(m, n, interface),
                 None => m.node_l("native-absent"),
             },
             RealmOperand::FreshByTag { arg, relation } => {
@@ -1918,7 +1923,7 @@ fn run_some(
             // A store under a key: into the objects of the slot the last
             // step is taken in (`islot(islot(this, signal), reason)`: the
             // receiver's signal).
-            RealmEffect::Stores { src, dst }
+            RealmEffect::Stores { src, dst, interface }
                 if matches!(
                     dst.steps.last(),
                     Some(
@@ -1941,6 +1946,12 @@ fn run_some(
                         run.operand(m, &RealmOperand::Slot(src.clone()))
                     }
                     None => continue,
+                };
+                // `interface`: only the platform objects of that interface
+                // type are kept (`host::effects::is`).
+                let value = match interface {
+                    Some(i) => crate::host::effects::is(m, value, i),
+                    None => value,
                 };
                 if let (RealmSlotRoot::Callee, [], RealmSlotStep::Internal(k)) =
                     (dst.root, inner, st)
@@ -1997,13 +2008,26 @@ fn run_some(
                     );
                 }
             }
-            RealmEffect::Stores { src, dst } => {
+            RealmEffect::Stores { src, dst, interface } => {
                 // A store into the receiver's elements writes the Array.
                 if let (RealmSlotRoot::This, Some(t)) = (dst.root, run.t) {
                     m.arr_written(t);
                     m.len_event(t, run.call, true);
                 }
-                let v = run.slot(m, src);
+                let v = match interface {
+                    // Only the platform objects of that interface type are
+                    // kept: the other values are the conversion's TypeError
+                    // (`host::effects::is`), neither stored nor escaping.
+                    Some(i) => Vals {
+                        nodes: run
+                            .node(m, src)
+                            .map(|n| crate::host::effects::is(m, n, i))
+                            .into_iter()
+                            .collect(),
+                        spread: Vec::new(),
+                    },
+                    None => run.slot(m, src),
+                };
                 // Rule W10-IDX: a store into the receiver's elements is a
                 // [[Set]] under an index key (`Model::array_like_put`),
                 // never one under any String key of a receiver that keeps
@@ -2109,7 +2133,7 @@ pub(crate) fn strkey_set(
         let (owner, name) = r.rsplit_once('.')?;
         let e = declared_at(owner, name)?;
         e.effects.iter().find_map(|f| match f {
-            RealmEffect::Stores { src, dst }
+            RealmEffect::Stores { src, dst, .. }
                 if dst.root == RealmSlotRoot::This
                     && matches!(&*dst.steps, [RealmSlotStep::StrKey]) =>
             {

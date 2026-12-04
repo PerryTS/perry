@@ -112,6 +112,7 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
         | Cons::NotUndefined { .. }
         | Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::Brand { .. }
         | Cons::RetInto { .. }
         | Cons::ArgInto { .. }
         | Cons::Call { .. }

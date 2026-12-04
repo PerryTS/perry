@@ -195,6 +195,22 @@ impl Model {
                     self.cur_range = saved;
                 }
             }
+            // HOSTSURF: the WebIDL brand check of interface type `proto`
+            // (`host::effects::branded`); ⊤ and markers may be one.
+            Cons::Brand { proto, dst } => {
+                let pass: Vec<Tok> = toks
+                    .iter()
+                    .copied()
+                    .filter(|&t| {
+                        t == TOP
+                            || self.is_marker(t)
+                            || crate::host::effects::branded(self, t, &self.atoms[proto as usize])
+                    })
+                    .collect();
+                for t in pass {
+                    self.add_tok(dst, t);
+                }
+            }
             // Rule T7: every value but `%Object.prototype%`.
             Cons::NotObjectProto { dst } => {
                 for &t in toks {

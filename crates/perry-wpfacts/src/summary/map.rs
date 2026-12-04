@@ -172,6 +172,7 @@ pub fn map_cons(
             dst: n(dst),
         },
         Objects { dst } => Objects { dst: n(dst) },
+        Brand { proto, dst } => Brand { proto, dst: n(dst) },
         TopIfAny { dst, from, reason } => TopIfAny {
             dst: n(dst),
             from: n(from),
@@ -805,6 +806,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | SpreadForeign { .. }
             | TypeIs { .. }
             | Objects { .. }
+            | Brand { .. }
             | NotUndefined { .. }
             | Hard { .. }
             | Miss { .. }

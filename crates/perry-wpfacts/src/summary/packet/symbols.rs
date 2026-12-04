@@ -190,6 +190,7 @@ impl Model {
                 format!("NotBuffer shared={shared} dst={:?}", dst)
             }
             Cons::Objects { dst } => format!("Objects dst={:?}", dst),
+            Cons::Brand { proto, dst } => format!("Brand proto={proto:?} dst={:?}", dst),
             Cons::Hard { kind, reason } => format!(
                 "Hard kind={:?} reason={:?}",
                 kind,

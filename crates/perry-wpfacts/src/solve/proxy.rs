@@ -2196,6 +2196,7 @@ impl Model {
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
+            | Cons::Brand { .. }
             // Rule G1/G2 (`x && x.key`, `x.key === b`): the test reads
             // `x.key` = p.[[Get]](key) (10.5.8, `proxy_get`: the get trap
             // and the forward), then ToBoolean (7.1.2) or IsStrictlyEqual
