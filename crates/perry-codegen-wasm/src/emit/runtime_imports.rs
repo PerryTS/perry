@@ -250,4 +250,6 @@ pub(super) struct RuntimeImports {
     // so we write f64 args to memory (preserves NaN bits) and pass only plain numbers.
     pub(super) mem_call: u32, // (func_name_id, arg_count) -> result; args at mem[ARG_BASE..]
     pub(super) mem_call_i32: u32, // (func_name_id, arg_count) -> i32; for is_truthy, string_eq, etc.
+    pub(super) method_get_ref: u32, // (base_addr) -> externref transient { r, m, f }
+    pub(super) method_invoke_ref: u32, // (ref, arg_count, base_addr, is_spread) -> i64 NaN-boxed result
 }

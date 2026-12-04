@@ -17,7 +17,7 @@ impl<'a> FuncEmitCtx<'a> {
 
     /// Returns to the enclosing frame once a bridge call has consumed the open one.
     #[track_caller]
-    fn close_frame(&mut self) {
+    pub(super) fn close_frame(&mut self) {
         let enclosing = self.frame_stack.pop();
         debug_assert!(enclosing.is_some(), "bridge call without an open frame");
         self.current_frame_size = enclosing.unwrap_or(0);

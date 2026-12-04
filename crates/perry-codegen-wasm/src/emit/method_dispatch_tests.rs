@@ -511,3 +511,240 @@ console.log(out);
         "TypeError|TypeError|number:42:number:ok|clean:7|clean:8\nasync:TypeError|clean:9"
     );
 }
+
+// Transient `externref` method refs keep fresh getter callees out of `handleStore`
+// and non-callable fresh getter strings out of `stringTable`, preserve escaped callees,
+// support arbitrary nesting and generator `yield` inside arguments, and do not leak
+// argument-stack space on repeated host-caught depth-0 `null.toString()` throws.
+#[test]
+fn fresh_getter_callees_and_strings_do_not_leak_and_survive_nesting_and_yield() {
+    let dom = format!(
+        r#"{STUB_DOM}
+let freshSeq = 0;
+globalThis.freshTarget = {{
+  tag: "fresh",
+  get run() {{
+    const id = ++freshSeq;
+    return function (x) {{ return this.tag + ":" + x + ":" + (id > 0); }};
+  }},
+  get runNum() {{
+    const id = ++freshSeq;
+    return function (x) {{ return x + (id > 0 ? 1 : 0); }};
+  }},
+  get escape() {{
+    const fn = function (v) {{ return "escaped:" + v; }};
+    return function () {{ return fn; }};
+  }},
+  get badStr() {{
+    return "non-callable-" + (++freshSeq);
+  }},
+}};
+globalThis.nestedOuter = {{
+  combine(a, b) {{ return a + "+" + b; }},
+}};
+"#
+    );
+    assert_eq!(
+        run_web_source_with_dom(
+            r#"
+const g: any = globalThis;
+const boom = new Error("boom");
+function fail(): number { throw boom; }
+let keyReads = 0;
+const badStrKey: any = {
+  toString() {
+    keyReads++;
+    return "badStr";
+  },
+};
+
+// Warm up steady handles before measuring.
+g.freshTarget.run(0);
+g.freshTarget.runNum(0);
+try { g.freshTarget.run(fail()); } catch (_e) {}
+let badMsg = "";
+try { g.freshTarget[badStrKey](); } catch (e: any) { badMsg = e.message; }
+
+const escaped = g.freshTarget.escape();
+const nested = g.nestedOuter.combine(
+  g.freshTarget.run(1),
+  g.nestedOuter.combine(g.freshTarget.run(2), (() => {
+    try { g.freshTarget.run(fail()); } catch (_e) {}
+    return g.freshTarget.run(3);
+  })()),
+);
+function* genCall() {
+  const out = g.freshTarget.run(yield 10);
+  return out;
+}
+const it = genCall();
+const step1 = it.next();
+const step2 = it.next(99);
+
+g.__freshLoop = () => {
+  let sum = 0;
+  for (let i = 0; i < 60; i++) {
+    sum += g.freshTarget.runNum(i);
+    try { g.freshTarget.runNum(fail()); } catch (_e) {}
+  }
+  return sum;
+};
+g.__badStrLoop = () => {
+  for (let i = 0; i < 60; i++) {
+    try { g.freshTarget.badStr(); } catch (_e) {}
+  }
+};
+g.__nullToString = () => (null as any).toString();
+console.log([escaped(42), nested, step1.value, step2.value, badMsg, keyReads].join("|"));
+"#,
+            &dom,
+            r#"
+const hBefore = handleStore.size;
+const sBefore = stringTable.length;
+const loopSum = __memDispatch.closure_call_0(globalThis.__freshLoop);
+const hDelta = handleStore.size - hBefore;
+const sDelta = stringTable.length - sBefore;
+const sBeforeBad = stringTable.length;
+__memDispatch.closure_call_0(globalThis.__badStrLoop);
+const badStrDelta = stringTable.length - sBeforeBad;
+const leakedBadStr = stringTable.some(s => typeof s === "string" && s.startsWith("non-callable-"));
+// 10,000 depth-0 throws would exceed the 64 KiB (8,192-slot) arg stack if lookup leaked SP.
+let nullThrows = 0;
+for (let i = 0; i < 10000; i++) {
+  try {
+    __memDispatch.closure_call_0(globalThis.__nullToString);
+  } catch (e) {
+    if (e instanceof TypeError) nullThrows++;
+  }
+}
+console.log(`sum:${loopSum}|hDelta:${hDelta}|sDelta:${sDelta}|badStrDelta:${badStrDelta}|leakedBad:${leakedBadStr}|nullThrows:${nullThrows}`);
+"#
+        ),
+        "escaped:42|fresh:1:true+fresh:2:true+fresh:3:true|10|fresh:99:true|badStr is not a function|1\n\
+sum:1830|hDelta:0|sDelta:0|badStrDelta:0|leakedBad:false|nullThrows:10000"
+    );
+}
+
+#[test]
+fn externref_method_dispatch_survives_wasm_opt_oz() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    if Command::new("wasm-opt")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| !s.success())
+        .unwrap_or(true)
+    {
+        return;
+    }
+    let source = r#"
+const g: any = globalThis;
+const res = g.box.pair(g.box.inc(1), g.box.inc(...[2]));
+let caught = "";
+try { g.box.inc((() => { throw new Error("arg"); })()); } catch (e: any) { caught = e.message; }
+console.log(res + "|" + caught);
+"#;
+    let ast = perry_parser::parse_typescript(source, "opt_method.ts").unwrap();
+    let mut module = perry_hir::lower::lower_module(&ast, "opt_method", "opt_method.ts").unwrap();
+    perry_transform::inline_finally_into_returns(&mut module);
+    perry_transform::transform_generators_without_private_frames(&mut module);
+    let html = crate::compile_modules_to_wasm_html(
+        &[("opt_method.ts".into(), module)],
+        "opt_method",
+        true,
+    )
+    .unwrap();
+    let runtime = html
+        .split("<script>")
+        .nth(1)
+        .unwrap()
+        .split("</script>")
+        .next()
+        .unwrap();
+    let b64 = html
+        .split("window.__perryWasmB64 = \"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("perry_opt_method_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let in_path = dir.join("in.wasm");
+    let out_path = dir.join("out.wasm");
+    let mut decode = Command::new("node")
+        .args([
+            "-e",
+            "const fs=require('fs');const d=fs.readFileSync(0,'utf8');fs.writeFileSync(process.argv[1],Buffer.from(d,'base64'));",
+            in_path.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    decode
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b64.as_bytes())
+        .unwrap();
+    assert!(decode.wait().unwrap().success());
+    let opt_status = Command::new("wasm-opt")
+        .args([
+            "-Oz",
+            "--enable-bulk-memory",
+            "--enable-nontrapping-float-to-int",
+            "--enable-sign-ext",
+            "--enable-mutable-globals",
+            "--enable-reference-types",
+            "--enable-multivalue",
+        ])
+        .arg(&in_path)
+        .arg("-o")
+        .arg(&out_path)
+        .output()
+        .unwrap();
+    assert!(
+        opt_status.status.success(),
+        "wasm-opt failed: {}",
+        String::from_utf8_lossy(&opt_status.stderr)
+    );
+    let script = format!(
+        r#"
+const fs = require('node:fs');
+globalThis.window = globalThis;
+{STUB_DOM}
+globalThis.box = {{
+  get inc() {{ return (n) => n + 10; }},
+  pair(a, b) {{ return a + ":" + b; }},
+}};
+(async () => {{
+{runtime}
+const optB64 = fs.readFileSync(process.argv[2]).toString('base64');
+await bootPerryWasm(optB64);
+}})().catch(e => {{ console.error(e); process.exitCode = 1; }});
+"#,
+    );
+    let mut child = Command::new("node")
+        .args(["-", out_path.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "11:12|arg");
+}
