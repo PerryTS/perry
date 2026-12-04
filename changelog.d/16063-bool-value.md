@@ -1,0 +1,1 @@
+- wpfacts: `!x` and a `typeof x` compare with "undefined" give the Boolean that x's values select, so an `if (!x)` arm or a `typeof R !== "undefined" && R` falsy half that x never selects no longer runs in the facts solve.
