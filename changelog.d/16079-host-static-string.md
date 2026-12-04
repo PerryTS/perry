@@ -1,0 +1,1 @@
+- runtime: add perry_host_string_is_static_v1 host ABI predicate for image strings (native-host-objects)
