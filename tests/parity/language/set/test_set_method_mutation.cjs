@@ -20,13 +20,13 @@ for (const name of ['union', 'intersection', 'difference', 'symmetricDifference'
   console.log(name, [...receiver[name](other)].join(','));
 }
 const saved = Set.prototype.difference;
-const s = new Set([1, 2]);
+class Derived extends Set {}
+const s = new Derived([1, 2]);
 const arg = new Set([2]);
-Set.prototype.difference = function (other) { return this === s && other === arg; };
+Derived.prototype.difference = function (other) { return this === s && other === arg; };
 console.log('replacement', s.difference(arg));
 Object.defineProperty(s, 'difference', {get() { return function () { return 7; }; }});
 console.log('own', s.difference(arg), 'extracted', [...saved.call(s, arg)].join(','));
-Set.prototype.difference = saved;
 for (const name of ['isSupersetOf', 'isDisjointFrom']) {
   for (const behavior of ['throws', 'primitive', 'absent']) {
     const receiver = new Set([1, 2]);
