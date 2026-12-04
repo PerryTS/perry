@@ -2184,7 +2184,7 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
             // ctor.prototype, superCtor.prototype)).
             RealmEffect::SetsProto { obj, proto } => {
                 if let (Some(o), Some(p)) = (run.node(m, obj), run.node(m, proto)) {
-                    let reason = m.reason(&format!("E6 {} sets a prototype", entry.name));
+                    let reason = m.reason(&format!("E6 {} sets a prototype", run.name));
                     super::object_statics::set_prototype_of(m, o, p, reason);
                 }
             }
