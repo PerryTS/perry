@@ -99,6 +99,27 @@ fn declared_class<'a>(module: &'a Module, name: &str) -> Option<&'a perry_hir::C
     module.classes.iter().find(|class| class.name == name)
 }
 
+/// Whether `new` of a declared class yields its own instance: no constructor
+/// on its declared chain returns a value, which could be a RegExp.
+fn constructs_own_instance<'a>(module: &'a Module, mut name: &'a str) -> bool {
+    while let Some(class) = declared_class(module, name) {
+        let mut returns = false;
+        if let Some(ctor) = &class.constructor {
+            perry_hir::tdz_check::for_each_stmt_shallow(&ctor.body, &mut |stmt| {
+                returns |= matches!(stmt, Stmt::Return(Some(_), _));
+            });
+        }
+        if returns {
+            return false;
+        }
+        match class.extends_name.as_deref() {
+            Some(parent) => name = parent,
+            None => break,
+        }
+    }
+    true
+}
+
 /// A value that can be neither a RegExp nor inherit from one. An instance of
 /// a declared class is one: a class with a RegExp ancestor is selected where
 /// it is declared.
@@ -119,7 +140,10 @@ fn fresh_non_regex(module: &Module, expr: &Expr) -> bool {
         | Expr::Object(_)
         | Expr::ObjectSpread { .. }
         | Expr::Array(..) => true,
-        Expr::New { class_name, .. } => declared_class(module, class_name).is_some(),
+        Expr::New { class_name, .. } => {
+            declared_class(module, class_name).is_some()
+                && constructs_own_instance(module, class_name)
+        }
         _ => false,
     }
 }
@@ -523,6 +547,8 @@ mod tests {
     #[test]
     fn regex_unicode_selection_covers_protocol_receivers() {
         for source in [
+            r"class C { constructor() { return /a/; } } function F(this: any) {} F.prototype = new C(); const o: any = new (F as any)(); console.log(o.source);",
+            r"class B { constructor() { return /a/; } } class C extends B {} function F(this: any) {} F.prototype = new C(); console.log(new (F as any)().source);",
             r"const r: any = /a/; const f = r[process.argv[2]]; console.log(f.apply(r, ['\\p{L}', 'u']));",
             r"const r: any = /a/; const f = r[process.argv[2]]; console.log(f.call(r, '\\p{L}', 'u'));",
             r"const r: any = /a/; const C = r[process.argv[2]]; console.log(new C('\\p{L}', 'u').test('é'));",
