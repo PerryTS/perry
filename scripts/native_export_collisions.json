@@ -267,10 +267,6 @@
       "crates/perry-ext-ws/src/lib.rs",
       "crates/perry-runtime/src/stdlib_stubs.rs"
     ],
-    "js_ws_install": [
-      "crates/perry-ext-ws/src/web_socket.rs",
-      "crates/perry-runtime/src/stdlib_stubs.rs"
-    ],
     "js_ws_is_open": [
       "crates/perry-ext-ws/src/lib.rs",
       "crates/perry-runtime/src/stdlib_stubs.rs"
