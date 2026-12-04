@@ -72,7 +72,7 @@ pub(crate) use call_effects::site_births::{
     site_tmpl_born, trap_args_array, trap_descriptor, viewed_buffer,
 };
 use call_effects::site_births::{
-    site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_view,
+    object_ctor_result, site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_view,
 };
 pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{

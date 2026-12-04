@@ -600,8 +600,8 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
         ReflectiveOperation
     } else if starts("primitive receiver")
         // A primitive whose wrapper family is not described
-        // (`derive/absence/own_data.rs`): a BigInt or Symbol receiver.
-        || starts("a primitive of no String/Number/Boolean family")
+        // (`derive/absence/own_data.rs`): a Symbol receiver.
+        || starts("a primitive of no String/Number/Boolean/BigInt family")
         // A primitive beside objects whose family may hold the key
         // (`derive/site/judge.rs`).
         || starts("primitive beside an object")

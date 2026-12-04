@@ -132,10 +132,15 @@ pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             ret_prim(m, call, p);
         }
         BuiltinNs::Object => {
-            let c = m.calls[call as usize].clone();
-            for &a in &c.args {
-                m.edge(a, c.ret);
+            if object_ctor_result(m, call).is_some() {
+                return;
             }
+            // Spread arguments: the first is any of them; ToObject of each
+            // value, and an ordinary object for a nullish or missing one.
+            let c = m.calls[call as usize].clone();
+            let vals = all_arg_values(m, call);
+            let to = to_object(m, vals, call);
+            m.edge(to, c.ret);
             let o = site_tmpl(m, call, "Object()");
             ret_tok(m, call, o);
         }

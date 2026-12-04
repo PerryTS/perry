@@ -269,6 +269,37 @@ pub(crate) fn to_object(m: &mut Model, v: NodeId, call: CallId) -> NodeId {
     to
 }
 
+/// `Object(value)` / `new Object(value)` with Object itself as NewTarget
+/// (ECMA-262 20.1.1.1): for `undefined` or `null`, or no argument, a new
+/// ordinary object (`OrdinaryObjectCreate(%Object.prototype%)`, the
+/// `Object()` template); for any other value ToObject(value) (7.1.18): the
+/// object itself, or a wrapper of the primitive's kind (`to_object`). With
+/// spread arguments the first argument is not one node: `None`.
+pub(crate) fn object_ctor_result(m: &mut Model, call: CallId) -> Option<()> {
+    let c = m.calls[call as usize].clone();
+    if !c.spread.is_empty() {
+        return None;
+    }
+    let ordinary = site_tmpl(m, call, "Object()");
+    let Some(&v) = c.args.first() else {
+        m.add_tok(c.ret, ordinary);
+        return Some(());
+    };
+    let to = to_object(m, v, call);
+    m.edge(to, c.ret);
+    let o = m.node_l("object-ctor-ordinary");
+    m.add_tok(o, ordinary);
+    m.cons(
+        v,
+        Cons::Guard {
+            test: crate::model::guard::NULLISH,
+            from: o,
+            dst: c.ret,
+        },
+    );
+    Some(())
+}
+
 /// `to` ⊇ ToObject(`v`) (ECMA-262 7.1.18): `v`'s objects as they are
 /// (`Cons::Objects`), and for each primitive kind `v` may hold the wrapper
 /// of that kind (`wrappers`: token and the node holding it, in the order
