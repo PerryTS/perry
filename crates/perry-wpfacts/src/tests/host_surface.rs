@@ -716,38 +716,61 @@ fn declared_reference_test_observes_only_a_possible_match() {
 fn declared_reference_test_joins_both_outcomes_for_one_closure_site() {
     check_declared_reference_test(r#"
         const marks = { matched: 1, missed: 2 };
-        function make(value) {
-            return function fromOneSite() { return value; };
+        const callbacks = [];
+        for (let i = 0; i !== 2; i++) {
+            callbacks.push(function fromOneSite() { return i; });
         }
-        const listener = make(0);
-        const different = make(1);
-        const input = {
-            listener, different,
-            set yes(x) { marks.matched; },
-            set no(x) { marks.missed; },
-        };
-        const result = console.error(input, listener) as any;
-        result.comparisonMark;
+        const listener = callbacks[0];
+        const different = callbacks[1];
+        if (typeof listener === "function" && typeof different === "function") {
+            listener.firstClosure;
+            different.secondClosure;
+            const input = {
+                listener, different,
+                set yes(x) { marks.matched; },
+                set no(x) { marks.missed; },
+            };
+            const result = console.error(input, listener) as any;
+            result.comparisonMark;
+        }
     "#, true);
 }
 
 fn check_declared_reference_test(source: &str, same_site: bool) {
     let effects = perry_runtime_manifest::realm_source::effects::parse_text(r#"{
-        same_object(field(arg(0), listener), arg(1));
-        when(local(0), true, { stores(arg(1) -> field(arg(0), yes)); });
-        same_object(field(arg(0), different), arg(1));
-        when(local(1), true, { stores(arg(1) -> field(arg(0), no)); });
-        returns(local(1))
+        get_once(field(arg(0), different));
+        bind(arg(1));
+        choose({
+            when(local(0), callable, {
+                when(local(1), callable, {
+                    same_object(local(0), local(1));
+                    when(local(2), true, { stores(local(1) -> field(arg(0), yes)); });
+                    when(local(2), false, { stores(local(1) -> field(arg(0), no)); });
+                    yield(local(2));
+                });
+            });
+        });
+        returns(local(2))
     }"#).unwrap();
     let manifest = T_DOM.replace(
         r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, &effects,
     );
     let host = crate::host::load(&[("match.json", &manifest)], "macos").unwrap();
     let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+    if same_site {
+        let first = site(&facts, "firstClosure");
+        let second = site(&facts, "secondClosure");
+        assert!(!first.top && !second.top, "{first:?} {second:?}");
+        // An indexed load can include undefined. The two callable arms
+        // remove that alternative before comparing the two site tokens.
+        assert_eq!((first.receiver_prims | second.receiver_prims) & !crate::model::prim::UNDEF, 0);
+        assert_eq!(first.receiver_values.len(), 1, "{first:?}");
+        assert_eq!(first.receiver_values, second.receiver_values);
+    }
     let reached = ["matched", "missed"].map(|key| facts.sites.iter().any(|site|
         site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
     ));
-    assert_eq!(reached, [true, same_site]);
+    assert_eq!(reached, [same_site, true]);
     let comparison = site(&facts, "comparisonMark");
     assert!(!comparison.top, "{comparison:?}");
     assert!(comparison.receiver_values.is_empty(), "{comparison:?}");
