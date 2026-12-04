@@ -190,12 +190,16 @@ const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
     ),
     (
         "js_runtime_install_intl_namespace",
-        &["default", "intl-namespace"],
+        &["default", "intl-full-data", "intl-namespace"],
     ),
     ("js_runtime_install_temporal", &["default", "temporal"]),
     (
         "js_runtime_install_intl_datetime",
-        &["default", "intl-datetime"],
+        &["default", "intl-datetime", "intl-full-data"],
+    ),
+    (
+        "js_runtime_install_intl_display_names",
+        &["default", "intl-display-names", "intl-full-data"],
     ),
     (
         "js_runtime_install_regex_engine",

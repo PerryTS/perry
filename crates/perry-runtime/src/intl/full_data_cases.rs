@@ -8,7 +8,12 @@
 //! the result exactly like the repro (`vis`, JSON.stringify), so a line passes
 //! only if Perry prints what V8 prints.
 //!
-//! `full_data_cases.txt` holds the curated cases every build must pass. The
+//! `full_data_cases.txt` holds the curated cases every build must pass, except
+//! lines starting with `!`: known differences where Perry follows Node, the
+//! shipped default's oracle, instead of Electron. Chromium trims ICU data that
+//! Node keeps, so Electron's `DisplayNames` has no name for currency XXX and
+//! prints the code where Node prints `Unknown Currency`. A `!` row holds only
+//! the differing input, so the rest of Electron's row stays checked. The
 //! complete Electron reference (`out/js-semantics-intl-full-electron-20261101-1/
 //! electron-lines.txt`, ~5,700 lines) runs through the ignored
 //! `electron_reference_report` test with `INTL_FULL_REFERENCE=<path>`.
@@ -340,7 +345,7 @@ pub(super) fn parse_line(line: &str) -> Option<(&str, &str, &str, &str, &str, &s
 pub(super) fn run_lines(text: &str) -> (usize, Vec<String>) {
     let mut passed = 0;
     let mut failures = Vec::new();
-    for line in text.lines() {
+    for line in text.lines().filter(|line| !line.starts_with('!')) {
         let Some((kind, locale, options, method, args, expected)) = parse_line(line) else {
             continue;
         };

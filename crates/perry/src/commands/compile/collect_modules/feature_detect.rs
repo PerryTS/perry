@@ -1232,14 +1232,19 @@ fn detect_optional_feature_usage_with_capabilities(
     // Detect `String.prototype.normalize` / `localeCompare` / `Intl.Collator`
     // (all need `unicode-normalization`, ~113 KB) and `Intl.Segmenter` (gates
     // `unicode-segmentation`, ~73 KB).
-    // `normalize` and `Segmenter` lower to nodes carrying the name as a
-    // `property`, so those use the exact `property: "<name>"` token.
+    // `normalize` lowers to a node carrying the name as a `property`.
+    // `Segmenter` and `DisplayNames` match the quoted name anywhere, so a
+    // computed key (`Intl[k]`, `Reflect.get(Intl, "DisplayNames")`) or a
+    // destructured binding selects the install too.
     {
         if debug_hir_uses_string_normalization(&hir_debug) {
             ctx.uses_string_normalize = true;
         }
-        if hir_debug.contains("property: \"Segmenter\"") {
+        if hir_debug.contains("\"Segmenter\"") {
             ctx.uses_intl_segmenter = true;
+        }
+        if hir_debug.contains("\"DisplayNames\"") {
+            ctx.uses_intl_display_names = true;
         }
         // `Intl.*` namespace surface (~219 KB). Every `Intl.X` access lowers
         // with `Intl` as a property/identifier token, and the locale-aware
@@ -1868,6 +1873,25 @@ class C {
         ));
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
+    #[test]
+    fn intl_display_names_and_segmenter_gates_cover_computed_keys() {
+        for source in [
+            "const k = 'DisplayNames'; console.log(new (Intl as any)[k](['en'], { type: 'region' }).of('US'));\n",
+            "const C = Reflect.get(Intl, 'DisplayNames'); console.log(new C(['en'], { type: 'region' }).of('US'));\n",
+            "const { DisplayNames } = Intl; console.log(new DisplayNames(['en'], { type: 'region' }).of('US'));\n",
+            // Deliberate over-approximation: the name alone selects the data.
+            "console.log('DisplayNames');\n",
+        ] {
+            assert!(detect_for_source(source).uses_intl_display_names, "{source}");
+        }
+        let ctx =
+            detect_for_source("const k = 'Segmenter'; console.log(typeof (Intl as any)[k]);\n");
+        assert!(ctx.uses_intl_segmenter);
+        let ctx = detect_for_source("console.log(new Intl.NumberFormat('en').format(1));\n");
+        assert!(!ctx.uses_intl_display_names && !ctx.uses_intl_segmenter);
+    }
+
     /// Same corpus for every gate: a class-body-only use of another token-grep
     /// gate that used to scan init+functions only.
     #[cfg(not(feature = "native-frontend-host"))]
@@ -2123,6 +2147,7 @@ class C {
                 ("uses_url", ctx.uses_url),
                 ("uses_string_normalize", ctx.uses_string_normalize),
                 ("uses_intl_segmenter", ctx.uses_intl_segmenter),
+                ("uses_intl_display_names", ctx.uses_intl_display_names),
                 ("uses_intl_namespace", ctx.uses_intl_namespace),
                 ("uses_global_math", ctx.uses_global_math),
                 ("uses_global_json", ctx.uses_global_json),
