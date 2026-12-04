@@ -1587,7 +1587,9 @@ impl WasmModuleEmitter {
                     js(len)
                 )
             ),
-            ("arrayRecordIndex", [value]) => js(value),
+            // The cursor; an array pattern's pull also names its literal position, which
+            // only the analyses read.
+            ("arrayRecordIndex", [value, ..]) => js(value),
             // `(source, payload := ..., source := undefined)`: the payload write is the
             // value, and the clear runs after it.
             ("arrayRecordPayload", [_source, payload, clear]) => {

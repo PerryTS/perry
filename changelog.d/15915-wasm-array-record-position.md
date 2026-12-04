@@ -1,0 +1,1 @@
+`--target web`: an array pattern over a value that is not an array literal (`for (const [k, v] of pairs)`, `const [a, b] = await Promise.all(...)`) binds its elements again; synchronous code read `undefined` and an async body threw "arrayRecordIndex is not supported".
