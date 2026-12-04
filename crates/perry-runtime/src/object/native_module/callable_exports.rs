@@ -525,6 +525,16 @@ extern "C" fn buffer_prototype_method_thunk(
             "The \"this\" argument must be an instance of Buffer or Uint8Array.",
         );
     }
+    // The search methods keep `Buffer.prototype`'s arguments on a plain
+    // `Uint8Array` receiver too.
+    if matches!(*method, "indexOf" | "lastIndexOf" | "includes") {
+        let args = if args.is_null() || argc == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(args, argc) }
+        };
+        return unsafe { crate::object::buffer_dispatch::node_buffer_search(addr, method, args) };
+    }
     unsafe {
         crate::object::buffer_dispatch::dispatch_builtin_buffer_method(addr, method, args, argc)
     }
