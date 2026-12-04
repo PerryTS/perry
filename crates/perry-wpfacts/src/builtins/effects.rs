@@ -391,6 +391,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             slot(callee) || operand(this) || args.iter().any(operand)
         }
         RealmEffect::Stores { src, dst, .. } => operand(src) || slot(dst),
+        RealmEffect::SetsProto { obj, proto } => slot(obj) || slot(proto),
         RealmEffect::Escapes(s)
         | RealmEffect::AsyncResource(s)
         | RealmEffect::Identity(s)
@@ -739,6 +740,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                 slot(callee) && operand(this) && args.iter().all(operand)
             }
             RealmEffect::Stores { src, dst, .. } => operand(src) && slot(dst),
+            RealmEffect::SetsProto { obj, proto } => slot(obj) && slot(proto),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh => true,
             // Bytes into a byte view's backing store: no value flows.
             RealmEffect::StoresBytes(s) => slot(s),
@@ -1920,6 +1922,15 @@ fn run_some(
                 crate::host::format::util_format(m, call, entry.name, *rest);
             }
             RealmEffect::StoresFresh => {}
+            // E6: the values of `proto` become the [[Prototype]] of the
+            // objects of `obj` (`util.inherits`: Object.setPrototypeOf(
+            // ctor.prototype, superCtor.prototype)).
+            RealmEffect::SetsProto { obj, proto } => {
+                if let (Some(o), Some(p)) = (run.node(m, obj), run.node(m, proto)) {
+                    let reason = m.reason(&format!("{} sets a prototype", entry.name));
+                    super::object_statics::set_prototype_of(m, o, p, reason);
+                }
+            }
             // A byte copy into the slot's byte views: an element read of a
             // typed array already carries its element type
             // (`typed_array_elem_prim`, ECMA-262 10.4.5.15) and no [[Set]]

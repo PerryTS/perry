@@ -5,6 +5,7 @@
 //! ```text
 //! effects  := "{" effect (";" effect)* ";"? "}"
 //! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(operand -> slot) | stores(fresh)
+//!           | sets_proto(slot, slot)
 //!           | calls(slot, this = operand, args = [operand, ...][, throws = host])
 //!           | returns(operand) | identity(slot) | open | path(slot)
 //! slot     := this | result | arg(N) | rest(N) | returned(N) | thrown(N) | pool("node:m:what")
@@ -502,10 +503,21 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 ]),
             )
         }
+        // `sets_proto(obj, proto)`: Object.setPrototypeOf(obj, proto).
+        "sets_proto" => {
+            let parts = info::split(inner()?, ",");
+            let [obj, proto] = parts.as_slice() else {
+                return Err("sets_proto(slot, slot) takes the object and its new prototype".into());
+            };
+            tagged(
+                "sets_proto",
+                object(vec![("obj", slot(obj)?), ("proto", slot(proto)?)]),
+            )
+        }
         "returns" => tagged("returns", operand(inner()?)?),
         _ => {
             return Err(format!(
-                "unknown effect `{}` (reads, coerce, calls, stores, returns, identity, open, path)",
+                "unknown effect `{}` (reads, coerce, calls, stores, sets_proto, returns, identity, open, path)",
                 info::text(ts)
             ))
         }

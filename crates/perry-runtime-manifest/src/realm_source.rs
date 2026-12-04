@@ -418,6 +418,9 @@ fn merge_effects(
             .unwrap_or(name.as_str())
             .rsplit_once('.')
             .ok_or_else(|| format!("{at}: not a node module member"))?;
+        // `node:sys` is `node:util` (the runtime's
+        // `normalize_native_module_alias`): its members dispatch under `util`.
+        let module = if module == "sys" { "util" } else { module };
         let calls = format!("{function}(");
         let constructor = entry.get("kind").and_then(Value::string) == Some("constructor");
         let text = arm(module, key)
