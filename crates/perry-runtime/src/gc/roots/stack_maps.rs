@@ -1863,6 +1863,10 @@ mod unwind_contract;
 #[path = "stack_maps_decode_tests.rs"]
 mod decode_tests;
 
+#[cfg(all(test, target_vendor = "apple"))]
+#[path = "stack_maps_own_image_tests.rs"]
+mod own_image_tests;
+
 #[cfg(test)]
 #[path = "stack_maps_rearm_tests.rs"]
 mod rearm_tests;

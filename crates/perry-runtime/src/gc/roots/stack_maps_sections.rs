@@ -20,6 +20,11 @@ use std::ffi::c_void;
 /// 64-bit Mach-O only: this walks `LC_SEGMENT_64` load commands. (The map
 /// itself is pointer-width independent since v6 — its function fields are
 /// 32-bit blob-relative offsets on every target.)
+///
+/// Only the images this runtime copy owns the maps of: its own image, and
+/// images that link no runtime of their own (a provider app dylib, a plugin;
+/// see `crate::own_image`). Another Perry image with its own runtime in the
+/// same process (a page executable and an agent dylib) is that runtime's.
 #[cfg(target_vendor = "apple")]
 pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> {
     crate::snap_funnel!(StackMaps);
@@ -86,10 +91,13 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
     }
 
     let mut sections = Vec::new();
+    let own = crate::own_image::own_image_header();
     unsafe {
         for image_index in 0.._dyld_image_count() {
             let raw_header = _dyld_get_image_header(image_index);
-            if raw_header.is_null() {
+            if raw_header.is_null()
+                || !crate::own_image::runtime_reads_image(raw_header.cast(), own)
+            {
                 continue;
             }
             let header = &*(raw_header.cast::<MachHeader64>());
