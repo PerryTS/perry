@@ -253,6 +253,8 @@ accessor	MessageEvent.prototype	source	MessageEvent.prototype.source.<get>
 accessor	MessagePort	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	MessagePort	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	MessagePort	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	MessagePort.prototype	onmessage	MessagePort.prototype.onmessage.<get>	MessagePort.prototype.onmessage.<set>
+accessor	MessagePort.prototype	onmessageerror	MessagePort.prototype.onmessageerror.<get>	MessagePort.prototype.onmessageerror.<set>
 accessor	Navigator	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Navigator	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	Navigator	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -1309,6 +1311,17 @@ native	%Global%	unescape	unescape
 native	%Global%	valueOf	Object.prototype.valueOf
 native	%IteratorPrototype%	@@iterator	%IteratorPrototype%["@@iterator"]
 native	%MapIteratorPrototype%	next	%MapIteratorPrototype%.next
+native	%NodeEventTarget.prototype%	addListener	%NodeEventTarget.prototype%.addListener
+native	%NodeEventTarget.prototype%	emit	%NodeEventTarget.prototype%.emit
+native	%NodeEventTarget.prototype%	eventNames	%NodeEventTarget.prototype%.eventNames
+native	%NodeEventTarget.prototype%	getMaxListeners	%NodeEventTarget.prototype%.getMaxListeners
+native	%NodeEventTarget.prototype%	listenerCount	%NodeEventTarget.prototype%.listenerCount
+native	%NodeEventTarget.prototype%	off	%NodeEventTarget.prototype%.off
+native	%NodeEventTarget.prototype%	on	%NodeEventTarget.prototype%.on
+native	%NodeEventTarget.prototype%	once	%NodeEventTarget.prototype%.once
+native	%NodeEventTarget.prototype%	removeAllListeners	%NodeEventTarget.prototype%.removeAllListeners
+native	%NodeEventTarget.prototype%	removeListener	%NodeEventTarget.prototype%.removeListener
+native	%NodeEventTarget.prototype%	setMaxListeners	%NodeEventTarget.prototype%.setMaxListeners
 native	%SetIteratorPrototype%	next	%SetIteratorPrototype%.next
 native	%StringIteratorPrototype%	next	%StringIteratorPrototype%.next
 native	%TypedArray%	@@hasInstance	Function.prototype["@@hasInstance"]
@@ -3098,10 +3111,17 @@ native	Set.prototype	add	Set.prototype.add
 native	Set.prototype	clear	Set.prototype.clear
 native	Set.prototype	constructor	Set
 native	Set.prototype	delete	Set.prototype.delete
+native	Set.prototype	difference	Set.prototype.difference
 native	Set.prototype	entries	Set.prototype.entries
 native	Set.prototype	forEach	Set.prototype.forEach
 native	Set.prototype	has	Set.prototype.has
+native	Set.prototype	intersection	Set.prototype.intersection
+native	Set.prototype	isDisjointFrom	Set.prototype.isDisjointFrom
+native	Set.prototype	isSubsetOf	Set.prototype.isSubsetOf
+native	Set.prototype	isSupersetOf	Set.prototype.isSupersetOf
 native	Set.prototype	keys	Set.prototype.keys
+native	Set.prototype	symmetricDifference	Set.prototype.symmetricDifference
+native	Set.prototype	union	Set.prototype.union
 native	Set.prototype	values	Set.prototype.keys
 native	SharedArrayBuffer	@@hasInstance	Function.prototype["@@hasInstance"]
 native	SharedArrayBuffer	__defineGetter__	Object.prototype.__defineGetter__
@@ -6123,15 +6143,22 @@ native	node:process.allowedNodeEnvironmentFlags	add	Set.prototype.add
 native	node:process.allowedNodeEnvironmentFlags	clear	Set.prototype.clear
 native	node:process.allowedNodeEnvironmentFlags	constructor	Set
 native	node:process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
+native	node:process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
 native	node:process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
 native	node:process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
 native	node:process.allowedNodeEnvironmentFlags	has	Set.prototype.has
 native	node:process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
+native	node:process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjointFrom
 native	node:process.allowedNodeEnvironmentFlags	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:process.allowedNodeEnvironmentFlags	isSubsetOf	Set.prototype.isSubsetOf
+native	node:process.allowedNodeEnvironmentFlags	isSupersetOf	Set.prototype.isSupersetOf
 native	node:process.allowedNodeEnvironmentFlags	keys	Set.prototype.keys
 native	node:process.allowedNodeEnvironmentFlags	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:process.allowedNodeEnvironmentFlags	symmetricDifference	Set.prototype.symmetricDifference
 native	node:process.allowedNodeEnvironmentFlags	toLocaleString	Object.prototype.toLocaleString
 native	node:process.allowedNodeEnvironmentFlags	toString	Object.prototype.toString
+native	node:process.allowedNodeEnvironmentFlags	union	Set.prototype.union
 native	node:process.allowedNodeEnvironmentFlags	valueOf	Object.prototype.valueOf
 native	node:process.allowedNodeEnvironmentFlags	values	Set.prototype.keys
 native	node:process.config	__defineGetter__	Object.prototype.__defineGetter__
@@ -9976,15 +10003,22 @@ native	process.allowedNodeEnvironmentFlags	add	Set.prototype.add
 native	process.allowedNodeEnvironmentFlags	clear	Set.prototype.clear
 native	process.allowedNodeEnvironmentFlags	constructor	Set
 native	process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
+native	process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
 native	process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
 native	process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
 native	process.allowedNodeEnvironmentFlags	has	Set.prototype.has
 native	process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
+native	process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
+native	process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjointFrom
 native	process.allowedNodeEnvironmentFlags	isPrototypeOf	Object.prototype.isPrototypeOf
+native	process.allowedNodeEnvironmentFlags	isSubsetOf	Set.prototype.isSubsetOf
+native	process.allowedNodeEnvironmentFlags	isSupersetOf	Set.prototype.isSupersetOf
 native	process.allowedNodeEnvironmentFlags	keys	Set.prototype.keys
 native	process.allowedNodeEnvironmentFlags	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	process.allowedNodeEnvironmentFlags	symmetricDifference	Set.prototype.symmetricDifference
 native	process.allowedNodeEnvironmentFlags	toLocaleString	Object.prototype.toLocaleString
 native	process.allowedNodeEnvironmentFlags	toString	Object.prototype.toString
+native	process.allowedNodeEnvironmentFlags	union	Set.prototype.union
 native	process.allowedNodeEnvironmentFlags	valueOf	Object.prototype.valueOf
 native	process.allowedNodeEnvironmentFlags	values	Set.prototype.keys
 native	process.config	__defineGetter__	Object.prototype.__defineGetter__
