@@ -11,6 +11,41 @@ impl Model {
         prim: u16,
     ) {
         match *c {
+            Cons::DeclaredArm { kind, index, dst } => {
+                use perry_hir::realm_manifest::RealmArmKind::*;
+                let bits = match kind {
+                    Undefined => prim & prim::UNDEF,
+                    Callable => 0,
+                    OtherDefined => prim & !prim::UNDEF,
+                };
+                let mut admits = bits != 0;
+                for &t in toks {
+                    let matches = if t == TOP || self.is_marker(t) {
+                        true
+                    } else {
+                        match kind {
+                            Undefined => false,
+                            Callable => builtins::accessor_callable(self, t),
+                            OtherDefined => !builtins::surely_callable(self, t),
+                        }
+                    };
+                    if matches {
+                        self.add_tok(dst, t);
+                        admits = true;
+                    }
+                }
+                if bits != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], bits, strs);
+                    self.cur_range = saved;
+                }
+                if admits {
+                    if let Some(frame) = self.nodes[n as usize].cons.take_arm(index) {
+                        frame.install(self);
+                    }
+                }
+            }
             Cons::Guard { test, from, dst } => {
                 // The intrinsic buffer constructor a failed `instanceof`
                 // narrows by (`Cons::NotBuffer`): any other value admits.

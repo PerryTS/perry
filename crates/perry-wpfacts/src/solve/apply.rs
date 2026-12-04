@@ -73,7 +73,8 @@ impl Model {
             Cons::StoreOut { .. } | Cons::ContractThis { .. } | Cons::OverrideThis { .. } => {
                 self.apply_store_out(c, toks, prim)
             }
-            Cons::Guard { .. }
+            Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::RecordEntry { .. }
             | Cons::SpreadOther { .. }
             | Cons::SpreadForeign { .. }

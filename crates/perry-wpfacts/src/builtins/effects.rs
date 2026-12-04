@@ -382,6 +382,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
     }
     let operand = |o: &RealmOperand| operand(o, slot, this_tok);
     match e {
+        RealmEffect::When { effects, .. } => effects.iter().any(|e| effect_names(e, slot, this_tok)),
         RealmEffect::GetOnce(s) => slot(s),
         RealmEffect::Reads(ss) => ss.iter().any(slot),
         RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest)) => slot(&RealmSlot {
@@ -430,6 +431,7 @@ fn token_dependent(e: &RealmEffect) -> bool {
         }
     }
     match e {
+        RealmEffect::When { effects, .. } => effects.iter().any(token_dependent),
         RealmEffect::Returns(o) if returns_this(o) => true,
         RealmEffect::Stores { dst, .. }
             if dst.root == RealmSlotRoot::This
@@ -745,6 +747,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
     }
     !effects.is_empty()
         && effects.iter().all(|e| match e {
+            RealmEffect::When { effects, .. } => interpretable(effects),
             RealmEffect::GetOnce(s) => slot(s),
             RealmEffect::Reads(ss) => ss.iter().all(slot),
             RealmEffect::Coerce { slot: s, .. } => slot(s),
@@ -811,6 +814,7 @@ struct Vals {
 
 /// One run of a declaration: native `entry` called with receiver token `t`
 /// (`None`: a construct, which has no receiver).
+#[derive(Clone, Debug)]
 struct Run {
     /// The entry whose declaration runs.
     name: &'static str,
@@ -1998,8 +2002,33 @@ fn run_some(
         need: result_need(&entry.effects, new_target.is_some()),
         new_target,
     };
-    for e in entry.effects.iter().filter(|e| pick(e)) {
+    run_block(m, &mut run, entry.effects.iter().filter(|e| pick(e)));
+}
+
+/// The constraint entry owns the invocation until the bound node admits the arm.
+#[derive(Clone, Debug)]
+pub(crate) struct DeclaredArm {
+    run: Run,
+    effects: &'static [RealmEffect],
+}
+
+impl DeclaredArm {
+    pub(crate) fn install(mut self, m: &mut Model) {
+        run_block(m, &mut self.run, self.effects.iter());
+    }
+}
+
+fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'static RealmEffect>) {
+    let call = run.call;
+    for e in effects {
         match e {
+            RealmEffect::When { local, kind, effects } => {
+                let bound = run.locals[usize::from(*local)];
+                let narrowed = m.node_l("native-arm-value");
+                let mut frame = run.clone();
+                frame.locals[usize::from(*local)] = narrowed;
+                m.declared_arm(bound, *kind, narrowed, DeclaredArm { run: frame, effects });
+            }
             RealmEffect::GetOnce(s) => {
                 let value = run.node(m, s).unwrap_or_else(|| m.node_l("native-get"));
                 run.locals.push(value);
@@ -2029,7 +2058,7 @@ fn run_some(
                 }
             }
             RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest)) => {
-                crate::host::format::util_format(m, call, entry.name, *rest);
+                crate::host::format::util_format(m, call, run.name, *rest);
             }
             RealmEffect::StoresFresh => {}
             // E6: the values of `proto` become the [[Prototype]] of the
@@ -2069,14 +2098,14 @@ fn run_some(
             RealmEffect::Identity(_) => {}
             RealmEffect::AsyncResource(s) => {
                 if let Some(n) = run.node(m, s) {
-                    super::async_resource(m, n, entry.name);
+                    super::async_resource(m, n, run.name);
                 }
             }
             RealmEffect::Escapes(s) => {
                 if let Some(n) = run.node(m, s) {
                     let reason = m.reason(&format!(
                         "{} hands its {} to unknown code",
-                        entry.name,
+                        run.name,
                         slot_text(s)
                     ));
                     m.sink_node(n, reason);
@@ -2084,7 +2113,7 @@ fn run_some(
             }
             RealmEffect::Coerce { slot, protocol: p } => {
                 let v = run.slot(m, slot);
-                let reason = m.reason(&format!("{} coerces its {}", entry.name, slot_text(slot)));
+                let reason = m.reason(&format!("{} coerces its {}", run.name, slot_text(slot)));
                 let proto = protocol(*p);
                 for n in v.nodes {
                     m.cons(
@@ -2294,7 +2323,7 @@ fn run_some(
                 // its `length`); never the value itself.
                 let (key, value) = match st {
                     RealmSlotStep::StrKey => {
-                        let holder = entry.name.rsplit_once('.').map_or("", |(h, _)| h);
+                        let holder = run.name.rsplit_once('.').map_or("", |(h, _)| h);
                         let names: Vec<String> = super::members::realm_entry(holder)
                             .map(|e| {
                                 e.own

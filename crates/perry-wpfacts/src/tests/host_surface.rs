@@ -613,3 +613,31 @@ fn declared_listener_insertion_calls_the_method_on_the_bound_value() {
         assert_eq!(reached, expected);
     }
 }
+
+#[test]
+fn declared_arm_installs_the_setter_only_for_a_matching_bound_value() {
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(r#"{
+        get_once(field(arg(0), value));
+        when(local(0), undefined, { stores(arg(1) -> field(arg(0), slot)); });
+        returns(prim(undefined))
+    }"#).unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, &effects,
+    );
+    for (value, expected) in [("undefined", true), ("[]", false), ("() => 0", false)] {
+        let host = crate::host::load(&[("arm.json", &manifest)], "macos").unwrap();
+        let source = format!(r#"
+            const marks = {{ setterRan: 1 }};
+            const obj = {{
+                value: {value},
+                set slot(ignored) {{ marks.setterRan; }}
+            }};
+            console.error(obj, 42);
+        "#);
+        let facts = facts_with(&source, FactsConfig { host: Some(host), ..Default::default() });
+        assert!(facts.body_reach.complete);
+        let ran = facts.sites.iter().any(|site| site.key == "setterRan"
+            && !site.receivers.is_empty() && site.verdict != Verdict::Dead);
+        assert_eq!(ran, expected, "{value}");
+    }
+}

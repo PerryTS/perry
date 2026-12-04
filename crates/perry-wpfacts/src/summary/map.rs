@@ -40,6 +40,9 @@ pub fn map_cons(
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
         Identity { route } => Identity { route },
+        // A solve-time declaration never enters a body template (gen_kind).
+        // cons_fields still visits its narrowed result when indexing the graph.
+        DeclaredArm { index, kind, dst } => DeclaredArm { index, kind, dst: n(dst) },
         Detached => Detached,
         HasProp { key, idx, dst } => HasProp {
             key,

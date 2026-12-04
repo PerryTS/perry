@@ -172,7 +172,7 @@ fn slice(
         for &y in node.succ.iter() {
             add(y, &mut d, &mut work);
         }
-        for c in &node.cons {
+        for c in node.cons.iter() {
             if dead_arm(x, c).is_some() {
                 continue;
             }

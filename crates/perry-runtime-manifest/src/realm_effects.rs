@@ -433,6 +433,22 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             }
             tagged("reads", Value::Array(read))
         }
+        "when" => {
+            let parts = info::split(inner()?, ",");
+            let [bound, kind, body] = parts.as_slice() else {
+                return Err("when(local(N), kind, { effects }) takes three parts".into());
+            };
+            let ("local", n) = call(bound)? else { return Err("when needs a bound local".into()); };
+            let kind = info::text(kind);
+            if !matches!(kind.as_str(), "undefined" | "callable" | "other_defined") {
+                return Err(format!("unknown when kind {kind}"));
+            }
+            tagged("when", object(vec![
+                ("local", index("local", n)?),
+                ("kind", Value::String(kind)),
+                ("effects", parse(body)?),
+            ]))
+        }
         "get_once" => tagged("get_once", slot(inner()?)?),
         "escapes" => tagged("escapes", slot(inner()?)?),
         "identity" => tagged("identity", slot(inner()?)?),

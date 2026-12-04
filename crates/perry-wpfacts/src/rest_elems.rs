@@ -445,7 +445,7 @@ pub(crate) fn admit(
     // The use record (module docs).
     for (n, node) in m.nodes.iter().enumerate() {
         let n = n as NodeId;
-        for c in &node.cons {
+        for c in node.cons.iter() {
             if let Some(o) = object_use(m, c).filter(|o| !fill_recvs.contains(o)) {
                 let hit = held(m, o, &cand, &mut buf);
                 refuse(&mut cand, hit, c.kind_name());

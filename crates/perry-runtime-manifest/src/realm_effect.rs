@@ -414,12 +414,23 @@ pub enum RealmFormatArgs {
     Rest(u8),
 }
 
+/// The disjoint alternatives of a bound value tested for undefined and IsCallable.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum RealmArmKind {
+    Undefined,
+    Callable,
+    OtherDefined,
+}
+
 /// The verbs.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RealmEffect {
     /// Bind one property read, reused through local(N) in this invocation.
     GetOnce(RealmSlot),
+    /// On a matching value of local(N), evaluate the nested effects with that binding narrowed.
+    When { local: u8, kind: RealmArmKind, effects: Cow<'static, [RealmEffect]> },
     /// Reads properties of the slots (ordinary [[Get]], [[HasProperty]]),
     /// which may run the program's getters and Proxy traps on them; retains
     /// nothing and calls no function-valued slot as a callback.
@@ -859,6 +870,7 @@ fn host_forms(
             Err(format!("{at}: util_format is a host-surface form"))
         }
         RealmEffect::UtilFormat(_) => Ok(()),
+        RealmEffect::When { effects, .. } => host_forms(at, effects, host),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } | RealmEffect::GetOnce(s) => slot(s),
         RealmEffect::Calls { callee, this, args, .. } => {
@@ -924,8 +936,10 @@ pub fn validate_realm_wide<'a>(
     for (at, effects) in decls {
         let mut slots: Vec<&RealmSlot> = Vec::new();
         let mut ints: Vec<&RealmOperand> = Vec::new();
-        for e in effects {
+        let mut pending = effects.iter().collect::<Vec<_>>();
+        while let Some(e) = pending.pop() {
             match e {
+                RealmEffect::When { effects, .. } => pending.extend(effects.iter()),
                 RealmEffect::Stores { src, dst, .. } => {
                     operand(src, &mut slots, &mut ints);
                     if let RealmSlotRoot::Pool(PoolName(p)) = dst.root {
@@ -995,16 +1009,34 @@ fn effect_shapes(
     effects: &[RealmEffect],
     names: &dyn Fn(&str) -> bool,
 ) -> Result<(), String> {
+    let mut literals = Vec::new();
+    effect_block(at, effects, names, 0, 0, &mut literals)?;
+    literals.sort_unstable();
+    if literals.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(format!("{at}: two array literals have the same declaration site"));
+    }
+    Ok(())
+}
+
+fn effect_block(
+    at: &str,
+    effects: &[RealmEffect],
+    names: &dyn Fn(&str) -> bool,
+    bound: usize,
+    prior_calls: usize,
+    literals: &mut Vec<usize>,
+) -> Result<(), String> {
     if effects.len() > 1 && effects.iter().any(|e| matches!(e, RealmEffect::Open)) {
         return Err(format!(
             "{at}: `open` cannot be combined with other effects"
         ));
     }
-    let calls = effects
+    let calls = prior_calls + effects
         .iter()
         .filter(|e| matches!(e, RealmEffect::Calls { .. }))
         .count();
-    let locals = std::cell::Cell::new(0usize);
+    let locals = std::cell::Cell::new(bound);
+    let mut preceding_calls = prior_calls;
     let value = |slot: &RealmSlot| match slot.root {
         RealmSlotRoot::Local(i) if usize::from(i) >= locals.get() => Err(format!("{at}: local({i}) has no preceding get_once")),
         RealmSlotRoot::Native(RealmName(n)) if !names(n) => {
@@ -1080,7 +1112,6 @@ fn effect_shapes(
             RealmOperand::Spread(slot) => out.push(slot),
         }
     }
-    let mut literals = Vec::new();
     let operand = |o: &RealmOperand, literals: &mut Vec<usize>| {
         o.validate(at, names)?;
         let mut slots = Vec::new();
@@ -1096,6 +1127,15 @@ fn effect_shapes(
             _ => not_result(s),
         };
         match effect {
+            RealmEffect::When { local, effects: arm, .. } => {
+                if usize::from(*local) >= locals.get() {
+                    return Err(format!("{at}: when requires a preceding get_once for local({local})"));
+                }
+                if arm.is_empty() || arm.iter().any(|e| matches!(e, RealmEffect::Open | RealmEffect::Returns(_))) {
+                    return Err(format!("{at}: a when arm must declare executable effects"));
+                }
+                effect_block(at, arm, names, locals.get(), preceding_calls, literals)?;
+            }
             RealmEffect::GetOnce(s) => {
                 if !matches!(s.steps.last(), Some(RealmSlotStep::Field(_) | RealmSlotStep::FieldArg(_) | RealmSlotStep::FieldSymbol(_))) {
                     return Err(format!("{at}: get_once requires a property read"));
@@ -1112,6 +1152,7 @@ fn effect_shapes(
             // A call's result may be coerced (sort: ToNumber of the comparator's result).
             RealmEffect::Coerce { slot, .. } => value(slot)?,
             RealmEffect::Calls { callee, this, args, if_callable, construct, .. } => {
+                preceding_calls += 1;
                 if *construct && (if_callable.is_some()
                     || !matches!(this, RealmOperand::Prim(p) if **p == [RealmPrim::Undefined]))
                 {
@@ -1149,7 +1190,7 @@ fn effect_shapes(
                     RealmOperand::Slot(s) if later && s.root == RealmSlotRoot::Result => {
                         s.validate(at)?
                     }
-                    _ => operand(this, &mut literals)?,
+                    _ => operand(this, literals)?,
                 }
 
                 // A callback may be handed the result or what it holds
@@ -1173,7 +1214,7 @@ fn effect_shapes(
                 args.iter().try_for_each(|a| {
                     a.validate(at, names)?;
                     let mut slots = Vec::new();
-                    inputs(a, &mut slots, &mut literals);
+                    inputs(a, &mut slots, literals);
                     slots.into_iter().try_for_each(|s| match s.root {
                         RealmSlotRoot::Result => s.validate(at),
                         _ => value(s),
@@ -1189,7 +1230,7 @@ fn effect_shapes(
                 // same path returns again).
                 match src {
                     RealmOperand::Slot(s) if s.root == RealmSlotRoot::Result && s.steps.is_empty() => s.validate(at)?,
-                    other => operand(other, &mut literals)?,
+                    other => operand(other, literals)?,
                 }
                 // Into the object an earlier `constructs` (or call) made
                 // (the parser's [[Set]]s on node's constructed request).
@@ -1228,7 +1269,7 @@ fn effect_shapes(
                     ));
                 }
             }
-            RealmEffect::Returns(value) | RealmEffect::Throws(value) => operand(value, &mut literals)?,
+            RealmEffect::Returns(value) | RealmEffect::Throws(value) => operand(value, literals)?,
             RealmEffect::Escapes(slot) => not_result(slot)?,
             RealmEffect::StoresBytes(slot) => not_result(slot)?,
             // A constructor can compare a field of the object it is building.
@@ -1245,10 +1286,6 @@ fn effect_shapes(
             RealmEffect::AsyncResource(slot) => slot.validate(at)?,
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
-    }
-    literals.sort_unstable();
-    if literals.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(format!("{at}: two array literals have the same declaration site"));
     }
     Ok(())
 }
@@ -1410,6 +1447,10 @@ pub mod emit {
             effects
                 .iter()
                 .map(|e| match e {
+                    RealmEffect::When { local, kind, effects: arm } => format!(
+                        "{p}RealmEffect::When {{ local: {local}, kind: {p}RealmArmKind::{kind:?}, effects: std::borrow::Cow::Borrowed({}) }}",
+                        self::effects(p, arm)
+                    ),
                     RealmEffect::GetOnce(s) => format!("{p}RealmEffect::GetOnce({})", slot(p, s)),
                     RealmEffect::Reads(slots) =>
                         format!("{p}RealmEffect::Reads({})", list(slots, |s| slot(p, s))),

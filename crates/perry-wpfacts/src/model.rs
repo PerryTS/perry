@@ -1672,6 +1672,8 @@ pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "val
 pub const INSPECT_CUSTOM_METHOD: &str = "__perry_inspect_custom__";
 
 mod cons;
+mod node_constraints;
+pub use node_constraints::NodeConstraints;
 pub use cons::*;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
@@ -1726,7 +1728,7 @@ pub struct Node {
     /// `strs` grew since the node was last popped.
     pub dstrs: bool,
     pub succ: Vec<NodeId>,
-    pub cons: Vec<Cons>,
+    pub cons: NodeConstraints,
     pub in_wl: bool,
     /// A delivery left out a marker that reads as ⊤ here (DECISIONS 42):
     /// this node no longer holds every value of its sources, so it never

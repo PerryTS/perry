@@ -47,6 +47,7 @@ impl Model {
             Cons::IndexHoleIn { key } => format!("IndexHoleIn {key}"),
             Cons::IndexKept => format!("IndexKept"),
             Cons::Identity { route } => format!("Identity route={}", route.name()),
+            Cons::DeclaredArm { index, kind, dst } => format!("DeclaredArm {index} {kind:?} {dst}"),
             Cons::Detached => format!("Detached"),
             Cons::HasProp { key, idx, dst } => {
                 format!("HasProp key={:?} idx={idx} dst={dst}", self.packet_key(key))

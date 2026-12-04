@@ -864,7 +864,7 @@ impl Model {
             if self.nodes[n].obs {
                 continue;
             }
-            for c in &self.nodes[n].cons {
+            for c in self.nodes[n].cons.iter() {
                 if let Cons::Call { call } = *c {
                     if (call as usize) < self.sum.n_prog && !self.sum.templates.contains(&call) {
                         self.sum.site_calls.insert(call);

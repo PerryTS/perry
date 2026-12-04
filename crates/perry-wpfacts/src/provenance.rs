@@ -1069,7 +1069,7 @@ impl Model {
         let mut callee: crate::pts::FxHashMap<u32, Vec<(NodeId, &'static str)>> =
             Default::default();
         for (n, node) in self.nodes.iter().enumerate() {
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 if let Some(k) = cons_call(c) {
                     callee
                         .entry(k)

@@ -119,7 +119,8 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         // numeric part is a copy into the sum's Number half.
         Cons::Plus { num, .. } => Use::To(num),
         Cons::Guard { from, dst, .. } => Use::Between(from, dst),
-        Cons::Defined { dst }
+        Cons::DeclaredArm { dst, .. }
+        | Cons::Defined { dst }
         | Cons::NotNullish { dst }
         | Cons::FieldTruthy { dst, .. }
         | Cons::Fulfil { dst }
@@ -455,7 +456,7 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
         if nd.param || nd.result {
             known.push(i as NodeId);
         }
-        for c in &nd.cons {
+        for c in nd.cons.iter() {
             match c {
                 Cons::RetInto { .. } => known.push(i as NodeId),
                 Cons::Plus { num, .. } => known.push(*num),
@@ -515,7 +516,7 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
             for &d in &node.succ {
                 f(src, d);
             }
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 match classify(m, src, c) {
                     Use::Absorb => {}
                     Use::Observe => seed[src as usize] = true,

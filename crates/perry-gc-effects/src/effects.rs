@@ -171,6 +171,7 @@ fn fresh(o: &RealmOperand) -> bool {
 
 fn runs_code(e: &RealmEffect) -> bool {
     match e {
+        RealmEffect::When { effects, .. } => effects.iter().any(runs_code),
         RealmEffect::Calls { .. }
         | RealmEffect::UtilFormat(_)
         | RealmEffect::Coerce { .. }
@@ -192,6 +193,7 @@ fn runs_code(e: &RealmEffect) -> bool {
 
 fn keeps(e: &RealmEffect) -> bool {
     match e {
+        RealmEffect::When { effects, .. } => effects.iter().any(keeps),
         RealmEffect::Stores { .. }
         | RealmEffect::SetsProto { .. }
         | RealmEffect::StoresFresh

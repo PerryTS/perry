@@ -61,7 +61,7 @@ pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
 pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
 };
-pub(crate) use effects::internal_atom;
+pub(crate) use effects::{internal_atom, DeclaredArm};
 pub(crate) use call_effects::host_events::{
     host_report_readers, process_worker_event, worker_slot_atom,
 };

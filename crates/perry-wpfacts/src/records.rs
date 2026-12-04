@@ -283,6 +283,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
  | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
+        | Cons::DeclaredArm { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }
         | Cons::Defined { .. }
@@ -826,7 +827,7 @@ impl<'a, 'g> Scan<'a, 'g> {
             if m.labels[n].starts_with("RAISE") {
                 regions.insert(n as NodeId);
             }
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 if let Cons::Raise { region } | Cons::HandRaise { region } = c {
                     regions.insert(*region);
                 }
@@ -966,7 +967,7 @@ impl<'a, 'g> Scan<'a, 'g> {
         let mut format_arguments = FxHashSet::default();
         let mut mcall_recv: FxHashMap<CallId, NodeId> = FxHashMap::default();
         for (n, node) in m.nodes.iter().enumerate() {
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 match c {
                     Cons::ConsoleFormat { agg, .. } => {
                         format_arguments.insert(*agg);
@@ -1595,7 +1596,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                     if why.is_none() {
                         let birth = self.ctor_this.get(&n).copied();
                         for &tm in &recs {
-                            for c in &node.cons {
+                            for c in node.cons.iter() {
                                 if birth == Some(tm) {
                                     if let Cons::Store {
                                         key: Key::Named(a), ..
@@ -1753,7 +1754,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                     }
                 }
                 if why.is_none() {
-                    for c in &node.cons {
+                    for c in node.cons.iter() {
                         match array_use(c, m) {
                             Use::Allowed => {}
                             Use::TypedCall(call) => {
@@ -1961,7 +1962,7 @@ impl<'a, 'g> Scan<'a, 'g> {
         if self.ret_of.contains_key(&n) {
             return reject("retain");
         }
-        for c in &m.nodes[n as usize].cons {
+        for c in m.nodes[n as usize].cons.iter() {
             let use_kind = match c {
                 Cons::Identity { .. } => "identity",
                 Cons::Load { .. }

@@ -130,6 +130,8 @@ pub struct SameCopy {
 /// Complex constraints, attached to the node whose new tokens trigger them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cons {
+    /// A declaration arm at this index in the bound node's constraint store.
+    DeclaredArm { index: u32, kind: perry_hir::realm_manifest::RealmArmKind, dst: NodeId },
     /// The program observes the identity of every object the node holds
     /// (`route`). No flow and no effect on the solve: a fact the value-record
     /// derive reads (R4). Generated only under
@@ -1432,6 +1434,7 @@ impl Cons {
             Cons::RequireSpec { .. } => "requirespec",
             Cons::ImportSpec { .. } => "importspec",
             Cons::TopIfTop { .. } => "topiftop",
+            Cons::DeclaredArm { .. } => "declaredarm",
             Cons::Guard { .. } => "guard",
             Cons::Defined { .. } => "defined",
             Cons::NotNullish { .. } => "notnullish",
@@ -1576,7 +1579,8 @@ impl Cons {
             // No internal method of the Proxy runs: it is an object with no internal
             // slots and no own fields, and the ordinary rule decides (`proxy_apply`'s
             // value arms: tests of the value, value relays, String folds).
-            Cons::Guard { .. }
+            Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }
             | Cons::NotUndefined { .. }

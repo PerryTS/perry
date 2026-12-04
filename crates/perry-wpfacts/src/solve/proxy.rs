@@ -2198,7 +2198,8 @@ impl Model {
             // ToObject of an object (7.1.18). None runs a trap: the Proxy is
             // an object token there like any other, and the ordinary rule
             // decides.
-            Cons::Guard { .. }
+            Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }
             | Cons::NotUndefined { .. }

@@ -549,6 +549,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     }
     for e in effects {
         match e {
+            RealmEffect::When { effects, .. } => qualify_effects(effects.to_mut(), q),
             RealmEffect::Reads(slots) => slots.to_mut().iter_mut().for_each(|s| slot(s, q)),
             RealmEffect::GetOnce(s)
             | RealmEffect::Coerce { slot: s, .. }

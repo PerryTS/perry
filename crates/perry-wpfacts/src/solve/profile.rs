@@ -116,7 +116,7 @@ impl Model {
         for (w, n) in ns.into_iter().take(20) {
             let node = &self.nodes[n as usize];
             let mut kinds: crate::pts::FxHashMap<&'static str, u32> = Default::default();
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 *kinds.entry(c.kind_name()).or_default() += 1;
             }
             let mut kinds: Vec<_> = kinds.into_iter().collect();
@@ -260,7 +260,7 @@ impl Model {
             };
             let mut rules = Vec::new();
             for &h in &hosts {
-                for c in &self.nodes[h as usize].cons {
+                for c in self.nodes[h as usize].cons.iter() {
                     if let Cons::FieldTruthy { key, test, dst } = *c {
                         if dst == n {
                             rules.push(format!(
