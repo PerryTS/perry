@@ -1,0 +1,1 @@
+A plain `Uint8Array` (or a subclass instance) answers `indexOf` / `lastIndexOf` / `includes` with `%TypedArray%.prototype`'s comparison: a string, an out-of-range or a fractional number matches no element (`new Uint8Array([49]).indexOf("1")` is -1, `indexOf(257)` no longer matches 1), and `includes` uses SameValueZero. A Node `Buffer` keeps Node's rules.

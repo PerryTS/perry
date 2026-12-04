@@ -1184,28 +1184,21 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
                 i32_num(crate::buffer::js_buffer_compare(buf_ptr, other))
             }
         }
+        // A plain `Uint8Array` (or a subclass instance) has
+        // `%TypedArray%.prototype`'s search methods: only a Number equal to an
+        // element matches, and the `fromIndex` is ToIntegerOrInfinity.
+        "indexOf" | "lastIndexOf" | "includes" if !crate::buffer::is_node_buffer(addr) => {
+            crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(
+                addr,
+                method_name,
+                args,
+            )
+            .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
+        }
         "indexOf" | "lastIndexOf" | "includes" => {
             let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
             let last = method_name == "lastIndexOf";
-            let (start, enc) = if crate::buffer::is_node_buffer(addr) {
-                node_buffer_search_args(args, len, last)
-            } else {
-                // `%TypedArray%.prototype` search methods: ToIntegerOrInfinity,
-                // so a NaN `fromIndex` is 0.
-                let start = if args.len() >= 2 {
-                    arg_i32(1)
-                } else if last {
-                    len - 1
-                } else {
-                    0
-                };
-                let enc = if args.len() >= 3 {
-                    crate::buffer::js_encoding_tag_from_value(args[2])
-                } else {
-                    0
-                };
-                (start, enc)
-            };
+            let (start, enc) = node_buffer_search_args(args, len, last);
             match method_name {
                 "indexOf" => i32_num(crate::buffer::js_buffer_index_of_enc(
                     buf_f64,
