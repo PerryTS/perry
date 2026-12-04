@@ -706,6 +706,8 @@ fn idle_close_keeps_its_owned_async_resource_until_the_late_listener_runs() {
     let _serial = crate::test_serial();
     std::thread::spawn(|| {
         let agent = perry_runtime::agent::enter_worker_agent();
+        // An async_hooks import installs the provider dispatch in a compiled program.
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
         CLOSES.with(|count| count.set(0));
         let scope = TransientRootScope::enter();
         let owner = scope.root_nanbox(socket::new_socket(io::ROUTE, p::undefined()));
