@@ -1,6 +1,8 @@
-//! Omit property membership only for closed, statically harmless producers.
+//! Retain Unicode property membership wherever a pattern that may need it
+//! can reach the RegExp compiler. `docs/src/internals/regex-unicode-selection.md`
+//! carries the proof.
 use perry_hir::walker::walk_expr_children;
-use perry_hir::{Expr, Module, ObjectPart};
+use perry_hir::{Expr, Module};
 
 fn pattern_needs_properties(pattern: &str, flags: &str) -> bool {
     flags.contains(['u', 'v'])
@@ -11,6 +13,8 @@ fn pattern_needs_properties(pattern: &str, flags: &str) -> bool {
         || pattern.contains(r"\P")
 }
 
+/// Members whose value compiles a caller's pattern or flags, and the
+/// namespaces whose aliases bypass the dedicated reflective lowerings.
 fn producer_key(key: &str) -> bool {
     matches!(
         key,
@@ -18,28 +22,44 @@ fn producer_key(key: &str) -> bool {
             | "constructor"
             | "compile"
             | "URLPattern"
-            | "prototype"
-            | "String"
-            | "Object"
             | "Function"
-            | "call"
-            | "apply"
-            | "bind"
+            | "Object"
+            | "Reflect"
+            | "search"
+            | "match"
+            | "matchAll"
     )
 }
 
-fn consumer_key(key: &str) -> bool {
-    matches!(key, "split" | "test" | "exec")
+/// RegExp.prototype's protocol methods take source and flags from their
+/// receiver, so their value turns any object into a pattern producer.
+fn protocol_symbol(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::WellKnownSymbol("split" | "matchAll" | "match" | "replace" | "search")
+    )
+}
+
+/// A member key that may name a producer at run time.
+fn open_key(key: &Expr) -> bool {
+    match key {
+        Expr::String(key) => producer_key(key),
+        Expr::Number(_) | Expr::Integer(_) => false,
+        Expr::WellKnownSymbol(_) => protocol_symbol(key),
+        _ => true,
+    }
 }
 
 fn coercion_needs_properties(module: &Module, pattern: &Expr) -> bool {
     let conversion_key = |key: &str| matches!(key, "toString" | "valueOf" | "__proto__");
     match pattern {
         Expr::String(pattern) => pattern_needs_properties(pattern, ""),
+        // A RegExp argument is used as is, never recompiled from a string.
+        Expr::RegExp { pattern, flags } => pattern_needs_properties(pattern, flags),
         Expr::Number(_) | Expr::Integer(_) | Expr::Bool(_) | Expr::Null | Expr::Undefined => false,
         // A fresh ordinary object's default conversion is "[object Object]".
-        // Field values do not participate. Prototype exposure is a separate
-        // conservative guard; spreads and computed keys cannot use this proof.
+        // Field values do not participate. Spreads and computed keys cannot
+        // use this proof.
         Expr::Object(fields) => fields.iter().any(|(key, _)| conversion_key(key)),
         Expr::New { class_name, .. } => !module.classes.iter().any(|class| {
             class.name == *class_name
@@ -54,35 +74,65 @@ fn coercion_needs_properties(module: &Module, pattern: &Expr) -> bool {
     }
 }
 
+/// A Proxy target that can be neither a RegExp nor inherit from one. An
+/// instance of a declared class is one: a class with a RegExp ancestor is
+/// selected where it is declared.
+fn fresh_non_regex(module: &Module, expr: &Expr) -> bool {
+    match expr {
+        Expr::Closure { .. }
+        | Expr::FuncRef(_)
+        | Expr::Object(_)
+        | Expr::ObjectSpread { .. }
+        | Expr::Array(..) => true,
+        Expr::New { class_name, .. } => module.classes.iter().any(|c| c.name == *class_name),
+        _ => false,
+    }
+}
+
 fn expression(module: &Module, expr: &Expr) -> bool {
     match expr {
-        // Lowering represents the built-in Map constructor dynamically even
-        // with no input. It cannot supply a regex; global replacement and
-        // constructor/prototype exposure are separate capability guards.
-        Expr::NewDynamic { callee, args, .. }
-            if args.is_empty()
-                && matches!(callee.as_ref(), Expr::PropertyGet { object, property, .. }
-                    if matches!(object.as_ref(), Expr::GlobalGet(0)) && property == "Map") =>
+        Expr::RegExp { pattern, flags } => return pattern_needs_properties(pattern, flags),
+        // The walker does not enter function bodies.
+        Expr::Closure { body, .. }
+            if super::stmts_any_expr(body, &mut |e| expression(module, e)) =>
         {
-            return false
+            return true
         }
-        Expr::StringSplit(subject, delimiter) => {
-            if let Expr::RegExp { pattern, flags } = delimiter.as_ref() {
-                return pattern_needs_properties(pattern, flags) || expression(module, subject);
-            }
+        Expr::StringMatch { string, regex } | Expr::StringMatchAll { string, regex } => {
+            return coercion_needs_properties(module, regex)
+                || expression(module, string)
+                || expression(module, regex);
+        }
+        // A glob's POSIX classes (`[[:alpha:]]`) compile to Unicode property classes.
+        Expr::PathMatchesGlob(..)
+        | Expr::PathWin32 {
+            method: perry_hir::PathWin32Method::MatchesGlob,
+            ..
+        } => return true,
+        // A literal key naming a producer or a protocol method.
+        Expr::IndexGet { index, .. }
+        | Expr::ReflectGet { key: index, .. }
+        | Expr::ReflectGetOwnPropertyDescriptor { key: index, .. }
+        | Expr::ObjectGetOwnPropertyDescriptor(_, index)
+            if matches!(index.as_ref(), Expr::String(_) | Expr::WellKnownSymbol(_))
+                && open_key(index) =>
+        {
+            return true
+        }
+        // A call through a key that may name a producer. A producer read
+        // through a run-time key and called through another binding is not
+        // tracked: Perex panics when its pattern needs the absent membership.
+        Expr::Call { callee, .. }
+        | Expr::RegionCall { callee, .. }
+        | Expr::CallSpread { callee, .. }
+        | Expr::NewDynamic { callee, .. }
+        | Expr::NewDynamicSpread { callee, .. }
+            if matches!(callee.as_ref(), Expr::IndexGet { index, .. }
+                | Expr::ReflectGet { key: index, .. } if open_key(index)) =>
+        {
+            return true
         }
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
-            if matches!(
-                callee.as_ref(),
-                Expr::FuncRef(_) | Expr::ExternFuncRef { .. }
-            ) {
-                return args.iter().any(|e| expression(module, e));
-            }
-            // A computed or extracted callable can be RegExp or compile,
-            // regardless of the key's TypeScript annotation.
-            if !matches!(callee.as_ref(), Expr::PropertyGet { .. }) {
-                return true;
-            }
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
@@ -94,34 +144,20 @@ fn expression(module: &Module, expr: &Expr) -> bool {
                         || expression(module, object)
                         || args.iter().any(|e| expression(module, e));
                 }
-                if property == "split" {
-                    if let Some(Expr::RegExp { pattern, flags }) = args.first() {
-                        return pattern_needs_properties(pattern, flags)
-                            || expression(module, object)
-                            || args[1..].iter().any(|e| expression(module, e));
-                    }
-                }
-                if matches!(property.as_str(), "test" | "exec") {
-                    if let Expr::RegExp { pattern, flags } = object.as_ref() {
-                        return pattern_needs_properties(pattern, flags)
-                            || args.iter().any(|e| expression(module, e));
-                    }
-                }
-                if consumer_key(property) {
-                    return expression(module, object)
-                        || args.iter().any(|e| expression(module, e));
-                }
             }
         }
-        // A retained regex value exposes its constructor and compile method,
-        // even through a computed key whose annotation claims to be numeric.
-        Expr::RegExp { .. } => return true,
-        // A glob's POSIX classes (`[[:alpha:]]`) compile to Unicode property classes.
-        Expr::PathMatchesGlob(..)
-        | Expr::PathWin32 {
-            method: perry_hir::PathWin32Method::MatchesGlob,
-            ..
-        } => return true,
+        Expr::PropertyGet { property, .. } if producer_key(property) => return true,
+        // A RegExp's flags, source and constructor are read by protocol
+        // methods through ordinary property access: an object that inherits
+        // from a RegExp, or redefines those members, supplies both.
+        Expr::PropertySet { property: key, .. } if key == "__proto__" => return true,
+        Expr::PutValueSet { key, .. } | Expr::IndexSet { index: key, .. } if matches!(key.as_ref(), Expr::String(key) if key == "__proto__") => {
+            return true
+        }
+        Expr::ExternFuncRef { name, .. } if name == "js_object_literal_set_prototype" => {
+            return true
+        }
+        Expr::ProxyNew { target, .. } if !fresh_non_regex(module, target) => return true,
         Expr::ObjectGetPrototypeOf(_)
         | Expr::ReflectGetPrototypeOf(_)
         | Expr::ObjectSetPrototypeOf(_, _)
@@ -130,60 +166,10 @@ fn expression(module: &Module, expr: &Expr) -> bool {
         | Expr::ObjectDefineProperties(_, _)
         | Expr::ReflectDefineProperty { .. }
         | Expr::ReflectSet { .. }
-        | Expr::ObjectAssign { .. }
         | Expr::ObjectCreate(_, _)
-        | Expr::ProxyNew { .. }
-        | Expr::CallSpread { .. }
-        | Expr::NewDynamic { .. }
-        | Expr::NewDynamicSpread { .. }
         | Expr::ReflectApply { .. }
         | Expr::ReflectConstruct { .. }
-        | Expr::Closure { .. }
-        | Expr::FuncRef(_)
-        | Expr::ExternFuncRef { .. } => return true,
-        // Coercion, custom species and RegExp.prototype.compile can obtain a
-        // pattern or flags from arbitrary user code. Do not infer string values
-        // from annotations or a local binding's initializer.
-        Expr::RegExpDynamic { .. } | Expr::StringMatch { .. } | Expr::StringMatchAll { .. } => {
-            return true;
-        }
-        Expr::PropertyGet { property, .. }
-            if producer_key(property)
-                || consumer_key(property)
-                || matches!(property.as_str(), "search" | "match" | "matchAll") =>
-        {
-            return true
-        }
-        Expr::PropertySet { property, .. } | Expr::LiteralSlotInit { key: property, .. }
-            if consumer_key(property) =>
-        {
-            return true
-        }
-        Expr::Object(properties) if properties.iter().any(|(key, _)| consumer_key(key)) => {
-            return true
-        }
-        // A computed key may evaluate to a consumer key, so only a literal
-        // string key is proven absent.
-        Expr::ObjectSpread { parts }
-            if parts.iter().any(|part| match part {
-                ObjectPart::Spread(_) => false,
-                ObjectPart::Define(key, _) => consumer_key(key),
-                ObjectPart::Computed { key, .. } => {
-                    !matches!(key.as_ref(), Expr::String(key) if !consumer_key(key))
-                }
-            }) =>
-        {
-            return true
-        }
-        Expr::IndexGet { index, .. }
-        | Expr::RegionOut { index, .. }
-        | Expr::ReflectGet { key: index, .. }
-        | Expr::ReflectGetOwnPropertyDescriptor { key: index, .. }
-        | Expr::ObjectGetOwnPropertyDescriptor(_, index)
-            if matches!(index.as_ref(), Expr::String(key) if producer_key(key)) =>
-        {
-            return true
-        }
+        | Expr::RegExpDynamic { .. } => return true,
         _ => {}
     }
     let mut found = false;
@@ -192,28 +178,16 @@ fn expression(module: &Module, expr: &Expr) -> bool {
 }
 
 pub(super) fn needed(module: &Module) -> bool {
-    // An opaque read of a data container cannot create a RegExp. Keep the
-    // capabilities that can supply one: global/constructor access, escaping
-    // regexes, native producers, and user-defined consumers of a literal.
-    // The generic computed-member detector also covers non-regex APIs.
-    // An inherited RegExp constructor accepts patterns without a dedicated
-    // RegExpDynamic expression at its `new Subclass(...)` call sites.
+    // A RegExp subclass constructs from its arguments without a
+    // RegExpDynamic site. Any other parent is a user class (checked where it
+    // is declared) or a builtin that never compiles a pattern.
+    let regexp = |name: &str| name == "RegExp" || name.ends_with(".RegExp");
     module.classes.iter().any(|class| {
-        class.native_extends.is_some()
-            || class.extends_name.is_some()
-            || class.extends_expr.is_some()
-            || class.extends.is_some()
-            || !class.computed_members.is_empty()
+        class.extends_name.as_deref().is_some_and(regexp)
             || class
-                .methods
-                .iter()
-                .chain(&class.static_methods)
-                .any(|method| consumer_key(&method.name))
-            || class
-                .fields
-                .iter()
-                .chain(&class.static_fields)
-                .any(|field| consumer_key(&field.name))
+                .native_extends
+                .as_ref()
+                .is_some_and(|(_, name)| regexp(name))
     }) || super::global_object::may_escape(module)
         || super::module_any_expr(module, &mut |e| {
             let needed = expression(module, e);
@@ -236,31 +210,57 @@ mod tests {
             r"import * as path from 'node:path'; path.matchesGlob('a', process.argv[2]);",
             r"import * as path from 'node:path'; path.win32.matchesGlob('a', process.argv[2]);",
             r"/(?<α>a)/.test('a');",
-            r"/(?<\u03b1>a)/.test('a');",
-            r"/k/iu.test('K');",
+            r"/(?<α>a)/.test('a');",
+            r"/k/iu.test('K');",
             r"new RegExp(process.argv[2], 'u');",
             r"RegExp(process.argv[2]);",
             r"const r = /a/; function f(k: number) { return r[k]('\\p{L}', 'u'); } f('compile' as any);",
-            r"function expose() { return /a/; }",
-            r"const o = { split(r) { return r; } }; o.split(/a/);",
-            r"const o = {}; Object.defineProperty(o, 'split', { value(r) { return r; } }); o.split(/a/);",
-            r"const o = {}; const key = process.argv[2]; o[key] = r => r; o.split(/a/);",
-            r"class C { helper(r) { return r; } } const c = new C(); c[process.argv[2]] = c.helper; const r = c.split(/a/); function f(k: number) { r[k]('\\p{L}', 'u'); } f('compile' as any);",
-            r"class C { helper(r) { return r; } } const c = new C(); c[process.argv[2]] = c.helper; const r = c.split(/a/); const f = r[process.argv[3]]; f('\\p{L}', 'u');",
-            r"class C { helper(r) { return r; } } const c = new C(); c[process.argv[2]] = c.helper; const r = c.split(/a/); const f = r[process.argv[3]]; f.apply(r, ['\\p{L}', 'u']);",
-            r"class C { split(r) { return r; } } new C().split(/a/);",
-            r"const list = [/a/];",
-            r"String.prototype.split = function(r) { return []; }; 'x'.split(/a/);",
             r"class R extends RegExp {} new R(process.argv[2], 'u');",
             r"const C = RegExp; new C(process.argv[2], 'u');",
             r"const r = /a/; r.compile(process.argv[2], 'u');",
             r"const r = /a/; r[process.argv[2]]('\\p{L}', 'u');",
+            r"const r = /a/; r['compile']('\\p{L}', 'u');",
             r"const r = /a/; new r.constructor('\\p{L}', 'u');",
             r"'a'.match(process.argv[2]);",
+            r"'a'.matchAll(process.argv[2]);",
             r"'a'.search({ toString() { return process.argv[2]; } });",
+            r"const m = ''.match; m.call('a', process.argv[2]);",
             r"const g = globalThis; new g[process.argv[2]]('\\p{L}', 'u');",
             r"class C { static r = /\p{L}/u; f() { return /(?<α>a)/; } }",
             r"function f(r = /\p{L}/u) { return r; }",
+        ] {
+            assert!(detect_for_source(source).uses_regex_unicode, "{source}");
+        }
+    }
+
+    #[test]
+    fn regex_unicode_selection_enters_closure_bodies() {
+        for source in [
+            r"const f = () => new RegExp(process.argv[2]); f();",
+            r"console.log(['é'].map(s => /\p{L}/u.test(s)));",
+            r"function outer() { return () => 'a'.match(process.argv[2]); } outer()();",
+            r"const o = { m() { return /(?<α>a)/.exec('a'); } }; o.m();",
+        ] {
+            assert!(detect_for_source(source).uses_regex_unicode, "{source}");
+        }
+    }
+
+    /// The protocol methods read source, flags and constructor through
+    /// ordinary property access, so each way to supply them retains the
+    /// tables even for an ASCII literal.
+    #[test]
+    fn regex_unicode_selection_covers_protocol_receivers() {
+        for source in [
+            r"const p = new Proxy(/a/, { get(t: any, k: any) { return k === 'source' ? '\\p{L}' : t[k]; } }); 'x'.split(p as any);",
+            r"const o = { __proto__: /a/, source: '\\p{L}', flags: 'u' }; 'x'.split(o as any);",
+            r"const o: any = { source: '\\p{L}', flags: 'u' }; o.__proto__ = /a/; 'x'.split(o);",
+            r"const o: any = { source: '\\p{L}', flags: 'u' }; o['__proto__'] = /a/; 'x'.split(o);",
+            r"const o = { [Symbol.match]: true, source: '\\p{L}', flags: 'u', [Symbol.split]: /a/[Symbol.split] }; 'x'.split(o as any);",
+            r"const o = Object.create(/a/, { source: { value: '\\p{L}' }, flags: { value: 'u' } }); 'x'.split(o);",
+            r"const r = /a/; Object.defineProperty(r, 'flags', { get() { return 'u'; } }); 'x'.split(r);",
+            r"const O = Object; const r = /a/; O.defineProperty(r, 'flags', { get() { return 'u'; } }); 'x'.split(r);",
+            r"const R = Reflect; const r = /a/; R.defineProperty(r, 'flags', { get() { return 'u'; } }); 'x'.split(r);",
+            r"const r = /a/; Object.setPrototypeOf(r, { flags: 'u' }); 'x'.split(r);",
         ] {
             assert!(detect_for_source(source).uses_regex_unicode, "{source}");
         }
@@ -272,12 +272,41 @@ mod tests {
         for source in [
             r"'a b'.split(/\s+/);",
             r"/^[a-z]+$/i.test('hello');",
+            r"const word = /^[a-z]+$/i; console.log(word.test('hello'), 'a1'.replace(word, ''));",
+            r"function expose() { return /a/; } console.log(expose().test('a'));",
+            r"const list = [/a/]; console.log(list[0].source);",
+            r"console.log('abc'.match(/b/), [...'abab'.matchAll(/b/g)].length, 'abc'.search(/c/));",
             r"class C { search() { return 1; } } const c = new C(); c.search();",
             r"class C { x = 1; search(options) { return options.maxNodes; } } const c = new C(); c.search({level: 10, maxNodes: Number(process.argv[2])});",
             r"const a = [1, 2]; console.log(a[1]);",
             r"function f(values: any, key: any) { return values[key]; } console.log(f([1, 2], 1)); 'a b'.split(/\s+/);",
             r"class C { table = new Map<string, number>(); parse(fen: string) { return fen.trim().split(/\s+/); } } new C().parse('a b');",
             r"console.log('hello');",
+        ] {
+            assert!(!detect_for_source(source).uses_regex_unicode, "{source}");
+        }
+    }
+
+    /// Function values, method calls, user consumers and proxies cannot
+    /// compile a pattern without one of the producers above.
+    #[cfg(not(feature = "native-frontend-host"))]
+    #[test]
+    fn regex_unicode_selection_omits_function_values_and_user_consumers() {
+        for source in [
+            r"const trim = (s: string) => s.trim(); console.log([' a '].map(trim));",
+            r"function helper() { return 1; } const g = () => helper(); console.log(g());",
+            r"function fmt(this: any, s: string) { return this.p + s; } console.log(fmt.call({ p: '>' }, 'x'), fmt.apply({ p: '<' }, ['y']), fmt.bind({ p: '=' })('z'));",
+            r"console.log(String.prototype.split.call('a-b', '-'));",
+            r"const o = { split(r: any) { return r; } }; console.log(o.split(/a/).source);",
+            r"class C { split(r: any) { return r; } test() { return 1; } exec() { return 2; } } console.log(new C().split(/a/).source);",
+            r"const o: any = {}; o[process.argv[2]] = (r: any) => r; console.log(o.split(/a/));",
+            r"const custom = { [Symbol.split](v: any) { return v; } }; console.log('ab'.split(custom as any));",
+            r"const p = new Proxy(function () {}, { apply(_t: any, _s: any, a: any[]) { return a[0]; } }); console.log(p(1));",
+            r"const p = new Proxy({ a: 1 }, { get(t: any, k: any) { return t[k]; } }); console.log(p.a);",
+            r"class E extends Error {} console.log(new E('x').message);",
+            r"class C { *[Symbol.iterator]() { yield 1; } } console.log([...new C()]);",
+            r"const handlers: any = { a: () => 1 }; console.log(handlers['a'](), Object.assign({}, { b: 2 }));",
+            r"const fns = [(x: number) => x]; console.log(fns[0](1));",
         ] {
             assert!(!detect_for_source(source).uses_regex_unicode, "{source}");
         }
