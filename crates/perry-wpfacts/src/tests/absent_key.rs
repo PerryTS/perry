@@ -10,9 +10,17 @@ use super::*;
 fn reads(pf: &ProgramFacts, key: &str) -> Vec<Verdict> {
     pf.sites
         .iter()
-        .filter(|s| s.key == key && !s.is_call)
+        .filter(|s| s.key == key && !s.is_call && !s.access.is_store())
         .map(|s| s.verdict.clone())
         .collect()
+}
+
+fn assert_rejected_store(pf: &ProgramFacts, key: &str, reason: &str) {
+    let stores: Vec<_> = pf.sites.iter()
+        .filter(|s| s.key == key && s.access.is_store())
+        .map(|s| s.verdict.clone())
+        .collect();
+    assert_eq!(stores, vec![Verdict::No(reason.into())], "{}", pf.dump_text());
 }
 
 fn proven(pf: &ProgramFacts, key: &str) -> bool {
@@ -45,10 +53,10 @@ fn a_key_no_literal_layout_holds_reads_undefined() {
         reads(&pf, "maxDepth"),
         pf.dump_text()
     );
-    // `{ level }` holds it, `{}` does not: two outcomes.
+    // OrdinaryGet finds own data on `{ level }` and undefined on `{}`.
     assert_eq!(
         reads(&pf, "level"),
-        vec![Verdict::No("slots differ across the receiver set".into())],
+        vec![Verdict::OwnDataOrAbsent],
         "{}",
         pf.dump_text()
     );
@@ -73,18 +81,19 @@ fn an_absent_key_on_one_layout_is_proven() {
     );
 }
 
-/// Soundness: each of these may give `maxDepth` a value on the receiver or
-/// its chain, so the read stays unproven.
+/// A data store can supply an own value. OWNABS1 still rules out an
+/// inherited value. Once the receiver escapes, the proof no longer holds.
 #[test]
 fn a_key_something_may_write_stays_open() {
-    for (what, extra) in [
-        ("a store after birth", "const o: Opts = { level: 2 }; o.maxDepth = 1; console.log(search(o));"),
-        ("a computed store", "const o: any = { level: 2 }; o[String(Date.now() % 2)] = 1; console.log(search(o));"),
-        ("an escape", "import \"unseen-host\"; const o: Opts = { level: 2 }; (globalThis as any).out = o; console.log(search(o));"),
-        ("a store into ⊤ that may be the receiver", "import \"unseen-host\"; const o: Opts = { level: 2 }; (globalThis as any).out = o; const t: any = (globalThis as any).someHost; t.maxDepth = 3; console.log(search(o));"),
+    let escaped = Verdict::No("escape: stored into a value from unmodeled code".into());
+    for (what, extra, want) in [
+        ("a store after birth", "const o: Opts = { level: 2 }; o.maxDepth = 1; console.log(search(o));", Verdict::OwnDataOrAbsent),
+        ("a computed store", "const o: any = { level: 2 }; o[String(Date.now() % 2)] = 1; console.log(search(o));", Verdict::OwnDataOrAbsent),
+        ("an escape", "import \"unseen-host\"; const o: Opts = { level: 2 }; (globalThis as any).out = o; console.log(search(o));", escaped.clone()),
+        ("a store into ⊤ that may be the receiver", "import \"unseen-host\"; const o: Opts = { level: 2 }; (globalThis as any).out = o; const t: any = (globalThis as any).someHost; t.maxDepth = 3; console.log(search(o));", escaped),
     ] {
         let pf = facts(&format!("{SEARCH} console.log(search({{ level: 2 }})); {extra}"));
-        assert!(open(&pf, "maxDepth"), "{what}: {:?}\n{}", reads(&pf, "maxDepth"), pf.dump_text());
+        assert_eq!(reads(&pf, "maxDepth"), vec![want], "{what}\n{}", pf.dump_text());
     }
 }
 
@@ -102,6 +111,7 @@ fn an_object_prototype_add_is_refused_so_the_read_stays_proven() {
         reads(&pf, "maxDepth"),
         pf.dump_text()
     );
+    assert_rejected_store(&pf, "maxDepth", "store: receiver is not a program class instance");
 }
 
 /// A store into ⊤ reaches only what reached unknown code, and an add to
@@ -119,6 +129,7 @@ fn a_store_into_top_with_no_path_to_the_receiver_is_proven() {
         reads(&pf, "maxDepth"),
         pf.dump_text()
     );
+    assert_rejected_store(&pf, "maxDepth", "store: receiver from unmodeled code (TOP)");
 }
 
 /// An intrinsic member of `Object.prototype` is no absent key.
