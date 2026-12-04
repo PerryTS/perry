@@ -345,7 +345,15 @@ impl Model {
     /// SHARED-SITE-RUN runs per closure token, so such a token would name
     /// a new run per token) merges the key.
     pub(crate) fn text_key(&mut self, key: (u8, u32, Tok)) -> bool {
-        matches!(key.0, 0 | 7 | 9) && (key.1 as usize) < self.sum.n_prog && self.text_tok(key.2)
+        let program_key = match key.0 {
+            0 | 7 | 9 => (key.1 as usize) < self.sum.n_prog,
+            // A constructor run binds this to the object it initializes.
+            // Both coordinates of this receiver are fixed by generation.
+            5 => matches!(self.toks[key.1 as usize], TokKind::Obj(tm, site)
+                if (tm as usize) < self.sum.n_prog_tmpls && self.call_place.contains_key(&site)),
+            _ => false,
+        };
+        program_key && self.text_tok(key.2)
     }
 
     /// Function token `t` is born at a program site under a program-root
