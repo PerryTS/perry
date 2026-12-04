@@ -2476,6 +2476,7 @@ js_node_http_im_trailers_json	ptr	i64
 js_node_http_im_url	ptr	i64
 js_node_http_incoming_message_abort_signal	void	f64
 js_node_http_incoming_message_birth	f64	f64,f64,f64,f64,f64,f64,f64,f64
+js_node_http_incoming_message_parser_fields	f64	f64,f64,f64,f64,f64,f64,f64
 js_node_http_incoming_message_create	f64	f64
 js_node_http_incoming_message_dump_unread	void	f64
 js_node_http_incoming_message_init	void	f64,f64
