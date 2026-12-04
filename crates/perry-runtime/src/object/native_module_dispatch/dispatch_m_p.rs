@@ -463,37 +463,24 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         }
         crate::path::throw_invalid_path_arg_type()
     };
+    let path_args: &[f64] = if args_len == 0 || args_ptr.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts(args_ptr, args_len)
+    };
     let path_join_value = |win32: bool| -> f64 {
-        let args: &[f64] = if args_len == 0 || args_ptr.is_null() {
-            &[]
-        } else {
-            std::slice::from_raw_parts(args_ptr, args_len)
-        };
         str_to_f64(if win32 {
-            crate::path::join::win32_join_values(args)
+            crate::path::join::win32_join_values(path_args)
         } else {
-            crate::path::join::posix_join_values(args)
+            crate::path::join::posix_join_values(path_args)
         })
     };
     let path_resolve_value = |win32: bool| -> f64 {
-        let mut result = if args_len == 0 {
-            crate::string::js_string_from_bytes(b".".as_ptr(), 1)
+        str_to_f64(if win32 {
+            crate::path::resolve::win32_resolve_values(path_args)
         } else {
-            require_path_str_ptr(0) as *mut crate::StringHeader
-        };
-        for i in 1..args_len {
-            let segment = require_path_str_ptr(i);
-            result = if win32 {
-                crate::path::js_path_win32_resolve_join(result, segment)
-            } else {
-                crate::path::js_path_posix_resolve_join(result, segment)
-            };
-        }
-        if win32 {
-            str_to_f64(crate::path::js_path_win32_resolve(result))
-        } else {
-            str_to_f64(crate::path::js_path_posix_resolve(result))
-        }
+            crate::path::resolve::posix_resolve_values(path_args)
+        })
     };
     let path_basename_value = |win32: bool| -> f64 {
         let path = require_path_str_ptr(0);

@@ -274,6 +274,59 @@ fn store_prelowered_local(ctx: &mut FnCtx<'_>, id: u32, value: &str) -> Result<S
     Ok(value.to_string())
 }
 
+/// One runtime call over every argument of a `path` method: the NaN-boxed
+/// operands go into one stack buffer and the runtime reads their bytes (heap
+/// or inline) without unboxing or materialising any of them, validates them,
+/// and allocates only the result. No allocation happens between the operand
+/// reads, so no operand needs a root across the call (#7621).
+fn lower_path_values_call(
+    ctx: &mut FnCtx<'_>,
+    entry: &'static str,
+    operands: &[&Expr],
+) -> Result<String> {
+    let n = operands.len();
+    rooting::with_operands_rooted(ctx, operands, |ctx, vals| {
+        let buf = ctx.func.alloca_entry_array(DOUBLE, n);
+        for (i, v) in vals.iter().enumerate() {
+            let blk = ctx.block();
+            let slot = blk.gep(DOUBLE, &buf, &[(I64, &format!("{}", i))]);
+            blk.store(DOUBLE, v, &slot);
+        }
+        let ptr_reg = ctx.block().next_reg();
+        ctx.block().emit_raw(format!(
+            "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
+            ptr_reg, n, buf
+        ));
+        let blk = ctx.block();
+        let result = blk.call(I64, entry, &[(PTR, &ptr_reg), (I32, &n.to_string())]);
+        Ok(nanbox_string_inline(blk, &result))
+    })
+}
+
+/// The arguments, in order, of a `path.resolve` / `path.win32.resolve` call:
+/// HIR spells it as a resolve over a left-leaning chain of resolve-joins.
+fn path_resolve_operands<'e>(expr: &'e Expr, operands: &mut Vec<&'e Expr>) {
+    use perry_hir::PathWin32Method as M;
+    let (head, last) = match expr {
+        Expr::PathResolve(head) => (&**head, None),
+        Expr::PathResolveJoin(head, last) => (&**head, Some(&**last)),
+        Expr::PathWin32 {
+            method: M::Resolve | M::ResolveJoin,
+            args,
+        } => (&args[0], args.get(1)),
+        _ => unreachable!("not a path.resolve node"),
+    };
+    match head {
+        Expr::PathResolveJoin(..)
+        | Expr::PathWin32 {
+            method: M::ResolveJoin,
+            ..
+        } => path_resolve_operands(head, operands),
+        _ => operands.push(head),
+    }
+    operands.extend(last);
+}
+
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::WithGet {
@@ -1129,36 +1182,31 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // -------- path.join(a, b, ...) / path.win32.join(a, b, ...) -> string --------
-        // One runtime call over every argument, as Node joins them: the
-        // NaN-boxed operands go into one stack buffer and the runtime reads
-        // their bytes (heap or inline) without unboxing or materialising any
-        // of them, validates each in order, joins and normalizes in one pass,
-        // and allocates only the result. No allocation happens between the
-        // operand reads, so no operand needs a root across the call (#7621).
-        Expr::PathJoin(args) | Expr::PathWin32Join(args) => {
-            let entry = if matches!(expr, Expr::PathJoin(_)) {
-                "js_path_join_values"
-            } else {
-                "js_path_win32_join_values"
-            };
-            let n = args.len();
+        Expr::PathJoin(args) => {
             let operands: Vec<&Expr> = args.iter().collect();
-            rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
-                let buf = ctx.func.alloca_entry_array(DOUBLE, n);
-                for (i, v) in vals.iter().enumerate() {
-                    let blk = ctx.block();
-                    let slot = blk.gep(DOUBLE, &buf, &[(I64, &format!("{}", i))]);
-                    blk.store(DOUBLE, v, &slot);
-                }
-                let ptr_reg = ctx.block().next_reg();
-                ctx.block().emit_raw(format!(
-                    "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
-                    ptr_reg, n, buf
-                ));
-                let blk = ctx.block();
-                let result = blk.call(I64, entry, &[(PTR, &ptr_reg), (I32, &n.to_string())]);
-                Ok(nanbox_string_inline(blk, &result))
-            })
+            lower_path_values_call(ctx, "js_path_join_values", &operands)
+        }
+        Expr::PathWin32Join(args) => {
+            let operands: Vec<&Expr> = args.iter().collect();
+            lower_path_values_call(ctx, "js_path_win32_join_values", &operands)
+        }
+
+        // -------- path.resolve(a, b, ...) / path.win32.resolve(a, b, ...) -> string --------
+        // `PathResolve` over a left-leaning `PathResolveJoin` chain is one
+        // call over all the arguments: the runtime reads them last to first
+        // and stops at the one that roots the path.
+        Expr::PathResolve(_) | Expr::PathResolveJoin(..) => {
+            let mut operands = Vec::new();
+            path_resolve_operands(expr, &mut operands);
+            lower_path_values_call(ctx, "js_path_resolve_values", &operands)
+        }
+        Expr::PathWin32 {
+            method: perry_hir::PathWin32Method::Resolve | perry_hir::PathWin32Method::ResolveJoin,
+            ..
+        } => {
+            let mut operands = Vec::new();
+            path_resolve_operands(expr, &mut operands);
+            lower_path_values_call(ctx, "js_path_win32_resolve_values", &operands)
         }
 
         // -------- path.win32.<method>(...) (issue #1162) --------
@@ -1185,14 +1233,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     PathWin32Method::Dirname
                     | PathWin32Method::Basename
                     | PathWin32Method::Extname
-                    | PathWin32Method::Normalize
-                    | PathWin32Method::Resolve => {
+                    | PathWin32Method::Normalize => {
                         let fn_name = match method {
                             PathWin32Method::Dirname => "js_path_win32_dirname",
                             PathWin32Method::Basename => "js_path_win32_basename",
                             PathWin32Method::Extname => "js_path_win32_extname",
                             PathWin32Method::Normalize => "js_path_win32_normalize",
-                            PathWin32Method::Resolve => "js_path_win32_resolve",
                             _ => unreachable!(),
                         };
                         let blk = ctx.block();
@@ -1223,20 +1269,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         );
                         Ok(nanbox_string_inline(blk, &result))
                     }
-                    PathWin32Method::BasenameExt | PathWin32Method::ResolveJoin => {
+                    PathWin32Method::Resolve | PathWin32Method::ResolveJoin => {
+                        unreachable!("lowered by the path.win32.resolve arm above")
+                    }
+                    PathWin32Method::BasenameExt => {
                         // #7621: two-operand methods hand BOTH operands to the
                         // runtime NaN-boxed, so this arm emits no unbox at all
-                        // — see the `Expr::PathJoin` comment above for why that
-                        // is stronger than protecting the window here.
-                        let fn_name = match method {
-                            PathWin32Method::BasenameExt => "js_path_win32_basename_ext_value",
-                            PathWin32Method::ResolveJoin => "js_path_win32_resolve_join_value",
-                            _ => unreachable!(),
-                        };
+                        // — see `lower_path_values_call` for why that is
+                        // stronger than protecting the window here.
                         let blk = ctx.block();
                         let result = blk.call(
                             I64,
-                            fn_name,
+                            "js_path_win32_basename_ext_value",
                             &[(DOUBLE, &lowered[0]), (DOUBLE, &lowered[1])],
                         );
                         Ok(nanbox_string_inline(blk, &result))
@@ -1589,7 +1633,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // path.basename(path, ext) — strips trailing `ext` suffix.
             // #7621: the runtime entry takes both operands NaN-boxed and
             // unboxes them under a root, so this arm emits no unbox — see
-            // `Expr::PathJoin`.
+            // `lower_path_values_call`.
             rooting::with_operands_rooted(ctx, &[p, ext], |ctx, vals| {
                 let blk = ctx.block();
                 let result = blk.call(

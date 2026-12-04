@@ -1,0 +1,307 @@
+//! `path.resolve(a, b, ...)` over all of its arguments in one pass.
+//!
+//! Node walks the arguments from the last to the first and stops at the one
+//! that makes the path absolute (`posix.resolve`, `win32.resolve` in
+//! `lib/path.js`). An argument before that one is never read, so it is never
+//! validated either, and on win32 an argument on another drive is skipped
+//! without disturbing the ones before it. Neither rule survives folding the
+//! arguments pairwise from the left, so the compiled call and the dynamic
+//! dispatch both land here with the NaN-boxed arguments as one slice.
+//!
+//! Like [`super::join`], this reads each argument's bytes in place and
+//! allocates nothing on the GC heap until the result string.
+
+use super::join::{args_slice, is_win32_sep, with_out, Normalizer};
+use crate::string::{with_string_value_bytes, StringHeader};
+
+/// Node's `validateString(paths[i], `paths[${i}]`)`, then `read`.
+fn read_path<R>(args: &[f64], i: usize, read: impl FnOnce(&[u8]) -> R) -> R {
+    with_string_value_bytes(args[i], read).unwrap_or_else(|| {
+        crate::validators::throw_invalid_arg_type(&format!("paths[{i}]"), "of type string", args[i])
+    })
+}
+
+pub(crate) fn posix_resolve_values(args: &[f64]) -> *mut StringHeader {
+    let mut first = args.len();
+    let mut absolute = false;
+    let mut cap = 2;
+    while first > 0 && !absolute {
+        first -= 1;
+        let (len, rooted) = read_path(args, first, |b| (b.len(), b.first() == Some(&b'/')));
+        cap += len + 1;
+        absolute = rooted;
+    }
+    let cwd = if absolute {
+        String::new()
+    } else {
+        super::posix_cwd()
+    };
+    cap += cwd.len() + 1;
+    let absolute = absolute || cwd.starts_with('/');
+    with_out(cap, |out| {
+        let start = usize::from(absolute);
+        if absolute {
+            out[0] = b'/';
+        }
+        let mut norm = Normalizer::new(out, start, !absolute);
+        norm.path(cwd.as_bytes(), |c| c == b'/');
+        for i in first..args.len() {
+            read_path(args, i, |b| norm.path(b, |c| c == b'/'));
+        }
+        let len = norm.len();
+        if len == 0 {
+            out[0] = b'.';
+            return 1;
+        }
+        len
+    })
+}
+
+/// The root of a win32 path: its device (`C:`, `\\server\share`, `\\?`, or
+/// none), where the rest begins, and whether it is absolute.
+struct Win32Root {
+    device: Vec<u8>,
+    end: usize,
+    absolute: bool,
+}
+
+fn win32_root(path: &[u8]) -> Win32Root {
+    let root = |device: &[u8], end: usize, absolute: bool| Win32Root {
+        device: device.to_vec(),
+        end,
+        absolute,
+    };
+    let sep_at = |i: usize| path.get(i).is_some_and(|&c| is_win32_sep(c));
+    if sep_at(0) {
+        if !sep_at(1) {
+            return root(b"", 1, true);
+        }
+        // `\\name\share`: a UNC or device root, when both names are there.
+        let run = |from: usize, sep: bool| {
+            path[from..]
+                .iter()
+                .position(|&c| is_win32_sep(c) != sep)
+                .map_or(path.len(), |n| from + n)
+        };
+        let name_end = run(2, false);
+        let share = run(name_end, true);
+        if name_end == 2 || share == name_end || share == path.len() {
+            return root(b"", 0, true);
+        }
+        let share_end = run(share, false);
+        let name = &path[2..name_end];
+        if name == b"." || name == b"?" {
+            return root(&[br"\\", name].concat(), 4, true);
+        }
+        let device = [br"\\", name, br"\", &path[share..share_end]].concat();
+        return root(&device, share_end, true);
+    }
+    if path.len() >= 2 && path[0].is_ascii_alphabetic() && path[1] == b':' {
+        let absolute = sep_at(2);
+        return root(&path[..2], 2 + usize::from(absolute), absolute);
+    }
+    root(b"", 0, false)
+}
+
+/// The directory a path that names no absolute directory starts from: the
+/// process's, or the one of drive `device` (its root when the process has none
+/// there).
+fn win32_cwd(device: &[u8]) -> Vec<u8> {
+    let process_cwd = || {
+        std::env::current_dir()
+            .map(|cwd| cwd.to_string_lossy().into_owned().into_bytes())
+            .unwrap_or_default()
+    };
+    if device.is_empty() {
+        return process_cwd();
+    }
+    let drive_cwd = std::str::from_utf8(device)
+        .ok()
+        .and_then(|drive| std::env::var(format!("={drive}")).ok())
+        .filter(|cwd| !cwd.is_empty());
+    let cwd = drive_cwd.map_or_else(process_cwd, String::into_bytes);
+    let on_drive = cwd
+        .get(..2)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(device));
+    if !on_drive && cwd.get(2) == Some(&b'\\') {
+        return [device, br"\"].concat();
+    }
+    cwd
+}
+
+pub(crate) fn win32_resolve_values(args: &[f64]) -> *mut StringHeader {
+    let mut device: Vec<u8> = Vec::new();
+    // The parts of the tail, last one first.
+    let mut tail: Vec<Vec<u8>> = Vec::new();
+    let mut absolute = false;
+    // Returns whether the path is fully resolved.
+    let mut take = |device: &mut Vec<u8>, path: &[u8]| {
+        let root = win32_root(path);
+        if !root.device.is_empty() {
+            if device.is_empty() {
+                *device = root.device;
+            } else if !device.eq_ignore_ascii_case(&root.device) {
+                return false;
+            }
+        }
+        if !absolute {
+            tail.push(path[root.end..].to_vec());
+            absolute = root.absolute;
+        }
+        absolute && !device.is_empty()
+    };
+    let done = (0..args.len())
+        .rev()
+        .any(|i| read_path(args, i, |path| !path.is_empty() && take(&mut device, path)));
+    if !done {
+        let cwd = win32_cwd(&device);
+        take(&mut device, &cwd);
+    }
+    let cap = device.len() + 2 + tail.iter().map(|part| part.len() + 1).sum::<usize>();
+    with_out(cap, |out| {
+        out[..device.len()].copy_from_slice(&device);
+        let mut start = device.len();
+        if absolute {
+            out[start] = b'\\';
+            start += 1;
+        }
+        let mut norm = Normalizer::new(out, start, !absolute);
+        for part in tail.iter().rev() {
+            norm.path(part, is_win32_sep);
+        }
+        let len = norm.len();
+        for c in &mut out[start..len] {
+            if *c == b'/' {
+                *c = b'\\';
+            }
+        }
+        if len == 0 {
+            out[0] = b'.';
+            return 1;
+        }
+        len
+    })
+}
+
+/// `path.resolve(...)` with the platform's semantics (win32 on Windows
+/// targets).
+pub(crate) fn resolve_values(args: &[f64]) -> *mut StringHeader {
+    if cfg!(windows) {
+        win32_resolve_values(args)
+    } else {
+        posix_resolve_values(args)
+    }
+}
+
+/// Compiled `path.resolve(a, b, ...)`: `n` NaN-boxed arguments at `args`.
+///
+/// # Safety
+/// `args` points to `n` NaN-boxed values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_path_resolve_values(args: *const f64, n: u32) -> *mut StringHeader {
+    resolve_values(args_slice(args, n))
+}
+
+/// Compiled `path.win32.resolve(a, b, ...)`.
+///
+/// # Safety
+/// `args` points to `n` NaN-boxed values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_path_win32_resolve_values(
+    args: *const f64,
+    n: u32,
+) -> *mut StringHeader {
+    win32_resolve_values(args_slice(args, n))
+}
+
+/// Keepalive anchors: emitted only from generated code.
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_PATH_RESOLVE_VALUES: unsafe extern "C" fn(*const f64, u32) -> *mut StringHeader =
+    js_path_resolve_values;
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_PATH_WIN32_RESOLVE_VALUES: unsafe extern "C" fn(*const f64, u32) -> *mut StringHeader =
+    js_path_win32_resolve_values;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::string::js_string_from_bytes;
+    use crate::value::JSValue;
+
+    fn resolve(win32: bool, parts: &[&str]) -> String {
+        let _suppress = crate::gc::GcSuppressScope::new();
+        let args: Vec<f64> = parts
+            .iter()
+            .map(|s| match JSValue::try_short_string(s.as_bytes()) {
+                Some(v) if v.is_short_string() => f64::from_bits(v.bits()),
+                _ => {
+                    let ptr = js_string_from_bytes(s.as_ptr(), s.len() as u32);
+                    f64::from_bits(JSValue::string_ptr(ptr).bits())
+                }
+            })
+            .collect();
+        let ptr = if win32 {
+            win32_resolve_values(&args)
+        } else {
+            posix_resolve_values(&args)
+        };
+        with_string_value_bytes(f64::from_bits(JSValue::string_ptr(ptr).bits()), |bytes| {
+            String::from_utf8(bytes.to_vec()).unwrap()
+        })
+        .unwrap()
+    }
+
+    /// Expected values are node's `path.posix.resolve` (v26).
+    #[test]
+    fn posix_resolve_matches_node() {
+        for (parts, expected) in [
+            (&["/"][..], "/"),
+            (&["/a", "b"], "/a/b"),
+            (&["a", "/b"], "/b"),
+            (&["", "", "/b"], "/b"),
+            (&["/a", "", "b/"], "/a/b"),
+            (&["/a", "../..", "..", "b"], "/b"),
+            (&["/a", "..", ".."], "/"),
+            (&["/a", "/b", "../c", "./d"], "/c/d"),
+            (&["//a//b", "c"], "/a/b/c"),
+        ] {
+            assert_eq!(resolve(false, parts), expected, "posix.resolve{parts:?}");
+        }
+        let cwd = super::super::posix_cwd();
+        assert_eq!(resolve(false, &[]), cwd);
+        assert_eq!(resolve(false, &["", "."]), cwd);
+        assert_eq!(resolve(false, &["a", "", "..", "./b/"]), format!("{cwd}/b"));
+        let long = resolve(false, &[&format!("/{}", "a".repeat(600)), "b", ".."]);
+        assert_eq!(long.len(), 601, "spilled output buffer");
+    }
+
+    /// Expected values are node's `path.win32.resolve` (v26).
+    #[test]
+    fn win32_resolve_matches_node() {
+        for (parts, expected) in [
+            (&[r"C:\a", r"..\b"][..], r"C:\b"),
+            (&[r"C:\"], r"C:\"),
+            (&[r"C:\a", "D:b", "C:c"], r"C:\a\c"),
+            (&[r"C:\a", r"D:\b", "c:c"], r"c:\a\c"),
+            (&[r"C:\a", r"D:\b", r"\c"], r"D:\c"),
+            (&[r"C:\a", "D:", "C:"], r"C:\a"),
+            (&[r"C:\a", r"\b", "c:d"], r"c:\b\d"),
+            (&["c:/blah\\blah", "d:/games", "c:../a"], r"c:\blah\a"),
+            (&[r"C:\a", r"\\srv\share", r"\c"], r"\\srv\share\c"),
+            (&[r"C:\a", r"\\srv\share\x", "C:y"], r"C:\a\y"),
+            (&["//srv//share//", "x"], r"\\srv\share\x"),
+            (&["//srv/share", "///a"], r"\\srv\share\a"),
+            (&["//srv/share"], r"\\srv\share\"),
+            (&[r"C:\a", "//only"], r"C:\only"),
+            (&[r"C:\a", "//?/d", "x"], r"\\?\d\x"),
+            (&[r"\\?\C:\x", "..", "y"], r"\\?\C:\y"),
+            (&[r"C:\a", r"\\.\PHYS", "b"], r"\\.\PHYS\b"),
+            (&[r"D:\x", r"\a", "", "b"], r"D:\a\b"),
+            (&[r"\\server\share\base", r"\leaf"], r"\\server\share\leaf"),
+        ] {
+            assert_eq!(resolve(true, parts), expected, "win32.resolve{parts:?}");
+        }
+    }
+}
