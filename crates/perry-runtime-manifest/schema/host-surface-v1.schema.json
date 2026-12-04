@@ -642,7 +642,8 @@
                     "json",
                     "has_instance",
                     "own_keys",
-                    "shallow_inspect"
+                    "shallow_inspect",
+                    "clone"
                   ]
                 }
               }
@@ -942,6 +943,39 @@
           },
           "required": [
             "slot"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "clone": {
+              "oneOf": [
+                {
+                  "const": "any"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "any"
+                  ],
+                  "properties": {
+                    "any": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/nodeRef"
+                      }
+                    }
+                  }
+                },
+                {
+                  "$ref": "#/$defs/slot"
+                }
+              ]
+            }
+          },
+          "required": [
+            "clone"
           ]
         },
         {

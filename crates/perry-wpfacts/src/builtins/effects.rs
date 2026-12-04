@@ -54,7 +54,7 @@ use super::collections::cb_call_spread_in;
 use super::*;
 use crate::pts::FxHashMap;
 use perry_hir::realm_manifest::{
-    RealmEffect, RealmEntry, RealmField, RealmFreshField, RealmFormatArgs, RealmKind, RealmOperand, RealmOwnValue, RealmPrim,
+    RealmCloneOf, RealmEffect, RealmEntry, RealmField, RealmFreshField, RealmFormatArgs, RealmKind, RealmOperand, RealmOwnValue, RealmPrim,
     RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
 };
 use std::borrow::Cow;
@@ -357,8 +357,13 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             RealmOperand::Union(us) => us.iter().any(|u| operand(u, slot, this_tok)),
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
-            RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Never => false,
-            RealmOperand::Is { slot: s, .. } | RealmOperand::Spread(s) | RealmOperand::Clone(s) => {
+            RealmOperand::Json
+            | RealmOperand::Unknown
+            | RealmOperand::Never
+            | RealmOperand::Clone(RealmCloneOf::Any(_)) => false,
+            RealmOperand::Is { slot: s, .. }
+            | RealmOperand::Spread(s)
+            | RealmOperand::Clone(RealmCloneOf::Slot(s)) => {
                 slot(s)
             }
             // The tag argument `arg` (HOSTSURF §1.4.4).
@@ -707,14 +712,14 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                 fields.iter().all(|f| operand_in(&f.value, true))
             }
             RealmOperand::Union(us) => us.iter().all(|u| operand_in(u, field)),
-            RealmOperand::Json | RealmOperand::Unknown => true,
+            RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Clone(RealmCloneOf::Any(_)) => true,
             // No value at all: a whole result only (the manifest's check).
             RealmOperand::Never => true,
             // Host-surface forms (HOSTSURF §1.4, `host::effects`); a spread
             // is a calls argument only (the manifest's check).
             RealmOperand::Is { slot: s, .. } | RealmOperand::Spread(s) => slot(s),
             // A message clone: fresh copies of the slot's values.
-            RealmOperand::Clone(s) => slot(s),
+            RealmOperand::Clone(RealmCloneOf::Slot(s)) => slot(s),
             RealmOperand::FreshByTag { .. } | RealmOperand::Global => true,
         }
     }
@@ -770,6 +775,7 @@ fn protocol(p: RealmProtocol) -> Protocol {
         RealmProtocol::HasInstance => Protocol::HasInstance,
         RealmProtocol::OwnKeys => Protocol::OwnKeys,
         RealmProtocol::ShallowInspect => Protocol::ShallowInspect,
+        RealmProtocol::Clone => Protocol::Clone,
     }
 }
 
@@ -1236,7 +1242,17 @@ impl Run {
             } => self.interned(m, family, prefix, suffix, fields),
             RealmOperand::Spread(_) => unreachable!("a spread is a calls argument only"),
             // A posted message's clone (`Model::clone_value`).
-            RealmOperand::Clone(s) => match self.node(m, s) {
+            // A message a sender outside the program posted
+            // (`Model::clone_any`), with the manifest's serializable
+            // platform objects born at this call.
+            RealmOperand::Clone(RealmCloneOf::Any(protos)) => {
+                let platform: Vec<Tok> = protos
+                    .iter()
+                    .map(|p| self.fresh(m, p, &[], &[], &[], false))
+                    .collect();
+                m.clone_any(self.call, &platform)
+            }
+            RealmOperand::Clone(RealmCloneOf::Slot(s)) => match self.node(m, s) {
                 Some(n) => m.clone_value(self.call, n),
                 None => {
                     let n = m.node_l("native-absent");

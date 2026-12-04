@@ -527,3 +527,4 @@ fn computed_store_keeps_the_declared_fresh_array_operand() {
         assert_eq!(reached, expected);
     }
 }
+mod clone_value;
