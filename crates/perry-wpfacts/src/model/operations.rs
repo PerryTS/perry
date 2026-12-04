@@ -2339,8 +2339,10 @@ impl Model {
     /// TypeError, RangeError, SyntaxError, ReferenceError, URIError, the fs
     /// errors): a fresh realm `Error` (family Error, as `new Error()`), one
     /// for every kind. Its own `message`, `stack` and `name` are strings;
-    /// any other own key the runtime writes on it (`code`, `errno`,
-    /// `syscall`, `path`, ...: `set_error_user_prop`) holds a primitive.
+    /// an own key the runtime writes on it (`code`, `errno`, `syscall`,
+    /// `path`, ...: `set_error_user_prop`) holds a primitive, but one a
+    /// producer declares (`feed_core_error_own`): its own properties are
+    /// those, so a copy of them reads its fields (`own_props_modelled`).
     ///
     /// One object stands for every such error of the program: their births
     /// are the same runtime code with the same own keys, so the one token
@@ -2391,6 +2393,37 @@ impl Model {
         self.add_prim(fa, prim::ALL);
         self.runtime_err = Some(t);
         t
+    }
+
+    /// R-CEOWN: the own properties a runtime producer gives a core error
+    /// before it is thrown, beside the primitives of `runtime_error`: each
+    /// row of the realm table `CORE_ERROR_OWN`, read from perry-runtime's
+    /// source (error.rs `CoreError::with_own_string_array`: module_require.rs
+    /// gives a failed `require` of a `createRequire` an enumerable own
+    /// `requireStack`, a fresh Array of strings, as Node does). One token per
+    /// key stands for that value of every such error, as `runtime_error`
+    /// stands for the errors: one Array whose elements are strings (and
+    /// what the program stores in it). Sabotage `ceown`: no row is fed.
+    pub(crate) fn feed_core_error_own(&mut self, sabotage: bool) {
+        let t = self.runtime_error();
+        if sabotage {
+            return;
+        }
+        let mut keys: Vec<&'static str> = Vec::new();
+        for row in perry_realm_table::CORE_ERROR_OWN {
+            if keys.contains(&row.key) {
+                continue;
+            }
+            keys.push(row.key);
+            let v = match row.value {
+                perry_realm_table::CoreErrorOwnValue::StringArray => {
+                    self.host_string_array(&format!("runtime:Error.{}", row.key))
+                }
+            };
+            let a = self.atom(row.key);
+            let f = self.field(t, a);
+            self.add_tok(f, v);
+        }
     }
 
     pub(super) fn marker_template(&mut self, display: String) -> TmplId {

@@ -16,6 +16,9 @@ mod capture_call;
 #[path = "realm_stack.rs"]
 mod stack;
 pub use stack::compiler_table as stack_frame_table;
+#[path = "realm_core_error.rs"]
+mod core_error;
+pub use core_error::compiler_table as core_error_own_table;
 
 #[path = "realm_colors.rs"]
 mod colors;

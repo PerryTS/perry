@@ -812,6 +812,8 @@ impl Model {
     /// 10.4.3.3, 20.1.1.1, 7.1.18): it owns what the program stored on it,
     /// its fields, and a String wrapper's indices, each a String
     /// (`builtins::wrapper_may_wrap_string`; the copy adds them).
+    /// The core error (`Model::runtime_error`) owns its fields: the realm
+    /// declares every non-primitive value a producer gives it.
     /// Every other builtin object
     /// (Date, collections, markers …), a host
     /// namespace, a builtin function, a native prototype and ⊤ hold own
@@ -819,6 +821,12 @@ impl Model {
     /// unit sees it, DECISIONS 94) holds what other units wrote in a cell,
     /// not in these fields.
     pub(crate) fn own_props_modelled(&self, t: Tok) -> bool {
+        // The core error's own properties are its fields: the strings and
+        // primitives `runtime_error` gives it and the values its producers
+        // declare (`feed_core_error_own`, R-CEOWN).
+        if self.runtime_err == Some(t) {
+            return true;
+        }
         match &self.toks[t as usize] {
             TokKind::Builtin(ns) => {
                 builtins::realm_own_props_unenumerable(*ns)
