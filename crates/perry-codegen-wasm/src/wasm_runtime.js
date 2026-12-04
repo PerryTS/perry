@@ -14,6 +14,8 @@ const __JSON = { parse: JSON.parse, stringify: JSON.stringify };
 // The runtime calls functions and checks own keys through these: a program may overwrite
 // `Function.prototype.call` / `apply`, `Object.prototype.hasOwnProperty` or `Reflect.apply`.
 const __reflectApply = Reflect.apply;
+// OrdinaryHasInstance, which `instanceof` runs for a constructor with no `[Symbol.hasInstance]`.
+const __ordinaryHasInstance = Function.prototype[Symbol.hasInstance];
 const __hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 
 const TAG_UNDEFINED = 0x7FFC_0000_0000_0001n;
@@ -2064,19 +2066,10 @@ function __classEnvCaps(receiver, className) {
   return ev ? __evaluationOf(ev).caps : __classTemplate(className).slots;
 }
 
-// Class definition evaluation (emit/expr/class_eval.rs). `__classDefining` holds the
-// evaluations whose definitions are running, innermost last: a template's computed
-// members, key slots and statics go to the evaluation on top while it is the
-// template's, else to the class itself.
-const __classDefining = [];
+// Class definition evaluation (emit/expr/class_eval.rs). Every step after
+// `class_eval_begin` takes the evaluation it defines and returns it, so an evaluation
+// suspended at an `await` in a computed key defines its own class when it resumes.
 let __classStaticThis = null;
-function __classDefiningOf(className) {
-  const top = __classDefining[__classDefining.length - 1];
-  return top !== undefined && __evaluationOf(top).template === className ? top : undefined;
-}
-function __classDefiningTop() {
-  return __classDefining[__classDefining.length - 1];
-}
 function __defineHidden(target, key, value) {
   Object.defineProperty(target, key, { value, writable: true, configurable: true, enumerable: false });
 }
@@ -2162,11 +2155,12 @@ function __classStaticRun(template, value, funcIdx) {
 function __classAccessorPair(table, className, key, computed) {
   return ((table[className] ||= Object.create(null))[key] ||= { get: -1, set: -1, computed });
 }
-// A computed member (`RegisterClassComputedMethod` / `...Accessor`). An instance
-// member goes in the template's method table, so every evaluation's instances
-// dispatch it; a static one is a property of the class value.
-function __classDefineComputed(className, ctorIdx, key, kind, isStatic, a, b, info) {
-  const evaluation = __classDefiningOf(className);
+// A computed member (`RegisterClassComputedMethod` / `...Accessor`) of `owner`, the
+// evaluation being defined, or of the class declared once. An instance member goes in
+// the template's method table, so every evaluation's instances dispatch it; a static one
+// is a property of the class value.
+function __classDefineComputed(className, owner, ctorIdx, key, kind, isStatic, a, b, info) {
+  const evaluation = __evaluationOf(owner)?.template === className ? owner : undefined;
   if (isStatic) {
     const target = evaluation || __classRef(className, ctorIdx);
     if (kind === 0) {
@@ -3012,34 +3006,37 @@ const __memDispatch = {
   class_ref: (className, ctorIdx) => __classRef(String(className), ctorIdx | 0),
   class_fresh: (className, ctorIdx, caps, base, init) =>
     __classEvaluate(String(className), ctorIdx | 0, caps, base, init | 0),
-  class_eval_begin: (className, ctorIdx, base, init) => {
-    const ctor = __classEvaluate(String(className), ctorIdx | 0, [], base, init | 0);
-    __classDefining.push(ctor);
+  class_eval_begin: (className, ctorIdx, base, init) =>
+    __classEvaluate(String(className), ctorIdx | 0, [], base, init | 0),
+  class_eval_slot: (className, ctor, slot, key) => {
+    __defineHidden(ctor, String(slot), key);
     return ctor;
   },
-  class_eval_slot: (className, slot, key) => { __defineHidden(__classDefiningTop(), String(slot), key); },
-  class_eval_caps: (className, caps) => {
-    if (Array.isArray(caps)) __evaluationOf(__classDefiningTop()).caps = caps;
+  class_eval_caps: (className, ctor, caps) => {
+    if (Array.isArray(caps)) __evaluationOf(ctor).caps = caps;
+    return ctor;
   },
-  class_eval_static: (className, name, value) => {
-    Object.defineProperty(__classDefiningTop(), String(name),
-      { value, writable: true, configurable: true, enumerable: true });
+  class_eval_static: (className, ctor, name, value) => {
+    Object.defineProperty(ctor, String(name), { value, writable: true, configurable: true, enumerable: true });
+    return ctor;
   },
-  class_eval_static_computed: (className, slot, value) => {
-    const ctor = __classDefiningTop();
+  class_eval_static_computed: (className, ctor, slot, value) => {
     Object.defineProperty(ctor, ctor[String(slot)], { value, writable: true, configurable: true, enumerable: true });
+    return ctor;
   },
-  class_eval_block: (className, funcIdx) => {
-    if ((funcIdx | 0) >= 0) __classStaticRun(String(className), __classDefiningTop(), funcIdx | 0);
+  class_eval_block: (className, ctor, funcIdx) => {
+    if ((funcIdx | 0) >= 0) __classStaticRun(String(className), ctor, funcIdx | 0);
+    return ctor;
   },
-  class_eval_end: (className) => __classDefining.pop(),
-  class_define_computed: (className, ctorIdx, key, kind, isStatic, a, b, protoKind, length) =>
-    __classDefineComputed(String(className), ctorIdx | 0, key, kind | 0, !!isStatic, a | 0, b | 0,
-      (kind | 0) === 0 ? new __FnInfo(__methodKeyName(key), length | 0, protoKind, a | 0) : undefined),
+  class_define_computed: (className, owner, ctorIdx, key, kind, isStatic, a, b, protoKind, length) => {
+    __classDefineComputed(String(className), owner, ctorIdx | 0, key, kind | 0, !!isStatic, a | 0, b | 0,
+      (kind | 0) === 0 ? new __FnInfo(__methodKeyName(key), length | 0, protoKind, a | 0) : undefined);
+    return owner;
+  },
   // `static [key] = value` of a class declared once.
   class_static_define: (className, ctorIdx, key, value) => {
     const cls = String(className);
-    Object.defineProperty(__classDefiningOf(cls) || __classRef(cls, ctorIdx | 0), key,
+    Object.defineProperty(__classRef(cls, ctorIdx | 0), key,
       { value, writable: true, configurable: true, enumerable: true });
   },
   class_static_this: (className, ctorIdx) => {
@@ -3107,14 +3104,26 @@ const __memDispatch = {
     if (preferFallback) return fallback !== undefined ? fallback : snapshot;
     return snapshot !== undefined ? snapshot : fallback;
   },
-  // `obj instanceof C` where C is a class-expression evaluation: an instance of the
-  // template answers for the evaluation that built it.
-  class_instanceof_value: (classId, obj, ctor) => {
-    const e = __evaluationOf(ctor);
-    if (e && obj && typeof obj === 'object' && __instanceClassOf(obj) === e.template) {
-      return (__instanceEvaluationOf(obj) || __classTemplate(e.template).first) === ctor;
+  // `obj instanceof C` with C a value. `classId` is how the program spells C: it stands
+  // in for a module export or a global (`external`) that has no value on this target.
+  class_instanceof_value: (classId, obj, ctor, external) => {
+    if (ctor === undefined && external) return __memDispatch.class_instanceof(obj, classId) === 1;
+    if (!__isObject(ctor)) throw new TypeError("Right-hand side of 'instanceof' is not an object");
+    // `[Symbol.hasInstance]` is read once (InstanceofOperator), so a host `obj instanceof
+    // ctor`, which reads it again, is not used. A host call cannot reach a compiled one.
+    const own = ctor[Symbol.hasInstance];
+    if (__isPerryClosure(own)) return Boolean(__callClosureMethod(own, ctor, [obj]));
+    if (own !== undefined && own !== null) {
+      if (typeof own !== 'function') throw new TypeError(`${typeof own} is not a function`);
+      if (__reflectApply(own, ctor, [obj])) return true;
+    } else if (typeof ctor !== 'function') {
+      throw new TypeError("Right-hand side of 'instanceof' is not callable");
+    } else if (__reflectApply(__ordinaryHasInstance, ctor, [obj])) {
+      return true;
     }
-    return __memDispatch.class_instanceof(obj, classId) === 1;
+    // The class table, where an instance of a user class has its built-in parent.
+    return obj !== null && typeof obj === 'object' && typeof ctor === 'function'
+      && globalThis[ctor.name] === ctor && __memDispatch.class_instanceof(obj, ctor.name) === 1;
   },
   class_set_method: (classId, methodName, funcIdx, protoKind, length) => {
     const cls = String(classId);
