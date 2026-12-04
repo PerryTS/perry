@@ -804,3 +804,59 @@ fn declared_relational_guard_selects_the_length_getter() {
         assert_eq!(reached, expected, "{limit}");
     }
 }
+
+#[test]
+fn registration_checks_the_selected_lists_length_only_for_a_positive_limit() {
+    for (limit, expected) in [(0, false), (2, true)] {
+        let src = format!(r#"
+            import {{ EventEmitter }} from "node:events";
+            const marks = {{ didPush: 0, didReadLength: 0, didReadWarned: 0 }};
+            const list = {{
+                push(cb: any) {{ marks.didPush; }},
+                get length() {{ marks.didReadLength; return 1; }},
+                get warned() {{ marks.didReadWarned; return false; }}
+            }};
+            const receiver = {{ _events: {{ socket: list }}, _maxListeners: {limit} }};
+            EventEmitter.prototype.on.call(receiver, "socket", () => {{}});
+        "#);
+        let facts = facts(&src);
+        let reached = ["didPush", "didReadLength", "didReadWarned"].map(|key|
+            facts.sites.iter().any(|site| site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead)
+        );
+        assert_eq!(reached, [true, expected, false], "limit {limit}");
+    }
+}
+
+#[test]
+fn active_registration_clones_the_list_before_the_event_map_setter() {
+    for active in [0, 1] {
+        let source = format!(r#"
+            import {{ EventEmitter }} from "node:events";
+            const marks = {{ firstIndex: 0, originalPush: 0, copiedStore: 0, readWarned: 0 }};
+            const listener = () => {{}};
+            const list = new Proxy({{
+                get 0() {{ marks.firstIndex; return listener; }},
+                1: listener,
+                length: 2,
+                push(cb: any) {{ marks.originalPush; }},
+                get warned() {{ marks.readWarned; return false; }}
+            }}, {{
+                get(target, key, receiver) {{
+                    if (typeof key === "symbol") return {active};
+                    return Reflect.get(target, key, receiver);
+                }}
+            }});
+            const map = {{
+                get socket() {{ return list; }},
+                set socket(value) {{ marks.copiedStore; }}
+            }};
+            EventEmitter.prototype.on.call({{ _events: map, _maxListeners: 0 }}, "socket", listener);
+        "#);
+        let facts = facts(&source);
+        let ran = ["firstIndex", "originalPush", "copiedStore", "readWarned"].map(|key|
+            facts.sites.iter().any(|site| site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead)
+        );
+        let cloned = active == 1;
+        assert_eq!(ran, [cloned, !cloned, cloned, cloned], "emitting {active}");
+    }
+}

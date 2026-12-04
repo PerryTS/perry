@@ -73,11 +73,89 @@ crate::realm_decl! { info crate::fn_info!(export static NS_ON2_INFO = crate::nod
                         increment(local(4));
                         stores(local(5) -> field(this, _eventsCount));
                     });
-                    when(local(3), callable, {
-                        stores(array(local(3), local(0)) -> field(local(2), arg(0)));
-                    });
-                    when(local(3), other_defined, {
-                        push(local(3), local(0));
+                    when(local(3), defined, {
+                        choose({
+                            when(local(3), callable, {
+                                bind(array(local(3), local(0)));
+                                stores(integer(0) -> field(local(4), symbol(NP_SYMBOL_K_EMITTING)));
+                                stores(local(4) -> field(local(2), arg(0)));
+                                yield(local(4));
+                            });
+                            when(local(3), other_defined, {
+                                choose({
+                                    get_once(field(local(3), symbol(NP_SYMBOL_K_EMITTING)));
+                                    bind(integer(0));
+                                    greater_than(local(4), local(5));
+                                    when(local(6), false, { yield(local(3)); });
+                                    when(local(6), true, {
+                                        get_once(field(local(3), length));
+                                        choose({
+                                            is_integer(local(7), 2);
+                                            when(local(8), true, { yield(array(field(local(3), "0"), field(local(3), "1"))); });
+                                            when(local(8), false, {
+                                                is_integer(local(7), 3);
+                                                when(local(9), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"))); });
+                                                when(local(9), false, {
+                                                    is_integer(local(7), 4);
+                                                    when(local(10), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"))); });
+                                                    when(local(10), false, {
+                                                        is_integer(local(7), 5);
+                                                        when(local(11), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"), field(local(3), "4"))); });
+                                                        when(local(11), false, {
+                                                            is_integer(local(7), 6);
+                                                            when(local(12), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"), field(local(3), "4"), field(local(3), "5"))); });
+                                                            when(local(12), false, {
+                                                                calls(native("Array.prototype.slice"), this = local(3), args = []);
+                                                                yield(returned(0));
+                                                            });
+                                                        });
+                                                    });
+                                                });
+                                            });
+                                        });
+                                        stores(integer(0) -> field(local(8), symbol(NP_SYMBOL_K_EMITTING)));
+                                        get_once(field(local(3), warned));
+                                        when(local(9), truthy, { stores(local(6) -> field(local(8), warned)); });
+                                        stores(local(8) -> field(local(2), arg(0)));
+                                        yield(local(8));
+                                    });
+                                });
+                                push(local(4), local(0));
+                                yield(local(4));
+                            });
+                        });
+                        get_once(field(this, _maxListeners));
+                        choose({
+                            when(local(5), undefined, { yield(field(native("node:events.EventEmitter"), defaultMaxListeners)); });
+                            when(local(5), defined, { yield(local(5)); });
+                        });
+                        bind(integer(0));
+                        greater_than(local(6), local(7));
+                        when(local(8), true, {
+                            get_once(field(local(4), length));
+                            greater_than(local(9), local(6));
+                            when(local(10), true, {
+                                get_once(field(local(4), warned));
+                                when(local(11), falsy, {
+                                    stores(local(10) -> field(local(4), warned));
+                                    get_once(field(local(4), length));
+                                    coerce(local(12), ToPrimitive);
+                                    coerce(arg(0), ToPrimitive);
+                                    coerce(this, ShallowInspect);
+                                    coerce(local(6), ToPrimitive);
+                                    get_once(field(local(4), length));
+                                    calls(native("Error"), this = prim(undefined), args = [prim(str)]);
+                                    bind(returned(0));
+                                    stores(string("MaxListenersExceededWarning") -> field(local(14), name));
+                                    stores(this -> field(local(14), emitter));
+                                    stores(arg(0) -> field(local(14), type));
+                                    stores(local(13) -> field(local(14), count));
+                                    bind(namespace("node:process"));
+                                    get_once(field(local(15), emitWarning));
+                                    calls(local(16), this = local(15), args = [local(14)]);
+                                });
+                            });
+                        });
                     });
                 });
                 yield(this);
@@ -122,11 +200,89 @@ crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_LISTENER2_INF
                         increment(local(4));
                         stores(local(5) -> field(this, _eventsCount));
                     });
-                    when(local(3), callable, {
-                        stores(array(local(0), local(3)) -> field(local(2), arg(0)));
-                    });
-                    when(local(3), other_defined, {
-                        unshift(local(3), local(0));
+                    when(local(3), defined, {
+                        choose({
+                            when(local(3), callable, {
+                                bind(array(local(0), local(3)));
+                                stores(integer(0) -> field(local(4), symbol(NP_SYMBOL_K_EMITTING)));
+                                stores(local(4) -> field(local(2), arg(0)));
+                                yield(local(4));
+                            });
+                            when(local(3), other_defined, {
+                                choose({
+                                    get_once(field(local(3), symbol(NP_SYMBOL_K_EMITTING)));
+                                    bind(integer(0));
+                                    greater_than(local(4), local(5));
+                                    when(local(6), false, { yield(local(3)); });
+                                    when(local(6), true, {
+                                        get_once(field(local(3), length));
+                                        choose({
+                                            is_integer(local(7), 2);
+                                            when(local(8), true, { yield(array(field(local(3), "0"), field(local(3), "1"))); });
+                                            when(local(8), false, {
+                                                is_integer(local(7), 3);
+                                                when(local(9), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"))); });
+                                                when(local(9), false, {
+                                                    is_integer(local(7), 4);
+                                                    when(local(10), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"))); });
+                                                    when(local(10), false, {
+                                                        is_integer(local(7), 5);
+                                                        when(local(11), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"), field(local(3), "4"))); });
+                                                        when(local(11), false, {
+                                                            is_integer(local(7), 6);
+                                                            when(local(12), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"), field(local(3), "4"), field(local(3), "5"))); });
+                                                            when(local(12), false, {
+                                                                calls(native("Array.prototype.slice"), this = local(3), args = []);
+                                                                yield(returned(0));
+                                                            });
+                                                        });
+                                                    });
+                                                });
+                                            });
+                                        });
+                                        stores(integer(0) -> field(local(8), symbol(NP_SYMBOL_K_EMITTING)));
+                                        get_once(field(local(3), warned));
+                                        when(local(9), truthy, { stores(local(6) -> field(local(8), warned)); });
+                                        stores(local(8) -> field(local(2), arg(0)));
+                                        yield(local(8));
+                                    });
+                                });
+                                unshift(local(4), local(0));
+                                yield(local(4));
+                            });
+                        });
+                        get_once(field(this, _maxListeners));
+                        choose({
+                            when(local(5), undefined, { yield(field(native("node:events.EventEmitter"), defaultMaxListeners)); });
+                            when(local(5), defined, { yield(local(5)); });
+                        });
+                        bind(integer(0));
+                        greater_than(local(6), local(7));
+                        when(local(8), true, {
+                            get_once(field(local(4), length));
+                            greater_than(local(9), local(6));
+                            when(local(10), true, {
+                                get_once(field(local(4), warned));
+                                when(local(11), falsy, {
+                                    stores(local(10) -> field(local(4), warned));
+                                    get_once(field(local(4), length));
+                                    coerce(local(12), ToPrimitive);
+                                    coerce(arg(0), ToPrimitive);
+                                    coerce(this, ShallowInspect);
+                                    coerce(local(6), ToPrimitive);
+                                    get_once(field(local(4), length));
+                                    calls(native("Error"), this = prim(undefined), args = [prim(str)]);
+                                    bind(returned(0));
+                                    stores(string("MaxListenersExceededWarning") -> field(local(14), name));
+                                    stores(this -> field(local(14), emitter));
+                                    stores(arg(0) -> field(local(14), type));
+                                    stores(local(13) -> field(local(14), count));
+                                    bind(namespace("node:process"));
+                                    get_once(field(local(15), emitWarning));
+                                    calls(local(16), this = local(15), args = [local(14)]);
+                                });
+                            });
+                        });
                     });
                 });
                 yield(this);

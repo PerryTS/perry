@@ -729,6 +729,10 @@ unsafe fn nm_ee_dynamic_super(
 ) -> Option<f64> {
     let (module, method) = bound_native_callable_module_and_method(func_value)?;
     let module = module.trim_start_matches("node:");
+    if module == "events" && method == "init" {
+        let options = if args_len == 0 { f64::from_bits(crate::value::TAG_UNDEFINED) } else { *args_ptr };
+        return Some(crate::node_stream::event_emitter_init(this.as_f64(), options));
+    }
     // #10430: legacy `Stream` is `function Stream(opts) { EE.call(this, opts) }`.
     if (module == "events" && (method == "EventEmitter" || method == "EventEmitterAsyncResource"))
         || (module == "stream" && method == "Stream")

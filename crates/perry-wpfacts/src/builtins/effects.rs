@@ -385,7 +385,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
     match e {
         RealmEffect::Choose(block) => block.iter().any(|e| effect_names(e, slot, this_tok)),
         RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
-        RealmEffect::SameObject { left, right } | RealmEffect::GreaterThan { left, right } => slot(left) || slot(right),
+        RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => slot(left) || slot(right),
         RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
         RealmEffect::When { effects, .. } => effects.iter().any(|e| effect_names(e, slot, this_tok)),
         RealmEffect::GetOnce(s) => slot(s),
@@ -501,11 +501,27 @@ pub(crate) fn declared_receiver_method(identity: &str) -> Option<&'static RealmE
     if let Some(e) = accessor_effects(identity) {
         return names_this(e.effects).then_some(e);
     }
+    if let Some(&entry) = index().2.get(identity) {
+        return (interpretable(entry.effects) && names_this(entry.effects) && !names_callee(entry.effects)).then_some(entry);
+    }
     let (owner, key) = identity.rsplit_once('.')?;
-    if !owner.ends_with(".prototype") || key.starts_with('<') {
+    if key.starts_with('<') {
         return None;
     }
     declared_at(owner, key).filter(|e| names_this(e.effects))
+}
+
+/// A normal constructor body that initializes the receiver allocated by new.
+pub(crate) fn declared_initializer(identity: &str) -> Option<&'static RealmEntry> {
+    let entry = declared_receiver_method(identity)?;
+    (entry.kind == RealmKind::Constructor &&
+        entry.effects.iter().filter_map(|fx| match fx { RealmEffect::Returns(o) => Some(o), _ => None })
+            .all(|o| matches!(o, RealmOperand::Prim(kinds) if kinds.as_ref() == [RealmPrim::Undefined])))
+        .then_some(entry)
+}
+
+pub(crate) fn run_initializer(m: &mut Model, entry: &'static RealmEntry, call: CallId, inst: Tok) {
+    run_some(m, entry, Some(inst), None, None, call, None, &|e| !matches!(e, RealmEffect::Returns(_)));
 }
 
 /// The declaration of getter `key` of `proto` (`AbortController.prototype`,
@@ -755,7 +771,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
         && effects.iter().all(|e| match e {
             RealmEffect::Choose(block) => interpretable(block),
             RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
-            RealmEffect::SameObject { left, right } | RealmEffect::GreaterThan { left, right } => slot(left) && slot(right),
+            RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => slot(left) && slot(right),
             RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
             RealmEffect::When { effects, .. } => interpretable(effects),
             RealmEffect::GetOnce(s) => slot(s),
@@ -791,6 +807,8 @@ fn prim_bits(ps: &[RealmPrim]) -> u16 {
             RealmPrim::Undefined => prim::UNDEF,
             RealmPrim::Null => prim::NULL,
             RealmPrim::Bool => prim::BOOL,
+            RealmPrim::True => prim::TRUE,
+            RealmPrim::False => prim::FALSE,
             RealmPrim::Num => prim::NUM,
             RealmPrim::Str => prim::STR,
             RealmPrim::Bigint => prim::BIGINT,
@@ -1266,7 +1284,8 @@ impl Run {
                 let name = super::members::realm_entry(path)
                     .expect("interpretable() takes a declared namespace only")
                     .name;
-                let t = m.tok(TokKind::Builtin(BuiltinNs::Module(name)));
+                let t = super::builtin_module_tok(m, name)
+                    .unwrap_or_else(|| m.tok(TokKind::Builtin(BuiltinNs::Module(name))));
                 let n = m.node_l("native-namespace");
                 m.add_tok(n, t);
                 n
@@ -1906,7 +1925,7 @@ pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call
     let calls = entry
         .effects
         .iter()
-        .any(|e| matches!(e, RealmEffect::Calls { .. } | RealmEffect::GetOnce(_) | RealmEffect::Choose(_) | RealmEffect::Bind(_) | RealmEffect::SameObject { .. } | RealmEffect::GreaterThan { .. } | RealmEffect::IsInteger { .. } | RealmEffect::NumericStep { .. }));
+        .any(|e| matches!(e, RealmEffect::Calls { .. } | RealmEffect::GetOnce(_) | RealmEffect::Choose(_) | RealmEffect::Bind(_) | RealmEffect::SameObject { .. } | RealmEffect::StrictEqual { .. } | RealmEffect::GreaterThan { .. } | RealmEffect::IsInteger { .. } | RealmEffect::NumericStep { .. }));
     if dependent && calls {
         return run(m, entry, Some(t), None, call, None);
     }
@@ -2060,7 +2079,7 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                 let value = run.operand(m, o);
                 run.locals.push(value);
             }
-            RealmEffect::SameObject { left, right } => {
+            RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } => {
                 let a = run.operand(m, &RealmOperand::Slot(left.clone()));
                 let b = run.operand(m, &RealmOperand::Slot(right.clone()));
                 m.identity(a, IdentityRoute::StrictEq);
@@ -2068,7 +2087,8 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                 let dst = m.node_l("native-same-object");
                 let same_binding = left == right && left.steps.is_empty()
                     && matches!(left.root, RealmSlotRoot::Local(_) | RealmSlotRoot::Arg(_) | RealmSlotRoot::This | RealmSlotRoot::Callee);
-                let rule = Cons::SameObject { left: a, right: b, dst, same_binding };
+                let primitives = matches!(e, RealmEffect::StrictEqual { .. });
+                let rule = Cons::SameObject { left: a, right: b, dst, same_binding, primitives };
                 m.cons(a, rule);
                 if a != b { m.cons(b, rule); }
                 run.locals.push(dst);

@@ -186,7 +186,7 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
             let kinds = info::split(inner, "|")
                 .into_iter()
                 .map(|kind| match info::text(kind).as_str() {
-                    k @ ("undefined" | "null" | "bool" | "num" | "str" | "bigint" | "symbol") => {
+                    k @ ("undefined" | "null" | "bool" | "true" | "false" | "num" | "str" | "bigint" | "symbol") => {
                         Ok(Value::String(k.into()))
                     }
                     k => Err(format!(
@@ -437,7 +437,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             }
             tagged("reads", Value::Array(read))
         }
-        "same_object" | "greater_than" | "is_integer" => {
+        "same_object" | "strict_equal" | "greater_than" | "is_integer" => {
             let parts = info::split(inner()?, ",");
             let [left, right] = parts.as_slice() else { return Err(format!("{verb} takes two operands")); };
             if verb != "is_integer" {

@@ -212,3 +212,23 @@ for (const [outer, inner] of [["once", "on"], ["prependOnceListener", "prependLi
     }
     assert.deepEqual(trace, ["push", "number", "length", "number", "warned?", "warned!", "length", "string", "length", "warning"]);
 }
+
+{
+    class Child extends EventEmitter {}
+    const original = Object.getOwnPropertyDescriptor(EventEmitter, 'init');
+    const seen: any[] = [];
+    function initializer() { throw new Error('call override was bypassed'); }
+    initializer.call = function (receiver, option) {
+        seen.push([this === initializer, Object.getPrototypeOf(receiver) === (option === 1 ? EventEmitter.prototype : Child.prototype), Reflect.ownKeys(receiver).length, option]);
+        receiver.token = option;
+        return {};
+    };
+    try {
+        Object.defineProperty(EventEmitter, 'init', { get() { seen.push('get'); return initializer; }, configurable: true });
+        const direct = new EventEmitter(1);
+        const child = new Child(2);
+        assert.deepEqual(seen, ['get', [true, true, 0, 1], 'get', [true, true, 0, 2]]);
+        assert.deepEqual(Reflect.ownKeys(direct), ['token']);
+        assert.deepEqual(Reflect.ownKeys(child), ['token']);
+    } finally { Object.defineProperty(EventEmitter, 'init', original); }
+}

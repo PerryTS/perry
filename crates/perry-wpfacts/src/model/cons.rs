@@ -133,7 +133,7 @@ pub enum Cons {
     /// A declaration arm at this index in the bound node's constraint store.
     DeclaredArm { index: u32, kind: perry_hir::realm_manifest::RealmArmKind, dst: NodeId },
     /// Strict identity of two object operands; the result updates from either node.
-    SameObject { left: NodeId, right: NodeId, dst: NodeId, same_binding: bool },
+    SameObject { left: NodeId, right: NodeId, dst: NodeId, same_binding: bool, primitives: bool },
     /// Strict equality to a declared integer literal.
     IntegerEqual { value: i32, dst: NodeId },
     /// Relational result; operand coercions are installed separately.

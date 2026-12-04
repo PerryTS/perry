@@ -552,7 +552,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
         match e {
             RealmEffect::Choose(block) => qualify_effects(block.to_mut(), q),
             RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o, q),
-            RealmEffect::SameObject { left, right } | RealmEffect::GreaterThan { left, right } => { slot(left, q); slot(right, q); }
+            RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => { slot(left, q); slot(right, q); }
             RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s, q),
             RealmEffect::When { effects, .. } => qualify_effects(effects.to_mut(), q),
             RealmEffect::Reads(slots) => slots.to_mut().iter_mut().for_each(|s| slot(s, q)),

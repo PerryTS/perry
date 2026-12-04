@@ -173,7 +173,7 @@ fn runs_code(e: &RealmEffect) -> bool {
     match e {
         RealmEffect::Choose(block) => block.iter().any(runs_code),
         RealmEffect::Bind(o) | RealmEffect::Yield(o) => species(o) || matches!(o, RealmOperand::Slot(s) if !s.steps.is_empty()),
-        RealmEffect::SameObject { left, right } => !left.steps.is_empty() || !right.steps.is_empty(),
+        RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } => !left.steps.is_empty() || !right.steps.is_empty(),
         RealmEffect::IsInteger { slot, .. } => !slot.steps.is_empty(),
         RealmEffect::NumericStep { .. } | RealmEffect::GreaterThan { .. } => true,
         RealmEffect::When { effects, .. } => effects.iter().any(runs_code),
@@ -200,7 +200,7 @@ fn keeps(e: &RealmEffect) -> bool {
     match e {
         RealmEffect::Choose(block) => block.iter().any(keeps),
         RealmEffect::Bind(o) | RealmEffect::Yield(o) => fresh(o) || species(o),
-        RealmEffect::SameObject { .. } | RealmEffect::GreaterThan { .. } | RealmEffect::IsInteger { .. } | RealmEffect::NumericStep { .. } => false,
+        RealmEffect::SameObject { .. } | RealmEffect::StrictEqual { .. } | RealmEffect::GreaterThan { .. } | RealmEffect::IsInteger { .. } | RealmEffect::NumericStep { .. } => false,
         RealmEffect::When { effects, .. } => effects.iter().any(keeps),
         RealmEffect::Stores { .. }
         | RealmEffect::SetsProto { .. }

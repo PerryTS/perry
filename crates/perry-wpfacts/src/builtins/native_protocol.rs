@@ -155,11 +155,18 @@ pub fn native_parent_ctor(m: &mut Model, tm: TmplId, call: CallId, inst: Tok) {
         .as_ref()
         .map(|(_, c)| c.clone())
         .unwrap_or_default();
-    native_parent_ctor_named(m, &name, call, inst)
+    let parent = native_parent_value(m, tm);
+    native_parent_ctor_named(m, &name, parent, call, inst)
 }
 
 /// `super(...)` into the realm constructor of native parent `name`.
-pub fn native_parent_ctor_named(m: &mut Model, name: &str, call: CallId, inst: Tok) {
+pub fn native_parent_ctor_named(m: &mut Model, name: &str, parent: Option<Tok>, call: CallId, inst: Tok) {
+    if let Some(TokKind::BuiltinFn(Native::Member { identity, .. })) = parent.map(|t| &m.toks[t as usize]) {
+        if let Some(body) = super::effects::declared_initializer(identity) {
+            super::effects::run_initializer(m, body, call, inst);
+            return;
+        }
+    }
     if !native_parent_summarized(name) {
         let r = m.reason(&format!("E21 native parent {name} without a summary"));
         m.mark_hard(inst, Hard::E21NativeParent, r);

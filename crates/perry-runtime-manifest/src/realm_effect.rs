@@ -150,6 +150,8 @@ pub enum RealmPrim {
     Undefined,
     Null,
     Bool,
+    True,
+    False,
     Num,
     Str,
     Bigint,
@@ -441,6 +443,8 @@ pub enum RealmEffect {
     GetOnce(RealmSlot),
     /// Compare object identity. A primitive operand cannot be the same object.
     SameObject { left: RealmSlot, right: RealmSlot },
+    /// JavaScript strict equality, also comparing primitive values.
+    StrictEqual { left: RealmSlot, right: RealmSlot },
     /// JavaScript relational comparison, including ToPrimitive of both operands.
     GreaterThan { left: RealmSlot, right: RealmSlot },
     /// Compare a bound value with an integer literal, using strict equality.
@@ -896,7 +900,7 @@ fn host_forms(
         RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value),
         RealmEffect::Choose(block) => host_forms(at, block, host),
-        RealmEffect::SameObject { left, right } | RealmEffect::GreaterThan { left, right } => { slot(left)?; slot(right) }
+        RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => { slot(left)?; slot(right) }
         RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
         RealmEffect::When { effects, .. } => host_forms(at, effects, host),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
@@ -969,7 +973,7 @@ pub fn validate_realm_wide<'a>(
             match e {
                 RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value, &mut slots, &mut ints),
                 RealmEffect::Choose(block) => pending.extend(block.iter()),
-                RealmEffect::SameObject { left, right } | RealmEffect::GreaterThan { left, right } => slots.extend([left, right]),
+                RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => slots.extend([left, right]),
                 RealmEffect::IsInteger { slot, .. } | RealmEffect::NumericStep { slot, .. } => slots.push(slot),
                 RealmEffect::When { effects, .. } => pending.extend(effects.iter()),
                 RealmEffect::Stores { src, dst, .. } => {
@@ -1184,7 +1188,7 @@ fn effect_block(
                 operand(o, literals)?;
                 locals.set(locals.get() + 1);
             }
-            RealmEffect::SameObject { left, right } | RealmEffect::GreaterThan { left, right } => {
+            RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => {
                 value(left)?;
                 value(right)?;
                 locals.set(locals.get() + 1);
@@ -1519,6 +1523,8 @@ pub mod emit {
                     RealmEffect::Bind(o) => format!("{p}RealmEffect::Bind({})", operand(p, o)),
                     RealmEffect::SameObject { left, right } => format!(
                         "{p}RealmEffect::SameObject {{ left: {}, right: {} }}", slot(p, left), slot(p, right)),
+                    RealmEffect::StrictEqual { left, right } => format!(
+                        "{p}RealmEffect::StrictEqual {{ left: {}, right: {} }}", slot(p, left), slot(p, right)),
                     RealmEffect::GreaterThan { left, right } => format!(
                         "{p}RealmEffect::GreaterThan {{ left: {}, right: {} }}", slot(p, left), slot(p, right)),
                     RealmEffect::IsInteger { slot: s, value } => format!(

@@ -106,43 +106,61 @@ fn emitter_birth(
     }
 }
 
-/// node's `EventEmitter(opts)` on a fresh object linked to `proto`: the
-/// emitter birth, then the capture option or the live prototype default.
-fn emitter_new(
-    proto: f64,
-    options: f64,
-    layout: *const crate::object::layout_desc::PerryLayoutDesc,
-    initialize: impl FnOnce(*mut crate::object::ObjectHeader, f64),
-) -> f64 {
+/// The constructor reads the live initializer, including its `call` property.
+/// A replaced method sees the same empty receiver that the constructor returns.
+pub(super) fn call_emitter_init(target: f64, options: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let options = scope.root_nanbox_f64(options);
+    let ctor = event_emitter_constructor_value("EventEmitter");
+    let init = scope.root_nanbox_f64(crate::runtime_state_key!(b"init").read_value(ctor));
+    let call = crate::runtime_state_key!(b"call").read_value(init.get_nanbox_f64());
+    let args = [target.get_nanbox_f64(), options.get_nanbox_f64()];
+    unsafe {
+        crate::closure::native_call_value_this(call, crate::closure::JsThis::from_f64(init.get_nanbox_f64()), args.as_ptr(), args.len());
+    }
+}
+
+pub(crate) fn new_event_emitter(proto: f64, options: f64) -> f64 {
+    use crate::object::runtime_layouts::EVENT_EMITTER;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let proto = scope.root_nanbox_f64(proto);
+    let options = scope.root_nanbox_f64(options);
+    let layout = EVENT_EMITTER::desc();
+    // The allocator initializes each reserved slot to the absent-property hole.
+    let target = if unsafe { super::instance_birth::sealed_chain(proto.get_nanbox_f64(), layout) } {
+        unsafe { box_pointer(crate::object::layout_desc::perry_alloc_layout(layout).cast()) }
+    } else {
+        crate::object::js_object_create(proto.get_nanbox_f64())
+    };
+    let target = scope.root_nanbox_f64(target);
+    call_emitter_init(target.get_nanbox_f64(), options.get_nanbox_f64());
+    target.get_nanbox_f64()
+}
+
+pub(crate) fn new_legacy_stream(proto: f64, options: f64) -> f64 {
+    use crate::object::runtime_layouts::LEGACY_STREAM as layout;
+    use crate::object::slot_value::{init_key, Bool, Num, Obj, Or, Undef};
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let instance = emitter_birth(proto, layout, initialize);
+    let instance = emitter_birth(proto, layout::desc(), |obj, events| unsafe {
+        init_key::<layout::NP_ATOM_U_EVENTS>(obj, Obj::of(events));
+        init_key::<layout::NP_ATOM_U_EVENTS_COUNT>(obj, Num(0.0));
+        init_key::<layout::NP_SYMBOL_SHAPE_MODE>(obj, Bool(false));
+        init_key::<layout::NP_ATOM_U_MAX_LISTENERS>(obj, Or::A(Undef));
+    });
     let instance = scope.root_nanbox_f64(instance);
     crate::node_stream::init_event_emitter_capture(instance.get_nanbox_f64(), options.get_nanbox_f64());
     instance.get_nanbox_f64()
 }
 
-// A direct emitter and a legacy Stream have separate declarations. Bind each
-// writer to the descriptor chosen by its public constructor.
-macro_rules! emitter_constructor {
-    ($new:ident, $layout:ident) => {
-        pub(crate) fn $new(proto: f64, options: f64) -> f64 {
-            use crate::object::runtime_layouts::$layout as layout;
-            use crate::object::slot_value::{init_key, Bool, Num, Obj, Or, Undef};
-            emitter_new(proto, options, layout::desc(), |obj, events| unsafe {
-                init_key::<layout::NP_ATOM_U_EVENTS>(obj, Obj::of(events));
-                init_key::<layout::NP_ATOM_U_EVENTS_COUNT>(obj, Num(0.0));
-                init_key::<layout::NP_SYMBOL_SHAPE_MODE>(obj, Bool(false));
-                init_key::<layout::NP_ATOM_U_MAX_LISTENERS>(obj, Or::A(Undef));
-            })
-        }
-    };
-}
-
-emitter_constructor!(new_event_emitter, EVENT_EMITTER);
-emitter_constructor!(new_legacy_stream, LEGACY_STREAM);
-
 /// `new EventEmitter(opts)`.
+crate::realm_decl! { "node:events.EventEmitter", effects = {
+    get_once(field(native("node:events.EventEmitter"), init));
+    get_once(field(local(0), call));
+    calls(local(1), this = local(0), args = [this, arg(0)]);
+    returns(prim(undefined))
+} }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_object_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();

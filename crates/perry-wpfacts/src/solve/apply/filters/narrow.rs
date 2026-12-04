@@ -152,7 +152,7 @@ impl Model {
                 }
                 if out != 0 { self.add_prim(dst, out); }
             }
-            Cons::SameObject { left, right, dst, same_binding } => {
+            Cons::SameObject { left, right, dst, same_binding, primitives } => {
                 let a = &self.nodes[left as usize];
                 let b = &self.nodes[right as usize];
                 let concrete = |values: &crate::pts::Pts| values.to_sorted().into_iter()
@@ -163,7 +163,24 @@ impl Model {
                     return;
                 }
                 let mut out = 0;
-                if a.prim != 0 || b.prim != 0 { out |= prim::FALSE; }
+                if primitives && a.prim != 0 && b.prim != 0 {
+                    let shared = a.prim & b.prim;
+                    if shared & (prim::UNDEF | prim::NULL | prim::BOOL | prim::STR | prim::BIGINT | prim::SYMBOL) != 0 {
+                        out |= prim::TRUE;
+                    }
+                    if shared & prim::NUM != 0 && a.range.lo <= b.range.hi && b.range.lo <= a.range.hi {
+                        out |= prim::TRUE;
+                    }
+                    let one_number = shared == prim::NUM && a.range.lo == a.range.hi && a.range == b.range;
+                    let one_constant = shared.count_ones() == 1 && shared & (prim::UNDEF | prim::NULL | prim::BOOL) != 0;
+                    if a.prim != b.prim || !(one_number || one_constant) {
+                        out |= prim::FALSE;
+                    }
+                }
+                if (!primitives && (a.prim != 0 || b.prim != 0))
+                    || (a.prim != 0 && !bv.is_empty()) || (b.prim != 0 && !av.is_empty()) {
+                    out |= prim::FALSE;
+                }
                 if !av.is_empty() && !bv.is_empty() {
                     let unknown = |&t: &Tok| t == TOP || self.is_marker(t);
                     let shared = av.iter().any(|&t| b.pts.contains_tok(t));

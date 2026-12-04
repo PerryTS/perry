@@ -1208,6 +1208,18 @@ impl Model {
             // (TypeError): nothing flows.
             TokKind::BuiltinFn(Native::Member { .. })
                 if !builtins::native_constructible(self, t) => {}
+            TokKind::BuiltinFn(Native::Member { identity, holder: None })
+                if !self.unit_mode && builtins::declared_initializer(identity).is_some() =>
+            {
+                let body = builtins::declared_initializer(identity).expect("guarded");
+                let inst = builtins::native_new_instance(self, call);
+                let held = self.node_l("native-constructor-receiver");
+                self.add_tok(held, inst);
+                let proto = self.new_target_proto(call, t);
+                self.cons(held, Cons::ProtoFrom { src: proto });
+                self.with_native(call, |m, call| builtins::run_initializer(m, body, call, inst));
+                self.add_tok(c.ret, inst);
+            }
             // A realm constructor whose declaration says what `new` does
             // (declared at the body its dispatch arm calls): the declaration
             // runs, as for a global constructor by name. Any value of it
