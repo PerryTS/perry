@@ -577,7 +577,7 @@ pub(super) fn declared_getter_results() -> bool {
 /// `dst` ⊇ what getter `e` (`declared_getter`) of key `a` returns on
 /// receiver `t`: its declaration runs as a member call's does (`run_native`,
 /// one evaluator of declared results), in the one getter call on `t`
-/// (`collections::getter_call`); a `fresh` result is born at that call.
+/// (`collections::accessor_call`); a `fresh` result is born at that call.
 ///
 /// An `open` getter (HOSTSURF §2.5) is unknown code, never interpreted:
 /// the load reads the ⊤ seed that names it (`host::effects::unknown`),
@@ -588,7 +588,7 @@ pub(crate) fn getter_load(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom
     if declares_open(e.effects) {
         return crate::host::effects::unknown(m, dst, e.name);
     }
-    let (call, made) = super::collections::getter_call(m, t, a);
+    let (call, made) = super::collections::accessor_call(m, t, a, e, 0);
     if made {
         run_native(m, e, t, call);
     }
@@ -604,7 +604,7 @@ pub(crate) fn declares_open(effects: &[RealmEffect]) -> bool {
 /// `src` stored through declared setter `e` of key `a` on receiver `t`
 /// (ECMA-262 10.1.9.2 step 7: Call(setter, Receiver, « V »)).
 pub(crate) fn setter_run(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom, src: NodeId) {
-    let (call, made) = super::collections::setter_call(m, t, a);
+    let (call, made) = super::collections::accessor_call(m, t, a, e, 1);
     if made {
         run_native(m, e, t, call);
     }
@@ -2113,7 +2113,7 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                 let left = run.operand(m, &RealmOperand::Slot(left.clone()));
                 let right = run.operand(m, &RealmOperand::Slot(right.clone()));
                 let dst = m.node_l("native-greater-than");
-                let reason = m.reason("relational operand ToPrimitive");
+                let reason = m.reason("ToPrimitive compare");
                 let rule = Cons::GreaterThan { left, right, dst };
                 for operand in [left, right] {
                     m.cons(operand, Cons::Implicit { reason, proto: Protocol::ToPrimitive, region: m.thrown });

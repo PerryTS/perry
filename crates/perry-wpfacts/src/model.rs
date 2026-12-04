@@ -3320,11 +3320,8 @@ pub struct Model {
     /// makes for every call of that root, and the node its callee
     /// constraint sits on (`Model::solver_call_keyed`).
     pub solver_keyed: FxHashMap<(CallId, u8, u32, u32, u32, u32), (CallId, Option<NodeId>)>,
-    /// (receiver, member, getter) → the one run of the member's declared
-    /// getter (`true`) or setter (`false`) on the receiver, which every load
-    /// or store of the key shares (`collections::getter_call`,
-    /// `collections::setter_call`).
-    pub recv_calls: FxHashMap<(Tok, Atom, bool), CallId>,
+    /// One call of each declared accessor on a receiver under a property key.
+    pub recv_calls: FxHashMap<(Tok, Atom, &'static str), CallId>,
     /// (chain root, code position, discriminator, argument count, spread
     /// count, `this` undefined) → the one call natives make there while
     /// they run under that root (`Model::chain_call`).

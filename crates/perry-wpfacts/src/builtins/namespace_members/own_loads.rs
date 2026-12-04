@@ -104,6 +104,14 @@ pub(crate) fn native_own_load(
             return true;
         }
         TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+            if let Some(getter) = loads::native_getter(m, holder, &name) {
+                if opaque_written(m, holder, a, NativeMiss::Load(dst)) {
+                    opaque_member(m, dst);
+                } else {
+                    effects::getter_load(m, getter, origin, a, dst);
+                }
+                return true;
+            }
             let property = m.native_property(holder, &name);
             // A member the declaration gives as a reference to a realm
             // function (`Module.registerHooks = ref("node:module.registerHooks")`,

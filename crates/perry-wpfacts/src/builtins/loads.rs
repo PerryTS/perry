@@ -1083,7 +1083,7 @@ pub(crate) fn declared_own_module_members(
 /// The declared getter (`declared_getter`) of the accessor host object token
 /// `t` holds or inherits under `key` (the realm's `accessor` rows: ordinary
 /// lookup on the object's chain).
-fn module_getter(
+pub(super) fn native_getter(
     m: &Model,
     t: Tok,
     key: &str,
@@ -1906,9 +1906,9 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // An accessor the object holds or inherits (`performance
             // .timeOrigin`, on `Performance.prototype`) with a declared
             // getter: its declared result on this object.
-            Some(n) if !m.unit_mode && module_getter(m, t, n).is_some() => {
+            Some(n) if !m.unit_mode && native_getter(m, t, n).is_some() => {
                 let Key::Named(a) = key else { unreachable!() };
-                let e = module_getter(m, t, n).expect("guarded");
+                let e = native_getter(m, t, n).expect("guarded");
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
