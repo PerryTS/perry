@@ -48,6 +48,23 @@ fn with_env<R>(cid: u32, f: impl FnOnce(&mut ClassEnv) -> R) -> R {
     })
 }
 
+/// Forget the owning first evaluation of the guarded class environments of
+/// the class ids in `[begin, end)`: their next evaluation owns the slots
+/// again, as on first use. The registered state and slot globals stay (they
+/// are static storage of the image). Returns how many owners were forgotten.
+pub(crate) fn forget_class_env_owners_in_range(begin: u32, end: u32) -> usize {
+    CLASS_ENVS.with(|envs| {
+        let mut forgotten = 0;
+        for (&cid, env) in envs.borrow_mut().iter_mut() {
+            if cid >= begin && cid < end && env.owner != 0 {
+                env.owner = 0;
+                forgotten += 1;
+            }
+        }
+        forgotten
+    })
+}
+
 /// GC root scan for the owner class objects.
 pub fn scan_class_env_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     CLASS_ENVS.with(|envs| {

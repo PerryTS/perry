@@ -1160,6 +1160,55 @@ fn test_clear_band_prototype_links(pages: *mut *mut ClassValuePage, len: usize) 
     }
 }
 
+/// Forget this agent's class function objects of the compiled class ids in
+/// `[begin, end)` (band 0 only): each slot becomes empty, so the next use
+/// mints a fresh class object (and with it a fresh prototype). Returns the
+/// forgotten `(class id, class object, prototype link or null)` triples so
+/// the caller can retire what they named. The objects themselves stay
+/// pinned: a raw-address table of their realm may still name them, and
+/// under an external heap the directory slot was their only root.
+pub(crate) fn forget_class_values_in_range(
+    begin: u32,
+    end: u32,
+) -> Vec<(u32, *mut ClosureHeader, *mut super::ObjectHeader)> {
+    let begin = begin.max(1);
+    let end = end.min(FIRST_RUNTIME_CLASS_ID);
+    let mut forgotten = Vec::new();
+    if begin >= end {
+        return forgotten;
+    }
+    let (pages, len) = class_value_dir(0);
+    let first_page = (begin >> CLASS_VALUE_PAGE_SHIFT) as usize;
+    let last_page = ((end - 1) >> CLASS_VALUE_PAGE_SHIFT) as usize;
+    for page_index in first_page..=last_page.min(len.saturating_sub(1)) {
+        if page_index >= len {
+            break;
+        }
+        // SAFETY: `page_index < len`; the directory holds `len` page
+        // pointers (null or a live leaked page of this agent).
+        let page = unsafe { *pages.add(page_index) };
+        if page.is_null() {
+            continue;
+        }
+        for index in 0..CLASS_VALUE_PAGE_LEN {
+            let class_id = ((page_index as u32) << CLASS_VALUE_PAGE_SHIFT) | index as u32;
+            if class_id < begin || class_id >= end {
+                continue;
+            }
+            // SAFETY: a slot of a live leaked page.
+            let slot = unsafe { &mut (*page)[index] };
+            if slot.is_null() {
+                continue;
+            }
+            let closure = *slot;
+            let proto = class_decl_prototype_link(class_id);
+            forgotten.push((class_id, closure, proto));
+            *slot = std::ptr::null_mut();
+        }
+    }
+    forgotten
+}
+
 /// The VALUE of class `class_id`'s constructor: its function object, NaN-boxed.
 #[inline]
 pub(crate) fn class_value(class_id: u32) -> f64 {
