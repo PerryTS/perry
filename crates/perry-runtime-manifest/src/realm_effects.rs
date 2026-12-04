@@ -5,7 +5,7 @@
 //! ```text
 //! effects  := "{" effect (";" effect)* ";"? "}"
 //! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(slot -> slot) | stores(fresh)
-//!           | calls(slot, this = operand, args = [operand, ...])
+//!           | calls(slot, this = operand, args = [operand, ...][, throws = host])
 //!           | returns(operand) | identity(slot) | open | path(slot)
 //! slot     := this | result | arg(N) | rest(N) | returned(N) | thrown(N) | pool("node:m:what")
 //!           | elems(slot) | field(slot, key)
@@ -641,7 +641,7 @@ mod tests {
         assert_eq!(
             parse_text("{ calls(arg(0), this = arg(1), args = [elems(this), prim(num), this]) }")
                 .unwrap(),
-            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["elems"]}},{"prim":["num"]},{"slot":{"root":"this","steps":[]}}],"callee":{"root":{"arg":0},"steps":[]},"this":{"slot":{"root":{"arg":1},"steps":[]}}}}]"#
+            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["elems"]}},{"prim":["num"]},{"slot":{"root":"this","steps":[]}}],"callee":{"root":{"arg":0},"steps":[]},"host":false,"this":{"slot":{"root":{"arg":1},"steps":[]}}}}]"#
         );
         assert_eq!(
             parse_text("{ stores(rest(0) -> elems(this)); }").unwrap(),
@@ -671,7 +671,7 @@ mod tests {
         );
         assert_eq!(
             parse_text("{ calls(arg(0), this = arg(1), args = [elems(this), prim(num) | elems(this)]); returns(fresh(Array.prototype, elems = [returned(0)])) }").unwrap(),
-            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["elems"]}},{"union":[{"prim":["num"]},{"slot":{"root":"this","steps":["elems"]}}]}],"callee":{"root":{"arg":0},"steps":[]},"this":{"slot":{"root":{"arg":1},"steps":[]}}}},{"returns":{"fresh":{"elems":[{"slot":{"root":{"returned":0},"steps":[]}}],"fields":[],"proto":"Array.prototype"}}}]"#
+            r#"[{"calls":{"args":[{"slot":{"root":"this","steps":["elems"]}},{"union":[{"prim":["num"]},{"slot":{"root":"this","steps":["elems"]}}]}],"callee":{"root":{"arg":0},"steps":[]},"host":false,"this":{"slot":{"root":{"arg":1},"steps":[]}}}},{"returns":{"fresh":{"elems":[{"slot":{"root":{"returned":0},"steps":[]}}],"fields":[],"proto":"Array.prototype"}}}]"#
         );
         assert_eq!(
             parse_text("{ returns(species(this, args = [prim(num)], elems = [elems(this)])) }")
@@ -723,7 +723,7 @@ mod tests {
                 "expected `args = ...`",
             ),
             ("{ reads(returned(x)) }", "needs an argument index"),
-            ("{ calls(arg(0), arg(1)) }", "takes three parts"),
+            ("{ calls(arg(0), arg(1)) }", "takes three or four parts"),
             (
                 "{ calls(arg(0), this = undefined, args = []) }",
                 "unknown effect slot `undefined`",
@@ -804,9 +804,14 @@ mod tests {
                 "{ returns(promise(prim(undefined))) }",
                 r#"[{"returns":{"promise":{"reject":[],"value":[{"prim":["undefined"]}]}}}]"#,
             ),
+            // `throws = host`: the host throws what the call throws (`"host":true`).
+            (
+                "{ calls(islot(result, onabort), this = result, args = [], throws = host) }",
+                r#"[{"calls":{"args":[],"callee":{"root":"result","steps":[{"internal":"onabort"}]},"host":true,"this":{"slot":{"root":"result","steps":[]}}}}]"#,
+            ),
             (
                 "{ calls(islot(result, onabort), this = result, args = [fresh(Event.prototype)]) }",
-                r#"[{"calls":{"args":[{"fresh":{"elems":[],"fields":[],"proto":"Event.prototype"}}],"callee":{"root":"result","steps":[{"internal":"onabort"}]},"this":{"slot":{"root":"result","steps":[]}}}}]"#,
+                r#"[{"calls":{"args":[{"fresh":{"elems":[],"fields":[],"proto":"Event.prototype"}}],"callee":{"root":"result","steps":[{"internal":"onabort"}]},"host":false,"this":{"slot":{"root":"result","steps":[]}}}}]"#,
             ),
         ] {
             assert_eq!(parse_text(text).unwrap(), json, "{text}");
