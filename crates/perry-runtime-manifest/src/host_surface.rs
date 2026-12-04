@@ -193,7 +193,44 @@ pub struct HostObject {
     pub complete: bool,
     #[serde(default)]
     pub members: Vec<HostMember>,
+    /// The interface object's [[Construct]] (WebIDL §3.7.1, from the IDL
+    /// constructor operations); interface objects only. Absent: the
+    /// manifest says nothing about `new I(..)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub construct: Option<HostConstruct>,
 }
+
+/// What `new I(..)` and `super(..)` into interface object `I` do.
+///
+/// With an `entry` (a constructor operation): the effects on the arguments
+/// run, with the same vocabulary as a method's, and the result is implicit:
+/// a platform object of `I` whose [[Prototype]] is `new.target.prototype`
+/// (`I.prototype` for `new I()`; for `super()` in `class X extends I`, the
+/// prototype of the class `new` named, X.prototype or a subclass's). It
+/// passes `is(_, I)` and the brand check of every interface `I` inherits
+/// from. `this` names that object, and it is the call's result, so a
+/// `stores(.. -> result)` writes into it too (`result` is a store target
+/// only, as in every declaration); `returns` is refused (the result is the
+/// object). Empty effects: the birth is the only effect.
+///
+/// Without an `entry`: the illegal constructor (an interface without a
+/// constructor operation): exactly `throws: ["perry-realm:TypeError"]`, no
+/// args, no effects; `new I()` and `super()` throw and make nothing.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HostConstruct {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<HostEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<HostArg>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<RealmEffect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub throws: Vec<String>,
+}
+
+/// The one error the illegal constructor throws.
+pub const ILLEGAL_CONSTRUCT_THROWS: &str = "perry-realm:TypeError";
 
 fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(d)
@@ -378,6 +415,10 @@ impl HostSurface {
                 *parent = q(parent.as_str());
             }
             o.members.iter_mut().for_each(|m| m.qualify(&q));
+            if let Some(c) = &mut o.construct {
+                qualify_effects(&mut c.effects, &q);
+                c.throws.iter_mut().for_each(|t| *t = q(t.as_str()));
+            }
         }
         self.globals.iter_mut().for_each(|m| m.qualify(&q));
         if let Some(realm) = &mut self.realm {
@@ -827,6 +868,56 @@ fn object(
         }
         member(s, &at, m, index, scope, err);
     }
+    if let Some(c) = &o.construct {
+        construct(s, o, c, base, objects, index, scope, err);
+    }
+}
+
+/// `construct` of object `o` (`HostConstruct`): on an interface object
+/// whose own `prototype` is its interface's prototype object; a
+/// constructor operation, or exactly the illegal constructor.
+#[allow(clippy::too_many_arguments)]
+fn construct(
+    s: &HostSurface,
+    o: &HostObject,
+    c: &HostConstruct,
+    base: &str,
+    objects: &BTreeMap<&str, &HostObject>,
+    index: &Index<'_>,
+    scope: &Scope<'_>,
+    err: &mut dyn FnMut(String),
+) {
+    let at = format!("{}.<construct>", o.name);
+    let local = o.name.split_once(':').map_or("", |(_, l)| l);
+    if local != base {
+        err(format!("{at}: only an interface object `I` has a construct"));
+    }
+    let proto = format!("{}.prototype", o.name);
+    let holds = o.members.iter().any(|m| {
+        m.key == "prototype"
+            && m.kind == HostMemberKind::Data
+            && m.value.as_deref() == Some(proto.as_str())
+    });
+    if !holds || !objects.contains_key(proto.as_str()) {
+        err(format!(
+            "{at}: the interface object has no own data member prototype holding object {proto}"
+        ));
+    }
+    match &c.entry {
+        Some(entry) => call(
+            s, &at, entry, &c.args, &c.effects, &c.throws, true, index, scope, err,
+        ),
+        None => {
+            if !c.args.is_empty()
+                || !c.effects.is_empty()
+                || c.throws != [ILLEGAL_CONSTRUCT_THROWS]
+            {
+                err(format!(
+                    "{at}: a construct without an entry is the illegal constructor: exactly throws [{ILLEGAL_CONSTRUCT_THROWS}], no args, no effects"
+                ));
+            }
+        }
+    }
 }
 
 fn member(
@@ -859,7 +950,7 @@ fn member(
             }
             match &m.entry {
                 Some(entry) => call(
-                    s, at, entry, &m.args, &m.effects, &m.throws, index, scope, err,
+                    s, at, entry, &m.args, &m.effects, &m.throws, false, index, scope, err,
                 ),
                 None => err(format!("{at}: a method needs an entry")),
             }
@@ -882,7 +973,7 @@ fn member(
                 if let Some(f) = f {
                     let at = format!("{at}.<{which}>");
                     call(
-                        s, &at, &f.entry, &f.args, &f.effects, &f.throws, index, scope, err,
+                        s, &at, &f.entry, &f.args, &f.effects, &f.throws, false, index, scope, err,
                     );
                 }
             }
@@ -914,6 +1005,7 @@ fn call(
     args: &[HostArg],
     effects: &[RealmEffect],
     throws: &[String],
+    construct: bool,
     index: &Index<'_>,
     scope: &Scope<'_>,
     err: &mut dyn FnMut(String),
@@ -933,9 +1025,16 @@ fn call(
     if args.iter().any(|a| a.idl.is_empty()) {
         err(format!("{at}: an argument has no idl type"));
     }
-    if effects.is_empty() {
+    // A constructor's result is implicit (`HostConstruct`): it may have no
+    // other effect, and it returns nothing else.
+    if effects.is_empty() && !construct {
         err(format!(
             "{at}: effects is empty; a member states its effects, [\"open\"] for unknown code"
+        ));
+    }
+    if construct && effects.iter().any(|e| matches!(e, RealmEffect::Returns(_))) {
+        err(format!(
+            "{at}: a construct returns nothing; its result is the object it makes"
         ));
     }
     if let Err(e) = validate_host_effects(at, effects, &|n: &str| index.resolves(n), scope) {

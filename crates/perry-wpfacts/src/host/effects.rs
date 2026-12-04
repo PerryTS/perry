@@ -8,7 +8,9 @@
 //! - `fresh_by_tag(arg, rel)`: a constant tag in the relation's map gives
 //!   that interface's object, any other tag one object per interface of
 //!   map ∪ default (decision e);
-//! - `global`: the realm's global object (R0, decision b).
+//! - `global`: the realm's global object (R0, decision b);
+//! - an interface object's [[Construct]] (`new I(..)`, `super(..)`) is
+//!   `host::construct`'s.
 use crate::model::{BuiltinNs, CallId, Cons, Model, NodeId, Tok, TokKind};
 
 fn table() -> &'static super::HostTable {
@@ -77,7 +79,9 @@ pub(crate) fn birth_node(m: &mut Model, name: &str) -> NodeId {
 /// `src` an argument of WebIDL interface type `I` accepts (the conversion
 /// to an interface type: a platform object implementing `I`, else a
 /// TypeError, §1.4.2). `Cons::Brand` keeps the host-born objects that
-/// `branded` admits, ⊤ and markers; a primitive, a program object, a
+/// `branded` admits, ⊤ and markers, and the program class instances a
+/// `super()` into an interface's [[Construct]] made platform objects
+/// (`construct::brand_slot`); a primitive, any other program object, a
 /// Proxy, a function never flows.
 pub(crate) fn is(m: &mut Model, src: NodeId, interface: &str) -> NodeId {
     let dst = m.node_l("host-is");
@@ -86,10 +90,12 @@ pub(crate) fn is(m: &mut Model, src: NodeId, interface: &str) -> NodeId {
     dst
 }
 
-/// Is `t` a platform object implementing the interface whose prototype is
-/// `proto` (`<provider>:I.prototype`)? Only a provider makes one: a birth,
-/// a `fresh(..)` / `fresh_by_tag(..)` result or a host singleton, each a
-/// `BObj` whose `what` is its host declaration. It implements `I` when
+/// Is host-born `t` a platform object implementing the interface whose
+/// prototype is `proto` (`<provider>:I.prototype`)? A provider makes one:
+/// a birth, a `fresh(..)` / `fresh_by_tag(..)` result, a `new I(..)`
+/// result (`construct`) or a host singleton, each a `BObj` whose `what` is
+/// its host declaration. (A program subclass instance `super()` made one
+/// is `construct::brand_slot`'s.) It implements `I` when
 /// the declared chain from `what` reaches `I.prototype`: `I` itself or an
 /// interface inheriting from it (the manifest's `parent` links, which are
 /// the interfaces' inheritance).

@@ -1726,6 +1726,22 @@ pub(crate) fn run_super_construct(
     run(m, entry, None, None, call, Some(inst))
 }
 
+/// HOSTCTOR: `new I(..)` or `super(..)` at `call` into the [[Construct]]
+/// of interface object `I` (`host::construct`): each declared effect, with
+/// `this` and `result` the object made, `inst` (a fresh platform object of
+/// `I.prototype` at `call`, or the instance under construction), which is
+/// the call's result.
+pub(crate) fn run_host_construct(m: &mut Model, entry: &'static RealmEntry, call: CallId, inst: Tok) {
+    run(m, entry, Some(inst), None, call, Some(inst));
+    ret_tok(m, call, inst);
+}
+
+/// HOSTCTOR: the platform object `new I(..)` makes at `call`, of host
+/// prototype `proto` (`I.prototype`), as a `fresh(I.prototype)` result.
+pub(crate) fn host_construct_birth(m: &mut Model, call: CallId, proto: &'static str) -> Tok {
+    site_tmpl(m, call, proto)
+}
+
 fn run(
     m: &mut Model,
     entry: &'static RealmEntry,
