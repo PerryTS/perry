@@ -1,0 +1,1 @@
+- runtime: native hosts can build Boolean, BigInt, WeakRef, DataView, every typed array and AggregateError realm intrinsics, and the Window globals queueMicrotask/structuredClone/atob/btoa (native-host-objects)
