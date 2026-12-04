@@ -169,7 +169,9 @@ runtime_layout!(PASSTHROUGH, 0x53490008, 0, &raw const PASSTHROUGH_PROTO_FAMILY,
 // A stream's `_events`: node's constructors preset it (`this._events ??= {
 // close: undefined, ... }`) before `EventEmitter.init`, an ordinary object of
 // `Object.prototype` with the commonly listened events as own keys holding
-// `undefined`. The first listener for one of them is a store into its slot.
+// `undefined`. The preset keys below stay untyped until their declaration can
+// express the registration and removal writers: the stored listener, the
+// listener array (including its elements), or undefined after removal.
 runtime_atom!(SE_ATOM_CLOSE, "close", "636c6f7365");
 runtime_atom!(reuse SE_ATOM_ERROR, "error", "6572726f72");
 runtime_atom!(SE_ATOM_DATA, "data", "64617461");

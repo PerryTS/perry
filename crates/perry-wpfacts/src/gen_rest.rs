@@ -177,6 +177,10 @@ impl<'a> Gen<'a> {
                         "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
                     );
                     let (call, ret) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
+                    if let Some(key) = args.first().and_then(|e| self.const_property_key(mi, e)) {
+                        let key = self.m.atom(&key);
+                        self.m.call_lit.insert(call, key);
+                    }
                     if method == "getBuiltinModule" {
                         if let Some(Expr::String(specifier)) = args.first() {
                             if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret) {

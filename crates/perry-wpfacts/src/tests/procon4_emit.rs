@@ -28,7 +28,9 @@ fn process_emit_calls_the_listeners_with_the_arguments() {
         class H { v: any = 0; }
         const h = new H();
         process.on("custom", (x: any) => { h.v = x; });
+        class Other {}
         process.emit("custom", new V());
+        process.emit("other", new Other());
         console.log(h.v);
     "#;
     let stops = stop_blocks(src);
@@ -36,7 +38,8 @@ fn process_emit_calls_the_listeners_with_the_arguments() {
     let pf = facts(src);
     let v = field(tmpl(&pf, "H"), "v");
     assert!(
-        !v.kind.top && v.kind.objs.iter().any(|o| o.ends_with(":V")),
+        !v.kind.top && v.kind.objs.iter().any(|o| o.ends_with(":V"))
+            && !v.kind.objs.iter().any(|o| o.ends_with(":Other")),
         "{:?}\n{}",
         v.kind,
         pf.dump_text()
