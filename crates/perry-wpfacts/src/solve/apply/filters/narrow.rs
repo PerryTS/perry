@@ -18,8 +18,10 @@ impl Model {
             Defined => prim & !prim::UNDEF,
             Nullish => prim & (prim::UNDEF | prim::NULL),
             NonNullish => prim & !(prim::UNDEF | prim::NULL),
-            Callable => 0,
-            OtherDefined => prim & !prim::UNDEF,
+            True => prim & prim::TRUE,
+            False => prim & prim::FALSE,
+            Callable | Array => 0,
+            Other | OtherDefined => prim & !prim::UNDEF,
         };
         let mut admits = bits != 0;
         for &t in toks {
@@ -39,14 +41,16 @@ impl Model {
             } else if matches!(kind, Defined | NonNullish) {
                 true
             } else if let TokKind::Proxy(p) = self.toks[t as usize] {
-                if matches!(kind, Callable | OtherDefined) {
+                if matches!(kind, Callable | OtherDefined | Array | Other) {
                     let target = self.proxies[p as usize].target;
                     self.cons(target, Cons::ProxyArmTarget { owner, index, proxy: proxy.unwrap_or(t) });
                 }
                 false
             } else {
                 match kind {
-                    Undefined | Nullish => false,
+                    Undefined | Nullish | True | False => false,
+                    Array => self.is_arr(t),
+                    Other => !self.is_arr(t) && !builtins::accessor_callable(self, t),
                     Defined | NonNullish => true,
                     Callable => builtins::accessor_callable(self, t),
                     OtherDefined => !builtins::accessor_callable(self, t),
@@ -77,7 +81,54 @@ impl Model {
         toks: Tokens<'_>,
         prim: u16,
     ) {
+        if matches!(c, Cons::IntegerEqual { .. } | Cons::SameObject { .. }) {
+            for &t in toks.iter().filter(|t| self.beside_markers.contains(t)) {
+                let wake = GuardWake::Rule(n, *c);
+                let waiting = self.beside_guard.entry(t).or_default();
+                if !waiting.contains(&wake) { waiting.push(wake); }
+            }
+        }
         match *c {
+            Cons::IntegerEqual { value, dst } => {
+                let mut out = 0;
+                for &t in toks {
+                    if self.beside_values(t) { continue; }
+                    out |= if t == TOP || self.is_marker(t) { prim::BOOL } else { prim::FALSE };
+                }
+                if prim & !prim::NUM != 0 { out |= prim::FALSE; }
+                if prim & prim::NUM != 0 {
+                    let iv = self.nodes[n as usize].range;
+                    let k = i64::from(value);
+                    if !iv.is_empty() {
+                        if iv.lo <= k && k <= iv.hi { out |= prim::TRUE; }
+                        if iv.lo != k || iv.hi != k { out |= prim::FALSE; }
+                    }
+                }
+                if out != 0 { self.add_prim(dst, out); }
+            }
+            Cons::SameObject { left, right, dst, same_binding } => {
+                let a = &self.nodes[left as usize];
+                let b = &self.nodes[right as usize];
+                let concrete = |values: &crate::pts::Pts| values.to_sorted().into_iter()
+                    .filter(|&t| !self.beside_values(t)).collect::<Vec<_>>();
+                let av = concrete(&a.pts);
+                let bv = concrete(&b.pts);
+                if (a.prim == 0 && av.is_empty()) || (b.prim == 0 && bv.is_empty()) {
+                    return;
+                }
+                let mut out = 0;
+                if a.prim != 0 || b.prim != 0 { out |= prim::FALSE; }
+                if !av.is_empty() && !bv.is_empty() {
+                    let unknown = |&t: &Tok| t == TOP || self.is_marker(t);
+                    let shared = av.iter().any(|&t| b.pts.contains_tok(t));
+                    if same_binding || shared || av.iter().any(unknown) || bv.iter().any(unknown) {
+                        out |= prim::TRUE;
+                    }
+                    // Equal site tokens can denote different executions of an allocation.
+                    if !same_binding || av.iter().any(unknown) { out |= prim::FALSE; }
+                }
+                if out != 0 { self.add_prim(dst, out); }
+            }
             Cons::DeclaredArm { index, .. } => {
                 self.apply_declared_arm(n, n, index, None, toks, prim);
             }

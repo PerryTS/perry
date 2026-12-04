@@ -145,3 +145,15 @@ for (const [register, insert] of [["on", "push"], ["prependListener", "unshift"]
     ee.on('socket', () => {});
     if (sets !== 1 || pushes !== 0) throw new Error('callable proxy registration');
 }
+
+{
+    const ee = new EventEmitter();
+    function cb() {}
+    ee.once("x", cb);
+    const wrapper = ee.rawListeners("x")[0];
+    assert.deepEqual(Object.keys(wrapper), ["listener"]);
+    assert.deepEqual(Reflect.ownKeys(wrapper), ["length", "name", "prototype", "listener"]);
+    assert.equal(wrapper.name, "wrapper");
+    assert.equal(wrapper.length, 0);
+    assert.equal(wrapper.listener, cb);
+}

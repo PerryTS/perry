@@ -38,89 +38,101 @@ unsafe extern "C" fn ns_remove_all_listeners_args(
 
 // The stream method bodies' infos: one per body, shared by every table below.
 crate::realm_decl! { info crate::fn_info!(export static NS_ON2_INFO = crate::node_stream::event_emitter::ns_on2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.addListener", provider = closure, receiver = undefined, effects = {
-        get_once(field(this, _events));
-        when(local(0), undefined, {
-            bind(fresh(null));
-            stores(local(1) -> field(this, _events));
-            stores(integer(0) -> field(this, _eventsCount));
-            stores(arg(1) -> field(local(1), arg(0)));
-            get_once(field(this, _eventsCount));
-            increment(local(2));
-            stores(local(3) -> field(this, _eventsCount));
-        });
-        when(local(0), defined, {
-            choose({
-                get_once(field(local(0), newListener));
-                when(local(1), undefined, { yield(local(0)); });
-                when(local(1), defined, {
-                    get_once(field(this, emit));
-                    get_once(field(arg(1), listener));
-                    choose({
-                        when(local(3), nullish, { yield(arg(1)); });
-                        when(local(3), non_nullish, { yield(local(3)); });
-                    });
-                    calls(local(2), this = this, args = [string("newListener"), arg(0), local(4)]);
-                    yield(field(this, _events));
+        bind(arg(1));
+        choose({
+            when(local(0), callable, {
+                get_once(field(this, _events));
+                when(local(1), undefined, {
+                    bind(fresh(null));
+                    stores(local(2) -> field(this, _events));
+                    stores(integer(0) -> field(this, _eventsCount));
+                    stores(local(0) -> field(local(2), arg(0)));
+                    get_once(field(this, _eventsCount));
+                    increment(local(3));
+                    stores(local(4) -> field(this, _eventsCount));
                 });
-            });
-            get_once(field(local(1), arg(0)));
-            when(local(2), undefined, {
-                stores(arg(1) -> field(local(1), arg(0)));
-                get_once(field(this, _eventsCount));
-                increment(local(3));
-                stores(local(4) -> field(this, _eventsCount));
-            });
-            when(local(2), callable, {
-                stores(array(local(2), arg(1)) -> field(local(1), arg(0)));
-            });
-            when(local(2), other_defined, {
-                push(local(2), arg(1));
+                when(local(1), defined, {
+                    choose({
+                        get_once(field(local(1), newListener));
+                        when(local(2), undefined, { yield(local(1)); });
+                        when(local(2), defined, {
+                            get_once(field(this, emit));
+                            get_once(field(local(0), listener));
+                            choose({
+                                when(local(4), nullish, { yield(local(0)); });
+                                when(local(4), non_nullish, { yield(local(4)); });
+                            });
+                            calls(local(3), this = this, args = [string("newListener"), arg(0), local(5)]);
+                            yield(field(this, _events));
+                        });
+                    });
+                    get_once(field(local(2), arg(0)));
+                    when(local(3), undefined, {
+                        stores(local(0) -> field(local(2), arg(0)));
+                        get_once(field(this, _eventsCount));
+                        increment(local(4));
+                        stores(local(5) -> field(this, _eventsCount));
+                    });
+                    when(local(3), callable, {
+                        stores(array(local(3), local(0)) -> field(local(2), arg(0)));
+                    });
+                    when(local(3), other_defined, {
+                        push(local(3), local(0));
+                    });
+                });
+                yield(this);
             });
         });
-        returns(this)
+        returns(local(1))
     }; "node:stream.Readable.prototype.addListener", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ONCE2_INFO = crate::node_stream::event_emitter::ns_once2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.once", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_LISTENER2_INFO = crate::node_stream::event_emitter::ns_prepend_listener2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.prependListener", provider = closure, receiver = undefined, effects = {
-        get_once(field(this, _events));
-        when(local(0), undefined, {
-            bind(fresh(null));
-            stores(local(1) -> field(this, _events));
-            stores(integer(0) -> field(this, _eventsCount));
-            stores(arg(1) -> field(local(1), arg(0)));
-            get_once(field(this, _eventsCount));
-            increment(local(2));
-            stores(local(3) -> field(this, _eventsCount));
-        });
-        when(local(0), defined, {
-            choose({
-                get_once(field(local(0), newListener));
-                when(local(1), undefined, { yield(local(0)); });
-                when(local(1), defined, {
-                    get_once(field(this, emit));
-                    get_once(field(arg(1), listener));
-                    choose({
-                        when(local(3), nullish, { yield(arg(1)); });
-                        when(local(3), non_nullish, { yield(local(3)); });
-                    });
-                    calls(local(2), this = this, args = [string("newListener"), arg(0), local(4)]);
-                    yield(field(this, _events));
+        bind(arg(1));
+        choose({
+            when(local(0), callable, {
+                get_once(field(this, _events));
+                when(local(1), undefined, {
+                    bind(fresh(null));
+                    stores(local(2) -> field(this, _events));
+                    stores(integer(0) -> field(this, _eventsCount));
+                    stores(local(0) -> field(local(2), arg(0)));
+                    get_once(field(this, _eventsCount));
+                    increment(local(3));
+                    stores(local(4) -> field(this, _eventsCount));
                 });
-            });
-            get_once(field(local(1), arg(0)));
-            when(local(2), undefined, {
-                stores(arg(1) -> field(local(1), arg(0)));
-                get_once(field(this, _eventsCount));
-                increment(local(3));
-                stores(local(4) -> field(this, _eventsCount));
-            });
-            when(local(2), callable, {
-                stores(array(arg(1), local(2)) -> field(local(1), arg(0)));
-            });
-            when(local(2), other_defined, {
-                unshift(local(2), arg(1));
+                when(local(1), defined, {
+                    choose({
+                        get_once(field(local(1), newListener));
+                        when(local(2), undefined, { yield(local(1)); });
+                        when(local(2), defined, {
+                            get_once(field(this, emit));
+                            get_once(field(local(0), listener));
+                            choose({
+                                when(local(4), nullish, { yield(local(0)); });
+                                when(local(4), non_nullish, { yield(local(4)); });
+                            });
+                            calls(local(3), this = this, args = [string("newListener"), arg(0), local(5)]);
+                            yield(field(this, _events));
+                        });
+                    });
+                    get_once(field(local(2), arg(0)));
+                    when(local(3), undefined, {
+                        stores(local(0) -> field(local(2), arg(0)));
+                        get_once(field(this, _eventsCount));
+                        increment(local(4));
+                        stores(local(5) -> field(this, _eventsCount));
+                    });
+                    when(local(3), callable, {
+                        stores(array(local(0), local(3)) -> field(local(2), arg(0)));
+                    });
+                    when(local(3), other_defined, {
+                        unshift(local(3), local(0));
+                    });
+                });
+                yield(this);
             });
         });
-        returns(this)
+        returns(local(1))
     }; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_ONCE_LISTENER2_INFO = crate::node_stream::event_emitter::ns_prepend_once_listener2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.prependOnceListener", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_OFF2_INFO = crate::node_stream::event_emitter::ns_off2, 2; with_declared(2)); realm { "node:stream.Readable.prototype.off", provider = closure, receiver = undefined; } }

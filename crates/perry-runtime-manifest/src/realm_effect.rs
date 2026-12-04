@@ -423,6 +423,10 @@ pub enum RealmArmKind {
     Defined,
     Nullish,
     NonNullish,
+    True,
+    False,
+    Array,
+    Other,
     Callable,
     OtherDefined,
 }
@@ -433,6 +437,10 @@ pub enum RealmArmKind {
 pub enum RealmEffect {
     /// Bind one property read, reused through local(N) in this invocation.
     GetOnce(RealmSlot),
+    /// Compare object identity. A primitive operand cannot be the same object.
+    SameObject { left: RealmSlot, right: RealmSlot },
+    /// Compare a bound value with an integer literal, using strict equality.
+    IsInteger { slot: RealmSlot, value: i32 },
     /// Evaluate an operand once and retain its result in this lexical block.
     Bind(RealmOperand),
     /// Bind the union of the yields of reachable paths in a lexical block.
@@ -884,7 +892,8 @@ fn host_forms(
         RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value),
         RealmEffect::Choose(block) => host_forms(at, block, host),
-        RealmEffect::NumericStep { slot: s, .. } => slot(s),
+        RealmEffect::SameObject { left, right } => { slot(left)?; slot(right) }
+        RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
         RealmEffect::When { effects, .. } => host_forms(at, effects, host),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } | RealmEffect::GetOnce(s) => slot(s),
@@ -956,7 +965,8 @@ pub fn validate_realm_wide<'a>(
             match e {
                 RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value, &mut slots, &mut ints),
                 RealmEffect::Choose(block) => pending.extend(block.iter()),
-                RealmEffect::NumericStep { slot, .. } => slots.push(slot),
+                RealmEffect::SameObject { left, right } => slots.extend([left, right]),
+                RealmEffect::IsInteger { slot, .. } | RealmEffect::NumericStep { slot, .. } => slots.push(slot),
                 RealmEffect::When { effects, .. } => pending.extend(effects.iter()),
                 RealmEffect::Stores { src, dst, .. } => {
                     operand(src, &mut slots, &mut ints);
@@ -1170,7 +1180,12 @@ fn effect_block(
                 operand(o, literals)?;
                 locals.set(locals.get() + 1);
             }
-            RealmEffect::NumericStep { slot, .. } => {
+            RealmEffect::SameObject { left, right } => {
+                value(left)?;
+                value(right)?;
+                locals.set(locals.get() + 1);
+            }
+            RealmEffect::IsInteger { slot, .. } | RealmEffect::NumericStep { slot, .. } => {
                 value(slot)?;
                 locals.set(locals.get() + 1);
             }
@@ -1498,6 +1513,10 @@ pub mod emit {
                     RealmEffect::Choose(block) => format!("{p}RealmEffect::Choose(std::borrow::Cow::Borrowed({}))", self::effects(p, block)),
                     RealmEffect::Yield(o) => format!("{p}RealmEffect::Yield({})", operand(p, o)),
                     RealmEffect::Bind(o) => format!("{p}RealmEffect::Bind({})", operand(p, o)),
+                    RealmEffect::SameObject { left, right } => format!(
+                        "{p}RealmEffect::SameObject {{ left: {}, right: {} }}", slot(p, left), slot(p, right)),
+                    RealmEffect::IsInteger { slot: s, value } => format!(
+                        "{p}RealmEffect::IsInteger {{ slot: {}, value: {value} }}", slot(p, s)),
                     RealmEffect::NumericStep { slot: s, increment } => format!(
                         "{p}RealmEffect::NumericStep {{ slot: {}, increment: {increment} }}", slot(p, s)
                     ),

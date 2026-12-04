@@ -1254,7 +1254,7 @@ impl Model {
     /// the family read a receiver of the builtin's kind makes, which sees
     /// every write of a builtin prototype (`intrinsic_miss`).
     fn native_proto_alias(&mut self, c: &Cons, toks: Tokens<'_>) -> Option<Vec<Tok>> {
-        if matches!(c, Cons::DeclaredArm { .. } | Cons::ProxyArmTarget { .. } | Cons::Load { .. } | Cons::MCall { .. }) {
+        if matches!(c, Cons::DeclaredArm { .. } | Cons::SameObject { .. } | Cons::IntegerEqual { .. } | Cons::ProxyArmTarget { .. } | Cons::Load { .. } | Cons::MCall { .. }) {
             return None;
         }
         let mut native = false;

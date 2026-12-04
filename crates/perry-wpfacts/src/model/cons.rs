@@ -132,6 +132,10 @@ pub struct SameCopy {
 pub enum Cons {
     /// A declaration arm at this index in the bound node's constraint store.
     DeclaredArm { index: u32, kind: perry_hir::realm_manifest::RealmArmKind, dst: NodeId },
+    /// Strict identity of two object operands; the result updates from either node.
+    SameObject { left: NodeId, right: NodeId, dst: NodeId, same_binding: bool },
+    /// Strict equality to a declared integer literal.
+    IntegerEqual { value: i32, dst: NodeId },
     /// ProxyCreate inherits [[Call]] from its target. Project a matching
     /// target to the original Proxy for the declaration arm on its value.
     ProxyArmTarget { owner: NodeId, index: u32, proxy: Tok },
@@ -1437,6 +1441,8 @@ impl Cons {
             Cons::RequireSpec { .. } => "requirespec",
             Cons::ImportSpec { .. } => "importspec",
             Cons::TopIfTop { .. } => "topiftop",
+            Cons::SameObject { .. } => "sameobject",
+            Cons::IntegerEqual { .. } => "integerequal",
             Cons::ProxyArmTarget { .. } => "proxyarmtarget",
             Cons::DeclaredArm { .. } => "declaredarm",
             Cons::Guard { .. } => "guard",
@@ -1583,7 +1589,7 @@ impl Cons {
             // No internal method of the Proxy runs: it is an object with no internal
             // slots and no own fields, and the ordinary rule decides (`proxy_apply`'s
             // value arms: tests of the value, value relays, String folds).
-            Cons::ProxyArmTarget { .. }
+            Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
             | Cons::Guard { .. }
             | Cons::Defined { .. }

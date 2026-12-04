@@ -85,6 +85,8 @@ impl Model {
                 "overridethis {n} {tmpl} {} {reason}",
                 self.key_name(Key::Named(*key))
             ),
+            Cons::SameObject { left, right, dst, same_binding } => format!("sameobject {left} {right} {dst} {same_binding}"),
+            Cons::IntegerEqual { value, dst } => format!("integerequal {n} {value} {dst}"),
             Cons::ProxyArmTarget { owner, index, proxy } => format!("proxyarmtarget {n} {owner} {index} {proxy}"),
             Cons::DeclaredArm { index, kind, dst } => format!("declaredarm {n} {index} {kind:?} {dst}"),
             Cons::Guard { test, from, dst } => format!("guard {n} {test} {from} {dst}"),

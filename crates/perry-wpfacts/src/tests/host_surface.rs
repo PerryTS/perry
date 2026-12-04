@@ -695,3 +695,57 @@ fn declared_choice_reads_the_selected_live_destination() {
     );
     assert_eq!(reached, [true, false, true, false]);
 }
+
+#[test]
+fn declared_reference_test_observes_only_a_possible_match() {
+    check_declared_reference_test(r#"
+        const marks = { matched: 1, missed: 2 };
+        function listener() {}
+        function different() {}
+        const input = {
+            listener, different,
+            set yes(x) { marks.matched; },
+            set no(x) { marks.missed; },
+        };
+        console.error(input, listener);
+    "#);
+}
+
+#[test]
+fn declared_reference_test_distinguishes_allocations_from_one_closure_site() {
+    check_declared_reference_test(r#"
+        const marks = { matched: 1, missed: 2 };
+        let listener = () => {};
+        let different = () => {};
+        for (let i = 0; i !== 2; i++) {
+            const f = function fromOneSite() { return i; };
+            if (i === 0) listener = f;
+            else different = f;
+        }
+        const input = {
+            listener, different,
+            set yes(x) { marks.matched; },
+            set no(x) { marks.missed; },
+        };
+        console.error(input, listener);
+    "#);
+}
+
+fn check_declared_reference_test(source: &str) {
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(r#"{
+        same_object(field(arg(0), listener), arg(1));
+        when(local(0), true, { stores(arg(1) -> field(arg(0), yes)); });
+        same_object(field(arg(0), different), arg(1));
+        when(local(1), true, { stores(arg(1) -> field(arg(0), no)); });
+        returns(prim(undefined))
+    }"#).unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#, &effects,
+    );
+    let host = crate::host::load(&[("match.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+    let reached = ["matched", "missed"].map(|key| facts.sites.iter().any(|site|
+        site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+    ));
+    assert_eq!(reached, [true, false]);
+}

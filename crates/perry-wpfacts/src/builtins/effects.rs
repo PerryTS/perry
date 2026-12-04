@@ -385,7 +385,8 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
     match e {
         RealmEffect::Choose(block) => block.iter().any(|e| effect_names(e, slot, this_tok)),
         RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
-        RealmEffect::NumericStep { slot: s, .. } => slot(s),
+        RealmEffect::SameObject { left, right } => slot(left) || slot(right),
+        RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
         RealmEffect::When { effects, .. } => effects.iter().any(|e| effect_names(e, slot, this_tok)),
         RealmEffect::GetOnce(s) => slot(s),
         RealmEffect::Reads(ss) => ss.iter().any(slot),
@@ -754,7 +755,8 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
         && effects.iter().all(|e| match e {
             RealmEffect::Choose(block) => interpretable(block),
             RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
-            RealmEffect::NumericStep { slot: s, .. } => slot(s),
+            RealmEffect::SameObject { left, right } => slot(left) && slot(right),
+            RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
             RealmEffect::When { effects, .. } => interpretable(effects),
             RealmEffect::GetOnce(s) => slot(s),
             RealmEffect::Reads(ss) => ss.iter().all(slot),
@@ -1904,7 +1906,7 @@ pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call
     let calls = entry
         .effects
         .iter()
-        .any(|e| matches!(e, RealmEffect::Calls { .. } | RealmEffect::GetOnce(_) | RealmEffect::Choose(_) | RealmEffect::Bind(_) | RealmEffect::NumericStep { .. }));
+        .any(|e| matches!(e, RealmEffect::Calls { .. } | RealmEffect::GetOnce(_) | RealmEffect::Choose(_) | RealmEffect::Bind(_) | RealmEffect::SameObject { .. } | RealmEffect::IsInteger { .. } | RealmEffect::NumericStep { .. }));
     if dependent && calls {
         return run(m, entry, Some(t), None, call, None);
     }
@@ -2057,6 +2059,25 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
             RealmEffect::Bind(o) => {
                 let value = run.operand(m, o);
                 run.locals.push(value);
+            }
+            RealmEffect::SameObject { left, right } => {
+                let a = run.operand(m, &RealmOperand::Slot(left.clone()));
+                let b = run.operand(m, &RealmOperand::Slot(right.clone()));
+                m.identity(a, IdentityRoute::StrictEq);
+                m.identity(b, IdentityRoute::StrictEq);
+                let dst = m.node_l("native-same-object");
+                let same_binding = left == right && left.steps.is_empty()
+                    && matches!(left.root, RealmSlotRoot::Local(_) | RealmSlotRoot::Arg(_) | RealmSlotRoot::This | RealmSlotRoot::Callee);
+                let rule = Cons::SameObject { left: a, right: b, dst, same_binding };
+                m.cons(a, rule);
+                if a != b { m.cons(b, rule); }
+                run.locals.push(dst);
+            }
+            RealmEffect::IsInteger { slot, value } => {
+                let src = run.operand(m, &RealmOperand::Slot(slot.clone()));
+                let dst = m.node_l("native-is-integer");
+                m.cons(src, Cons::IntegerEqual { value: *value, dst });
+                run.locals.push(dst);
             }
             RealmEffect::NumericStep { slot, increment } => {
                 let value = run.operand(m, &RealmOperand::Slot(slot.clone()));

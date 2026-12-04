@@ -212,7 +212,7 @@ pub(crate) fn body_name(d: &Value) -> Option<String> {
 pub(crate) fn declares_identity(d: &Value) -> bool {
     fn declares(block: &[Value]) -> bool {
         block.iter().any(|e| {
-            e.get("identity").is_some() || e.get("choose").and_then(Value::array).is_some_and(declares)
+            e.get("identity").is_some() || e.get("same_object").is_some() || e.get("choose").and_then(Value::array).is_some_and(declares)
                 || e.get("when").and_then(|arm| arm.get("effects"))
                 .and_then(Value::array).is_some_and(declares)
         })
