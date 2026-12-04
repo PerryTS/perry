@@ -2342,6 +2342,16 @@ pub struct Model {
     pub arr_len: FxHashMap<Tok, NodeId>,
     /// The birth length of an array literal template (`solve::arr_len`).
     pub arr_birth_len: FxHashMap<TmplId, i64>,
+    /// Rule COPY-LEN (`solve::arr_len`, `Model::arr_copy_len`): an Array
+    /// token born as a copy of other Arrays' indices, and the length
+    /// interval it is born with.
+    pub arr_copy_birth: FxHashMap<Tok, Iv>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
+    /// one longer than its source (rule COPY-LEN).
+    pub copy_len_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
+    /// result that keeps its receiver's indices takes none of its holes.
+    pub copy_holes_sabotage: bool,
     pub literal_width: FxHashMap<TmplId, i64>,
     /// Array tokens written after their birth (`Model::arr_written`).
     pub arr_stored: crate::pts::FxHashSet<Tok>,

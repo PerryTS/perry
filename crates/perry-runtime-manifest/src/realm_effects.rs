@@ -12,7 +12,7 @@
 //! operand  := value ("|" value)*
 //! value    := slot | prim(kind | kind ...) | native(Realm.path)
 //!           | fresh(Realm.path, elems = [operand, ...], fields = {key: operand, ...})
-//!           | species(slot, args = [operand, ...], elems = [slot, ...])
+//!           | species(slot, [indices,] args = [operand, ...], elems = [slot, ...])
 //!           | interned("family", prefix = "..", suffix = "..", fields = {key: operand, ...})
 //!
 //! `returned(N)`: the value the N-th `calls` of this declaration (0-based)
@@ -22,7 +22,8 @@
 //! holding the operands. `native(path)`: the host function value the
 //! realm declares at `path` (its body declares its own effects).
 //! `species(..)`: ArraySpeciesCreate on the slot (see
-//! `RealmOperand::Species`).
+//! `RealmOperand::Species`); `indices`: the result keeps the slot's
+//! length and holes (`map`).
 //! `path(slot)`: what node does to a PathLike argument (getValidatedPath:
 //! `toPathIfFileURL`, then the type check), as the reads and coercions it
 //! stands for (`path_effects`).
@@ -339,8 +340,12 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
         ("unknown", None) => Ok(Value::String("unknown".into())),
         ("never", None) => Ok(Value::String("never".into())),
         ("species", Some(inner)) => {
-            let parts = info::split(inner, ",");
-            let usage = "species(slot, args = [operand, ...], elems = [slot, ...])";
+            let mut parts = info::split(inner, ",");
+            let usage = "species(slot, [indices,] args = [operand, ...], elems = [slot, ...])";
+            let indices = matches!(parts.get(1), Some([t]) if t.text == "indices");
+            if indices {
+                parts.remove(1);
+            }
             let [of, args, rest @ ..] = parts.as_slice() else {
                 return Err(format!("{usage} takes a slot, args and elems"));
             };
@@ -353,14 +358,15 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                 [elems] => slots(bracketed("species elems", keyword("elems", elems)?)?)?,
                 _ => return Err(format!("{usage} takes a slot, args and elems")),
             };
-            Ok(tagged(
-                "species",
-                object(vec![
-                    ("of", slot(of)?),
-                    ("args", Value::Array(args)),
-                    ("elems", Value::Array(elems)),
-                ]),
-            ))
+            let mut entries = vec![
+                ("of", slot(of)?),
+                ("args", Value::Array(args)),
+                ("elems", Value::Array(elems)),
+            ];
+            if indices {
+                entries.push(("indices", Value::Bool(true)));
+            }
+            Ok(tagged("species", object(entries)))
         }
         _ => Ok(tagged("slot", slot(ts)?)),
     }
@@ -639,6 +645,11 @@ mod tests {
             parse_text("{ returns(species(this, args = [prim(num)], elems = [elems(this)])) }")
                 .unwrap(),
             r#"[{"returns":{"species":{"args":[{"prim":["num"]}],"elems":[{"root":"this","steps":["elems"]}],"of":{"root":"this","steps":[]}}}}]"#
+        );
+        assert_eq!(
+            parse_text("{ returns(species(this, indices, args = [prim(num)], elems = [returned(0)])) }")
+                .unwrap(),
+            r#"[{"returns":{"species":{"args":[{"prim":["num"]}],"elems":[{"root":{"returned":0},"steps":[]}],"indices":true,"of":{"root":"this","steps":[]}}}}]"#
         );
     }
 

@@ -55,6 +55,7 @@ fn open_keeps_the_hand_arm_species_of_the_receiver_runs() {
             of,
             args: Cow::Borrowed(&[]),
             elems: Cow::Borrowed(&[]),
+            indices: false,
         })
     };
     assert!(interpretable(&[species(this.clone())]));

@@ -183,6 +183,14 @@ pub enum RealmOperand {
         args: Cow<'static, [RealmOperand]>,
         #[serde(default)]
         elems: Cow<'static, [RealmSlot]>,
+        /// The builtin keeps `of`'s indices (`map`, ECMA-262 23.1.3.21):
+        /// ArraySpeciesCreate(O, len) with `len` = LengthOfArrayLike(O)
+        /// (ArrayCreate(len) on the default constructor), then an element
+        /// defined at each index below `len` that O has (HasProperty, step
+        /// 7.b). The default result is an Array of O's length when the call
+        /// runs, a hole wherever O lacks the index.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        indices: bool,
     },
     /// BoundFunctionCreate(this, arg(0), rest(1)) (`Function.prototype.bind`):
     /// a bound function exotic object whose target is the receiver, whose
@@ -384,7 +392,7 @@ impl RealmOperand {
                 }
                 Ok(())
             }
-            Self::Species { of, args, elems } => {
+            Self::Species { of, args, elems, .. } => {
                 of.validate(at)?;
                 args.iter().try_for_each(|a| a.validate(at, names))?;
                 elems.iter().try_for_each(|slot| slot.validate(at))
@@ -547,7 +555,7 @@ fn host_forms(
                 each(&value[..])?;
                 each(&reject[..])
             }
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species { of, args, elems, .. } => {
                 slot(of)?;
                 each(&args[..])?;
                 elems.iter().try_for_each(slot)
@@ -622,7 +630,7 @@ pub fn validate_realm_wide<'a>(
         match o {
             RealmOperand::Slot(s) | RealmOperand::Spread(s) => slots.push(s),
             RealmOperand::Is { slot, .. } => slots.push(slot),
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species { of, args, elems, .. } => {
                 slots.push(of);
                 slots.extend(elems.iter());
                 args.iter().for_each(|a| operand(a, slots, ints));
@@ -776,7 +784,7 @@ fn effect_shapes(
                     .chain(reject.iter())
                     .for_each(|v| slots_in(v, out));
             }
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species { of, args, elems, .. } => {
                 out.push(of);
                 args.iter().for_each(|a| slots_in(a, out));
                 out.extend(elems.iter());
@@ -976,8 +984,8 @@ pub mod emit {
             RealmOperand::Namespace(path) => {
                 format!("{p}RealmOperand::Namespace(::std::borrow::Cow::Borrowed({path:?}))")
             }
-            RealmOperand::Species { of, args, elems } => format!(
-                "{p}RealmOperand::Species {{ of: {}, args: {}, elems: {} }}",
+            RealmOperand::Species { of, args, elems, indices } => format!(
+                "{p}RealmOperand::Species {{ of: {}, args: {}, elems: {}, indices: {indices} }}",
                 slot(p, of),
                 list(args, |a| operand(p, a)),
                 list(elems, |s| slot(p, s))

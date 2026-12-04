@@ -92,6 +92,7 @@ mod const_arrays;
 mod const_key_read;
 mod const_key_set_store;
 mod const_numbers;
+mod copy_len;
 mod ctor_observed;
 mod ctor_return;
 mod ctor_returns_object;

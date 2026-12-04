@@ -109,6 +109,18 @@ pub(in crate::builtins) fn site_dense_arr(m: &mut Model, call: CallId) -> Tok {
     site_tmpl_born(m, call, "DenseArray", true, false)
 }
 
+/// `site_dense_arr` for the object `call` returns, born in
+/// `Model::birth_ctx_result`'s context (rule SINKBIRTH): the default
+/// result of a species declaration that keeps the receiver's indices
+/// (`map`): an element at each index the receiver has, its holes carried
+/// over.
+pub(crate) fn site_dense_arr_result(m: &mut Model, call: CallId, need: u32) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, "DenseArray", true, false);
+    let ctx = m.birth_ctx_result(call, need);
+    m.site_tok(tm, ctx)
+}
+
 /// The Array `Array.prototype.slice` bears from an Array receiver, with
 /// `Model::array_reps` on a plain one (`TmplKind::Arr::plain`): the default
 /// species arm of `js_array_slice` (`array::species::
