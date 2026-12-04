@@ -193,9 +193,10 @@ pub(crate) use install_static::{
     builtin_species_getter_thunk, install_atomics_namespace_members,
     install_builtin_constructor_statics, install_builtin_species_accessor,
     install_constructor_static, install_noop_proto_methods, install_proto_method,
-    install_proto_method_alias, install_proto_method_rest, install_proto_method_rest_with_length,
-    subtle_crypto_decapsulate_bits_thunk, subtle_crypto_decapsulate_key_thunk,
-    subtle_crypto_encapsulate_bits_thunk, subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
+    install_proto_method_alias, install_proto_method_rest, install_proto_method_rest_with_captures,
+    install_proto_method_rest_with_length, subtle_crypto_decapsulate_bits_thunk,
+    subtle_crypto_decapsulate_key_thunk, subtle_crypto_encapsulate_bits_thunk,
+    subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use math_temporal::install_temporal_namespace;

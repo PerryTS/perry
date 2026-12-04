@@ -172,7 +172,9 @@ pub(crate) static TEMPORAL_SUBCLASS_EVER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// If `obj` (a raw heap object address) is a `class X extends Temporal.<Type>`
-/// instance, return the NaN-boxed value of its stashed Temporal cell. Returns
+/// instance, return the NaN-boxed value of its stashed Temporal cell. Only an
+/// OWN stash counts: an object that inherits from a subclass instance has no
+/// Temporal internal slots of its own. Returns
 /// `None` for any non-object / non-subclass receiver (so callers fall through
 /// to their normal dispatch unchanged) or if the stashed value is somehow no
 /// longer a live Temporal cell.
@@ -196,16 +198,11 @@ pub(crate) unsafe fn temporal_subclass_cell(obj: usize) -> Option<f64> {
     if crate::gc_type_is_not_object!((*gc_header).obj_type) {
         return None;
     }
-    // #7498: same shape as `fetch_subclass_handle_id` above — `obj` must not
-    // ride the key allocation as a bare `usize`.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
-    let key = crate::string::js_string_from_bytes(
+    let v = js_object_record_get_by_bytes(
+        obj as *const ObjectHeader,
         TEMPORAL_SUBCLASS_CELL_FIELD.as_ptr(),
-        TEMPORAL_SUBCLASS_CELL_FIELD.len() as u32,
+        TEMPORAL_SUBCLASS_CELL_FIELD.len(),
     );
-    let obj = crate::value::js_nanbox_get_pointer(obj_h.get_nanbox_f64()) as *const ObjectHeader;
-    let v = js_object_get_field_by_name(obj, key);
     if v.is_undefined() {
         return None;
     }

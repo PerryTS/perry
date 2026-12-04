@@ -969,7 +969,19 @@ pub(crate) fn install_proto_method_rest_with_length(
     info: *const crate::closure::JsFunctionInfo,
     spec_length: u32,
 ) -> f64 {
-    let closure = crate::closure::js_closure_alloc(info, 0);
+    install_proto_method_rest_with_captures(proto_obj, method_name, info, spec_length, 0)
+}
+
+/// [`install_proto_method_rest_with_length`] for a body that reads `captures`
+/// internal slots of its own closure, which the caller fills.
+pub(crate) fn install_proto_method_rest_with_captures(
+    proto_obj: *mut ObjectHeader,
+    method_name: &str,
+    info: *const crate::closure::JsFunctionInfo,
+    spec_length: u32,
+    captures: u32,
+) -> f64 {
+    let closure = crate::closure::js_closure_alloc(info, captures);
     if closure.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
