@@ -27,3 +27,18 @@ console.log('replacement', s.difference(arg));
 Object.defineProperty(s, 'difference', {get() { return function () { return 7; }; }});
 console.log('own', s.difference(arg), 'extracted', [...saved.call(s, arg)].join(','));
 Set.prototype.difference = saved;
+for (const name of ['isSupersetOf', 'isDisjointFrom']) {
+  for (const behavior of ['throws', 'primitive', 'absent']) {
+    const receiver = new Set([1, 2]);
+    const iterator = {
+      next() { return { done: false, value: name === 'isSupersetOf' ? 3 : 1 }; },
+      get return() {
+        console.log('close', name, behavior);
+        if (behavior === 'throws') throw new RangeError();
+        if (behavior === 'primitive') return () => 1;
+      },
+    };
+    const other = { size: 1, has() {}, keys() { return iterator; } };
+    try { console.log(receiver[name](other)); } catch (error) { console.log(error.name); }
+  }
+}

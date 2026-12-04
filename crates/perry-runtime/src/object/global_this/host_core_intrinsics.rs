@@ -159,21 +159,24 @@ pub(crate) fn factory_function_with_capture(
     let scope = RuntimeHandleScope::new();
     let proto = scope.root_nanbox_u64(function_proto);
     let capture = capture.map(|v| scope.root_nanbox_u64(v));
-    let function = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(info, u32::from(capture.is_some())));
+    let function = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+        info, u32::from(capture.is_some()),
+    ));
     if let Some(value) = capture {
-        crate::closure::js_closure_set_capture_bits(function.get_raw_mut_ptr(), 0, value.get_nanbox_u64());
+        crate::closure::js_closure_set_capture_bits(
+            function.get_raw_mut_ptr(), 0, value.get_nanbox_u64(),
+        );
     }
-    let raw = function.get_raw_mut_ptr::<ClosureHeader>();
-    crate::closure::closure_set_static_prototype(raw as usize, proto.get_nanbox_u64());
-    crate::object::native_module::set_bound_native_closure_metadata(raw, name, length);
+    let raw = || function.get_raw_mut_ptr::<ClosureHeader>();
+    crate::closure::closure_set_static_prototype(raw() as usize, proto.get_nanbox_u64());
+    crate::object::native_module::set_bound_native_closure_metadata(raw(), name, length);
     if !constructable {
-        crate::object::native_module::set_builtin_closure_non_constructable(raw as usize);
+        crate::object::native_module::set_builtin_closure_non_constructable(raw() as usize);
     }
-    let result =
-        crate::value::js_nanbox_pointer(function.get_raw_mut_ptr::<ClosureHeader>() as i64);
+    let result = || crate::value::js_nanbox_pointer(raw() as i64);
     let text = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     define_data(
-        result.to_bits(),
+        result().to_bits(),
         "name",
         crate::value::js_nanbox_string(text as i64).to_bits(),
         false,
@@ -181,14 +184,14 @@ pub(crate) fn factory_function_with_capture(
         true,
     );
     define_data(
-        result.to_bits(),
+        result().to_bits(),
         "length",
         (length as f64).to_bits(),
         false,
         false,
         true,
     );
-    result
+    result()
 }
 fn native_regexp_identity(id: Identity) -> bool {
     #[cfg(feature = "regex-engine")]
