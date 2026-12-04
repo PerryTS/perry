@@ -24,7 +24,6 @@ pub extern "C" fn js_node_stream_method_set_max_listeners(stream_handle: i64, va
 
 #[path = "node_stream_event_emitter/max_listeners.rs"]
 mod max_listeners;
-use max_listeners::format_max_listeners_received;
 use max_listeners::set_stream_max_listeners;
 use max_listeners::stream_max_listeners;
 pub(crate) use max_listeners::validate_max_listeners;
@@ -1376,7 +1375,7 @@ fn check_listener_limit(target: f64, event: f64, list: f64) {
         target.get_nanbox_f64(),
         event.get_nanbox_f64(),
         list.get_nanbox_f64(),
-        number_of(max.get_nanbox_f64()),
+        max.get_nanbox_f64(),
     );
 }
 
@@ -1385,6 +1384,7 @@ fn check_listener_limit(target: f64, event: f64, list: f64) {
 #[inline(never)]
 fn warn_listener_limit(target: f64, event: f64, list: f64, max: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
+    let max = scope.root_nanbox_f64(max);
     let target = scope.root_nanbox_f64(target);
     let event = scope.root_nanbox_f64(event);
     let list = scope.root_nanbox_f64(list);
@@ -1393,14 +1393,16 @@ fn warn_listener_limit(target: f64, event: f64, list: f64, max: f64) {
         crate::runtime_state_key!(b"warned"),
         bool_value(true),
     );
-    let len = scope.root_nanbox_f64(get_named(list.get_nanbox_f64(), crate::runtime_state_key!(b"length")));
-    let count = value_text(len.get_nanbox_f64());
+    let length = get_named(list.get_nanbox_f64(), crate::runtime_state_key!(b"length"));
+    let count = template_text(length);
     let type_name = value_text(event.get_nanbox_f64());
     let shown = emitter_inspect_label(target.get_nanbox_f64());
     let text = format!(
         "Possible EventEmitter memory leak detected. {count} {type_name} listeners added to {shown}. MaxListeners is {}. Use emitter.setMaxListeners() to increase limit",
-        format_max_listeners_received(max)
+        template_text(max.get_nanbox_f64())
     );
+    // The count property in Node's warning options evaluates a separate Get.
+    let len = scope.root_nanbox_f64(get_named(list.get_nanbox_f64(), crate::runtime_state_key!(b"length")));
     let message = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
     let warning = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::error::js_error_new_with_message(message) as i64,
@@ -1496,6 +1498,11 @@ fn emit_process_warning(warning: f64, text: &str, scope: &crate::gc::RuntimeHand
             1,
         );
     }
+}
+
+fn template_text(value: f64) -> String {
+    let text = crate::value::js_jsvalue_to_string_coerce(value);
+    crate::validators::received::string_header_to_string(text)
 }
 
 /// `String(value)` as Rust text (a symbol renders as `Symbol(desc)`).

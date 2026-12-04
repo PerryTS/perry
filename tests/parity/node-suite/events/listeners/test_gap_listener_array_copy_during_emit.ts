@@ -180,3 +180,35 @@ for (const [outer, inner] of [["once", "on"], ["prependOnceListener", "prependLi
     assert.equal(gets, 1);
     assert.equal(calls, 1);
 }
+
+{
+    const trace: string[] = [];
+    let reads = 0;
+    const list = {
+        push() { trace.push("push"); },
+        get length() { trace.push("length"); return 2 + reads++; },
+        get warned() { trace.push("warned?"); return false; },
+        set warned(value) { assert.equal(value, true); trace.push("warned!"); },
+    };
+    const max = {
+        valueOf() { trace.push("number"); return 1; },
+        toString() { trace.push("string"); return "1"; },
+    };
+    const ee = new EventEmitter();
+    ee._events.socket = list;
+    ee._maxListeners = max;
+    const original = process.emitWarning;
+    try {
+        process.emitWarning = (w) => {
+            assert.equal(w.emitter, ee);
+            assert.equal(w.type, "socket");
+            assert.equal(w.count, 4);
+            assert.ok(w.message.includes("3 socket listeners"));
+            trace.push("warning");
+        };
+        ee.on("socket", () => {});
+    } finally {
+        process.emitWarning = original;
+    }
+    assert.deepEqual(trace, ["push", "number", "length", "number", "warned?", "warned!", "length", "string", "length", "warning"]);
+}
