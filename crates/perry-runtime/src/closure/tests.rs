@@ -99,6 +99,25 @@ fn capture_ref_is_stored_tagged_and_read_back_as_the_address() {
 }
 
 #[test]
+fn forgotten_singletons_are_allocated_afresh() {
+    test_clear_singleton_closure_caches();
+    let first = js_closure_alloc_singleton(&TEST_CLOSURE_FUNC);
+    assert_eq!(js_closure_alloc_singleton(&TEST_CLOSURE_FUNC), first);
+    let captures = [crate::value::TAG_TRUE];
+    let captured = js_closure_alloc_with_captures_singleton(&TEST_CLOSURE_FUNC, 1, captures.as_ptr());
+    assert_eq!(perry_closure_forget_singletons_v1(), 2);
+    let second = js_closure_alloc_singleton(&TEST_CLOSURE_FUNC);
+    assert_ne!(second, first);
+    assert_ne!(
+        js_closure_alloc_with_captures_singleton(&TEST_CLOSURE_FUNC, 1, captures.as_ptr()),
+        captured
+    );
+    // The forgotten closure is still a valid closure object.
+    assert_eq!(js_closure_get_capture_bits(captured, 0), crate::value::TAG_TRUE);
+    assert_eq!(perry_closure_forget_singletons_v1(), 2);
+}
+
+#[test]
 fn test_closure_alloc_with_captures_singleton_preserves_capture_bits() {
     test_clear_singleton_closure_caches();
     let captures = [
