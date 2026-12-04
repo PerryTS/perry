@@ -46,7 +46,7 @@ use crate::object::{
 };
 use crate::string::{js_string_from_bytes, StringHeader};
 use crate::value::{js_jsvalue_to_string, JSValue};
-use std::io::{Read, Write};
+use std::io::Write;
 
 pub use ant::{js_bun_ant_get_peer_pid, js_bun_ant_get_peer_uid, js_bun_ant_memory_pressure_level};
 #[cfg(feature = "bun-cli-utils")]
@@ -462,10 +462,10 @@ pub extern "C" fn js_bun_write(dest: f64, data: f64) -> f64 {
     // Bun.stdout / Bun.stderr destination.
     if let Some(fd_value) = object_field(dest, BUN_STD_FD_KEY) {
         let result = if fd_value as i32 == 2 {
-            let mut out = std::io::stderr().lock();
+            let mut out = crate::agent_state::stdio::stderr().lock();
             out.write_all(&bytes).and_then(|_| out.flush())
         } else {
-            let mut out = std::io::stdout().lock();
+            let mut out = crate::agent_state::stdio::stdout().lock();
             out.write_all(&bytes).and_then(|_| out.flush())
         };
         return match result {
@@ -490,10 +490,10 @@ pub extern "C" fn js_bun_write(dest: f64, data: f64) -> f64 {
 
     if let Some(parent) = std::path::Path::new(&path).parent() {
         if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
+            let _ = crate::agent_state::fs::create_dir_all(parent);
         }
     }
-    match std::fs::write(&path, &bytes) {
+    match crate::agent_state::fs::write(&path, &bytes) {
         Ok(()) => promise_value(bytes.len() as f64),
         Err(err) => {
             promise_rejected(unsafe { crate::fs::build_fs_error_value(&err, "open", &path) })
@@ -507,7 +507,7 @@ pub extern "C" fn js_bun_write(dest: f64, data: f64) -> f64 {
 
 extern "C" fn bun_stdin_text(_closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
     let mut buf = Vec::new();
-    match std::io::stdin().lock().read_to_end(&mut buf) {
+    match crate::agent_state::stdio::read_stdin_to_end(&mut buf) {
         Ok(_) => promise_value(boxed_str(String::from_utf8_lossy(&buf).as_bytes())),
         Err(err) => promise_rejected(unsafe { crate::fs::build_fs_error_value(&err, "read", "") }),
     }
@@ -515,7 +515,7 @@ extern "C" fn bun_stdin_text(_closure: *const ClosureHeader, _this: crate::closu
 
 extern "C" fn bun_stdin_json(_closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
     let mut buf = Vec::new();
-    match std::io::stdin().lock().read_to_end(&mut buf) {
+    match crate::agent_state::stdio::read_stdin_to_end(&mut buf) {
         Ok(_) => json_parse_promise(&buf),
         Err(err) => promise_rejected(unsafe { crate::fs::build_fs_error_value(&err, "read", "") }),
     }
@@ -526,7 +526,7 @@ extern "C" fn bun_stdin_array_buffer(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let mut buf = Vec::new();
-    match std::io::stdin().lock().read_to_end(&mut buf) {
+    match crate::agent_state::stdio::read_stdin_to_end(&mut buf) {
         Ok(_) => promise_value(array_buffer_from_bytes(&buf)),
         Err(err) => promise_rejected(unsafe { crate::fs::build_fs_error_value(&err, "read", "") }),
     }

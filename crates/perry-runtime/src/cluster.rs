@@ -71,11 +71,11 @@ static CLUSTER_WORKER_ID: OnceLock<Option<String>> = OnceLock::new();
 fn cluster_worker_id() -> Option<&'static str> {
     CLUSTER_WORKER_ID
         .get_or_init(|| {
-            let id = std::env::var("NODE_UNIQUE_ID")
+            let id = crate::agent_state::env::std_var("NODE_UNIQUE_ID")
                 .ok()
                 .filter(|value| !value.is_empty());
             if id.is_some() {
-                unsafe { std::env::remove_var("NODE_UNIQUE_ID") };
+                crate::agent_state::env::std_remove_var("NODE_UNIQUE_ID");
             }
             id
         })
@@ -1537,6 +1537,9 @@ fn is_worker_dead(worker: f64) -> bool {
 
 pub(crate) fn exit_worker_on_unexpected_primary_disconnect(unexpected: bool) {
     if unexpected && is_cluster_worker() {
+        if crate::agent_state::active() {
+            crate::agent_state::end_agent_here(0);
+        }
         std::process::exit(0);
     }
 }

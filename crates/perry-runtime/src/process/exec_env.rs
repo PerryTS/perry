@@ -27,8 +27,8 @@ pub extern "C" fn js_process_load_env_file(path_value: f64) {
         },
     };
     for (key, value) in crate::util_parse_env::parse_env(&contents) {
-        if std::env::var_os(&key).is_none() {
-            unsafe { std::env::set_var(key, value) };
+        if crate::agent_state::env::std_var_os(&key).is_none() {
+            crate::agent_state::env::std_set_var(key, value);
         }
     }
 }
@@ -231,7 +231,7 @@ fn execve_parse_args(args: f64) -> Vec<String> {
 fn execve_parse_env(env: f64) -> Vec<(String, String)> {
     let env_value = JSValue::from_bits(env.to_bits());
     if env_value.is_undefined() {
-        return std::env::vars().collect();
+        return crate::agent_state::env::std_vars().collect();
     }
     let Some(obj) = module_object_ptr(env) else {
         execve_throw_invalid_arg_type("env", "of type object", env);

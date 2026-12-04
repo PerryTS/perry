@@ -123,12 +123,14 @@ pub(crate) fn module_cjs_global_paths_value() -> f64 {
         }
 
         let mut paths = Vec::new();
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        if let Some(home) = crate::agent_state::env::std_var_os("HOME")
+            .or_else(|| crate::agent_state::env::std_var_os("USERPROFILE"))
+        {
             let home = std::path::PathBuf::from(home);
             paths.push(home.join(".node_modules").to_string_lossy().into_owned());
             paths.push(home.join(".node_libraries").to_string_lossy().into_owned());
         }
-        let prefix = std::env::var_os("PREFIX")
+        let prefix = crate::agent_state::env::std_var_os("PREFIX")
             .map(std::path::PathBuf::from)
             .or_else(|| {
                 std::env::current_exe()

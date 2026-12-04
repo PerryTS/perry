@@ -46,9 +46,9 @@
 //! one core: each walk's duration times [`POLL_DUTY_DIVISOR`], clamped to
 //! [[`POLL_MIN_INTERVAL_MS`], [`POLL_MAX_INTERVAL_MS`]].
 
+use crate::agent_state::fs;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

@@ -56,6 +56,99 @@ pub(super) struct WindowsForkChild {
     pub(super) stdin: Option<File>,
     pub(super) stdout: Option<File>,
     pub(super) stderr: Option<File>,
+    /// Set when an embedding host claimed the spawn (`agent_state::spawn`):
+    /// `process` is then a duplicate of the host's wait handle and the exit
+    /// code comes from the host.
+    pub(super) hosted: Option<crate::agent_state::spawn::HostedChild>,
+}
+
+/// Offer a spawn to the embedding host before the OS sees it. `Ok(None)`:
+/// not an embedded agent, or the host declined (the caller spawns an OS
+/// process). The child's descriptors are created exactly as for an OS child,
+/// so a claimed child is driven like one.
+pub(super) fn offer_to_host(
+    command: &Command,
+    stdio: &[CpStdio],
+    ipc_fd: Option<usize>,
+    argv0: Option<&str>,
+    clear_environment: bool,
+) -> io::Result<Option<(WindowsForkChild, Option<IpcStream>)>> {
+    if !crate::agent_state::active() {
+        return Ok(None);
+    }
+    let count = stdio.len().max(ipc_fd.map_or(3, |fd| fd + 1)).max(3);
+    let mut child_handles: Vec<Option<OwnedHandle>> =
+        std::iter::repeat_with(|| None).take(count).collect();
+    let mut parents: [Option<File>; 3] = [None, None, None];
+    for (fd, slot) in child_handles.iter_mut().enumerate() {
+        if Some(fd) == ipc_fd {
+            continue;
+        }
+        let kind = stdio.get(fd).copied().unwrap_or(if fd < 3 {
+            CpStdio::Pipe
+        } else {
+            CpStdio::Ignore
+        });
+        if fd >= 3 && kind == CpStdio::Ignore {
+            continue;
+        }
+        let (child, parent) = child_stdio(fd, kind)?;
+        *slot = Some(child);
+        if fd < 3 {
+            parents[fd] = parent;
+        }
+    }
+    let parent_ipc = if let Some(fd) = ipc_fd {
+        let (parent, child) = create_ipc_pair()?;
+        child_handles[fd] = Some(child);
+        Some(parent)
+    } else {
+        None
+    };
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut argv = vec![argv0.map_or_else(|| program.clone(), str::to_string)];
+    argv.extend(command.get_args().map(|a| a.to_string_lossy().into_owned()));
+    let cwd = match command.get_current_dir() {
+        Some(dir) => crate::agent_state::os_path(dir).into_owned(),
+        None => crate::agent_state::cwd()?,
+    };
+    let env: Vec<(String, String)> = environment_vars(command, clear_environment)
+        .into_iter()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    // An in-process child inherits nothing: keep its ends out of every OS
+    // process this process starts later (a stray inherited write end would
+    // keep the claimed child's pipes open).
+    for handle in child_handles.iter().flatten() {
+        unsafe { SetHandleInformation(handle.as_raw_handle() as HANDLE, HANDLE_FLAG_INHERIT, 0) };
+    }
+    let raw: Vec<isize> = child_handles
+        .iter()
+        .map(|h| h.as_ref().map_or(0, |h| h.as_raw_handle() as isize))
+        .collect();
+    match crate::agent_state::spawn::offer(&program, &argv, &cwd.to_string_lossy(), &env, &raw)? {
+        crate::agent_state::spawn::HostAnswer::Declined => Ok(None),
+        crate::agent_state::spawn::HostAnswer::Claimed(hosted) => {
+            let process = duplicate_handle(hosted.wait as HANDLE)?;
+            let [stdin, stdout, stderr] = parents;
+            Ok(Some((
+                WindowsForkChild {
+                    process,
+                    pid: hosted.pid,
+                    stdin,
+                    stdout,
+                    stderr,
+                    hosted: Some(hosted),
+                },
+                parent_ipc,
+            )))
+        }
+    }
 }
 
 pub(super) fn spawn(
@@ -66,6 +159,9 @@ pub(super) fn spawn(
     clear_environment: bool,
     detached: bool,
 ) -> io::Result<(WindowsForkChild, Option<IpcStream>)> {
+    if let Some(claimed) = offer_to_host(command, stdio, ipc_fd, argv0, clear_environment)? {
+        return Ok(claimed);
+    }
     let count = stdio.len().max(ipc_fd.map_or(3, |fd| fd + 1)).max(3);
     if count > u8::MAX as usize {
         return Err(io::Error::new(
@@ -177,6 +273,7 @@ pub(super) fn spawn(
             stdin: parent_stdin,
             stdout: parent_stdout,
             stderr: parent_stderr,
+            hosted: None,
         },
         parent_ipc,
     ))
@@ -228,6 +325,13 @@ fn create_stdio_pipe(child_reads: bool) -> io::Result<(OwnedHandle, Option<File>
 }
 
 fn duplicate_std_handle(fd: usize) -> io::Result<OwnedHandle> {
+    // An embedded agent's standard descriptors are its host-given handles.
+    if crate::agent_state::active() {
+        return match crate::agent_state::stdio::raw_handle(fd as i32) {
+            Some(raw) => duplicate_handle(raw as HANDLE),
+            None => Err(io::Error::from_raw_os_error(6)),
+        };
+    }
     let which = match fd {
         0 => STD_INPUT_HANDLE,
         1 => STD_OUTPUT_HANDLE,
@@ -497,7 +601,7 @@ fn command_line_with_argv0(command: &Command, argv0: Option<&str>) -> io::Result
 
 fn resolve_application(command: &Command) -> io::Result<std::path::PathBuf> {
     let program = std::path::Path::new(command.get_program());
-    let parent_cwd = std::env::current_dir()?;
+    let parent_cwd = crate::agent_state::cwd()?;
     let cwd = command
         .get_current_dir()
         .map(|dir| parent_cwd.join(dir))
@@ -507,7 +611,7 @@ fn resolve_application(command: &Command) -> io::Result<std::path::PathBuf> {
         .get_envs()
         .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("PATH"))
         .and_then(|(_, v)| v.map(OsStr::to_os_string))
-        .or_else(|| std::env::var_os("PATH"));
+        .or_else(|| crate::agent_state::env::var_os("PATH"));
     // libuv tries the literal name only when it has a nonempty extension,
     // then appends (rather than replaces) .com and .exe. It ignores PATHEXT.
     let mut names = Vec::new();
@@ -611,7 +715,9 @@ fn append_quoted(out: &mut Vec<u16>, value: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn environment_block(command: &Command, clear: bool) -> io::Result<Vec<u16>> {
+/// The child's environment: this agent's (unless an `env` option replaced it)
+/// with the command's overrides, sorted case-insensitively as Windows wants.
+fn environment_vars(command: &Command, clear: bool) -> Vec<(OsString, OsString)> {
     let mut values: BTreeMap<String, (OsString, OsString)> = BTreeMap::new();
     if !clear {
         let mut inherit = |key: OsString, value: OsString| {
@@ -638,9 +744,12 @@ pub(crate) fn environment_block(command: &Command, clear: bool) -> io::Result<Ve
             }
         }
     }
+    values.into_values().collect()
+}
 
+pub(crate) fn environment_block(command: &Command, clear: bool) -> io::Result<Vec<u16>> {
     let mut block = Vec::new();
-    for (_, (key, value)) in values {
+    for (key, value) in environment_vars(command, clear) {
         let key: Vec<u16> = key.encode_wide().collect();
         let value: Vec<u16> = value.encode_wide().collect();
         if key.contains(&0) || value.contains(&0) {

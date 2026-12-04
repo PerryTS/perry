@@ -531,10 +531,10 @@ pub extern "C" fn js_bun_which(command: f64, options: f64) -> f64 {
     let path = object_field(options, b"PATH")
         .or_else(|| object_field(options, b"path"))
         .map(value_to_string)
-        .or_else(|| std::env::var("PATH").ok())
+        .or_else(|| crate::agent_state::env::std_var("PATH").ok())
         .unwrap_or_default();
     #[cfg(windows)]
-    let extensions: Vec<String> = std::env::var("PATHEXT")
+    let extensions: Vec<String> = crate::agent_state::env::std_var("PATHEXT")
         .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
         .split(';')
         .map(str::to_string)

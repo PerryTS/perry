@@ -955,7 +955,15 @@ fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcColl
     gc_drain_active_budgeted_cycle();
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     diagnostic_hooks::site_full_started(diagnostic_hooks::site_take_full_site(), trigger.kind);
-    GcCycleState::new_full(trigger).run_to_completion()
+    let outcome = GcCycleState::new_full(trigger).run_to_completion();
+    // An embedded agent's soft heap limit (`agent_state`), checked on the
+    // heap a full collection left.
+    if crate::agent_state::active() {
+        let (mut used, mut total) = (0u64, 0u64);
+        crate::arena::js_arena_stats(&mut used, &mut total);
+        crate::agent_state::check_heap_limit(used);
+    }
+    outcome
 }
 
 fn gc_collect_emergency_full() -> GcCollectOutcome {

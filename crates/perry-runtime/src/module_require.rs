@@ -351,7 +351,7 @@ fn require_base_dir(closure: *const ClosureHeader) -> std::path::PathBuf {
 
 fn require_base_filename(closure: *const ClosureHeader) -> String {
     if closure.is_null() {
-        return std::env::current_dir()
+        return crate::agent_state::cwd()
             .unwrap_or_else(|_| std::path::PathBuf::from("."))
             .join("__perry_ambient.cjs")
             .to_string_lossy()
@@ -1577,7 +1577,7 @@ pub extern "C" fn js_require_json_disk(specifier: f64) -> f64 {
 /// `MODULE_NOT_FOUND` error code.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_module_ambient_require() -> f64 {
-    let base = std::env::current_dir()
+    let base = crate::agent_state::cwd()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .join("__perry_ambient.cjs")
         .to_string_lossy()
