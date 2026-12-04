@@ -6,7 +6,7 @@ use icu_decimal::provider::{Baked, DecimalSymbolsV1};
 use icu_locale_core::Locale;
 use icu_provider::{
     DataIdentifierBorrowed, DataLocale, DataMarkerAttributes, DataProvider, DataRequest,
-    DataRequestMetadata,
+    DataRequestMetadata, DataResponse,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,43 +25,47 @@ pub(crate) struct NumberSymbols {
 pub(crate) fn symbols(locale: &str, numbering_system: &str) -> Option<NumberSymbols> {
     let locale: Locale = locale.parse().ok()?;
     let data_locale = DataLocale::from(&locale);
-    let attributes = DataMarkerAttributes::try_from_str(numbering_system).ok();
-    let silent = {
-        let mut metadata = DataRequestMetadata::default();
-        metadata.silent = true;
-        metadata
-    };
-    let with_nu = attributes.and_then(|attributes| {
-        DataProvider::<DecimalSymbolsV1>::load(
-            &Baked,
-            DataRequest {
-                id: DataIdentifierBorrowed::for_marker_attributes_and_locale(
-                    attributes,
-                    &data_locale,
-                ),
-                metadata: silent,
-            },
-        )
+    let response = DataMarkerAttributes::try_from_str(numbering_system)
         .ok()
-    });
-    let response = match with_nu {
-        Some(response) => response,
-        None => DataProvider::<DecimalSymbolsV1>::load(
-            &Baked,
-            DataRequest {
-                id: DataIdentifierBorrowed::for_locale(&data_locale),
-                ..Default::default()
-            },
-        )
-        .ok()?,
-    };
-    let data = response.payload.get();
+        .and_then(|attributes| load(&data_locale, Some(attributes)))
+        .or_else(|| load(&data_locale, None))?;
+    let data = &response.payload.get().strings;
     Some(NumberSymbols {
         group: data.grouping_separator().to_string(),
         decimal: data.decimal_separator().to_string(),
         minus: format!("{}{}", data.minus_sign_prefix(), data.minus_sign_suffix()),
         plus: format!("{}{}", data.plus_sign_prefix(), data.plus_sign_suffix()),
     })
+}
+
+/// The locale's default numbering system (`ar-EG` → `arab`, `bn` → `beng`).
+pub(crate) fn default_numbering_system(locale: &str) -> Option<String> {
+    let locale: Locale = locale.parse().ok()?;
+    let response = load(&DataLocale::from(&locale), None)?;
+    Some(response.payload.get().strings.numsys().to_string())
+}
+
+/// The record without `attributes` is the locale's default numbering system;
+/// a missing attributed record is expected, so that request stays silent.
+fn load(
+    locale: &DataLocale,
+    attributes: Option<&DataMarkerAttributes>,
+) -> Option<DataResponse<DecimalSymbolsV1>> {
+    let request = match attributes {
+        Some(attributes) => DataRequest {
+            id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attributes, locale),
+            metadata: {
+                let mut metadata = DataRequestMetadata::default();
+                metadata.silent = true;
+                metadata
+            },
+        },
+        None => DataRequest {
+            id: DataIdentifierBorrowed::for_locale(locale),
+            ..Default::default()
+        },
+    };
+    DataProvider::<DecimalSymbolsV1>::load(&Baked, request).ok()
 }
 
 #[cfg(test)]
@@ -99,8 +103,11 @@ mod tests {
                 "{locale}"
             );
         }
-        // ar-EG's default system is `arab`; Perry resolves `latn` for it.
+        // ar-EG has a `latn` record besides its default `arab` one.
         assert_eq!(gd("ar-EG"), (",".into(), ".".into(), "\u{200e}-".into()));
+        assert_eq!(default_numbering_system("ar-EG").as_deref(), Some("arab"));
+        assert_eq!(default_numbering_system("bn-BD").as_deref(), Some("beng"));
+        assert_eq!(default_numbering_system("de-CH").as_deref(), Some("latn"));
         let arab = symbols("ar-EG", "arab").unwrap();
         assert_eq!(
             (arab.group.as_str(), arab.decimal.as_str()),

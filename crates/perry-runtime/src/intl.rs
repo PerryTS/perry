@@ -41,7 +41,7 @@ use date_time_locale::resolve_date_time_locale;
 mod date_names;
 #[cfg(feature = "intl-datetime")]
 pub(crate) mod icu_dtf;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-namespace")]
 pub(crate) mod number_symbols;
 #[cfg(feature = "intl-full-data")]
 pub(crate) mod plural_data;
