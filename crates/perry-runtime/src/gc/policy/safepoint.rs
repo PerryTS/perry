@@ -205,9 +205,12 @@ fn gc_safepoint_moving_minor_for(due: impl FnOnce() -> Option<BudgetedGcTrigger>
     let handled = gc_safepoint_moving_minor_collect(due);
     // The releases collections queued (`native_handle::finalize_native_handle_for_gc`)
     // run here, after this safepoint's own collection: on the owning thread,
-    // outside every collection, past the entry guards. The host arm above
-    // drains at the same point (`host_precise_safepoint`).
-    if handled {
+    // outside every collection. The host arm above drains at the same point
+    // (`host_precise_safepoint`). Only mid-allocation blocks them: an open
+    // budgeted cycle, a root lock or an unsafe zone blocks a collection, not
+    // the program, and a drop is program work (blocking on the budgeted guard
+    // let a long cycle pile up thousands of owed drops).
+    if GC_FLAGS.with(Cell::get) & GC_FLAG_IN_ALLOC == 0 {
         crate::native_handle::drain_deferred_releases();
     }
     handled
