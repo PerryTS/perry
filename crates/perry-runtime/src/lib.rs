@@ -105,6 +105,14 @@ pub mod agent;
 mod agent_dispatch_tests;
 pub mod agent_ptrs;
 pub mod agent_state;
+#[cfg(all(
+    test,
+    target_vendor = "apple",
+    target_pointer_width = "64",
+    feature = "alloc-mimalloc",
+    not(feature = "alloc-census")
+))]
+mod alloc_tls_tests;
 #[cfg(feature = "alloc-census")]
 pub mod alloc_census;
 /// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
