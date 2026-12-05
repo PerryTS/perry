@@ -219,10 +219,24 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     let fresh_n = m.node_l("require: a record the runtime caches");
     m.add_tok(fresh_n, fresh);
     let site = m.anon_store_site();
+    // Rule CJS-FRESH-KEY: `require_path` makes that record only for a file
+    // name the path registry does not answer (`registered_path_module_value`
+    // is undefined: a text module, a `.json` read from disk, an addon), and
+    // the registry looks a name up as it was registered, canonicalized
+    // (`gen_cjs.rs`). So the record is never stored under the name of a
+    // compiled module, spelled or canonical (`Model::cjs_paths`): the static
+    // edge's read of its own slot (`__perry_require_static_N`) does not see
+    // it. A registration under a name no constant spells is not excluded.
+    let registered: Vec<String> = m
+        .cjs_paths
+        .keys()
+        .map(|&a| m.atoms[a as usize].clone())
+        .collect();
+    let fresh_key = Key::Any(m.except_shape(registered));
     m.cons(
         cache_node,
         Cons::Store {
-            key: Key::Any(0),
+            key: fresh_key,
             src: fresh_n,
             site,
             region: m.thrown,
