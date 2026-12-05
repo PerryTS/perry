@@ -996,3 +996,30 @@ fn transition_cache_entry_does_not_pin_its_target() {
 }
 
 mod temporal_expandos;
+
+/// Property atoms are minted in the old generation: a minor neither moves nor
+/// prunes one (both of its atom-table passes are gone), and a full still
+/// reclaims an atom nothing references and drops its table entry.
+#[test]
+fn a_property_atom_is_born_old_and_only_a_full_prunes_it() {
+    let _guard = GcTestIsolationGuard::new();
+    gc_register_mutable_root_scanner(crate::string::scan_property_atoms);
+    let text = b"gcfix1_atom_born_old_probe";
+    let hash = crate::object::key_bytes_hash(text.as_ptr(), text.len());
+    let atom = unsafe { crate::string::property_atom_from_bytes(text) } as usize;
+    assert!(
+        !crate::arena::pointer_in_nursery(atom),
+        "an atom is minted in the old generation"
+    );
+    let _ = gc_collect_minor();
+    assert_eq!(
+        crate::string::atom_lookup(text, hash).map(|a| a as usize),
+        Some(atom),
+        "a minor neither moves nor prunes an atom"
+    );
+    full_gc_with_no_block_persistence();
+    assert!(
+        crate::string::atom_lookup(text, hash).is_none(),
+        "a full reclaims an unreferenced atom and prunes its entry"
+    );
+}
