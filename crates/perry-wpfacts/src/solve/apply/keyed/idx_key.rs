@@ -440,11 +440,12 @@ impl Model {
                 }
             }
             Cons::ForInKeys { ft, call, list } => {
-                // A primitive's keys (a string's indices) are no literal's.
-                // `undefined` and `null` run no iteration (ECMA-262 14.7.5.6
-                // ForIn/OfHeadEvaluation step 6.a).
-                if prim & !(prim::NULL | prim::UNDEF) != 0 {
-                    self.for_in_every_key(call, ft, list == crate::model::KeyList::OwnNames);
+                // A primitive's keys (a string's indices, rule FORIN-KEYS
+                // (a)). `undefined` and `null` run no iteration (ECMA-262
+                // 14.7.5.6 ForIn/OfHeadEvaluation step 6.a).
+                let p = prim & !(prim::NULL | prim::UNDEF);
+                if p != 0 {
+                    self.for_in_prim(call, ft, list, p);
                 }
                 for &t in toks {
                     self.for_in_tok(call, ft, t, list);

@@ -2394,6 +2394,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
     /// one longer than its source (rule COPY-LEN).
     pub copy_len_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinarr`): a loop over a
+    /// primitive or an Array runs with every key (rule FORIN-KEYS off).
+    pub forin_arr_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,
@@ -3414,6 +3417,11 @@ pub struct Model {
     /// FORIN1: (call, body token, the literal) of a shared run over named
     /// keys (`for_in_named_run`), checked again in `settle_for_in`.
     pub for_in_named: Vec<(CallId, Tok, Tok, KeyList)>,
+    /// Rule FORIN-KEYS (a): (call, body token, primitive kinds) of each
+    /// for-in over a primitive whose keys were known (`for_in_prim`),
+    /// checked again in `settle_for_in`; the set dedups.
+    pub for_in_prims: Vec<(CallId, Tok, u16)>,
+    pub for_in_prims_seen: crate::pts::FxHashSet<(CallId, Tok, u16)>,
     /// Rule EK: (literal, key node) of each `Cons::OwnKeys` that gave the
     /// literal's known keys (`own_keys_of`), checked again in
     /// `settle_for_in`; the set dedups.
