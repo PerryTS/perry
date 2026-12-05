@@ -1959,6 +1959,7 @@ js_in_operator	f64	f64,f64
 js_inline_arena_slow_alloc	ptr	ptr,usize,usize
 js_inline_arena_state	ptr	
 js_install_global_value_surfaces	void	
+js_install_path_literal	f64	f64
 js_instanceof	f64	f64,i32u
 js_instanceof_dynamic	f64	f64,f64
 js_instanceof_noncallable_rhs	f64	

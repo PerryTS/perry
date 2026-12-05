@@ -171,6 +171,8 @@ pub mod collection_receiver;
 pub mod color_parse;
 #[cfg(perry_contract_checks)]
 pub(crate) mod contracts;
+// The install root of a program compiled with --source-root-target @entry.
+pub mod install_root;
 // The Mach-O image this runtime copy is linked into (stack maps, facts).
 #[cfg(target_vendor = "apple")]
 pub(crate) mod own_image;

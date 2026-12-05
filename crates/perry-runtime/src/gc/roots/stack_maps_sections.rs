@@ -90,6 +90,28 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
             && actual.get(expected.len()).copied().unwrap_or(0) == 0
     }
 
+    /// `PERRY_GC_STACKMAP_TRACE=1`: name the image whose map this runtime
+    /// indexes, and the runtime's own image. With two Perry images in one
+    /// process (a page executable and an agent framework) each runtime must
+    /// name only its own image (the `__perry_runtime` marker rule).
+    fn trace_indexed_image(header: *const std::ffi::c_void, own: *const std::ffi::c_void) {
+        let name = |at: *const std::ffi::c_void| {
+            let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+            if unsafe { libc::dladdr(at, &mut info) } != 0 && !info.dli_fname.is_null() {
+                unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }
+                    .to_string_lossy()
+                    .into_owned()
+            } else {
+                String::from("?")
+            }
+        };
+        eprintln!(
+            "[gc-stackmap-index] runtime {} indexes {}",
+            name(own),
+            name(header)
+        );
+    }
+
     let mut sections = Vec::new();
     let own = crate::own_image::own_image_header();
     unsafe {
@@ -123,6 +145,9 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
                                 usize::try_from(section.size),
                             ) {
                                 if address > 0 && size != 0 {
+                                    if crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE") {
+                                        trace_indexed_image(raw_header.cast(), own);
+                                    }
                                     sections.push(std::slice::from_raw_parts(
                                         address as usize as *const u8,
                                         size,

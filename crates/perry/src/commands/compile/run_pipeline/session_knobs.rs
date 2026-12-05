@@ -81,8 +81,12 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
                 bail!("--source-root: {} is not a directory", root.display());
             }
             let target = args.source_root_target.as_deref().unwrap_or("/");
-            if !target.starts_with('/') {
-                bail!("--source-root-target must be an absolute '/' path, got {target:?}");
+            if !target.starts_with('/') && target != perry_hir::source_remap::ENTRY_TARGET {
+                bail!(
+                    "--source-root-target must be an absolute '/' path or {:?} (the \
+                     run-time directory of the program's image), got {target:?}",
+                    perry_hir::source_remap::ENTRY_TARGET
+                );
             }
             Some(perry_hir::source_remap::install(
                 perry_hir::source_remap::SourceRemap::new(canonical_root, target),

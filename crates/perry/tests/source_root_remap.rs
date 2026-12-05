@@ -130,3 +130,51 @@ fn without_source_root_real_paths_are_baked() {
     let stdout = compile_and_run(&entry, &[], &[]);
     assert_eq!(stdout, expected(project.to_str().unwrap()));
 }
+
+/// `--source-root-target @entry` bakes no absolute path: the program sees the
+/// source root as the directory its image is in at run time, so the same
+/// binary moved to another directory reports (and requires from) that one.
+#[test]
+fn entry_target_follows_the_image_at_run_time() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (project, entry) = write_project(tmp.path());
+    compile_and_run(
+        &entry,
+        &["--source-root", project.to_str().unwrap(), "--source-root-target", "@entry"],
+        &[],
+    );
+    let binary = entry.with_file_name("main_bin");
+    let bytes = std::fs::read(&binary).expect("read compiled binary");
+    let needle = project.to_str().unwrap().as_bytes();
+    assert!(
+        !bytes.windows(needle.len()).any(|w| w == needle),
+        "compiled binary still contains the build directory {}",
+        project.display()
+    );
+    std::fs::remove_dir_all(&project).expect("remove the build directory");
+    for install in ["installed/one", "moved elsewhere/two"] {
+        let dir = tmp.path().join(install);
+        std::fs::create_dir_all(&dir).expect("create install dir");
+        let installed = dir.join("main_bin");
+        // The build directory (and the binary in it) is gone: install the bytes read above.
+        std::fs::write(&installed, &bytes).expect("install binary");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755))
+                .expect("make the installed binary executable");
+        }
+        let run = Command::new(&installed).output().expect("run installed binary");
+        assert!(
+            run.status.success(),
+            "installed binary failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let base = dir.canonicalize().expect("canonical install dir");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            expected(base.to_str().unwrap())
+        );
+    }
+}

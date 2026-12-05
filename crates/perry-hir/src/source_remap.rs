@@ -15,6 +15,12 @@
 //! program stays correct (just not relocatable for that module); the driver
 //! warns about such modules via [`is_covered`].
 //!
+//! `--source-root-target @entry` ([`ENTRY_TARGET`]) bakes no absolute path:
+//! `root` becomes [`INSTALL_ROOT_MARK`], which the runtime replaces with the
+//! directory of the program's image when the program reads the path
+//! (`perry-runtime` `install_root.rs`). Codegen routes every value that
+//! carries the mark through that resolution ([`is_install_relative`]).
+//!
 //! The remap is process-global, installed by the driver for the duration of one
 //! compile ([`install`]). With none installed [`baked_path`] returns its input
 //! untouched, so output is byte-identical to a build without the option.
@@ -24,6 +30,22 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 
 static REMAP: RwLock<Option<SourceRemap>> = RwLock::new(None);
+
+/// The `--source-root-target` value that maps the source root onto the
+/// run-time install root (the directory of the program's image).
+pub const ENTRY_TARGET: &str = "@entry";
+
+/// Stands for the run-time install root in baked paths. Led by a Unicode
+/// noncharacter, so no real path or source text spells it by accident. The
+/// runtime's copy is `perry_runtime::install_root::INSTALL_ROOT_MARK`; the two
+/// must agree.
+pub const INSTALL_ROOT_MARK: &str = "\u{FDD0}perry:@entry";
+
+/// Whether a baked value names a path below the run-time install root, so the
+/// program must see it through the runtime's resolution.
+pub fn is_install_relative(baked: &str) -> bool {
+    baked.contains(INSTALL_ROOT_MARK)
+}
 
 /// Rebase absolute source paths under `root` onto `target`.
 #[derive(Debug, Clone)]
@@ -37,6 +59,12 @@ impl SourceRemap {
     /// `root` must be canonical (the same form module paths are canonicalized
     /// to); `target` is the absolute path baked in place of `root`.
     pub fn new(root: PathBuf, target: &str) -> Self {
+        if target == ENTRY_TARGET {
+            return Self {
+                root,
+                target: INSTALL_ROOT_MARK.to_string(),
+            };
+        }
         let target = target.replace('\\', "/").trim_end_matches('/').to_string();
         Self { root, target }
     }
@@ -132,6 +160,16 @@ mod tests {
         // A sibling that merely shares the textual prefix is not under root.
         assert_eq!(remap.rebase(Path::new("/home/runner/storage2/a.js")), None);
         assert_eq!(remap.rebase(Path::new("/opt/a.js")), None);
+    }
+
+    #[test]
+    fn the_entry_target_bakes_paths_below_the_install_root_mark() {
+        let remap = SourceRemap::new(PathBuf::from("/build/app"), ENTRY_TARGET);
+        let baked = remap.rebase(Path::new("/build/app/perry_app/main.cjs")).unwrap();
+        assert_eq!(baked, format!("{INSTALL_ROOT_MARK}/perry_app/main.cjs"));
+        assert!(is_install_relative(&baked));
+        assert!(!is_install_relative("/build/app/perry_app/main.cjs"));
+        assert_eq!(remap.rebase(Path::new("/build/app")).unwrap(), INSTALL_ROOT_MARK);
     }
 
     #[test]

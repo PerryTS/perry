@@ -49,10 +49,11 @@ pub unsafe extern "C" fn js_worker_threads_register_entry(
     let Ok(path) = std::str::from_utf8(bytes) else {
         return;
     };
+    let path = perry_runtime::install_root::resolve(path, path_ptr);
     WORKER_ENTRIES
         .write()
         .unwrap()
-        .insert(normalize(Path::new(path)), init as usize);
+        .insert(normalize(Path::new(path.as_ref())), init as usize);
 }
 
 /// `new Worker(filename, options)` when the compiler could not pick the entry
