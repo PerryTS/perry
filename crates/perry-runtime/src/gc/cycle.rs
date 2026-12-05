@@ -1664,6 +1664,8 @@ impl GcCycleState {
     }
 
     fn publish_reclaim_outcome<const DIAGNOSTICS: bool>(&mut self) {
+        #[cfg(any(test, debug_assertions))]
+        super::verify::verify_remembered_set_after_collection(self.minor.is_some());
         crate::arena::advance_block_pool_reuse_window();
         let elapsed_us = self.active_elapsed_us();
         GC_STATS.with(|stats| {
