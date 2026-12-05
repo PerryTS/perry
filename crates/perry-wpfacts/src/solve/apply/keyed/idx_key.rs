@@ -193,6 +193,15 @@ impl Model {
                                 .idx_done
                                 .insert((n, obj, dst, crate::model::IDX_SYM_KEY))
                             {
+                                if self.prov.is_some() && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some() {
+                                    eprintln!(
+                                        "WHY SYMREAD n{n} [{}|{}] obj=t{obj} dst=n{dst} prim={prim:#x} syms={} work={}",
+                                        self.labels.get(n as usize).copied().unwrap_or("?"),
+                                        self.why_fn(n),
+                                        self.nodes[n as usize].syms,
+                                        self.work.get()
+                                    );
+                                }
                                 let key = Key::Any(self.any_symbol_shape());
                                 self.load_from(origin, obj, key, dst);
                             }
