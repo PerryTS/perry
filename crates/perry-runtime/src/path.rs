@@ -1363,6 +1363,9 @@ pub extern "C" fn js_path_win32_extname(path_ptr: *const StringHeader) -> *mut S
     }
 }
 
+// `path.win32.isAbsolute`: a string argument (the dispatch arm's
+// `require_path_str_ptr`: else a TypeError, no program code runs), a boolean.
+crate::realm_decl! { "node:path/win32.isAbsolute", effects = { stores(fresh); returns(prim(bool)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_is_absolute(path_ptr: *const StringHeader) -> i32 {
     unsafe {
