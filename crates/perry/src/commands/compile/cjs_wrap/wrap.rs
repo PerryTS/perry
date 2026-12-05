@@ -1428,6 +1428,34 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         }
         body
     };
+    // Rule CJS-END (`end_exports`): the inert statements before the body's
+    // top-level `module.exports = E;` and `E` run before the record's birth,
+    // which takes `E` as its `exports`; the body keeps blanks (newlines kept,
+    // one space per byte, so original-line mapping #5247 is unchanged). Only
+    // a body that still holds that prefix verbatim.
+    let end_exports = if is_entry_module || flat_default_class.is_some() {
+        None
+    } else {
+        super::end_exports::end_exports(source)
+    }
+    .filter(|e| body_for_iife.get(..e.stmt.1) == source.get(..e.stmt.1));
+    let (body_for_iife, end_prelude) = match &end_exports {
+        Some(e) => {
+            let blanked: String = source[e.window.0..e.stmt.1]
+                .chars()
+                .map(|c| if c == '\n' { "\n".to_string() } else { " ".repeat(c.len_utf8()) })
+                .collect();
+            let mut body = body_for_iife;
+            body.replace_range(e.window.0..e.stmt.1, &blanked);
+            let prelude = format!(
+                "    // Rule CJS-END: the body's inert statements before its\n    // `module.exports = E;`, then E, which the record is born with.\n{}\n    const __perry_cjs_end = ({});\n",
+                &source[e.window.0..e.window.1],
+                &source[e.value.0..e.value.1]
+            );
+            (body, prelude)
+        }
+        None => (body_for_iife, String::new()),
+    };
 
     let default_export_decl = match &default_export_identifier {
         Some(name) => format!("export default {};", name),
@@ -1476,8 +1504,10 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // `module.exports` publishes whatever it assigned instead. A name only
     // `Object.defineProperty` writes is no slot of it
     // (`extract_stored_exports_from_source`).
-    let exports_init = {
-        let stored = extract_stored_exports_from_source(source);
+    let exports_init = if end_exports.is_some() {
+        "__perry_cjs_end".to_string()
+    } else {
+        let stored = super::extract_exports::extract_initial_object_exports(source);
         let mut keys: Vec<&str> = Vec::new();
         for name in plain_exports.iter().filter(|name| stored.contains(name)) {
             let ok = !name.is_empty()
@@ -1834,7 +1864,7 @@ export default {flat_class};
 {hoisted_class_block}
 const _cjs = (function() {{
 function __perry_cjs_factory() {{
-{cjs_preamble}
+{end_prelude}{cjs_preamble}
 
     {body_for_iife}
 
