@@ -540,6 +540,9 @@ pub extern "C" fn js_path_is_absolute(path_ptr: *const StringHeader) -> i32 {
     js_path_posix_is_absolute(path_ptr)
 }
 
+// `node:path`'s own `isAbsolute` on a POSIX host (path === path.posix): a
+// string argument (else a TypeError, no program code runs), a boolean.
+crate::realm_decl! { "node:path/posix.isAbsolute", effects = { stores(fresh); returns(prim(bool)) } }
 /// Pinned `path.posix.isAbsolute(path)` — lexical `/` prefix check.
 /// (`Path::is_absolute()` is byte-identical on Unix hosts but would apply
 /// win32 rules when the runtime is built for Windows.)

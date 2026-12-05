@@ -423,7 +423,14 @@ fn merge_effects(
             .ok_or_else(|| format!("{at}: not a node module member"))?;
         // `node:sys` is `node:util` (the runtime's
         // `normalize_native_module_alias`): its members dispatch under `util`.
-        let module = if module == "sys" { "util" } else { module };
+        // The path subpath modules dispatch under `path.posix` / `path.win32`
+        // (the runtime's `normalize_dispatch_module_name`).
+        let module = match module {
+            "sys" => "util",
+            "path/posix" => "path.posix",
+            "path/win32" => "path.win32",
+            module => module,
+        };
         let calls = format!("{function}(");
         let constructor = entry.get("kind").and_then(Value::string) == Some("constructor");
         let text = arm(module, key)
