@@ -170,8 +170,6 @@ fn old_page_metadata_registers_old_block_pages() {
                 assert_eq!(meta.dead_object_count, 0);
                 assert_eq!(meta.pinned_bytes, 0);
                 assert_eq!(meta.pinned_object_count, 0);
-                assert_eq!(meta.dirty_slots, 0);
-                assert!(!meta.dirty);
                 assert!(!meta.evacuation_eligible);
             }
         });
@@ -197,7 +195,6 @@ fn old_page_metadata_tracks_old_object_allocation() {
             assert_eq!(meta.dead_object_count, 0);
             assert_eq!(meta.pinned_bytes, 0);
             assert_eq!(meta.pinned_object_count, 0);
-            assert!(!meta.dirty);
             assert!(!meta.evacuation_eligible);
         }
         assert_eq!(total_overlap, total_size);
@@ -1400,28 +1397,6 @@ fn deferred_registration_flush_sites() {
              flush-free sweep writer obligation and reader-side flush",
         ),
         (
-            "old_page_account_dirty_slots",
-            "touches only dirty_slots/epoch, which no registration contributes to. \
-             The batched form of the above: the dirty scan walks ascending \
-             contiguous slots, so ~512 of them share one page and one probe",
-        ),
-        (
-            "old_page_mark_dirty",
-            "per-store barrier path; asks only whether a META entry exists, and \
-             entries are created per page at BLOCK registration, not per object",
-        ),
-        (
-            "old_page_clear_dirty",
-            "as old_page_mark_dirty — the dirty bit only",
-        ),
-        (
-            "next",
-            "OldArenaPageObjectCursor::next. `new` flushes and the budgeted \
-             stepping window marks without allocating into old-gen, so the \
-             buffer cannot re-fill mid-walk; `next` debug-asserts exactly that \
-             rather than paying a thread-local read per object",
-        ),
-        (
             "old_arena_page_index_clear_for_tests",
             "DISCARDS the buffer instead: a caller asking for an empty index \
              must not get a repopulated one",
@@ -1679,21 +1654,7 @@ fn every_index_reader_flushes_before_reading() {
         assert_seen_headers("old_arena_walk_objects_on_pages", &visited, &[headers[0]]);
         assert_eq!(deferred_old_page_registrations_len(), 0);
 
-        // 2. OldArenaPageObjectCursor — same index, incremental reader.
-        defer_old_object_page_registration(headers[1], 64);
-        let mut cursor = OldArenaPageObjectCursor::new(&pages);
-        assert_eq!(
-            deferred_old_page_registrations_len(),
-            0,
-            "OldArenaPageObjectCursor::new must flush before it starts stepping"
-        );
-        let mut seen = Vec::new();
-        while let Some(h) = cursor.next() {
-            seen.push(h);
-        }
-        assert_seen_headers("OldArenaPageObjectCursor", &seen, &headers[..2]);
-
-        // 3. old_page_summary (OLD_GEN_PAGE_META)
+        // 2. old_page_summary (OLD_GEN_PAGE_META)
         let before = old_page_summary().object_count;
         defer_old_object_page_registration(headers[2], 64);
         assert_eq!(
@@ -1703,7 +1664,7 @@ fn every_index_reader_flushes_before_reading() {
              otherwise be missing from allocated_bytes/object_count"
         );
 
-        // 4. old_page_meta_snapshot — drives defrag page selection.
+        // 3. old_page_meta_snapshot — drives defrag page selection.
         defer_old_object_page_registration(headers[3], 64);
         let snapshot = old_page_meta_snapshot();
         assert_eq!(deferred_old_page_registrations_len(), 0);
@@ -1712,7 +1673,8 @@ fn every_index_reader_flushes_before_reading() {
             .iter()
             .find(|m| m.page_base == page_base)
             .expect("snapshot should carry the page");
-        assert_eq!(meta.object_count, 4);
+        // headers[1] is never registered (the incremental cursor reader is gone).
+        assert_eq!(meta.object_count, 3);
     });
 }
 

@@ -113,7 +113,7 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
         if crate::arena::pointer_in_nursery(moved) {
             let slot = crate::array::array_elements_ptr(arr) as usize;
             assert!(
-                old_page_dirty_for(crate::arena::generation_page_for_addr(slot)),
+                old_page_has_recorded_slot(crate::arena::generation_page_for_addr(slot)),
                 "a promoted container must remember its still-young child"
             );
         }
@@ -241,7 +241,7 @@ fn full_collection_promotes_a_young_container_and_remembers_its_young_child() {
         if crate::arena::pointer_in_nursery(after) {
             let slot = crate::array::array_elements_ptr(arr) as usize + 3 * 8;
             assert!(
-                old_page_dirty_for(crate::arena::generation_page_for_addr(slot)),
+                old_page_has_recorded_slot(crate::arena::generation_page_for_addr(slot)),
                 "a sweep-promoted container must remember its still-young child"
             );
         }

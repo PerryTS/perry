@@ -1290,6 +1290,18 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         }
         remembered_entries = remembered_stats.entries_scanned;
         remembered_slots = remembered_stats.dirty_slots_scanned;
+        // The slot remembered set: every recorded old in-body slot, in time
+        // proportional to the recorded slots (plus one summary word per 32 KiB
+        // of old blocks). The visit keeps a slot's bit only while it names a
+        // child a minor must keep.
+        let consume = !collector.skip_remembering;
+        let bit_slots = visit_minor_remembered_slots(consume, |bits, slot| unsafe {
+            collector.visit_remembered_bit_slot::<DIAGNOSTICS>(bits, slot);
+        });
+        remembered_slots += bit_slots;
+        if let Some(trace) = trace.as_mut().filter(|_| DIAGNOSTICS) {
+            trace.remembered_set.dirty_slots_scanned += bit_slots;
+        }
         // WRT: remembered realm-image cells are roots (`gc::image_cells`).
         let _phase = super::pin::CopyingWalkPhaseGuard::enter("image_cells");
         unsafe { super::image_cells::visit_image_roots_copying::<DIAGNOSTICS>(&mut collector) };
@@ -1400,7 +1412,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             &collector.weak_storage_scanned,
         );
         #[cfg(any(test, debug_assertions))]
-        rebuild_evacuated_old_to_young_remembered_set::<DIAGNOSTICS>(&collector.moved_headers)
+        probe_evacuated_old_to_young_remembered_set::<DIAGNOSTICS>(&collector.moved_headers)
             .assert_covered_by(&collector.sticky, &promoted_sticky);
         collector.sticky.extend(promoted_sticky);
         collector.sticky.restore();
@@ -1684,6 +1696,14 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     };
     if !(untraced && young_large_bytes != 0) {
         remembered_set_clear();
+        if untraced || collector.skip_remembering {
+            // The whole young generation was promoted in place and the attempt
+            // committed: no recorded slot names a child a minor must keep (a
+            // promotion that skips remembering has no tracked malloc child
+            // either). Such an attempt read the bits without consuming them
+            // (it could still have rolled back), so they are dropped here.
+            crate::arena::remembered_clear_all();
+        }
     }
     if DIAGNOSTICS {
         trace_phase_record(trace, "remembered_set_clear", clear_start)

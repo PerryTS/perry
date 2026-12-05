@@ -789,6 +789,46 @@ fn a_first_cycle_attempt_that_its_own_trace_refutes_rolls_back_and_evacuates() {
     );
 }
 
+/// The rollback's remembered-set half: a speculative attempt consumes no
+/// remembered bit. Here an old parent's recorded slot is the survivor's only
+/// path. An attempt that took the slot's bit (and, skipping remembering, put
+/// nothing back) left its rolled-back-to evacuation nothing to visit: the
+/// survivor moved and the old slot kept naming its from-space copy (gcstress
+/// `atoms`: a global read through such a slot came back as a reused object).
+#[test]
+fn a_rolled_back_first_cycle_attempt_keeps_the_old_slots_bit() {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = InPlacePromotionTestGuard::enabled(1000);
+    let _scan = ConservativeScanDisabledGuard::new();
+    clear_young_survival_for_tests();
+    let rollbacks_before = first_cycle_promotion_rollbacks();
+
+    let (parent, fields) = unsafe { alloc_old_test_object(1) };
+    let child = young_leaf();
+    for _ in 0..64 {
+        let _garbage = young_leaf();
+    }
+    unsafe { *fields = ptr_bits(child) };
+    js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, ptr_bits(child));
+    js_shadow_slot_set(0, ptr_bits(parent as usize));
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_eq!(
+        first_cycle_promotion_rollbacks() - rollbacks_before,
+        1,
+        "fixture: the first cycle must attempt the promotion and roll it back"
+    );
+    assert!(!trace.copying_nursery.in_place_promotion);
+    let after = (unsafe { *fields } & POINTER_MASK) as usize;
+    assert_ne!(after, child, "the old slot must be rewritten to the survivor's new address");
+    assert!(crate::arena::pointer_in_nursery(after), "the survivor was evacuated, still young");
+    assert!(
+        crate::arena::remembered_slot_is_set(fields as usize),
+        "the slot still names a young child: its bit stays"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // #7913 interaction: old-page relocation vs a still-DESCRIBED promoted run
 // ---------------------------------------------------------------------------

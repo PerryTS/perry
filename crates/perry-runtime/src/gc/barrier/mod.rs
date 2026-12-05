@@ -6,7 +6,6 @@ use super::*;
 /// Snapshot the remembered dirty ranges before the collection clears them.
 #[derive(Default)]
 pub(super) struct RememberedDirtySnapshot {
-    pub(super) dirty_old_pages: crate::fast_hash::PtrHashSet<usize>,
     pub(super) external_dirty_entries: Vec<(usize, usize)>,
     pub(super) dirty_pages: crate::fast_hash::PtrHashSet<usize>,
     pub(super) fallback_headers: Vec<usize>,
@@ -19,7 +18,7 @@ pub(super) struct RememberedDirtySnapshot {
 /// preflight, the cycle's pre-clear coverage snapshot, and the evacuation
 /// verifier. A full root scan needs only `remembered_dirty_counts`, which
 /// preserves the same lazy-arming boundary without copying unused ranges.
-/// The barrier *writes* `DIRTY_OLD_PAGES` /
+/// The barrier *writes* the slot bits /
 /// `EXTERNAL_DIRTY_SLOT_PAGES` / `REMEMBERED_SET`; `remembered_set_clear`
 /// empties them; nothing else reads them for collection decisions. That is
 /// what lets #7187's lazy arming be sound by construction rather than by
@@ -31,22 +30,19 @@ pub(super) struct RememberedDirtySnapshot {
 /// [`arm_and_reconstruct_remembered_set_if_unarmed`] itself.
 pub(super) fn remembered_dirty_snapshot<const DIAGNOSTICS: bool>() -> RememberedDirtySnapshot {
     arm_and_reconstruct_remembered_set_if_unarmed::<DIAGNOSTICS>();
-    let dirty_old_pages: crate::fast_hash::PtrHashSet<usize> =
-        DIRTY_OLD_PAGES.with(|s| s.borrow().iter().copied().collect());
     let external_dirty_entries: Vec<(usize, usize)> = EXTERNAL_DIRTY_SLOT_PAGES.with(|s| {
         s.borrow()
             .iter()
             .flat_map(|(&page, headers)| headers.iter().copied().map(move |header| (page, header)))
             .collect()
     });
-    let mut dirty_pages = dirty_old_pages.clone();
+    let mut dirty_pages = crate::fast_hash::new_ptr_hash_set();
     for (page, _) in &external_dirty_entries {
         dirty_pages.insert(*page);
     }
     let fallback_headers = REMEMBERED_SET.with(|s| s.borrow().iter().copied().collect());
 
     RememberedDirtySnapshot {
-        dirty_old_pages,
         external_dirty_entries,
         dirty_pages,
         fallback_headers,
@@ -57,7 +53,7 @@ pub(super) fn remembered_dirty_snapshot<const DIAGNOSTICS: bool>() -> Remembered
 /// children. Count existing entries without constructing a slot snapshot.
 pub(super) fn remembered_dirty_counts<const DIAGNOSTICS: bool>() -> (usize, usize) {
     arm_and_reconstruct_remembered_set_if_unarmed::<DIAGNOSTICS>();
-    let entries = DIRTY_OLD_PAGES.with(|s| s.borrow().len())
+    let entries = crate::arena::remembered_slot_count()
         + EXTERNAL_DIRTY_SLOT_PAGES.with(|s| {
             s.borrow()
                 .values()
@@ -87,29 +83,15 @@ pub(super) fn scan_remembered_dirty_slot_ranges(
     stats: &mut RememberedSetTraceStats,
     visit_slot: &mut dyn FnMut(GcMutableSlot, &mut RememberedSetTraceStats),
 ) {
-    if snapshot.dirty_old_pages.is_empty() && snapshot.external_dirty_entries.is_empty() {
+    // Old in-body slots: the recorded bits, read without consuming them.
+    for_each_remembered_slot(|slot| {
+        stats.dirty_slots_scanned += 1;
+        visit_slot(GcMutableSlot::new(slot, None), stats);
+    });
+    if snapshot.external_dirty_entries.is_empty() {
         return;
     }
-
     let mut seen_headers = crate::fast_hash::new_ptr_hash_set();
-    if !snapshot.dirty_old_pages.is_empty() {
-        crate::arena::old_arena_walk_objects_on_pages(
-            &snapshot.dirty_old_pages,
-            |header_ptr| unsafe {
-                let header = header_ptr as *mut GcHeader;
-                if !seen_headers.insert(header as usize) {
-                    return;
-                }
-                scan_dirty_header_once::<{ cfg!(test) }>(
-                    header,
-                    &snapshot.dirty_pages,
-                    valid_ptrs,
-                    stats,
-                    visit_slot,
-                );
-            },
-        );
-    }
     for &(_, header_addr) in &snapshot.external_dirty_entries {
         if !seen_headers.insert(header_addr) {
             continue;
@@ -194,22 +176,6 @@ pub(super) unsafe fn scan_dirty_object_slots<const DIAGNOSTICS: bool>(
     // An old in-body slot is described by its page. Every other slot needs
     // the owner entry, including a separate buffer that happens to be old.
     let parent_old = crate::arena::pointer_in_old_gen(body_start + GC_HEADER_SIZE);
-    let mut acct_page = usize::MAX;
-    let mut acct_slots = 0usize;
-    let mut account = |slot: *mut u64, old: bool| {
-        if !old {
-            return;
-        }
-        let page = crate::arena::generation_page_for_addr(slot as usize);
-        if page != acct_page {
-            if acct_slots != 0 {
-                crate::arena::old_page_account_dirty_slots(acct_page, acct_slots);
-            }
-            acct_page = page;
-            acct_slots = 0;
-        }
-        acct_slots += 1;
-    };
     super::ephemeron::discover(header);
     let mut complete = true;
     visit_gc_rewrite_slot_descriptors_shared::<DIAGNOSTICS>(header, &mut |descriptor| unsafe {
@@ -226,12 +192,6 @@ pub(super) unsafe fn scan_dirty_object_slots<const DIAGNOSTICS: bool>(
                         slot.record_layout_read();
                     }
                     stats.dirty_slots_scanned += 1;
-                    let old = if contained {
-                        parent_old
-                    } else {
-                        !slot.external()
-                    };
-                    account(slot.slot, old);
                     visit_slot(slot, !parent_old || !contained, stats);
                 }
             }
@@ -246,14 +206,6 @@ pub(super) unsafe fn scan_dirty_object_slots<const DIAGNOSTICS: bool>(
                     count == 0 || (in_body(range.slot(0)) && in_body(range.slot(count - 1)));
                 complete &= contained;
                 let external = !parent_old || !contained;
-                let old = if contained {
-                    parent_old
-                } else {
-                    matches!(
-                        crate::arena::classify_heap_generation(range.slots() as usize),
-                        crate::arena::HeapGeneration::Old
-                    )
-                };
                 let mut visited_slots = 0usize;
                 for (start, end) in dirty_slot_ranges_for(range, dirty_pages, stats) {
                     visited_slots += end - start;
@@ -276,7 +228,6 @@ pub(super) unsafe fn scan_dirty_object_slots<const DIAGNOSTICS: bool>(
                             }
                         }
                         stats.dirty_slots_scanned += 1;
-                        account(slot, old);
                         visit_slot(GcMutableSlot::new(slot, layout_kind), external, stats);
                     }
                 }
@@ -285,10 +236,60 @@ pub(super) unsafe fn scan_dirty_object_slots<const DIAGNOSTICS: bool>(
             GcMutableSlotDescriptor::PointerFreeRange(_) => {}
         }
     });
-    if acct_slots != 0 {
-        crate::arena::old_page_account_dirty_slots(acct_page, acct_slots);
-    }
     complete
+}
+
+/// Visit every recorded old in-body slot, in address order, without consuming
+/// the bits (preflights, rewrites, verifiers, leaf service).
+pub(in crate::gc) fn for_each_remembered_slot(mut visit: impl FnMut(*mut u64)) {
+    for bits in crate::arena::old_block_bits() {
+        unsafe {
+            bits.for_each_summary_word(|word| {
+                let mut set = bits.peek_word(word);
+                while set != 0 {
+                    let b = set.trailing_zeros();
+                    set &= set - 1;
+                    visit(bits.slot_addr(word, b) as *mut u64);
+                }
+            });
+        }
+    }
+}
+
+/// Visit the recorded old in-body slots for a minor. With `consume`, each
+/// remembered word is taken (zeroed) before its slots are visited, and `visit`
+/// re-records the slots that still name a child a minor must keep. Without
+/// it the bits are only read: a cycle that may still roll back (a speculative
+/// in-place promotion, `skip_remembering`) re-records nothing, so it must take
+/// nothing either, or the retry after a rollback finds the old parents'
+/// slots unrecorded and leaves them naming the young objects it moves.
+/// Returns the slots visited.
+pub(in crate::gc) fn visit_minor_remembered_slots(
+    consume: bool,
+    mut visit: impl FnMut(crate::arena::RememberedBits, *mut u64),
+) -> usize {
+    let mut visited = 0usize;
+    for bits in crate::arena::old_block_bits() {
+        unsafe {
+            bits.for_each_summary_word(|word| {
+                let mut set = if consume {
+                    bits.take_word(word)
+                } else {
+                    bits.peek_word(word)
+                };
+                while set != 0 {
+                    let b = set.trailing_zeros();
+                    set &= set - 1;
+                    visited += 1;
+                    visit(bits, bits.slot_addr(word, b) as *mut u64);
+                }
+                if consume {
+                    bits.settle_word(word);
+                }
+            });
+        }
+    }
+    visited
 }
 
 // ---------------------------------------------------------------------------
@@ -358,13 +359,6 @@ thread_local! {
 }
 
 crate::perry_thread_local! {
-    /// Dirty old-generation pages that have received a YOUNG-gen
-    /// pointer since the last collection. This is Perry's compact
-    /// modbuf: barriers log bounded page regions, and minor GC scans
-    /// old objects intersecting those pages.
-    pub(crate) static DIRTY_OLD_PAGES: std::cell::RefCell<crate::fast_hash::PtrHashSet<usize>> =
-        std::cell::RefCell::new(crate::fast_hash::new_ptr_hash_set());
-
     /// Dirty non-arena slot pages owned by old-generation parents.
     /// `Map.entries` lives in a malloc buffer behind an old MapHeader,
     /// so its slot page cannot be discovered from the old-arena page
@@ -373,7 +367,7 @@ crate::perry_thread_local! {
         std::cell::RefCell::new(crate::fast_hash::new_ptr_hash_map());
 
     /// Test-only object-level fallback remembered set. Production
-    /// barriers use `DIRTY_OLD_PAGES`; tests keep this path available
+    /// barriers record slot bits (`arena::remembered_slots`); tests keep this path available
     /// for parity checks and rollback coverage without a user-facing
     /// runtime mode.
     pub(crate) static REMEMBERED_SET: std::cell::RefCell<std::collections::HashSet<usize>> =
@@ -999,9 +993,21 @@ pub(super) fn write_barrier_decoded_parent(
     // the same bucket, or on every push into a large array whose tail sits on
     // one page.
     super::leaf_escape::probe_store(parent_addr, child_addr);
-    if !external_slot && inline_slot_store_on_cached_dirty_page(parent_addr, slot_addr) {
-        bump_write_barrier_trace_counter(BarrierTraceCounter::DirtyPageCacheHits);
-        return;
+    // An old arena parent's in-body slot is recorded as one bit, reached from
+    // the parent's own block (`arena::remembered_slots`): one classification
+    // of the parent, one of the child.
+    if !external_slot {
+        if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
+            if !remembered_child_needs_tracking(child_addr) {
+                bump_write_barrier_trace_counter(BarrierTraceCounter::ChildNotYoungSkips);
+                return;
+            }
+            bump_write_barrier_trace_counter(BarrierTraceCounter::OldToYoungSlowHits);
+            if remember_old_arena_slot(bits, parent_addr, slot_addr) {
+                bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
+            }
+            return;
+        }
     }
     let Some(parent_kind) = barrier_remembering_parent(parent_addr) else {
         bump_write_barrier_trace_counter(BarrierTraceCounter::ParentNotOldSkips);
@@ -1024,7 +1030,7 @@ pub(super) fn write_barrier_decoded_parent(
     let inserted = if external_slot || parent_kind == RememberingParent::Malloc {
         remember_old_to_young_external_slot(parent_addr, slot_addr)
     } else {
-        remember_old_to_young_inline_slot(parent_addr, slot_addr)
+        remember_old_to_young_slot(parent_addr, slot_addr)
     };
     if inserted {
         bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
@@ -1092,16 +1098,15 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
         }
         return;
     }
-    let mut dirtied_page = usize::MAX;
+    // Every element is tested on its own: the remembered set is slot precise,
+    // so there is no page to latch and skip by.
+    let bits = (parent_kind == RememberingParent::Old)
+        .then(|| crate::arena::remembered_bits_for_old(parent_addr))
+        .flatten();
     for i in 0..count {
         let slot_addr = slots as usize + i * std::mem::size_of::<u64>();
-        let page = crate::arena::generation_page_for_addr(slot_addr);
-        // The page skip below is a coverage shortcut; leaf escape is per value.
-        super::leaf_escape::probe_store_bits(parent_addr, unsafe { *(slot_addr as *const u64) });
-        if page == dirtied_page {
-            continue;
-        }
         let child = unsafe { *(slot_addr as *const u64) };
+        super::leaf_escape::probe_store_bits(parent_addr, child);
         let child_addr = decode_heap_addr(child);
         bump_write_barrier_trace_counter(BarrierTraceCounter::Calls);
         if child_addr == 0 {
@@ -1114,47 +1119,38 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
         }
         bump_write_barrier_trace_counter(BarrierTraceCounter::OldToYoungSlowHits);
         bump_write_barrier_trace_counter(BarrierTraceCounter::RememberedSetInsertAttempts);
-        // Only a slot that classifies Old is described by its own page; the
-        // fallback (`mark_dirty_parent_span`) covers the parent's whole span
-        // and gives no single page to latch, so it must not arm the skip.
-        if parent_kind == RememberingParent::Malloc {
-            if remember_old_to_young_external_slot(parent_addr, slot_addr) {
-                bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
+        #[cfg(test)]
+        if crate::arena::sabotage::skipping(crate::arena::sabotage::REPLAY) {
+            continue;
+        }
+        let inserted = match bits {
+            Some(bits) => remember_old_arena_slot(bits, parent_addr, slot_addr),
+            None if parent_kind == RememberingParent::Malloc => {
+                remember_old_to_young_external_slot(parent_addr, slot_addr)
             }
-        } else if matches!(
-            crate::arena::classify_heap_generation(slot_addr),
-            crate::arena::HeapGeneration::Old
-        ) {
-            if mark_dirty_old_page(page) {
-                bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
-            }
-            dirtied_page = page;
-        } else if remember_old_to_young_slot(parent_addr, slot_addr) {
+            None => remember_old_to_young_slot(parent_addr, slot_addr),
+        };
+        if inserted {
             bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
         }
     }
 }
 
-/// Carry an old-gen object's dirty-page coverage across a verbatim relocation.
+/// Carry an old-gen object's remembered slots across a verbatim relocation.
 ///
 /// `js_array_grow` allocates a new backing store and `memcpy`s the old one into
 /// it at offset 0, then has to re-establish the remembered set at the new
-/// address. Re-deriving it from the slot VALUES is O(length) and dominated by a
-/// generation classification per element — 9.7% of `gc-handoff/bench/retain.ts`,
-/// 2.6× the `memcpy` it follows.
-///
-/// It does not have to be re-derived. The barrier's standing invariant is
-/// "an old parent's slot holding a young child is on a dirty page", and the copy
-/// preserves every value at its byte offset. So old byte offset `o` holds a
-/// young child ⟹ the old page covering `o` is dirty ⟹ marking the NEW page
-/// covering `o` dirty re-establishes the invariant for it. Walking the old
-/// object's pages instead of its slots is O(bytes / 4096) — 512× less work for
-/// a `u64` slot run — and it is the SAME invariant the minor collector already
-/// trusts every cycle, not a new assumption.
+/// address. The copy preserves every value at its byte offset, so a recorded
+/// source word maps to the destination word at the same offset: the bits are
+/// copied (O(bytes / 512) words plus one step per set bit), not re-derived from
+/// the values.
 ///
 /// Returns `false` when an incremental cycle requires the copied values to be
-/// shaded or the source has no old-parent coverage to donate.
-pub(crate) fn relocate_copied_old_object_dirty_pages(
+/// shaded, or the source has no bits to donate (it is not old: a young parent's
+/// children are found by the trace, so its empty bitmap proves nothing), or the
+/// destination parent records its slots in the owner form. The caller then
+/// re-derives from the values.
+pub(crate) fn relocate_copied_old_object_remembered_slots(
     new_parent_addr: usize,
     old_base: usize,
     new_base: usize,
@@ -1163,22 +1159,23 @@ pub(crate) fn relocate_copied_old_object_dirty_pages(
     if !incremental_mark_barrier_globally_idle() {
         return false;
     }
-    relocate_old_object_dirty_pages(new_parent_addr, old_base, new_base, copied_bytes)
+    relocate_old_object_remembered_slots(new_parent_addr, old_base, new_base, copied_bytes)
 }
 
-/// Translate dirty pages for a no-safepoint slot move within one parent. The
-/// parent-child edge set survives unchanged, so incremental marking owes no
-/// survivor shading; callers separately barrier genuinely inserted values.
-pub(crate) fn relocate_moved_old_object_dirty_pages(
+/// Move remembered bits for a no-safepoint slot move within one parent (shift,
+/// unshift, splice, copyWithin). The parent-child edge set survives unchanged,
+/// so incremental marking owes no survivor shading; callers separately barrier
+/// genuinely inserted values.
+pub(crate) fn relocate_moved_old_object_remembered_slots(
     parent_addr: usize,
     old_base: usize,
     new_base: usize,
     copied_bytes: usize,
 ) -> bool {
-    relocate_old_object_dirty_pages(parent_addr, old_base, new_base, copied_bytes)
+    relocate_old_object_remembered_slots(parent_addr, old_base, new_base, copied_bytes)
 }
 
-fn relocate_old_object_dirty_pages(
+fn relocate_old_object_remembered_slots(
     new_parent_addr: usize,
     old_base: usize,
     new_base: usize,
@@ -1194,69 +1191,23 @@ fn relocate_old_object_dirty_pages(
         return true;
     }
     if crate::value::addr_class::realm::is_image_object(new_parent_addr) {
-        // An image parent's coverage is its cell, not pages (`gc::image_cells`).
+        // An image parent's coverage is its cell, not slots (`gc::image_cells`).
         super::image_cells::remember_image_cell(new_parent_addr);
         return true;
     }
     if !barrier_parent_needs_remembering(new_parent_addr) {
         return true;
     }
-    if !growth_source_can_donate_dirty_pages(old_base) {
+    let header = (new_parent_addr - GC_HEADER_SIZE) as *const GcHeader;
+    let span_end = new_parent_addr - GC_HEADER_SIZE + unsafe { (*header).size as usize };
+    if crate::arena::remembered_bits_for_old(new_parent_addr).is_none()
+        || !unsafe { parent_type_takes_remembered_bits(header) }
+        || new_base < new_parent_addr
+        || new_base + copied_bytes > span_end
+    {
         return false;
     }
-    const PAGE_SIZE: usize = 1 << 12; // crate::arena::GENERATION_PAGE_SHIFT
-    let page_size = PAGE_SIZE;
-    let first = crate::arena::generation_page_for_addr(old_base);
-    let last = crate::arena::generation_page_for_addr(old_base + copied_bytes - 1);
-    for page in first..=last {
-        if !dirty_old_page_is_marked(page) {
-            continue;
-        }
-        // The byte window this page contributes, mapped to the new base.
-        let window_start = (page * page_size).max(old_base);
-        let window_end = ((page + 1) * page_size).min(old_base + copied_bytes);
-        if window_start >= window_end {
-            continue;
-        }
-        let new_start = new_base + (window_start - old_base);
-        let new_end = new_base + (window_end - old_base);
-        let new_first = crate::arena::generation_page_for_addr(new_start);
-        let new_last = crate::arena::generation_page_for_addr(new_end - 1);
-        for new_page in new_first..=new_last {
-            bump_write_barrier_trace_counter(BarrierTraceCounter::RememberedSetInsertAttempts);
-            if mark_dirty_old_page(new_page) {
-                bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
-            }
-        }
-    }
-    true
-}
-
-/// Is `page` currently in the old-gen dirty set?
-#[inline]
-fn dirty_old_page_is_marked(page: usize) -> bool {
-    DIRTY_OLD_PAGES.with(|s| s.borrow().contains(&page))
-}
-
-/// ★ May the dirty-page coverage of the copy SOURCE be inherited by the copy?
-///
-/// Only if the source was itself an old-gen parent. The barrier does not dirty
-/// pages for a YOUNG parent — a young parent's children are found by the
-/// ordinary trace instead — so a young source's empty coverage is not evidence
-/// that it has no young children, it is evidence that nobody was recording.
-///
-/// Array growth crosses that line routinely: a nursery array whose new backing
-/// store is big enough to be born old-gen has nothing to inherit. Translating
-/// its empty set left every young child unremembered and the next minor swept
-/// live objects — `gc-handoff/apps/shapes.ts` printed 1277282 where node prints
-/// 1176000, deterministically, exit 0. A young source must re-derive from the
-/// slot values, which is self-correcting.
-#[inline]
-pub(super) fn growth_source_can_donate_dirty_pages(old_base: usize) -> bool {
-    matches!(
-        crate::arena::classify_heap_generation(old_base),
-        crate::arena::HeapGeneration::Old
-    )
+    crate::arena::remembered_range_copy(old_base, new_base, copied_bytes)
 }
 
 /// Which stored children must an old parent's slot be remembered for?
@@ -1427,33 +1378,77 @@ pub(super) fn decode_heap_addr(bits: u64) -> usize {
     }
 }
 
-/// [`remember_old_to_young_slot`] for a slot INSIDE the parent's own block.
-/// `barrier_parent_needs_remembering` has just classified the parent as Old,
-/// and an inline slot lies in the same allocation, so its page is on the same
-/// registered Old range: the slot's own classification would answer the
-/// same thing and was one of three page lookups per old→young store.
-#[inline]
-pub(super) fn remember_old_to_young_inline_slot(parent_addr: usize, slot_addr: usize) -> bool {
-    if slot_addr != 0 && slot_addr >= parent_addr {
-        return mark_dirty_old_page(crate::arena::generation_page_for_addr(slot_addr));
-    }
-    remember_old_to_young_slot(parent_addr, slot_addr)
-}
-
-pub(super) fn remember_old_to_young_slot(parent_addr: usize, slot_addr: usize) -> bool {
-    if slot_addr != 0
+/// May slots of this old arena parent carry remembered bits at all? Owners
+/// whose slots need the owner after a rewrite (a rewrite hook: Map, Set) and
+/// weak storage keep the owner form (`EXTERNAL_DIRTY_SLOT_PAGES`), whose scan
+/// runs the hook and skips weak slots.
+#[inline(always)]
+pub(super) unsafe fn parent_type_takes_remembered_bits(header: *const GcHeader) -> bool {
+    let obj_type = (*header).obj_type;
+    obj_type != GC_TYPE_WEAK_STORAGE
         && matches!(
-            crate::arena::classify_heap_generation(slot_addr),
-            crate::arena::HeapGeneration::Old
+            super::types::gc_type_rewrite_hook_kind(obj_type),
+            super::types::GcRewriteHookKind::None
         )
-    {
-        return mark_dirty_old_page(crate::arena::generation_page_for_addr(slot_addr));
-    }
-    bump_write_barrier_trace_counter(BarrierTraceCounter::ConservativeParentSpanMarks);
-    mark_dirty_parent_span(parent_addr)
 }
 
-pub(super) fn mark_dirty_parent_span(parent_addr: usize) -> bool {
+/// May `slot` of the old arena parent `header` carry a remembered bit? Only a
+/// strong in-body word of a parent without a rewrite hook: a set bit is
+/// visited by the minor with no owner, decoded as a JSValue word, so it must
+/// never name a weak target (a WeakRef referent, a finalization record's
+/// target) or a slot whose owner needs a hook.
+#[inline(always)]
+pub(super) unsafe fn slot_takes_remembered_bit(header: *mut GcHeader, slot: usize) -> bool {
+    let start = header as usize;
+    slot >= start + GC_HEADER_SIZE
+        && slot < start + (*header).size as usize
+        && parent_type_takes_remembered_bits(header)
+        && !crate::weakref::is_weak_target_trace_slot(header, slot as *mut u64)
+}
+
+/// Record the old→young slot `slot_addr` of the old ARENA parent `parent_addr`
+/// whose block bitmaps are `bits`: one bit for an eligible in-body slot, the
+/// owner form otherwise. `slot_addr == 0` (the opaque `js_write_barrier`) has
+/// no slot to name: the owner entry covers the parent's whole span.
+#[inline]
+pub(super) fn remember_old_arena_slot(
+    bits: crate::arena::RememberedBits,
+    parent_addr: usize,
+    slot_addr: usize,
+) -> bool {
+    let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
+    if slot_addr != 0 && unsafe { slot_takes_remembered_bit(header, slot_addr) } {
+        #[cfg(test)]
+        if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
+            return false;
+        }
+        let new = unsafe { bits.set(slot_addr) };
+        if new {
+            ever_dirty_note(crate::arena::generation_page_for_addr(slot_addr));
+        }
+        return new;
+    }
+    if slot_addr == 0 {
+        bump_write_barrier_trace_counter(BarrierTraceCounter::ConservativeParentSpanMarks);
+        return remember_parent_span_owner(parent_addr);
+    }
+    remember_old_to_young_external_slot(parent_addr, slot_addr)
+}
+
+/// [`remember_old_arena_slot`] for a caller that has not classified the
+/// parent's block yet. A parent outside the old arena (malloc, image) has no
+/// bitmap: its slots take the owner form.
+pub(super) fn remember_old_to_young_slot(parent_addr: usize, slot_addr: usize) -> bool {
+    match crate::arena::remembered_bits_for_old(parent_addr) {
+        Some(bits) => remember_old_arena_slot(bits, parent_addr, slot_addr),
+        None if slot_addr != 0 => remember_old_to_young_external_slot(parent_addr, slot_addr),
+        None => remember_parent_span_owner(parent_addr),
+    }
+}
+
+/// Owner entries for every page of the parent's span: the opaque barrier
+/// (`js_write_barrier`, no slot address) names the parent, not a slot.
+pub(super) fn remember_parent_span_owner(parent_addr: usize) -> bool {
     if parent_addr < GC_HEADER_SIZE {
         return false;
     }
@@ -1467,7 +1462,7 @@ pub(super) fn mark_dirty_parent_span(parent_addr: usize) -> bool {
     let last_page = crate::arena::generation_page_for_addr(header_addr + total_size - 1);
     let mut inserted_any = false;
     for page in first_page..=last_page {
-        inserted_any |= mark_dirty_old_page(page);
+        inserted_any |= mark_dirty_external_slot_page(header_addr, page);
     }
     inserted_any
 }
@@ -1481,48 +1476,6 @@ pub(super) fn remember_old_to_young_external_slot(parent_addr: usize, slot_addr:
         header_addr,
         crate::arena::generation_page_for_addr(slot_addr),
     )
-}
-
-/// #7187 Phase B: record `page` in this thread's modbuf, unless it is already
-/// there. Returns whether the page was NEWLY inserted.
-///
-/// The guard is the whole of Phase B — see [`super::dirty_page_cache`] for the
-/// invariant it rests on and the measurement that picked a one-entry cache.
-/// Armed on `batch.ts` this call fires 1 774 374 times for 517 distinct pages;
-/// the guard turns 99.78% of those into a thread-local load and a compare.
-#[inline]
-pub(super) fn mark_dirty_old_page(page: usize) -> bool {
-    if super::dirty_page_cache::dirty_old_page_already_marked(page) {
-        // Bumps `dirty_page_mark_attempts` too, so that counter keeps meaning
-        // "calls", comparable across the change, and
-        // `attempts - dirty_page_cache_hits` is what still reaches the modbuf.
-        bump_write_barrier_trace_counter(BarrierTraceCounter::DirtyPageCacheHits);
-        return false;
-    }
-    mark_dirty_old_page_uncached(page)
-}
-
-/// Out of line: the hot path is the guard above, and this body's two
-/// thread-local accesses plus two hash operations are the 6.73% #7170 measured.
-#[inline(never)]
-fn mark_dirty_old_page_uncached(page: usize) -> bool {
-    bump_write_barrier_trace_counter(BarrierTraceCounter::DirtyPageMarkAttempts);
-    ever_dirty_note(page);
-    let inserted = DIRTY_OLD_PAGES.with(|s| {
-        let inserted = s.borrow_mut().insert(page);
-        if inserted {
-            bump_write_barrier_trace_counter(BarrierTraceCounter::NewDirtyPages);
-        }
-        inserted
-    });
-    // Cache ONLY when the arena stamp landed as well. `old_page_mark_dirty`
-    // does nothing for a page with no metadata entry, and caching such a page
-    // would let a later `old_page_summary()` under-report `dirty_pages` if the
-    // metadata appeared afterwards. Half a recording is not a recording.
-    if crate::arena::old_page_mark_dirty(page) {
-        super::dirty_page_cache::note_dirty_old_page_marked(page);
-    }
-    inserted
 }
 
 crate::perry_thread_local! {
@@ -1745,7 +1698,7 @@ mod maintenance;
 // lives in a sibling module for the 2000-line file-size gate (#10750).
 mod remembered_mark;
 pub(super) use leaf::{
-    decode_raw_pointer_candidate, inline_slot_store_on_cached_dirty_page, raw_child_needs_tracking,
+    decode_raw_pointer_candidate, raw_child_needs_tracking,
 };
 pub(super) use remembered_mark::{dirty_slot_ranges_for, RememberedSetRootMarkState};
 

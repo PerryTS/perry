@@ -193,9 +193,7 @@ pub(super) unsafe fn old_young_slot_covered(
     if slot_is_external_to(parent_header as *mut GcHeader, slot) {
         return false;
     }
-    snapshot
-        .dirty_old_pages
-        .contains(&crate::arena::generation_page_for_addr(slot as usize))
+    crate::arena::remembered_slot_is_set(slot as usize)
 }
 
 #[inline]
@@ -205,12 +203,18 @@ pub(super) unsafe fn old_parent_has_remembered_metadata(
 ) -> bool {
     let header_addr = header as usize;
     let total_size = (*header).size as usize;
-    if total_size != 0
-        && crate::arena::old_object_page_overlaps(header_addr, total_size)
-            .iter()
-            .any(|(page, _)| snapshot.dirty_old_pages.contains(page))
-    {
-        return true;
+    if total_size != 0 {
+        if let Some(bits) = crate::arena::remembered_bits_for_old(header_addr + GC_HEADER_SIZE) {
+            let mut recorded = false;
+            let mut slot = header_addr + GC_HEADER_SIZE;
+            while !recorded && slot < header_addr + total_size && slot < bits.end() {
+                recorded = bits.test(slot);
+                slot += 8;
+            }
+            if recorded {
+                return true;
+            }
+        }
     }
     snapshot
         .external_dirty_entries
@@ -278,8 +282,14 @@ pub(super) unsafe fn verify_old_young_parent_slots_covered(
     snapshot: &RememberedDirtySnapshot,
     stats: &mut OldYoungEdgeVerifyStats,
     header: *mut GcHeader,
+    every_parent: bool,
 ) {
-    if !old_young_parent_should_be_checked(snapshot, header) {
+    let checked = if every_parent {
+        !header.is_null() && (*header).gc_flags & GC_FLAG_FORWARDED == 0
+    } else {
+        old_young_parent_should_be_checked(snapshot, header)
+    };
+    if !checked {
         return;
     }
     stats.checked_old_objects = stats.checked_old_objects.saturating_add(1);
@@ -345,17 +355,26 @@ pub(super) fn panic_old_young_edge_verifier_failed(stats: OldYoungEdgeVerifyStat
 }
 
 pub(super) fn verify_old_to_young_edges_collect() -> OldYoungEdgeVerifyStats {
+    verify_old_to_young_edges_collect_from(false)
+}
+
+/// `every_parent`: check every old arena and malloc parent, not only those
+/// marked, pinned or already holding remembered metadata. A parent whose
+/// barrier recorded nothing at all has no metadata, so the filtered walk
+/// cannot see the one edge it lost; between collections every walkable old
+/// object is a parent the next minor must cover.
+fn verify_old_to_young_edges_collect_from(every_parent: bool) -> OldYoungEdgeVerifyStats {
     let snapshot = remembered_dirty_snapshot::<true>();
     let mut stats = OldYoungEdgeVerifyStats {
         checked_remembered_pages: snapshot.dirty_pages.len(),
         ..OldYoungEdgeVerifyStats::default()
     };
     crate::arena::old_arena_walk_objects(|hp| unsafe {
-        verify_old_young_parent_slots_covered(&snapshot, &mut stats, hp as *mut GcHeader);
+        verify_old_young_parent_slots_covered(&snapshot, &mut stats, hp as *mut GcHeader, every_parent);
     });
     for header in malloc_headers_for_verification() {
         unsafe {
-            verify_old_young_parent_slots_covered(&snapshot, &mut stats, header);
+            verify_old_young_parent_slots_covered(&snapshot, &mut stats, header, every_parent);
         }
     }
     // WRT: every image cell holding a collectable child, of any generation,
@@ -386,6 +405,132 @@ pub(super) fn verify_old_to_young_edges_covered() -> OldYoungEdgeVerifyStats {
         }
     }
     stats
+}
+
+/// A set remembered bit that does not lie on a remembered-bit slot of a live
+/// old arena object.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct StrayRememberedBits {
+    pub(super) bits: usize,
+    pub(super) stray: usize,
+    /// First stray slot, the header of the old object enclosing it (0 when
+    /// the word lies in no live object: a hole or a dead header) and its word.
+    pub(super) first: Option<(usize, usize, u64)>,
+}
+
+/// The converse of [`verify_old_to_young_edges_collect`]: every set bit lies
+/// inside a live old arena object, on a slot the collector enumerates for it
+/// (`visit_gc_rewrite_slots`) that may carry a bit (`slot_takes_remembered_bit`),
+/// or on one of its words that names no heap object. The last case is the
+/// designed lag: an overwritten or vacated slot (a number, `TAG_HOLE`) keeps
+/// its bit until the next minor drops it, and such a word decodes to nothing.
+/// Anything else is stray: a bit in a dead object's hole, or one over a word
+/// the collector does not trace that still names an object, which a full can
+/// free under it while the next minor follows the bit.
+pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
+    let mut slots: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut objects: Vec<(usize, usize)> = Vec::new();
+    crate::arena::old_arena_walk_objects(|hp| unsafe {
+        let header = hp as *mut GcHeader;
+        objects.push((hp as usize, (*header).size as usize));
+        if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+            return;
+        }
+        visit_gc_rewrite_slots::<false>(header, |slot| unsafe {
+            let at = slot.slot as usize;
+            if super::barrier::slot_takes_remembered_bit(header, at) {
+                slots.insert(at, hp as usize);
+            }
+        });
+    });
+    let mut out = StrayRememberedBits::default();
+    super::barrier::for_each_remembered_slot(|slot| {
+        out.bits += 1;
+        let at = slot as usize;
+        if slots.contains_key(&at) {
+            return;
+        }
+        let i = objects.partition_point(|&(h, _)| h <= at);
+        let in_live_object = i
+            .checked_sub(1)
+            .is_some_and(|i| at < objects[i].0 + objects[i].1);
+        if in_live_object && decode_heap_addr(unsafe { *slot }) == 0 {
+            return;
+        }
+        out.stray += 1;
+        if out.first.is_none() {
+            let i = objects.partition_point(|&(h, _)| h <= at);
+            let owner = i
+                .checked_sub(1)
+                .map(|i| objects[i])
+                .filter(|&(h, size)| at < h + size)
+                .map_or(0, |(h, _)| h);
+            out.first = Some((at, owner, unsafe { *slot }));
+        }
+    });
+    out
+}
+
+/// Test and debug builds, after every collection: the remembered set is
+/// exactly what the next minor may walk. After a minor, every in-body old slot
+/// naming a young child has its bit (forward); after any collection, every
+/// set bit lies on a live old object's slot (converse). Release builds do not
+/// compile the call.
+pub(super) fn verify_remembered_set_after_collection(minor: bool) {
+    #[cfg(test)]
+    if POST_COLLECTION_VERIFY_OFF.with(std::cell::Cell::get) {
+        return;
+    }
+    if minor {
+        let forward = verify_old_to_young_edges_collect_from(true);
+        if forward.missing_edges != 0 {
+            panic_old_young_edge_verifier_failed(forward);
+        }
+    }
+    let converse = verify_remembered_bits_on_live_slots();
+    if converse.stray != 0 {
+        let (slot, owner, word) = converse.first.unwrap_or_default();
+        let owner_type = if owner == 0 {
+            0
+        } else {
+            unsafe { (*(owner as *const GcHeader)).obj_type }
+        };
+        panic!(
+            "remembered-bit verifier failed after a {}: {} of {} set bits lie on no live old slot; first: slot=0x{:x} word=0x{:x} enclosing_header=0x{:x} obj_type={} ({})",
+            if minor { "minor" } else { "full" },
+            converse.stray,
+            converse.bits,
+            slot,
+            word,
+            owner,
+            owner_type,
+            if owner == 0 { "no live object: a hole or a dead header" } else { "not a remembered-bit slot of it" },
+        );
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static POST_COLLECTION_VERIFY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests that plant an unbarriered old-to-young edge on purpose turn the
+/// post-collection check off for their scope.
+#[cfg(test)]
+pub(crate) struct PostCollectionVerifyOff(bool);
+
+#[cfg(test)]
+impl PostCollectionVerifyOff {
+    pub(crate) fn new() -> Self {
+        Self(POST_COLLECTION_VERIFY_OFF.with(|c| c.replace(true)))
+    }
+}
+
+#[cfg(test)]
+impl Drop for PostCollectionVerifyOff {
+    fn drop(&mut self) {
+        POST_COLLECTION_VERIFY_OFF.with(|c| c.set(self.0));
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -984,14 +1129,16 @@ pub(super) fn verify_remembered_dirty_ranges(verifier: EvacuationVerifier<'_>) {
             &mut verify_dirty_slot,
         );
     };
-    if !snapshot.dirty_old_pages.is_empty() {
-        crate::arena::old_arena_walk_objects_on_pages(&snapshot.dirty_old_pages, |header| {
-            verify_header(header as *mut GcHeader);
-        });
-    }
     for &(_, header) in &snapshot.external_dirty_entries {
         verify_header(header as *mut GcHeader);
     }
+    for_each_remembered_slot(|slot| unsafe {
+        verify_mutable_slot(
+            GcMutableSlot::new(slot, None),
+            verifier,
+            "remembered slots",
+        );
+    });
 
     for header_addr in snapshot.fallback_headers {
         let user_ptr = header_addr + GC_HEADER_SIZE;

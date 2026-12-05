@@ -425,8 +425,14 @@ fn try_alloc_block(
 pub(crate) const OBJECT_START_SHIFT: usize = 3;
 const OBJECT_START_BYTES_PER_WORD: usize = 64 << OBJECT_START_SHIFT;
 
+/// The block metadata allocation: the exact object-start bitmap followed by
+/// the slot remembered set and its summary (`arena::remembered_slots`).
 pub(crate) fn new_object_start_bitmap(size: usize) -> Box<[u64]> {
-    vec![0; size.div_ceil(OBJECT_START_BYTES_PER_WORD)].into_boxed_slice()
+    debug_assert_eq!(
+        super::remembered_slots::bitmap_words(size),
+        size.div_ceil(OBJECT_START_BYTES_PER_WORD)
+    );
+    super::remembered_slots::new_block_meta(size)
 }
 
 /// Reserve a block, running one emergency full collection if the OS refuses
@@ -483,9 +489,10 @@ pub(crate) struct ArenaBlock {
     pub(crate) data: *mut u8,
     pub(crate) size: usize,
     pub(crate) offset: usize,
-    /// Exact GC-object header starts in this block, one bit per 8-byte slot.
-    /// The boxed allocation stays stable when this struct moves in a `Vec`;
-    /// page metadata caches its raw pointer.
+    /// Block metadata: exact GC-object header starts, one bit per 8-byte
+    /// slot, followed by the slot remembered set and its summary
+    /// (`arena::remembered_slots`). The boxed allocation stays stable when
+    /// this struct moves in a `Vec`; page metadata caches its raw pointer.
     pub(crate) object_starts: Box<[u64]>,
     /// Issue #73: number of consecutive GC cycles this block has been
     /// observed with zero live objects. Reset requires TWO consecutive
@@ -525,7 +532,13 @@ impl ArenaBlock {
 
     #[inline]
     pub(crate) fn object_starts_ptr(&self) -> *mut u64 {
-        self.object_starts.as_ptr() as *mut u64
+        super::remembered_slots::meta_starts_ptr(&self.object_starts)
+    }
+
+    /// The exact object-start words (without the remembered set).
+    #[inline]
+    pub(crate) fn object_start_words(&self) -> &[u64] {
+        super::remembered_slots::meta_starts(&self.object_starts)
     }
 
     /// May the bump allocator use this block? Never a tombstone, and never a
@@ -557,7 +570,17 @@ impl ArenaBlock {
         if self.offset != 0 {
             self.idle_pages_discarded = false;
         }
-        self.object_starts.fill(0);
+        // The block is emptied: its remembered slots go with its objects.
+        let starts = self.object_starts_ptr();
+        if starts.is_null() {
+            return;
+        }
+        unsafe {
+            super::remembered_slots::RememberedBits::from_starts(self.data as usize, starts)
+                .clear_all();
+        }
+        let words = self.object_start_words().len();
+        self.object_starts[1..1 + words].fill(0);
     }
 
     /// Try to allocate within this block, respecting alignment

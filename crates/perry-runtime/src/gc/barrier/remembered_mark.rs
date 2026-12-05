@@ -174,7 +174,6 @@ unsafe fn process_dirty_slot_work<const DIAGNOSTICS: bool>(
         }
     }
     stats.dirty_slots_scanned += 1;
-    crate::arena::old_page_account_dirty_slot(slot.slot as usize);
     let before = slot.read();
     visit_slot(slot, stats);
     *changed |= slot.read() != before;
@@ -260,7 +259,7 @@ pub(in crate::gc) fn dirty_slot_ranges_for(
 pub(in crate::gc) struct RememberedSetRootMarkState {
     snapshot: RememberedDirtySnapshot,
     stats: RememberedSetTraceStats,
-    old_page_cursor: Option<crate::arena::OldArenaPageObjectCursor>,
+    old_page_cursor: Option<crate::arena::RememberedSlotCursor>,
     external_cursor: usize,
     fallback_cursor: usize,
     seen_headers: crate::fast_hash::PtrHashSet<usize>,
@@ -316,15 +315,13 @@ impl RememberedSetRootMarkState {
         }
         let snapshot = remembered_dirty_snapshot::<DIAGNOSTICS>();
         let stats = RememberedSetTraceStats {
-            entries_scanned: snapshot.dirty_old_pages.len()
-                + snapshot.external_dirty_entries.len()
+            entries_scanned: snapshot.external_dirty_entries.len()
                 + snapshot.fallback_headers.len(),
             dirty_pages_before: snapshot.dirty_pages.len(),
             dirty_pages_scanned: snapshot.dirty_pages.len(),
             ..RememberedSetTraceStats::default()
         };
-        let old_page_cursor = (!snapshot.dirty_old_pages.is_empty())
-            .then(|| crate::arena::OldArenaPageObjectCursor::new(&snapshot.dirty_old_pages));
+        let old_page_cursor = Some(crate::arena::RememberedSlotCursor::new());
 
         Self {
             snapshot,
@@ -358,6 +355,21 @@ impl RememberedSetRootMarkState {
                 stats.newly_marked += 1;
             }
         };
+
+        // Old in-body slots: the recorded bits. Weak and hook slots never
+        // carry one, and marking rewrites nothing, so no owner is needed.
+        while remaining > 0 {
+            let Some(cursor) = self.old_page_cursor.as_mut() else {
+                break;
+            };
+            let Some(slot) = cursor.next() else {
+                self.old_page_cursor = None;
+                break;
+            };
+            remaining -= 1;
+            self.stats.dirty_slots_scanned += 1;
+            mark_slot(GcMutableSlot::new(slot as *mut u64, None), &mut self.stats);
+        }
 
         while remaining > 0 {
             if let Some(current) = self.current_header.as_mut() {
@@ -419,13 +431,6 @@ impl RememberedSetRootMarkState {
     }
 
     fn next_dirty_header_addr(&mut self) -> Option<usize> {
-        if let Some(cursor) = self.old_page_cursor.as_mut() {
-            if let Some(header) = cursor.next() {
-                return Some(header);
-            }
-            debug_assert!(cursor.is_done());
-            self.old_page_cursor = None;
-        }
         if self.external_cursor < self.snapshot.external_dirty_entries.len() {
             let (_, header) = self.snapshot.external_dirty_entries[self.external_cursor];
             self.external_cursor += 1;

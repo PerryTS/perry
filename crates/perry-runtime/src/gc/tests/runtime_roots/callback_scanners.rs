@@ -1113,7 +1113,7 @@ fn test_evacuation_verify_detects_stale_forwarded_dirty_range_slot() {
         set_forwarding_address(header_from_user_ptr(child), old_child);
     }
 
-    assert_panics_with("remembered dirty ranges", || {
+    assert_panics_with("stale forwarded pointer in remembered slots", || {
         verify_remembered_dirty_ranges(EvacuationVerifier::all_forwarded(&valid_ptrs));
     });
 

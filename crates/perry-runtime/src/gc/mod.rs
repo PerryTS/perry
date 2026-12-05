@@ -133,11 +133,6 @@ pub use barrier::*;
 /// #7630: the runtime slot-store helpers, split from `barrier.rs` (2000-line cap).
 mod barrier_store;
 pub(crate) use barrier_store::*;
-mod dirty_page_cache;
-// #7187 Phase B: `crate::arena`'s page-metadata module invalidates the
-// barrier's "already dirty" page cache when it un-stamps or discards a page.
-// Re-exported under an unambiguous name — `arena` cannot see `gc`'s privates.
-pub(crate) use dirty_page_cache::invalidate as dirty_page_cache_invalidate;
 mod barrier_arming;
 // #7277: every item in `barrier_arming` is `pub(super)` (i.e. `pub(in gc)`),
 // which is narrower than `pub(crate)` — so the glob re-exported nothing and
@@ -160,11 +155,10 @@ pub(crate) fn pin_tenuring_survivals_for_test(survivals: u8) -> impl Drop {
     tenuring::set_survivals_for_test(survivals)
 }
 
-/// Test-only: is the old-page remembered set holding the page of `slot_addr`?
+/// Test-only: is the old slot `slot_addr` recorded in the remembered set?
 #[cfg(test)]
 pub(crate) fn old_slot_page_is_remembered_for_test(slot_addr: usize) -> bool {
-    let page = crate::arena::generation_page_for_addr(slot_addr);
-    barrier::DIRTY_OLD_PAGES.with(|s| s.borrow().contains(&page))
+    crate::arena::remembered_slot_is_set(slot_addr)
 }
 pub use pin::{
     copied_minor_preflight_skips, copied_minor_preflight_walks, pin_object, pin_object_non_young,

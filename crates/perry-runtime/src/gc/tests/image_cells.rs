@@ -546,6 +546,8 @@ fn knockout_the_barrier_loses_the_child_in_a_copying_minor() {
     let _image = ImageFixture::take();
     let _quiet = quiet();
     let _knock = sabotage::Guard::arm(sabotage::BARRIER);
+    // The knockout loses the edge on purpose: its loss is the subject.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     set("done", young_payload("unremembered"));
     assert!(!crate::gc::image_cells::image_cell_remembered(
         object_header()
@@ -563,6 +565,8 @@ fn store_before_arming_then_minor(knock: u8) -> bool {
     let _quiet = quiet();
     reset_barrier_arming_for_tests();
     let _knock = sabotage::Guard::arm(knock);
+    // The knockout loses the edge on purpose: its loss is the subject.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     set("done", young_payload("before-arming"));
     assert!(
         !crate::gc::image_cells::image_cell_remembered(object_header()),

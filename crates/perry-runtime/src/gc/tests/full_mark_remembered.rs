@@ -247,7 +247,7 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
         "the old-only walk must really omit young objects: {fast_scanned} vs {reference_scanned}"
     );
     assert!(
-        !fast.old_pages.is_empty(),
+        fast.old_slots != 0,
         "the old arena edge must be exercised"
     );
     assert!(
@@ -258,7 +258,7 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
     fast.external_pages.dedup();
     reference.external_pages.sort_unstable();
     reference.external_pages.dedup();
-    assert_eq!(fast.old_pages, reference.old_pages);
+    assert_eq!(fast.old_slots, reference.old_slots);
     assert_eq!(fast.external_pages, reference.external_pages);
 }
 
@@ -291,10 +291,10 @@ fn remembered_rebuild_keeps_parents_during_in_place_promotion() {
         let reference =
             OldToYoungRememberedRebuildState::whole_heap_for_test(false).finish_unbounded();
         assert!(
-            !reference.old_pages.is_empty(),
+            reference.old_slots != 0,
             "the promotion-window edge must be live"
         );
-        assert_eq!(fast.old_pages, reference.old_pages);
+        assert_eq!(fast.old_slots, reference.old_slots);
         assert_eq!(fast.external_pages, reference.external_pages);
         let finished = crate::arena::finish_in_place_promotion(
             promotion,
@@ -323,9 +323,7 @@ fn an_old_edge_is_already_buffered_when_full_mark_propagation_finishes() {
         step_to(&mut state, GcCyclePhase::BlockPersistence);
         let sticky = state.full_mark_remembered_for_tests().unwrap();
         assert!(
-            sticky
-                .old_pages
-                .contains(&crate::arena::generation_page_for_addr(fields as usize)),
+            crate::arena::remembered_slot_is_set(fields as usize),
             "the mark pass must buffer the old edge before finalization starts"
         );
         step_to(&mut state, GcCyclePhase::Complete);
@@ -369,11 +367,7 @@ fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
         step_to(&mut state, GcCyclePhase::BlockPersistence);
         let page = crate::arena::generation_page_for_addr(fields as usize);
         assert!(
-            !state
-                .full_mark_remembered_for_tests()
-                .unwrap()
-                .old_pages
-                .contains(&page),
+            !crate::arena::remembered_slot_is_set(fields as usize),
             "premise: the mark visit recorded no young edge on this page"
         );
         let child = young_leaf();
@@ -390,32 +384,6 @@ fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
     });
 }
 
-#[test]
-fn synchronous_full_uses_the_mark_fold_even_for_a_previously_dirty_page() {
-    run_isolated(|| {
-        let (parent, fields, child) = plant_unbarriered_young_edge();
-        js_write_barrier_slot(ptr_bits(parent), fields as u64, ptr_bits(child));
-        assert!(remembered_set_size() > 0, "premise: the page starts dirty");
-        let _ = synchronous_full();
-        assert_eq!(verify_live_parent(parent).missing_edges, 0);
-
-        // Dropping the fold must fail independently of the pre-clear page:
-        // a second visit used to repair this deliberate missing entry.
-        {
-            let _control = remembered_mark_sabotage::Guard::arm();
-            let _ = synchronous_full();
-        }
-        let verify = verify_live_parent(parent);
-        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
-        assert!(
-            verify.missing_edges > 0,
-            "the dropped fold must be visible: {verify:?}"
-        );
-    });
-}
-
-/// Compare the folded trace with the retained reference rebuild, including
-/// inline old-arena slots and the external slots of a malloc-backed owner.
 #[test]
 fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
     run_isolated(|| {
@@ -460,14 +428,14 @@ fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
         reference.external_pages.sort_unstable();
         reference.external_pages.dedup();
         assert!(
-            !folded.old_pages.is_empty(),
+            folded.old_slots != 0,
             "old arena edge must be exercised"
         );
         assert!(
             !folded.external_pages.is_empty(),
             "malloc owner must be exercised"
         );
-        assert_eq!(folded.old_pages, reference.old_pages);
+        assert_eq!(folded.old_slots, reference.old_slots);
         assert_eq!(folded.external_pages, reference.external_pages);
         clear_marks();
         clear_mark_seeds();
@@ -500,7 +468,7 @@ fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
             1,
             Some(&mut sticky),
         ) {}
-        assert!(sticky.old_pages.is_empty());
+        assert!(sticky.old_slots == 0);
         assert!(sticky.external_pages.is_empty());
         assert_eq!(
             unsafe { (*header_from_user_ptr(child as *const u8)).gc_flags } & GC_FLAG_MARKED,

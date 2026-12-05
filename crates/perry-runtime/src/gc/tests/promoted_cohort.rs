@@ -338,7 +338,7 @@ fn promote_then_cohort_full_then_minor(shape: CohortShape, sabotage: Sabotage) -
     }
     if shape != CohortShape::Live {
         assert!(
-            super::super::barrier::remembered_dirty_page_count() > 0,
+            remembered_coverage_page_count() > 0,
             "premise: the old parent's page is remembered"
         );
     }

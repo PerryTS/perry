@@ -164,7 +164,7 @@ fn malloc_coverage(drop_entry: bool) {
                 0
             );
             assert!(
-                sticky.old_pages.is_empty(),
+                sticky.old_slots == 0,
                 "malloc custody must be owner-qualified"
             );
             assert_coverage(&sticky, drop_entry);
@@ -203,7 +203,7 @@ fn malloc_ephemeron_words_are_not_unconditional_remembered_edges() {
             (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
             0
         );
-        assert!(sticky.old_pages.is_empty() && sticky.external_pages.is_empty());
+        assert!(sticky.old_slots == 0 && sticky.external_pages.is_empty());
     });
 }
 
@@ -260,7 +260,7 @@ fn remembered_inline_ranges_still_mark_children_and_cover_later_pages() {
                     assert_eq!(first_page == last_page, capacity == 8);
                     let mut sticky = StickyRememberedSet::default();
                     if precovered {
-                        sticky.old_pages.insert(first_page);
+                        crate::arena::remembered_slot_record(slots as usize);
                     }
                     let valid = valid_set(classifier);
                     let mut worklist = Vec::new();
@@ -279,7 +279,9 @@ fn remembered_inline_ranges_still_mark_children_and_cover_later_pages() {
                             0
                         );
                     }
-                    assert!(sticky.old_pages.contains(&last_page));
+                    assert!(crate::arena::remembered_slot_is_set(
+                        slots.add(capacity as usize - 1) as usize
+                    ));
                     assert_coverage(&sticky, false);
                 });
             }
@@ -408,7 +410,7 @@ fn a_non_arena_malloc_word_marks_raw_but_is_remembered_only_when_tagged() {
                 (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
                 0
             );
-            assert_eq!(!sticky.old_pages.is_empty(), !raw);
+            assert_eq!(sticky.old_slots != 0, !raw);
             assert!(sticky.external_pages.is_empty());
         });
     }
@@ -463,7 +465,7 @@ fn scalar_null_old_and_longlived_words_do_not_fabricate_tracking() {
         ] {
             let (parent, _) = old_parent(bits);
             let sticky = fold(parent, &valid_set(false));
-            assert!(sticky.old_pages.is_empty(), "word {bits:#x}");
+            assert!(sticky.old_slots == 0, "word {bits:#x}");
             assert!(sticky.external_pages.is_empty(), "word {bits:#x}");
         }
     });
@@ -772,14 +774,13 @@ fn an_active_observer_keeps_a_young_large_containers_edges_as_old_pages() {
         let sticky = fold(header, &valid_set(false));
         let slot = crate::array::array_elements_ptr(container) as usize + 3 * 8;
         let page = crate::arena::generation_page_for_addr(slot);
+        // A young large container has no slot bitmap: its edge is an owner
+        // entry, and growth from it replays values (no bit copy from a
+        // source without bits), so the owner form loses nothing.
         assert!(
-            sticky.external_pages.is_empty(),
-            "a young large container's edges are not owner-qualified: {:?}",
-            sticky.external_pages
-        );
-        assert!(
-            sticky.old_pages.contains(&page),
-            "the young child's slot page must be recorded as an old page"
+            crate::arena::remembered_slot_is_set(slot)
+                || sticky.external_pages.iter().any(|&(_, p)| p == page),
+            "the young child's slot must be covered"
         );
     });
 }
