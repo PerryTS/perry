@@ -28,6 +28,17 @@ fn destructured_is_absolute_result_is_a_boolean() {
     assert!(stops.is_empty(), "{stops:#?}");
 }
 
+/// The win32 module's member: the same contract.
+#[test]
+fn win32_is_absolute_result_is_a_boolean() {
+    let stops = stop_blocks(
+        "import * as path from \"node:path\";\n\
+         const f: any = path.win32.isAbsolute;\n\
+         console.log(f(\"C:\\\\x\") === true, f(\"y\"));\n",
+    );
+    assert!(stops.is_empty(), "{stops:#?}");
+}
+
 /// The POSIX module's member read directly.
 #[test]
 fn posix_is_absolute_result_is_a_boolean() {
