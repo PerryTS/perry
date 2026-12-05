@@ -413,6 +413,8 @@ mod switch_const_runs;
 mod switch_mask_union;
 mod sitew_literal_iife;
 mod switch_param_runs;
+mod cjs_require_switch;
+mod stdout_emit_decl;
 mod sync_require;
 mod tdz_seed;
 mod text_site_runs;
