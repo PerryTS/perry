@@ -297,8 +297,13 @@ pub(crate) fn build_and_run_link(
             // plugins dlopen their own dylibs and resolve from their own
             // handle (never `dlsym(RTLD_DEFAULT/SELF)` into the host) — except
             // the plugin-host mode, which force-exports its API via `-u` and
-            // must keep the trie.
-            if !ctx.needs_plugins && ctx.native_addons.is_empty() {
+            // must keep the trie. A link whose PERRY_EXTRA_LINK_ARGS names its
+            // exports (the agent framework's `-exported_symbols_list`) keeps
+            // exactly those; ld64 rejects both flags together.
+            let names_exports = super::extra_link_args()
+                .iter()
+                .any(|arg| arg.contains("-exported_symbol"));
+            if !ctx.needs_plugins && ctx.native_addons.is_empty() && !names_exports {
                 cmd.arg("-Wl,-no_exported_symbols");
             }
         }
