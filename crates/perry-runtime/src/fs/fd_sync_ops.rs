@@ -86,6 +86,10 @@ pub extern "C" fn js_fs_ftruncate_sync(fd_value: f64, len_value: f64) -> i32 {
     }
 }
 
+// The fd is a number (a non-number throws after a shallow inspection, as
+// the callback form); an fd that is not open throws EBADF; the result is
+// undefined.
+crate::realm_decl! { "node:fs.fsyncSync", effects = { coerce(arg(0), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.fsyncSync(fd)` — flush an open registry fd.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fsync_sync(fd_value: f64) -> i32 {
@@ -110,6 +114,10 @@ pub(crate) fn fsync_sync_inner(fd: i32) -> i32 {
     })
 }
 
+// The fd is a number (a non-number throws after a shallow inspection, as
+// the callback form); an fd that is not open throws EBADF; the result is
+// undefined.
+crate::realm_decl! { "node:fs.fdatasyncSync", effects = { coerce(arg(0), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.fdatasyncSync(fd)` — flush file data for an open registry fd.
 /// Perry maps this to `sync_data`, falling back to fsync-like semantics.
 #[unsafe(no_mangle)]
