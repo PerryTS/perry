@@ -100,6 +100,38 @@ pub(crate) fn enum_free_seed(m: &Model, from: Tok) -> bool {
     }
 }
 
+/// GIVEN-OP: the prototypes on the chain of `from` are values: what the
+/// program gave it (`new f()`'s `f.prototype`, `Object.create(p)`, a class
+/// or `extends <value>` parent, a receiver of its classes), or, for an
+/// `Object.create` object, the `Object.prototype` seed. An `ObjectProto`
+/// there is such a value or that seed, and a value holding `ObjectProto` is
+/// %Object.prototype% only (rule OPROTO: every other intrinsic prototype
+/// value carries its own token, `Model::proto_value`'s OPROTO-V included),
+/// none of whose built-in properties is enumerable (ECMA-262 clause 18), so
+/// EnumerateObjectProperties (14.7.5.9) visits there only what the program
+/// wrote. `PERRY_FACTS_GIVENOP=0`: off (a given `ObjectProto` reads in full).
+pub(crate) fn given_chain(m: &Model, from: Tok) -> bool {
+    if std::env::var("PERRY_FACTS_GIVENOP").as_deref() == Ok("0") {
+        return false;
+    }
+    match &m.toks[from as usize] {
+        TokKind::Obj(_, _) if m.virt_protos.contains_key(&from) => true,
+        TokKind::Obj(tm, _) => matches!(
+            m.tmpls[*tm as usize].kind,
+            TmplKind::Class { .. } | TmplKind::FnInst { .. } | TmplKind::ObjCreate { .. }
+        ),
+        TokKind::Proto(tm) => {
+            let tm = &m.tmpls[*tm as usize];
+            tm.parent.is_some() || tm.native_parent.is_some() || tm.parent_value.is_some()
+        }
+        TokKind::ClassObj(tm) => {
+            let tm = &m.tmpls[*tm as usize];
+            tm.parent.is_some() || tm.parent_value.is_some()
+        }
+        _ => false,
+    }
+}
+
 /// ENUM2: what a store into ⊤ may have written under any key onto a
 /// built-in link of an enumerable-key read of the chain of `of`: what a
 /// computed read of that chain finds (`family_any`'s `any_written`).
