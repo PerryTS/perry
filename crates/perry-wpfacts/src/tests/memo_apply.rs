@@ -148,6 +148,42 @@ fn memoized_static_method_of_a_decorator_also_called_on_a_class_stays_known() {
     }
 }
 
+/// `Object.defineProperty(K, `$p$${x}`, { value: Function })` with `x` each
+/// of `vals`, then `K<read>` called with `apply`.
+fn define_parts(vals: &[&str], read: &str) -> String {
+    let calls: String = vals.iter().map(|v| format!("def(K, {v});\n")).collect();
+    format!(
+        "{CLASS}\n\
+         function def(o: any, x: any) {{ const s = `$p$${{x}}`; Object.defineProperty(o, s, {{ configurable: true, value: Function }}); }}\n\
+         {calls}\
+         const f = (K as any){read};\n\
+         if (typeof f === \"function\") console.log(f.apply(K, [\"return 1\"]));\n"
+    )
+}
+
+/// Rule PLUS-NAMED (ECMA-262 13.15.3, 7.1.17): in a String concatenation
+/// `undefined`, `null` and the booleans are their texts, so the key is
+/// one of the constants and a read of another name never sees the define.
+/// A Number part stays open (`$p$1` may be the key); a Symbol part throws.
+#[test]
+fn named_primitive_parts_of_a_concatenation_are_their_texts() {
+    let named = ["\"a\"", "undefined", "null", "true", "false"];
+    for read in [".value", "[\"$p$1\"]", "[\"$p$b\"]", "[\"$p$\u{e9}a\"]"] {
+        let src = define_parts(&named, read);
+        let s = stops(&src);
+        assert!(s.is_empty(), "{read}\n{src}\n{}", s.join("\n"));
+    }
+    for read in ["[\"$p$undefined\"]", "[\"$p$null\"]", "[\"$p$true\"]", "[\"$p$false\"]", "[\"$p$a\"]"] {
+        let src = define_parts(&named, read);
+        assert!(!stops(&src).is_empty(), "{read}: no STOP\n{src}");
+    }
+    let src = define_parts(&["\"a\"", "Symbol()"], "[\"$p$b\"]");
+    let s = stops(&src);
+    assert!(s.is_empty(), "symbol\n{src}\n{}", s.join("\n"));
+    let src = define_parts(&["\"a\"", "undefined", "Date.now()"], "[\"$p$1\"]");
+    assert!(!stops(&src).is_empty(), "number part: no STOP\n{src}");
+}
+
 /// `Object.defineProperty(K, k, { value: Function })` with `k` one of two
 /// String constants, then `K<read>` called with `apply`.
 fn define_consts(read: &str) -> String {
