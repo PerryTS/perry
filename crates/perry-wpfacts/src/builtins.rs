@@ -63,7 +63,8 @@ pub use call_effects::dynamic_code::{
 };
 pub(crate) use effects::internal_atom;
 pub(crate) use call_effects::host_events::{
-    host_report_readers, process_worker_event, worker_slot_atom,
+    host_report_readers, is_worker_constructor, process_worker_event, worker_construct,
+    worker_filename, worker_host, worker_options, worker_slot_atom, worker_value_on, WorkerSite,
 };
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
