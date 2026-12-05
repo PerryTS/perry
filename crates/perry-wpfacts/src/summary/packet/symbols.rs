@@ -177,6 +177,7 @@ impl Model {
             Cons::ArrayRecordEntry { dst } => format!("ArrayRecordEntry dst={:?}", dst),
             Cons::SpreadOther { dst } => format!("SpreadOther dst={:?}", dst),
             Cons::SpreadPosSrc { dst } => format!("SpreadPosSrc dst={:?}", dst),
+            Cons::EventsPart { part, dst } => format!("EventsPart part={part} dst={:?}", dst),
             Cons::SpreadForeign { tm, dst } => {
                 format!("SpreadForeign tm={tm} dst={:?}", dst)
             }

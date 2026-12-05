@@ -157,6 +157,7 @@ pub fn map_cons(
         ArrayRecordEntry { dst } => ArrayRecordEntry { dst: n(dst) },
         SpreadOther { dst } => SpreadOther { dst: n(dst) },
         SpreadPosSrc { dst } => SpreadPosSrc { dst: n(dst) },
+        EventsPart { part, dst } => EventsPart { part, dst: n(dst) },
         SpreadForeign { tm, dst } => SpreadForeign { tm, dst: n(dst) },
         TypeIs { mask, dst } => TypeIs { mask, dst: n(dst) },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
@@ -805,6 +806,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | ArrayRecordEntry { .. }
             | SpreadOther { .. }
             | SpreadPosSrc { .. }
+            | EventsPart { .. }
             | SpreadForeign { .. }
             | TypeIs { .. }
             | Objects { .. }

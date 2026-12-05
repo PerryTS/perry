@@ -70,6 +70,7 @@ impl Model {
             | Cons::SpreadOther { .. }
             | Cons::SpreadForeign { .. }
             | Cons::SpreadPosSrc { .. }
+            | Cons::EventsPart { .. }
             | Cons::ArrayRecordEntry { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }

@@ -283,6 +283,7 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::ArrayRecordEntry { .. }
         | Cons::SpreadOther { .. }
         | Cons::SpreadPosSrc { .. }
+        | Cons::EventsPart { .. }
         | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
