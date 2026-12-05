@@ -921,7 +921,7 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
                     let key = Key::Named(m.atom(&format!("{WK_PREFIX}toStringTag")));
                     let dst = m.node_l("tostringtag-read");
                     m.nodes[dst as usize].sink = true;
-                    m.cons(recv, Cons::Load { key, dst });
+                    m.cons(recv, Cons::Load { key, dst, region: m.thrown });
                     ret_prim(m, call, prim::STR);
                 }
                 m.add_tok(recv, origin);

@@ -30,9 +30,9 @@ pub fn map_cons(
 ) -> Cons {
     use Cons::*;
     match *c {
-        Load { key, dst } => Load { key, dst: n(dst) },
+        Load { key, dst, region } => Load { key, dst: n(dst), region: n(region) },
         ProtoKey { key, dst } => ProtoKey { key, dst: n(dst) },
-        OwnValues { dst } => OwnValues { dst: n(dst) },
+        OwnValues { dst, region } => OwnValues { dst: n(dst), region: n(region) },
         OwnKeys { dst } => OwnKeys { dst: n(dst) },
         OwnNames { dst } => OwnNames { dst: n(dst) },
         OwnDescriptor { key, fields } => OwnDescriptor { key, fields: fields.map(&mut n) },
@@ -282,11 +282,13 @@ pub fn map_cons(
             idx,
             dst,
             recv,
+            region,
         } => FwdLoad {
             key,
             idx: if idx == NO_NODE { NO_NODE } else { n(idx) },
             dst: n(dst),
             recv,
+            region: n(region),
         },
         FwdStore {
             key,
@@ -384,12 +386,14 @@ pub fn map_cons(
             shape,
             enumerable,
             kept,
+            region,
         } => IdxLoad {
             idx: n(idx),
             dst: n(dst),
             shape,
             enumerable,
             kept,
+            region: n(region),
         },
         EnumLoad { key, dst } => EnumLoad { key, dst: n(dst) },
         MapEntryAt { value, dst } => MapEntryAt { value, dst: n(dst) },
@@ -416,12 +420,14 @@ pub fn map_cons(
             prim,
             dst,
             shape,
+            region,
         } => IdxKey {
             obj,
             origin,
             prim,
             dst: n(dst),
             shape,
+            region: n(region),
         },
         ElemUndef { obj, key, dst } => ElemUndef {
             obj,
@@ -433,16 +439,19 @@ pub fn map_cons(
             dst,
             shape,
             enumerable,
+            region,
         } => IdxOwnLoad {
             idx: n(idx),
             dst: n(dst),
             shape,
             enumerable,
+            region: n(region),
         },
-        IdxOwnKey { obj, dst, shape } => IdxOwnKey {
+        IdxOwnKey { obj, dst, shape, region } => IdxOwnKey {
             obj,
             dst: n(dst),
             shape,
+            region: n(region),
         },
         OwnTest { dst, at } => OwnTest { dst: n(dst), at },
         OwnGate {
@@ -451,12 +460,14 @@ pub fn map_cons(
             dst,
             shape,
             enumerable,
+            region,
         } => OwnGate {
             obj: n(obj),
             idx: n(idx),
             dst: n(dst),
             shape,
             enumerable,
+            region: n(region),
         },
         IdxMCall { idx, call, shape } => IdxMCall {
             idx: n(idx),
@@ -888,7 +899,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
     match *c {
         Load { dst, .. }
         | ProtoKey { dst, .. }
-        | OwnValues { dst }
+        | OwnValues { dst, .. }
         | OwnKeys { dst }
         | OwnNames { dst }
         | ClassBindingGet { dst }

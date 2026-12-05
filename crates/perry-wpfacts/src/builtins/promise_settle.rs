@@ -148,6 +148,7 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
         Cons::Load {
             key: Key::Named(ra),
             dst: rej,
+            region: m.thrown,
         },
     );
     if m.reach_thenable {
@@ -161,6 +162,7 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
         Cons::Load {
             key: Key::Named(a),
             dst,
+            region: m.thrown,
         },
     );
     let res = resolver(m, by, dst);

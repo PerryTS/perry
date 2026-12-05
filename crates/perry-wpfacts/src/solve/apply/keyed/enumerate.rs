@@ -53,6 +53,7 @@ impl Model {
                 shape,
                 enumerable,
                 kept,
+                ..
             } => {
                 for &t in toks {
                     self.idx_load_tok(idx, t, dst, shape, enumerable, kept);
@@ -95,6 +96,7 @@ impl Model {
                                         prim: p,
                                         dst,
                                         shape,
+                                        region: self.read_region(),
                                     },
                                 );
                             }
@@ -241,6 +243,7 @@ impl Model {
                 dst,
                 shape,
                 enumerable,
+                ..
             } => {
                 for &t in toks {
                     self.idx_own_load_tok(idx, t, dst, shape, enumerable);
@@ -253,7 +256,7 @@ impl Model {
                     self.prim_own_load(prim, key, dst);
                 }
             }
-            Cons::IdxOwnKey { obj, dst, shape } => self.idx_own_key(n, obj, dst, shape, toks, prim),
+            Cons::IdxOwnKey { obj, dst, shape, .. } => self.idx_own_key(n, obj, dst, shape, toks, prim),
             // Refutation markers have their own replay path, not value deltas.
             Cons::OwnGate { .. } => {}
             Cons::OwnTest { dst, at } => self.own_test(dst, at, toks),

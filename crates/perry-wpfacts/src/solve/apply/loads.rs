@@ -49,6 +49,7 @@ impl Model {
                 idx,
                 dst,
                 recv,
+                ..
             } => {
                 for &q in toks {
                     self.prov_tok(pv, q);
@@ -82,7 +83,7 @@ impl Model {
             Cons::OwnProp { .. } => {}
             // Rule PXINV: only a Proxy acts (`proxy_apply`).
             Cons::DeleteIdx { .. } | Cons::Meta { .. } => {}
-            Cons::Load { key, dst } => {
+            Cons::Load { key, dst, .. } => {
                 // The token loop (⊤ first) runs before the primitive load, so a ⊤
                 // receiver's read keeps the receiver's own root cause instead of being
                 // booked to the String/Number/Boolean.prototype chain it also reads.
@@ -170,7 +171,7 @@ impl Model {
                     self.with_b(|m| builtins::prim_load(m, prim, ek, dst));
                 }
             }
-            Cons::OwnValues { dst } => {
+            Cons::OwnValues { dst, .. } => {
                 self.add_prim(dst, prim & prim::STR);
                 for &t in toks {
                     self.own_values_of(t, dst);

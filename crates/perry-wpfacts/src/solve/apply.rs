@@ -15,6 +15,14 @@ mod strings;
 
 impl Model {
     pub(super) fn apply_inner(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+        // A read runs in its access's region (ACCREGION); any other rule in
+        // none of its own (`Model::read_region`: THROWN).
+        let outer = std::mem::replace(&mut self.load_region, c.read_region());
+        self.apply_rule(n, c, toks, prim);
+        self.load_region = outer;
+    }
+
+    fn apply_rule(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
         match *c {
             Cons::ClassBindingGet { dst } => self.read_class_binding(toks, dst),
             Cons::ClassBindingSet { src } => self.write_class_binding(toks, src),

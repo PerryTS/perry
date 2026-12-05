@@ -146,9 +146,20 @@ pub enum Cons {
     /// (`Model::proto_key`).
     ProtoKey { key: Atom, dst: NodeId },
     /// dst ⊇ read(t, key) for every t in the node.
-    Load { key: Key, dst: NodeId },
+    Load {
+        key: Key,
+        dst: NodeId,
+        /// The throw region of the access (ECMA-262 10.1.8.1 step 7: a getter
+        /// the read runs completes the access; ACCREGION).
+        region: NodeId,
+    },
     /// Values of own properties only (enumerability over-approximated).
-    OwnValues { dst: NodeId },
+    OwnValues {
+        dst: NodeId,
+        /// The throw region of the access (ECMA-262 10.1.8.1 step 7: a getter
+        /// the read runs completes the access; ACCREGION).
+        region: NodeId,
+    },
     /// Rule MAP-KV: the entry part a typed Map's `[k, v]` for-of reads
     /// (HIR `MapEntryKeyAt` / `MapEntryValueAt`: `js_map_entry_key_at` /
     /// `js_map_entry_value_at` read the Map's own entry list): of a Map its
@@ -641,6 +652,9 @@ pub enum Cons {
         idx: NodeId,
         dst: NodeId,
         recv: Tok,
+        /// The throw region of the access (ECMA-262 10.1.8.1 step 7: a getter
+        /// the read runs completes the access; ACCREGION).
+        region: NodeId,
     },
     /// Rule PXRECV: the node is a Proxy's target; the Proxy's forward
     /// target.[[Set]](P, V, Receiver) (10.5.9 step 6): the store of `src`
@@ -770,6 +784,9 @@ pub enum Cons {
         /// read is what the program wrote there, never a built-in member.
         enumerable: bool,
         kept: bool,
+        /// The throw region of the access (ECMA-262 10.1.8.1 step 7: a getter
+        /// the read runs completes the access; ACCREGION).
+        region: NodeId,
     },
     /// The node is the key of `o[k]` for object token `obj`: a string,
     /// symbol or object key runs the full lookup. It is never taken to be
@@ -785,6 +802,9 @@ pub enum Cons {
         prim: u16,
         dst: NodeId,
         shape: KeyShapeId,
+        /// The throw region of the access (ECMA-262 10.1.8.1 step 7: a getter
+        /// the read runs completes the access; ACCREGION).
+        region: NodeId,
     },
     /// The past-the-end `undefined` of a computed-key read `o[key]` of
     /// program Array token `obj` (DESIGN-p4l1 §2.8, PR-C1). Watches both
@@ -805,6 +825,9 @@ pub enum Cons {
         shape: KeyShapeId,
         /// As `IdxLoad`'s.
         enumerable: bool,
+        /// The throw region of the access (ECMA-262 10.1.8.1 step 7: a getter
+        /// the read runs completes the access; ACCREGION).
+        region: NodeId,
     },
     /// The node is the key of an own-only read of object token `obj`
     /// (`IdxOwnLoad`): a primitive key reads `obj`'s own fields it may name;
@@ -814,6 +837,9 @@ pub enum Cons {
         obj: Tok,
         dst: NodeId,
         shape: KeyShapeId,
+        /// The throw region of the access (ECMA-262 10.1.8.1 step 7: a getter
+        /// the read runs completes the access; ACCREGION).
+        region: NodeId,
     },
     /// The body-derived own-test predicate: nonmatching callee values or
     /// replaceable builtin fields refute `dst` outside the value lattice. The same
@@ -826,6 +852,8 @@ pub enum Cons {
         dst: NodeId,
         shape: KeyShapeId,
         enumerable: bool,
+        /// The read's throw region (`IdxOwnLoad::region`).
+        region: NodeId,
     },
     /// The node is `ProtoNode(from)` on the chain of receiver `of` of an
     /// enumerable-key read (`IdxLoad` `enumerable`): dst ⊇ what the program
@@ -1241,6 +1269,22 @@ pub enum Cons {
 }
 
 impl Cons {
+    /// The throw region of a read: the member access's own region, which a
+    /// getter the read runs throws into (ECMA-262 10.1.8.1 step 7, 7.3.14).
+    pub fn read_region(&self) -> Option<NodeId> {
+        match *self {
+            Cons::Load { region, .. }
+            | Cons::OwnValues { region, .. }
+            | Cons::FwdLoad { region, .. }
+            | Cons::IdxLoad { region, .. }
+            | Cons::IdxKey { region, .. }
+            | Cons::IdxOwnLoad { region, .. }
+            | Cons::IdxOwnKey { region, .. }
+            | Cons::OwnGate { region, .. } => Some(region),
+            _ => None,
+        }
+    }
+
     /// The rule reads the key node's string constants (`Node::strs`): a
     /// pop where only they grew runs it (`Model::solve_fixpoint`).
     pub fn carries_strs(&self) -> bool {

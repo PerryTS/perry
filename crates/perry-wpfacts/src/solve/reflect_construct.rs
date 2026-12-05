@@ -39,7 +39,7 @@ impl Model {
         let pr = self.node_l("reflect-new-target-prototype");
         self.nodes[pr as usize].frame = run;
         let key = Key::Named(self.atom("prototype"));
-        self.cons(nt, Cons::Load { key, dst: pr });
+        self.cons(nt, Cons::Load { key, dst: pr, region: self.read_region() });
         let out = self.node_l("reflect-new-target-proto-objects");
         self.nodes[out as usize].frame = run;
         self.cons(pr, Cons::Objects { dst: out });
@@ -57,7 +57,7 @@ impl Model {
         let protos = self.node_l("reflect-new-target-prototype");
         self.nodes[protos as usize].frame = run;
         let key = Key::Named(self.atom("prototype"));
-        self.cons(nt, Cons::Load { key, dst: protos });
+        self.cons(nt, Cons::Load { key, dst: protos, region: self.read_region() });
         let r = self.reason(
             "Reflect.construct: prototype of the new target of an object the model holds as unknown",
         );

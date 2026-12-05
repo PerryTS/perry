@@ -253,7 +253,7 @@ fn index_store(m: &Model, site: SiteId) -> bool {
 /// (module docs): its kind.
 fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Option<String> {
     let ok = match *c {
-        Cons::Load { key, dst } => {
+        Cons::Load { key, dst, .. } => {
             matches!(key, crate::model::Key::Named(a) if m.atoms[a as usize] == "length")
                 || reads.contains(&dst)
         }

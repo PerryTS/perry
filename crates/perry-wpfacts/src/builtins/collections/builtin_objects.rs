@@ -232,6 +232,7 @@ pub(in crate::builtins) fn bobj_method(
                         Cons::Load {
                             key: Key::Named(ra),
                             dst: or,
+                            region: m.thrown,
                         },
                     );
                 }
@@ -692,6 +693,7 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
             Cons::Load {
                 key: Key::any(),
                 dst: inner,
+                region: m.thrown,
             },
         );
         let ta = m.atom("transfer");
@@ -700,6 +702,7 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
             Cons::Load {
                 key: Key::Named(ta),
                 dst: inner,
+                region: m.thrown,
             },
         );
         let items = m.node_l("worker-transfer-item");
@@ -709,6 +712,7 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
             Cons::Load {
                 key: Key::any(),
                 dst: items,
+                region: m.thrown,
             },
         );
         m.cons(

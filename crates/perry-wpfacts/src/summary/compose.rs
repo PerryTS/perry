@@ -350,6 +350,7 @@ pub(super) fn expand(
             Cons::Load {
                 key: elem,
                 dst: elems,
+                region: call.region,
             },
         ));
         if let Some((r, key, site, _)) = rest {
@@ -380,7 +381,7 @@ pub(super) fn expand(
         let other = fresh(s);
         s.cons.push((sp, Cons::SpreadForeign { tm: sp_pos.args.tm, dst: other }));
         let other_elems = fresh(s);
-        s.cons.push((other, Cons::Load { key: elem, dst: other_elems }));
+        s.cons.push((other, Cons::Load { key: elem, dst: other_elems, region: call.region }));
         let (joined, src) = (sp_pos.args.joined, sp_pos.args.src);
         for (i, ds) in dsts.iter().enumerate() {
             if caps.get(i).copied().flatten().is_some() {
@@ -401,6 +402,7 @@ pub(super) fn expand(
                             shape: 0,
                             enumerable: false,
                             kept: false,
+                            region: call.region,
                         },
                     ));
                 }

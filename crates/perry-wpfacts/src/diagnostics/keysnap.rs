@@ -476,7 +476,7 @@ impl Model {
             let mut k = 0;
             for (n, nd) in self.nodes.iter().enumerate() {
                 for c in nd.cons.iter() {
-                    if let Cons::Load { key, dst } = c {
+                    if let Cons::Load { key, dst, .. } = c {
                         if cn.contains(dst) && k < 8 {
                             k += 1;
                             let kk = match key {

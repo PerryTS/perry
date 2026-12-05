@@ -48,7 +48,7 @@ impl<'a> Gen<'a> {
                 match key.as_ref() {
                     Expr::String(s) => {
                         let k = Key::Named(self.m.atom(s));
-                        self.m.cons(o, Cons::Load { key: k, dst });
+                        self.m.cons(o, Cons::Load { key: k, dst, region: self.region() });
                     }
                     other => {
                         let k = self.expr(fx, other);
@@ -58,6 +58,7 @@ impl<'a> Gen<'a> {
                             Cons::Load {
                                 key: Key::any(),
                                 dst,
+                                region: self.region(),
                             },
                         );
                     }
@@ -203,6 +204,7 @@ impl<'a> Gen<'a> {
                                 shape: 0,
                                 enumerable: false,
                                 kept: false,
+                                region: self.region(),
                             },
                         );
                         dst

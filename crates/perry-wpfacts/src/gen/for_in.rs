@@ -857,6 +857,7 @@ impl<'a> Gen<'a> {
                     Cons::Load {
                         key: Key::Named(a),
                         dst,
+                        region: self.region(),
                     },
                 );
             }

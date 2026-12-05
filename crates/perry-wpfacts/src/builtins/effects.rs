@@ -614,7 +614,7 @@ pub(super) fn setter_store(m: &mut Model, e: &'static RealmEntry, t: Tok, src: N
         for st in inner {
             let key = step_key(m, st);
             let next = m.node_l("native-set");
-            m.cons(at, Cons::Load { key, dst: next });
+            m.cons(at, Cons::Load { key, dst: next, region: m.thrown });
             at = next;
         }
         let key = step_key(m, last);
@@ -951,7 +951,7 @@ impl Run {
                 let key = step_key(m, st);
                 let dst = m.node_l("native-get");
                 for n in self.root(m, r).nodes {
-                    m.cons(n, Cons::Load { key, dst });
+                    m.cons(n, Cons::Load { key, dst, region: m.thrown });
                 }
                 Vals {
                     nodes: vec![dst],
@@ -1005,7 +1005,7 @@ impl Run {
                     | RealmSlotStep::StrKey) => {
                         let key = step_key(m, st);
                         let dst = m.node_l("native-get");
-                        m.cons(n, Cons::Load { key, dst });
+                        m.cons(n, Cons::Load { key, dst, region: m.thrown });
                         Vals {
                             nodes: vec![dst],
                             spread: vec![],
@@ -1064,7 +1064,7 @@ impl Run {
         if m.chan_sabotage {
             m.ordinary_channel_reads.insert(dst);
         }
-        m.cons(base, Cons::Load { key, dst });
+        m.cons(base, Cons::Load { key, dst, region: m.thrown });
         Some(dst)
     }
 
@@ -1110,7 +1110,7 @@ impl Run {
                 | RealmSlotStep::StrKey) => {
                     let key = step_key(m, st);
                     let dst = m.node_l("native-get");
-                    m.cons(base, Cons::Load { key, dst });
+                    m.cons(base, Cons::Load { key, dst, region: m.thrown });
                     Vals {
                         nodes: vec![dst],
                         spread: vec![],
@@ -1131,7 +1131,7 @@ impl Run {
     fn load_argument_key(&mut self, m: &mut Model, base: NodeId, i: u8) -> Vals {
         let idx = self.argument_key(m, i);
         let dst = m.node_l("native-get");
-        m.cons(base, Cons::IdxLoad { idx, dst, shape: 0, enumerable: false, kept: false });
+        m.cons(base, Cons::IdxLoad { idx, dst, shape: 0, enumerable: false, kept: false, region: m.thrown });
         Vals { nodes: vec![dst], spread: vec![] }
     }
 
@@ -1155,7 +1155,7 @@ impl Run {
             RealmSlotStep::Iterated => super::collections::iterate(m, self.call, n),
             RealmSlotStep::OwnValues => {
                 let dst = m.node_l("native-own-values");
-                m.cons(n, Cons::OwnValues { dst });
+                m.cons(n, Cons::OwnValues { dst, region: m.thrown });
                 dst
             }
             _ => unreachable!("value_step takes a value step"),
@@ -1818,6 +1818,7 @@ fn flow(m: &mut Model, v: &Vals, dst: NodeId) {
             Cons::Load {
                 key: Key::any(),
                 dst,
+                region: m.thrown,
             },
         );
     }
@@ -1969,7 +1970,7 @@ fn run_some(
                             let ek = m.elem_key();
                             let dst = m.node_l("native-elems-read");
                             for n in v.spread {
-                                m.cons(n, Cons::Load { key: ek, dst });
+                                m.cons(n, Cons::Load { key: ek, dst, region: m.thrown });
                             }
                         }
                         // A bare slot or its elements: the ordinary chain
@@ -2116,7 +2117,7 @@ fn run_some(
                     m.cons(callback, Cons::Guard { test: crate::model::guard::TRUTHY, from, dst });
                     let key = step_key(m, &callee.steps[0]);
                     let method = m.node_l("native-registration-method");
-                    m.cons(dst, Cons::Load { key, dst: method });
+                    m.cons(dst, Cons::Load { key, dst: method, region: m.thrown });
                     Some(method)
                 } else {
                     run.node(m, callee)

@@ -55,11 +55,10 @@ const UNLOCK: &str = "class Snd {
     function k(s: string) { if (s === \"x\") throw 7; }
     function h() { try { k(process.argv[2]); } catch (e: any) { box.value = e; } }\n";
 
-/// RED: a getter that rethrows what it caught (a string), read inside a
+/// A getter that rethrows what it caught (a string), read inside a
 /// try: the string reaches that try only, never the catch of `h`, which
 /// sees only its own number.
 #[test]
-#[ignore = "ACCREGION step 2: a Cons::Load carries no region yet, so a getter it runs still throws into THROWN"]
 fn accregion_getter_rethrow_stays_in_its_try() {
     let src = format!(
         "{CAUGHT}{UNLOCK}
@@ -74,7 +73,42 @@ fn accregion_getter_rethrow_stays_in_its_try() {
     );
 }
 
-/// RED: the same for a setter reached by a store under a computed key.
+/// A getter read under a computed key (`IdxLoad`, `IdxKey`) inside a try:
+/// its throw reaches that try only.
+#[test]
+fn accregion_computed_key_getter_throw_stays_in_its_try() {
+    let src = format!(
+        "{CAUGHT}{UNLOCK}
+        function safe(key: string) {{ try {{ console.log((snd as any)[key]); }} catch (e) {{ console.log(\"no\"); }} }}
+        safe(process.argv[4]);
+        h();"
+    );
+    let (k, dump) = caught(&src);
+    assert!(
+        !k.top && k.mask() & 1 != 0 && k.mask() & 2 == 0,
+        "{k:?}\n{dump}"
+    );
+}
+
+/// `Object.values` runs the enumerable own getters (EnumerableOwnProperties,
+/// `OwnValues`) inside the call's try: their throw reaches that try only.
+#[test]
+fn accregion_own_values_getter_throw_stays_in_its_try() {
+    let src = format!(
+        "{CAUGHT}{UNLOCK}
+        const lit: any = {{ get w(): any {{ if (process.argv[3] === \"y\") throw \"s\"; return 1; }} }};
+        function safe() {{ try {{ console.log(Object.values(lit)); }} catch (e) {{ console.log(\"no\"); }} }}
+        safe();
+        h();"
+    );
+    let (k, dump) = caught(&src);
+    assert!(
+        !k.top && k.mask() & 1 != 0 && k.mask() & 2 == 0,
+        "{k:?}\n{dump}"
+    );
+}
+
+/// the same for a setter reached by a store under a computed key.
 #[test]
 fn accregion_setter_any_key_rethrow_stays_in_its_try() {
     let src = format!(

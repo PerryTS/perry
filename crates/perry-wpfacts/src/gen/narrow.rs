@@ -1898,7 +1898,7 @@ impl<'a> Gen<'a> {
                 let len = self.tmp("narrow-length");
                 self.zs_carrier(len);
                 let key = crate::model::Key::Named(self.m.atom("length"));
-                self.m.cons(on, crate::model::Cons::Load { key, dst: len });
+                self.m.cons(on, crate::model::Cons::Load { key, dst: len, region: self.region() });
                 len
             }
         }
@@ -2073,7 +2073,7 @@ impl<'a> Gen<'a> {
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("instanceof-ctor");
                     let key = Key::Named(self.m.atom(name));
-                    self.m.cons(global, Cons::Load { key, dst: ctor });
+                    self.m.cons(global, Cons::Load { key, dst: ctor, region: self.region() });
                     let test = match shared {
                         true => crate::model::guard::NOT_SHARED_BUFFER_CTOR,
                         false => crate::model::guard::NOT_BUFFER_CTOR,
@@ -2095,7 +2095,7 @@ impl<'a> Gen<'a> {
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("object-ctor");
                     let key = Key::Named(self.m.atom("Object"));
-                    self.m.cons(global, Cons::Load { key, dst: ctor });
+                    self.m.cons(global, Cons::Load { key, dst: ctor, region: self.region() });
                     self.m.cons(
                         ctor,
                         Cons::Guard {
@@ -2115,10 +2115,10 @@ impl<'a> Gen<'a> {
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("instanceof-ctor");
                     let key = Key::Named(self.m.atom("Error"));
-                    self.m.cons(global, Cons::Load { key, dst: ctor });
+                    self.m.cons(global, Cons::Load { key, dst: ctor, region: self.region() });
                     let hook = self.tmp("instanceof-hook");
                     let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
-                    self.m.cons(ctor, Cons::Load { key: hk, dst: hook });
+                    self.m.cons(ctor, Cons::Load { key: hk, dst: hook, region: self.region() });
                     self.m.cons(src, Cons::NotError { hook, dst: start });
                     self.m.cons(
                         ctor,

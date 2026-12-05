@@ -334,6 +334,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(a),
                 dst: trap,
+                region: self.read_region(),
             },
         );
         let call = self.calls.len() as CallId;
@@ -474,6 +475,7 @@ impl Model {
                 idx,
                 dst: g,
                 recv,
+                region: self.read_region(),
             },
         );
         g
@@ -1069,6 +1071,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(field),
                 dst: ret,
+                region: self.read_region(),
             },
         );
         let proto = self.node_l("proxy-getprototypeof-ret");
@@ -1310,6 +1313,7 @@ impl Model {
                 Cons::Load {
                     key: Key::Named(a),
                     dst,
+                    region: self.read_region(),
                 },
             );
             if *k == "length" {
@@ -1331,6 +1335,7 @@ impl Model {
                 Cons::Load {
                     key: Key::any(),
                     dst,
+                    region: self.read_region(),
                 },
             );
         }
@@ -1398,6 +1403,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(a),
                 dst: hook,
+                region: self.read_region(),
             },
         );
         self.cons(hook, Cons::Call { call });
@@ -1511,7 +1517,7 @@ impl Model {
         }
         for &s in &c.spread {
             let key = self.elem_key();
-            self.cons(s, Cons::Load { key, dst: fa });
+            self.cons(s, Cons::Load { key, dst: fa, region: self.read_region() });
         }
         arr
     }
@@ -1789,11 +1795,11 @@ impl Model {
         match *c {
             // Holds the global object only, never a Proxy.
             Cons::InterpRuns { .. } => {}
-            Cons::Load { key, dst } if self.internal_read_atom(key, dst).is_some() => {
+            Cons::Load { key, dst, .. } if self.internal_read_atom(key, dst).is_some() => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.load_from(t, t, key, dst);
             }
-            Cons::Load { key, dst } => self.proxy_get_into(p, key, NO_NODE, dst),
+            Cons::Load { key, dst, .. } => self.proxy_get_into(p, key, NO_NODE, dst),
             // Not a Map: what an element read of the Proxy reads.
             Cons::MapEntryAt { dst, .. } => {
                 let ek = self.elem_key();
@@ -2047,6 +2053,7 @@ impl Model {
                 idx,
                 dst,
                 recv,
+                ..
             } => {
                 let g = self.proxy_get_r(p, key, idx, recv);
                 if g != dst {
@@ -2525,7 +2532,7 @@ impl Model {
             // each String key (10.5.5, `getOwnPropertyDescriptor`), and
             // Get( p, k ) of each enumerable one (10.5.8, the `get` trap with
             // Receiver p, the forward the target's [[Get]]): into `dst`.
-            Cons::OwnValues { dst } => {
+            Cons::OwnValues { dst, .. } => {
                 let r = self.reason("EnumerableOwnProperties of a Proxy");
                 self.proxy_own_props(p, r);
                 self.proxy_get_into(p, Key::any(), NO_NODE, dst);
@@ -2562,7 +2569,7 @@ impl Model {
                 };
                 for (name, dst) in ["value", "get", "set"].into_iter().zip(fields) {
                     let a = self.atom(name);
-                    self.cons(desc, Cons::Load { key: Key::Named(a), dst });
+                    self.cons(desc, Cons::Load { key: Key::Named(a), dst, region: self.read_region() });
                 }
                 let target = self.proxies[p as usize].target;
                 self.cons(target, *c);
@@ -2643,6 +2650,7 @@ impl Model {
                         Cons::Load {
                             key: Key::Named(la),
                             dst: len,
+                            region: self.read_region(),
                         },
                     );
                     let r = self.reason("ToLength of an Array.from array-like length");
@@ -2656,7 +2664,7 @@ impl Model {
                         },
                     );
                     let ek = self.elem_key();
-                    self.cons(like, Cons::Load { key: ek, dst });
+                    self.cons(like, Cons::Load { key: ek, dst, region: self.read_region() });
                 }
             }
             // Rule PXBIRTH: a literal's birth in a summarized body (13.2.5.5
@@ -2783,6 +2791,7 @@ impl Model {
                         Cons::Load {
                             key: Key::Named(a),
                             dst: probe,
+                            region: self.read_region(),
                         },
                     );
                 }

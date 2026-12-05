@@ -615,6 +615,7 @@ impl Model {
                 Cons::Load {
                     key: ek,
                     dst: elems,
+                    region: self.read_region(),
                 },
             );
             let pos: Vec<(usize, NodeId)> = (0..nparams)
@@ -900,7 +901,7 @@ impl Model {
         if packet || self.gen_inert(self.cur_fn) {
             let e = self.node_l("spread-elems");
             let key = self.elem_key();
-            self.cons(s, Cons::Load { key, dst: e });
+            self.cons(s, Cons::Load { key, dst: e, region: self.read_region() });
             return e;
         }
         if let Some(&e) = self.spread_elems.get(&s) {
@@ -908,7 +909,7 @@ impl Model {
         }
         let e = self.node_l("spread-elems");
         let key = self.elem_key();
-        self.cons(s, Cons::Load { key, dst: e });
+        self.cons(s, Cons::Load { key, dst: e, region: self.read_region() });
         self.spread_elems.insert(s, e);
         e
     }
@@ -928,7 +929,7 @@ impl Model {
         self.cons(s, Cons::SpreadForeign { tm: sp.tm, dst: other });
         let elems = self.node_l("spread-elems");
         let ek = self.elem_key();
-        self.cons(other, Cons::Load { key: ek, dst: elems });
+        self.cons(other, Cons::Load { key: ek, dst: elems, region: self.read_region() });
         for &(_, p) in params {
             self.edge(elems, p);
         }
@@ -946,6 +947,7 @@ impl Model {
                     shape: 0,
                     enumerable: false,
                     kept: false,
+                    region: self.read_region(),
                 },
             );
         }
@@ -1428,6 +1430,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(wk),
                 dst: inherited,
+                region: self.read_region(),
             },
         );
         let like = self.node_l("from-array-like");
@@ -1450,6 +1453,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(la),
                 dst: len,
+                region: self.read_region(),
             },
         );
         let r = self.reason("ToLength of an Array.from array-like length");
@@ -1462,7 +1466,7 @@ impl Model {
             },
         );
         let ek = self.elem_key();
-        self.cons(like, Cons::Load { key: ek, dst });
+        self.cons(like, Cons::Load { key: ek, dst, region: self.read_region() });
     }
 
     /// `super(...)` from a subclass constructor: the parent chain runs on

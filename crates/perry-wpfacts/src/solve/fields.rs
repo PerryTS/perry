@@ -897,10 +897,10 @@ impl Model {
             let p = self.typed_array_elem_prim(t);
             self.add_prim(dst, p);
         }
-        self.builtin_field_use(t, Key::any(), ChainAct::Load(dst, self.thrown));
+        self.builtin_field_use(t, Key::any(), ChainAct::Load(dst, self.read_region()));
         let fields = self.all_fields(t);
         self.edge(fields, dst);
-        let act = ChainAct::Load(dst, self.thrown);
+        let act = ChainAct::Load(dst, self.read_region());
         // Any-key lookups subscribe through the holder relation;
         // named-key replay in `visits` does not cover them.
         self.any_walk_holders.entry(t).or_default().push((t, Key::any(), act));

@@ -543,7 +543,7 @@ pub(in crate::builtins) fn ns_method_inner(
             // Own enumerable values only (EnumerableOwnProperties): no
             // inherited member is among them.
             if let Some(o) = arg(m, call, 0) {
-                m.cons(o, Cons::OwnValues { dst: fa });
+                m.cons(o, Cons::OwnValues { dst: fa, region: m.thrown });
             }
             m.add_prim(fa, prim::STR);
             ret_tok(m, call, arr);
@@ -565,7 +565,7 @@ pub(in crate::builtins) fn ns_method_inner(
                 let k0 = m.index_slot(pair, 0);
                 m.edge(ks, k0);
                 let vs = m.node_l("ownvalues");
-                m.cons(o, Cons::OwnValues { dst: vs });
+                m.cons(o, Cons::OwnValues { dst: vs, region: m.thrown });
                 let v1 = m.index_slot(pair, 1);
                 m.edge(vs, v1);
                 m.add_tok(fa, pair);
@@ -656,6 +656,7 @@ pub(in crate::builtins) fn ns_method_inner(
                         Cons::Load {
                             key: ek,
                             dst: inner,
+                            region: m.thrown,
                         },
                     );
                     m.cons(inner, Cons::Spread { into: t, site });
@@ -705,13 +706,14 @@ pub(in crate::builtins) fn ns_method_inner(
             }
             let ek = m.elem_key();
             for &s in &c.spread {
-                m.cons(s, Cons::Load { key: ek, dst: subs });
+                m.cons(s, Cons::Load { key: ek, dst: subs, region: m.thrown });
                 if c.args.is_empty() {
                     m.cons(
                         s,
                         Cons::Load {
                             key: ek,
                             dst: cooked,
+                            region: m.thrown,
                         },
                     );
                 }

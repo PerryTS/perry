@@ -28,6 +28,7 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
         Cons::Load {
             key: Key::Named(k),
             dst: cn,
+            region: m.thrown,
         },
     );
     let sa = m.atom("@@__perry_wk_species");
@@ -37,6 +38,7 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
         Cons::Load {
             key: Key::Named(sa),
             dst: sp,
+            region: m.thrown,
         },
     );
     let fk = m.atom("flags");
@@ -46,6 +48,7 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
         Cons::Load {
             key: Key::Named(fk),
             dst: flags,
+            region: m.thrown,
         },
     );
     to_prim(
@@ -101,6 +104,7 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
         Cons::Load {
             key: Key::Named(k),
             dst: cn,
+            region: m.thrown,
         },
     );
     let sa = m.atom("@@__perry_wk_species");
@@ -110,6 +114,7 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
         Cons::Load {
             key: Key::Named(sa),
             dst: sp,
+            region: m.thrown,
         },
     );
     let exec = m.node_l("capability-executor");
@@ -369,6 +374,7 @@ fn species_ctor(m: &mut Model, src: NodeId) -> NodeId {
         Cons::Load {
             key: Key::Named(k),
             dst: cn,
+            region: m.thrown,
         },
     );
     cn
@@ -402,6 +408,7 @@ fn species_link(m: &mut Model, tm: TmplId, cn: NodeId) -> bool {
         Cons::Load {
             key: Key::Named(sp),
             dst: sc,
+            region: m.thrown,
         },
     );
     made

@@ -49,6 +49,7 @@ pub(crate) fn descriptor_reads(
             Cons::Load {
                 key: Key::Named(a),
                 dst: v,
+                region: m.thrown,
             },
         );
         match name {
@@ -133,6 +134,7 @@ pub(crate) fn from_entries(m: &mut Model, it: NodeId, inner: NodeId, t: Tok) {
         Cons::Load {
             key: one,
             dst: inner,
+            region: m.thrown,
         },
     );
     let fa = m.field_any(t);
@@ -141,7 +143,7 @@ pub(crate) fn from_entries(m: &mut Model, it: NodeId, inner: NodeId, t: Tok) {
     // "__proto__"): an `Object.assign` of `t` Sets it (`Cons::OwnComputedKey`).
     let zero = Key::Named(m.atom("0"));
     let k = m.node_l("fromEntries key");
-    m.cons(it, Cons::Load { key: zero, dst: k });
+    m.cons(it, Cons::Load { key: zero, dst: k, region: m.thrown });
     // 20.1.2.7 (CreateDataPropertyOrThrow of ToPropertyKey(k), 7.1.19): an
     // object key's `@@toPrimitive`, `toString` or `valueOf` runs.
     super::collections::to_prim(m, k, "fromEntries key ToPropertyKey");
@@ -322,6 +324,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                     Cons::Load {
                         key: Key::any(),
                         dst: descs,
+                        region: m.thrown,
                     },
                 );
                 define_computed(m, call, obj, descs, r);

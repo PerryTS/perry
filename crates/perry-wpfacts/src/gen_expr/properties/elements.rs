@@ -101,6 +101,7 @@ impl<'a> Gen<'a> {
                                     shape,
                                     enumerable: false,
                                     kept: false,
+                                    region: self.region(),
                                 },
                             );
                         }
@@ -114,6 +115,7 @@ impl<'a> Gen<'a> {
                                         dst,
                                         shape,
                                         enumerable,
+                                        region: self.region(),
                                     },
                                 );
                                 self.m.cons(
@@ -124,6 +126,7 @@ impl<'a> Gen<'a> {
                                         dst,
                                         shape,
                                         enumerable,
+                                        region: self.region(),
                                     },
                                 );
                             }
@@ -137,6 +140,7 @@ impl<'a> Gen<'a> {
                                         dst,
                                         shape,
                                         enumerable,
+                                        region: self.region(),
                                     },
                                 )
                             }
@@ -148,6 +152,7 @@ impl<'a> Gen<'a> {
                                     shape,
                                     enumerable,
                                     kept,
+                                    region: self.region(),
                                 };
                                 self.m.cons(o, c)
                             }

@@ -478,6 +478,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(key),
                 dst,
+                region: self.read_region(),
             },
         );
         r

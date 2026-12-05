@@ -3548,6 +3548,10 @@ pub struct Model {
     pub store_at: Option<NodeId>,
     /// The throw region of that `Cons::Store` (`Cons::Store::region`).
     pub store_region: Option<NodeId>,
+    /// The throw region of the read constraint being applied
+    /// (`Cons::read_region`, ACCREGION): what a getter the read runs throws
+    /// completes that member access (ECMA-262 10.1.8.1 step 7).
+    pub load_region: Option<NodeId>,
     /// The Receiver of that store when it is not the object stored into:
     /// a Proxy's forward target.[[Set]](P, V, Receiver) (`Cons::FwdStore`).
     pub store_recv: Option<Tok>,
