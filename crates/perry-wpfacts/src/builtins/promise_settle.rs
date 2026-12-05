@@ -125,6 +125,9 @@ pub(crate) fn promise_reason(m: &mut Model, p: Tok) -> NodeId {
     // (promise/rejection.rs `report_unhandled`).
     let h = m.host_report;
     m.edge(r, h);
+    // R-PROCLISTEN: a rejection listener may be handed the promise itself.
+    let hp = m.host_promises;
+    m.add_tok(hp, p);
     r
 }
 

@@ -1346,7 +1346,13 @@ impl Model {
         {
             inputs.push(self.cur_src);
         }
-        let op_pos = self.stop_top.as_ref().unwrap().cur_pos();
+        let mut op_pos = self.stop_top.as_ref().unwrap().cur_pos();
+        // A sink rule on a node the solver made once for the whole program
+        // (ESCRAISE, made at generation) has no position of its own: the
+        // value entered it at the copy edge that brought it in.
+        if let (NOPOS, Some((rn, Cons::TopSink { .. }))) = (op_pos, rule) {
+            op_pos = self.sink_entry_pos(rn, t);
+        }
         let what = match rule {
             Some((rn, c)) => format!("rule {} on node {rn}", c.kind_name()),
             None => "the operation".into(),
@@ -1359,6 +1365,42 @@ impl Model {
             b.push_str(&format!("  context: constraint {:?} on node {rn}\n", c));
         }
         self.finish_block(b, capture);
+    }
+
+    /// The program position at which token `t` entered sink node `n`: the
+    /// nearest copy edge on a path of nodes holding `t` into `n` that has a
+    /// position, or a node on it that has one (walked back breadth first).
+    fn sink_entry_pos(&self, n: NodeId, t: Tok) -> (u32, u32) {
+        let Some(s) = self.stop_top.as_ref() else {
+            return NOPOS;
+        };
+        let mut preds: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
+        for (a, nd) in self.nodes.iter().enumerate() {
+            if nd.pts.contains_tok(t) {
+                for &b in nd.succ.iter() {
+                    preds.entry(b).or_default().push(a as NodeId);
+                }
+            }
+        }
+        let mut seen: crate::pts::FxHashSet<NodeId> = Default::default();
+        let mut q = std::collections::VecDeque::from([n]);
+        seen.insert(n);
+        while let Some(b) = q.pop_front() {
+            for &a in preds.get(&b).map_or(&[][..], |v| &v[..]) {
+                let p = s.edge_pos.get(&((a as u64) << 32 | b as u64)).copied().unwrap_or(NOPOS);
+                if p != NOPOS {
+                    return p;
+                }
+                let p = self.node_program_pos(a);
+                if p != NOPOS {
+                    return p;
+                }
+                if seen.insert(a) {
+                    q.push_back(a);
+                }
+            }
+        }
+        NOPOS
     }
 
     pub(crate) fn pos_text(&self, p: (u32, u32)) -> String {

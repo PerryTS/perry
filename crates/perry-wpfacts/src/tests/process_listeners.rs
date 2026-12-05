@@ -1,0 +1,155 @@
+//! R-PROCLISTEN: a process listener is program code the host calls with
+//! exactly what the runtime passes when it emits the listener's event
+//! (`builtins::namespace_calls::statics::process_listener_registered`). A
+//! registration hands nothing to unknown code: a signal listener next to an
+//! HTTP handler whose runtime errors the host reports makes no ⊤ (skelpo
+//! src/main.ts `process.on("SIGTERM", f)`), and an `uncaughtException`
+//! listener reads the reported error exactly.
+
+use super::*;
+use crate::{Access, SiteFacts};
+
+fn reads<'p>(pf: &'p ProgramFacts, key: &str) -> Vec<&'p SiteFacts> {
+    pf.sites
+        .iter()
+        .filter(|s| s.key == key && !s.is_call && matches!(s.access, Access::Read))
+        .collect()
+}
+
+/// Every STOP block of a facts-only solve of `src`.
+fn stop_blocks(src: &str) -> Vec<String> {
+    let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+    let mut cfg = FactsConfig::default();
+    cfg.max_work.get_or_insert(50_000_000);
+    crate::topstop::capture_on();
+    let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    crate::topstop::take_captured()
+}
+
+/// A request handler the host calls (its runtime errors are the host's to
+/// report: `JSON.parse` of the URL may throw a SyntaxError) and signal
+/// listeners registered by name: no ⊤. (The response methods are the next
+/// slice: `end` is not declared yet.)
+const SIGNAL_SERVER: &str = r#"
+    import * as http from "node:http";
+    let last: any = null;
+    const server: any = http.createServer((req: any, res: any) => {
+        last = JSON.parse(req.url);
+    });
+    function shutdown(): void { server.close(); }
+    process.on("SIGTERM", () => shutdown());
+    process.on("SIGINT", () => shutdown());
+    server.listen(0);
+"#;
+
+#[test]
+fn a_signal_listener_beside_a_request_handler_creates_no_top() {
+    let stops = stop_blocks(SIGNAL_SERVER);
+    assert!(stops.is_empty(), "{stops:#?}");
+}
+
+/// The signal listener gets no argument from the host (os_process_emitter.rs
+/// `js_process_signal_drain`: `emit_process_event(event, &[])`): its
+/// parameter holds no reported value.
+#[test]
+fn a_signal_listener_is_handed_no_report() {
+    let pf = facts(
+        r#"
+        class Boom { z: number; constructor() { this.z = 3; } }
+        process.on("SIGTERM", (e: any) => { console.log(e.z); });
+        if (process.argv[2] === "z") throw new Boom();
+    "#,
+    );
+    for s in reads(&pf, "z") {
+        assert!(
+            !s.top && !s.receivers.iter().any(|r| r.ends_with(":Boom")),
+            "{:?} top={}\n{}",
+            s.receivers,
+            s.top,
+            pf.dump_text()
+        );
+    }
+}
+
+/// An `uncaughtException` listener reads the reported error exactly: the
+/// program's thrown class and the runtime's own Error, no ⊤, and the
+/// origin argument is a string or absent.
+#[test]
+fn an_uncaught_exception_listener_reads_the_error_exactly() {
+    let src = r#"
+        class AppError extends Error { code: number; constructor() { super("x"); this.code = 7; } }
+        const seen: any[] = [];
+        process.on("uncaughtException", (e: any, origin: any) => { seen.push(e.code, origin); });
+        setTimeout(() => { if (process.argv[2] === "z") throw new AppError(); JSON.parse(process.argv[3]); }, 0);
+    "#;
+    let stops = stop_blocks(src);
+    assert!(stops.is_empty(), "{stops:#?}");
+    let pf = facts(src);
+    let rs = reads(&pf, "code");
+    assert!(!rs.is_empty(), "no read\n{}", pf.dump_text());
+    for s in rs {
+        assert!(
+            !s.top && s.receivers.iter().any(|r| r.ends_with(":AppError")),
+            "{:?} top={}\n{}",
+            s.receivers,
+            s.top,
+            pf.dump_text()
+        );
+    }
+}
+
+/// The event names the runtime emits with arguments, derived from its
+/// sources (`emit_process_event("<name>", &[..])` with a non-empty argument
+/// list, `emit_process_uncaught_exception`, and the stdlib's `worker` emit
+/// through `process.emit`), are exactly the cases of the rule.
+#[test]
+fn the_rule_covers_every_event_the_runtime_emits_with_arguments() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).expect("reads the source dir").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(std::fs::read_to_string(&p).expect("reads a source"));
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut srcs = Vec::new();
+    walk(&root.join("perry-runtime/src"), &mut srcs);
+    let mut found = std::collections::BTreeSet::new();
+    for s in &srcs {
+        let mut rest = s.as_str();
+        while let Some(i) = rest.find("emit_process_event(") {
+            rest = &rest[i + "emit_process_event(".len()..];
+            let t = rest.trim_start();
+            let Some(t) = t.strip_prefix('"') else { continue };
+            let name = &t[..t.find('"').unwrap()];
+            let after = &t[name.len() + 1..];
+            let args = after[..after.find(')').unwrap()].replace(char::is_whitespace, "");
+            if args != ",&[]" {
+                found.insert(name.to_string());
+            }
+        }
+        if s.contains("pub fn emit_process_uncaught_exception") {
+            assert!(s.contains("emit_process_event(\"uncaughtException\", &[error])"));
+        }
+    }
+    let mut stdlib = Vec::new();
+    walk(&root.join("perry-stdlib/src"), &mut stdlib);
+    for s in &stdlib {
+        if s.contains("call_process_method(\n        b\"emit\"") || s.contains("call_process_method(b\"emit\"") {
+            let mut rest = s.as_str();
+            while let Some(i) = rest.find("js_string_from_bytes(b\"") {
+                rest = &rest[i + "js_string_from_bytes(b\"".len()..];
+                found.insert(rest[..rest.find('"').unwrap()].to_string());
+            }
+        }
+    }
+    let cases: std::collections::BTreeSet<String> = crate::builtins::PROCESS_EVENTS_WITH_ARGS
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(found, cases);
+}

@@ -44,30 +44,110 @@ pub(in crate::builtins) fn ns_method(
     ns_method_inner(m, ns, name, call, false)
 }
 
-/// R-HOSTREPORT: a call that may register a process listener (`process.on`
-/// and the other EventEmitter registrations on the one process object;
-/// any event, a computed key may name the method) hands the listener what
-/// the host reports and the process events.
+/// R-PROCLISTEN: a call that may register a process listener (`process.on`
+/// and the other EventEmitter registrations on the one process object; a
+/// computed key may name the method). The listener is program code (or
+/// whatever the listener argument holds: an unknown callee escapes its
+/// arguments by the call rule itself); the host calls it with exactly what
+/// the runtime passes when it emits the event (`process_host_args`), with
+/// `this` undefined (`emit_process_event`: `plain_call_receiver`). Its own
+/// throw is the host's to report. A registration hands nothing to unknown
+/// code.
 pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
-    let (h, e) = (m.host_report, m.esc_raise);
-    m.edge(h, e);
-    // W-HOST: the listener is handed the process events too
-    // (`Model::process_event`).
-    let pe = m.process_event;
-    m.edge(pe, e);
-    // The listener itself runs with them (os_process_emitter.rs
-    // `emit_process_uncaught_exception`: listener(err, origin)); another
-    // event name, or a computed one, may be any of them. Every call of a
-    // process listener, the host's and `emit`'s, has `this` undefined
-    // (`emit_process_event` and the host events: `plain_call_receiver`). Its
-    // own throw is the host's to report.
     let c = m.calls[call as usize].clone();
-    if let Some(&cb) = c.arg(1) {
-        let arg = m.node_l("process-listener-arg");
-        m.edge(h, arg);
-        m.edge(pe, arg);
-        let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, vec![arg], h);
+    let Some(&cb) = c.arg(1) else {
+        return;
+    };
+    // The event name: a constant first argument (`Model::call_lit`, its
+    // ToString), else any event.
+    let event = match c.spread.is_empty() {
+        true => m.call_lit.get(&call).map(|&a| m.atoms[a as usize].to_string()),
+        false => None,
+    };
+    let args = process_host_args(m, call, event.as_deref());
+    let h = m.host_report;
+    let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, args, h);
+}
+
+/// The event names perry-runtime and perry-stdlib emit on the process
+/// object with arguments, each a case of `process_host_args`. Every other
+/// name (the signals and `disconnect`, emitted with no argument, and names
+/// the host never emits) gets nothing from the host.
+/// `tests::process_listeners` derives the emitted names from the runtime
+/// sources and checks them against this list.
+pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
+    "uncaughtException",
+    "unhandledRejection",
+    "rejectionHandled",
+    "exit",
+    "beforeExit",
+    "worker",
+    "warning",
+    "message",
+];
+
+/// What the host hands a process listener of `event` (`None`: any event)
+/// when it emits it, by position:
+/// - `uncaughtException`: (the reported value, the origin): os_process_emitter.rs
+///   `emit_process_uncaught_exception` [err], promise/rejection.rs
+///   `report_unhandled` [reason, "unhandledRejection"];
+/// - `unhandledRejection`: (reason, promise) (`report_unhandled`);
+/// - `rejectionHandled`: (promise) (`emit_rejection_handled`);
+/// - `exit`, `beforeExit`: (the exit code, a number);
+/// - `worker`: (the Worker) (worker_surface.rs `emit_process_worker_event`);
+/// - `warning`: (the warning: an Error the runtime makes) (env_misc.rs
+///   `process_warning_callback`);
+/// - `message`: (the IPC message, a JSON.parse tree) (ipc.rs
+///   `js_process_ipc_drain_impl`);
+/// - every other name: nothing.
+/// The reported value and the promises are `Model::host_report` and
+/// `Model::host_promises`; the Worker reaches `Model::process_event`.
+fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<NodeId> {
+    let is = |e: &str| event.is_none_or(|n| n == e);
+    let frame = m.call_run(call);
+    let a0 = m.node_l("process-listener-arg0");
+    let a1 = m.node_l("process-listener-arg1");
+    for n in [a0, a1] {
+        m.nodes[n as usize].frame = frame;
     }
+    let (h, hp, pe) = (m.host_report, m.host_promises, m.process_event);
+    let mut len = 0;
+    if is("uncaughtException") {
+        m.edge(h, a0);
+        m.add_prim(a1, prim::STR | prim::UNDEF);
+        len = 2;
+    }
+    if is("unhandledRejection") {
+        m.edge(h, a0);
+        m.edge(hp, a1);
+        len = 2;
+    }
+    if is("rejectionHandled") {
+        m.edge(hp, a0);
+        len = len.max(1);
+    }
+    if is("exit") || is("beforeExit") {
+        m.add_prim(a0, prim::NUM);
+        len = len.max(1);
+    }
+    if is("worker") {
+        m.edge(pe, a0);
+        len = len.max(1);
+    }
+    if is("warning") {
+        let w = m.runtime_error();
+        m.add_tok(a0, w);
+        len = len.max(1);
+    }
+    if is("message") {
+        let (j, ja) = json_value(m, call, false, false);
+        m.add_tok(a0, j);
+        m.add_tok(a0, ja);
+        m.add_prim(a0, prim::JSON);
+        len = len.max(1);
+    }
+    debug_assert!(event.is_none_or(|e| (len > 0) == PROCESS_EVENTS_WITH_ARGS.contains(&e)));
+    [a0, a1][..len].to_vec()
 }
 
 /// C5 on the one process object: the realm's `process` is an EventEmitter
@@ -190,12 +270,9 @@ pub(in crate::builtins) fn ns_method_inner(
         set_dyn_eval(m, "E14 node:vm");
     }
 
-    // R-HOSTREPORT: a process listener ("uncaughtException",
-    // "unhandledRejection": os_process_emitter.rs
-    // `emit_process_uncaught_exception`, promise/rejection.rs
-    // `report_unhandled`) is handed what the host reports. A call that may
-    // register one (any event; a computed key may name the method) gives
-    // the report to unknown code, as the listener is.
+    // R-PROCLISTEN: a call that may register a process listener (a
+    // computed key may name the method) hands the listener what the host
+    // passes for its event (`process_listener_registered`).
     if ns == BuiltinNs::Process
         && match name {
             None => true,
