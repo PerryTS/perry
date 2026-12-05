@@ -449,6 +449,20 @@ impl Classification {
         out
     }
 }
+/// Whether the archive defines anything in the module a `program` rule names
+/// (`perry_runtime::dyn_eval::interp` for `...::interp::exec_stmt`). A program
+/// rule only cuts interpreted program throws, so a build without that
+/// evaluator (the iOS runtime sets, built without `dyn-eval`) has nothing for
+/// it to cut: the rule is unused on that target, like an exemption. When the
+/// module is linked but the function is not, the rule is dead (renamed or
+/// inlined away) and the run fails.
+fn program_module_linked(rule: &Rule, spell: &[Vec<&str>]) -> bool {
+    let Some((module, _)) = rule.pattern.rsplit_once("::") else {
+        return true;
+    };
+    let prefix = format!("{module}::");
+    spell.iter().any(|names| names.iter().any(|s| s.starts_with(&prefix)))
+}
 fn match_any<'a>(rules: &[&'a Rule], spell: &[&str]) -> Option<&'a Rule> {
     rules
         .iter()
@@ -974,7 +988,8 @@ fn classify_inner(
         dead_rules: rules
             .iter()
             .filter(|r| {
-                (named_kinds.contains(&r.kind.as_str()) || r.kind == "program")
+                (named_kinds.contains(&r.kind.as_str())
+                    || (r.kind == "program" && program_module_linked(r, &spell)))
                     && !hits.contains_key(&r.line)
             })
             .map(Rule::description)
@@ -983,7 +998,8 @@ fn classify_inner(
         unused_exemptions: rules
             .iter()
             .filter(|r| {
-                ["indirect", "indirect-all", "extern", "unwind"].contains(&r.kind.as_str())
+                (["indirect", "indirect-all", "extern", "unwind"].contains(&r.kind.as_str())
+                    || (r.kind == "program" && !program_module_linked(r, &spell)))
                     && !hits.contains_key(&r.line)
             })
             .map(Rule::description)
