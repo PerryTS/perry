@@ -391,11 +391,12 @@ impl<'a> FuncEmitCtx<'a> {
                 index,
                 value,
             } => {
-                self.emit_frame_begin(func, 3);
+                self.emit_frame_begin(func, 4);
                 self.emit_store_arg(func, 0, array);
                 self.emit_store_arg(func, 1, index);
                 self.emit_store_arg(func, 2, value);
-                self.emit_memcall_void(func, "uint8array_set", 3);
+                self.emit_store_const(func, 3, f64::from(u8::from(self.is_strict)));
+                self.emit_memcall_void(func, "uint8array_set", 4);
                 func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
             }
             // A typed array is the host's own, made by its constructor: its elements,
