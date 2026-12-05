@@ -323,6 +323,42 @@ impl CopyingNurseryCollector {
         );
     }
 
+    /// A recorded old in-body slot (`arena::remembered_slots`), its bit already
+    /// taken by the walk: copy or forward the child, rewrite the word, and set
+    /// the bit again only while the word still names a child a minor must
+    /// keep (a nursery survivor or a tracked malloc object). A word that now
+    /// holds a number, an old object or a tenured child loses its bit here.
+    /// A bit is set only for a strong slot of a hook-free parent, so the visit
+    /// needs no owner.
+    pub(super) unsafe fn visit_remembered_bit_slot<const DIAGNOSTICS: bool>(
+        &mut self,
+        bits: crate::arena::RememberedBits,
+        slot: *mut u64,
+    ) {
+        let slot = GcMutableSlot::new(slot, None);
+        let word = slot.read();
+        let visited = self.visit_value_bits_child::<DIAGNOSTICS>(word);
+        if let Some((_, Some(new_bits), _)) = visited {
+            slot.write(new_bits);
+        }
+        if self.skip_remembering {
+            return;
+        }
+        let child = match visited {
+            Some((_, Some(new_bits), true)) => self.revalidate_moved_raw(new_bits),
+            None => unvalidated_child(slot.read()),
+            other => other.map(|(addr, _, _)| addr).filter(|&addr| addr != 0),
+        };
+        #[cfg(test)]
+        let child =
+            child.filter(|_| !copy_decode_sabotage::forgetting(copy_decode_sabotage::CHILD));
+        if let Some(child_addr) = child {
+            if crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
+                bits.set(slot.slot as usize);
+            }
+        }
+    }
+
     /// A slot of a remembered realm-image cell (`gc::image_cells`): a root.
     /// The child is copied and the slot rewritten; nothing is re-remembered,
     /// because the image's set keeps the cell for its whole life.

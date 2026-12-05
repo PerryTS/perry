@@ -31,22 +31,3 @@ pub(in crate::gc) fn raw_child_needs_tracking(addr: usize) -> bool {
         crate::arena::HeapGeneration::Nursery
     )
 }
-
-/// The barrier's cheapest exit, as an inlinable test the entry points run
-/// BEFORE calling into [`write_barrier_decoded_parent`]: an inline slot whose
-/// page is the one the dirty-page cache names owes the remembered set nothing
-/// (the cache's invariant — see `dirty_page_cache` — is exactly what
-/// `remember_old_to_young_inline_slot` would establish for this slot). Hoisted
-/// so the second and third push into the same bucket return from a leaf entry,
-/// paying neither the outlined function's frame nor either classification.
-#[inline(always)]
-pub(in crate::gc) fn inline_slot_store_on_cached_dirty_page(
-    parent_addr: usize,
-    slot_addr: usize,
-) -> bool {
-    slot_addr != 0
-        && slot_addr >= parent_addr
-        && super::dirty_page_cache::dirty_old_page_already_marked(
-            crate::arena::generation_page_for_addr(slot_addr),
-        )
-}

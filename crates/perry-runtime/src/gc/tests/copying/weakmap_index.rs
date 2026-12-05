@@ -371,7 +371,7 @@ fn young_large_weak_storage_keeps_moved_keys_through_promotion() {
     ));
     js_weakmap_set(rooted(0), rooted(1), rooted(2));
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         0,
         "a young table owes no coverage"
     );

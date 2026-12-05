@@ -8,38 +8,17 @@ fn reset_old_reclaim_pressure() {
 }
 
 fn remembered_maintenance_entry_count() -> usize {
-    let dirty_old = DIRTY_OLD_PAGES.with(|s| s.borrow().len());
     let external_dirty =
         EXTERNAL_DIRTY_SLOT_PAGES.with(|s| s.borrow().values().map(Vec::len).sum::<usize>());
     let fallback = REMEMBERED_SET.with(|s| s.borrow().len());
-    dirty_old + external_dirty + fallback
+    external_dirty + fallback
 }
 
 fn external_dirty_slot_page_count() -> usize {
     EXTERNAL_DIRTY_SLOT_PAGES.with(|s| s.borrow().len())
 }
 
-fn old_dirty_pages_for_reclaim_test(count: usize) -> Vec<usize> {
-    let old = crate::arena::arena_alloc_gc_old(count * 4096 + 4096, 8, GC_TYPE_STRING) as usize;
-    let old_header = unsafe { header_from_user_ptr(old as *const u8) };
-    let old_total = unsafe { (*old_header).size as usize };
-    let pages: Vec<usize> = crate::arena::old_object_page_overlaps(old_header as usize, old_total)
-        .into_iter()
-        .map(|(page, _)| page)
-        .take(count)
-        .collect();
-    assert!(
-        pages.len() >= count,
-        "test old object should span {count} old pages"
-    );
-    pages
-}
-
-fn seed_remembered_reclaim_entries(dirty_pages: &[usize]) {
-    for &page in dirty_pages {
-        mark_dirty_old_page(page);
-        assert!(old_page_dirty_for(page));
-    }
+fn seed_remembered_reclaim_entries() {
     EXTERNAL_DIRTY_SLOT_PAGES.with(|s| {
         let mut pages = s.borrow_mut();
         pages.insert(0x3000, vec![0x3010, 0x3020, 0x3030]);
@@ -536,7 +515,6 @@ fn budgeted_reclaim_slices_remembered_maintenance_entries() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     reset_old_reclaim_pressure();
 
-    let dirty_pages = old_dirty_pages_for_reclaim_test(4);
     let live = young_leaf();
     js_shadow_slot_set(0, ptr_bits(live));
     let dead_headers = allocate_dead_malloc_churn_headers(8);
@@ -544,7 +522,7 @@ fn budgeted_reclaim_slices_remembered_maintenance_entries() {
     gc_check_trigger();
 
     let mut status = budgeted_step_until_phase(GcCyclePhase::Reclaim);
-    seed_remembered_reclaim_entries(&dirty_pages);
+    seed_remembered_reclaim_entries();
     let initial = remembered_maintenance_entry_count();
     assert!(initial > 6);
 
@@ -574,9 +552,6 @@ fn budgeted_reclaim_slices_remembered_maintenance_entries() {
     let completed = complete_budgeted_gc_cycle();
     assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
     assert_eq!(remembered_maintenance_entry_count(), 0);
-    for page in dirty_pages {
-        assert!(!old_page_dirty_for(page));
-    }
     assert_eq!(tracked_malloc_headers_matching(&dead_headers), 0);
     assert_eq!(js_shadow_slot_get(0) & POINTER_MASK, live as u64);
 }

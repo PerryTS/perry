@@ -215,12 +215,12 @@ fn test_old_managed_closure_capture_write_dirties_old_page() {
         (closure as *mut u8).add(std::mem::size_of::<crate::closure::ClosureHeader>()) as *mut u64
     };
     let page = crate::arena::generation_page_for_addr(slot as usize);
-    crate::arena::old_page_clear_dirty(page);
-    assert!(!old_page_dirty_for(page));
+    clear_recorded_slots_on_page(page);
+    assert!(!old_page_has_recorded_slot(page));
 
     crate::closure::js_closure_set_capture_f64(closure, 0, f64::from_bits(ptr_bits(child)));
 
-    assert!(old_page_dirty_for(page));
+    assert!(old_page_has_recorded_slot(page));
     assert!(remembered_set_size() > 0);
 }
 
@@ -1648,9 +1648,13 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
     // page (old→malloc edge). The latter is what keeps this malloc-backed
     // closure alive across minor malloc sweeps when the old container is
     // its only referrer.
-    assert_eq!(trace.remembered_set.dirty_pages_before, 2);
-    assert_eq!(trace.remembered_set.dirty_pages_scanned, 2);
-    assert_eq!(trace.remembered_set.dirty_objects_scanned, 2);
+    // The old array element is a recorded slot now; only the capture page
+    // is an owner entry.
+    assert_eq!(trace.remembered_set.dirty_pages_before, 1);
+    assert_eq!(trace.remembered_set.dirty_pages_scanned, 1);
+    // B1: the capture-page owner entry is the one object scanned; the old
+    // element is a recorded slot, visited alone.
+    assert_eq!(trace.remembered_set.dirty_objects_scanned, 1);
     assert!(
         (1..=1024).contains(&trace.remembered_set.dirty_slots_scanned),
         "two dirty pages (capture page + old element page) should bound copied-minor scanning"

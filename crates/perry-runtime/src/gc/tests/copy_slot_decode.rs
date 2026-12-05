@@ -133,9 +133,9 @@ fn an_old_parents_edge_is_remembered_from_the_child_the_visit_decoded() {
 fn sabotaged_remembering_arm_is_refused_by_the_coverage_cross_check() {
     let outcome = old_edge_across_two_minors(true);
     assert!(
-        matches!(&outcome, Err(message) if message.contains("restore_surviving_dirty_coverage")),
-        "with the decoded child forgotten, the coverage walk must report the \
-         unremembered page; got {outcome:?}"
+        matches!(&outcome, Err(message) if message.contains("old-young-edge-verifier failed")),
+        "with the decoded child forgotten, the post-minor verifier must report \
+         the unremembered slot; got {outcome:?}"
     );
 }
 
@@ -176,7 +176,7 @@ fn old_parent_with_unvalidated_raw_nursery_word() -> Result<(), String> {
         };
         unsafe { *fields = raw };
         js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, raw);
-        let pages = barrier::DIRTY_OLD_PAGES.with(|s| s.borrow().len());
+        let pages = recorded_old_slot_pages().len();
         assert!(
             crate::arena::pointer_in_old_gen(parent as usize)
                 && crate::arena::pointer_in_nursery(raw as usize)

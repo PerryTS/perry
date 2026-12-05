@@ -1114,8 +1114,6 @@ impl GcCycleTrace {
             "live_object_count": self.old_pages.live_object_count,
             "dead_object_count": self.old_pages.dead_object_count,
             "pinned_object_count": self.old_pages.pinned_object_count,
-            "dirty_pages": self.old_pages.dirty_pages,
-            "dirty_slots": self.old_pages.dirty_slots,
             "fragmented_pages": self.old_pages.fragmented_pages,
             "evacuation_eligible_pages": self.old_pages.evacuation_eligible_pages,
         });

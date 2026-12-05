@@ -89,7 +89,7 @@ fn full_mark_does_not_remember_one_shared_keys_word_for_every_carrier() {
             sticky.external_pages.len()
         );
         assert!(
-            sticky.old_pages.is_empty(),
+            sticky.old_slots == 0,
             "numeric fields need no remembering"
         );
         clear_marks();

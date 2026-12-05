@@ -30,11 +30,10 @@ unsafe fn field_indices_on_distinct_pages(fields: *mut u64, field_count: u32) ->
 }
 
 fn remembered_maintenance_entry_count() -> usize {
-    let dirty_old = DIRTY_OLD_PAGES.with(|s| s.borrow().len());
     let external_dirty =
         EXTERNAL_DIRTY_SLOT_PAGES.with(|s| s.borrow().values().map(Vec::len).sum::<usize>());
     let fallback = REMEMBERED_SET.with(|s| s.borrow().len());
-    dirty_old + external_dirty + fallback
+    external_dirty + fallback
 }
 
 /// The external-slot pair cache answers a repeated `(header, page)` mark
@@ -120,7 +119,7 @@ fn test_write_barrier_old_to_young_records() {
     let child_nanbox = POINTER_TAG | (young as u64);
     let dirty_page = crate::arena::generation_page_for_addr(old - GC_HEADER_SIZE);
     assert_eq!(remembered_set_size(), 0);
-    assert!(!old_page_dirty_for(dirty_page));
+    assert!(!old_page_has_recorded_slot(dirty_page));
     js_write_barrier(parent_nanbox, child_nanbox);
     assert_eq!(
         remembered_set_size(),
@@ -128,7 +127,7 @@ fn test_write_barrier_old_to_young_records() {
         "old→young write must dirty the remembered page"
     );
     assert!(
-        old_page_dirty_for(dirty_page),
+        old_page_has_recorded_slot(dirty_page),
         "old-page metadata should mirror the remembered dirty page"
     );
     // Same write again should NOT double-count (dirty pages dedup).
@@ -138,7 +137,7 @@ fn test_write_barrier_old_to_young_records() {
         1,
         "duplicate barrier call must dedup the dirty page"
     );
-    assert!(old_page_dirty_for(dirty_page));
+    assert!(old_page_has_recorded_slot(dirty_page));
 }
 
 #[test]
@@ -151,15 +150,15 @@ fn test_write_barrier_slot_marks_dirty_page_and_dedups() {
         *fields = POINTER_TAG | young as u64;
     }
     let dirty_page = crate::arena::generation_page_for_addr(fields as usize);
-    assert!(!old_page_dirty_for(dirty_page));
+    assert!(!old_page_has_recorded_slot(dirty_page));
     js_write_barrier_slot(
         POINTER_TAG | old_obj as u64,
         fields as u64,
         POINTER_TAG | young as u64,
     );
-    assert_eq!(remembered_dirty_page_count(), 1);
+    assert_eq!(remembered_coverage_page_count(), 1);
     assert!(
-        old_page_dirty_for(dirty_page),
+        old_page_has_recorded_slot(dirty_page),
         "old-page metadata should mirror the remembered dirty page"
     );
     js_write_barrier_slot(
@@ -168,11 +167,11 @@ fn test_write_barrier_slot_marks_dirty_page_and_dedups() {
         POINTER_TAG | young as u64,
     );
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         1,
         "same dirty page should be logged once"
     );
-    assert!(old_page_dirty_for(dirty_page));
+    assert!(old_page_has_recorded_slot(dirty_page));
 }
 
 #[test]
@@ -197,8 +196,8 @@ fn test_barriered_slot_store_api_trace_counters() {
     }
     // Object tracing now uses the shape's Any lanes; this barrier test cares
     // about the remembered dirty page, not the retired address-keyed mask.
-    assert_eq!(remembered_dirty_page_count(), 1);
-    assert!(old_page_dirty_for(dirty_page));
+    assert_eq!(remembered_coverage_page_count(), 1);
+    assert!(old_page_has_recorded_slot(dirty_page));
 
     let counters = take_write_barrier_trace_counters();
     if tracing {
@@ -215,24 +214,6 @@ fn test_remembered_set_clear_state_slices_maintenance_entries() {
     let _guard = GcTestIsolationGuard::new();
     reset_remembered_set();
 
-    let old = crate::arena::arena_alloc_gc_old(24 * 1024, 8, GC_TYPE_STRING) as usize;
-    let old_header = unsafe { header_from_user_ptr(old as *const u8) };
-    let old_total = unsafe { (*old_header).size as usize };
-    let dirty_pages: Vec<usize> =
-        crate::arena::old_object_page_overlaps(old_header as usize, old_total)
-            .into_iter()
-            .map(|(page, _)| page)
-            .take(3)
-            .collect();
-    assert!(
-        dirty_pages.len() >= 3,
-        "test old object should span at least three old pages"
-    );
-    for &page in &dirty_pages {
-        mark_dirty_old_page(page);
-        assert!(old_page_dirty_for(page));
-    }
-
     EXTERNAL_DIRTY_SLOT_PAGES.with(|s| {
         let mut pages = s.borrow_mut();
         pages.insert(0x1000, vec![0x10, 0x20]);
@@ -245,7 +226,7 @@ fn test_remembered_set_clear_state_slices_maintenance_entries() {
     });
 
     let initial = remembered_maintenance_entry_count();
-    assert_eq!(initial, dirty_pages.len() + 5);
+    assert_eq!(initial, 5);
 
     let mut state = RememberedSetClearState::new();
     assert!(
@@ -253,10 +234,6 @@ fn test_remembered_set_clear_state_slices_maintenance_entries() {
         "one cleanup unit must not drain all maintenance structures"
     );
     assert_eq!(remembered_maintenance_entry_count(), initial - 1);
-    assert!(
-        DIRTY_OLD_PAGES.with(|s| !s.borrow().is_empty()),
-        "one cleanup unit should remove one dirty old page, not bulk-clear the set"
-    );
 
     let mut calls = 1usize;
     while !state.step(1) {
@@ -269,12 +246,6 @@ fn test_remembered_set_clear_state_slices_maintenance_entries() {
 
     assert!(calls > 1);
     assert_eq!(remembered_maintenance_entry_count(), 0);
-    for page in dirty_pages {
-        assert!(
-            !old_page_dirty_for(page),
-            "dirty old-page metadata should be clear after cleanup completes"
-        );
-    }
 }
 
 #[test]
@@ -368,11 +339,11 @@ fn test_write_barrier_remembered_set_clear() {
     let dirty_page = crate::arena::generation_page_for_addr(old - GC_HEADER_SIZE);
     js_write_barrier(POINTER_TAG | (old as u64), POINTER_TAG | (young as u64));
     assert_eq!(remembered_set_size(), 1);
-    assert!(old_page_dirty_for(dirty_page));
+    assert!(old_page_has_recorded_slot(dirty_page));
     remembered_set_clear();
     assert_eq!(remembered_set_size(), 0);
     assert!(
-        !old_page_dirty_for(dirty_page),
+        !old_page_has_recorded_slot(dirty_page),
         "old-page metadata dirty bit should clear with the remembered set"
     );
 }
@@ -389,15 +360,16 @@ fn test_write_barrier_slot_clear() {
         fields as u64,
         POINTER_TAG | young as u64,
     );
-    assert_eq!(remembered_dirty_page_count(), 1);
-    assert!(old_page_dirty_for(dirty_page));
+    assert_eq!(remembered_coverage_page_count(), 1);
+    assert!(old_page_has_recorded_slot(dirty_page));
     remembered_set_clear();
-    assert_eq!(remembered_dirty_page_count(), 0);
+    // B1: the clear drops owner entries only; a recorded slot keeps its bit
+    // until a minor finds its word no longer names a young child.
+    assert_eq!(remembered_coverage_page_count(), 1);
+    assert!(crate::arena::remembered_slot_is_set(fields as usize));
+    reset_remembered_set();
     assert_eq!(remembered_set_size(), 0);
-    assert!(
-        !old_page_dirty_for(dirty_page),
-        "old-page metadata dirty bit should clear with the remembered set"
-    );
+    assert!(!old_page_has_recorded_slot(dirty_page));
 }
 
 #[test]
@@ -441,9 +413,9 @@ fn test_dirty_page_scan_marks_young_child() {
     );
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.dirty_pages_scanned, 1);
-    assert_eq!(stats.old_objects_considered, 1);
-    assert_eq!(stats.dirty_objects_scanned, 1);
+    assert!(stats.dirty_slots_scanned >= 1);
+    // B1: the recorded slot is visited alone; no object is scanned.
+    assert_eq!(stats.dirty_objects_scanned, 0);
     assert!(
         stats.dirty_slots_scanned >= 1,
         "dirty page should scan at least the written field slot"
@@ -520,7 +492,7 @@ fn test_old_young_edge_verifier_accepts_dirty_old_page_metadata() {
         *fields = ptr_bits(young);
         (*old_header).gc_flags |= GC_FLAG_MARKED;
     }
-    mark_dirty_old_page(crate::arena::generation_page_for_addr(fields as usize));
+    crate::arena::remembered_slot_record(fields as usize);
 
     let stats = verify_old_to_young_edges_covered();
 
@@ -740,21 +712,18 @@ fn test_dirty_page_scan_skips_f64_lane_old_object_payload_slots() {
         restamp_with_rep(old_obj, f64_lanes(0..slots));
         let dirty_slot = fields.add(slots as usize / 2);
         *dirty_slot = 42.0_f64.to_bits();
-        mark_dirty_old_page(crate::arena::generation_page_for_addr(dirty_slot as usize));
+        crate::arena::remembered_slot_record(dirty_slot as usize);
     }
 
     assert_eq!(test_heap_child_slot_count(old_obj as *mut u8), 0);
 
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.dirty_pages_scanned, 1);
-    assert_eq!(stats.old_objects_considered, 1);
-    assert_eq!(stats.dirty_objects_scanned, 1);
-    assert_eq!(
-        stats.dirty_slots_scanned, 0,
-        "an old object whose shape has only F64 lanes must not read payload \
-         slots during dirty-page scans"
-    );
+    // B1: only the recorded word is read (no object or page scan of the F64
+    // payload); it decodes to a number, so nothing is marked.
+    assert_eq!(stats.dirty_slots_scanned, 1);
+    assert_eq!(stats.dirty_objects_scanned, 0);
+    assert_eq!(stats.newly_marked, 0);
     assert_eq!(stats.dirty_slot_ranges_scanned, 0);
 
     clear_marks();
@@ -783,9 +752,8 @@ fn test_dirty_page_array_scan_is_slot_range_bounded() {
 
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.old_objects_considered, 1);
-    assert_eq!(stats.dirty_objects_scanned, 1);
-    assert_eq!(stats.dirty_slot_ranges_scanned, 1);
+    // B1: the one recorded slot, not a slot range of its page.
+    assert_eq!(stats.dirty_slots_scanned, 1);
     assert!(
         stats.dirty_slots_scanned <= 512,
         "one dirty page should scan at most one 4 KiB page of u64 slots"
@@ -827,13 +795,13 @@ fn test_dirty_page_scan_ignores_clean_old_pages() {
 
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.dirty_pages_scanned, 1);
+    assert!(stats.dirty_slots_scanned >= 1);
     assert_eq!(
-        stats.old_objects_considered, 1,
-        "clean old pages must not feed objects into the dirty scan"
+        stats.dirty_slots_scanned, 1,
+        "B1: only the recorded slot is read; clean old objects feed nothing into the scan"
     );
-    assert_eq!(stats.dirty_objects_scanned, 1);
-    assert_eq!(stats.dirty_slot_ranges_scanned, 1);
+    assert_eq!(stats.dirty_objects_scanned, 0);
+    assert_eq!(stats.dirty_slot_ranges_scanned, 0);
     assert!(
         stats.dirty_slots_scanned <= 512,
         "one dirty field page should not scan the whole old object"
@@ -881,13 +849,12 @@ fn test_dirty_page_scan_dedupes_object_spanning_dirty_pages() {
 
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.dirty_pages_scanned, 2);
+    assert!(stats.dirty_slots_scanned >= 2);
     assert_eq!(
-        stats.old_objects_considered, 1,
-        "one object spanning two dirty pages should be considered once"
+        stats.dirty_slots_scanned, 2,
+        "B1: the object's two recorded slots are read, nothing else of it"
     );
-    assert_eq!(stats.dirty_objects_scanned, 1);
-    assert_eq!(stats.dirty_slot_pages_considered, 2);
+    assert_eq!(stats.dirty_objects_scanned, 0);
     assert!(stats.dirty_slot_ranges_scanned <= 2);
     assert!(
         stats.dirty_slots_scanned <= 1024,
@@ -1049,7 +1016,6 @@ fn test_dirty_lazy_array_element_slot_scan_marks_cached_child() {
 
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.dirty_objects_scanned, 1);
     assert_eq!(
         stats.newly_marked, 1,
         "the dirty lazy-array page must mark the cached nursery element"
@@ -1154,7 +1120,6 @@ fn test_dirty_page_set_external_slot_marks_child() {
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
     // The fixture's old header and its old store can share the dirty page.
-    assert!((1..=2).contains(&stats.old_objects_considered));
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         let header = header_from_user_ptr(young as *const u8);
@@ -1239,7 +1204,6 @@ fn test_dirty_page_promise_value_slot_marks_child() {
 
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.old_objects_considered, 1);
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         let header = header_from_user_ptr(young as *const u8);
@@ -1351,7 +1315,6 @@ fn test_dirty_page_error_cause_slot_marks_child() {
 
     let valid_ptrs = build_valid_pointer_set();
     let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.old_objects_considered, 1);
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         let header = header_from_user_ptr(young as *const u8);
@@ -1647,11 +1610,10 @@ fn test_remembered_set_scan_marks_malloc_child_of_old_parent() {
 /// still passes the first assertion).
 #[test]
 fn dirty_page_translation_only_inherits_from_an_old_gen_source() {
-    use super::super::barrier::growth_source_can_donate_dirty_pages;
-
+    // Slots: only an old source has bits to donate (`remembered_range_copy`).
     let young_source = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_ARRAY) as usize;
     assert!(
-        !growth_source_can_donate_dirty_pages(young_source),
+        crate::arena::remembered_bits_for_old(young_source).is_none(),
         "a YOUNG growth source has no dirty coverage to inherit — the write \
          barrier never recorded any for it — so an empty set is not proof that \
          it holds no young children"
@@ -1659,7 +1621,7 @@ fn dirty_page_translation_only_inherits_from_an_old_gen_source() {
 
     let old_source = crate::arena::arena_alloc_gc_old(4096, 8, GC_TYPE_ARRAY) as usize;
     assert!(
-        growth_source_can_donate_dirty_pages(old_source),
+        crate::arena::remembered_bits_for_old(old_source).is_some(),
         "an OLD growth source is exactly the population the barrier maintains \
          the invariant for; refusing it would make the whole translation dead"
     );
@@ -1675,18 +1637,18 @@ fn in_place_dirty_page_translation_stays_bounded_during_incremental_marking() {
     let source_page = crate::arena::generation_page_for_addr(source);
     let destination_page = crate::arena::generation_page_for_addr(destination);
     assert_ne!(source_page, destination_page);
-    assert!(super::super::barrier::mark_dirty_old_page(source_page));
-    assert!(!old_page_dirty_for(destination_page));
+    crate::arena::remembered_slot_record(source);
+    assert!(!crate::arena::remembered_slot_is_set(destination));
 
     let valid_ptrs = build_valid_pointer_set();
     let _active = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
     assert!(!incremental_mark_barrier_globally_idle());
-    assert!(relocate_moved_old_object_dirty_pages(
+    assert!(relocate_moved_old_object_remembered_slots(
         parent,
         source,
         destination,
         std::mem::size_of::<u64>(),
     ));
-    assert!(old_page_dirty_for(destination_page));
+    assert!(crate::arena::remembered_slot_is_set(destination));
     reset_remembered_set();
 }

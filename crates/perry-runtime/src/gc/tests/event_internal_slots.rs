@@ -91,9 +91,9 @@ fn promoted_event_symbol_property_barrier_keeps_a_new_child() {
         let (child, _) = alloc_nursery_test_object(0);
         let slots = (owner as *const u8).add(std::mem::size_of::<crate::ObjectHeader>());
         let page = crate::arena::generation_page_for_addr(slots as usize);
-        crate::arena::old_page_clear_dirty(page);
+        clear_recorded_slots_on_page(page);
         assert!(
-            !old_page_dirty_for(page),
+            !old_page_has_recorded_slot(page),
             "premise: no prior store may cover this slot"
         );
         crate::event_target::state::set_slot(
@@ -102,7 +102,7 @@ fn promoted_event_symbol_property_barrier_keeps_a_new_child() {
             f64::from_bits(ptr_bits(child as usize)),
         );
         assert!(
-            old_page_dirty_for(page),
+            old_page_has_recorded_slot(page),
             "symbol-slot stores must dirty their page"
         );
         let _ = gc_collect_minor();

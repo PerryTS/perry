@@ -11,34 +11,30 @@ pub(in crate::gc) fn scan_remembered_dirty_slots_copying<const DIAGNOSTICS: bool
     mut visit: impl FnMut(GcMutableSlot, *mut GcHeader, bool, &mut RememberedSetTraceStats),
 ) -> RememberedSetTraceStats {
     let mut stats = RememberedSetTraceStats {
-        entries_scanned: snapshot.dirty_old_pages.len()
-            + snapshot.external_dirty_entries.len()
-            + snapshot.fallback_headers.len(),
+        entries_scanned: snapshot.external_dirty_entries.len() + snapshot.fallback_headers.len(),
         dirty_pages_before: snapshot.dirty_pages.len(),
         dirty_pages_scanned: snapshot.dirty_pages.len(),
         ..RememberedSetTraceStats::default()
     };
-    let old_headers = crate::arena::old_arena_headers_on_pages(&snapshot.dirty_old_pages);
     if let Some(covered) = covered.as_deref_mut() {
         // Every entry comes from one of these snapshot inputs. Reserve their
         // current bound once, rather than guessing from the previous minor.
-        covered.reserve(
-            old_headers.len()
-                + snapshot.external_dirty_entries.len()
-                + snapshot.fallback_headers.len(),
-        );
+        covered.reserve(snapshot.external_dirty_entries.len() + snapshot.fallback_headers.len());
     }
     #[cfg(any(test, debug_assertions))]
     let covered_capacity = covered.as_deref().map(|set| set.capacity());
+    // The copying minor (the one caller with a coverage set) consumes the
+    // recorded old slots itself (`visit_minor_remembered_slots`). The read-only
+    // callers (preflights, the leaf service) see them here, without an owner:
+    // a recorded slot is a strong in-body word of a hook-free parent.
+    let peek_bits = covered.is_none();
     let mut seen_headers = crate::fast_hash::new_ptr_hash_set_with_capacity(
         snapshot.external_dirty_entries.len() + snapshot.fallback_headers.len(),
     );
 
     let mut scan_header =
-        |header: *mut GcHeader, old_walk: bool, stats: &mut RememberedSetTraceStats| unsafe {
-            // The old-page walker already emits each owner once. Only external
-            // and fallback entries need exact deduplication here.
-            if header.is_null() || (!old_walk && !seen_headers.insert(header as usize)) {
+        |header: *mut GcHeader, stats: &mut RememberedSetTraceStats| unsafe {
+            if header.is_null() || !seen_headers.insert(header as usize) {
                 return;
             }
             let arena_parent = plausible_gc_header(header, true);
@@ -47,33 +43,13 @@ pub(in crate::gc) fn scan_remembered_dirty_slots_copying<const DIAGNOSTICS: bool
                 return;
             }
             let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
-            // The old-page index already supplies the birth generation for
-            // this walk. External/fallback entries still need classification.
-            #[cfg(any(test, debug_assertions))]
-            if arena_parent && old_walk {
-                assert!(matches!(
-                    crate::arena::classify_heap_generation(user),
-                    crate::arena::HeapGeneration::Old
-                ));
-            }
             if arena_parent
-                && !old_walk
                 && !matches!(
                     crate::arena::classify_heap_generation(user),
                     crate::arena::HeapGeneration::Old
                 )
             {
                 return;
-            }
-            if arena_parent
-                && !old_walk
-                && crate::arena::address_span_overlaps_pages(
-                    header as usize,
-                    (*header).size as usize,
-                    &snapshot.dirty_old_pages,
-                )
-            {
-                return; // already emitted by the old-page walk
             }
             stats.old_objects_considered += 1;
             stats.valid_roots += 1;
@@ -101,14 +77,17 @@ pub(in crate::gc) fn scan_remembered_dirty_slots_copying<const DIAGNOSTICS: bool
             }
         };
 
-    for header in old_headers {
-        scan_header(header as *mut GcHeader, true, &mut stats);
-    }
     for &(_, header_addr) in &snapshot.external_dirty_entries {
-        scan_header(header_addr as *mut GcHeader, false, &mut stats);
+        scan_header(header_addr as *mut GcHeader, &mut stats);
     }
     for header_addr in snapshot.fallback_headers.iter().copied() {
-        scan_header(header_addr as *mut GcHeader, false, &mut stats);
+        scan_header(header_addr as *mut GcHeader, &mut stats);
+    }
+    if peek_bits {
+        for_each_remembered_slot(|slot| {
+            stats.dirty_slots_scanned += 1;
+            visit(GcMutableSlot::new(slot, None), std::ptr::null_mut(), false, &mut stats);
+        });
     }
     #[cfg(any(test, debug_assertions))]
     assert_eq!(

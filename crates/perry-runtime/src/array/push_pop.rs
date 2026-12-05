@@ -385,7 +385,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // value-derived replay whenever the translation declines.
         if young.is_null()
             && (shifted
-                || !gc::relocate_copied_old_object_dirty_pages(
+                || !gc::relocate_copied_old_object_remembered_slots(
                     new_ptr as usize,
                     arr as usize,
                     new_ptr as usize,

@@ -109,11 +109,5 @@ pub(crate) fn dirty_external_slot_span(
 }
 
 pub(crate) fn remembered_dirty_page_count() -> usize {
-    DIRTY_OLD_PAGES.with(|old| {
-        let old = old.borrow();
-        EXTERNAL_DIRTY_SLOT_PAGES.with(|external| {
-            let external = external.borrow();
-            old.len() + external.keys().filter(|page| !old.contains(page)).count()
-        })
-    })
+    EXTERNAL_DIRTY_SLOT_PAGES.with(|external| external.borrow().len())
 }

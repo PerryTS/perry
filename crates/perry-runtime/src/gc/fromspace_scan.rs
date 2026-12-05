@@ -576,7 +576,14 @@ pub(super) fn run_fromspace_scan(snapshot: &super::RememberedDirtySnapshot) {
         return;
     }
     SNAPSHOT_PAGES.with(|c| {
-        *c.borrow_mut() = snapshot.dirty_old_pages.iter().copied().collect();
+        let _ = snapshot;
+        *c.borrow_mut() = {
+            let mut pages = crate::fast_hash::new_ptr_hash_set();
+            crate::gc::barrier::for_each_remembered_slot(|slot| {
+                pages.insert(crate::arena::generation_page_for_addr(slot as usize));
+            });
+            pages
+        };
     });
     let report = scan_heap_for_fromspace_refs();
     if report.missing_rewrites > 0 || report.dangling > 0 {

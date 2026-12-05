@@ -433,7 +433,7 @@ pub(crate) unsafe fn finish_array_dense_move_layout(
 
     if moved_count != 0 && moved_src != moved_dst.cast_const() && !pointer_free {
         let copied_bytes = moved_count * std::mem::size_of::<u64>();
-        if !crate::gc::relocate_moved_old_object_dirty_pages(
+        if !crate::gc::relocate_moved_old_object_remembered_slots(
             arr as usize,
             moved_src as usize,
             moved_dst as usize,

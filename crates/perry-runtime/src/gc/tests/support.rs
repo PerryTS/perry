@@ -187,6 +187,9 @@ pub(super) fn complete_budgeted_gc_cycle() -> JsGcStepResult {
 /// to a known-empty state.
 pub(super) fn reset_remembered_set() {
     remembered_set_clear();
+    // Recorded old slots persist across `remembered_set_clear` (it empties the
+    // owner form only); a fixture that starts from nothing drops them too.
+    crate::arena::remembered_clear_all();
     // The old-page index describes retained heap objects, not roots. Clearing
     // it strands old key-list children when a second fixture collects.
 }
@@ -881,10 +884,42 @@ pub(super) unsafe fn assert_string_bytes(ptr: *const crate::StringHeader, expect
     assert_eq!(bytes, expected);
 }
 
-pub(super) fn old_page_dirty_for(page: usize) -> bool {
-    crate::arena::old_page_meta_for_tests(page)
-        .map(|meta| meta.dirty)
-        .unwrap_or(false)
+/// Pages holding a recorded old slot, sorted. The remembered set is per
+/// word; page-granular fixtures ask which pages its recorded slots touch.
+pub(super) fn recorded_old_slot_pages() -> Vec<usize> {
+    let mut cursor = crate::arena::RememberedSlotCursor::new();
+    let mut pages = Vec::new();
+    while let Some(slot) = cursor.next() {
+        pages.push(crate::arena::generation_page_for_addr(slot));
+    }
+    pages.sort_unstable();
+    pages.dedup();
+    pages
+}
+
+/// Pages the remembered set covers: a recorded slot (bit) or an owner entry
+/// (`EXTERNAL_DIRTY_SLOT_PAGES`, e.g. the opaque barrier's parent span).
+pub(super) fn remembered_coverage_pages() -> Vec<usize> {
+    let mut pages = recorded_old_slot_pages();
+    EXTERNAL_DIRTY_SLOT_PAGES
+        .with(|s| pages.extend(s.borrow().keys().copied()));
+    pages.sort_unstable();
+    pages.dedup();
+    pages
+}
+
+pub(super) fn remembered_coverage_page_count() -> usize {
+    remembered_coverage_pages().len()
+}
+
+/// Is `page` covered by a recorded slot or an owner entry?
+pub(super) fn old_page_has_recorded_slot(page: usize) -> bool {
+    remembered_coverage_pages().contains(&page)
+}
+
+/// Drop the recorded slots of one page (a fixture premise: nothing covers it).
+pub(super) fn clear_recorded_slots_on_page(page: usize) {
+    crate::arena::remembered_range_clear(page << 12, crate::arena::GENERATION_PAGE_SIZE);
 }
 
 pub(super) extern "C" fn test_no_capture_singleton_func(

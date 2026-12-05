@@ -272,13 +272,6 @@ fn every_page_object_reader_expands_promoted_runs() {
              two-blocks-share-a-page case the two populations are disjoint and \
              expansion unions them — the register_old_object_pages argument",
         ),
-        (
-            "next",
-            "OldArenaPageObjectCursor::next. `new` expands every page it will \
-             step, and the budgeted stepping window marks without promoting, \
-             so no run can appear mid-walk — the same window argument #7624 \
-             makes for the deferral buffer, and `next` already debug-asserts it",
-        ),
     ];
 
     let src = super::tests_page_meta_audit::source();

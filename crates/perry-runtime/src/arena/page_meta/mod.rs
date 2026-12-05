@@ -216,18 +216,6 @@ pub(crate) struct OldPageMeta {
     pub(crate) dead_object_count: usize,
     pub(crate) pinned_bytes: usize,
     pub(crate) pinned_object_count: usize,
-    pub(crate) dirty_slots: usize,
-    /// Epoch stamp for `dirty_slots` (#6181). `dirty_slots` is a per-cycle
-    /// count that used to be zeroed for every old page at the start of each
-    /// GC cycle by `old_pages_begin_gc_cycle` — an O(number of old pages)
-    /// walk on every minor whose cost grows with old-gen size. Instead of
-    /// the eager reset, each page records the epoch its `dirty_slots` was
-    /// last stamped in; the cycle-start "reset" is now a single O(1) bump of
-    /// the thread-local `OLD_GEN_PAGE_DIRTY_EPOCH`, and a page whose stamp is
-    /// stale reads as zero (`effective_dirty_slots`). Mirrors the
-    /// generation-counter lazy-invalidation pattern in `native_arena.rs`.
-    pub(crate) dirty_slots_epoch: u64,
-    pub(crate) dirty: bool,
     pub(crate) evacuation_eligible: bool,
 }
 
@@ -245,8 +233,6 @@ pub(crate) struct OldPageSummary {
     pub(crate) live_object_count: usize,
     pub(crate) dead_object_count: usize,
     pub(crate) pinned_object_count: usize,
-    pub(crate) dirty_pages: usize,
-    pub(crate) dirty_slots: usize,
     pub(crate) fragmented_pages: usize,
     pub(crate) evacuation_eligible_pages: usize,
 }
@@ -291,12 +277,6 @@ crate::perry_thread_local! {
     pub(crate) static OLD_GEN_RECLAIM_POOLED_BYTES: Cell<usize> = const { Cell::new(0) };
     pub(crate) static OLD_GEN_RECLAIM_RETURNED_BYTES: Cell<usize> = const { Cell::new(0) };
 
-    /// Monotonic per-cycle epoch for old-page `dirty_slots` (#6181). Bumped
-    /// once per GC cycle by `old_pages_begin_gc_cycle` instead of walking every
-    /// old page to zero its `dirty_slots`. Starts at 1 so a freshly allocated
-    /// page (stamp 0, see `StoredPageMeta::default`) reads as having no
-    /// dirty slots. `u64` never wraps in practice (one bump per collection).
-    static OLD_GEN_PAGE_DIRTY_EPOCH: Cell<u64> = const { Cell::new(1) };
 }
 
 #[cfg(test)]
@@ -326,11 +306,6 @@ fn hot_page_generation_cache() -> *mut PageGenerationCacheSet {
 fn hot_page_generations() -> &'static RefCell<PageGenerationMap> {
     // SAFETY: as above, paired with `page_generations_hot_addr`.
     unsafe { &*(crate::tls_hot::hot().page_generations as *const RefCell<PageGenerationMap>) }
-}
-
-#[inline]
-fn old_gen_page_dirty_epoch() -> u64 {
-    OLD_GEN_PAGE_DIRTY_EPOCH.with(|epoch| epoch.get())
 }
 
 #[inline]
@@ -395,10 +370,6 @@ pub(crate) fn unregister_old_block_pages(pages: &[usize]) {
             }
         });
     }
-    // #7187 Phase B: the other place a page's dirty stamp stops existing — the
-    // metadata entry itself is gone. A cached page whose metadata was dropped
-    // is no longer a complete recording, so drop the cache.
-    crate::gc::dirty_page_cache_invalidate();
 }
 
 /// A block's page span is already known: retire canonical chunks without
@@ -419,7 +390,6 @@ pub(crate) fn unregister_old_block_range(first: usize, last: usize) {
             }
         });
     }
-    crate::gc::dirty_page_cache_invalidate();
 }
 
 #[inline]
@@ -1575,12 +1545,6 @@ pub(crate) fn old_pages_begin_gc_cycle() {
     // budgeted), so every collection begins with a complete page-objects index
     // and an EMPTY deferral buffer.
     flush_deferred_old_page_registrations();
-    // #6181: the per-page `dirty_slots` reset used to iterate every old page
-    // here (O(old pages) on every minor, growing with old-gen size). It is now
-    // a single epoch bump — a page whose `dirty_slots_epoch` predates the new
-    // epoch reads as zero via `effective_dirty_slots`, and the scan re-stamps
-    // it on first touch this cycle (`old_page_account_dirty_slot`).
-    OLD_GEN_PAGE_DIRTY_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     OLD_GEN_RECLAIM_REUSABLE_BYTES.with(|bytes| bytes.set(0));
     OLD_GEN_RECLAIM_POOLED_BYTES.with(|bytes| bytes.set(0));
     OLD_GEN_RECLAIM_RETURNED_BYTES.with(|bytes| bytes.set(0));
@@ -1662,39 +1626,6 @@ pub(crate) fn old_page_account_became_never_move(header_addr: usize, total_size:
     });
 }
 
-pub(crate) fn old_page_account_dirty_slot(slot_addr: usize) {
-    if slot_addr == 0 {
-        return;
-    }
-    old_page_account_dirty_slots(generation_page_for_addr(slot_addr), 1);
-}
-
-/// Batched form of [`old_page_account_dirty_slot`] for a run of `count` slots
-/// already known to lie on `page`.
-///
-/// The dirty scan walks contiguous, ascending slot ranges, so ~512 consecutive
-/// slots share one 4 KiB page. Per-slot this was one hash-map probe each; the
-/// counter it maintains is per-page, so the run can be folded into a single
-/// probe. Same epoch semantics as the per-slot form — the first run seen this
-/// cycle re-stamps and starts the count over, later runs on the same page
-/// accumulate (#6181).
-pub(crate) fn old_page_account_dirty_slots(page: usize, count: usize) {
-    if count == 0 {
-        return;
-    }
-    let current_epoch = old_gen_page_dirty_epoch();
-    OLD_GEN_PAGE_META.with(|meta| {
-        if let Some(page_meta) = meta.borrow_mut().get_mut(&page) {
-            if page_meta.dirty_slots_epoch == current_epoch {
-                page_meta.dirty_slots = page_meta.dirty_slots.saturating_add(count);
-            } else {
-                page_meta.dirty_slots_epoch = current_epoch;
-                page_meta.dirty_slots = count;
-            }
-        }
-    });
-}
-
 mod summary;
 pub(crate) use summary::old_page_summary;
 
@@ -1704,12 +1635,11 @@ pub(crate) fn old_page_meta_snapshot() -> Vec<OldPageMeta> {
     // #7624 READER (`OLD_GEN_PAGE_META`): this one drives real policy —
     // `gc/oldgen_defrag.rs` selects evacuation pages from it.
     flush_deferred_old_page_registrations();
-    let current_epoch = old_gen_page_dirty_epoch();
     OLD_GEN_PAGE_META.with(|meta| {
         let mut snapshot = meta
             .borrow()
             .iter()
-            .map(|(page, page_meta)| page_meta.snapshot(page, current_epoch))
+            .map(|(page, page_meta)| page_meta.snapshot(page))
             .collect::<Vec<_>>();
         crate::cold_sort::sort_by_u64_key(&mut snapshot, |page_meta| page_meta.page_base as u64);
         snapshot
@@ -1869,62 +1799,6 @@ pub(crate) fn old_arena_headers_on_pages(
     headers
 }
 
-pub(crate) struct OldArenaPageObjectCursor {
-    pages: Vec<usize>,
-    page_cursor: usize,
-    header_cursor: usize,
-}
-
-impl OldArenaPageObjectCursor {
-    pub(crate) fn new(pages: &crate::fast_hash::PtrHashSet<usize>) -> Self {
-        // #7624 READER: same obligation as `old_arena_walk_objects_on_pages`.
-        // The cursor is stepped incrementally by the budgeted cycle, which
-        // marks but never allocates into old-gen, so nothing can accumulate
-        // between `new` and the last `next`; `next` debug-asserts that rather
-        // than paying a thread-local check per object.
-        flush_deferred_old_page_registrations();
-        // RUN READER: same obligation, same window — the stepping window
-        // promotes nothing, so expanding every page's run once here covers
-        // every `next`.
-        materialize_promoted_page_runs(pages.iter().copied());
-        Self {
-            pages: pages.iter().copied().collect(),
-            page_cursor: 0,
-            header_cursor: 0,
-        }
-    }
-
-    pub(crate) fn next(&mut self) -> Option<usize> {
-        // #7624: `new` flushed; the stepping window must not re-dirty the
-        // buffer, or this reader would be walking a stale index. Debug-only so
-        // the per-object read costs nothing in a shipped collector.
-        debug_assert!(
-            DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow().is_empty()),
-            "an old-gen birth happened while a page-object cursor was stepping; \
-             this reader is now walking a stale index (#7624)"
-        );
-        loop {
-            let page = *self.pages.get(self.page_cursor)?;
-            let header = OLD_GEN_PAGE_OBJECTS.with(|index| {
-                index
-                    .borrow()
-                    .get(&page)
-                    .and_then(|headers| headers.get(page, self.header_cursor))
-            });
-            if let Some(header) = header {
-                self.header_cursor += 1;
-                return Some(header);
-            }
-            self.page_cursor += 1;
-            self.header_cursor = 0;
-        }
-    }
-
-    pub(crate) fn is_done(&self) -> bool {
-        self.page_cursor >= self.pages.len()
-    }
-}
-
 pub(crate) fn old_arena_page_index_remove_object(header_addr: usize, total_size: usize) {
     if header_addr == 0 || total_size == 0 {
         return;
@@ -1956,8 +1830,6 @@ pub(crate) fn old_arena_page_index_remove_object(header_addr: usize, total_size:
 
 #[path = "dirty.rs"]
 mod dirty;
-pub(crate) use dirty::old_page_clear_dirty;
-pub(crate) use dirty::old_page_mark_dirty;
 pub(crate) use dirty::page_meta_census;
 
 #[cfg(test)]
@@ -1982,11 +1854,10 @@ pub(crate) fn old_page_meta_for_tests(page: usize) -> Option<OldPageMeta> {
     // so a test that allocates and then inspects a page sees what eager
     // registration would have left.
     flush_deferred_old_page_registrations();
-    let current_epoch = old_gen_page_dirty_epoch();
     OLD_GEN_PAGE_META.with(|meta| {
         meta.borrow()
             .get(&page)
             .copied()
-            .map(|page_meta| page_meta.snapshot(page, current_epoch))
+            .map(|page_meta| page_meta.snapshot(page))
     })
 }

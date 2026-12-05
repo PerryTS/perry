@@ -154,7 +154,14 @@ pub(in crate::gc) fn note_minor_remembered_parents(snapshot: &RememberedDirtySna
     let parents = (snapshot.external_dirty_entries.is_empty()
         && snapshot.fallback_headers.is_empty())
     .then(|| RememberedParents {
-        dirty_old_pages: snapshot.dirty_old_pages.clone(),
+        // The pages of the recorded slots, before the minor consumes them.
+        dirty_old_pages: {
+            let mut pages = crate::fast_hash::new_ptr_hash_set();
+            crate::gc::barrier::for_each_remembered_slot(|slot| {
+                pages.insert(crate::arena::generation_page_for_addr(slot as usize));
+            });
+            pages
+        },
     });
     MINOR_REMEMBERED_PARENTS.with(|p| *p.borrow_mut() = parents);
 }
