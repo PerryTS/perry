@@ -62,7 +62,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_ON2_INFO = crate::nod
                                 when(local(4), nullish, { yield(local(0)); });
                                 when(local(4), non_nullish, { yield(local(4)); });
                             });
-                            calls(local(3), this = this, args = [string("newListener"), arg(0), local(5)]);
+                            calls(local(3), this = this, args = [str("newListener"), arg(0), local(5)]);
                             yield(field(this, _events));
                         });
                     });
@@ -146,7 +146,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_ON2_INFO = crate::nod
                                     get_once(field(local(4), length));
                                     calls(native("Error"), this = prim(undefined), args = [prim(str)]);
                                     bind(returned(0));
-                                    stores(string("MaxListenersExceededWarning") -> field(local(14), name));
+                                    stores(str("MaxListenersExceededWarning") -> field(local(14), name));
                                     stores(this -> field(local(14), emitter));
                                     stores(arg(0) -> field(local(14), type));
                                     stores(local(13) -> field(local(14), count));
@@ -190,7 +190,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_LISTENER2_INF
                                 when(local(4), nullish, { yield(local(0)); });
                                 when(local(4), non_nullish, { yield(local(4)); });
                             });
-                            calls(local(3), this = this, args = [string("newListener"), arg(0), local(5)]);
+                            calls(local(3), this = this, args = [str("newListener"), arg(0), local(5)]);
                             yield(field(this, _events));
                         });
                     });
@@ -274,7 +274,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_LISTENER2_INF
                                     get_once(field(local(4), length));
                                     calls(native("Error"), this = prim(undefined), args = [prim(str)]);
                                     bind(returned(0));
-                                    stores(string("MaxListenersExceededWarning") -> field(local(14), name));
+                                    stores(str("MaxListenersExceededWarning") -> field(local(14), name));
                                     stores(this -> field(local(14), emitter));
                                     stores(arg(0) -> field(local(14), type));
                                     stores(local(13) -> field(local(14), count));
