@@ -15,7 +15,7 @@ use perry_hir::realm_manifest::{RealmEntry, RealmKind, RealmOwnValue as V};
 /// host `I.prototype` declaration born at a site of this unit (a birth, a
 /// `fresh`, `new I(..)`), not a host singleton (an interface object, a
 /// namespace: `host::effects::singleton_parent`) nor a marker.
-fn instance_proto(m: &Model, t: Tok) -> Option<&'static RealmEntry> {
+pub(super) fn instance_proto(m: &Model, t: Tok) -> Option<&'static RealmEntry> {
     let h = super::current()?;
     if m.is_marker(t) {
         return None;
@@ -100,4 +100,6 @@ pub(crate) fn own_values(m: &mut Model, t: Tok, dst: NodeId) {
         }
         at = p.proto.and_then(|q| h.entry(q));
     }
+    // A legacy platform object's indexed and enumerable named properties.
+    super::legacy::own_values(m, t, dst);
 }

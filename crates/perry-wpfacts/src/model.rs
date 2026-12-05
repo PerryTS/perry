@@ -2842,6 +2842,9 @@ pub struct Model {
     /// only (DECISIONS 150): it revokes no other object's key.
     pub top_reshaped_keys: crate::pts::FxHashSet<Atom>,
     pub top_reshaped_any: bool,
+    /// HOSTINDEX: named reads of host instances the declared prototype
+    /// chain hides (instance, key, destination; `host::legacy`).
+    pub host_named_hidden: Vec<(Tok, Atom, NodeId)>,
     /// Templates and classes some instance of which escaped (`inst_escaped`)
     /// or met a delete, defineProperty or `with` (`inst_lose`): for a
     /// class, an instance of it or of a subclass, or a receiver of it.

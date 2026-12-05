@@ -34,6 +34,10 @@ pub struct HostTable {
     /// Some interface object declares its [[Construct]] (`HostConstruct`):
     /// a `super()` can make a program class instance a platform object.
     pub(crate) constructs: bool,
+    /// The legacy platform objects' indexed and named properties
+    /// (`host::legacy`), by the `I.prototype` of the `I.instance` that
+    /// declares them, sorted.
+    pub(crate) legacy: Vec<super::legacy::Legacy>,
 }
 
 /// Instances a provider creates without a program call (§1.4.3): one
@@ -57,7 +61,7 @@ impl std::fmt::Debug for HostTable {
     }
 }
 
-fn leak(s: String) -> &'static str {
+pub(super) fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
@@ -99,6 +103,7 @@ impl HostTable {
         let mut births = Vec::new();
         let mut relations = Vec::new();
         let mut constructs = false;
+        let mut legacy = Vec::new();
         for s in surfaces {
             for o in &s.objects {
                 let name = leak(o.name.clone());
@@ -122,6 +127,7 @@ impl HostTable {
                     entries.push(construct_entry(name, c));
                     constructs = true;
                 }
+                legacy.extend(super::legacy::Legacy::build(o, &mut entries));
             }
             let holder = leak(format!("{}:%Global%", s.provider));
             for g in &s.globals {
@@ -194,6 +200,7 @@ impl HostTable {
             }
         });
         entries.sort_by(|a, b| a.name.cmp(b.name));
+        legacy.sort_by(|a, b| a.proto.cmp(b.proto));
         HostTable {
             entries,
             global,
@@ -201,6 +208,7 @@ impl HostTable {
             births,
             relations,
             constructs,
+            legacy,
         }
     }
 
@@ -226,6 +234,15 @@ impl HostTable {
 
     pub(crate) fn relation(&self, name: &str) -> Option<&Relation> {
         self.relations.iter().find(|r| r.name == name)
+    }
+
+    /// The indexed and named properties the `I.instance` of prototype
+    /// `proto` (`I.prototype`) declares.
+    pub(crate) fn legacy(&'static self, proto: &str) -> Option<&'static super::legacy::Legacy> {
+        self.legacy
+            .binary_search_by_key(&proto, |l| l.proto)
+            .ok()
+            .map(|i| &self.legacy[i])
     }
 }
 

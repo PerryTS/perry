@@ -470,6 +470,7 @@ impl Model {
                 }
             }
         }
+        crate::host::legacy::replay_hidden(self);
     }
 
     /// The template of object `t` and its classes up the chain (for a

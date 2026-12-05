@@ -27,6 +27,8 @@ impl Model {
                     } else if builtins::global_object(self, t) && !self.unit_mode {
                         self.delete_global_key(t, key);
                     } else {
+                        // HOSTINDEX: a legacy platform object's named deleter.
+                        crate::host::legacy::delete(self, t, Some(key));
                         self.mark_hard(t, Hard::E7Delete, reason);
                     }
                 }
@@ -46,6 +48,10 @@ impl Model {
                     // runs it there (`FnContract::param_defines`).
                     if kind == Hard::E5DefineProperty && self.is_marker(t) {
                         self.note_marker_define(t, None, false);
+                    }
+                    // HOSTINDEX: a computed delete may name a supported name.
+                    if kind == Hard::E7Delete && t != TOP {
+                        crate::host::legacy::delete(self, t, None);
                     }
                     self.mark_hard(t, kind, reason);
                 }

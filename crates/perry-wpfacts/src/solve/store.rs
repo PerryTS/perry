@@ -676,6 +676,7 @@ impl Model {
         // (`Model::rest_elem_node`), or a store under one constant index
         // (`Cons::StoreIndexed`): an element store, into index slot `i` of
         // a rest array.
+        let given = key;
         let slot = match key {
             Key::Named(a) => self.index_slot_atom(a),
             _ => None,
@@ -703,6 +704,14 @@ impl Model {
             (None, None) => key,
         };
         let slot = slot.filter(|_| self.is_index_exact(t));
+        // HOSTINDEX: [[Set]] on a legacy platform object that is the
+        // receiver runs its indexed or named setter (WebIDL §3.9.3).
+        if self.store_recv.is_none_or(|r| r == t)
+            && !self.own_define_site(site)
+            && crate::host::legacy::store(self, t, given, src)
+        {
+            return;
+        }
         // A class private field: what its class's code stores (`private_field`);
         // on an object of this unit, its own field too.
         if let Key::Named(a) = key {

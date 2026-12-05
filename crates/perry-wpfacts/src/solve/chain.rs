@@ -228,6 +228,18 @@ impl Model {
             }
             return;
         }
+        // HOSTINDEX: a legacy platform object on the chain answers from its
+        // indexed and named properties first (OrdinaryGet calls its
+        // [[GetOwnProperty]], WebIDL §3.9.1); its own chain follows.
+        match act {
+            ChainAct::Load(dst, _) => crate::host::legacy::load(self, p, key, dst),
+            ChainAct::Call(call) => {
+                let n = self.node_l("host-legacy-chain");
+                crate::host::legacy::load(self, p, key, n);
+                self.bind_via(n, call, origin);
+            }
+            ChainAct::Store(..) | ChainAct::Lookup { .. } => {}
+        }
         for x in self.class_id_holders(origin, p) {
             self.accessor_hit(origin, x, key, act);
         }
