@@ -32,6 +32,7 @@ mod builtin_resolver;
 pub(crate) use buffer_statics::{buffer_static_call, folded_static as buffer_folded_static, BufferStatic};
 pub(crate) use builtin_resolver::builtin_resolver_result;
 mod namespace_members;
+mod native_parent_realm;
 mod native_protocol;
 pub(crate) mod object_statics;
 mod reflect_statics;

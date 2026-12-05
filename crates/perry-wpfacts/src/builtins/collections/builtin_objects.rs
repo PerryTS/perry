@@ -641,8 +641,8 @@ pub(in crate::builtins) fn bobj_method(
 /// `js_finreg_unregister`, the bodies the prototype methods call too): what
 /// the realm declares of the prototype method of that name, when it does
 /// (`FinalizationRegistry.prototype.register` keeps the held value in
-/// `[[held]]`); else the fold's own operands are its whole model
-/// (`WeakRef.prototype.deref`: the `#target` load).
+/// `[[held]]`, `WeakRef.prototype.deref` reads `[[target]]` or gives
+/// `undefined`); else the fold's own operands are its whole model.
 pub(crate) fn name_fold_own(m: &mut Model, t: Tok, brand: &str, key: Key, call: CallId) {
     let Key::Named(a) = key else { return };
     let n = m.atoms[a as usize].to_string();

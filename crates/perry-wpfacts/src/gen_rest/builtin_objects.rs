@@ -50,17 +50,21 @@ impl<'a> Gen<'a> {
         let mi = fx.module;
         match e {
             // ------------------------------------------- builtin objects
+            // ECMA-262 26.1.1.1: the WeakRef keeps its target in
+            // [[WeakRefTarget]], the slot the realm declarations of the
+            // constructor (reached as a value) and of
+            // `WeakRef.prototype.deref` name (`islot(.., target)`).
             Expr::WeakRefNew(x) => {
                 let v = self.expr(fx, x);
                 let (t, n) = self.bobj(mi, "WeakRef");
-                let a = self.m.atom("#target");
+                let a = crate::builtins::internal_atom(&mut self.m, "target");
                 let f = self.m.field(t, a);
                 self.m.edge(v, f);
                 n
             }
             Expr::WeakRefDeref(x) => {
                 let r = self.expr(fx, x);
-                let a = self.m.atom("#target");
+                let a = crate::builtins::internal_atom(&mut self.m, "target");
                 let out = self.load(r, Key::Named(a));
                 self.m.add_prim(out, prim::UNDEF);
                 self.name_fold_call(r, "WeakRef", "deref", vec![], out);

@@ -2597,7 +2597,7 @@ pub(super) fn native_method(
             }
         }
         (_, "toString") => ret_prim(m, call, prim::STR),
-        _ => unknown_method(m, call, &format!("argument of native {native}.{name}")),
+        _ => super::native_parent_realm::method(m, np, native, origin, name, call),
     }
 }
 

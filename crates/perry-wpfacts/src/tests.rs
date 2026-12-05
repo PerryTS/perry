@@ -123,6 +123,7 @@ mod creq1;
 mod clsenv1;
 mod clsanon1;
 mod finreg1;
+mod weakref1;
 mod als1;
 mod procon1;
 mod procon2;
