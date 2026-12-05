@@ -1743,10 +1743,15 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 m.edge(u, dst);
                 m.add_prim(dst, prim::UNDEF | prim::NULL);
             }
-            // The loader's resolver, a function the realm does not declare.
+            // The loader's resolver: the closure `make_require` installs,
+            // declared at its body (`%RequireResolve%`, with its own
+            // `paths`). A call of it runs that declaration, whatever `this`.
             Some("resolve") => {
-                let bf = builtin_fn(m, "require.resolve");
-                m.add_tok(dst, bf);
+                let identity = super::effects::native_value("%RequireResolve%")
+                    .expect("perry-runtime declares require.resolve at its body")
+                    .name;
+                let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                m.add_tok(dst, f);
             }
             _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
             _ if require_coercion_member(m, t, key, dst) => {}
