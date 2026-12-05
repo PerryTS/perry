@@ -758,14 +758,22 @@ pub(super) fn set_env_pin_for_test(pin: u8) -> TenuringSurvivalsTestGuard {
 /// total that includes the young generation is a fixed point from-space can
 /// never cross, and scavenging stops entirely (measured on #7592: 0 copying
 /// minors at 200k records, the nursery never evacuated). Old-gen is outside
-/// the young generation, so no self-reference. Reclaimable pressure (in-use
-/// minus free-list holes, #7437) rather than raw in-use, so dead-but-swept
-/// old bytes do not inflate Eden.
+/// the young generation, so no self-reference.
+///
+/// The term reads the old bytes KNOWN live ([`tenured_live_bytes`]), not
+/// old-gen occupancy: occupancy counts what minors promoted without measuring
+/// it, so after a live-to-churn flip every blind promotion of garbage raised
+/// the cap and the next one was larger (gcstress `fragment`: 124 -> 385 MB).
 pub(super) fn scavenge_nursery_cap_effective_bytes() -> usize {
-    scavenge_nursery_cap_from(
-        ladder_nursery_cap_bytes(),
-        old_gen_reclaimable_pressure_bytes(),
-    )
+    scavenge_nursery_cap_from(ladder_nursery_cap_bytes(), tenured_live_bytes())
+}
+
+/// The tenured live set the cap is proportional to: old bytes live after the
+/// last full, raised by every traced minor that measured the young generation
+/// retaining. A retaining program therefore keeps #7592's proportional cap
+/// before its first full; bytes no trace has vouched for never count.
+fn tenured_live_bytes() -> usize {
+    super::policy::old_gen_live_after_full_bytes()
 }
 
 /// The ladder half of the cap on its own: the configured base times the
@@ -1279,9 +1287,9 @@ pub(super) fn retune_after_scavenge(
 /// followed cohort, so its phase, and every startup move, is EK's.
 fn retune_nursery_cap_scale(eden_live_bytes: usize, first_round_live_bytes: usize) {
     let scale = NURSERY_CAP_SCALE.with(TriggerInput::get);
-    let old_reclaimable = old_gen_reclaimable_pressure_bytes();
+    let tenured_live = tenured_live_bytes();
     let cap_at =
-        |scale: u8| scavenge_nursery_cap_from(ladder_nursery_cap_bytes_at(scale), old_reclaimable);
+        |scale: u8| scavenge_nursery_cap_from(ladder_nursery_cap_bytes_at(scale), tenured_live);
     let cap = cap_at(scale);
     // Called before `retune_after_scavenge` replaces it, so this is still the
     // cohort `first_round_live_bytes` follows.
@@ -1637,12 +1645,9 @@ pub(super) fn retune_fixed_cost_scale(
     }
     let floor = FIXED_COST_SCALE.with(TriggerInput::get);
     let influx = NURSERY_CAP_SCALE.with(TriggerInput::get);
-    let old_reclaimable = old_gen_reclaimable_pressure_bytes();
+    let tenured_live = tenured_live_bytes();
     let cap_at = |scale: u8| {
-        scavenge_nursery_cap_from(
-            ladder_nursery_cap_bytes_at(scale.max(influx)),
-            old_reclaimable,
-        )
+        scavenge_nursery_cap_from(ladder_nursery_cap_bytes_at(scale.max(influx)), tenured_live)
     };
     // This reading's share, in parts per million, predicted at the cap of
     // `scale`.
