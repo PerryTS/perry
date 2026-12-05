@@ -1410,6 +1410,11 @@ impl Run {
             // is the one `new URLSearchParams()` makes (constructors.rs),
             // with its modelled members (WHATWG URL 6.2).
             Cow::Borrowed("URLSearchParams.prototype") => "URLSearchParams",
+            // A URL object the realm makes (`url.pathToFileURL`:
+            // url/node_compat.rs `href::new_url_object`) is the one
+            // `new URL(href)` makes (constructors.rs), with its modelled
+            // members (WHATWG URL 6.1). `PERRY_FACTS_URLFRESH=0`: off.
+            Cow::Borrowed("URL.prototype") if url_fresh_on() => "URL",
             Cow::Borrowed(p) => {
                 own = true;
                 p
@@ -2510,4 +2515,10 @@ fn slot_text(s: &RealmSlot) -> String {
         };
     }
     out
+}
+
+/// Switch of the URL mapping in `fresh`: `PERRY_FACTS_URLFRESH=0` off.
+fn url_fresh_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_URLFRESH").as_deref() != Ok("0"))
 }

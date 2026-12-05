@@ -183,6 +183,7 @@ mod setproto_noseed;
 mod sym_key_chain;
 mod ee_init;
 mod worker_value;
+mod url_fresh;
 mod for_in_key_read_enumerable;
 mod for_in_key_store;
 mod for_in_keys;
