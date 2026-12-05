@@ -124,6 +124,23 @@ impl Model {
         }
         self.add_tokens_s(n, Tokens::Slice(toks), prim, strs);
     }
+
+    /// `add_s` with the Symbol identities `syms` for a Symbol in `prim`
+    /// (`Node::syms`, rule SYM-ID): a copy of another node's value, or a
+    /// Symbol expression's own identity.
+    #[track_caller]
+    #[inline(always)]
+    pub(crate) fn add_sy(&mut self, n: NodeId, toks: &[Tok], prim: u16, strs: StrSet, syms: StrSet) {
+        #[cfg(test)]
+        if self.packet_emit(crate::summary::packet::Emission::Seed(
+            n,
+            toks.to_vec(),
+            prim,
+        )) {
+            return;
+        }
+        self.add_tokens_v(n, Tokens::Slice(toks), prim, strs, syms);
+    }
     /// Past one of the precise solve's deterministic bounds: work, nodes or
     /// points-to entries. Each selects the finite fallback (the owner of the
     /// graph regenerates it), instead of a program without facts.
@@ -173,8 +190,22 @@ impl Model {
         self.add_tokens_s(n, toks, prim, STRS_TOP);
     }
 
+    /// A Symbol that is no copy of another node's has no known identity
+    /// (`Node::syms`).
     #[track_caller]
     fn add_tokens_s(&mut self, n: NodeId, toks: Tokens<'_>, prim: u16, strs: StrSet) {
+        self.add_tokens_v(n, toks, prim, strs, STRS_TOP);
+    }
+
+    #[track_caller]
+    pub(super) fn add_tokens_v(
+        &mut self,
+        n: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+        strs: StrSet,
+        syms: StrSet,
+    ) {
         if self.ft_check.is_some() {
             self.filter_check(n, toks);
         }
@@ -385,6 +416,11 @@ impl Model {
             } else {
                 changed |= self.join_strs(n, strs);
             }
+        }
+        // Rule SYM-ID: a Symbol brings its identities (none known: any).
+        if prim & prim::SYMBOL != 0 {
+            let syms = if syms == STRS_NONE { STRS_TOP } else { syms };
+            changed |= self.join_syms(n, syms);
         }
         let node = &mut self.nodes[n as usize];
         if changed && !node.in_wl {

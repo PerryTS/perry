@@ -1352,6 +1352,13 @@ impl Cons {
         )
     }
 
+    /// Rule SYM-ID: the rule reads its host's Symbol identities
+    /// (`Node::syms`): a computed key's rules and the narrowing copies that
+    /// pass them on. It re-runs when only they grow.
+    pub fn carries_syms(&self) -> bool {
+        self.carries_strs() || matches!(self, Cons::IdxKeyCall { .. })
+    }
+
     /// The rule delivers Numbers of its host with the host's interval
     /// (`model::range`): it re-runs when only that interval grows, so the
     /// interval it delivered keeps covering the host's.

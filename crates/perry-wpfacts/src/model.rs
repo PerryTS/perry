@@ -1723,6 +1723,14 @@ pub struct Node {
     pub strs: StrSet,
     /// `strs` grew since the node was last popped.
     pub dstrs: bool,
+    /// Rule SYM-ID (DECISIONS 243 (6)): the identities of the Symbols the
+    /// node may hold (`StrSet` of symbol key atoms: `@@__perry_wk_<name>`,
+    /// `@@__perry_sf_<s>`, `@@__perry_sy_<site>`): `STRS_NONE` without a
+    /// Symbol, `STRS_TOP` for a Symbol of unknown identity. Nonzero exactly
+    /// when `prim` has `prim::SYMBOL`. It only grows.
+    pub syms: StrSet,
+    /// `syms` grew since the node was last popped.
+    pub dsyms: bool,
     pub succ: Vec<NodeId>,
     pub cons: Vec<Cons>,
     pub in_wl: bool,
@@ -4445,7 +4453,7 @@ mod key_shape;
 #[path = "model/operations.rs"]
 mod operations;
 pub use key_shape::KeyShape;
-pub(crate) use key_shape::SF_PREFIX;
+pub(crate) use key_shape::{SF_PREFIX, SY_PREFIX};
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the

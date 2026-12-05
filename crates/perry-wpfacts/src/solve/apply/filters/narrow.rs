@@ -66,7 +66,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -87,7 +87,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -196,7 +196,7 @@ impl Model {
                     // host's interval, its strings the host's constants.
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim & !strip, strs);
+                    self.add_sy(dst, &[], prim & !strip, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -212,7 +212,7 @@ impl Model {
                 if prim & mask != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim & mask, strs);
+                    self.add_sy(dst, &[], prim & mask, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -265,7 +265,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -300,7 +300,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -320,7 +320,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -333,7 +333,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
