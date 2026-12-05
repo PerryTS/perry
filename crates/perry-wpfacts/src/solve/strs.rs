@@ -449,14 +449,20 @@ impl Model {
     /// with `length` the own names (20.1.2.10). Born at run time
     /// (`run_born`).
     pub(crate) fn string_own_key_strs(&mut self, length: bool) -> StrSet {
-        let e = !ascii_mask("0123456789");
-        let mut v = vec![self.excl_atom(e, "").expect("a non-empty exclusion")];
+        let mut v = vec![self.string_index_atom()];
         if length {
             v.push(self.atom("length"));
         }
         v.sort_unstable();
         let set = self.str_set(&v);
         self.run_born(set)
+    }
+
+    /// Rule STR-KEYS: a String's index names as one entry, "a String
+    /// holding no ASCII character but a digit" (`string_own_key_strs`).
+    pub(crate) fn string_index_atom(&mut self) -> Atom {
+        let e = !ascii_mask("0123456789");
+        self.excl_atom(e, "").expect("a non-empty exclusion")
     }
 
     /// Rules EK-ARRAY, EK-ENTRY: the names a Number key spells (7.1.19 ToPropertyKey

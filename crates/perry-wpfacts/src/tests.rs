@@ -299,6 +299,7 @@ mod own_helper_guard;
 mod own_key_shadow;
 mod own_keys_loop;
 mod string_own_keys;
+mod forin_array_keys;
 mod apply_positions;
 mod own_length;
 mod own_prop_trap;

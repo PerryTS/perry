@@ -33,9 +33,132 @@ impl Model {
             self.for_in_named.push((call, ft, t, list));
             return;
         }
-        if self.for_in_key_runs(call, ft, &keys, list == KeyList::OwnNames).is_some() {
+        if self
+            .for_in_runs_of(call, ft, &keys, list == KeyList::OwnNames)
+            .is_some()
+        {
             self.for_in_runs.push((call, ft, t, list));
         }
+    }
+
+    /// Rule FORIN-KEYS (c): the runs of body `ft` for `keys`. A run per key
+    /// binds one property name (`key_nodes`: `o[k]` in it reads, stores and
+    /// defines that one key), so only a name gets one; an entry (a set of
+    /// names, rule M3: an Array's element keys, a String's indices) joins
+    /// the shared named run (`for_in_named_run`), whose key holds it as a
+    /// String set (`o[k]` there reads the keys it spells, rule EXCL-KEY).
+    /// As `for_in_key_runs`: `None` when the body ran with every key, else
+    /// whether a run was new.
+    fn for_in_runs_of(&mut self, call: CallId, ft: Tok, keys: &[Atom], refl: bool) -> Option<bool> {
+        let (entries, names): (Vec<Atom>, Vec<Atom>) =
+            keys.iter().partition(|&&a| self.atom_is_mark(a));
+        let named = !entries.is_empty() && self.for_in_named_run(call, ft, &entries);
+        self.for_in_key_runs(call, ft, &names, refl)
+            .map(|made| made | named)
+    }
+
+    /// Rule FORIN-KEYS (a): body `ft` iterates a primitive of kinds `p`
+    /// (no `null` / `undefined`: they run no iteration, ECMA-262 14.7.5.6
+    /// step 6.a). The loop walks ToObject of it (14.7.5.6 step 6.b): a
+    /// String wrapper's enumerable own keys are its indices (10.4.3.3
+    /// [[OwnPropertyKeys]], 10.4.3.1 StringGetOwnProperty: {[[Enumerable]]:
+    /// true}; `length` is not enumerable, but is an own name, 20.1.2.10),
+    /// the index entry of rule STR-KEYS; a Number, Boolean, BigInt or Symbol
+    /// wrapper has no own property (21.1.3, 20.3.3, 21.2.3, 20.4.3:
+    /// OrdinaryCreateFromConstructor with an internal slot only). A for-in
+    /// (14.7.5.9 EnumerateObjectProperties) also visits the wrapper's chain,
+    /// its intrinsic prototype then `%Object.prototype%`, none of whose
+    /// built-in members is enumerable (clause 18); a key the program wrote
+    /// there (`builtin_chain_written`) is not known: every key. Looked at
+    /// again in `settle_for_in` (`for_in_prims`).
+    pub(crate) fn for_in_prim(&mut self, call: CallId, ft: Tok, list: KeyList, p: u16) {
+        if !self.prim_keys_known(p, list) {
+            return self.for_in_every_key(call, ft, list == KeyList::OwnNames);
+        }
+        if list == KeyList::ForIn && self.for_in_prims_seen.insert((call, ft, p)) {
+            self.for_in_prims.push((call, ft, p));
+        }
+        if p & prim::STR != 0 {
+            let mut keys = vec![self.string_index_atom()];
+            if list == KeyList::OwnNames {
+                keys.push(self.atom("length"));
+            }
+            self.for_in_named_run(call, ft, &keys);
+        }
+    }
+
+    /// Rule FORIN-KEYS (a): are the keys a loop of `list` over a primitive
+    /// of kinds `p` visits known: kinds the rule describes, and for a
+    /// for-in no key the program wrote on their wrappers' chains.
+    fn prim_keys_known(&self, p: u16, list: KeyList) -> bool {
+        use crate::model::BuiltinNs as B;
+        if self.forin_arr_sabotage
+            || p & !(prim::STR | prim::NUM | prim::BOOL | prim::BIGINT | prim::SYMBOL) != 0
+        {
+            return false;
+        }
+        if list != KeyList::ForIn {
+            return true;
+        }
+        let ns: Vec<B> = [
+            (prim::STR, B::String),
+            (prim::NUM, B::Number),
+            (prim::BOOL, B::Boolean),
+            (prim::BIGINT, B::BigInt),
+            (prim::SYMBOL, B::Symbol),
+        ]
+        .into_iter()
+        .filter(|&(bit, _)| p & bit != 0)
+        .map(|(_, ns)| ns)
+        .collect();
+        !self.builtin_chain_written(&ns)
+    }
+
+    /// Rule FORIN-KEYS: may the chain of a value whose intrinsic prototype
+    /// is one of builtins `ns` hold a key the program wrote: a write
+    /// (`native_writes`: a store, an accessor, E5/E6/E7, a reach into
+    /// unmodeled code, another unit's write) on `%Object.prototype%` (where
+    /// every write through a builtin prototype value is also recorded,
+    /// `Model::native_proto_alias`) or on that prototype's own token.
+    fn builtin_chain_written(&self, ns: &[crate::model::BuiltinNs]) -> bool {
+        self.native_writes
+            .keys()
+            .any(|&(w, _)| match &self.toks[w as usize] {
+                TokKind::ObjectProto => true,
+                TokKind::NativeProto(_, Some(n)) => ns.contains(n),
+                _ => false,
+            })
+    }
+
+    /// Rule FORIN-KEYS (b), with EK-ARRAY: the keys a for-in over Array
+    /// `t` visits: its own enumerable keys (its element keys, the
+    /// Number-key names `number_key_atoms`, and the names the program
+    /// wrote on it, `array_enum_names`, rule EK-ENTRY's `unlisted_entries`),
+    /// then its chain's: `%Array.prototype%` and `%Object.prototype%` hold
+    /// no enumerable built-in member (clause 18), so only a key the program
+    /// wrote there, which `builtin_chain_written` rules out. `None` when its
+    /// own keys are not known or its chain may hold another object (a
+    /// prototype the program gave it).
+    fn array_for_in_keys(&mut self, t: Tok) -> Option<Vec<Atom>> {
+        if self.forin_arr_sabotage
+            || !self.own_props_modelled(t)
+            || self.builtin_chain_written(&[crate::model::BuiltinNs::Array])
+        {
+            return None;
+        }
+        let born_chain = self.proto_node.get(&t).is_none_or(|&pn| {
+            let nd = &self.nodes[pn as usize];
+            nd.prim == 0 && nd.pts.to_sorted().iter().all(|&p| self.collapsed_end(t, p))
+        });
+        if !born_chain {
+            return None;
+        }
+        let mut keys = self.array_enum_names(t)?;
+        keys.extend(self.unlisted_entries(t)?);
+        keys.extend(self.number_key_atoms());
+        keys.sort_unstable();
+        keys.dedup();
+        Some(keys)
     }
 
     /// The runs of body `ft` for `keys`, made on first use. `None`: the body
@@ -161,8 +284,9 @@ impl Model {
     /// A for-of over `Object.keys(o)` or `Object.getOwnPropertyNames(o)`
     /// (`KeyList`) visits the keys rule EK or PK lists for `t`, the same
     /// constants `Cons::OwnKeys` / `Cons::OwnNames` give its array.
-    fn for_in_keys(&self, f: FnIdx, t: Tok, list: KeyList) -> Option<Vec<Atom>> {
+    fn for_in_keys(&mut self, f: FnIdx, t: Tok, list: KeyList) -> Option<Vec<Atom>> {
         let keys = match list {
+            KeyList::ForIn if t != TOP && self.array_literal(t) => self.array_for_in_keys(t)?,
             KeyList::ForIn => self.enum_keys(t)?,
             KeyList::OwnKeys if t != TOP && self.own_props_modelled(t) => {
                 self.own_enum_keys(t, true)?
@@ -654,7 +778,7 @@ impl Model {
                     more = true;
                 }
                 Some(keys) => {
-                    more |= self.for_in_key_runs(call, ft, &keys, list == KeyList::OwnNames)
+                    more |= self.for_in_runs_of(call, ft, &keys, list == KeyList::OwnNames)
                         != Some(false)
                 }
             }
@@ -675,6 +799,13 @@ impl Model {
                     more = true;
                 }
                 Some(keys) => more |= self.for_in_named_run(call, ft, &keys),
+            }
+        }
+        // Rule FORIN-KEYS (a): the primitives a for-in walked, the same way.
+        for (call, ft, p) in self.for_in_prims.clone() {
+            if !self.for_in_any.contains(&(call, ft)) && !self.prim_keys_known(p, KeyList::ForIn) {
+                self.for_in_every_key(call, ft, false);
+                more = true;
             }
         }
         // Rule EK: the keys `Cons::OwnKeys` gave, the same way.
