@@ -182,8 +182,12 @@ pub fn native_parent_ctor_named(m: &mut Model, name: &str, call: CallId, inst: T
     for k in native_parent_keys(name) {
         let a = m.atom(k);
         let v = m.node_l("native-key");
-        if k.starts_with('_') {
-            // EventEmitter bookkeeping: runtime objects/numbers.
+        if *k == "_events" {
+            // node's `EventEmitter.init` (runtime `init_event_emitter_state`)
+            // always gives the instance its own map, a runtime object.
+            m.add_top(v, |_| "EventEmitter bookkeeping field".into());
+        } else if k.starts_with('_') {
+            // EventEmitter bookkeeping: runtime numbers.
             m.add_prim(v, prim::NUM | prim::UNDEF);
             m.add_top(v, |_| "EventEmitter bookkeeping field".into());
         } else {
@@ -2588,7 +2592,7 @@ pub(super) fn native_method(
         _ => true,
     };
     if native == "EventEmitter"
-        && event_emitter_method(m, origin, ThisArg::Tok(origin), event_may_be_error, name, call)
+        && event_emitter_method(m, origin, ThisArg::Tok(origin), event_may_be_error, true, name, call)
     {
         return;
     }
@@ -2800,146 +2804,13 @@ fn chain_writes(
 /// The event name of emitter call `call` when it is one string constant.
 /// A spread view keeps the source event when its first argument is fixed.
 /// Other solver-made calls may join arguments from multiple callers.
-fn event_literal(m: &Model, call: CallId) -> Option<Atom> {
+pub(super) fn event_literal(m: &Model, call: CallId) -> Option<Atom> {
     let source = m.spread_view_source.get(&call).copied().unwrap_or(call);
     let c = &m.calls[source as usize];
     if c.spread.is_empty() || c.first_arg_fixed {
         m.call_lit.get(&source).copied()
     } else {
         None
-    }
-}
-
-/// Rule EE-ADD: node's `_addListener(target, type, listener, prepend)`
-/// (lib/events.js) on the `_events` map a program may hold, as the runtime
-/// runs it (node_stream_event_emitter.rs `add_stream_listener_for_event_with_options`,
-/// `add_listener_fast`): `events = target._events`; a defined
-/// `events.newListener` emits `newListener` on the target first;
-/// `existing = events[type]`; `undefined`: `events[type] = listener` and
-/// `++target._eventsCount`; a function: `events[type] = [existing,
-/// listener]` (prepend: `[listener, existing]`); any other value is a list:
-/// `existing.push(listener)` (prepend: `unshift`), which runs the list's
-/// own method. Then the leak check reads `_getMaxListeners(target)`
-/// (`target._maxListeners`) and the list's `length` and `warned`, and may
-/// set `warned`. Every step is the program's own Get, Set or method call
-/// on the program's map and list (`Cons::Load`, `Cons::Store`,
-/// `Cons::MCall`): a program Array kept there grows by the call it runs.
-/// The map is a value of `_events` that `Cons::EventsPart` admits
-/// (`events_part::MAP`): never ⊤, which is the runtime-born map an
-/// emitter's constructor sets (`native_parent_ctor_named`) or an escaped
-/// value, so an EventEmitter subclass gets no new step. A `once` wrapper
-/// stands as its listener, as in `rawListeners` here.
-fn program_events_add(m: &mut Model, origin: Tok, call: CallId, prepend: bool) {
-    let c = m.calls[call as usize].clone();
-    let Some(&listener) = c.arg(1) else {
-        return;
-    };
-    // The runtime's own [[Set]]s, at no program store site.
-    let site = m.anon_post_site("EventEmitter registration (_addListener)");
-    let region = c.region;
-    let named = |m: &mut Model, k: &str| Key::Named(m.atom(k));
-    let target = m.node_l("ee-target");
-    m.add_tok(target, origin);
-    let raw = m.node_l("ee-events-read");
-    let k = named(m, "_events");
-    m.cons(target, Cons::Load { key: k, dst: raw });
-    let events = m.node_l("ee-events");
-    m.cons(raw, Cons::EventsPart { part: events_part::MAP, dst: events });
-    // `events.newListener !== undefined`: `target.emit("newListener", type, listener)`.
-    let nl = m.node_l("ee-new-listener");
-    let k = named(m, "newListener");
-    m.cons(events, Cons::Load { key: k, dst: nl });
-    let announce = m.node_l("ee-announce");
-    m.cons(nl, Cons::Guard { test: guard::NOT_UNDEF, from: target, dst: announce });
-    let meta = m.node_l("ee-meta-event");
-    let a = m.atom("newListener");
-    let strs = m.str_set(&[a]);
-    m.add_s(meta, &[], prim::STR, strs);
-    let ty = match c.arg(0) {
-        Some(&t) => t,
-        None => {
-            let t = m.node_l("ee-type");
-            m.add_prim(t, prim::UNDEF);
-            t
-        }
-    };
-    let method_call = |m: &mut Model, disc: u32, recv: NodeId, key: Key, args: Vec<NodeId>| {
-        let ret = m.node_l("ee-step-ret");
-        let call2 = m.calls.len() as CallId;
-        m.chain_call(
-            call,
-            disc,
-            recv,
-            CallSite {
-                ordered_spreads: Vec::new(),
-                first_arg_fixed: false,
-                spread_pos: None,
-                this: ThisArg::Node(recv),
-                args,
-                spread: Vec::new(),
-                ret,
-                site: call2,
-                region,
-                fwd_of: None,
-            },
-            move |m, tg, c2| m.cons(tg, Cons::MCall { key, call: c2 }),
-        );
-    };
-    let emit = named(m, "emit");
-    method_call(m, 1, announce, emit, vec![meta, ty, listener]);
-    // `existing = events[type]`.
-    let key = match event_literal(m, call) {
-        Some(a) => Key::Named(a),
-        None => Key::Any(0),
-    };
-    let existing = m.node_l("ee-existing");
-    m.cons(events, Cons::Load { key, dst: existing });
-    // `undefined`: `events[type] = listener; ++target._eventsCount`.
-    let first = m.node_l("ee-first");
-    m.cons(existing, Cons::Guard { test: guard::UNDEF, from: listener, dst: first });
-    m.cons(events, Cons::Store { key, src: first, site, region });
-    let count = m.node_l("ee-count");
-    let k = named(m, "_eventsCount");
-    m.cons(target, Cons::Load { key: k, dst: count });
-    let one = m.node_l("ee-count-one");
-    m.add_prim(one, prim::NUM);
-    let counted = m.node_l("ee-count-new");
-    m.cons(existing, Cons::Guard { test: guard::UNDEF, from: one, dst: counted });
-    m.cons(target, Cons::Store { key: k, src: counted, site, region });
-    // A function: the pair, stored under `type`.
-    let func = m.node_l("ee-existing-fn");
-    m.cons(existing, Cons::EventsPart { part: events_part::FN, dst: func });
-    let pair = site_tmpl(m, call, "Array");
-    let elems = m.field_any(pair);
-    m.edge(func, elems);
-    m.edge(listener, elems);
-    let pair_node = m.node_l("ee-pair");
-    m.add_tok(pair_node, pair);
-    let paired = m.node_l("ee-paired");
-    m.cons(func, Cons::Guard { test: guard::TRUTHY, from: pair_node, dst: paired });
-    m.cons(events, Cons::Store { key, src: paired, site, region });
-    // A list: its own `push` / `unshift`.
-    let list = m.node_l("ee-existing-list");
-    m.cons(existing, Cons::EventsPart { part: events_part::LIST, dst: list });
-    let grow = named(m, if prepend { "unshift" } else { "push" });
-    method_call(m, 2, list, grow, vec![listener]);
-    // The leak check: `_getMaxListeners(target)`, then the list's
-    // `length` and `warned`, and `existing.warned = true`.
-    let max = m.node_l("ee-max");
-    let k = named(m, "_maxListeners");
-    m.cons(target, Cons::Load { key: k, dst: max });
-    let checked = m.node_l("ee-checked");
-    m.edge(list, checked);
-    m.edge(paired, checked);
-    let yes = m.node_l("ee-warned-true");
-    m.add_prim(yes, prim::BOOL);
-    for (k, store) in [("length", false), ("warned", true)] {
-        let k = named(m, k);
-        let read = m.node_l("ee-check-read");
-        m.cons(checked, Cons::Load { key: k, dst: read });
-        if store {
-            m.cons(checked, Cons::Store { key: k, src: yes, site, region });
-        }
     }
 }
 
@@ -2980,11 +2851,16 @@ fn event_listeners(m: &mut Model, origin: Tok, call: CallId, register: bool) -> 
 /// the arguments after the event name, a removal or the max-listeners setter returns the
 /// emitter, a count is a Number, a listener list is an Array of the kept
 /// listeners (event names are property keys). `false`: no method of the contract.
+/// `events_map`: the emitter keeps node's `_events` map (an EventEmitter;
+/// not the process object, whose listeners are the runtime's own registry,
+/// os_process_emitter.rs `PROCESS_EMITTER`): the steps on a program map
+/// run (`program_events`), and `once` stores node's wrapper.
 pub(crate) fn event_emitter_method(
     m: &mut Model,
     origin: Tok,
     listener_this: ThisArg,
     event_may_be_error: bool,
+    events_map: bool,
     name: &str,
     call: CallId,
 ) -> bool {
@@ -2992,10 +2868,18 @@ pub(crate) fn event_emitter_method(
     match name {
         "on" | "addListener" | "once" | "prependListener" | "prependOnceListener" => {
             if let Some(&f) = c.arg(1) {
+                // Rule EE-ONCE: a once registration keeps node's wrapper.
+                let stored = if events_map && name.contains("nce") {
+                    program_events::once_wrapper(m, origin, call)
+                } else {
+                    f
+                };
                 let fl = event_listeners(m, origin, call, true);
-                m.edge(f, fl);
+                m.edge(stored, fl);
+                if events_map {
+                    program_events::program_events_add(m, origin, call, name.starts_with("prepend"), stored);
+                }
             }
-            program_events_add(m, origin, call, name.starts_with("prepend"));
             ret_tok(m, call, origin);
         }
         "emit" => {
@@ -3013,6 +2897,9 @@ pub(crate) fn event_emitter_method(
                     let key = m.elem_key();
                     m.cons(s, Cons::Load { key, dst: thrown });
                 }
+            }
+            if events_map {
+                program_events::program_events_emit(m, origin, call, listener_this.clone(), event_may_be_error);
             }
             let fl = event_listeners(m, origin, call, false);
             let ret = m.node_l("emit-ret");
@@ -3037,10 +2924,34 @@ pub(crate) fn event_emitter_method(
             );
             ret_prim(m, call, prim::BOOL);
         }
-        "off" | "removeListener" | "removeAllListeners" | "setMaxListeners" => {
+        "off" | "removeListener" => {
+            if let (true, Some(&f)) = (events_map, c.arg(1)) {
+                let target = m.node_l("ee-target");
+                m.add_tok(target, origin);
+                let key = match event_literal(m, call) {
+                    Some(a) => Key::Named(a),
+                    None => Key::Any(0),
+                };
+                let ty = match c.arg(0) {
+                    Some(&t) => t,
+                    None => {
+                        let t = m.node_l("ee-type");
+                        m.add_prim(t, prim::UNDEF);
+                        t
+                    }
+                };
+                program_events::program_events_remove(m, target, call, key, ty, f);
+            }
             ret_tok(m, call, origin)
         }
-        "listenerCount" | "getMaxListeners" => ret_prim(m, call, prim::NUM),
+        "removeAllListeners" | "setMaxListeners" => ret_tok(m, call, origin),
+        "listenerCount" => {
+            if events_map {
+                program_events::program_events_count(m, origin, call);
+            }
+            ret_prim(m, call, prim::NUM)
+        }
+        "getMaxListeners" => ret_prim(m, call, prim::NUM),
         "listeners" | "rawListeners" | "eventNames" => {
             let arr = site_tmpl(m, call, "Array");
             let fa = m.field_any(arr);
@@ -3054,6 +2965,9 @@ pub(crate) fn event_emitter_method(
             } else {
                 let fl = event_listeners(m, origin, call, false);
                 m.edge(fl, fa);
+                if events_map {
+                    program_events::program_events_listeners(m, origin, call, name == "listeners", fl, fa);
+                }
             }
             ret_tok(m, call, arr);
         }

@@ -190,7 +190,8 @@ fn process_emitter(m: &mut Model, name: &str, call: CallId, event_may_be_error: 
         }
     }
     let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
-    native_protocol::event_emitter_method(m, p, ThisArg::Undef, event_may_be_error, name, call)
+    // Its listeners are the runtime's registry (`PROCESS_EMITTER`), no `_events`.
+    native_protocol::event_emitter_method(m, p, ThisArg::Undef, event_may_be_error, false, name, call)
 }
 
 /// The declaration of what a call of the process object's own method `name`

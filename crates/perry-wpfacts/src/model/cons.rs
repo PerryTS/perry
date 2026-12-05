@@ -417,6 +417,7 @@ pub enum Cons {
     /// `typeof` is "function" (`builtins::surely_callable`, a callable
     /// Proxy). `events_part::LIST`: of `events[type]`, the other objects.
     /// ⊤ and markers pass `FN` and `LIST`. Per token (monotone).
+    /// `events_part::PRIM`: the primitives of `_events` alone (rule EE-NEW).
     EventsPart { part: u8, dst: NodeId },
     /// Rule SPREAD-POS: the tokens of a call's spread node other than the
     /// call's own `spread-args` List (template `tm`, `SpreadPosArgs`): what

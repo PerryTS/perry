@@ -140,6 +140,7 @@ mod procon10;
 mod cryptornd1;
 mod eeproto1;
 mod eefacts1;
+mod eefacts2;
 mod inherits1;
 mod dynamic_import_options;
 mod e20g2_self_store;

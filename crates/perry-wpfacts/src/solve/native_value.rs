@@ -16,7 +16,7 @@ impl Model {
     pub(super) fn per_receiver_callee(&self, t: Tok) -> bool {
         matches!(
             self.toks[t as usize],
-            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_))
+            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_) | Native::OnceWrapper(_))
         )
     }
 
@@ -33,6 +33,13 @@ impl Model {
             }
             TokKind::BuiltinFn(Native::StackFrameMethod(i)) => {
                 builtins::stack_frame_result(self, call, i);
+                return true;
+            }
+            // Rule EE-ONCE: once per call, whatever the receiver.
+            TokKind::BuiltinFn(Native::OnceWrapper(i)) => {
+                if self.bind_done.insert((call, t, u32::MAX - 11)) {
+                    self.with_native(call, |m, c| builtins::once_wrapper_call(m, c, i));
+                }
                 return true;
             }
             _ => {}

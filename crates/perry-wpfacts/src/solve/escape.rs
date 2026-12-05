@@ -1545,6 +1545,33 @@ impl Model {
             // Proxy (`proxy_escape`), once, at its first escape (`up`: a
             // contract escape upgraded to writer code adds nothing more).
             TokKind::Proxy(p) if !up => self.proxy_escape(p, reason),
+            // Rule EE-ONCE: unknown code may call a once wrapper with
+            // unknown arguments (its removal step and the listener's call,
+            // `builtins::once_wrapper_call`); what it returns escapes.
+            TokKind::BuiltinFn(Native::OnceWrapper(_)) if wr => {
+                let ret = self.node_l("top-once-ret");
+                let args_n = self.node_l("top-once-args");
+                self.add_top(args_n, |m| {
+                    format!("once wrapper args from unknown code: {}", m.reasons[reason as usize])
+                });
+                self.add_prim(args_n, prim::ALL);
+                let call = self.calls.len() as CallId;
+                self.calls.push(CallSite {
+                    ordered_spreads: Vec::new(),
+                    first_arg_fixed: false,
+                    spread_pos: None,
+                    this: ThisArg::Undef,
+                    args: vec![args_n; 8],
+                    spread: vec![],
+                    ret,
+                    site: 0,
+                    region: self.esc_raise,
+                    fwd_of: None,
+                });
+                self.why_mint(call, Some(t), reason);
+                self.call_tok(call, t, None);
+                self.sink_node(ret, reason);
+            }
             TokKind::Bound(b) => {
                 let (target, bthis, bargs) = self.bound[b as usize].clone();
                 let spread = self.bound_list_spread.get(&b).copied();

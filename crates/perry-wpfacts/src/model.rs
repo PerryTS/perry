@@ -103,6 +103,16 @@ pub const TOP: Tok = 0;
 /// The context of a template's own token (`TokKind::Obj`).
 pub const NO_CTX: CallId = u32::MAX;
 
+/// Rule EE-ONCE: what a once wrapper captured (perry-runtime `once_wrap`:
+/// target, type, listener) and the event key its registrations named.
+#[derive(Clone, Debug)]
+pub struct OnceWrap {
+    pub target: NodeId,
+    pub ty: NodeId,
+    pub listener: NodeId,
+    pub key: Key,
+}
+
 /// The parts `Cons::EventsPart` keeps (rule EE-ADD).
 pub mod events_part {
     /// The `_events` maps of the program: objects and markers, no ⊤.
@@ -111,6 +121,12 @@ pub mod events_part {
     pub const FN: u8 = 1;
     /// Of `events[type]`: the other objects (a list); ⊤ and markers.
     pub const LIST: u8 = 2;
+    /// Of `_events`: its primitives only, no token (rule EE-NEW).
+    pub const PRIM: u8 = 3;
+    /// Of an emitter: the objects of the program (a fact unit's template)
+    /// and markers, whose `_events` the program may leave unset (rule EE-NEW);
+    /// no ⊤, no realm-born object (the runtime always gave it a map).
+    pub const OWNER: u8 = 4;
 }
 
 /// Primitive kind bits carried next to the object tokens of a node.
@@ -431,6 +447,9 @@ pub enum Native {
     StackGetter(CallId),
     /// Permanent closure, indexed by its body in the derived frame table.
     StackFrameMethod(usize),
+    /// Rule EE-ONCE: a once wrapper (node `_onceWrap`), index into
+    /// `Model::once_wraps`.
+    OnceWrapper(u32),
     /// `holder`: for a closure native whose declaration reads its own
     /// internal slots (`islot(callee, self)`), the object whose
     /// declaration installed this value (one value per holder, as the
@@ -3216,6 +3235,10 @@ pub struct Model {
     pub bound_literal_guards: std::collections::BTreeMap<(CallId, Tok), Option<Vec<usize>>>,
     pub bound_spread_reads: FxHashMap<(NodeId, u32), NodeId>,
     pub bound_list_spread: FxHashMap<u32, NodeId>,
+    /// Rule EE-ONCE: the parts of each once wrapper (`Native::OnceWrapper`),
+    /// one per registration site (`once_wrap_index`).
+    pub once_wraps: Vec<OnceWrap>,
+    pub once_wrap_index: FxHashMap<CallId, u32>,
     /// A spread source node -> the one node holding its elements
     /// (`Model::spread_elems_of`).
     pub spread_elems: FxHashMap<NodeId, NodeId>,
