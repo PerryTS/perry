@@ -1064,7 +1064,13 @@ pub(crate) fn install_atomics_namespace_members(ns_obj: *mut ObjectHeader) {
         ),
         (
             "wait",
-            crate::fn_info!(#[realm(Atomics.wait)] export crate::atomics::js_atomics_wait, 4; with_declared(4), with_flags(crate::closure::FN_BUILTIN)),
+            // js_atomics_wait: the view is checked without program code (an
+            // Int32Array or BigInt64Array on a shared buffer, else a
+            // TypeError); index, expected and timeout are converted to
+            // numbers (ToIndex, ToNumber / ToBigInt: an object argument's
+            // valueOf / toString / @@toPrimitive run); the result is "ok",
+            // "not-equal" or "timed-out".
+            crate::fn_info!(#[realm(Atomics.wait, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); coerce(arg(3), ToPrimitive); stores(fresh); returns(prim(str)) })] export crate::atomics::js_atomics_wait, 4; with_declared(4), with_flags(crate::closure::FN_BUILTIN)),
             4,
         ),
         (
