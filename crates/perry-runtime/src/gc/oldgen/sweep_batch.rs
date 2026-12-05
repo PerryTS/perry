@@ -63,9 +63,7 @@ impl PendingOldUnregister {
                 self.expanded_pages = pages;
             }
         }
-        (*header).obj_type = 0;
-        (*header).gc_flags = 0;
-        (*header)._reserved = 0;
+        super::retire_dead_old_arena_header(header, total_size);
         self.dead.push((header as usize, total_size));
         if self.dead.len() >= FLUSH_AT {
             self.flush();

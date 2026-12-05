@@ -769,6 +769,24 @@ pub(crate) unsafe fn finalize_dead_arena_payload(
 
 pub(super) unsafe fn invalidate_dead_old_arena_header(header: *mut GcHeader, total_size: usize) {
     crate::arena::unregister_old_object_pages(header as usize, total_size);
+    retire_dead_old_arena_header(header, total_size);
+}
+
+/// The one place a dead old arena object becomes a hole: its header stops
+/// parsing as an object and its words stop being slots, so their remembered
+/// bits go with it. A bit left behind names a word nothing rewrites any more:
+/// the next minor would follow whatever young address it last held, into
+/// memory the nursery has since reused. Every sweep path that frees an old
+/// object (the per-object sweep above, the batched full sweep
+/// `PendingOldUnregister::defer`) retires it here.
+pub(super) unsafe fn retire_dead_old_arena_header(header: *mut GcHeader, total_size: usize) {
+    #[cfg(test)]
+    let clear = !crate::arena::sabotage::skipping(crate::arena::sabotage::DEATH);
+    #[cfg(not(test))]
+    let clear = true;
+    if clear {
+        crate::arena::remembered_range_clear(header as usize, total_size);
+    }
     (*header).obj_type = 0;
     (*header).gc_flags = 0;
     (*header)._reserved = 0;
