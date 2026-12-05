@@ -1603,3 +1603,50 @@ fn readable_reinitialization_fills_an_incoming_message_hook() {
     js_node_stream_readable_subclass_init(req.get_nanbox_f64(), opts.get_nanbox_f64());
     assert_eq!(own_read().map(f64::to_bits), Some(cb.get_nanbox_u64()));
 }
+
+/// node's `_addListener`: a function plus a listener make the pair carrying
+/// `list[kEmitting] = 0`; a third listener grows that list, which keeps it.
+#[test]
+fn listener_pair_carries_the_emitting_key_and_grows_in_place() {
+    crate::gc::initialize_runtime_fixture();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let emitter = scope.root_nanbox_f64(js_event_emitter_object_new(undef));
+    let event = scope.root_nanbox_f64(string_value("x"));
+    let listener = || {
+        scope.root_nanbox_f64(box_pointer(js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast()))
+    };
+    let (a, b, c) = (listener(), listener(), listener());
+    let register = |l: f64| {
+        js_node_stream_method_on(
+            raw_ptr_from_value(emitter.get_nanbox_f64()) as i64,
+            event.get_nanbox_f64(),
+            l,
+        );
+    };
+    let list = || {
+        let events = crate::runtime_state_key!(b"_events").read_value(emitter.get_nanbox_f64());
+        crate::runtime_state_key::read_computed(events, event.get_nanbox_f64())
+    };
+    let k_emitting = || {
+        crate::object::runtime_layouts::runtime_symbol_value(
+            &crate::object::runtime_layouts::NP_SYMBOL_K_EMITTING,
+        )
+    };
+    register(a.get_nanbox_f64());
+    assert_eq!(list().to_bits(), a.get_nanbox_u64());
+    register(b.get_nanbox_f64());
+    let pair = list();
+    assert_eq!(crate::array::js_array_is_array(pair).to_bits(), TAG_TRUE);
+    let arr = raw_ptr_from_value(pair) as *const crate::array::ArrayHeader;
+    assert_eq!(crate::array::js_array_length(arr), 2);
+    assert_eq!(crate::array::js_array_get_f64(arr, 0).to_bits(), a.get_nanbox_u64());
+    assert_eq!(crate::array::js_array_get_f64(arr, 1).to_bits(), b.get_nanbox_u64());
+    assert_eq!(crate::runtime_state_key::read_computed(pair, k_emitting()), 0.0);
+    register(c.get_nanbox_f64());
+    let grown = list();
+    let arr = raw_ptr_from_value(grown) as *const crate::array::ArrayHeader;
+    assert_eq!(crate::array::js_array_length(arr), 3);
+    assert_eq!(crate::array::js_array_get_f64(arr, 2).to_bits(), c.get_nanbox_u64());
+    assert_eq!(crate::runtime_state_key::read_computed(grown, k_emitting()), 0.0);
+}
