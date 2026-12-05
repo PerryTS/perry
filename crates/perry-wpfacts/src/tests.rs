@@ -2031,3 +2031,4 @@ mod host_report_listener;
 mod fs_callbacks;
 mod require_resolve_decl;
 mod fs_sync_fd_decl;
+mod atomics_wait_decl;
