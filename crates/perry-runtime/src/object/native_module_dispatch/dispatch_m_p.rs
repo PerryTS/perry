@@ -468,8 +468,6 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
     } else {
         std::slice::from_raw_parts(args_ptr, args_len)
     };
-    let path_join_value =
-        |win32: bool| -> f64 { str_to_f64(crate::path::path_join_args(path_args, win32)) };
     let path_resolve_value =
         |win32: bool| -> f64 { str_to_f64(crate::path::path_resolve_args(path_args, win32)) };
     let path_basename_value =
@@ -527,7 +525,7 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
             require_path_str_ptr(0),
         )),
         ("path.win32", "resolve") => path_resolve_value(true),
-        ("path.win32", "join") => path_join_value(true),
+        ("path.win32", "join") => str_to_f64(crate::path::path_win32_join_args(path_args)),
         ("path.win32", "relative") => str_to_f64(crate::path::js_path_win32_relative(
             require_path_str_ptr(0),
             require_path_str_ptr(1),
@@ -558,7 +556,7 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
             require_path_str_ptr(0),
         )),
         ("path.posix", "resolve") => path_resolve_value(false),
-        ("path.posix", "join") => path_join_value(false),
+        ("path.posix", "join") => str_to_f64(crate::path::path_posix_join_args(path_args)),
         ("path.posix", "relative") => str_to_f64(crate::path::js_path_posix_relative(
             require_path_str_ptr(0),
             require_path_str_ptr(1),
