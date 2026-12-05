@@ -21,6 +21,8 @@ pub(super) fn f64_const(val: f64) -> Instruction<'static> {
 }
 
 // NaN-boxing constants (must match perry-runtime and wasm_runtime.js)
+pub(super) const SPECIAL_TAG: u32 = 0x7FFC;
+pub(super) const INT32_TAG: u32 = 0x7FFE;
 pub(super) const STRING_TAG: u64 = 0x7FFF;
 pub(super) const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 pub(super) const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;

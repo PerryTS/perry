@@ -181,9 +181,8 @@ impl<'a> FuncEmitCtx<'a> {
                 else_branch,
             } => {
                 // Convert to i32 boolean via is_truthy
-                self.emit_frame_begin(func, 1);
-                self.emit_store_arg(func, 0, condition);
-                self.emit_memcall_i32(func, "is_truthy", 1);
+                self.emit_expr(func, condition);
+                func.instruction(&Instruction::Call(self.emitter.inline_ops.is_truthy));
                 func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
                 self.block_depth += 1;
                 for s in then_branch {
@@ -226,9 +225,8 @@ impl<'a> FuncEmitCtx<'a> {
                     false
                 };
 
-                self.emit_frame_begin(func, 1);
-                self.emit_store_arg(func, 0, condition);
-                self.emit_memcall_i32(func, "is_truthy", 1);
+                self.emit_expr(func, condition);
+                func.instruction(&Instruction::Call(self.emitter.inline_ops.is_truthy));
                 func.instruction(&Instruction::I32Eqz);
                 func.instruction(&Instruction::BrIf(1)); // break to outer block
 
@@ -278,9 +276,8 @@ impl<'a> FuncEmitCtx<'a> {
                     self.emit_stmt(func, s, in_returning_func);
                 }
 
-                self.emit_frame_begin(func, 1);
-                self.emit_store_arg(func, 0, condition);
-                self.emit_memcall_i32(func, "is_truthy", 1);
+                self.emit_expr(func, condition);
+                func.instruction(&Instruction::Call(self.emitter.inline_ops.is_truthy));
                 func.instruction(&Instruction::BrIf(0)); // loop back if truthy
 
                 self.block_depth -= 1;
@@ -366,9 +363,8 @@ impl<'a> FuncEmitCtx<'a> {
                 // block_depth is now the loop's depth; Br(0) here restarts the loop.
 
                 if let Some(cond) = condition {
-                    self.emit_frame_begin(func, 1);
-                    self.emit_store_arg(func, 0, cond);
-                    self.emit_memcall_i32(func, "is_truthy", 1);
+                    self.emit_expr(func, cond);
+                    func.instruction(&Instruction::Call(self.emitter.inline_ops.is_truthy));
                     func.instruction(&Instruction::I32Eqz);
                     // loop is directly inside block, so break is always 1 level up
                     func.instruction(&Instruction::BrIf(1));
@@ -540,10 +536,9 @@ impl<'a> FuncEmitCtx<'a> {
                 for case in cases {
                     if let Some(test) = &case.test {
                         // case <test>:
-                        self.emit_frame_begin(func, 2);
-                        self.emit_store_arg(func, 0, discriminant);
-                        self.emit_store_arg(func, 1, test);
-                        self.emit_memcall_i32(func, "js_strict_eq", 2);
+                        self.emit_expr(func, discriminant);
+                        self.emit_expr(func, test);
+                        func.instruction(&Instruction::Call(self.emitter.inline_ops.js_strict_eq));
                         func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
                         self.block_depth += 1;
                         for s in &case.body {

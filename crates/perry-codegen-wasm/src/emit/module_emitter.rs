@@ -24,6 +24,8 @@ pub(super) struct WasmModuleEmitter {
     pub(super) num_imports: u32,
     /// Runtime import indices
     pub(super) rt: Option<RuntimeImports>,
+    /// Internal Wasm helper function indices for NaN-box predicates and dynamic `+`
+    pub(super) inline_ops: InlineOps,
     /// Global variable mapping: GlobalId → wasm global index
     pub(super) global_map: BTreeMap<GlobalId, u32>,
     pub(super) num_globals: u32,
@@ -164,6 +166,7 @@ impl WasmModuleEmitter {
             func_to_table_idx: BTreeMap::new(),
             num_imports: 0,
             rt: None,
+            inline_ops: InlineOps::default(),
             global_map: BTreeMap::new(),
             num_globals: 0,
             module_let_globals: BTreeMap::new(),

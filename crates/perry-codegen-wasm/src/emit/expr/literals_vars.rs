@@ -194,11 +194,10 @@ impl<'a> FuncEmitCtx<'a> {
             } => {
                 match op {
                     BinaryOp::Add => {
-                        // Use js_add for dynamic dispatch (handles string+number etc.)
-                        self.emit_frame_begin(func, 2);
-                        self.emit_store_arg(func, 0, left);
-                        self.emit_store_arg(func, 1, right);
-                        self.emit_memcall(func, "js_add", 2);
+                        self.emit_expr(func, left);
+                        self.emit_expr(func, right);
+                        func.instruction(&Instruction::Call(self.emitter.inline_ops.js_add));
+                        self.emit_exception_guard(func);
                     }
                     // Bitwise ops need i32 truncation before the operation
                     BinaryOp::BitAnd => {
@@ -266,7 +265,20 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_expr(func, right);
                 // For strict equality on mixed types, use JS bridge
                 match op {
-                    CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe => {
+                    CompareOp::Eq | CompareOp::Ne => {
+                        func.instruction(&Instruction::Call(self.emitter.inline_ops.js_strict_eq));
+                        if matches!(op, CompareOp::Ne) {
+                            func.instruction(&Instruction::I32Eqz);
+                        }
+                        func.instruction(&Instruction::If(wasm_encoder::BlockType::Result(
+                            ValType::I64,
+                        )));
+                        func.instruction(&Instruction::I64Const(TAG_TRUE as i64));
+                        func.instruction(&Instruction::Else);
+                        func.instruction(&Instruction::I64Const(TAG_FALSE as i64));
+                        func.instruction(&Instruction::End);
+                    }
+                    CompareOp::LooseEq | CompareOp::LooseNe => {
                         // Values are i64 on stack, store them to memory via emit_store_arg pattern
                         self.emit_frame_begin(func, 2);
                         func.instruction(&Instruction::LocalSet(self.temp_local));
@@ -285,13 +297,8 @@ impl<'a> FuncEmitCtx<'a> {
                             align: 3,
                             memory_index: 0,
                         }));
-                        let eq_fn = if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
-                            "js_loose_eq"
-                        } else {
-                            "js_strict_eq"
-                        };
-                        self.emit_memcall_i32(func, eq_fn, 2);
-                        if matches!(op, CompareOp::Ne | CompareOp::LooseNe) {
+                        self.emit_memcall_i32(func, "js_loose_eq", 2);
+                        if matches!(op, CompareOp::LooseNe) {
                             func.instruction(&Instruction::I32Eqz);
                         }
                         // Convert i32 result to NaN-boxed boolean
@@ -334,22 +341,14 @@ impl<'a> FuncEmitCtx<'a> {
             } => {
                 // The test decides between the left operand's value and the right
                 // operand, so the left one is evaluated once and kept in `temp_local`.
-                let (test, left_when_true) = match op {
-                    LogicalOp::And => ("is_truthy", false),
-                    LogicalOp::Or => ("is_truthy", true),
-                    LogicalOp::Coalesce => ("is_null_or_undefined", false),
+                let (helper_idx, left_when_true) = match op {
+                    LogicalOp::And => (self.emitter.inline_ops.is_truthy, false),
+                    LogicalOp::Or => (self.emitter.inline_ops.is_truthy, true),
+                    LogicalOp::Coalesce => (self.emitter.inline_ops.is_null_or_undefined, false),
                 };
                 self.emit_expr(func, left);
-                func.instruction(&Instruction::LocalSet(self.temp_local));
-                self.emit_frame_begin(func, 1);
-                self.emit_slot_addr(func, 0);
-                func.instruction(&Instruction::LocalGet(self.temp_local));
-                func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                    offset: 0,
-                    align: 3,
-                    memory_index: 0,
-                }));
-                self.emit_memcall_i32(func, test, 1);
+                func.instruction(&Instruction::LocalTee(self.temp_local));
+                func.instruction(&Instruction::Call(helper_idx));
                 if !left_when_true {
                     func.instruction(&Instruction::I32Eqz);
                 }
@@ -376,16 +375,7 @@ impl<'a> FuncEmitCtx<'a> {
                     }
                     UnaryOp::Pos => {} // no-op for numbers
                     UnaryOp::Not => {
-                        self.emit_frame_begin(func, 1);
-                        func.instruction(&Instruction::LocalSet(self.temp_local));
-                        self.emit_slot_addr(func, 0);
-                        func.instruction(&Instruction::LocalGet(self.temp_local));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        self.emit_memcall_i32(func, "is_truthy", 1);
+                        func.instruction(&Instruction::Call(self.emitter.inline_ops.is_truthy));
                         func.instruction(&Instruction::I32Eqz);
                         func.instruction(&Instruction::If(wasm_encoder::BlockType::Result(
                             ValType::I64,
@@ -415,9 +405,8 @@ impl<'a> FuncEmitCtx<'a> {
                 else_expr,
                 ..
             } => {
-                self.emit_frame_begin(func, 1);
-                self.emit_store_arg(func, 0, condition);
-                self.emit_memcall_i32(func, "is_truthy", 1);
+                self.emit_expr(func, condition);
+                func.instruction(&Instruction::Call(self.emitter.inline_ops.is_truthy));
                 func.instruction(&Instruction::If(wasm_encoder::BlockType::Result(
                     ValType::I64,
                 )));
