@@ -1849,6 +1849,9 @@ pub(super) fn seed_promote_lock_from_sweep(eden_live_bytes: usize, eden_dead_byt
             "[gc-tenuring] sweep-seed eden_live_bytes={eden_live_bytes} eden_dead_bytes={eden_dead_bytes} live_pct={pct} desired={desired} seeds={seeds} already_locked={already_locked}"
         );
     }
+    // P2 (GCPROMO1): the same census measures the young generation's
+    // survival for the in-place promotion predictor and the retaining latch.
+    super::note_sweep_measured_young_survival(eden_live_bytes, eden_dead_bytes);
     if already_locked || !seeds {
         return;
     }

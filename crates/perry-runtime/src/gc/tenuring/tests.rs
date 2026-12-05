@@ -1235,6 +1235,86 @@ fn sweep_seed_hands_over_to_the_existing_unlock_path() {
     reset_for_test();
 }
 
+// P2 (GCPROMO1): the census above also measures the young generation for
+// the in-place promotion predictor. After a fully-live build (`redC`) a full
+// found the nursery 26% live, yet the predictor kept the build's 1000 permille
+// and the retaining latch, and the next minors promoted their dying nurseries
+// untraced (old-gen 90 -> 507 MB, nothing freed).
+
+#[test]
+fn a_sweep_census_of_a_dying_young_generation_replaces_the_promotion_reading() {
+    use crate::gc::policy::{major_pacing_retaining, note_copying_minor_young_survival};
+    reset_for_test();
+    let _promotion = crate::gc::InPlacePromotionTestGuard::enabled(1000);
+    note_copying_minor_young_survival(1000);
+    assert!(crate::gc::young_generation_measured_retained());
+    assert!(major_pacing_retaining(), "precondition: a fully-live minor armed the latch");
+
+    let mb = 1024 * 1024;
+    seed_promote_lock_from_sweep(26 * mb, 74 * mb);
+
+    assert_eq!(crate::gc::last_young_survival_permille(), Some(260));
+    assert!(
+        crate::gc::young_generation_measured_dying(),
+        "a census that found the nursery dying must stop the next minor promoting it on the build's reading"
+    );
+    assert!(!crate::gc::should_promote_young_in_place());
+    assert!(!major_pacing_retaining(), "the retaining latch no longer describes the heap");
+    crate::gc::policy::test_reset_major_pacing_backoff();
+    reset_for_test();
+}
+
+#[test]
+fn a_sweep_census_at_or_above_the_threshold_leaves_the_promotion_reading() {
+    use crate::gc::policy::{major_pacing_retaining, note_copying_minor_young_survival};
+    reset_for_test();
+    let _promotion = crate::gc::InPlacePromotionTestGuard::enabled(1000);
+    note_copying_minor_young_survival(1000);
+    let mb = 1024 * 1024;
+    // 960 permille confirms the promotion: the reading stays the minor's own.
+    seed_promote_lock_from_sweep(96 * mb, 4 * mb);
+    assert_eq!(crate::gc::last_young_survival_permille(), Some(1000));
+    assert!(major_pacing_retaining());
+    // 920: under the promotion threshold, over the retaining survival. The
+    // predictor takes it; the latch stays with the copying minor.
+    seed_promote_lock_from_sweep(92 * mb, 8 * mb);
+    assert_eq!(crate::gc::last_young_survival_permille(), Some(920));
+    assert!(major_pacing_retaining());
+    // An empty census measures nothing.
+    seed_promote_lock_from_sweep(0, 0);
+    assert_eq!(crate::gc::last_young_survival_permille(), Some(920));
+    crate::gc::policy::test_reset_major_pacing_backoff();
+    reset_for_test();
+}
+
+#[test]
+fn a_parse_loop_pays_one_traced_minor_per_full_census() {
+    // The risk `note_full_measured_promotion_survival` names: a parse loop
+    // whose young generation is live again right after each full. The census
+    // turns promotion off for exactly the next minor; that minor traces, and
+    // its own measurement restores the reading, so the cost is one traced
+    // minor per full and never a run of them.
+    reset_for_test();
+    let _promotion = crate::gc::InPlacePromotionTestGuard::enabled(1000);
+    let mb = 1024 * 1024;
+    for _full in 0..3 {
+        assert!(crate::gc::should_promote_young_in_place());
+        seed_promote_lock_from_sweep(50 * mb, 50 * mb);
+        assert!(
+            !crate::gc::should_promote_young_in_place(),
+            "the minor after the full traces"
+        );
+        // That minor measures the tree being built: fully live.
+        crate::gc::note_young_survival(58 * mb, 58 * mb);
+        assert!(
+            crate::gc::should_promote_young_in_place(),
+            "one traced minor restores promotion"
+        );
+    }
+    crate::gc::policy::test_reset_major_pacing_backoff();
+    reset_for_test();
+}
+
 #[test]
 fn effective_nursery_cap_is_the_two_term_policy() {
     // Wiring pin: the effective accessor must be the composition, so a

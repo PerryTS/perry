@@ -561,6 +561,41 @@ pub(super) fn note_full_measured_promotion_survival(
     Some(permille)
 }
 
+/// A mark-sweep's Eden census measured the young generation (P2, GCPROMO1).
+///
+/// The sweep walk classifies every Eden byte live or dead from a mark that
+/// starts at the roots, so it measures the ratio this predictor describes, and
+/// later than the reading it holds. Below [`PROMOTE_SURVIVAL_THRESHOLD_PERMILLE`]
+/// it replaces that reading, as a copying minor's own measurement would: the
+/// next minor evacuates and measures instead of promoting a dying nursery on a
+/// fully-live reading taken before the full (the full also resets the untraced
+/// budget, so without this every full re-arms a blind promotion run). At or
+/// above the threshold it leaves the reading alone, as
+/// [`note_full_measured_promotion_survival`] does: it confirms the promotion.
+///
+/// Cost on a program whose young generation is live again after the full (the
+/// parse loop above): one traced minor per full, after which that minor's own
+/// measurement restores the reading.
+pub(super) fn note_sweep_measured_young_survival(
+    eden_live_bytes: usize,
+    eden_dead_bytes: usize,
+) -> Option<u64> {
+    let classified = eden_live_bytes.saturating_add(eden_dead_bytes);
+    if classified == 0 {
+        return None;
+    }
+    let permille = (eden_live_bytes as u64)
+        .saturating_mul(1000)
+        .checked_div(classified as u64)
+        .unwrap_or(0)
+        .min(1000);
+    if permille < PROMOTE_SURVIVAL_THRESHOLD_PERMILLE {
+        LAST_YOUNG_SURVIVAL_PERMILLE.with(|c| c.set(Some(permille)));
+        super::note_sweep_measured_young_survival_for_pacing(permille);
+    }
+    Some(permille)
+}
+
 /// How many cycles promoted in place, and how many objects they promoted.
 /// The "did the subject actually run?" counters — a green benchmark that never
 /// entered the path proves nothing.
