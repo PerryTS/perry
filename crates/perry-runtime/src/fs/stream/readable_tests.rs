@@ -540,3 +540,71 @@ fn public_deferred_write_file_retains_path_until_terminal_unlink() {
     ));
     drain_turns();
 }
+
+/// A read stream over a pipe must not wait for the pipe's writer on the JS thread: its read waits on the
+/// blocking pool, so the turn that starts it returns at once and the chunk comes back as a completion of
+/// the thread's loop. (An embedded agent reads its host's frames this way; with the read inline, a parked
+/// `fs.promises.writeFile` ran only when the host sent its next frame.) The writer writes only once the
+/// turns have returned, or after two seconds: a read on the JS thread sees the chunk inside `drain_turns`.
+#[cfg(unix)]
+#[test]
+fn pipe_read_stream_waits_for_its_writer_on_the_pool() {
+    let _global = crate::gc::global_side_table_test_lock();
+    assert!(
+        crate::event_pump::install_net_loop_for_test(),
+        "the read needs this thread's loop, or the test proves nothing"
+    );
+    EVENTS.with(|events| events.borrow_mut().clear());
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let fd = crate::fs::allocate_synthetic_fd();
+    let file = fs::File::from(std::os::fd::OwnedFd::from(reader));
+    FD_REGISTRY.with(|registry| registry.borrow_mut().insert(fd, file));
+    let (turns_returned, go) = std::sync::mpsc::channel::<()>();
+    let writer_thread = std::thread::spawn(move || {
+        let _ = go.recv_timeout(std::time::Duration::from_secs(2));
+        writer.write_all(b"frame").unwrap();
+    });
+
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
+    set_object_field_rooted(&scope, &options, b"fd", f64::from(fd));
+    let stream = scope.root_nanbox_f64(js_fs_create_read_stream(
+        string_value(b""),
+        options.get_nanbox_f64(),
+    ));
+    for (event, marker) in [(b"data".as_slice(), 3.0), (b"end".as_slice(), 1.0)] {
+        let listener =
+            scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(capture_event, 0), 1));
+        listener.with_mut_ptr(|listener| {
+            crate::closure::js_closure_set_capture_f64(listener, 0, marker)
+        });
+        call_js_method2(
+            stream.get_nanbox_f64(),
+            b"on",
+            string_value(event),
+            listener.with_mut_ptr(|listener: *mut ClosureHeader| {
+                crate::value::js_nanbox_pointer(listener as i64)
+            }),
+        );
+    }
+    drain_turns();
+    let before_write = EVENTS.with(|events| events.borrow().clone());
+    let _ = turns_returned.send(());
+    writer_thread.join().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while EVENTS.with(|events| !events.borrow().contains(&1)) && std::time::Instant::now() < deadline {
+        crate::event_pump::pump_net_for_test(std::time::Duration::from_millis(5));
+        drain_turns();
+    }
+    let events = EVENTS.with(|events| events.borrow().clone());
+    call_js_method0(stream.get_nanbox_f64(), b"destroy");
+    drain_turns();
+    crate::turnloop_pool::shutdown_current_thread();
+    crate::event_pump::reset_net_loop_for_test();
+    assert_eq!(
+        before_write,
+        Vec::<u8>::new(),
+        "the read of a silent pipe held the JS thread until its writer wrote"
+    );
+    assert_eq!(events, vec![3, 1], "the chunk, then the end, arrive as loop completions");
+}
