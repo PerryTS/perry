@@ -3063,9 +3063,15 @@ pub struct Model {
     /// W-HOST: what the realm's `process.emit` hands process listeners
     /// beside reports (the `worker` event's Worker, worker_surface.rs
     /// `emit_process_worker_event`). No reader of its own: it reaches
-    /// `esc_raise` where the program may register a process listener (the
-    /// R-HOSTREPORT call set) and once unknown code holds the realm.
+    /// The `worker`, `warning` and `message` listeners of a registration
+    /// (R-PROCLISTEN, `builtins::process_listener_registered`) and, once
+    /// unknown code holds the realm, `esc_raise`.
     pub process_event: NodeId,
+    /// R-PROCLISTEN: the promises the runtime may name to a rejection
+    /// listener (promise/rejection.rs `report_unhandled` and
+    /// `emit_rejection_handled`): every promise token whose rejection reason
+    /// exists (`builtins::promise_reason`).
+    pub host_promises: NodeId,
     /// The accessor functions of escaped values (unknown code reads them
     /// with `Object.getOwnPropertyDescriptor`): sunk, no one reads it.
     pub esc_accessors: NodeId,
