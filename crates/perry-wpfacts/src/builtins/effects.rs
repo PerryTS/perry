@@ -359,6 +359,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
             RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Unknown
             | RealmOperand::Never
             | RealmOperand::Clone(RealmCloneOf::Any(_)) => false,
@@ -731,6 +732,8 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             }
             RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().all(|u| operand_in(u, field)),
             RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Clone(RealmCloneOf::Any(_)) => true,
+            // The one runtime Error token: an object of its own template.
+            RealmOperand::RuntimeError => true,
             // No value at all: a whole result only (the manifest's check).
             RealmOperand::Never => true,
             // Host-surface forms (HOSTSURF §1.4, `host::effects`); a spread
@@ -1334,6 +1337,15 @@ impl Run {
                     n
                 }
             },
+            // The Error a failed runtime operation makes (an fs error: errno,
+            // code, syscall, path, dest are own primitives): the model's one
+            // runtime Error token.
+            RealmOperand::RuntimeError => {
+                let n = m.node_l("native-rterr");
+                let t = m.runtime_error();
+                m.add_tok(n, t);
+                n
+            }
             // What JSON.parse makes (`builtins::json_value`).
             RealmOperand::Json => {
                 let n = m.node_l("native-json");
@@ -1719,6 +1731,7 @@ impl Run {
             | RealmOperand::Namespace(_)
             | RealmOperand::Interned { .. }
             | RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Clone(_)
             | RealmOperand::Or(_)
             | RealmOperand::Unknown => {

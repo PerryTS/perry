@@ -2028,3 +2028,4 @@ mod static_field_self_new;
 mod bool_value;
 mod util_call_sites;
 mod host_report_listener;
+mod fs_callbacks;

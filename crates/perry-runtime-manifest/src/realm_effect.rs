@@ -297,6 +297,12 @@ pub enum RealmOperand {
     /// value to unknown code (`escapes`) and gives back what that code
     /// produces (a user body stream that errors).
     Unknown,
+    /// The Error object a failed runtime operation makes (the fs errors:
+    /// `io_error` / `ebadf_error` / `fs_error`): a realm Error whose own
+    /// `message`, `stack`, `name` are strings and whose other own keys
+    /// (`errno`, `code`, `syscall`, `path`, `dest`) hold primitives. One
+    /// value stands for every such error (wpfacts `Model::runtime_error`).
+    RuntimeError,
     /// The one object the runtime keeps per key (`interned(family, prefix =
     /// "tracing:", suffix = ":start", fields = {..})`): the key is the
     /// call's first argument between `prefix` and `suffix`, and every call
@@ -567,7 +573,7 @@ impl RealmOperand {
             }
             Self::Prim(_) | Self::Str(_) => Ok(()),
             Self::Slot(slot) => slot.validate(at),
-            Self::Bound | Self::Json | Self::Unknown => Ok(()),
+            Self::Bound | Self::Json | Self::Unknown | Self::RuntimeError => Ok(()),
             Self::Clone(RealmCloneOf::Slot(slot)) => slot.validate(at),
             Self::Clone(RealmCloneOf::Any(protos)) => match protos.iter().find(|p| !names(p)) {
                 Some(p) => Err(format!(
@@ -784,6 +790,7 @@ fn host_forms(
             | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Unknown
             | RealmOperand::Never
             | RealmOperand::Native(_)
@@ -1029,6 +1036,7 @@ fn effect_shapes(
             | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Unknown
             | RealmOperand::Never
             | RealmOperand::Native(_)
@@ -1276,6 +1284,7 @@ pub mod emit {
             RealmOperand::Slot(s) => format!("{p}RealmOperand::Slot({})", slot(p, s)),
             RealmOperand::Bound => format!("{p}RealmOperand::Bound"),
             RealmOperand::Json => format!("{p}RealmOperand::Json"),
+            RealmOperand::RuntimeError => format!("{p}RealmOperand::RuntimeError"),
             RealmOperand::Clone(RealmCloneOf::Slot(s)) => {
                 format!("{p}RealmOperand::Clone({p}RealmCloneOf::Slot({}))", slot(p, s))
             }
@@ -1465,6 +1474,7 @@ mod operand_tests {
         for (text, want) in [
             ("\"json\"", RealmOperand::Json),
             ("\"unknown\"", RealmOperand::Unknown),
+            ("\"runtime_error\"", RealmOperand::RuntimeError),
         ] {
             let got: RealmOperand = serde_json::from_str(text).unwrap();
             assert_eq!(got, want);

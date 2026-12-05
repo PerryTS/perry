@@ -16,6 +16,7 @@
 //!           | fresh(Realm.path, elems = [operand, ...], fields = {key: operand, ...})
 //!           | species(slot, [indices,] args = [operand, ...], elems = [slot, ...])
 //!           | interned("family", prefix = "..", suffix = "..", fields = {key: operand, ...})
+//!           | runtime_error   (the runtime-made Error of a failed operation: own errno, code, syscall, path, dest primitives)
 //!
 //! `returned(N)`: the value the N-th `calls` of this declaration (0-based)
 //! returned; a value only: an operand, a store source or a coerced slot
@@ -352,6 +353,8 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
         )),
         ("bound", None) => Ok(Value::String("bound".into())),
         ("json", None) => Ok(Value::String("json".into())),
+        // The runtime-made Error of a failed operation (`RealmOperand::RuntimeError`).
+        ("runtime_error", None) => Ok(Value::String("runtime_error".into())),
         // `clone(any)`: what a sender outside the program posted.
         ("clone", Some(inner)) if info::text(inner) == "any" => {
             Ok(tagged("clone", Value::String("any".into())))
