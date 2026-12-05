@@ -257,3 +257,62 @@ fn reflect_unknown_target_never_constructs_an_object_literal_layout() {
         pf.dump_text()
     );
 }
+
+/// Rule NEWTFN (REACTSSR8): a program function new target allocates the
+/// `new Fake` object (OrdinaryCreateFromConstructor(Fake), ECMA-262 10.2.2
+/// step 3), on which the class target's body runs.
+#[test]
+fn red_reactssr8_function_new_target_allocates_its_instance() {
+    let pf = facts(
+        r#"
+        class Two { body = 1; constructor() { console.log(this.body); } }
+        function Fake(this: any) { throw Error(); }
+        const value: any = Reflect.construct(Two, [], Fake);
+        console.log(value.body);
+    "#,
+    );
+    receivers(&pf, "body", &["Fake"]);
+}
+
+/// The React shape: a function target, a function new target whose
+/// prototype has a `props` setter; the target's `this.props = p` store
+/// runs that setter (10.1.9.2 OrdinarySet: the accessor on the chain).
+#[test]
+fn red_reactssr8_function_target_store_runs_the_new_target_proto_setter() {
+    let pf = facts(
+        r#"
+        class Seen { tag = 5; }
+        const sink: any = { got: null };
+        function Comp(this: any, p: any) { this.props = p; this.own = 3; console.log(this.own); }
+        function Fake(this: any) { throw Error(); }
+        Object.defineProperty(Fake.prototype, "props", {
+            set: function (v: any) { sink.got = v; },
+        });
+        Reflect.construct(Comp, [new Seen()], Fake);
+        console.log(sink.got.tag);
+    "#,
+    );
+    receivers(&pf, "own", &["Fake"]);
+    // `sink.got` also holds its initial `null`: the object the setter
+    // stored is the only object.
+    let s = pf.sites.iter().find(|s| s.key == "tag").expect("tag read");
+    let objs: Vec<_> = s
+        .receivers
+        .iter()
+        .filter(|r| !r.starts_with("primitive:"))
+        .map(|r| r.rsplit(':').next().unwrap())
+        .collect();
+    assert!(!s.top && objs == ["Seen"], "{s:?}\n{}", pf.dump_text());
+}
+
+#[test]
+fn reactssr8_default_new_target_of_a_function_keeps_its_instance() {
+    let pf = facts(
+        r#"
+        function Fake(this: any) { this.r = 1; console.log(this.r); }
+        const value: any = Reflect.construct(Fake, []);
+        console.log(value.r);
+    "#,
+    );
+    receivers(&pf, "r", &["Fake"]);
+}
