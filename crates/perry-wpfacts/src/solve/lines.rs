@@ -99,6 +99,7 @@ impl Model {
             Cons::ArrayRecordEntry { dst } => format!("arrayrecordentry {n} {dst}"),
             Cons::SpreadOther { dst } => format!("spreadother {n} {dst}"),
             Cons::SpreadPosSrc { dst } => format!("spreadpossrc {n} {dst}"),
+            Cons::EventsPart { part, dst } => format!("eventspart {n} {part} {dst}"),
             Cons::SpreadForeign { tm, dst } => format!("spreadforeign {n} {dst} tm={tm}"),
             Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),

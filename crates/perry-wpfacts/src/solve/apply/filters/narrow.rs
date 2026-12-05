@@ -107,6 +107,31 @@ impl Model {
                     }
                 }
             }
+            // Rule EE-ADD: the parts of an emitter's `_events` a
+            // registration models (`builtins::program_events_add`).
+            Cons::EventsPart { part, dst } => {
+                for &t in toks {
+                    let pass = if t == TOP {
+                        part != events_part::MAP
+                    } else if self.is_marker(t) {
+                        true
+                    } else {
+                        match part {
+                            events_part::MAP => true,
+                            p => {
+                                let callable = match self.toks[t as usize] {
+                                    TokKind::Proxy(x) => self.proxies[x as usize].callable,
+                                    _ => builtins::surely_callable(self, t),
+                                };
+                                callable == (p == events_part::FN)
+                            }
+                        }
+                    };
+                    if pass {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
             Cons::ArrayRecordEntry { dst } => {
                 for &t in toks {
                     if self.array_arm_may_see(t) {

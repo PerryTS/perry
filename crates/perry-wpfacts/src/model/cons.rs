@@ -408,6 +408,16 @@ pub enum Cons {
     /// position (an Array, an `arguments` object, a typed array); no
     /// primitive. A held token's positional read stays beside the join.
     SpreadPosSrc { dst: NodeId },
+    /// Rule EE-ADD (node's `_addListener`, `builtins::program_events_add`):
+    /// one part of the values a registration reads off an emitter.
+    /// `events_part::MAP`: the `_events` maps the program may hold, every
+    /// object or function token and marker, no ⊤ (the runtime-born map of
+    /// an emitter, or an escaped value: no program state to model) and no
+    /// primitive. `events_part::FN`: of `events[type]`, the values whose
+    /// `typeof` is "function" (`builtins::surely_callable`, a callable
+    /// Proxy). `events_part::LIST`: of `events[type]`, the other objects.
+    /// ⊤ and markers pass `FN` and `LIST`. Per token (monotone).
+    EventsPart { part: u8, dst: NodeId },
     /// Rule SPREAD-POS: the tokens of a call's spread node other than the
     /// call's own `spread-args` List (template `tm`, `SpreadPosArgs`): what
     /// reaches the node from elsewhere binds the join. Per token (monotone).
@@ -1266,6 +1276,7 @@ impl Cons {
                 | Cons::ArrayRecordEntry { .. }
                 | Cons::SpreadOther { .. }
                 | Cons::SpreadPosSrc { .. }
+                | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
@@ -1302,6 +1313,7 @@ impl Cons {
                 | Cons::ArrayRecordEntry { .. }
                 | Cons::SpreadOther { .. }
                 | Cons::SpreadPosSrc { .. }
+                | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
@@ -1363,6 +1375,7 @@ impl Cons {
             Cons::ArrayRecordEntry { .. } => "arrayrecordentry",
             Cons::SpreadOther { .. } => "spreadother",
             Cons::SpreadPosSrc { .. } => "spreadpossrc",
+            Cons::EventsPart { .. } => "eventspart",
             Cons::SpreadForeign { .. } => "spreadforeign",
             Cons::TypeIs { .. } => "typeis",
             Cons::NotBuffer { .. } => "notbuffer",
@@ -1503,6 +1516,7 @@ impl Cons {
             | Cons::ArrayRecordEntry { .. }
             | Cons::SpreadOther { .. }
             | Cons::SpreadPosSrc { .. }
+            | Cons::EventsPart { .. }
             | Cons::SpreadForeign { .. }
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }

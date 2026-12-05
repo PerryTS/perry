@@ -103,6 +103,16 @@ pub const TOP: Tok = 0;
 /// The context of a template's own token (`TokKind::Obj`).
 pub const NO_CTX: CallId = u32::MAX;
 
+/// The parts `Cons::EventsPart` keeps (rule EE-ADD).
+pub mod events_part {
+    /// The `_events` maps of the program: objects and markers, no ⊤.
+    pub const MAP: u8 = 0;
+    /// Of `events[type]`: `typeof` "function"; ⊤ and markers.
+    pub const FN: u8 = 1;
+    /// Of `events[type]`: the other objects (a list); ⊤ and markers.
+    pub const LIST: u8 = 2;
+}
+
 /// Primitive kind bits carried next to the object tokens of a node.
 /// What a test value must be able to hold for a [`Cons::Guard`] to let its
 /// branch through. ⊤ and parameter or argument markers (another unit's or

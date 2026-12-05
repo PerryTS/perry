@@ -395,6 +395,7 @@ impl Model {
                 | Cons::ArrayRecordEntry { .. }
                 | Cons::SpreadOther { .. }
                 | Cons::SpreadPosSrc { .. }
+                | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::Objects { .. }

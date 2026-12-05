@@ -150,6 +150,7 @@ pub(crate) fn solve(m: &mut Model) {
                     | Cons::ArrayRecordEntry { dst }
                     | Cons::SpreadOther { dst }
                     | Cons::SpreadPosSrc { dst }
+                    | Cons::EventsPart { dst, .. }
                     | Cons::SpreadForeign { dst, .. }
                     | Cons::TypeIs { dst, .. }
                     | Cons::NotUndefined { dst }
