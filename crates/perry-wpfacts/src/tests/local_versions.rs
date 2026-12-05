@@ -266,3 +266,74 @@ fn reactssr6_control_conditional_assignment_in_the_test_is_no_version() {
     ));
     assert!(!mono(&v[0]), "the write may not run: {v:?}");
 }
+
+/// REACTSSR7 (rule PARAM-ENTRY): a parameter is bound to its argument
+/// before the body's first statement runs (ECMA-262 10.2.11
+/// FunctionDeclarationInstantiation steps 24-26), so until the body's first
+/// write of it a read sees only what the calls pass, as after a statement
+/// `let p = arg;`. react-dom-server's minified `trackUsedThenable(
+/// thenableState, thenable, index)` reuses all three parameters: its first
+/// statement `index = thenableState[index]` read every value
+/// `thenableState = thenable` later writes, and the cycle through
+/// `thenable = index` filled `thenable` with every value any key read of
+/// those objects reaches.
+#[test]
+fn red_reactssr7_param_read_before_its_first_write_is_the_argument() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h(b: any) {{ b.go(); if (json.c) {{ b = new N(); }} }}\nh(new M());\n"
+    ));
+    assert!(mono(&v[0]), "the entry read sees only the argument: {v:?}");
+}
+
+/// The `trackUsedThenable` shape: reads before the write in one arm of a
+/// `?:` (the other arm, the test) see the argument; the read after the write
+/// in the arm sees the written value.
+#[test]
+fn red_reactssr7_param_written_in_a_conditional_arm() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h(s: any, t: any) {{ s.go(); json.c ? s.go() : ((s = t), s.go()); }}\nh(new M(), new N());\n"
+    ));
+    assert!(mono(&v[0]) && mono(&v[1]), "reads before the write: {v:?}");
+    assert!(mono(&v[2]), "the read after the write in the arm: {v:?}");
+}
+
+/// Control: a read after the write keeps the argument and the write.
+#[test]
+fn reactssr7_control_read_after_the_write_keeps_both() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h(b: any) {{ if (json.c) {{ b = new N(); }} b.go(); }}\nh(new M());\n"
+    ));
+    assert!(!mono(&v[0]), "both reach the read after the if: {v:?}");
+}
+
+/// Control: a read in a loop before the loop's write of the parameter sees
+/// the back edge's value too.
+#[test]
+fn reactssr7_control_loop_back_edge_reaches_the_entry_read() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h(b: any) {{ for (let i = 0; i < json.n; i++) {{ b.go(); b = new N(); }} }}\nh(new M());\n"
+    ));
+    assert!(!mono(&v[0]), "the second iteration reads N: {v:?}");
+}
+
+/// Control: a closure that writes the parameter may run before the read.
+#[test]
+fn reactssr7_control_closure_written_param_keeps_all() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h(b: any) {{ const f = () => {{ b = new N(); }}; f(); b.go(); }}\nh(new M());\n"
+    ));
+    assert!(!mono(&v[0]), "f writes N before the read: {v:?}");
+}
+
+/// Control: what `.call` passes reaches the entry read (the argument node is
+/// the parameter's interface).
+#[test]
+fn reactssr7_control_call_argument_reaches_the_entry_read() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h(b: any) {{ b.go(); b = new M(); }}\nh(new M());\nh.call(null, new N());\n"
+    ));
+    assert!(
+        !mono(&v[0]),
+        "the N passed by .call reaches the read: {v:?}"
+    );
+}

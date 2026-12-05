@@ -636,7 +636,16 @@ impl<'a> Gen<'a> {
             *is_generator,
             body,
         );
-        let f = self.register_fn(mi, *func_id, &name, params, *is_arrow, true, Some(kind));
+        let f = self.register_fn(
+            mi,
+            *func_id,
+            &name,
+            params,
+            body,
+            *is_arrow,
+            true,
+            Some(kind),
+        );
         self.m.funcs[f as usize].ret_param =
             crate::r#gen::ret_param::ret_param(params, body, *is_async || *is_generator);
         let info = self.m.funcs[f as usize].clone();

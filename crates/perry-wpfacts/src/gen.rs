@@ -556,6 +556,10 @@ pub struct Gen<'a> {
     /// calls pass, before the default replaces `undefined` (compiler data,
     /// `params_inner`).
     pub(crate) default_args: FxHashMap<(u32, u32), NodeId>,
+    /// Rule PARAM-ENTRY: a parameter the body writes, by (module, local):
+    /// its argument node, what the calls pass (`register_fn`); the body's
+    /// reads before its first write see it (`narrow_enter`).
+    pub(crate) entry_args: FxHashMap<(u32, u32), NodeId>,
     /// The constant first argument of the call `call_expr` is lowering,
     /// taken by `call_with` (`Model::call_lit`).
     pub(crate) call_lit_arg: Option<Atom>,
@@ -977,6 +981,7 @@ impl<'a> Gen<'a> {
             cell_locals: Default::default(),
             lit_births: FxHashMap::default(),
             default_args: FxHashMap::default(),
+            entry_args: FxHashMap::default(),
             call_lit_arg: None,
             pair_args: None,
             expr_seq: 0,
@@ -1031,7 +1036,8 @@ impl<'a> Gen<'a> {
                     self.modules[mi as usize].1,
                     f,
                 ));
-                let fx = self.register_fn(mi, f.id, &f.name, &f.params, false, false, kind);
+                let fx =
+                    self.register_fn(mi, f.id, &f.name, &f.params, &f.body, false, false, kind);
                 let suspends = f.is_async || f.is_generator || f.was_plain_async;
                 self.m.funcs[fx as usize].ret_param =
                     ret_param::ret_param(&f.params, &f.body, suspends);
@@ -1307,6 +1313,7 @@ impl<'a> Gen<'a> {
         id: u32,
         name: &str,
         params: &[perry_hir::Param],
+        body: &[Stmt],
         lexical_this: bool,
         is_closure: bool,
         proto: Option<perry_hir::fn_proto::FnProtoKind>,
@@ -1349,6 +1356,7 @@ impl<'a> Gen<'a> {
         let mut args_tm = None;
         // DEADFN15 C3 (c): `this` and the parameters but the rest one.
         self.m.rest_front_watch(this, fx);
+        let entry = narrow::entry_params(params, body);
         for (pi, p) in params.iter().enumerate() {
             let n = self.local(mi, p.id);
             if self.m.prov.is_some() {
@@ -1427,6 +1435,15 @@ impl<'a> Gen<'a> {
                     let a = self.m.node_named("arg", || format!("arg({name})"));
                     self.m.own(a);
                     self.default_args.insert((mi, p.id), a);
+                    ps.push(a);
+                } else if entry.contains(&p.id) {
+                    // Rule PARAM-ENTRY: a parameter the body writes. The
+                    // calls pass to its own argument node; the local holds
+                    // it and every write (`narrow_enter`).
+                    let a = self.m.node_named("arg", || format!("arg({name})"));
+                    self.m.own(a);
+                    self.m.edge(a, n);
+                    self.entry_args.insert((mi, p.id), a);
                     ps.push(a);
                 } else {
                     ps.push(n);
@@ -1614,7 +1631,16 @@ impl<'a> Gen<'a> {
         }
         // Functions of the class.
         if let Some(ctor) = &c.constructor {
-            let f = self.register_fn(mi, ctor.id, &ctor.name, &ctor.params, false, false, None);
+            let f = self.register_fn(
+                mi,
+                ctor.id,
+                &ctor.name,
+                &ctor.params,
+                &ctor.body,
+                false,
+                false,
+                None,
+            );
             self.m.funcs[f as usize].ctor_of = Some(tm);
             self.m.funcs[f as usize].forwards_super = forwards_super(ctor);
             self.m.tmpls[tm as usize].ctor = Some(f);
@@ -1662,6 +1688,7 @@ impl<'a> Gen<'a> {
                 meth.id,
                 &name,
                 &meth.params,
+                &meth.body,
                 false,
                 false,
                 Some(perry_hir::fn_proto::FnProtoKind::of_function(module, meth)),
@@ -1681,6 +1708,7 @@ impl<'a> Gen<'a> {
                 meth.id,
                 &name,
                 &meth.params,
+                &meth.body,
                 false,
                 false,
                 Some(perry_hir::fn_proto::FnProtoKind::of_function(module, meth)),
@@ -1699,6 +1727,7 @@ impl<'a> Gen<'a> {
                 g.id,
                 &fname,
                 &g.params,
+                &g.body,
                 false,
                 false,
                 Some(perry_hir::fn_proto::FnProtoKind::of_function(module, g)),
@@ -1725,6 +1754,7 @@ impl<'a> Gen<'a> {
                 s.id,
                 &fname,
                 &s.params,
+                &s.body,
                 false,
                 false,
                 Some(perry_hir::fn_proto::FnProtoKind::of_function(module, s)),
@@ -1750,6 +1780,7 @@ impl<'a> Gen<'a> {
                 cm.function.id,
                 &format!("{}::{}#{}", c.name, cm.function.name, cm.function.id),
                 &cm.function.params,
+                &cm.function.body,
                 false,
                 false,
                 Some(perry_hir::fn_proto::FnProtoKind::of_function(
