@@ -571,6 +571,8 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
                 .record_collection(freed_bytes, elapsed_us);
         });
         diagnostic_hooks::collection_log(false, trigger.kind, freed_bytes, elapsed_us);
+        #[cfg(any(test, debug_assertions))]
+        verify::verify_remembered_set_after_collection(true);
         #[cfg(perry_gc_instruments)]
         if DIAGNOSTICS {
             diagnostic_hooks::life_after_copied_minor();
