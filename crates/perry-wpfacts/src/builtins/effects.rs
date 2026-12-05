@@ -553,7 +553,7 @@ pub(crate) fn declares_open(effects: &[RealmEffect]) -> bool {
 
 /// `src` stored through declared setter `e` of key `a` on receiver `t`
 /// (ECMA-262 10.1.9.2 step 7: Call(setter, Receiver, « V »)).
-pub(super) fn setter_run(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom, src: NodeId) {
+pub(crate) fn setter_run(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom, src: NodeId) {
     let (call, made) = super::collections::setter_call(m, t, a);
     if made {
         run_native(m, e, t, call);

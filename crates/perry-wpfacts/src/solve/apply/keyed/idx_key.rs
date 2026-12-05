@@ -179,6 +179,13 @@ impl Model {
                 // node of a marker stands outside that collapse: in
                 // `x = x.next[0]` per unit it made a marker per iteration
                 // (CHB11: 27k markers and 25 GB on tssrc).
+                // HOSTINDEX: a legacy platform object's indexed (and named)
+                // properties under a Number key (WebIDL §3.9.1), beside the
+                // element read below.
+                if !self.is_marker(obj) && index_has_numeric_key(prim) {
+                    let i = self.num_literal_index(n);
+                    crate::host::legacy::load_number(self, obj, i, dst);
+                }
                 let exact = match !self.is_marker(obj) && index_has_numeric_key(prim) {
                     true => self.exact_index_slot(n, obj),
                     false => None,

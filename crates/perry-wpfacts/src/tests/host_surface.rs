@@ -528,3 +528,4 @@ fn computed_store_keeps_the_declared_fresh_array_operand() {
     }
 }
 mod clone_value;
+mod legacy_props;

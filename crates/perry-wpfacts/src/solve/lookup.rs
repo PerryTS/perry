@@ -94,6 +94,9 @@ impl Model {
                 return;
             }
         }
+        // HOSTINDEX: a legacy platform object's indexed and named
+        // properties (WebIDL §3.9.1), beside the ordinary lookup below.
+        crate::host::legacy::load(self, t, key, dst);
         if self.is_yield_key(key) {
             let builtin_result = self.tmpl_of(t).is_some_and(|tm| {
                 matches!(

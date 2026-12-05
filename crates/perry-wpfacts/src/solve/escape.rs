@@ -1795,6 +1795,9 @@ impl Model {
         }
         self.hard.insert(t, (kind, reason));
         self.ta_len_open(t);
+        if matches!(self.toks[t as usize], TokKind::NativeProto(..) | TokKind::ObjectProto) {
+            crate::host::legacy::replay_hidden(self);
+        }
         if matches!(self.toks[t as usize], TokKind::ClassObj(_)) {
             self.flush_shadowed(Some(t));
         }

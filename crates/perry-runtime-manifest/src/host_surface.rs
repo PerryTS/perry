@@ -22,6 +22,10 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "host_surface_legacy.rs"]
+mod legacy;
+pub use legacy::{HostExoticOp, HostIndexed, HostNamed};
+
 pub const HOST_SURFACE_FORMAT: &str = "host-surface-v1";
 /// The provider name of perry's own realm in a host-surface manifest.
 pub const REALM_PROVIDER: &str = "perry-realm";
@@ -199,6 +203,15 @@ pub struct HostObject {
     /// manifest says nothing about `new I(..)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub construct: Option<HostConstruct>,
+    /// The indexed properties of every instance (WebIDL §3.9: the
+    /// interface declares an indexed property getter); `I.instance` only
+    /// (`legacy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed: Option<HostIndexed>,
+    /// The named properties of every instance (WebIDL §3.9: the interface
+    /// declares a named property getter); `I.instance` only (`legacy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<HostNamed>,
 }
 
 /// What `new I(..)` and `super(..)` into interface object `I` do.
@@ -420,6 +433,7 @@ impl HostSurface {
                 qualify_effects(&mut c.effects, &q);
                 c.throws.iter_mut().for_each(|t| *t = q(t.as_str()));
             }
+            legacy::qualify(o, &q);
         }
         self.globals.iter_mut().for_each(|m| m.qualify(&q));
         if let Some(realm) = &mut self.realm {
@@ -886,6 +900,7 @@ fn object(
     if let Some(c) = &o.construct {
         construct(s, o, c, base, objects, index, scope, err);
     }
+    legacy::validate(o, local, index, scope, err);
 }
 
 /// `construct` of object `o` (`HostConstruct`): on an interface object
