@@ -1258,6 +1258,17 @@ impl Model {
                     self.cons(made, Cons::Objects { dst: c.ret });
                 }
             }
+            // Rule W-VAL: the node:worker_threads Worker constructor as a
+            // value (`const { Worker } = require("worker_threads")`,
+            // `wt.Worker`): perry-runtime constructs it with the host Worker
+            // construct `new Worker(..)` compiles to (class_registry/
+            // construct.rs `worker_threads_construct`), the W-HOST model.
+            TokKind::BuiltinFn(Native::Member { identity, .. })
+                if builtins::is_worker_constructor(identity) && builtins::worker_value_on() =>
+            {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, builtins::worker_construct);
+            }
             TokKind::Top | TokKind::BuiltinFn(_) => {
                 // The realm's own global constructor as a value
                 // (`new util.TextEncoder()`: node:util's export is the
