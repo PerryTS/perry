@@ -1,0 +1,1 @@
+Native runtime: `Intl.Locale` now stores its internal slots in its private `INTL_SLOTS` slot record instead of own properties, fixing `class X extends Intl.Locale` and matching ECMA-402's own-key / prototype-method semantics.
