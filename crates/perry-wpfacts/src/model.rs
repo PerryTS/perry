@@ -89,6 +89,12 @@ pub const IDX_SPREAD_STR: u16 = 47;
 /// P-PROTOKEY: an `IdxKey` read under a key that may be a reflective own key
 /// (`Model::key_may_be_reflective`).
 pub const IDX_REFL_KEY: u16 = 70;
+/// KEY-SYM-READ: the general lookup of a computed read (`IdxKey`) or call
+/// (`IdxKeyCall`) whose key is Symbols only there, under the any-Symbol
+/// shape; `IDX_PRIM_SYM | mask` on a primitive receiver.
+pub const IDX_SYM_KEY: u16 = 71;
+pub const IDX_CALL_SYM: u16 = 72;
+pub const IDX_PRIM_SYM: u16 = 1 << 15;
 
 /// Token 0 is ⊤: a value produced or touched by code the analysis does not
 /// model. Its presence in a node means "any escaped object or anything else".
