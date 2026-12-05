@@ -338,6 +338,44 @@ impl Model {
         true
     }
 
+    /// Rule SYM-ID: joins `s` into `n`'s Symbol identities (`Node::syms`);
+    /// true when they grew. A union of atom sets, ⊤ (`STRS_TOP`, any
+    /// Symbol) absorbing; the atoms are program sites, finitely many.
+    pub(crate) fn join_syms(&mut self, n: NodeId, s: StrSet) -> bool {
+        let old = self.nodes[n as usize].syms;
+        let new = match (old, s) {
+            (o, x) if o == x || x == STRS_NONE => o,
+            (STRS_NONE, x) => x,
+            (o, x) if o < STRS_SET0 || x < STRS_SET0 => STRS_TOP,
+            (o, x) => {
+                let mut v = self.str_atoms(o).to_vec();
+                for &a in self.str_atoms(x) {
+                    if !v.contains(&a) {
+                        v.push(a);
+                    }
+                }
+                v.sort_unstable();
+                self.str_set(&v)
+            }
+        };
+        if new == old {
+            return false;
+        }
+        let node = &mut self.nodes[n as usize];
+        node.syms = new;
+        node.dsyms = true;
+        true
+    }
+
+    /// Rule SYM-ID: the Symbol identities of key node `n` when it may hold a
+    /// Symbol and each is known (`Node::syms` an atom set); `None` for no
+    /// Symbol or one of unknown identity.
+    pub(crate) fn known_syms(&self, n: NodeId) -> Option<Vec<Atom>> {
+        let node = &self.nodes[n as usize];
+        (node.prim & prim::SYMBOL != 0 && node.syms >= STRS_SET0)
+            .then(|| self.str_atoms(node.syms).to_vec())
+    }
+
     /// Rule M3: the entry for "a string that starts with `p`" (a solver
     /// spelling: no program constant is spelled so, `str_const_atom`).
     pub(crate) fn prefix_atom(&mut self, p: &str) -> Atom {

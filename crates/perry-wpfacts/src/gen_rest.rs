@@ -782,13 +782,7 @@ impl<'a> Gen<'a> {
             // 20.4.2.2: ToString(key), then the registry's Symbol for that
             // String, made if absent), and a well-known symbol is one; the
             // operand is converted as above, and the result is no String.
-            Expr::SymbolFor(..) | Expr::WellKnownSymbol(..) => self.prim_kids(
-                fx,
-                e,
-                prim::SYMBOL,
-                "primitive builtin operand",
-                Protocol::ToPrimitive,
-            ),
+            Expr::SymbolFor(..) | Expr::WellKnownSymbol(..) => self.symbol_kids(fx, e),
             // `Symbol(d)` is a Symbol (ECMA-262 20.4.1.1: ToString of `d`
             // unless undefined).
             // Rule PXINV: [[IsExtensible]] of the operand (20.1.2.16,
@@ -805,13 +799,7 @@ impl<'a> Gen<'a> {
                 crate::builtins::is_extensible_ops(&mut self.m, o, integrity);
                 self.prim_node(prim::BOOL)
             }
-            Expr::SymbolNew(..) => self.prim_kids(
-                fx,
-                e,
-                prim::SYMBOL,
-                "primitive builtin operand",
-                Protocol::ToPrimitive,
-            ),
+            Expr::SymbolNew(..) => self.symbol_kids(fx, e),
             // `atob` / `btoa` (HTML base64 utilities: a DOMString, ToString
             // of the operand), `String.fromCharCode` / `fromCodePoint`
             // (22.1.2.1, 22.1.2.2: ToNumber of each operand): a String.

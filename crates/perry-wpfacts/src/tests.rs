@@ -1850,6 +1850,7 @@ mod birth_field_own;
 mod computed_realm_proto;
 mod key_sym_read;
 mod key_sym_ns;
+mod sym_id;
 mod cjs_fresh_key;
 mod birthdef1;
 mod siteb4;

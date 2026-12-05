@@ -561,6 +561,9 @@ pub struct Gen<'a> {
     pub cell_locals: crate::pts::FxHashSet<(u32, u32)>,
     /// Literal birth templates by expression (compiler data, `new_lit`).
     pub(crate) lit_births: FxHashMap<usize, (TmplId, Tok)>,
+    /// Rule SYM-ID: the key atom of each `Symbol(desc)` expression
+    /// (`Gen::site_symbol`), by the expression, as `lit_births`.
+    pub(crate) sym_sites: FxHashMap<usize, Atom>,
     /// A defaulted parameter's argument node by (module, local): what the
     /// calls pass, before the default replaces `undefined` (compiler data,
     /// `params_inner`).
@@ -998,6 +1001,7 @@ impl<'a> Gen<'a> {
             chunk_objects: Vec::new(),
             cell_locals: Default::default(),
             lit_births: FxHashMap::default(),
+            sym_sites: FxHashMap::default(),
             default_args: FxHashMap::default(),
             entry_args: FxHashMap::default(),
             call_lit_arg: None,

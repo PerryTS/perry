@@ -265,17 +265,18 @@ impl Model {
                     return;
                 }
             }
-            let (dprim, dstrs, drange) = {
+            let (dprim, dstrs, dsyms, drange) = {
                 let node = &mut self.nodes[n as usize];
                 node.in_wl = false;
                 self.pending.take(&mut node.delta, &mut delta);
                 (
                     std::mem::take(&mut node.dprim),
                     std::mem::take(&mut node.dstrs),
+                    std::mem::take(&mut node.dsyms),
                     std::mem::take(&mut node.drange) && node.prim & (prim::NUM | prim::STR) != 0,
                 )
             };
-            if delta.is_empty() && dprim == 0 && !dstrs && !drange {
+            if delta.is_empty() && dprim == 0 && !dstrs && !dsyms && !drange {
                 continue;
             }
             if self.nodes[n as usize].front_watch && !delta.is_empty() {
@@ -294,8 +295,15 @@ impl Model {
             } else {
                 0
             };
-            let sprim = dprim | rprim | if dstrs { prim::STR } else { 0 };
+            // Rule SYM-ID: grown Symbol identities (`Node::syms`) re-deliver
+            // the Symbol with them and re-run the rules that read them
+            // (`Cons::carries_syms`).
+            let sprim = dprim
+                | rprim
+                | if dstrs { prim::STR } else { 0 }
+                | if dsyms { prim::SYMBOL } else { 0 };
             let sstrs = self.nodes[n as usize].strs;
+            let ssyms = self.nodes[n as usize].syms;
             // Sets change interned (`SetTable::extend`); one made outside
             // this solve (an earlier solve, whose index is gone) is interned
             // here, so covering below stays a pointer test.
@@ -330,7 +338,7 @@ impl Model {
             let mut i = 0;
             while i < self.nodes[n as usize].succ.len() {
                 let s = self.nodes[n as usize].succ[i];
-                if self.try_copy_delivery(n, s, i as u32, &delta, sprim, sstrs) {
+                if self.try_copy_delivery(n, s, i as u32, &delta, sprim, sstrs, ssyms) {
                     self.charge_work(1 + delivery_overhead);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[1] += 1 + delivery_overhead;
@@ -366,9 +374,9 @@ impl Model {
                     return;
                 }
                 if covered {
-                    self.add_tokens_s(s, toks, sprim, sstrs);
+                    self.add_tokens_v(s, toks, sprim, sstrs, ssyms);
                 } else {
-                    let extra = self.copy_to(n, s, toks, sprim, sstrs);
+                    let extra = self.copy_to(n, s, toks, sprim, sstrs, ssyms);
                     self.charge_work(extra);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[3] += extra;
@@ -389,6 +397,9 @@ impl Model {
                 }
                 if dstrs && c.carries_strs() {
                     p |= prim::STR;
+                }
+                if dsyms && c.carries_syms() {
+                    p |= prim::SYMBOL;
                 }
                 if meta_only && p == 0 {
                     continue;

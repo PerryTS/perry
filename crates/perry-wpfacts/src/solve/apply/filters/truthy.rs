@@ -30,7 +30,7 @@ impl Model {
                     let one = self.node_l("field-truthy-prim");
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(one, &[], k, strs);
+                    self.add_sy(one, &[], k, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                     let read = self.node_l("field-truthy-prim-read");
                     self.cons(
@@ -95,7 +95,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
                 for &t in toks {
