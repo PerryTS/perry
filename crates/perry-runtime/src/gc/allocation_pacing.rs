@@ -183,7 +183,15 @@ pub(super) fn begin_full() {
     });
 }
 
-pub(super) fn finish_full(live: usize, freed: usize) {
+/// `arena_large_live`: the arena bytes this full found live in large objects
+/// (the sweep's census), `None` when the cycle took no census.
+///
+/// A full pays every burst byte it did not find live, whatever started it: the
+/// burst left owed is at most the large arena and external bytes still live.
+/// Without the cap a full begun outside a pump boundary (a loop poll) kept
+/// births it had just proven dead, so every later burst boundary
+/// (`readFileSync`) owed another full that again paid nothing.
+pub(super) fn finish_full(live: usize, freed: usize, arena_large_live: Option<usize>) {
     sample_arena();
     let live = live.saturating_add(super::malloc::malloc_resident_bytes());
     let mature_live = mature_resident_bytes();
@@ -207,11 +215,17 @@ pub(super) fn finish_full(live: usize, freed: usize) {
                 (shift + 1).min(3)
             } else { shift }
         };
+        let mut burst = previous.burst.saturating_sub(previous.burst_at_full_start);
+        if let Some(arena_large_live) = arena_large_live {
+            burst = burst.min(
+                arena_large_live.saturating_add(super::policy::external_side_live_bytes()),
+            );
+        }
         account.0.set(Debt {
             live_after_full: mature_live,
             backoff: next_backoff(previous.backoff),
-            burst: previous.burst.saturating_sub(previous.burst_at_full_start),
-            burst_unpaid_at_full: previous.burst.saturating_sub(previous.burst_at_full_start),
+            burst,
+            burst_unpaid_at_full: burst,
             burst_backoff: if boundary { next_backoff(previous.burst_backoff) }
                 else { previous.burst_backoff },
             seen_arena: previous.seen_arena,
@@ -338,6 +352,16 @@ impl Drop for CollectorStepGuard {
 pub(super) fn test_debt() -> (usize, usize) {
     sample_arena();
     ACCOUNT.with(|account| (account.0.get().allocated, account.0.get().large))
+}
+
+/// `(burst, burst_unpaid_at_full)`.
+#[cfg(test)]
+pub(super) fn test_burst_debt() -> (usize, usize) {
+    sample_arena();
+    ACCOUNT.with(|account| {
+        let debt = account.0.get();
+        (debt.burst, debt.burst_unpaid_at_full)
+    })
 }
 
 pub(super) fn checkpoint() {

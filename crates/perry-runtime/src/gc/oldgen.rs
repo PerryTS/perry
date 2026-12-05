@@ -132,6 +132,10 @@ impl Default for EvacuationPolicyDecision {
     }
 }
 
+/// The size from which an arena birth is charged as large (burst) debt
+/// (`arena::block` / `arena::allocators` `note_allocation`).
+pub(super) const LARGE_LIVE_MIN_BYTES: u64 = 16 * 1024;
+
 #[derive(Clone, Copy, Default)]
 // diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
@@ -163,6 +167,10 @@ pub(super) struct SweepTraceStats {
     /// Header-inclusive bytes this arena walk classified live. Unlike block
     /// offsets, this excludes dead objects stranded beside a tiny survivor.
     pub(super) arena_live_bytes: u64,
+    /// The share of `arena_live_bytes` in objects of at least
+    /// [`LARGE_LIVE_MIN_BYTES`]: the large births a full found live, which
+    /// bound the burst debt it leaves (`allocation_pacing::finish_full`).
+    pub(super) arena_large_live_bytes: u64,
     /// #7901: the share of `arena_live_bytes` sitting in the copying
     /// collector's FROM-SPACE (Eden + active survivor). A following copied
     /// minor replaces from-space wholesale and must remove exactly this — see
@@ -1182,6 +1190,7 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
         eden_live_bytes: 0,
         eden_dead_bytes: 0,
         arena_live_bytes,
+        arena_large_live_bytes: 0,
         arena_live_from_space_bytes: 0,
     }
 }
@@ -1359,6 +1368,7 @@ impl IncrementalSweepState {
                         eden_live_bytes: self.arena.eden_live_bytes,
                         eden_dead_bytes: self.arena.eden_dead_bytes,
                         arena_live_bytes: self.arena.arena_live_bytes,
+                        arena_large_live_bytes: self.arena.arena_large_live_bytes,
                         arena_live_from_space_bytes: self.arena.arena_live_from_space_bytes,
                     };
                     self.subphase = SweepCycleSubphase::Done;

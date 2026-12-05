@@ -1847,6 +1847,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             // The copied minor publishes its census directly (below), not
             // through these sweep fields.
             arena_live_bytes: 0,
+            arena_large_live_bytes: 0,
             arena_live_from_space_bytes: 0,
         };
         trace.pause_us = start.elapsed().as_micros() as u64;

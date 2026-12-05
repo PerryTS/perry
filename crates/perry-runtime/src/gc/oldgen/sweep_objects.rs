@@ -52,6 +52,8 @@ pub(super) struct ArenaSweepObjectsState {
     pub(super) eden_live_bytes: u64,
     pub(super) eden_dead_bytes: u64,
     pub(super) arena_live_bytes: u64,
+    /// See `SweepTraceStats::arena_large_live_bytes`.
+    pub(super) arena_large_live_bytes: u64,
     /// #7901: see `SweepTraceStats::arena_live_from_space_bytes`.
     pub(super) arena_live_from_space_bytes: u64,
     active_survivor_blocks: std::ops::Range<usize>,
@@ -103,6 +105,7 @@ impl ArenaSweepObjectsState {
             eden_live_bytes: 0,
             eden_dead_bytes: 0,
             arena_live_bytes: 0,
+            arena_large_live_bytes: 0,
             arena_live_from_space_bytes: 0,
             active_survivor_blocks: crate::arena::active_survivor_block_index_range(),
             block_skip_blocks: 0,
@@ -389,6 +392,9 @@ impl ArenaSweepObjectsState {
                 self.eden_live_bytes = self.eden_live_bytes.saturating_add(total_size as u64);
             }
             self.arena_live_bytes = self.arena_live_bytes.saturating_add(total_size as u64);
+            if total_size as u64 >= super::LARGE_LIVE_MIN_BYTES {
+                self.arena_large_live_bytes += total_size as u64;
+            }
             if from_space {
                 self.arena_live_from_space_bytes = self
                     .arena_live_from_space_bytes
@@ -581,6 +587,9 @@ impl ArenaSweepObjectsState {
         if count_in_live_census {
             let size = (*header).size as u64;
             self.arena_live_bytes = self.arena_live_bytes.saturating_add(size);
+            if size >= super::LARGE_LIVE_MIN_BYTES {
+                self.arena_large_live_bytes += size;
+            }
             // #7901: the from-space share of the census, so a following copied
             // minor can remove exactly what it replaces.
             // The cheap block-index test first: only a from-space block can
