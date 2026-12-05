@@ -42,6 +42,8 @@ mod external_side;
 pub(in crate::gc) use external_side::external_side_parse_pressure_due_with;
 #[cfg(test)]
 use external_side::GC_EXTERNAL_SIDE_LIVE_BYTES;
+#[cfg(test)]
+pub(in crate::gc) use external_side::test_set_external_side_live_bytes;
 pub(in crate::gc) use external_side::{
     external_side_live_bytes, external_side_old_reclaim_pressure_bytes,
     external_side_parse_band_bytes, external_side_parse_pressure_due,
@@ -146,8 +148,9 @@ pub(in crate::gc) use old_reclaim::{
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
     test_clear_old_reclaim_pre_in_use_bytes, test_old_reclaim_backoff_shift,
-    test_old_reclaim_pre_in_use_bytes, test_price_old_reclaim_full,
-    test_set_old_reclaim_backoff_shift, test_set_old_reclaim_last_post_in_use,
+    test_old_reclaim_pre_in_use_bytes, test_price_finished_old_reclaim_full,
+    test_price_old_reclaim_full, test_set_old_reclaim_backoff_shift,
+    test_set_old_reclaim_last_post_in_use,
 };
 
 mod parse_pressure;
