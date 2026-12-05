@@ -203,6 +203,11 @@ pub mod guard {
     /// constructor (a program store, ⊤) lets every value of `x` through; a
     /// primitive throws and lets none.
     pub const NOT_ERROR_CTOR: u8 = 24;
+    /// `typeof x === "symbol"` true (`IS_SYMBOL`) or false (`NOT_SYMBOL`):
+    /// `typeof` gives "symbol" exactly for a Symbol (ECMA-262 13.5.3
+    /// table). No object is one, so only `NOT_SYMBOL` admits one.
+    pub const IS_SYMBOL: u8 = 25;
+    pub const NOT_SYMBOL: u8 = 26;
 
     /// The primitive kinds (`prim` bits) a test admits.
     pub fn prims(test: u8) -> u16 {
@@ -235,6 +240,8 @@ pub mod guard {
             NOT_NULL => p::ALL & !p::NULL,
             NOT_OBJECT_CTOR => p::ALL,
             NOT_OBJECT => p::ALL,
+            IS_SYMBOL => p::SYMBOL,
+            NOT_SYMBOL => p::ALL & !p::SYMBOL,
             // `0`, `""`, `false`, `0n`, `null`, `undefined`.
             _ => p::NUM | p::STR | p::FALSE | p::BIGINT | p::NULL | p::UNDEF,
         }
@@ -245,6 +252,7 @@ pub mod guard {
         matches!(
             test,
             NOT_UNDEF | NOT_NULLISH | TRUTHY | NOT_STR | NOT_FALSE | NOT_TRUE | NOT_NULL
+                | NOT_SYMBOL
         )
     }
 }
@@ -2227,8 +2235,8 @@ pub struct Model {
     /// (`named_lengths`).
     pub name_of: FxHashMap<NodeId, NodeId>,
     /// DEADARM (`Gen::arm_live`): the `live` node of each `if` arm. Its
-    /// guards are control, not data: summary slices never take it in, and
-    /// a guard it holds or fills adds only `from -> dst` to a slice.
+    /// guards are control, not data: a guard it holds or fills adds only
+    /// its `dst` to a summary slice (`summary::build::slice`).
     pub arm_live: crate::pts::FxHashSet<NodeId>,
     /// Receiver nodes of the index stores' `Cons::LenIndex` rules.
     pub len_index_stores: crate::pts::FxHashSet<NodeId>,

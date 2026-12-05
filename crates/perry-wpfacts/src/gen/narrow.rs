@@ -1432,7 +1432,7 @@ fn implied<'p>(
             }
         }
         // Rule T6: `typeof local === s` true (`!==` false), `s` "string",
-        // "number", "boolean" or "undefined": the local holds a value of
+        // "number", "boolean", "symbol" or "undefined": the local holds a value of
         // that one type (13.5.3 typeof table; 7.2.15 IsStrictlyEqual of
         // Strings), through `&&` (13.13: the right operand runs only when
         // the left is true) like every guard here. The local's binding is
@@ -1691,8 +1691,9 @@ fn holds_past(f: &Implied, right: &Expr) -> bool {
 }
 
 /// Rule T6: `typeof x` (x a local read) compared with "string", "number",
-/// "boolean" or "undefined" (either order): `x` and the primitive mask of
-/// that type (13.5.3). "object", "function", "bigint", "symbol": `None`.
+/// "boolean", "symbol" or "undefined" (either order): `x` and the
+/// primitive mask of that type (13.5.3). "object", "function", "bigint":
+/// `None`.
 fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, u16)> {
     use crate::model::prim;
     let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
@@ -1706,6 +1707,7 @@ fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, u16)> {
         "number" => prim::NUM,
         "boolean" => prim::BOOL,
         "undefined" => prim::UNDEF,
+        "symbol" => prim::SYMBOL,
         _ => return None,
     };
     Some((o.as_ref(), mask))

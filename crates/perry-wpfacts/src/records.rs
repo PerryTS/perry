@@ -359,6 +359,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::ChainUnion { .. }
         | Cons::Super { .. }
         | Cons::SuperFrom { .. }
+        | Cons::ReflectRecv { .. }
         | Cons::SuperCtor { .. }
         | Cons::SuperCtorParent { .. }
         | Cons::NativeParent { .. }

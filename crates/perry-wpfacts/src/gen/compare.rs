@@ -13,11 +13,11 @@ impl<'a> Gen<'a> {
         right: &Expr,
     ) -> NodeId {
         match op {
-            // BOOLVAL: `typeof o == "undefined"` compares two Strings, as
-            // `===` does (7.2.14 step 1).
+            // BOOLVAL: `typeof o == "undefined"` (`"symbol"`) compares two
+            // Strings, as `===` does (7.2.14 step 1).
             CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe
                 if matches!(op, CompareOp::Eq | CompareOp::Ne)
-                    || bool_value::typeof_vs_undefined(left, right) =>
+                    || bool_value::typeof_decided(left, right).is_some() =>
             {
                 // `===` / `!==` (IsStrictlyEqual) runs no protocol; it
                 // compares objects by identity. Against a primitive
@@ -34,7 +34,7 @@ impl<'a> Gen<'a> {
                     self.m.identity(r, IdentityRoute::StrictEq);
                 }
                 self.equality_demand(left, right, l, r);
-                match self.typeof_undefined_value(op, left, right, lo.or(ro)) {
+                match self.typeof_decided_value(op, left, right, lo.or(ro)) {
                     Some(b) => b,
                     None => self.prim_node(prim::BOOL),
                 }

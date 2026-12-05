@@ -122,6 +122,7 @@ impl Model {
             | Cons::StoreTopProto { .. }
             | Cons::Super { .. }
             | Cons::SuperFrom { .. }
+            | Cons::ReflectRecv { .. }
             | Cons::HolderStep { .. }
             | Cons::VisitHolders { .. }
             | Cons::VisitStop { .. } => self.apply_proto_chain(c, toks),

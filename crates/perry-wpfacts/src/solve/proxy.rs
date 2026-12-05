@@ -2378,6 +2378,10 @@ impl Model {
             // at it, `super_lookup`), or as the `this` of one (the
             // Receiver: the lookup itself is on the home prototype).
             | Cons::SuperFrom { .. }
+            // Rule PXRECV: the Proxy as the Receiver of a computed
+            // `Reflect.get` (28.1.5): only the forward to the target gets
+            // it (`Cons::FwdLoad`), no internal method of it runs here.
+            | Cons::ReflectRecv { .. }
             | Cons::Super { .. } => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.apply_inner(n, c, Tokens::Slice(&[t]), 0);

@@ -294,6 +294,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ThisFrom { .. }
         | Cons::Super { .. }
         | Cons::SuperFrom { .. }
+        | Cons::ReflectRecv { .. }
         | Cons::AnnexBLookup { .. }
         | Cons::HasInstance { .. }
         | Cons::BoundCall { .. }

@@ -49,3 +49,33 @@ fn push_on_a_proxy_runs_its_get_and_set_traps() {
         assert!(!site.top, "{site:?}");
     }
 }
+
+/// BOOLVAL `typeof key === "symbol"` (ECMA-262 13.5.3): a get trap runs per
+/// key (rule PXGET), and its Symbol arm answers only the runs whose key may
+/// be a Symbol. Node v26.12.1: `p.length` is the target's, `p[sym]` the
+/// arm's object.
+#[test]
+fn a_get_traps_symbol_arm_answers_only_symbol_keys() {
+    let facts = facts(r#"
+        const fromArm = { armObject: 1 };
+        const fromTarget = { targetObject: 1 };
+        const sym = Symbol("emitting");
+        const p = new Proxy({ length: fromTarget }, {
+            get(t, key, receiver) {
+                if (typeof key === "symbol") return fromArm;
+                return Reflect.get(t, key, receiver);
+            }
+        });
+        const bySymbol = p[sym];
+        bySymbol.symbolRead;
+        const byName = p.length;
+        byName.lengthRead;
+    "#);
+    let by_name = site(&facts, "lengthRead");
+    assert_eq!(by_name.receiver_values.len(), 1, "{by_name:?}");
+    let by_symbol = site(&facts, "symbolRead");
+    assert!(by_symbol.receiver_values.len() >= 1, "{by_symbol:?}");
+    for s in &facts.sites {
+        assert!(!s.top, "{s:?}");
+    }
+}

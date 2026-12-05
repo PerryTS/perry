@@ -718,6 +718,12 @@ pub enum Cons {
         key: Key,
         act: ChainAct,
     },
+    /// The node is the Receiver of `Reflect.get( target, key, receiver )`
+    /// with a computed key (ECMA-262 28.1.5): for each receiver token `r`,
+    /// target.[[Get]]( key, r ) (`Cons::FwdLoad` on `target` with key node
+    /// `idx`). The key's values decide what it names, as at `o[k]`
+    /// (DECISIONS 217), and a getter found runs with `this` = `r`.
+    ReflectRecv { target: NodeId, idx: NodeId, dst: NodeId },
     /// The node is `this` of a constructor of `class`: run the parent
     /// constructor chain for each instance (`super(...)`).
     SuperCtor { class: TmplId, call: CallId },
@@ -1507,6 +1513,7 @@ impl Cons {
             Cons::DefineOwn { .. } => "defineown",
             Cons::Super { .. } => "super",
             Cons::SuperFrom { .. } => "super-from",
+            Cons::ReflectRecv { .. } => "reflect-recv",
             Cons::SuperCtor { .. } => "superctor",
             Cons::SuperCtorParent { .. } => "superctorparent",
             Cons::ThisFrom { .. } => "thisfrom",
@@ -1646,6 +1653,7 @@ impl Cons {
             | Cons::DeleteKeyed { .. }
             | Cons::DeleteEnumWhen { .. }
             | Cons::SuperFrom { .. }
+            | Cons::ReflectRecv { .. }
             | Cons::Super { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }

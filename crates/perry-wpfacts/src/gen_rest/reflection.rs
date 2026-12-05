@@ -208,14 +208,26 @@ impl<'a> Gen<'a> {
                 // target's chain runs with this = receiver (10.1.8.1 step 7):
                 // the lookup starts at target itself, each token of the
                 // receiver its `this` (the `super.x` form, `Cons::SuperFrom`).
-                self.m.cons(
-                    t,
-                    Cons::SuperFrom {
-                        recv: rv,
-                        key,
-                        act: ChainAct::Load(out, self.region()),
-                    },
-                );
+                // A computed key names what its values name (`ReflectRecv`:
+                // the forward per receiver, by the key node), never every key.
+                match key {
+                    Key::Any(_) => self.m.cons(
+                        rv,
+                        Cons::ReflectRecv {
+                            target: t,
+                            idx: k,
+                            dst: out,
+                        },
+                    ),
+                    _ => self.m.cons(
+                        t,
+                        Cons::SuperFrom {
+                            recv: rv,
+                            key,
+                            act: ChainAct::Load(out, self.region()),
+                        },
+                    ),
+                }
                 if self.m.is_proto_key(key) {
                     self.m.cons(rv, Cons::ProtoOf { dst: out });
                 }

@@ -320,6 +320,11 @@ pub fn map_cons(
             key,
             act: act_map(act, &mut n, &mut k),
         },
+        ReflectRecv { target, idx, dst } => ReflectRecv {
+            target: n(target),
+            idx: n(idx),
+            dst: n(dst),
+        },
         SuperFrom { recv, key, act } => SuperFrom {
             recv: n(recv),
             key,
@@ -885,6 +890,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | ProtoOf { .. }
             | ThisFrom { .. }
             | SuperFrom { .. }
+            | ReflectRecv { .. }
             | BirthField { .. }
             | CreateProto { .. }
             | NewTargetHard { .. }
