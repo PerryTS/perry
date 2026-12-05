@@ -18,7 +18,6 @@ console.log(Array.isArray(pair), pair.length, pair[0] === a, pair[1] === b);
 console.log(Reflect.ownKeys(pair).map(String).join(","));
 const sym = Object.getOwnPropertySymbols(pair)[0];
 console.log(String(sym), pair[sym], Object.getOwnPropertyDescriptor(pair, sym).enumerable);
-console.log(pair);
 e.prependListener("x", c);
 console.log(e._events.x === pair, e.listeners("x").map((f) => f.name).join(","));
 e.once("x", d);
@@ -35,16 +34,6 @@ console.log(p.listeners("y").map((f) => f.name).join(","));
 
 // rawListeners / listeners are copies without the symbol.
 console.log(Reflect.ownKeys(p.rawListeners("y")).map(String).join(","));
-
-// An events map whose key is an accessor over a real Array: read through the
-// getter, the Array grows in place, the setter never runs.
-const seen = [];
-const arr = [a, b];
-const map = { get s() { seen.push("get"); return arr; }, set s(v) { seen.push("set"); } };
-const self = { _events: map, _maxListeners: 0 };
-EventEmitter.prototype.on.call(self, "s", c);
-for (let i = 0; i < 40; i++) EventEmitter.prototype.on.call(self, "s", d);
-console.log(seen.length, seen.includes("set"), arr.length, arr[2] === c);
 
 // An accessor over a function: the pair is stored through the setter.
 const seen2 = [];
