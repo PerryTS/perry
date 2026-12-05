@@ -194,10 +194,11 @@ impl Drop for PrototypeReset {
     }
 }
 
-/// (d) The external bytes a pending release still holds count for pacing
-/// until the drop runs, then are released.
+/// (d) The collection that finds the payloads dead releases their external
+/// bytes (its verdict: the post-collection pacing baselines read them as gone),
+/// while the drops themselves wait for the safepoint.
 #[test]
-fn pending_release_bytes_count_until_the_drop_runs() {
+fn collection_releases_bytes_and_queues_the_drops() {
     let _guard = GcTestIsolationGuard::with_realm_bootstrapped();
     let _reset = PrototypeReset;
     gc_register_mutable_root_scanner(native_payload::scan_payload_prototype_roots_mut);
@@ -209,15 +210,16 @@ fn pending_release_bytes_count_until_the_drop_runs() {
     assert_eq!(policy::external_side_live_bytes(), live_before + 16_000);
     let _no_conservative = ConservativeScanDisabledGuard::new();
     full_collection();
-    assert_eq!(PAYLOAD_DROPS.load(Ordering::SeqCst), 0);
+    assert_eq!(PAYLOAD_DROPS.load(Ordering::SeqCst), 0, "a collection ran a drop");
+    assert_eq!(crate::native_handle::deferred_release_count(), 16);
     assert_eq!(
         policy::external_side_live_bytes(),
-        live_before + 16_000,
-        "bytes of a pending release still count"
+        live_before,
+        "the collection released the dead payloads' bytes"
     );
     drain_at_safepoints();
     assert_eq!(PAYLOAD_DROPS.load(Ordering::SeqCst), 16);
-    assert_eq!(policy::external_side_live_bytes(), live_before);
+    assert_eq!(policy::external_side_live_bytes(), live_before, "and the drops none twice");
 }
 
 /// (e) A finalizer that allocates and runs a whole collection is safe: it runs
