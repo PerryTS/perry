@@ -1,0 +1,1 @@
+- wasm: cache linear-memory views, BigInt-free 64-bit NaN-box slot codec, 0..4 fixed-arity unrolling, and dense post-`_start()` dispatch tables in `mem_call` / `mem_call_i32`.

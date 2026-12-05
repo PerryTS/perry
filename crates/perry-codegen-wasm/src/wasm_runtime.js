@@ -1410,57 +1410,94 @@ function buildImports() {
         return val;
       },
 
-      // Memory-based bridge: ALL bridge function calls go through here.
-      // Args are written to WASM memory at 0xFF00 as raw f64, preserving NaN payloads
-      // that Firefox would canonicalize if passed as function parameters.
-      // nameId = plain f64 string table index, argCount = number of f64 slots written.
-      // Returns dummy f64 (0.0). Actual result is written to memory at 0xFF00.
-      mem_call: (nameId, argCount, baseAddr) => {
-        const name = stringTable[nameId | 0];
+      // Memory-based bridge: args live at `baseAddr` in WASM linear memory as
+      // little-endian 64-bit NaN-boxed slots, avoiding Firefox NaN canonicalization.
+      // Result is written back to `baseAddr`; return value is dummy f64 0.
+      mem_call: Object.assign((nameId, argCount, baseAddr) => {
+        const id = nameId | 0;
         const argc = argCount | 0;
         const base = baseAddr | 0;
-        const u64View = new BigUint64Array(wasmMemory.buffer, base, __Math.max(argc, 1));
-        const args = [];
-        for (let i = 0; i < argc; i++) args.push(__bitsToJsValue(u64View[i]));
+        const slots = argc > 0 ? argc : 1;
+        __refreshMem();
+        if (argc < 0 || argc !== argCount || baseAddr < 0 || base !== baseAddr || (base & 7) !== 0 || base + slots * 8 > _memLen) {
+          throw new __RangeError('Invalid mem_call address or bounds');
+        }
+        let fn;
+        if ((id >>> 0) < __staticStrCount) {
+          fn = __memFnById[id];
+        } else {
+          const name = stringTable[id];
+          fn = __memDispatch[name] || __perryUiDispatch[name] || null;
+        }
         let result;
-        const coreFn = __memDispatch[name];
         try {
-          if (coreFn) {
-            result = coreFn(...args);
-          } else {
-            const uiFn = __perryUiDispatch[name];
-            if (uiFn) {
-              result = uiFn(...args);
-            } else if (argc > 0) {
-              result = __classDispatch(args[0], name, args.slice(1));
+          if (fn !== null) {
+            switch (argc) {
+              case 0: result = fn(); break;
+              case 1: result = fn(__readSlot(base)); break;
+              case 2: result = fn(__readSlot(base), __readSlot(base + 8)); break;
+              case 3: result = fn(__readSlot(base), __readSlot(base + 8), __readSlot(base + 16)); break;
+              case 4: result = fn(__readSlot(base), __readSlot(base + 8), __readSlot(base + 16), __readSlot(base + 24)); break;
+              default: {
+                const args = new Array(argc);
+                for (let i = 0; i < argc; i++) args[i] = __readSlot(base + i * 8);
+                result = __reflectApply(fn, undefined, args);
+                break;
+              }
             }
+          } else if (argc > 0) {
+            const a0 = __readSlot(base);
+            const tail = new Array(argc - 1);
+            for (let i = 1; i < argc; i++) tail[i - 1] = __readSlot(base + i * 8);
+            result = __classDispatch(a0, stringTable[id], tail);
           }
         } catch (error) {
           if (tryDepth === 0) throw error;
           currentException = error;
         }
-        // Write result back to same base address
-        const outU64 = new BigUint64Array(wasmMemory.buffer, base, 1);
-        outU64[0] = __jsValueToBits(result);
+        // Re-check buffer identity and bounds: callbacks may invoke `memory.grow`.
+        __refreshMem();
+        if (base + 8 > _memLen) {
+          throw new __RangeError('Invalid mem_call writeback bounds');
+        }
+        __writeSlot(base, result);
         return 0;
-      },
-      mem_call_i32: (nameId, argCount, baseAddr) => {
-        const name = stringTable[nameId | 0];
+      }, { __rawBigint: true }),
+      mem_call_i32: Object.assign((nameId, argCount, baseAddr) => {
+        const id = nameId | 0;
         const argc = argCount | 0;
         const base = baseAddr | 0;
-        const u64View = new BigUint64Array(wasmMemory.buffer, base, __Math.max(argc, 1));
-        const args = [];
-        for (let i = 0; i < argc; i++) args.push(__bitsToJsValue(u64View[i]));
-        const fn = __memDispatch[name];
-        if (!fn) return 0;
+        const slots = argc > 0 ? argc : 1;
+        __refreshMem();
+        if (argc < 0 || argc !== argCount || baseAddr < 0 || base !== baseAddr || (base & 7) !== 0 || base + slots * 8 > _memLen) {
+          throw new __RangeError('Invalid mem_call_i32 address or bounds');
+        }
+        let fn;
+        if ((id >>> 0) < __staticStrCount) {
+          fn = __i32FnById[id];
+        } else {
+          fn = __memDispatch[stringTable[id]] || null;
+        }
+        if (fn === null) return 0;
         try {
-          return fn(...args) | 0;
+          switch (argc) {
+            case 0: return fn() | 0;
+            case 1: return fn(__readSlot(base)) | 0;
+            case 2: return fn(__readSlot(base), __readSlot(base + 8)) | 0;
+            case 3: return fn(__readSlot(base), __readSlot(base + 8), __readSlot(base + 16)) | 0;
+            case 4: return fn(__readSlot(base), __readSlot(base + 8), __readSlot(base + 16), __readSlot(base + 24)) | 0;
+            default: {
+              const args = new Array(argc);
+              for (let i = 0; i < argc; i++) args[i] = __readSlot(base + i * 8);
+              return __reflectApply(fn, undefined, args) | 0;
+            }
+          }
         } catch (error) {
           if (tryDepth === 0) throw error;
           currentException = error;
           return 0;
         }
-      },
+      }, { __rawBigint: true }),
 
       // Async function implementations (merged from generated code)
       ...(typeof __asyncFuncImpls !== 'undefined' ? __asyncFuncImpls : {}),
@@ -7135,6 +7172,131 @@ function __jsValueToBits(v) {
   return (POINTER_TAG << 48n) | BigInt(id);
 }
 
+// Cached linear-memory views and BigInt-free slot codec for mem_call / mem_call_i32.
+// Views are refreshed whenever `wasmMemory.buffer` detaches or resizes (e.g. memory.grow).
+const __Uint32Array = Uint32Array;
+const __Float64Array = Float64Array;
+const __DataView = DataView;
+const __RangeError = RangeError;
+let _isLittleEndian = new Uint8Array(new Uint16Array([0x00FF]).buffer)[0] === 0xFF;
+let _memBuf = null;
+let _memU32 = null;
+let _memF64 = null;
+let _memDV = null;
+let _memLen = 0;
+
+function __refreshMem() {
+  const buf = wasmMemory && wasmMemory.buffer;
+  if (!buf) {
+    _memBuf = null;
+    _memU32 = null;
+    _memF64 = null;
+    _memDV = null;
+    _memLen = 0;
+    return;
+  }
+  if (buf !== _memBuf || buf.byteLength !== _memLen) {
+    _memBuf = buf;
+    _memLen = buf.byteLength;
+    if ((_memLen & 7) === 0) {
+      _memU32 = new __Uint32Array(buf);
+      _memF64 = new __Float64Array(buf);
+    } else {
+      _memU32 = new __Uint32Array(buf, 0, __Math.floor(_memLen / 4));
+      _memF64 = new __Float64Array(buf, 0, __Math.floor(_memLen / 8));
+    }
+    _memDV = new __DataView(buf);
+  }
+}
+
+function __readSlot(byteOffset) {
+  let lo, hi;
+  if (_isLittleEndian) {
+    const idx32 = byteOffset >>> 2;
+    lo = _memU32[idx32];
+    hi = _memU32[idx32 + 1];
+  } else {
+    lo = _memDV.getUint32(byteOffset, true);
+    hi = _memDV.getUint32(byteOffset + 4, true);
+  }
+  if ((hi >>> 18) === 0x1FFF) {
+    if (hi === 0x7FFC0000) {
+      if (lo === 1) return undefined;
+      if (lo === 2) return null;
+      if (lo === 3) return false;
+      if (lo === 4) return true;
+    } else {
+      const tag = hi >>> 16;
+      if (tag === 0x7FFF) return stringTable[lo];
+      if (tag === 0x7FFD) return handleStore.get(lo);
+      if (tag === 0x7FFE) return lo | 0;
+    }
+  }
+  return _isLittleEndian ? _memF64[byteOffset >>> 3] : _memDV.getFloat64(byteOffset, true);
+}
+
+function __writeSlot(byteOffset, v) {
+  let hi, lo;
+  if (v === undefined) {
+    hi = 0x7FFC0000; lo = 1;
+  } else if (v === null) {
+    hi = 0x7FFC0000; lo = 2;
+  } else if (v === false) {
+    hi = 0x7FFC0000; lo = 3;
+  } else if (v === true) {
+    hi = 0x7FFC0000; lo = 4;
+  } else if (typeof v === 'number') {
+    if (v !== v) {
+      // Canonicalize all NaNs so arbitrary payloads cannot forge a NaN-box tag.
+      hi = 0x7FF80000; lo = 0;
+    } else {
+      if (_isLittleEndian) {
+        _memF64[byteOffset >>> 3] = v;
+      } else {
+        _memDV.setFloat64(byteOffset, v, true);
+      }
+      return;
+    }
+  } else if (typeof v === 'string') {
+    const id = stringTable.length;
+    stringTable.push(v);
+    hi = 0x7FFF0000; lo = id >>> 0;
+  } else {
+    const id = allocHandle(v);
+    hi = 0x7FFD0000; lo = id >>> 0;
+  }
+  if (_isLittleEndian) {
+    const idx32 = byteOffset >>> 2;
+    _memU32[idx32] = lo;
+    _memU32[idx32 + 1] = hi;
+  } else {
+    _memDV.setUint32(byteOffset, lo, true);
+    _memDV.setUint32(byteOffset + 4, hi, true);
+  }
+}
+
+// Dense dispatch caches indexed by static string-table ID, built once `_start()` finishes.
+// During `_start()`, or for runtime-allocated string IDs >= `__staticStrCount`, callers
+// fall back to `stringTable[id]` lookup.
+let __staticStrCount = 0;
+let __memFnById = null;
+let __i32FnById = null;
+
+function __buildMemDispatchCache() {
+  const count = stringTable.length;
+  const memFns = new Array(count);
+  const i32Fns = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const name = stringTable[i];
+    const coreFn = __memDispatch[name];
+    memFns[i] = coreFn || __perryUiDispatch[name] || null;
+    i32Fns[i] = coreFn || null;
+  }
+  __memFnById = memFns;
+  __i32FnById = i32Fns;
+  __staticStrCount = count;
+}
+
 // Boot the WASM module
 // ffiImports: optional object mapping FFI function names to JS functions.
 // These are injected into the "ffi" WASM import namespace for external native libraries.
@@ -7151,10 +7313,16 @@ async function bootPerryWasm(wasmBase64, ffiImports) {
   const { instance } = await WebAssembly.instantiate(wasmBytes, imports);
   wasmInstance = instance;
   wasmMemory = instance.exports.memory;
+  __staticStrCount = 0;
+  __memFnById = null;
+  __i32FnById = null;
+  __refreshMem();
   // Call the entry point
   if (instance.exports._start) {
     instance.exports._start();
+    __buildMemDispatchCache();
   } else if (instance.exports.main) {
     instance.exports.main();
+    __buildMemDispatchCache();
   }
 }
