@@ -1018,6 +1018,30 @@ mod under_a_host_heap {
         }
     }
 
+    /// `JSON.parse` of a top-level array used to birth a `GC_TYPE_LAZY_ARRAY`
+    /// cell, which the host foundation refuses ("unsupported allocation kind 9").
+    #[test]
+    fn json_parse_of_a_top_level_array_is_an_ordinary_array_under_a_host_heap() {
+        // The shared test host also publishes the Array-growth capability a
+        // materialized 2000-element array needs.
+        crate::gc::install_test_host();
+        assert!(crate::gc::host_active());
+        // Past the 1 KB floor under which JSON.parse skips the tape path.
+        let json = format!(
+            "[{}]",
+            (0..2000).map(|i| (i * 10).to_string()).collect::<Vec<_>>().join(",")
+        );
+        let text = crate::string::js_string_from_bytes(json.as_ptr(), json.len() as u32);
+        let value = unsafe { crate::json::js_json_parse(text) };
+        let user = value.as_pointer::<u8>() as usize;
+        let kind = unsafe { (*((user - GC_HEADER_SIZE) as *const GcHeader)).obj_type };
+        assert_eq!(kind, GC_TYPE_ARRAY);
+        assert!(crate::gc::host_owns_payload(user));
+        let arr = user as *const crate::array::ArrayHeader;
+        assert_eq!(unsafe { (*arr).length }, 2000);
+        assert_eq!(crate::array::js_array_get_f64(arr, 1), 10.0);
+    }
+
     #[test]
     fn rest_of_an_image_object_keeps_its_keys_with_a_host_heap_installed() {
         let _image = ImageFixture::take();
