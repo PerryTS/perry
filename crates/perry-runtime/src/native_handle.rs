@@ -326,7 +326,7 @@ unsafe fn finalize_once_with(handle: *mut NativeHandleHeader, account: bool) -> 
 
 /// The release a dead or closed cell owes: its drop function (`None` when the
 /// cell owns nothing to drop), the resource, and the external bytes the
-/// resource still holds. The resource is a separate native allocation, never
+/// resource still holds (0 once a collection queued it: it released them). The resource is a separate native allocation, never
 /// the cell, so it outlives the reclaimed cell.
 struct OwedRelease {
     finalizer: Option<NativeHandleFinalizer>,
@@ -335,8 +335,7 @@ struct OwedRelease {
 }
 
 impl OwedRelease {
-    /// Drop the resource, then stop charging its bytes: until the drop has run
-    /// the native memory is still held, so pacing keeps counting it.
+    /// Drop the resource, then stop charging its bytes.
     unsafe fn run(self, account: bool) {
         if let Some(finalizer) = self.finalizer {
             finalizer(self.resource, ptr::null_mut());
@@ -372,13 +371,24 @@ const OWED_RELEASE_BATCH: usize = 64;
 /// A collection's finalize of a dead cell: this collector's sweep, or the host
 /// collector's finalize (SW2 contract, which may run inside a no-collect
 /// region). A collection never runs foreign code (a C finalizer, a Rust
-/// payload's drop): the cell is detached now, the release is queued on this
-/// thread's FIFO with its external bytes still charged, and the precise
-/// safepoint poll is armed, so the next precise safepoint runs it on this
-/// thread, outside every collection ([`drain_deferred_releases`]).
+/// payload's drop): the cell is detached now, the drop is queued on this
+/// thread's FIFO and the precise safepoint poll is armed, so the next precise
+/// safepoint runs it on this thread, outside every collection
+/// ([`drain_deferred_releases`]).
+///
+/// The cell's external bytes are released here, by the collection whose
+/// verdict made them garbage, exactly as before the drop moved out: every
+/// post-collection pacing baseline reads the live external bytes as "what
+/// survived", and no later collection can reclaim bytes that only the queued
+/// drop frees. (Kept charged until the drop, they re-based every band on dead
+/// bytes: fulls 177 -> 34 and peak RSS 332 -> 1000 MB on the GCC1 zlib bench.)
 pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHeader) {
-    let _ = release_once_with(handle, |owed| {
-        if owed.finalizer.is_none() && owed.bytes == 0 {
+    let _ = release_once_with(handle, |mut owed| {
+        let bytes = std::mem::take(&mut owed.bytes);
+        if bytes != 0 {
+            crate::gc::gc_note_external_side_free(bytes as usize);
+        }
+        if owed.finalizer.is_none() {
             return;
         }
         let mut owed = Some(owed);
@@ -388,7 +398,7 @@ pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHead
         match (queued, owed) {
             (Ok(()), _) => crate::gc::arm_precise_safepoint(),
             // The thread's queue is already destroyed: this is its exit, which
-            // runs every owed release; pacing counters no longer matter.
+            // runs every owed release.
             (Err(_), Some(owed)) => owed.run(false),
             (Err(_), None) => {}
         }
