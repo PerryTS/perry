@@ -1533,6 +1533,12 @@ pub(super) fn ns_own_member(ns: BuiltinNs, name: &str) -> bool {
         .is_some()
 }
 
+/// The own keys of namespace `ns` when its statics are described, spelled
+/// as atoms are (`@@__perry_wk_species`); `None`: undescribed.
+pub(super) fn ns_own_keys(ns: BuiltinNs) -> Option<Vec<String>> {
+    ns_statics(ns).members.map(Own::keys)
+}
+
 fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
     let own = description.members?;
     if let Some(mem) = own.find(name) {
