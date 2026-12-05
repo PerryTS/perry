@@ -34,6 +34,8 @@ pub(crate) const EXCL_MARK: &str = "\u{1}excl\u{1}";
 /// `E \ chars(p)` and `s` (`atom_excl`) at once.
 pub(crate) const PFXEXCL_MARK: &str = "\u{1}pfxexcl\u{1}";
 const PLUS_PREFIXES_K: usize = 256;
+/// ToString of `undefined`, `null`, `true` and `false` (ECMA-262 7.1.17).
+const NAMED_TEXTS: [&str; 4] = ["undefined", "null", "true", "false"];
 /// Every character of a Number's text (ECMA-262 6.1.6.1.20: digits, the
 /// sign and exponent characters, "NaN", "Infinity").
 const NUM_TEXT_CHARS: &str = "0123456789+-.eNaInfity";
@@ -871,6 +873,93 @@ impl Model {
         self.atom_key_shape(a)
     }
 
+    /// Rule PLUS-NAMED, ECMA-262 13.15.3 step 1.c and 7.1.17 ToString: the
+    /// texts of `n`'s values as parts of a String concatenation, each with
+    /// whether it is a String: String constants (no solver entry) are
+    /// themselves, `undefined`, `null`, `true` and `false` their names. A
+    /// Symbol throws (7.1.17 step 2), so it adds no text. `None` when a
+    /// value's text is not one constant: a Number, a BigInt, an object
+    /// (ToPrimitive), a String of unknown or entry text; with `bounded`
+    /// also a set a rule made (`STRS_RUN`) of several constants of which
+    /// one is neither a program literal's text (`str_literals`) nor one of
+    /// the four names (rule M5b's bound, widened by a finite set: the
+    /// texts `"" + x` of a template part gives).
+    fn named_texts(&self, n: NodeId, bounded: bool) -> Option<Vec<(String, bool)>> {
+        let x = &self.nodes[n as usize];
+        let texts = prim::STR | prim::UNDEF | prim::NULL | prim::BOOL | prim::SYMBOL;
+        if !x.pts.is_empty() || x.prim & !texts != 0 {
+            return None;
+        }
+        let mut out = Vec::new();
+        if x.prim & prim::STR != 0 {
+            if x.strs < STRS_SET0 {
+                return None;
+            }
+            let atoms = self.str_atoms(x.strs);
+            if bounded
+                && x.strs & STRS_RUN != 0
+                && atoms.len() > 1
+                && !atoms.iter().all(|a| {
+                    self.str_literals.contains_key(a)
+                        || NAMED_TEXTS.contains(&self.atoms[*a as usize].as_str())
+                })
+            {
+                return None;
+            }
+            for &a in atoms {
+                if self.atom_is_mark(a) {
+                    return None;
+                }
+                out.push((self.atoms[a as usize].clone(), true));
+            }
+        }
+        for (bit, text) in [prim::UNDEF, prim::NULL, prim::TRUE, prim::FALSE].into_iter().zip(NAMED_TEXTS) {
+            if x.prim & bit != 0 {
+                out.push((text.to_string(), false));
+            }
+        }
+        Some(out)
+    }
+
+    /// The String constants of `texts` as one set (`None`: one is a
+    /// solver spelling, `str_const_atom`).
+    fn text_set(&mut self, texts: impl IntoIterator<Item = String>) -> Option<StrSet> {
+        let mut out = Vec::new();
+        for t in texts {
+            out.push(self.str_const_atom(&t)?);
+        }
+        out.sort_unstable();
+        out.dedup();
+        Some(if out.is_empty() { STRS_NONE } else { self.str_set(&out) })
+    }
+
+    /// Rule PLUS-NAMED, ECMA-262 13.15.3 step 1.c (a String operand makes
+    /// `+` the concatenation of both ToStrings, 7.1.17): with every value
+    /// of both operands a constant text (String constants, `undefined`,
+    /// `null` and the booleans, `named_texts`), each pair of texts of
+    /// which one is a String gives their concatenation (a pair of no
+    /// String adds Numbers, 13.15.3 step 2). Exact: rule M5 for sets.
+    /// Finite by rule M5b's bound (`named_texts` bounded): a set a rule
+    /// made folds as one constant, or when each of its texts is a program
+    /// literal's or one of the four names (a finite set), so each `+` adds
+    /// at most the products of finitely many texts;
+    /// past `PLUS_PREFIXES_K` products the pair is rule M3's (`None`).
+    fn plus_named(&mut self, l: NodeId, r: NodeId) -> Option<StrSet> {
+        let (lt, rt) = (self.named_texts(l, true)?, self.named_texts(r, true)?);
+        if lt.len().saturating_mul(rt.len()) > PLUS_PREFIXES_K {
+            return None;
+        }
+        let mut texts = Vec::new();
+        for (a, sa) in &lt {
+            for (b, sb) in &rt {
+                if *sa || *sb {
+                    texts.push(format!("{a}{b}"));
+                }
+            }
+        }
+        self.text_set(texts)
+    }
+
     /// Rule M3, ECMA-262 13.15.3: the strings `l + r` may be. A String left
     /// operand `c` (a constant) gives strings that start with `c` followed
     /// by ToString of `r`: `c + d` for each constant or known prefix `d` of
@@ -889,7 +978,7 @@ impl Model {
             });
             return (if empty { STRS_NONE } else { STRS_ALL }, false);
         }
-        if let Some(s) = self.plus_const(l, r) {
+        if let Some(s) = self.plus_const(l, r).or_else(|| self.plus_named(l, r)) {
             return (s, false);
         }
         if let Some(s) = self
