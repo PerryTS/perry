@@ -396,20 +396,37 @@ impl<'a> Gen<'a> {
                 // before the `if` (`narrow_assigned_expr`); the narrowings
                 // end with the `if`. The branches are gated on the last
                 // element. `PERRY_FACTS_IF_COMMA=0` turns it off.
-                match condition {
+                let (last, lead): (&Expr, &[Expr]) = match condition {
                     Expr::Sequence(es) if es.len() > 1 && if_comma_on() => {
-                        let (last, lead) = es.split_last().expect("two elements");
-                        let mut pushed = 0;
-                        for x in lead {
-                            self.last_local_set = None;
-                            let _ = self.expr_zs(fx, x);
-                            pushed += self.narrow_assigned_expr(fx, x);
-                        }
-                        self.if_stmt(fx, last, then_branch, else_branch.as_deref());
-                        self.narrow_pop(pushed);
+                        es.split_last().expect("two elements")
                     }
-                    _ => self.if_stmt(fx, condition, then_branch, else_branch.as_deref()),
+                    _ => (condition, &[]),
+                };
+                let mut pushed = 0;
+                for x in lead {
+                    self.last_local_set = None;
+                    let _ = self.expr_zs(fx, x);
+                    pushed += self.narrow_assigned_expr(fx, x);
                 }
+                // Rule IF-ASSIGN: `if ((x = v)) S else T` is `x = v; if (x)
+                // S else T` (ECMA-262 14.6.2: the test is evaluated once,
+                // before either branch; 13.15.2: an assignment stores `v`
+                // in `x` and yields `v`, so the test's value is what `x`
+                // now holds). So the write is what both branches read until
+                // the next write of `x` on the way, as for IF-COMMA's leading
+                // elements; the branches are gated on a read of `x`.
+                // `PERRY_FACTS_IF_ASSIGN=0` turns it off.
+                match last {
+                    Expr::LocalSet(l, _) if if_assign_on() => {
+                        self.last_local_set = None;
+                        let _ = self.expr_zs(fx, last);
+                        pushed += self.narrow_assigned_expr(fx, last);
+                        let test = Expr::LocalGet(*l);
+                        self.if_stmt(fx, &test, then_branch, else_branch.as_deref());
+                    }
+                    _ => self.if_stmt(fx, last, then_branch, else_branch.as_deref()),
+                }
+                self.narrow_pop(pushed);
             }
             Stmt::While { condition, body } => {
                 self.narrow_enter_loop(s);
@@ -813,4 +830,11 @@ fn for_of_binding(ss: &[Stmt]) -> Option<u32> {
 fn if_comma_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_IF_COMMA").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_IF_ASSIGN=0`: an assignment test of an `if` is walked as one
+/// expression, its write not read by the branches (rule IF-ASSIGN off).
+fn if_assign_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_IF_ASSIGN").as_deref() != Ok("0"))
 }
