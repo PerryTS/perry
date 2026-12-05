@@ -198,10 +198,10 @@ pub(crate) use proto_chain::links::{
     generator_realm_proto,
 };
 pub(crate) use proto_chain::own_props::{
-    bobj_may_be_array, is_collection, iterates_indices, ns_may_be_array, own_values_filled,
-    realm_born_without_own_props, realm_declares_own_props, realm_function_own_props_unenumerable,
-    realm_object_own_props_unenumerable, realm_own_props_unenumerable, wrapper_may_wrap_string,
-    wrapper_own_props_are_stores,
+    bobj_may_be_array, error_own_props_are_stores, is_collection, iterates_indices,
+    ns_may_be_array, own_values_filled, realm_born_without_own_props, realm_declares_own_props,
+    realm_function_own_props_unenumerable, realm_object_own_props_unenumerable,
+    realm_own_props_unenumerable, wrapper_may_wrap_string, wrapper_own_props_are_stores,
 };
 use proto_chain::seeds::seed_family;
 pub(crate) use proto_chain::seeds::{

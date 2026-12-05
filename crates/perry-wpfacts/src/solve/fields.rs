@@ -814,6 +814,8 @@ impl Model {
     /// (`builtins::wrapper_may_wrap_string`; the copy adds them).
     /// The core error (`Model::runtime_error`) owns its fields: the realm
     /// declares every non-primitive value a producer gives it.
+    /// An Error born here owns, as enumerable properties, what the program
+    /// stored on it (rule ERR-OWN, `builtins::error_own_props_are_stores`).
     /// Every other builtin object
     /// (Date, collections, markers …), a host
     /// namespace, a builtin function, a native prototype and ⊤ hold own
@@ -843,6 +845,7 @@ impl Model {
                         || (site != u32::MAX && builtins::realm_born_without_own_props(what))
                         || (site != u32::MAX && self.typed_array_elements(t))
                         || (site != u32::MAX && builtins::wrapper_own_props_are_stores(what))
+                        || (site != u32::MAX && builtins::error_own_props_are_stores(what))
                 }
                 _ => true,
             },
