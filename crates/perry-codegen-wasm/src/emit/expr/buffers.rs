@@ -5,8 +5,8 @@
 
 use super::*;
 
-/// The typed-array constructors, interned so each is a host global the emitter can name.
-pub(in crate::emit) const TYPED_ARRAY_CTORS: [&str; 12] = [
+/// The typed-array constructors resolved on `globalThis` by `typed_array_new`.
+const TYPED_ARRAY_CTORS: [&str; 12] = [
     "Int8Array",
     "Uint8Array",
     "Uint8ClampedArray",

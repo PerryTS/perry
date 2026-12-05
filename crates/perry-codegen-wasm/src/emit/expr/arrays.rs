@@ -282,7 +282,7 @@ impl<'a> FuncEmitCtx<'a> {
                     self.emit_expr(func, sep);
                 } else {
                     // Default separator: ","
-                    let comma_id = self.emitter.string_map.get(",").copied().unwrap_or(0);
+                    let comma_id = self.emitter.intern_string(",");
                     let comma_bits = (STRING_TAG << 48) | (comma_id as u64);
                     func.instruction(&Instruction::I64Const(comma_bits as i64));
                 }

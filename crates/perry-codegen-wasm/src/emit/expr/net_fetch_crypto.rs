@@ -48,12 +48,7 @@ impl<'a> FuncEmitCtx<'a> {
                     self.emit_frame_begin(func, 0);
                     self.emit_memcall(func, "object_new", 0);
                     for (key, val) in headers {
-                        let key_id = self
-                            .emitter
-                            .string_map
-                            .get(key.as_str())
-                            .copied()
-                            .unwrap_or(0);
+                        let key_id = self.emitter.intern_string(key);
                         let key_bits = (STRING_TAG << 48) | (key_id as u64);
                         self.emit_frame_begin(func, 3);
                         func.instruction(&Instruction::LocalSet(self.temp_local));
@@ -268,7 +263,7 @@ impl<'a> FuncEmitCtx<'a> {
         body: Option<&Expr>,
     ) {
         let string_bits = |ctx: &Self, s: &str| {
-            let id = ctx.emitter.string_map.get(s).copied().unwrap_or(0);
+            let id = ctx.emitter.intern_string(s);
             f64::from_bits((STRING_TAG << 48) | (id as u64))
         };
         self.emit_frame_begin(func, 4);
