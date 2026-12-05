@@ -438,6 +438,54 @@ pub(crate) fn scope_locals(
     decl
 }
 
+/// Rule PARAM-ENTRY: the parameters of a body that get an entry version
+/// (`Gen::narrow_enter`): plain ones (no default, not rest, not
+/// `arguments`) the body writes, in its `scope_locals`. None when a sloppy
+/// mapped `arguments` aliases the parameters (ECMA-262 10.4.4.7: a write of
+/// `arguments[i]` writes the parameter at no write of it in the text).
+/// `PERRY_FACTS_PARAM_ENTRY=0` turns the rule off.
+pub(crate) fn entry_params(
+    params: &[perry_hir::Param],
+    body: &[Stmt],
+) -> crate::pts::FxHashSet<u32> {
+    let mut out = crate::pts::FxHashSet::default();
+    if !param_entry_on()
+        || params
+            .iter()
+            .any(|p| p.arguments_object.as_ref().is_some_and(|a| !a.strict))
+    {
+        return out;
+    }
+    let plain: crate::pts::FxHashSet<u32> = params
+        .iter()
+        .filter(|p| p.default.is_none() && !p.is_rest && p.arguments_object.is_none())
+        .map(|p| p.id)
+        .collect();
+    if plain.is_empty() {
+        return out;
+    }
+    for s in body {
+        let _ = stmt_has(s, &mut |e| {
+            if let Expr::LocalSet(l, _) | Expr::Update { id: l, .. } = e {
+                if plain.contains(l) {
+                    out.insert(*l);
+                }
+            }
+            false
+        });
+    }
+    if !out.is_empty() {
+        let ls = scope_locals(params, body);
+        out.retain(|id| ls.contains(id));
+    }
+    out
+}
+
+fn param_entry_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_PARAM_ENTRY").as_deref() != Ok("0"))
+}
+
 fn scan_stmts(
     ss: &[Stmt],
     decl: &mut crate::pts::FxHashSet<u32>,
@@ -585,6 +633,8 @@ pub(crate) struct Scope {
     saved: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
     mi: u32,
     own: Vec<u32>,
+    /// The parameters' entry versions it pushed (rule PARAM-ENTRY).
+    entry: usize,
     /// The enclosing body's in-bounds state (`gen/in_bounds.rs`).
     in_bounds: (
         Option<super::in_bounds::BodyLocals>,
@@ -659,15 +709,38 @@ impl<'a> Gen<'a> {
             (f, ls)
         });
         let in_bounds = self.in_bounds_enter_body(f, params, body);
+        let saved = std::mem::replace(&mut self.narrow_scope, scope);
+        // Rule PARAM-ENTRY: ECMA-262 10.2.11 FunctionDeclarationInstantiation
+        // binds each parameter to its argument (steps 24-26) before the
+        // body's first statement runs, so a parameter is a `let p = arg;`
+        // at the head of the body: until the body's first write of it on
+        // the way a read sees only what the calls pass (`register_fn` gives
+        // a parameter the body writes its own argument node), as after
+        // `narrow_assigned`'s statement write.
+        let mut entry = 0;
+        for p in params {
+            let Some(&a) = self.entry_args.get(&(mi, p.id)) else {
+                continue;
+            };
+            if self
+                .narrow_scope
+                .as_ref()
+                .is_some_and(|(sf, ls)| *sf == f && ls.contains(&p.id))
+            {
+                entry += self.push_version(mi, p.id, f, a, None);
+            }
+        }
         Scope {
-            saved: std::mem::replace(&mut self.narrow_scope, scope),
+            saved,
             mi,
             own,
+            entry,
             in_bounds,
         }
     }
 
     pub(crate) fn narrow_exit_body(&mut self, s: Scope) {
+        self.narrow_pop(s.entry);
         self.in_bounds_exit_body(s.in_bounds);
         for &id in &s.own {
             self.narrow_consts.remove(&(s.mi, id));
@@ -2196,6 +2269,20 @@ impl<'a> Gen<'a> {
         {
             return 0;
         }
+        self.push_version(mi, id, fx.f, vn, guard)
+    }
+
+    /// A version of local `id` of body `f` holding `vn` (through `guard`):
+    /// the reads that follow see it until the next write of the local on
+    /// the way, then the end node. Whether it pushed one.
+    fn push_version(
+        &mut self,
+        mi: u32,
+        id: u32,
+        f: FnIdx,
+        vn: NodeId,
+        guard: Option<(NodeId, u8)>,
+    ) -> usize {
         // In an `if` branch the write reaches the local only when the test
         // can select the branch (`Fx::guard`): the start holds what the
         // write gives the local, through the same test. The version nodes
@@ -2204,7 +2291,7 @@ impl<'a> Gen<'a> {
         // `Model::cur_fn` is the caller's, so each summary run copies them
         // like the local's node and one run's version holds only that run's
         // value.
-        let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
+        let prev = std::mem::replace(&mut self.m.cur_fn, f);
         let start = self.tmp("assigned");
         self.zs_carrier(start);
         match guard {
@@ -2233,7 +2320,7 @@ impl<'a> Gen<'a> {
         self.narrow.push(Narrow {
             mi,
             id,
-            f: fx.f,
+            f,
             start,
             end,
             written: false,
