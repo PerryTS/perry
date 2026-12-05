@@ -15,8 +15,9 @@
 use super::super::promote_in_place::{
     clear_young_survival_for_tests, first_cycle_promotion_holds_up, note_untraced_promotion,
     parse_promote_in_place, promoted_dead_bytes_since_full, seed_promoted_dead_bytes_for_tests,
-    seed_untraced_promoted_bytes_for_tests, seed_young_survival_for_tests,
-    should_attempt_first_cycle_promotion, untraced_promotion_budget_bytes,
+    old_holes_take_a_nursery_with, seed_untraced_promoted_bytes_for_tests,
+    seed_young_survival_for_tests, should_attempt_first_cycle_promotion,
+    test_set_old_holes_bytes, untraced_promotion_budget_bytes,
     untraced_promotion_budget_with, InPlacePromotionTestGuard, PROMOTED_DEAD_BUDGET_BYTES,
     PROMOTE_SURVIVAL_THRESHOLD_PERMILLE, UNTRACED_PROMOTION_BUDGET_BYTES,
     UNTRACED_PROMOTION_SURVIVAL_PERMILLE,
@@ -1269,4 +1270,48 @@ fn the_cycle_ending_an_untraced_run_evacuates_when_it_cannot_roll_back() {
         old_before,
         crate::arena::old_gen_in_use_bytes()
     );
+}
+
+/// GCPROMO1 X2 (gcstress `bursts_0ms`): once old-gen's holes can take a whole
+/// nursery, a fully-live reading no longer promotes in place, traced or
+/// untraced: the minor evacuates into the holes. Below that it still promotes
+/// untraced (the live subject, so the test cannot pass on a path that never
+/// promotes at all).
+#[test]
+fn old_holes_that_take_a_whole_nursery_are_filled_by_evacuating_it() {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let nursery = super::super::tenuring::scavenge_nursery_cap_effective_bytes();
+    assert!(nursery > 0);
+    assert!(!old_holes_take_a_nursery_with(nursery - 1, nursery));
+    assert!(old_holes_take_a_nursery_with(nursery, nursery));
+
+    // Holes one byte short of a nursery: the fully-live reading promotes blind.
+    let previous = test_set_old_holes_bytes(Some(nursery - 1));
+    let untraced_before = untraced_promotion_cycles();
+    young_churn(64, 1024);
+    let first = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&first, true, CopiedMinorFallbackReason::None, false);
+    assert_eq!(
+        untraced_promotion_cycles(),
+        untraced_before + 1,
+        "live subject: below a nursery of holes the minor promotes untraced; declined because: {}",
+        crate::gc::copying::last_untraced_decline_reason()
+    );
+
+    // Holes that take a whole nursery: the same reading evacuates.
+    test_set_old_holes_bytes(Some(nursery));
+    seed_young_survival_for_tests(1000);
+    seed_untraced_promoted_bytes_for_tests(0);
+    assert!(!crate::gc::should_promote_young_in_place());
+    young_churn(64, 1024);
+    let second = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&second, true, CopiedMinorFallbackReason::None, false);
+    assert!(
+        !second.copying_nursery.in_place_promotion,
+        "old-gen holes that take a whole nursery must be filled by evacuating it"
+    );
+    assert_eq!(untraced_promotion_cycles(), untraced_before + 1);
+    test_set_old_holes_bytes(previous);
 }

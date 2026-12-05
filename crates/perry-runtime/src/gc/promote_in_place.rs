@@ -288,7 +288,56 @@ fn in_place_promotion_admissible() -> bool {
     if gc_force_evacuate_enabled() {
         return false;
     }
+    if old_holes_take_a_nursery() {
+        return false;
+    }
     PROMOTED_DEAD_BYTES.with(Cell::get) < PROMOTED_DEAD_BUDGET_BYTES
+}
+
+/// Can old-gen's reusable holes take a whole nursery? Then the minor evacuates
+/// into them instead of promoting in place (GCPROMO1 X2).
+///
+/// In-place promotion saves the copy of a live young generation, and its price
+/// is footprint: the nursery's blocks become old-gen and the arena maps a fresh
+/// nursery. While old-gen is full that is the same footprint a copy would add.
+/// Once a full has left holes (the old-gen free list) that can take a whole
+/// nursery, an evacuating minor puts the same live bytes into memory the heap
+/// already holds, and promoting in place leaves those holes empty while the
+/// arena grows by one nursery. gcstress `bursts_0ms`: after the full that freed
+/// the first burst, old-gen held 142 MB of holes and an untraced minor promoted
+/// the next 140 MB burst in place: arena 582 -> 838 MB, the phase's RSS peak.
+///
+/// The copies this costs are bounded by the holes the last full left: each one
+/// fills them, and once fewer than a nursery remain in-place promotion resumes.
+fn old_holes_take_a_nursery() -> bool {
+    old_holes_take_a_nursery_with(
+        old_holes_bytes(),
+        super::tenuring::scavenge_nursery_cap_effective_bytes(),
+    )
+}
+
+/// Pure form of [`old_holes_take_a_nursery`].
+pub(super) fn old_holes_take_a_nursery_with(holes: usize, nursery: usize) -> bool {
+    nursery != 0 && holes >= nursery
+}
+
+fn old_holes_bytes() -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = TEST_OLD_HOLES_BYTES.with(Cell::get) {
+        return bytes;
+    }
+    super::old_free_bytes()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_OLD_HOLES_BYTES: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Test seam: the old-gen hole reading [`old_holes_take_a_nursery`] sees.
+#[cfg(test)]
+pub(super) fn test_set_old_holes_bytes(bytes: Option<usize>) -> Option<usize> {
+    TEST_OLD_HOLES_BYTES.with(|c| c.replace(bytes))
 }
 
 /// May the FIRST copying minor of this thread *attempt* a promotion? (#7937)
