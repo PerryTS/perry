@@ -646,6 +646,26 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         {
             function_method(m, t, name.as_deref(), call)
         }
+        // Rule KEY-SYM-NS (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol;
+        // 10.1.8.1 OrdinaryGet): under a key that is a Symbol and nothing
+        // else, a namespace whose own keys are described owns only its
+        // Symbol-keyed ones (its well-known members) and what the program
+        // stored (`key_fields`, bound by `method_on`); the chain's members
+        // (`Function.prototype[@@hasInstance]`, 20.2.3.6) are the chain
+        // walk's (`Cons::ProtoMethods`). Each own one the shape admits is
+        // called by its name; a key naming none calls nothing here.
+        TokKind::Builtin(ns)
+            if name.is_none()
+                && matches!(key, Key::Any(s) if m.symbol_only_shape(s))
+                && members::ns_own_keys(ns).is_some() =>
+        {
+            for k in members::ns_own_keys(ns).unwrap_or_default() {
+                if k.starts_with(WK_PREFIX) && m.key_may_name_str(key, &k) {
+                    let a = m.atom(&k);
+                    own_method_inner(m, t, Key::Named(a), call);
+                }
+            }
+        }
         TokKind::Builtin(ns) => ns_method(m, ns, name.as_deref(), call),
         // A class object is a function value: its chain ends at
         // `%Function.prototype%`, whose `bind` makes a bound function of
