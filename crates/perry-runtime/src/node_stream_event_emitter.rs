@@ -1097,46 +1097,14 @@ fn add_stream_listener_for_event_with_options(
             stored.get_nanbox_f64(),
         );
         adjust_events_count(target.get_nanbox_f64(), 1.0);
-    } else if is_array_value(existing.get_nanbox_f64()) {
-        let arr =
-            super::raw_ptr_from_value(existing.get_nanbox_f64()) as *mut crate::array::ArrayHeader;
-        let grown = if prepend {
-            crate::array::js_array_unshift_f64(arr, stored.get_nanbox_f64())
-        } else {
-            crate::array::js_array_push_f64(arr, stored.get_nanbox_f64())
-        };
-        let grown = scope.root_nanbox_f64(super::box_pointer(grown as *const u8));
-        if grown.get_nanbox_u64() != existing.get_nanbox_u64() {
-            set_key(
-                events.get_nanbox_f64(),
-                event.get_nanbox_f64(),
-                grown.get_nanbox_f64(),
-            );
-        }
-        check_listener_limit(
-            target.get_nanbox_f64(),
-            event.get_nanbox_f64(),
-            grown.get_nanbox_f64(),
-        );
     } else {
-        let mut pair = crate::array::js_array_alloc(2);
-        let (first, second) = if prepend {
-            (stored.get_nanbox_f64(), existing.get_nanbox_f64())
-        } else {
-            (existing.get_nanbox_f64(), stored.get_nanbox_f64())
-        };
-        pair = crate::array::js_array_push_f64(pair, first);
-        pair = crate::array::js_array_push_f64(pair, second);
-        let pair = scope.root_nanbox_f64(super::box_pointer(pair as *const u8));
-        set_key(
+        add_to_existing_listener(
+            target.get_nanbox_f64(),
             events.get_nanbox_f64(),
             event.get_nanbox_f64(),
-            pair.get_nanbox_f64(),
-        );
-        check_listener_limit(
-            target.get_nanbox_f64(),
-            event.get_nanbox_f64(),
-            pair.get_nanbox_f64(),
+            existing.get_nanbox_f64(),
+            stored.get_nanbox_f64(),
+            prepend,
         );
     }
 
@@ -1153,30 +1121,279 @@ fn listener_added(target: f64, event: f64) {
     }
 }
 
-/// node's `_addListener` leak check: a listener list that outgrows the
-/// emitter's maximum (`getMaxListeners()`, 0 = unlimited) warns once, through
-/// `process.emitWarning`, with a `MaxListenersExceededWarning` naming the
-/// emitter, the event and the count. The list's `warned` flag is node's.
-fn check_listener_limit(target: f64, event: f64, list: f64) {
-    let len = if is_array_value(list) {
-        crate::array::js_array_length(super::raw_ptr_from_value(list) as *const _) as f64
+/// node's `_addListener` once `existing = events[type]` is defined:
+///
+/// ```js
+/// if (typeof existing === 'function') {
+///   existing = prepend ? [listener, existing] : [existing, listener];
+///   existing[kEmitting] = 0;
+///   events[type] = existing;
+/// } else {
+///   existing = ensureMutableListenerArray(events, type, existing);
+///   if (prepend) existing.unshift(listener); else existing.push(listener);
+/// }
+/// // then the leak check
+/// ```
+///
+/// Anything but a function is a list to node, whatever it is (a Proxy, an
+/// ordinary object): it gets the `kEmitting` read, and its own `push` /
+/// `unshift`. Nothing else writes `events[type]`.
+fn add_to_existing_listener(
+    target: f64,
+    events: f64,
+    event: f64,
+    existing: f64,
+    listener: f64,
+    prepend: bool,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let events = scope.root_nanbox_f64(events);
+    let event = scope.root_nanbox_f64(event);
+    let existing = scope.root_nanbox_f64(existing);
+    let listener = scope.root_nanbox_f64(listener);
+    let list = if is_callable_value(existing.get_nanbox_f64()) {
+        let (first, second) = if prepend {
+            (listener.get_nanbox_f64(), existing.get_nanbox_f64())
+        } else {
+            (existing.get_nanbox_f64(), listener.get_nanbox_f64())
+        };
+        let pair = scope.root_nanbox_f64(new_listener_pair(first, second));
+        set_key(
+            events.get_nanbox_f64(),
+            event.get_nanbox_f64(),
+            pair.get_nanbox_f64(),
+        );
+        pair
     } else {
-        return;
+        let list = scope.root_nanbox_f64(ensure_mutable_listener_array(
+            events.get_nanbox_f64(),
+            event.get_nanbox_f64(),
+            existing.get_nanbox_f64(),
+        ));
+        grow_listener_list(
+            events.get_nanbox_f64(),
+            event.get_nanbox_f64(),
+            list.get_nanbox_f64(),
+            listener.get_nanbox_f64(),
+            prepend,
+        );
+        list
     };
-    let max = stream_max_listeners(target);
-    if !(max > 0.0) || len <= max {
+    check_listener_limit(
+        target.get_nanbox_f64(),
+        event.get_nanbox_f64(),
+        list.get_nanbox_f64(),
+    );
+}
+
+/// node's `kEmitting` key (`Symbol('events.emitting')`).
+fn k_emitting() -> f64 {
+    crate::object::runtime_layouts::runtime_symbol_value(
+        &crate::object::runtime_layouts::NP_SYMBOL_K_EMITTING,
+    )
+}
+
+/// node's two-listener list: `[first, second]` with `list[kEmitting] = 0`.
+pub(super) fn new_listener_pair(first: f64, second: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let first = scope.root_nanbox_f64(first);
+    let second = scope.root_nanbox_f64(second);
+    let mut pair = crate::array::js_array_alloc(2);
+    pair = crate::array::js_array_push_f64(pair, first.get_nanbox_f64());
+    pair = crate::array::js_array_push_f64(pair, second.get_nanbox_f64());
+    let pair = scope.root_nanbox_f64(super::box_pointer(pair as *const u8));
+    set_key(pair.get_nanbox_f64(), k_emitting(), 0.0);
+    pair.get_nanbox_f64()
+}
+
+/// node's `ensureMutableListenerArray(events, type, handler)`: a list an
+/// emit is walking (`handler[kEmitting] > 0`) is replaced by its copy,
+/// `cloneEventListenerArray`: `arrayClone(handler)` (`length`, then the
+/// elements of a 2..6 long list, else the realm's `Array.prototype.slice`),
+/// `copy[kEmitting] = 0`, `copy.warned = true` if the list's was, and
+/// `events[type] = copy`.
+fn ensure_mutable_listener_array(events: f64, event: f64, handler: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let events = scope.root_nanbox_f64(events);
+    let event = scope.root_nanbox_f64(event);
+    let handler = scope.root_nanbox_f64(handler);
+    let emitting = get_key(handler.get_nanbox_f64(), k_emitting());
+    if crate::value::js_is_truthy(crate::builtins::js_rel_gt(emitting, 0.0)) == 0 {
+        return handler.get_nanbox_f64();
+    }
+    let copy = scope.root_nanbox_f64(array_clone(handler.get_nanbox_f64()));
+    set_key(copy.get_nanbox_f64(), k_emitting(), 0.0);
+    if crate::value::js_is_truthy(get_named(
+        handler.get_nanbox_f64(),
+        crate::runtime_state_key!(b"warned"),
+    )) != 0
+    {
+        set_named(
+            copy.get_nanbox_f64(),
+            crate::runtime_state_key!(b"warned"),
+            bool_value(true),
+        );
+    }
+    set_key(
+        events.get_nanbox_f64(),
+        event.get_nanbox_f64(),
+        copy.get_nanbox_f64(),
+    );
+    copy.get_nanbox_f64()
+}
+
+/// node's `arrayClone(arr)`: `switch (arr.length)` copies a 2..6 long list
+/// element by element; any other length is `ArrayPrototypeSlice(arr)`.
+fn array_clone(arr: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_nanbox_f64(arr);
+    let len = get_named(arr.get_nanbox_f64(), crate::runtime_state_key!(b"length"));
+    let n = number_of(len);
+    if n.fract() == 0.0 && (2.0..=6.0).contains(&n) {
+        let mut items = Vec::with_capacity(n as usize);
+        for i in 0..n as u32 {
+            items.push(scope.root_nanbox_f64(crate::object::js_object_get_index_polymorphic(
+                crate::value::addr_class::number_receiver_for_dispatch(arr.get_nanbox_f64())
+                    .to_bits() as i64,
+                i as f64,
+            )));
+        }
+        let mut copy = crate::array::js_array_alloc(items.len() as u32);
+        for item in &items {
+            copy = crate::array::js_array_push_f64(copy, item.get_nanbox_f64());
+        }
+        return super::box_pointer(copy as *const u8);
+    }
+    crate::object::global_this::array_prototype_slice_thunk(
+        std::ptr::null(),
+        crate::closure::JsThis::from_f64(arr.get_nanbox_f64()),
+        undefined_value(),
+        undefined_value(),
+    )
+}
+
+/// `list.push(listener)` / `list.unshift(listener)`: the list's own method,
+/// read and called as node does. A real Array whose head the append moved
+/// keeps its identity through the forwarding; the own data slot of `events`
+/// that still holds the old head is pointed at the new one (the same value,
+/// no `[[Set]]`).
+fn grow_listener_list(events: f64, event: f64, list: f64, listener: f64, prepend: bool) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let events = scope.root_nanbox_f64(events);
+    let event = scope.root_nanbox_f64(event);
+    let list = scope.root_nanbox_f64(list);
+    let listener = scope.root_nanbox_f64(listener);
+    let name: &[u8] = if prepend { b"unshift" } else { b"push" };
+    let args = [listener.get_nanbox_f64()];
+    if !is_plain_array_head(list.get_nanbox_f64()) {
+        // SAFETY: the rooted list and one listener argument.
+        unsafe { crate::object::builtin_proto::complete_call(list.get_nanbox_f64(), name, &args) };
         return;
     }
-    if crate::value::js_is_truthy(get_named(list, crate::runtime_state_key!(b"warned"))) != 0 {
+    // A real Array: `Get(list, name)` selects a user function (called) or the
+    // realm's builtin, which runs natively here.
+    // SAFETY: `args` holds one NaN-boxed value.
+    if unsafe {
+        crate::object::builtin_proto::redirect_call(list.get_nanbox_f64(), name, args.as_ptr(), 1)
+    }
+    .is_some()
+    {
         return;
     }
-    warn_listener_limit(target, event, list, len, max);
+    let arr = super::raw_ptr_from_value(list.get_nanbox_f64()) as *mut crate::array::ArrayHeader;
+    let grown = if prepend {
+        crate::array::js_array_unshift_f64(arr, listener.get_nanbox_f64())
+    } else {
+        crate::array::js_array_push_f64_spec(arr, listener.get_nanbox_f64())
+    };
+    let grown = scope.root_nanbox_f64(super::box_pointer(grown as *const u8));
+    if grown.get_nanbox_u64() != list.get_nanbox_u64() {
+        heal_moved_list(
+            events.get_nanbox_f64(),
+            event.get_nanbox_f64(),
+            list.get_nanbox_f64(),
+            grown.get_nanbox_f64(),
+        );
+    }
+}
+
+/// `value` is an ordinary Array head (not a Proxy, not an array-like).
+fn is_plain_array_head(value: f64) -> bool {
+    let v = JSValue::from_bits(value.to_bits());
+    v.is_pointer()
+        // SAFETY: `try_read_gc_header` validates the address before reading.
+        && unsafe { crate::value::addr_class::try_read_gc_header(v.as_pointer::<u8>() as usize) }
+            .is_some_and(|h| crate::gc_type_is_array!(h.obj_type))
+}
+
+/// Point the own data slot of `events` for `event` that still holds `old`
+/// (a moved array head) at `new`, the same array.
+fn heal_moved_list(events: f64, event: f64, old: f64, new: f64) {
+    let _ = with_string_bytes(event, |bytes| {
+        let Some(Some((obj, slot, live))) = own_data_slot(events, bytes) else {
+            return;
+        };
+        // SAFETY: `own_data_slot` resolved `slot` on the live map.
+        let held = unsafe { crate::object::field_get_set::object_field_at_with_live(obj, slot, live) };
+        if held.bits() == old.to_bits() {
+            // SAFETY: the same slot; the store funnel runs the barrier.
+            unsafe {
+                crate::object::store_object_field_slot(obj as *mut _, slot as usize, new.to_bits())
+            };
+        }
+    });
+}
+
+/// node's leak check after a listener joined a list:
+///
+/// ```js
+/// m = _getMaxListeners(target);
+/// if (m > 0 && existing.length > m && !existing.warned)
+///   warnMaxListenersExceeded(target, type, existing, m);
+/// ```
+///
+/// The warning goes through `process.emitWarning`, a
+/// `MaxListenersExceededWarning` naming the emitter, the event and the count.
+fn check_listener_limit(target: f64, event: f64, list: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let event = scope.root_nanbox_f64(event);
+    let list = scope.root_nanbox_f64(list);
+    let max = scope.root_nanbox_f64(stream_max_listeners(target.get_nanbox_f64()));
+    if crate::value::js_is_truthy(crate::builtins::js_rel_gt(max.get_nanbox_f64(), 0.0)) == 0 {
+        return;
+    }
+    let len = scope.root_nanbox_f64(get_named(
+        list.get_nanbox_f64(),
+        crate::runtime_state_key!(b"length"),
+    ));
+    if crate::value::js_is_truthy(crate::builtins::js_rel_gt(
+        len.get_nanbox_f64(),
+        max.get_nanbox_f64(),
+    )) == 0
+    {
+        return;
+    }
+    if crate::value::js_is_truthy(get_named(
+        list.get_nanbox_f64(),
+        crate::runtime_state_key!(b"warned"),
+    )) != 0
+    {
+        return;
+    }
+    warn_listener_limit(
+        target.get_nanbox_f64(),
+        event.get_nanbox_f64(),
+        list.get_nanbox_f64(),
+        number_of(max.get_nanbox_f64()),
+    );
 }
 
 #[cold]
 #[optimize(size)]
 #[inline(never)]
-fn warn_listener_limit(target: f64, event: f64, list: f64, len: f64, max: f64) {
+fn warn_listener_limit(target: f64, event: f64, list: f64, max: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let event = scope.root_nanbox_f64(event);
@@ -1186,6 +1403,8 @@ fn warn_listener_limit(target: f64, event: f64, list: f64, len: f64, max: f64) {
         crate::runtime_state_key!(b"warned"),
         bool_value(true),
     );
+    // node reads `existing.length` again for the message, then for `count`.
+    let len = number_of(get_named(list.get_nanbox_f64(), crate::runtime_state_key!(b"length")));
     let type_name = value_text(event.get_nanbox_f64());
     // node: `inspect(target, { depth: -1 })`, e.g. `[EventEmitter]`.
     let shown = emitter_inspect_label(target.get_nanbox_f64());
@@ -1224,7 +1443,7 @@ fn warn_listener_limit(target: f64, event: f64, list: f64, len: f64, max: f64) {
     set_named(
         warning.get_nanbox_f64(),
         crate::runtime_state_key!(b"count"),
-        len,
+        number_of(get_named(list.get_nanbox_f64(), crate::runtime_state_key!(b"length"))),
     );
     // node: `process.emitWarning(w)` with the Error itself, which the
     // 'warning' listeners receive as is.

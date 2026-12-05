@@ -228,6 +228,7 @@ pub(crate) use typed_array::{
 };
 
 pub(crate) use array_error::array_prototype_values_thunk;
+pub(crate) use array_error::array_prototype_slice_thunk;
 
 pub(crate) use install_static::install_proto_method_with_key;
 

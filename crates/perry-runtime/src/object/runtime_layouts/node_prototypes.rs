@@ -494,10 +494,14 @@ runtime_symbol_atom!(NP_SYMBOL_HTTP_UNIQUE_HEADERS, "kUniqueHeaders", 22);
 runtime_symbol_atom!(NP_SYMBOL_WEAK_REF_TARGET, "[[WeakRefTarget]]", 23);
 runtime_symbol_atom!(NP_SYMBOL_CLEANUP_CALLBACK, "[[CleanupCallback]]", 24);
 runtime_symbol_atom!(NP_SYMBOL_FINALIZATION_CELLS, "[[Cells]]", 25);
+// node's `kEmitting` (lib/events.js `Symbol('events.emitting')`): the
+// key `_addListener` writes on a listener list it makes and reads off an
+// existing one before it grows it.
+runtime_symbol_atom!(NP_SYMBOL_K_EMITTING, "events.emitting", 26);
 
 /// The runtime symbol atoms by number, and whether each is a registry symbol
 /// (`Symbol.for(description)`) rather than a symbol of its own.
-static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 26] = [
+static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 27] = [
     (&NP_SYMBOL_K_CAPTURE, false),
     (&NP_SYMBOL_NODEJS_REJECTION, true),
     (&NP_SYMBOL_TO_ASYNC_STREAMABLE, true),
@@ -524,9 +528,10 @@ static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 26] = [
     (&NP_SYMBOL_WEAK_REF_TARGET, false),
     (&NP_SYMBOL_CLEANUP_CALLBACK, false),
     (&NP_SYMBOL_FINALIZATION_CELLS, false),
+    (&NP_SYMBOL_K_EMITTING, false),
 ];
-static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 26] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 26];
+static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 27] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 27];
 
 /// The symbol runtime symbol atom `atom` names: created once per process, the
 /// same symbol in every agent (registration binds every layout key to it),
