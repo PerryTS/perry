@@ -570,7 +570,10 @@ pub(super) fn compile_module_entry(
                 crate::codegen::realm_image::layouts::emit_program_runtime_layouts(llmod, reach)
                     .map_err(|error| anyhow::anyhow!("runtime layouts: {error}"))?
             }
-            None => Vec::new(),
+            None => {
+                crate::codegen::realm_image::layouts::define_unreached_runtime_layouts(llmod, |_| false);
+                Vec::new()
+            }
         };
         let entry_name = if browser_eval {
             super::native_browser_entry::name(module_prefix, true)

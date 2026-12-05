@@ -30,6 +30,7 @@ mod unit_locality;
 mod unit_locality_inline_copy_tests;
 pub(crate) use linkage::*;
 mod metadata;
+mod module_asm;
 pub use metadata::BufferAliasScopes;
 
 #[cfg(test)]
@@ -102,6 +103,8 @@ pub struct LlModule {
     /// noalias sets so LLVM's LoopVectorizer can prove different buffers
     /// don't alias.
     metadata_lines: Vec<String>,
+    /// Module-level assembler lines (`module_asm`), printed once per module.
+    module_asm: Vec<String>,
     /// Module-wide counter for inline cache globals (`perry_ic_N`).
     /// Must be unique across all functions in the module.
     pub ic_counter: u32,
@@ -208,6 +211,7 @@ impl LlModule {
             string_counter: 0,
             symbol_prefix: String::new(),
             metadata_lines: Vec::new(),
+            module_asm: Vec::new(),
             ic_counter: 0,
             next_metadata_id: 1,
             buffer_alias_scopes: Vec::new(),
@@ -1196,6 +1200,7 @@ impl LlModule {
         {
             ir.push_str("module asm \".no_dead_strip __LLVM_StackMaps\"\n\n");
         }
+        self.push_module_asm(&mut ir);
         for sc in &self.string_constants {
             ir.push_str(sc);
             ir.push('\n');
@@ -1245,6 +1250,7 @@ impl LlModule {
             // codegen units).
             ir.push_str("module asm \".no_dead_strip __LLVM_StackMaps\"\n\n");
         }
+        self.push_module_asm(&mut ir);
 
         for sc in &self.string_constants {
             ir.push_str(sc);
@@ -1789,6 +1795,9 @@ impl LlModule {
                 && self.target_triple.contains("apple")
             {
                 pre.push_str("module asm \".no_dead_strip __LLVM_StackMaps\"\n\n");
+            }
+            if bi == 0 {
+                self.push_module_asm(&mut pre);
             }
 
             let mut unit_records: Vec<&str> = Vec::new();

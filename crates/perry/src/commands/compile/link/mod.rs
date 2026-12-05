@@ -60,7 +60,6 @@ mod mobile_system_libs;
 mod native_features;
 mod pkg_config;
 mod platform_cmd;
-mod runtime_layouts;
 mod staticlib;
 #[cfg(feature = "target-wasi")]
 pub(super) mod wasi;
@@ -76,6 +75,7 @@ pub(super) use link_cache::{write_link_cache_manifest, LinkCacheStatus};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;
 pub use platform_cmd::select_linker_command;
 pub(super) use staticlib::staticlib_link_args;
+pub(super) use wrapper_hooks::absent_hook_object;
 #[cfg(test)]
 pub(super) use windows_link::WINDOWS_APP_MANIFEST; // consumed only by windows_link_tests
 #[cfg(test)]

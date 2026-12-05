@@ -334,12 +334,6 @@ pub(crate) fn build_and_run_link(
                 && matches!(target, None | Some("linux")),
             verbose,
         )?;
-        super::runtime_layouts::add_link_args(
-            &mut cmd,
-            !(is_linux || is_android || is_harmonyos),
-            is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos,
-            is_watchos || is_visionos,
-        );
         super::wrapper_hooks::add_link_args(
             &mut cmd,
             !(is_linux || is_android || is_harmonyos),
@@ -347,6 +341,14 @@ pub(crate) fn build_and_run_link(
             is_watchos || is_visionos,
             well_known_libs,
         );
+        if let Some(object) = super::wrapper_hooks::absent_hook_object(
+            !(is_linux || is_android || is_harmonyos),
+            target,
+            well_known_libs,
+            &ctx.cache_dir,
+        )? {
+            cmd.arg(object);
+        }
         // PERRY_LINK_MAP=<path> — emit a linker map (which archive each symbol
         // resolves from) for diagnosing dup-symbol / shadowing bugs. Honor it on
         // every non-Windows linker, not just native macOS. GNU ld (ELF) spells
