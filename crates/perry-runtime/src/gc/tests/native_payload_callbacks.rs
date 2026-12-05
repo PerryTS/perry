@@ -88,6 +88,7 @@ fn full() {
     // of a live prototype; that must not mask a missing trace in these tests.
     let before = crate::gc::block_persist_force_mark_count();
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
+    run_owed_releases();
     assert_eq!(crate::gc::block_persist_force_mark_count(), before);
 }
 
