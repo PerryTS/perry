@@ -186,11 +186,35 @@ pub(crate) fn runtime_write_barrier_gc_slot(parent_addr: usize, slot_addr: usize
         incremental_mark_barrier_value(child_bits);
         return;
     }
+    let Some(child_addr) = barrier_child_prologue(child_bits) else {
+        return;
+    };
+    if !barrier_remembering_active() {
+        return;
+    }
+    // An owned old arena parent is no malloc parent, and its block descriptor
+    // gives the bitmap: one lookup, where the parent was classified here and
+    // again for its bitmap.
+    if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
+        super::barrier::old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
+        return;
+    }
     let parent_is_malloc_gc = matches!(
         crate::arena::classify_heap_generation(parent_addr),
         crate::arena::HeapGeneration::Unknown
     ) && malloc_gc_parent_addr(parent_addr);
-    write_barrier_slot_decoded(parent_addr, slot_addr, child_bits, parent_is_malloc_gc);
+    // `write_barrier_slot_decoded`'s parent filter, then the barrier without
+    // the bitmap lookup this function already made.
+    if !super::barrier::barrier_parent_addr_is_dereferenceable(parent_addr) {
+        bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerParentSkips);
+        return;
+    }
+    super::barrier::write_barrier_parent_without_bits(
+        parent_addr,
+        slot_addr,
+        child_addr,
+        parent_is_malloc_gc,
+    );
 }
 
 /// Barrier for `slot_count` capture/field slots of a NEWBORN parent that were
@@ -273,6 +297,12 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
     }
     if parent_user == 0 {
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerParentSkips);
+        return;
+    }
+    // An owned old arena parent: its block descriptor gives the bitmap, and a
+    // repeated store into one old slot answers from the slot's own bit.
+    if let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) {
+        super::barrier::old_arena_parent_store(bits, parent_user as usize, slot_addr as usize, child_addr);
         return;
     }
     write_barrier_decoded_parent(parent_user as usize, slot_addr as usize, child_addr, false);
@@ -378,7 +408,7 @@ pub(super) fn write_barrier_slot_inner(
 /// it for any in-progress incremental cycle. Returns the child's heap address,
 /// or `None` when the store published no heap pointer at all (every numeric
 /// array/field store — the #6011 fast path, which must stay the cheapest exit).
-#[inline]
+#[inline(always)]
 pub(super) fn barrier_child_prologue(child: u64) -> Option<usize> {
     let child_addr = decode_heap_addr(child);
     bump_write_barrier_trace_counter(BarrierTraceCounter::Calls);

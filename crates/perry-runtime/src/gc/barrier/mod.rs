@@ -946,6 +946,56 @@ pub(super) fn barrier_parent_addr_is_dereferenceable(parent_addr: usize) -> bool
     crate::value::addr_class::is_plausible_heap_addr(parent_addr) && parent_addr.is_multiple_of(8)
 }
 
+/// The store of `child_addr` into the in-body slot `slot_addr` of the owned
+/// old arena parent `parent_addr`, whose block bitmap is `bits`. A slot whose
+/// bit is already set owes the remembered set nothing more: the next minor
+/// visits it and keeps or drops the bit by what it names then. The escape
+/// probe runs first, as before every barrier exit.
+#[inline(always)]
+pub(in crate::gc) fn old_arena_parent_store(
+    bits: crate::arena::RememberedBits,
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+) {
+    super::leaf_escape::probe_store(parent_addr, child_addr);
+    if unsafe { bits.is_recorded(slot_addr) } {
+        return;
+    }
+    old_arena_slot_unrecorded(
+        parent_addr,
+        slot_addr,
+        child_addr,
+        bits.base(),
+        bits.words(),
+        bits.rs(),
+    );
+}
+
+/// [`old_arena_parent_store`] for a slot without its bit: only a child the
+/// minor must keep sets it. The bitmap comes as its three words in registers
+/// (a by-reference struct would make the hit path spill it to the stack).
+#[inline(never)]
+fn old_arena_slot_unrecorded(
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+    base: usize,
+    words: usize,
+    rs: *mut u64,
+) {
+    // SAFETY: the parts of the `RememberedBits` the hit test just used.
+    let bits = unsafe { crate::arena::RememberedBits::from_parts(base, words, rs) };
+    if !remembered_child_needs_tracking(child_addr) {
+        bump_write_barrier_trace_counter(BarrierTraceCounter::ChildNotYoungSkips);
+        return;
+    }
+    bump_write_barrier_trace_counter(BarrierTraceCounter::OldToYoungSlowHits);
+    if remember_old_arena_slot(bits, parent_addr, slot_addr) {
+        bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
+    }
+}
+
 /// The remembered-set half of the barrier, entered with the parent address
 /// **already decoded**.
 ///
@@ -982,33 +1032,31 @@ pub(super) fn write_barrier_decoded_parent(
     // Old → young check. Runtime-owned malloc GC objects are outside the
     // nursery and owe the remembered set exactly what an old parent owes,
     // always in the external `(page, owner)` form (`RememberingParent`).
-    // An inline slot whose page is the one the dirty-page cache names has
-    // nothing left to owe the remembered set: the cache's invariant
-    // (`dirty_page_cache`) is "cached ⟹ recorded in DIRTY_OLD_PAGES AND
-    // stamped dirty in the page metadata", and that is exactly what
-    // `remember_old_to_young_inline_slot` would establish for this slot. The
-    // SATB shading already ran in the caller's prologue. Answering here skips
-    // both page-generation classifications — the parent's and the child's —
-    // which is the whole cost of the barrier on the second and third push into
-    // the same bucket, or on every push into a large array whose tail sits on
-    // one page.
-    super::leaf_escape::probe_store(parent_addr, child_addr);
     // An old arena parent's in-body slot is recorded as one bit, reached from
-    // the parent's own block (`arena::remembered_slots`): one classification
-    // of the parent, one of the child.
+    // the parent's own block descriptor (`arena::remembered_slots`). A slot
+    // whose bit is already set (a repeated store into one old slot) answers
+    // from the bit alone, before the child's classification.
     if !external_slot {
         if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
-            if !remembered_child_needs_tracking(child_addr) {
-                bump_write_barrier_trace_counter(BarrierTraceCounter::ChildNotYoungSkips);
-                return;
-            }
-            bump_write_barrier_trace_counter(BarrierTraceCounter::OldToYoungSlowHits);
-            if remember_old_arena_slot(bits, parent_addr, slot_addr) {
-                bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
-            }
+            old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
             return;
         }
     }
+    write_barrier_parent_without_bits(parent_addr, slot_addr, child_addr, external_slot);
+}
+
+/// [`write_barrier_decoded_parent`] for a parent that has no remembered
+/// bitmap of this thread's (or a slot that takes the owner form): young,
+/// malloc, image, foreign, or old without block metadata.
+#[inline(never)]
+pub(super) fn write_barrier_parent_without_bits(
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+    external_slot: bool,
+) {
+    // Escape evidence precedes every exit below.
+    super::leaf_escape::probe_store(parent_addr, child_addr);
     let Some(parent_kind) = barrier_remembering_parent(parent_addr) else {
         bump_write_barrier_trace_counter(BarrierTraceCounter::ParentNotOldSkips);
         return;
@@ -1098,13 +1146,28 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
         }
         return;
     }
-    // Every element is tested on its own: the remembered set is slot precise,
-    // so there is no page to latch and skip by.
+    // The remembered set is slot precise: recorded runs are read a bitmap word
+    // at a time, every other element is tested on its own.
     let bits = (parent_kind == RememberingParent::Old)
         .then(|| crate::arena::remembered_bits_for_old(parent_addr))
         .flatten();
-    for i in 0..count {
+    let mut i = 0;
+    while i < count {
         let slot_addr = slots as usize + i * std::mem::size_of::<u64>();
+        // A run of words whose bits are already set (a move inside one old
+        // array) owes nothing but each value's escape probe: one bitmap word
+        // answers up to 64 of them.
+        if let Some(bits) = bits {
+            let run = unsafe { bits.recorded_run(slot_addr, count - i) };
+            if run != 0 {
+                for j in i..i + run {
+                    super::leaf_escape::probe_store_bits(parent_addr, unsafe { *slots.add(j) });
+                }
+                i += run;
+                continue;
+            }
+        }
+        i += 1;
         let child = unsafe { *(slot_addr as *const u64) };
         super::leaf_escape::probe_store_bits(parent_addr, child);
         let child_addr = decode_heap_addr(child);
@@ -1195,19 +1258,19 @@ fn relocate_old_object_remembered_slots(
         super::image_cells::remember_image_cell(new_parent_addr);
         return true;
     }
-    if !barrier_parent_needs_remembering(new_parent_addr) {
-        return true;
-    }
+    // One block lookup for the parent: its bitmap is the destination's.
+    let Some(dst_bits) = crate::arena::remembered_bits_for_old(new_parent_addr) else {
+        return !barrier_parent_needs_remembering(new_parent_addr);
+    };
     let header = (new_parent_addr - GC_HEADER_SIZE) as *const GcHeader;
     let span_end = new_parent_addr - GC_HEADER_SIZE + unsafe { (*header).size as usize };
-    if crate::arena::remembered_bits_for_old(new_parent_addr).is_none()
-        || !unsafe { parent_type_takes_remembered_bits(header) }
+    if !unsafe { parent_type_takes_remembered_bits(header) }
         || new_base < new_parent_addr
         || new_base + copied_bytes > span_end
     {
         return false;
     }
-    crate::arena::remembered_range_copy(old_base, new_base, copied_bytes)
+    crate::arena::remembered_range_copy(dst_bits, old_base, new_base, copied_bytes)
 }
 
 /// Which stored children must an old parent's slot be remembered for?

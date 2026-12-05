@@ -86,6 +86,14 @@ impl RememberedBits {
         }
     }
 
+    /// # Safety
+    /// `rs` is the remembered bitmap of `words` words of the live metadata
+    /// allocation of the block beginning at `base`.
+    #[inline(always)]
+    pub(crate) unsafe fn from_parts(base: usize, words: usize, rs: *mut u64) -> Self {
+        Self { base, words, rs }
+    }
+
     #[inline(always)]
     pub(crate) fn base(self) -> usize {
         self.base
@@ -94,6 +102,12 @@ impl RememberedBits {
     #[inline(always)]
     pub(crate) fn words(self) -> usize {
         self.words
+    }
+
+    /// The remembered words (followed by the summary).
+    #[inline(always)]
+    pub(crate) fn rs(self) -> *mut u64 {
+        self.rs
     }
 
     #[inline(always)]
@@ -130,6 +144,43 @@ impl RememberedBits {
             *self.summary().add(i >> 12) |= 1u64 << ((i >> 6) & 63);
         }
         old & mask == 0
+    }
+
+    /// OR `bits` into remembered word `word`, keeping its summary bit.
+    #[inline(always)]
+    unsafe fn or_word(self, word: usize, bits: u64) {
+        if bits == 0 {
+            return;
+        }
+        let w = self.rs.add(word);
+        let old = *w;
+        *w = old | bits;
+        if old == 0 {
+            *self.summary().add(word >> 6) |= 1u64 << (word & 63);
+        }
+    }
+
+    /// Is `slot` a word of this block whose bit is already set? A recorded
+    /// slot owes the barrier nothing more: the next minor visits it and keeps
+    /// or drops the bit by what the word names then.
+    #[inline(always)]
+    pub(crate) unsafe fn is_recorded(self, slot: usize) -> bool {
+        let off = slot.wrapping_sub(self.base);
+        off < self.words * BYTES_PER_WORD && slot & 7 == 0 && self.test(slot)
+    }
+
+    /// How many of the `max` words from `slot` on are recorded, counted in
+    /// `slot`'s bitmap word only (at most 64): one load answers a run of a
+    /// range move. 0 when `slot` is outside the block, unaligned or unset.
+    #[inline(always)]
+    pub(crate) unsafe fn recorded_run(self, slot: usize, max: usize) -> usize {
+        let off = slot.wrapping_sub(self.base);
+        if off >= self.words * BYTES_PER_WORD || slot & 7 != 0 {
+            return 0;
+        }
+        let i = off >> OBJECT_START_SHIFT;
+        let run = (!(*self.rs.add(i >> 6) >> (i & 63))).trailing_zeros() as usize;
+        run.min(64 - (i & 63)).min(max)
     }
 
     #[inline]
@@ -242,6 +293,26 @@ impl RememberedBits {
 /// `None` for young, longlived, foreign, malloc and unregistered memory.
 #[inline(always)]
 pub(crate) fn remembered_bits_for_old(addr: usize) -> Option<RememberedBits> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some((base, words, rs)) = super::region::reservation::owned_remembered(addr) {
+            return Some(unsafe { RememberedBits::from_parts(base, words, rs) });
+        }
+    }
+    #[cfg(all(target_os = "linux", not(test)))]
+    {
+        None
+    }
+    #[cfg(any(not(target_os = "linux"), test))]
+    {
+        remembered_bits_for_old_classified(addr)
+    }
+}
+
+/// The classified form (synthetic test ranges and platforms without the
+/// reservation): the same bits, from `(base, starts)`.
+#[cfg(any(not(target_os = "linux"), test))]
+fn remembered_bits_for_old_classified(addr: usize) -> Option<RememberedBits> {
     let (space, base, starts) = super::classify_heap_space_in_range(addr)?;
     if !matches!(space, HeapSpace::Old | HeapSpace::PromotedYoung) || starts.is_null() {
         return None;
@@ -270,71 +341,130 @@ pub(crate) fn remembered_slot_is_set(slot: usize) -> bool {
 /// Drop the bits of the old words in `[addr, addr + len)`: the range is being
 /// freed (a hole of the old free list, an evacuated source).
 pub(crate) fn remembered_range_clear(addr: usize, len: usize) {
-    let mut at = addr;
-    let end = addr.saturating_add(len);
+    clear_run(&mut None, addr, addr.saturating_add(len));
+}
+
+/// Drop the bits of freed old ranges `(addr, len)`, given in walk order (a
+/// sweep's dead objects). Adjacent ranges are cleared as one run, and the
+/// block's bitmap is found once for the runs it holds, not once per range.
+pub(crate) fn remembered_runs_clear(runs: &[(usize, usize)]) {
+    let mut held = None;
+    let (mut start, mut end) = (0usize, 0usize);
+    for &(addr, len) in runs {
+        if addr == end && end != 0 {
+            end = addr + len;
+            continue;
+        }
+        clear_run(&mut held, start, end);
+        (start, end) = (addr, addr + len);
+    }
+    clear_run(&mut held, start, end);
+}
+
+/// Clear `[at, end)` block by block; `held` is the bitmap of the block the
+/// previous run ended in.
+#[inline]
+fn clear_run(held: &mut Option<RememberedBits>, mut at: usize, end: usize) {
     while at < end {
-        let Some(bits) = remembered_bits_for_old(at) else {
-            return;
+        let bits = match *held {
+            Some(bits) if at >= bits.base && at < bits.end() => bits,
+            _ => {
+                let Some(bits) = remembered_bits_for_old(at) else {
+                    return;
+                };
+                *held = Some(bits);
+                bits
+            }
         };
         unsafe { bits.clear_range(at, end - at) };
         at = bits.end();
     }
 }
 
-/// Carry the bits of `bytes` of old words from `src` to `dst` (memmove
-/// semantics: the ranges may overlap). Bits are ORed into the destination; a
-/// destination bit over a word that no longer names a young child is dropped
-/// by the next minor. Returns `false` when `src` is not old-gen memory (a
-/// young source has no bits: the caller re-derives from the values).
-pub(crate) fn remembered_range_copy(src: usize, dst: usize, bytes: usize) -> bool {
+/// Carry the bits of `bytes` of old words from `src` to `dst` inside the
+/// block `dst_bits` (memmove semantics: the ranges may overlap). Bits are
+/// ORed into the destination a bitmap word at a time; a destination bit over a
+/// word that no longer names a young child is dropped by the next minor. Only
+/// source words whose summary bit is set are read. Returns `false` when `src`
+/// is not old-gen memory of one block or `dst` is not inside `dst_bits` (the
+/// caller re-derives from the values).
+pub(crate) fn remembered_range_copy(
+    dst_bits: RememberedBits,
+    src: usize,
+    dst: usize,
+    bytes: usize,
+) -> bool {
     if bytes == 0 || src == dst {
         return true;
     }
-    let Some(src_bits) = remembered_bits_for_old(src) else {
-        return false;
+    let src_bits = if src >= dst_bits.base && src < dst_bits.end() {
+        dst_bits
+    } else {
+        let Some(bits) = remembered_bits_for_old(src) else {
+            return false;
+        };
+        bits
     };
     #[cfg(test)]
     if sabotage::skipping(sabotage::COPY) {
         return true;
     }
-    if src + bytes > src_bits.end() {
+    if src + bytes > src_bits.end()
+        || dst < dst_bits.base
+        || dst + bytes > dst_bits.end()
+        || (src | dst) & 7 != 0
+    {
         // Only large extents span more than one block; they are one block.
         return false;
     }
-    let Some(dst_bits) = remembered_bits_for_old(dst) else {
-        return true;
-    };
     let first = (src - src_bits.base) >> OBJECT_START_SHIFT;
     let count = bytes >> OBJECT_START_SHIFT;
-    let mut copy_word = |word: usize| unsafe {
+    if count == 0 {
+        return true;
+    }
+    let delta = ((dst - dst_bits.base) >> OBJECT_START_SHIFT) as isize - first as isize;
+    let copy_word = |word: usize| unsafe {
         let lo = first.max(word * 64);
         let hi = (first + count).min(word * 64 + 64);
-        if lo >= hi {
+        let mask = (u64::MAX >> (64 - (hi - lo))) << (lo & 63);
+        let set = *src_bits.rs.add(word) & mask;
+        if set == 0 {
             return;
         }
-        let mut set = *src_bits.rs.add(word);
-        let mask = (u64::MAX >> (64 - (hi - lo))) << (lo & 63);
-        set &= mask;
-        while set != 0 {
-            let b = set.trailing_zeros() as usize;
-            set &= set - 1;
-            let i = word * 64 + b;
-            let to = dst + ((i - first) << OBJECT_START_SHIFT);
-            if to < dst_bits.end() {
-                dst_bits.set(to);
-            } else if let Some(next) = remembered_bits_for_old(to) {
-                next.set(to);
-            }
+        // Source bit `b` of `word` is destination bit `word * 64 + b + delta`.
+        let at = (word * 64) as isize + delta;
+        let (to, shift) = (at.div_euclid(64), at.rem_euclid(64) as u32);
+        if to >= 0 {
+            dst_bits.or_word(to as usize, set << shift);
+        }
+        if shift != 0 {
+            dst_bits.or_word((to + 1) as usize, set >> (64 - shift));
         }
     };
     let (fw, lw) = (first >> 6, (first + count - 1) >> 6);
+    let summary = src_bits.summary();
+    let summary_mask = |s: usize| {
+        let lo = fw.max(s * 64) - s * 64;
+        let hi = lw.min(s * 64 + 63) - s * 64;
+        (u64::MAX >> (63 - hi)) & (u64::MAX << lo)
+    };
     if dst < src {
-        for word in fw..=lw {
-            copy_word(word);
+        for s in (fw >> 6)..=(lw >> 6) {
+            let mut set = unsafe { *summary.add(s) } & summary_mask(s);
+            while set != 0 {
+                let b = set.trailing_zeros() as usize;
+                set &= set - 1;
+                copy_word(s * 64 + b);
+            }
         }
     } else {
-        for word in (fw..=lw).rev() {
-            copy_word(word);
+        for s in ((fw >> 6)..=(lw >> 6)).rev() {
+            let mut set = unsafe { *summary.add(s) } & summary_mask(s);
+            while set != 0 {
+                let b = 63 - set.leading_zeros() as usize;
+                set &= !(1u64 << b);
+                copy_word(s * 64 + b);
+            }
         }
     }
     true

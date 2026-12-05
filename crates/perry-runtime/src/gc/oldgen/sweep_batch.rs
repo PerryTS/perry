@@ -63,7 +63,8 @@ impl PendingOldUnregister {
                 self.expanded_pages = pages;
             }
         }
-        super::retire_dead_old_arena_header(header, total_size);
+        // The bits of the queued objects are dropped as runs by `flush`.
+        super::invalidate_dead_old_header_fields(header);
         self.dead.push((header as usize, total_size));
         if self.dead.len() >= FLUSH_AT {
             self.flush();
@@ -82,6 +83,7 @@ impl PendingOldUnregister {
         if self.dead.is_empty() {
             return;
         }
+        super::clear_dead_old_bits(&self.dead);
         crate::arena::unregister_old_objects_batch(&self.dead, &mut self.scratch);
         self.dead.clear();
     }

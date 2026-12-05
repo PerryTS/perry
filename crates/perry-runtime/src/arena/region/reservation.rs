@@ -18,6 +18,14 @@ struct Descriptor {
     thread: AtomicUsize,
     starts: AtomicUsize,
     payload_cells: AtomicUsize,
+    /// The remembered bitmap of an old block (`arena::remembered_slots`):
+    /// `starts + W` words when the published space is Old or PromotedYoung and
+    /// the block has metadata, else 0. With `remembered_words` (W) it puts the
+    /// slot bits at a fixed offset from the descriptor, so the barrier reaches
+    /// a bit by address arithmetic. Written with `starts` and the space, in the
+    /// 64 bytes this 128-aligned descriptor had unused.
+    remembered: AtomicUsize,
+    remembered_words: AtomicUsize,
 }
 struct Reservation {
     descriptors: usize,
@@ -241,6 +249,25 @@ pub(crate) fn owned_space(addr: usize) -> Option<(HeapSpace, usize, *mut u64)> {
     })
 }
 
+/// The remembered bitmap of the owned old block containing `addr`:
+/// `(block base, W, bitmap)`. Address arithmetic only: the descriptor slot by
+/// `(addr - base) >> 21`, a non-zero `remembered` (which implies a mapped Old
+/// or PromotedYoung space with metadata), and the owner thread.
+#[inline(always)]
+pub(crate) fn owned_remembered(addr: usize) -> Option<(usize, usize, *mut u64)> {
+    let r = existing()?;
+    let d = r.descriptor(r.slot(addr)?);
+    let rs = d.remembered.load(SeqCst);
+    if rs == 0 || d.thread.load(SeqCst) != crate::tls_hot::thread_identity() {
+        return None;
+    }
+    Some((
+        d.base.load(SeqCst),
+        d.remembered_words.load(SeqCst),
+        rs as *mut u64,
+    ))
+}
+
 /// Collector-only query. The barrier's age decoder remains unchanged.
 #[inline(always)]
 pub(crate) fn owned_storage(addr: usize) -> Option<(HeapSpace, usize, *mut u64, bool)> {
@@ -425,6 +452,7 @@ pub(super) unsafe fn map(kind: Kind, mapped: usize) -> *mut u8 {
             d.thread.store(crate::tls_hot::thread_identity(), SeqCst);
             d.incarnation.store(incarnation, SeqCst);
             d.starts.store(0, SeqCst);
+            d.remembered.store(0, SeqCst);
             d.payload_cells.store(0, SeqCst);
             #[cfg(test)]
             if sabotaged("publish") {
@@ -480,6 +508,7 @@ pub(super) unsafe fn unmap(data: *mut u8, mapped: usize) {
         if sabotaged("retire") {
             continue;
         }
+        d.remembered.store(0, SeqCst);
         d.publication.store(serial(), SeqCst);
     }
     let replacement = libc::mmap(
@@ -525,6 +554,7 @@ pub(crate) fn set_space_with_kind(
         let before = d.publication.load(SeqCst);
         assert!(before & MAPPED != 0 && d.base.load(SeqCst) == base);
         d.publication.store(before | UPDATING, SeqCst);
+        d.remembered.store(0, SeqCst);
         if let Some(starts) = starts {
             d.starts.store(starts, SeqCst);
         }
@@ -543,6 +573,13 @@ pub(crate) fn set_space_with_kind(
                 super::kind_for(generation_for_space(space), len)
             }
         });
+        let starts = d.starts.load(SeqCst);
+        if matches!(space, HeapSpace::Old | HeapSpace::PromotedYoung) && starts != 0 {
+            // `[W | starts (W) | remembered (W) | summary]`: W precedes `starts`.
+            let words = unsafe { *(starts as *const u64).sub(1) } as usize;
+            d.remembered_words.store(words, SeqCst);
+            d.remembered.store(starts + words * std::mem::size_of::<u64>(), SeqCst);
+        }
         d.publication.store(
             serial() | MAPPED | kind_bits(kind) | space_bits(space),
             SeqCst,
