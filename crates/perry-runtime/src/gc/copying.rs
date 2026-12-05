@@ -1039,9 +1039,19 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         && super::should_attempt_parent_probe_promotion(
             super::tenuring::PromotionPolicy::snapshot(),
         );
-    let speculate = speculate_first_cycle || speculate_parent_probe;
+    // An untraced run that spent its budget measured nothing, so this cycle
+    // traces, and it does not commit a promotion on the reading the run was
+    // admitted on: where it can roll back it decides from its own trace
+    // (a probe), and where it cannot (a young large object, a malloc payload)
+    // it evacuates. A program that turned from live to churn then keeps no
+    // garbage nursery of its own here, only the run's.
+    let measure_after_untraced = super::untraced_run_spent();
+    let promote_on_reading = super::should_promote_young_in_place() && !measure_after_untraced;
+    let speculate_after_untraced =
+        can_speculate && measure_after_untraced && super::should_promote_young_in_place();
+    let speculate = speculate_first_cycle || speculate_parent_probe || speculate_after_untraced;
     let promotion_phase_start = PhaseDiag::start(&phase_diag);
-    let promotion = if super::should_promote_young_in_place() || speculate {
+    let promotion = if promote_on_reading || speculate {
         crate::arena::retag_young_for_in_place_promotion(speculate)
     } else {
         crate::arena::InPlacePromotion::default()
@@ -1449,10 +1459,10 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // attempting) means no remembered-set entry was created or consumed.
     // `remembered_set_clear()` and the from-space reset are both below here.
     if speculate && promoting_in_place {
-        let holds_up = if speculate_parent_probe {
-            super::parent_probe_promotion_holds_up(from_space_bytes, collector.live_from_bytes)
-        } else {
+        let holds_up = if speculate_first_cycle {
             super::first_cycle_promotion_holds_up(from_space_bytes, collector.live_from_bytes)
+        } else {
+            super::parent_probe_promotion_holds_up(from_space_bytes, collector.live_from_bytes)
         };
         if speculate_first_cycle {
             super::note_first_cycle_promotion(!holds_up);
@@ -1464,6 +1474,13 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             );
         }
         if !holds_up {
+            // The probe after an untraced promotion is the measurement that
+            // cohort was waiting for; record it before the retry decides, or the
+            // retry reads the stale ratio and promotes this young generation
+            // anyway.
+            if speculate_after_untraced {
+                super::note_young_survival(from_space_bytes, collector.live_from_bytes);
+            }
             unsafe {
                 collector.clear_marks();
             }
@@ -1886,7 +1903,12 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // is a heap growing by LIVE data, so arena-growth pacing must not read that
     // growth as garbage accumulating. Fed after publishing the census so the
     // re-baseline sees post-collection live allocation rather than high-water.
-    note_copying_minor_young_survival(collector.stats.young_survival_permille);
+    // An untraced cycle measured nothing: its `young_survival_permille` is the
+    // previous cycle's reading. Fed as a measurement it would ratchet the
+    // live-after-full baseline over the bytes it just promoted blind.
+    if !untraced {
+        note_copying_minor_young_survival(collector.stats.young_survival_permille);
+    }
     maybe_schedule_old_reclaim_after_copied_minor();
     // #7929: the object denomination of the nursery constant band, fed BEFORE
     // the tenuring loop so every number `retune_after_scavenge` derives from

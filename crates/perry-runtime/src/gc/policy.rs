@@ -82,6 +82,7 @@ pub(in crate::gc) use major_pacing::{
 pub(in crate::gc) use major_pacing::{
     major_pacing_retaining, major_pacing_snapshot, pacing_escalation_reading_bytes,
 };
+pub(in crate::gc) use major_pacing::old_gen_live_after_full_bytes;
 use major_pacing::{
     pacing_old_in_use_bytes, update_major_pacing_backoff, MAJOR_PACING_PRODUCTIVE_YIELD_PCT,
     MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER, MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE,

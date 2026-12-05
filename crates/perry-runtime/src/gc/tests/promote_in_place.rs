@@ -16,9 +16,9 @@ use super::super::promote_in_place::{
     clear_young_survival_for_tests, first_cycle_promotion_holds_up, note_untraced_promotion,
     parse_promote_in_place, promoted_dead_bytes_since_full, seed_promoted_dead_bytes_for_tests,
     seed_untraced_promoted_bytes_for_tests, seed_young_survival_for_tests,
-    should_attempt_first_cycle_promotion, untraced_promotion_budget_with,
-    InPlacePromotionTestGuard, PROMOTED_DEAD_BUDGET_BYTES, PROMOTE_SURVIVAL_THRESHOLD_PERMILLE,
-    UNTRACED_PROMOTION_CEILING_BYTES, UNTRACED_PROMOTION_FLOOR_BYTES,
+    should_attempt_first_cycle_promotion, untraced_promotion_budget_bytes,
+    untraced_promotion_budget_with, InPlacePromotionTestGuard, PROMOTED_DEAD_BUDGET_BYTES,
+    PROMOTE_SURVIVAL_THRESHOLD_PERMILLE, UNTRACED_PROMOTION_BUDGET_BYTES,
     UNTRACED_PROMOTION_SURVIVAL_PERMILLE,
 };
 use super::super::*;
@@ -296,45 +296,19 @@ fn a_stationary_fully_live_predictor_still_charges_implied_dead_bytes() {
     assert!(!should_promote_young_in_place());
 }
 
-/// #7902: the untraced budget IS the worst-case retained-garbage bound (every
-/// byte it admits is assumed live), so it must be statable — bounded above, and
-/// scaled to a configured heap budget rather than parking a flat 128 MB floor
-/// on a device heap smaller than that.
+/// GCFIX4: the untraced budget bounds what one stale reading may promote blind,
+/// so it must not grow with old-gen (it reached 512 MB on a 305 MB old heap and
+/// promoted 522 MB of churn in gcstress `fragment`). Fixed on an unconstrained
+/// heap; a quarter of a configured heap budget otherwise (#7902).
 #[test]
 #[cfg(target_pointer_width = "64")]
-fn the_untraced_promotion_budget_is_bounded_and_scales_to_the_heap_budget() {
-    // Unconstrained: the historical floor, growing with old-gen, capped.
-    assert_eq!(
-        untraced_promotion_budget_with(None, 0),
-        UNTRACED_PROMOTION_FLOOR_BYTES
-    );
-    assert_eq!(
-        untraced_promotion_budget_with(None, 256 * 1024 * 1024),
-        256 * 1024 * 1024,
-        "the relative half must still track a genuinely-live old heap"
-    );
-    assert_eq!(
-        untraced_promotion_budget_with(None, 64 * 1024 * 1024 * 1024),
-        UNTRACED_PROMOTION_CEILING_BYTES,
-        "#7902: an unbounded relative half lets a phase change park a whole \
-         old-heap's worth of assumed-live garbage"
-    );
-
-    // Constrained: a quarter of the budget, and never more than half of it even
-    // against an old generation that fills the budget.
+fn the_untraced_promotion_budget_is_fixed_and_scales_to_the_heap_budget() {
+    assert_eq!(untraced_promotion_budget_with(None), UNTRACED_PROMOTION_BUDGET_BYTES);
     let budget = 64 * 1024 * 1024;
     assert_eq!(
-        untraced_promotion_budget_with(Some(budget), 0),
+        untraced_promotion_budget_with(Some(budget)),
         budget / 4,
-        "#7902: a 128 MB floor is larger than this whole configured heap"
-    );
-    assert!(
-        untraced_promotion_budget_with(Some(budget), budget) <= budget / 2,
-        "a constrained process must not admit more assumed-live retention than \
-         half its own heap budget"
-    );
-    assert!(
-        untraced_promotion_budget_with(Some(budget), usize::MAX) < UNTRACED_PROMOTION_FLOOR_BYTES
+        "#7902: a 128 MB budget is larger than this whole configured heap"
     );
 }
 
@@ -1099,4 +1073,160 @@ fn s7b_class_identity_word_survives_a_speculative_promotion_rollback() {
         42.0f64.to_bits()
     );
     js_shadow_slot_set(0, 0);
+}
+
+/// `count` young strings of `bytes` each, unrooted: churn.
+fn young_churn(count: usize, bytes: usize) {
+    let payload = vec![b'x'; bytes];
+    for _ in 0..count {
+        let s = crate::string::js_string_from_bytes(payload.as_ptr(), payload.len() as u32);
+        assert!(crate::arena::pointer_in_nursery(s as usize));
+    }
+}
+
+/// GCFIX4 (gcstress `fragment`): after a fully-live refill the program turns to
+/// pure churn. The untraced run may promote blind on the refill's 1000 permille
+/// until its budget is spent; the cycle that ends it must trace, find the churn
+/// dead, and keep none of it. Before the fix that cycle committed an in-place
+/// promotion on the same stale reading, a second garbage nursery.
+#[test]
+fn churn_after_a_fully_live_refill_promotes_at_most_one_nursery_blind() {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    // The run is one cycle short of its budget: the next untraced cycle spends it.
+    seed_untraced_promoted_bytes_for_tests(untraced_promotion_budget_bytes() - 1);
+    let untraced_before = untraced_promotion_cycles();
+
+    young_churn(256, 1024);
+    let old_before = crate::arena::old_gen_in_use_bytes();
+    let first = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&first, true, CopiedMinorFallbackReason::None, false);
+    assert_eq!(
+        untraced_promotion_cycles(),
+        untraced_before + 1,
+        "live subject: the first minor after the flip promotes untraced; declined because: {}",
+        crate::gc::copying::last_untraced_decline_reason()
+    );
+    let blind_nursery = first.copying_nursery.promoted_bytes;
+    assert!(blind_nursery > 0);
+    let old_after_blind = crate::arena::old_gen_in_use_bytes();
+
+    young_churn(256, 1024);
+    let second = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&second, true, CopiedMinorFallbackReason::None, false);
+    assert_eq!(
+        untraced_promotion_cycles(),
+        untraced_before + 1,
+        "the minor after the run spent its budget must trace"
+    );
+    assert!(
+        !second.copying_nursery.in_place_promotion,
+        "the traced cycle measured the churn dead, so it must not keep a promotion of it"
+    );
+    assert!(
+        super::super::promote_in_place::last_young_survival_permille()
+            .is_some_and(|p| p < PROMOTE_SURVIVAL_THRESHOLD_PERMILLE),
+        "the trace must have replaced the refill's reading"
+    );
+    let old_after = crate::arena::old_gen_in_use_bytes();
+    assert_eq!(
+        old_after, old_after_blind,
+        "the traced cycle must add nothing to old-gen"
+    );
+    assert!(
+        old_after.saturating_sub(old_before) <= blind_nursery,
+        "the measuring cycle adds nothing: blind garbage is the run's ({} > {blind_nursery})",
+        old_after.saturating_sub(old_before)
+    );
+}
+
+/// GCFIX4: the nursery cap's tenured term must not rise on old bytes no trace
+/// vouched for. An untraced promotion of pure garbage grows old-gen occupancy;
+/// before the fix the cap followed occupancy, so after a live-to-churn flip
+/// every blind promotion was larger than the last (`fragment`: 124 -> 385 MB).
+#[test]
+fn the_nursery_cap_does_not_rise_on_old_bytes_promoted_blind() {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let previous_baseline = super::super::policy::test_set_major_pacing_baseline(0);
+    let cap_before = super::super::tenuring::scavenge_nursery_cap_effective_bytes();
+    let untraced_before = untraced_promotion_cycles();
+
+    // Old bytes well past twice the cap, so a cap that follows occupancy moves.
+    let garbage = 3 * cap_before;
+    young_churn(garbage / 8192 + 1, 8192);
+    let old_before = crate::arena::old_gen_in_use_bytes();
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_eq!(
+        untraced_promotion_cycles(),
+        untraced_before + 1,
+        "live subject: the cycle must have promoted untraced; declined because: {}",
+        crate::gc::copying::last_untraced_decline_reason()
+    );
+    assert!(
+        crate::arena::old_gen_in_use_bytes().saturating_sub(old_before) >= garbage,
+        "the subject: old-gen must have grown by the promoted churn"
+    );
+    let cap_after = super::super::tenuring::scavenge_nursery_cap_effective_bytes();
+    super::super::policy::test_set_major_pacing_baseline(previous_baseline);
+    // The ladder half may move on its own reading; the tenured half must not.
+    let ladder_after = super::super::tenuring::ladder_nursery_cap_bytes();
+    assert!(
+        cap_after <= cap_before.max(ladder_after),
+        "the cap must read the old bytes known live, not occupancy that includes \
+         {garbage} bytes promoted without a trace (cap {cap_before} -> {cap_after}, \
+         ladder {ladder_after})"
+    );
+}
+
+/// GCFIX4: the same flip when the measuring cycle cannot roll back (a young
+/// large object is live, as `kept`/`refill`'s backing stores are in gcstress
+/// `fragment`). It must evacuate rather than commit an in-place promotion on
+/// the stale reading, which kept a second garbage nursery.
+#[test]
+fn the_cycle_ending_an_untraced_run_evacuates_when_it_cannot_roll_back() {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    seed_untraced_promoted_bytes_for_tests(untraced_promotion_budget_bytes() - 1);
+    let untraced_before = untraced_promotion_cycles();
+
+    young_churn(256, 1024);
+    let first = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&first, true, CopiedMinorFallbackReason::None, false);
+    assert_eq!(
+        untraced_promotion_cycles(),
+        untraced_before + 1,
+        "live subject: the run's last untraced cycle; declined because: {}",
+        crate::gc::copying::last_untraced_decline_reason()
+    );
+
+    // A young large array, rooted: the measuring cycle's rollback precondition fails.
+    let big = crate::array::js_array_alloc(200_000);
+    js_shadow_slot_set(0, ptr_bits(big as usize));
+    assert!(crate::arena::young_large_in_use_bytes() > 0, "fixture: a young large object");
+    young_churn(256, 1024);
+    let old_before = crate::arena::old_gen_in_use_bytes();
+    let second = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&second, true, CopiedMinorFallbackReason::None, false);
+    assert_eq!(untraced_promotion_cycles(), untraced_before + 1);
+    assert!(
+        !second.copying_nursery.in_place_promotion,
+        "a measuring cycle that cannot roll back must evacuate, not promote the churn"
+    );
+    assert!(
+        super::super::promote_in_place::last_young_survival_permille()
+            .is_some_and(|p| p < PROMOTE_SURVIVAL_THRESHOLD_PERMILLE),
+        "the evacuation measured the churn dead"
+    );
+    // The rooted large array may be tenured by this cycle; the churn may not.
+    assert!(
+        crate::arena::old_gen_in_use_bytes() <= old_before + 200_000 * 8 + 64 * 1024,
+        "the churn must not reach old-gen ({} -> {})",
+        old_before,
+        crate::arena::old_gen_in_use_bytes()
+    );
 }
