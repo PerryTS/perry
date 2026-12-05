@@ -394,10 +394,15 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
 /// operation names), so a member its prototype lacks (three.js reading a
 /// texture's `image` off a receiver set that holds a URL) is
 /// `Object.prototype`'s or absent, never an opaque builtin function.
+/// A Date is an ordinary object with the [[DateValue]] slot and no own
+/// property (21.4.5), so the same holds for a member `Date.prototype` does
+/// not own (`date_inherited`; workbench reads a URI's `scheme` off a
+/// receiver set that holds a Date).
 fn inherited_member_absent(what: Option<&str>, name: &str) -> bool {
     let inherited = match what {
         Some("RegExp") => members::regexp_inherited(name),
         Some(w @ ("URL" | "URLSearchParams")) => members::url_inherited(w, name),
+        Some("Date") => members::date_inherited(name),
         _ => None,
     };
     inherited.is_some_and(|p| {
