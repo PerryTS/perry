@@ -110,6 +110,25 @@ impl Model {
             // Rule EE-ADD: the parts of an emitter's `_events` a
             // registration models (`builtins::program_events_add`).
             Cons::EventsPart { part, dst } => {
+                // EE-NEW: the primitives alone (no token: ⊤ is no
+                // primitive the runtime replaces).
+                if part == events_part::PRIM {
+                    if prim != 0 {
+                        self.add_prim(dst, prim);
+                    }
+                    return;
+                }
+                if part == events_part::OWNER {
+                    for &t in toks {
+                        let program = t != TOP
+                            && (self.is_marker(t)
+                                || self.tmpl_of(t).is_some_and(|tm| self.tmpls[tm as usize].kind.is_fact_unit()));
+                        if program {
+                            self.add_tok(dst, t);
+                        }
+                    }
+                    return;
+                }
                 for &t in toks {
                     let pass = if t == TOP {
                         part != events_part::MAP

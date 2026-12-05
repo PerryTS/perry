@@ -30,6 +30,17 @@ impl<'a> Gen<'a> {
                 let a = self.m.atom(k);
                 push_unique(&mut keys, a);
             }
+            // node's `EventEmitter.init` (perry-runtime
+            // `init_event_emitter_state`) gives the new instance its own
+            // `_events` map: an own data key from birth on, unless an
+            // accessor of the class's chain intercepts the runtime's
+            // [[Set]] (`state_set`) of it.
+            if np == "EventEmitter" {
+                let a = self.m.atom("_events");
+                if !self.m.tmpls[tm as usize].accessor_keys.contains(&a) {
+                    push_unique(&mut definite, a);
+                }
+            }
         }
         if let Some(layout) = self
             .m

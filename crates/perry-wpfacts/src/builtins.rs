@@ -34,6 +34,8 @@ pub(crate) use builtin_resolver::builtin_resolver_result;
 mod namespace_members;
 mod native_parent_realm;
 mod native_protocol;
+mod program_events;
+pub(crate) use program_events::once_wrapper_call;
 pub(crate) mod object_statics;
 mod reflect_statics;
 mod stack;
