@@ -193,6 +193,9 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.contains(" of a Proxy")
             || w.contains(" from a Proxy")
             || w.contains(" is a Proxy")
+            // `delete events[type]` on a Proxy events object runs its traps
+            // while the runtime's internal splice runs none (`program_events.rs`).
+            || starts("EventEmitter removeListener deletes")
         {
             // Rule PXINV: the meta operation runs a Proxy's traps.
             Route::Reflective
@@ -305,6 +308,9 @@ pub(crate) fn head(what: &str) -> Option<Head> {
     Some(
         if what == "param of escaped function"
             || what.starts_with("constructor args from")
+            // Unknown code calls a once wrapper with arguments of its own
+            // (rule EE-ONCE): the cause is the escape reason.
+            || what == "once wrapper args from unknown code"
             || what == "argument of another unit's method"
             // Unknown code that holds a Proxy calls its traps with operands
             // of its own (`solve/proxy.rs`): the cause is the escape reason.
