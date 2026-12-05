@@ -624,6 +624,9 @@ pub struct Gen<'a> {
     pub(crate) local_copies: FxHashMap<(u32, u32), u32>,
     /// Per module: locals written anywhere (`=`, `++`).
     pub(crate) written: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
+    /// ENUM-HEAD: per module, the locals a closure captures (read or
+    /// written) (`Gen::enum_src_held`).
+    pub(crate) closure_captured: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
     /// SKINROOT11: `const v = S[k]` lowered so far: (module, v) -> (k, S,
     /// the function that holds the binding).
     pub(crate) same_key_reads: FxHashMap<(u32, u32), (u32, perry_hir::Expr, FnIdx)>,
@@ -1022,6 +1025,7 @@ impl<'a> Gen<'a> {
             local_copies: FxHashMap::default(),
             for_in_paths: FxHashMap::default(),
             written: FxHashMap::default(),
+            closure_captured: FxHashMap::default(),
             same_key_reads: FxHashMap::default(),
             const_inits: FxHashMap::default(),
             unstable: FxHashMap::default(),
