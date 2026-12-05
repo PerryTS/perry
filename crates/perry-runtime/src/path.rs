@@ -104,6 +104,19 @@ pub(crate) fn path_arg_str(args: &[f64], n: usize) -> *const StringHeader {
     throw_invalid_path_arg_type()
 }
 
+crate::realm_decl! { "node:path/posix.join", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.posix.join(...segments)`: string segments (else a TypeError, no
+/// program code runs), a string.
+pub(crate) fn path_posix_join_args(args: &[f64]) -> *mut StringHeader {
+    path_join_args(args, false)
+}
+
+crate::realm_decl! { "node:path/win32.join", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.win32.join(...segments)`: as `path_posix_join_args`, win32 rules.
+pub(crate) fn path_win32_join_args(args: &[f64]) -> *mut StringHeader {
+    path_join_args(args, true)
+}
+
 crate::realm_decl! { "node:path.join", effects = { stores(fresh); returns(prim(str)) } }
 /// `path.join(...segments)` of the posix or win32 family.
 pub(crate) fn path_join_args(args: &[f64], win32: bool) -> *mut StringHeader {

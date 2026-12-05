@@ -49,3 +49,18 @@ fn posix_is_absolute_result_is_a_boolean() {
     );
     assert!(stops.is_empty(), "{stops:#?}");
 }
+
+/// pino fixTarget's `join(__dirname, "..", "file.js")` with `join`
+/// destructured from `node:path`: the subpath modules' `join` is declared
+/// too (a string).
+#[test]
+fn destructured_join_result_is_a_string() {
+    let stops = stop_blocks(
+        "const { join } = require(\"node:path\");\n\
+         import * as path from \"node:path\";\n\
+         const pj: any = path.posix.join;\n\
+         const wj: any = path.win32.join;\n\
+         console.log(join(\"/a\", \"..\", \"file.js\").length, pj(\"a\", \"b\"), wj(\"a\", \"b\"));\n",
+    );
+    assert!(stops.is_empty(), "{stops:#?}");
+}
