@@ -337,3 +337,58 @@ fn reactssr7_control_call_argument_reaches_the_entry_read() {
         "the N passed by .call reaches the read: {v:?}"
     );
 }
+
+/// ACCREGION3 (rule STMT-COMMA): a statement whose whole expression is a
+/// comma expression runs every element before the next statement of its
+/// list (ECMA-262 13.16.1, 14.2.2), so a direct write `x = v` among the
+/// leading elements is what the following statements read until the next
+/// write of `x`, as after a statement `x = v;`. react-dom-server's minified
+/// `renderElement` does `for (fallback in ((newProps = {}), props)) "ref"
+/// !== fallback && (newProps[fallback] = props[fallback]);` (the for-in
+/// head is lowered to `let obj = ((newProps = {}), props)`): the stores
+/// went under an unknown key into the join of every write of `newProps`
+/// (props, context values, caught errors), `runtime:Error` among them.
+#[test]
+fn red_accregion3_comma_statement_write_is_what_the_next_statements_read() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any = new N(); if (json.a) {{ b.go(); }} ((b = new M()), json.c); b.go(); }}\nh();\n"
+    ));
+    assert!(mono(&v[1]), "the read after the comma statement reads the M: {v:?}");
+}
+
+/// The comma expression as a declaration's initializer.
+#[test]
+fn red_accregion3_comma_initializer_write_is_what_the_next_statements_read() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any = new N(); if (json.a) {{ b.go(); }} const t = ((b = new M()), json.c); b.go(); }}\nh();\n"
+    ));
+    assert!(mono(&v[1]), "the read after the declaration reads the M: {v:?}");
+}
+
+/// The comma expression as a `for-in` head (the react-dom-server shape).
+#[test]
+fn red_accregion3_comma_for_in_head_write_is_what_the_body_reads() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any = new N(); if (json.a) {{ b.go(); }} for (const k in ((b = new M()), json.o)) {{ b.go(); }} }}\nh();\n"
+    ));
+    assert!(mono(&v[1]), "the loop body reads the M: {v:?}");
+}
+
+/// Control: a write that is not a leading element (inside a `&&`, it may
+/// not run) gives the next statements no version.
+#[test]
+fn accregion3_control_conditional_write_in_a_comma_statement_is_no_version() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any = new N(); ((json.z && (b = new M())), json.c); b.go(); }}\nh();\n"
+    ));
+    assert!(!mono(&v[0]), "the write may not run: {v:?}");
+}
+
+/// Control: a later write in the list reaches the read.
+#[test]
+fn accregion3_control_later_write_after_the_comma_statement_reaches_the_read() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any; ((b = new M()), json.c); if (json.e) b = new N(); b.go(); }}\nh();\n"
+    ));
+    assert!(!mono(&v[0]), "the N written later reaches b.go(): {v:?}");
+}

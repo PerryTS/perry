@@ -108,7 +108,12 @@ impl<'a> Gen<'a> {
                 let mut last = self.prim_node(prim::UNDEF);
                 // A direct write in one element is what the later elements
                 // read (`narrow_assigned_expr`); the narrowings end with the
-                // sequence.
+                // sequence, or, when it is its statement's whole expression
+                // (rule STMT-COMMA, `Gen::stmts`), with the statement list.
+                let outlives = self.stmt_seq == Some(e as *const Expr);
+                if outlives {
+                    self.stmt_seq = None;
+                }
                 let mut pushed = 0;
                 for (k, x) in es.iter().enumerate() {
                     self.last_local_set = None;
@@ -117,7 +122,11 @@ impl<'a> Gen<'a> {
                         pushed += self.narrow_assigned_expr(fx, x);
                     }
                 }
-                self.narrow_pop(pushed);
+                if outlives {
+                    self.stmt_seq_kept += pushed;
+                } else {
+                    self.narrow_pop(pushed);
+                }
                 last
             }
             Expr::Await(x, _) => {
