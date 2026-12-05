@@ -182,16 +182,33 @@ pub fn native_parent_ctor_named(m: &mut Model, name: &str, call: CallId, inst: T
     for k in native_parent_keys(name) {
         let a = m.atom(k);
         let v = m.node_l("native-key");
-        if *k == "_events" {
-            // node's `EventEmitter.init` (runtime `init_event_emitter_state`)
-            // always gives the instance its own map, a runtime object.
-            m.add_top(v, |_| "EventEmitter bookkeeping field".into());
-        } else if k.starts_with('_') {
-            // EventEmitter bookkeeping: runtime numbers.
-            m.add_prim(v, prim::NUM | prim::UNDEF);
-            m.add_top(v, |_| "EventEmitter bookkeeping field".into());
-        } else {
-            m.add_prim(v, prim::STR | prim::UNDEF);
+        match *k {
+            // Rule EE-INIT: node's `EventEmitter.init` (lib/events.js;
+            // perry-runtime `init_event_emitter_state_with_presence`,
+            // `reset_events`, `adjust_events_count`, `write_max_listeners`).
+            // `_events` is a fresh null-prototype object (`{ __proto__:
+            // null }`) whose values, keyed by event name, are the kept
+            // listeners: one listener or an Array of them (the C5 contract,
+            // `event_listeners`: the same storage `rawListeners` reads), or
+            // the value a store already left there (no write then).
+            "_events" if ee_init_on() => {
+                let ev = emitter_events_record(m, call, inst);
+                m.add_tok(v, ev);
+            }
+            // A count: 0 at init, then the runtime's +1 / -1.
+            "_eventsCount" if ee_init_on() => m.add_prim(v, prim::NUM),
+            // `this._maxListeners || undefined`: a truthy value the program
+            // stored stays (its own store), else `undefined`;
+            // `setMaxListeners(n)` writes a Number.
+            "_maxListeners" if ee_init_on() => m.add_prim(v, prim::NUM | prim::UNDEF),
+            // EE-INIT off: the map is a runtime object, as before.
+            "_events" => m.add_top(v, |_| "EventEmitter bookkeeping field".into()),
+            _ if k.starts_with('_') => {
+                // EventEmitter bookkeeping: runtime objects/numbers.
+                m.add_prim(v, prim::NUM | prim::UNDEF);
+                m.add_top(v, |_| "EventEmitter bookkeeping field".into());
+            }
+            _ => m.add_prim(v, prim::STR | prim::UNDEF),
         }
         let n = m.node_l("inst");
         m.add_tok(n, inst);
@@ -205,6 +222,29 @@ pub fn native_parent_ctor_named(m: &mut Model, name: &str, call: CallId, inst: T
             },
         );
     }
+}
+
+/// Rule EE-INIT's switch: `PERRY_FACTS_EEINIT=0` keeps the bookkeeping
+/// fields unknown.
+fn ee_init_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EEINIT").as_deref() != Ok("0"))
+}
+
+/// The `_events` object `super()` into EventEmitter gives `inst` (rule
+/// EE-INIT): a null-prototype record born at the `super` call whose values
+/// under any event key are `inst`'s kept listeners and an Array of them.
+fn emitter_events_record(m: &mut Model, call: CallId, inst: Tok) -> Tok {
+    let ev = site_tmpl(m, call, "nullrecord");
+    let all = effects::internal_atom(m, "EventListeners");
+    let all = m.field_r(inst, all);
+    let fa = m.field_any(ev);
+    m.edge(all, fa);
+    let arr = site_tmpl(m, call, "Array");
+    let ea = m.field_any(arr);
+    m.edge(all, ea);
+    m.add_tok(fa, arr);
+    ev
 }
 
 /// Is the summarized native parent named by the argument the realm's Error family: the global object's

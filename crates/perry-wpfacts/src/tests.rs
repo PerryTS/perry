@@ -181,6 +181,7 @@ mod for_guard_narrow;
 mod for_in_enumerable_keys;
 mod setproto_noseed;
 mod sym_key_chain;
+mod ee_init;
 mod for_in_key_read_enumerable;
 mod for_in_key_store;
 mod for_in_keys;
