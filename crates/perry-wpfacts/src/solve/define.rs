@@ -390,11 +390,15 @@ impl Model {
     /// decorator helper's `__defProp(target, key, desc)`, its key a
     /// parameter that holds one member name per call, took the any-key
     /// path on a class prototype: every decorated member's value under
-    /// every key of the prototype.)
+    /// every key of the prototype.) Rule DEFKEY-CLASS: a class constructor
+    /// too, a function object (15.7.14 ClassDefinitionEvaluation, 10.2.3
+    /// OrdinaryFunctionCreate) whose [[DefineOwnProperty]] is the ordinary
+    /// one (10.2: only [[Call]] and [[Construct]] are its own), as rule
+    /// CLASS-SHAPE splits it for a shaped key.
     fn exact_key_define_holder(&self, t: Tok) -> bool {
         self.ordinary_symbol_holder(t)
             || (!self.unit_mode
-                && matches!(self.toks[t as usize], TokKind::Proto(_)))
+                && matches!(self.toks[t as usize], TokKind::Proto(_) | TokKind::ClassObj(_)))
     }
 
     /// Rule DEF-SHAPE: `Object.defineProperty(o, k, d)` (direct or a value
