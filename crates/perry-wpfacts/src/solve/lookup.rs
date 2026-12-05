@@ -532,8 +532,9 @@ impl Model {
                 return;
             }
         }
-        if let Some(ns) = builtins::chain_ns(self, t) {
-            self.with_b(|m| builtins::builtin_proto_value(m, Some(ns), dst));
+        match builtins::chain_ns(self, t) {
+            Some(ns) => self.with_b(|m| builtins::builtin_proto_value(m, Some(ns), dst)),
+            None => self.with_b(|m| builtins::stand_in_proto_value(m, t, dst)),
         }
     }
 
@@ -774,12 +775,16 @@ impl Model {
     /// `from` makes it such an intrinsic prototype
     /// (`builtins::enum_free_seed`), or a built-in instance whose own
     /// enumerable properties are its program-written fields and, for a
-    /// typed array, its elements (`builtins::enum_free_link_obj`).
+    /// typed array, its elements (`builtins::enum_free_link_obj`). GIVEN-OP:
+    /// `ObjectProto` on a chain whose prototypes are values
+    /// (`builtins::given_chain`) is %Object.prototype%.
     pub(crate) fn enum_link(&self, from: Tok, q: Tok) -> bool {
         self.enum_free(q)
             || self.enum_obj(q)
             || builtins::enum_free_link_obj(self, q)
             || self.collapsed_end(from, q) && builtins::enum_free_seed(self, from)
+            || matches!(self.toks[q as usize], TokKind::ObjectProto)
+                && builtins::given_chain(self, from)
     }
 
     /// A builtin prototype on a chain (`ObjectProto` stands for each of
