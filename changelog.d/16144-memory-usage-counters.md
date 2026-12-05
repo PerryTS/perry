@@ -1,0 +1,1 @@
+- perf(runtime): `process.memoryUsage()` reads live counters for `external` and `arrayBuffers` instead of walking the whole heap on every call.
