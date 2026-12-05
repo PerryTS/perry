@@ -101,12 +101,12 @@ impl<'a> FuncEmitCtx<'a> {
 
     fn emit_finally(&mut self, func: &mut Function, body: &[Stmt], returning: bool) {
         // Keep both presence and payload on the operand stack: nullish throws are valid.
-        func.instruction(&Instruction::Call(self.rt().has_exception));
+        func.instruction(&Instruction::GlobalGet(self.emitter.has_exc_global));
         self.emit_frame_begin(func, 0);
         self.emit_memcall(func, "get_exception", 0);
         self.emit_guarded_body(func, body, None, returning);
         func.instruction(&Instruction::LocalSet(self.temp_store_local));
-        func.instruction(&Instruction::Call(self.rt().has_exception));
+        func.instruction(&Instruction::GlobalGet(self.emitter.has_exc_global));
         func.instruction(&Instruction::I32Eqz);
         func.instruction(&Instruction::I32And);
         func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
@@ -471,7 +471,7 @@ impl<'a> FuncEmitCtx<'a> {
                 });
                 self.emit_guarded_body(func, body, target, in_returning_func);
                 if let Some(catch_clause) = catch {
-                    func.instruction(&Instruction::Call(self.rt().has_exception));
+                    func.instruction(&Instruction::GlobalGet(self.emitter.has_exc_global));
                     func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
                     self.block_depth += 1;
                     self.emit_frame_begin(func, 0);

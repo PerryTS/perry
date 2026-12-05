@@ -76,6 +76,14 @@ pub(super) struct WasmModuleEmitter {
     pub(super) enum_values: BTreeMap<(String, String), EnumResolvedValue>,
     /// Global index for NaN-safe temp storage (global.set/get may preserve NaN in Firefox)
     pub(super) nan_temp_global: u32,
+    /// Exported mutable i32 global (`__perry_has_exc`) mirrored by JS exception state.
+    pub(super) has_exc_global: u32,
+    /// Exported mutable i32 global (`__perry_wasm_depth`) tracking active nested Wasm callers.
+    pub(super) wasm_depth_global: u32,
+    /// Internal `(unwind_bytes: i32) -> ()` helper that unwinds `__perry_arg_sp` and propagates.
+    pub(super) exc_propagate_void_fn: u32,
+    /// Internal `(unwind_bytes: i32) -> i64` helper that unwinds, propagates, and yields undefined.
+    pub(super) exc_propagate_i64_fn: u32,
     /// Async function names (compiled to JS, not WASM)
     pub(super) async_func_imports: Vec<(String, u32, usize)>, // (name, import_idx, param_count)
     /// Generated JS code for async functions
@@ -184,6 +192,10 @@ impl WasmModuleEmitter {
             ctor_cap_params: BTreeMap::new(),
             enum_values: BTreeMap::new(),
             nan_temp_global: 0, // set during compile()
+            has_exc_global: 0,
+            wasm_depth_global: 0,
+            exc_propagate_void_fn: 0,
+            exc_propagate_i64_fn: 0,
             async_func_imports: Vec::new(),
             module_func_maps: Vec::new(),
             fn_proto_kinds: BTreeMap::new(),

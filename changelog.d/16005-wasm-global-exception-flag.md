@@ -1,0 +1,1 @@
+- wasm: export mutable `__perry_has_exc` and `__perry_arg_sp` globals, replacing per-call `rt.has_exception` checks with `global.get` and factoring unguarded exception unwind helpers.
