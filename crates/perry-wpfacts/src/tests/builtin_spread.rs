@@ -73,12 +73,42 @@ fn a_spread_of_an_own_keys_array_copies_its_values() {
     assert!(verdicts("Object.keys(obj)", "{ a: obj, ...src }").1);
 }
 
-/// Sabotage twin: an Error's own properties are not in the model (nor a
-/// URLSearchParams object's): the copy stays ⊤.
+/// Sabotage twin: a URLSearchParams object's own properties are not in the
+/// model: the copy stays ⊤.
 #[test]
 fn a_spread_of_an_unmodelled_builtin_object_stays_unproven() {
-    assert!(!verdicts("new Error(\"e\")", "{ a: obj, ...src }").1);
+    assert!(!verdicts("new URLSearchParams()", "{ a: obj, ...src }").1);
     assert!(!verdicts("new URLSearchParams()", "Object.assign({ a: obj }, src)").1);
+}
+
+/// Rule ERR-OWN: an Error's `message`, `stack`, `cause` and `errors` are
+/// non-enumerable own properties (ECMA-262 20.5.1.1, 20.5.8.1, 20.5.7.1.1):
+/// a copy of it reads what the program stored on it, so nothing is called
+/// with `obj` (react-dom-server's setState queue `assign(state, partial)`).
+#[test]
+fn red_accregion4_a_spread_of_an_error_copies_its_stores_only() {
+    for e in [
+        "new Error(\"e\")",
+        "new TypeError(\"e\", { cause: obj })",
+        "Error(\"e\")",
+        "new AggregateError([obj], \"e\")",
+    ] {
+        assert!(verdicts(e, "{ a: obj, ...src }").1, "{e} spread");
+        assert!(
+            verdicts(e, "Object.assign({ a: obj }, src)").1,
+            "{e} assign"
+        );
+    }
+}
+
+/// Twin: a program store on an Error is an own enumerable property and is
+/// copied: the host function stored under `cb` is called with `obj`.
+#[test]
+fn a_program_store_on_an_error_is_copied() {
+    let e =
+        "(() => { const e: any = new Error(\"e\"); e.cb = (x: any) => external(x); return e; })()";
+    assert!(!verdicts(e, "{ a: obj, ...src }").1);
+    assert!(!verdicts(e, "Object.assign({ a: obj }, src)").1);
 }
 
 /// A Date or a Map is born with no own property (ECMA-262 21.4.2.1,
