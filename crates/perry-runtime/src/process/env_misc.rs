@@ -1646,9 +1646,8 @@ pub extern "C" fn js_process_memory_usage() -> f64 {
 
     let rss = get_rss_bytes();
 
-    // Use the existing per-thread heap walk: views contribute no backing,
-    // and malloc-owned backing is already part of malloc bytes.
-    let memory = crate::gc::heap_stats();
+    // Counters kept at the birth and release of native storage: no heap walk.
+    let (external, array_buffers) = crate::gc::memory_usage_external();
 
     // Allocate object with 5 fields
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_Q439_0);
@@ -1660,11 +1659,11 @@ pub extern "C" fn js_process_memory_usage() -> f64 {
     obj.set(2, JSValue::from_bits((heap_used as f64).to_bits()));
     obj.set(
         3,
-        JSValue::from_bits((memory.external_bytes as f64).to_bits()),
+        JSValue::from_bits((external as f64).to_bits()),
     );
     obj.set(
         4,
-        JSValue::from_bits((memory.array_buffer_bytes as f64).to_bits()),
+        JSValue::from_bits((array_buffers as f64).to_bits()),
     );
 
     // Return as NaN-boxed pointer (convert bits to f64)

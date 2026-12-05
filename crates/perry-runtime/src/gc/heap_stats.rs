@@ -98,6 +98,24 @@ pub(crate) fn heap_stats() -> HeapStats {
     }
 }
 
+/// `process.memoryUsage()`'s `external` and `arrayBuffers`, read from
+/// counters the runtime keeps at the birth and release of native storage, so
+/// the call costs no heap walk: `arrayBuffers` is the native backing owned by
+/// ArrayBuffer-family cells plus SharedArrayBuffer blocks created here;
+/// `external` is every external side allocation the collector accounts
+/// (Map/Set side buffers, native handles, owned byte backing) plus the shared
+/// blocks. Small byte cells whose bytes live inline in the arena are part of
+/// `heapUsed`, not of these two.
+pub(crate) fn memory_usage_external() -> (u64, u64) {
+    let shared = crate::shared_sab::current_thread_backing_bytes();
+    let array_buffers = crate::buffer::store::layout::array_buffer_backing_bytes()
+        .saturating_add(shared);
+    let external = (policy::external_side_live_bytes() as u64)
+        .saturating_add(shared)
+        .max(array_buffers);
+    (external, array_buffers)
+}
+
 /// Inspect storage ownership, rather than the view's visible byteLength.
 /// No allocations or collection are allowed while these pointers are read.
 unsafe fn backing_bytes(header: &GcHeader, user: *mut u8) -> (u64, u64) {
@@ -124,6 +142,25 @@ unsafe fn backing_bytes(header: &GcHeader, user: *mut u8) -> (u64, u64) {
 #[cfg(test)]
 mod memory_accounting_tests {
     use super::*;
+
+    #[test]
+    fn memory_usage_counters_follow_backing_without_a_walk() {
+        let (external0, array0) = memory_usage_external();
+        let buf = crate::buffer::store::alloc_test(
+            crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
+            4 * 1024 * 1024,
+        );
+        let (external1, array1) = memory_usage_external();
+        assert!(array1 - array0 >= 4 * 1024 * 1024, "{array0} -> {array1}");
+        assert!(external1 - external0 >= 4 * 1024 * 1024);
+        assert!(external1 >= array1);
+        let _alias = crate::buffer::view::alloc_data_view(buf, 0, 32);
+        assert_eq!(memory_usage_external().1, array1);
+        crate::buffer::detach_array_buffer(buf as usize);
+        let (external2, array2) = memory_usage_external();
+        assert_eq!(array2, array0);
+        assert_eq!(external2, external0);
+    }
 
     #[test]
     fn backing_ownership_excludes_aliases_and_detached_buffers() {
