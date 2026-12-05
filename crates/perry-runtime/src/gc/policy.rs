@@ -181,6 +181,7 @@ pub(in crate::gc) use promotion_handoff::{
 pub(in crate::gc) use promotion_handoff::{
     copied_minor_promotion_handoff_due, credit_promoted_bytes_to_old_baseline,
     note_copying_minor_completed, note_copying_minor_young_survival,
+    note_sweep_measured_young_survival_for_pacing,
     note_survivor_promotion_handoff_full, GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
 };
 
