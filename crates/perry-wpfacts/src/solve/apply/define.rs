@@ -53,7 +53,18 @@ impl Model {
                     if kind == Hard::E7Delete && t != TOP {
                         crate::host::legacy::delete(self, t, None);
                     }
-                    self.mark_hard(t, kind, reason);
+
+                    // SETPROTO-NOSEED: a prototype change
+                    // (`Object.setPrototypeOf`, `Reflect.setPrototypeOf`, a
+                    // `__proto__` set, a Proxy forwarding the trap) is
+                    // OrdinarySetPrototypeOf (ECMA-262 10.1.2): it sets
+                    // [[Prototype]] and writes no own property, so no field
+                    // of `t` is written by unknown code (`hard_unseeded`);
+                    // the new chain is the `ProtoFrom` the same operation
+                    // records. `PERRY_FACTS_E6NOSEED=0`: off.
+                    let seed = kind != Hard::E6SetPrototypeOf
+                        || std::env::var("PERRY_FACTS_E6NOSEED").as_deref() == Ok("0");
+                    self.mark_hard_as(t, kind, reason, seed);
                 }
             }
             Cons::Miss { key } => {

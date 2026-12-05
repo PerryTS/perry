@@ -177,6 +177,7 @@ mod folded_call_own;
 mod for_assign_counter;
 mod for_guard_narrow;
 mod for_in_enumerable_keys;
+mod setproto_noseed;
 mod for_in_key_read_enumerable;
 mod for_in_key_store;
 mod for_in_keys;
