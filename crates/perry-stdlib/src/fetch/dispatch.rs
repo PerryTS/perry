@@ -40,6 +40,12 @@ pub extern "C" fn js_response_body_init_reset() -> f64 {
 /// A binary body (Buffer / typed array / ArrayBuffer / Blob / IncomingMessage)
 /// returns null and leaves its bytes in `PENDING_FETCH_BODY_BYTES` for the
 /// constructor, so a body over the maximum string length is still accepted.
+///
+/// The realm declarations of `fetch`, `Request` and `Response` state what
+/// this runs on a body: `coerce(body, ToPrimitive)` (the ToString arm) and
+/// `coerce(body, AsyncIterate)` (the async-iterable arm); a byte view, Blob,
+/// IncomingMessage or ReadableStream runs no protocol (a stream's source
+/// callbacks are declared on its constructor). Change them together.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     let _fetch_roots = lifecycle::pin_handles(&[value]);

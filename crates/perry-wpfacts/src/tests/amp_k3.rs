@@ -55,11 +55,11 @@ fn k3a_stream_chunk_to_string_runs_on_the_chunk() {
     assert!(!v.starts_with("No("), "the chunk's toString ran on ⊤: {v}");
 }
 
-/// T5: an escape no contract states (fetch's `escapes(field(arg(1), body))`)
+/// T5: an escape no contract states (performance.mark's `escapes(field(arg(1), detail))`)
 /// keeps ⊤ parameters for what it hands.
 #[test]
 fn k3_t5_undeclared_escape_keeps_top_params() {
-    let src = "const b = { m(e: any) { return /*A*/ e.n; } };\nfetch(\"u\", { body: b } as any);\n";
+    let src = "const b = { m(e: any) { return /*A*/ e.n; } };\nperformance.mark(\"u\", { detail: b } as any);\n";
     let v = site_after(src, "/*A*/", "n", false);
     assert!(v.starts_with("No("), "an undeclared escape's callback lost its ⊤ parameter: {v}");
 }

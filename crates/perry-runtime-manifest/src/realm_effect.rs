@@ -480,9 +480,8 @@ pub enum RealmEffect {
     /// calls nothing. A later lookup on such an object continues at
     /// `proto`.
     SetsProto { obj: RealmSlot, proto: RealmSlot },
-    /// Hands the slot's values to code no declaration describes (fetch's
-    /// `init.body`: node iterates an async-iterable body, which calls the
-    /// program's methods): they escape, and what they reach.
+    /// Hands the slot's values to code no declaration describes
+    /// (`performance.mark`'s `detail`): they escape, and what they reach.
     Escapes(RealmSlot),
     /// The body hands the slot's values to `init` of every enabled
     /// async_hooks hook as the resource (`async_hook_slots::init_resource`):
