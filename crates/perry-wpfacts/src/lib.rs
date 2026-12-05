@@ -274,6 +274,10 @@ pub struct FactsConfig {
     /// HOSTSURF: the host-surface manifests the link includes for the
     /// compile target, loaded (`host::load`). `None`: perry's realm alone.
     pub host: Option<&'static host::HostTable>,
+    /// Module path -> (the WRAPPED source text perry parsed, the newlines of
+    /// the wrapper prefix) for CJS modules. Only the STOP diagnostics read it,
+    /// to name a position's line in the file (`topstop::pos_text`).
+    pub wrap_sources: std::collections::HashMap<String, (String, u32)>,
 }
 
 impl FactsConfig {
@@ -601,6 +605,13 @@ fn generate<'a>(
     g.export_sources = cfg.export_sources.clone();
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
+    if let Some(s) = g.m.stop_top.as_mut() {
+        for (i, p) in s.paths.iter().enumerate() {
+            if let Some(w) = cfg.wrap_sources.get(p) {
+                s.wrapped.insert(i as u32, w.clone());
+            }
+        }
+    }
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.elem_undef = !cfg.no_elem_undef;

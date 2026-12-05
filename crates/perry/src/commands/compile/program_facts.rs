@@ -315,6 +315,18 @@ pub(crate) fn run(
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
         host,
+        // The STOP diagnostics name a CJS module's position by the file's
+        // line: they need the wrapped text and its prefix (see
+        // `collect_modules::source_prep::capture_wrap_offsets`).
+        wrap_sources: wrapped
+            .iter()
+            .map(|(p, w)| {
+                (
+                    p.to_string_lossy().into_owned(),
+                    (w.wrapped_source.clone(), w.prefix_line_count),
+                )
+            })
+            .collect(),
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),
