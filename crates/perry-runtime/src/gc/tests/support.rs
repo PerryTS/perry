@@ -1252,3 +1252,9 @@ impl Drop for PreciseRootVerificationOff {
         PRECISE_ROOT_VERIFICATION.with(|on| on.set(self.0));
     }
 }
+
+/// Run the native releases a test's collection queued, as the precise
+/// safepoint after a collection does (a collection never runs them itself).
+pub(super) fn run_owed_releases() {
+    while crate::native_handle::drain_deferred_releases() {}
+}

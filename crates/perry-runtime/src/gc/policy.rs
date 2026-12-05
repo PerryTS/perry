@@ -195,7 +195,8 @@ pub(in crate::gc) use safepoint::{
     contract_scan_heal_guard, moving_defer_within_slack, GC_MOVING_DEFER_SLACK_BYTES,
 };
 pub(crate) use safepoint::{
-    gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due, set_safepoint_pending,
+    arm_precise_safepoint, gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due,
+    set_safepoint_pending,
 };
 #[cfg(test)]
 pub(in crate::gc) use safepoint::{

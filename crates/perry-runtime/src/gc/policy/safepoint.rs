@@ -202,6 +202,19 @@ fn gc_safepoint_moving_minor_for(due: impl FnOnce() -> Option<BudgetedGcTrigger>
     if super::host_active() {
         return super::external::host_precise_safepoint();
     }
+    let handled = gc_safepoint_moving_minor_collect(due);
+    // The releases collections queued (`native_handle::finalize_native_handle_for_gc`)
+    // run here, after this safepoint's own collection: on the owning thread,
+    // outside every collection, past the entry guards. The host arm above
+    // drains at the same point (`host_precise_safepoint`).
+    if handled {
+        crate::native_handle::drain_deferred_releases();
+    }
+    handled
+}
+
+#[inline(always)]
+fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrigger>) -> bool {
     // Same start guards the budgeted collector uses, minus the (here
     // irrelevant) scanner block: never collect mid-allocation, inside a
     // runtime handle scope, in an unsafe FFI zone, or during a budgeted cycle.
@@ -420,6 +433,17 @@ pub(in crate::gc) fn run_promoted_cohort_full_if_due() -> bool {
         );
     }
     true
+}
+
+/// Arm the precise-safepoint poll for work owed there (a deferred collection,
+/// queued native releases), with the arena base the alloc-point slack valve
+/// measures from. A no-op when it is already armed.
+pub(crate) fn arm_precise_safepoint() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) {
+        return;
+    }
+    GC_SAFEPOINT_DEFER_ARENA_BASE.with(|base| base.set(crate::arena::arena_total_bytes()));
+    set_safepoint_pending(true);
 }
 
 /// The ONLY writer of `GC_SAFEPOINT_PENDING`.

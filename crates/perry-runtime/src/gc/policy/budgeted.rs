@@ -514,11 +514,7 @@ pub(in crate::gc) fn gc_idle_reclaim_step(budget_us: u64) -> GcStepReport {
 /// stale would make `moving_defer_within_slack` read an already-exceeded
 /// baseline and disable deferral for the rest of the process, the #7024 shape).
 pub(super) fn defer_nursery_cap_to_precise_safepoint() {
-    if GC_SAFEPOINT_PENDING.with(Cell::get) {
-        return;
-    }
-    GC_SAFEPOINT_DEFER_ARENA_BASE.with(|base| base.set(crate::arena::arena_total_bytes()));
-    set_safepoint_pending(true);
+    super::arm_precise_safepoint();
 }
 
 fn gc_budgeted_step_work_units_inner_with_progress(

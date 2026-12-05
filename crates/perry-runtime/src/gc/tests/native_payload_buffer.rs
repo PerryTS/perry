@@ -101,6 +101,7 @@ impl Drop for PrototypeReset {
 fn full_collection() {
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    run_owed_releases();
 }
 
 /// The bytes this object's own cell states.
