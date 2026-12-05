@@ -1188,21 +1188,23 @@ impl<'a> Gen<'a> {
                 let (Some(o), Some(s)) = (arg(0), arg(1)) else {
                     return self.extern_fail(name, &args, &spread);
                 };
-                let vals = self.load(s, Key::any());
+                // CopyDataProperties (ECMA-262 7.3.25): the source's own
+                // enumerable keys, key by key (getters run), as the literal
+                // built in one expression copies them (`Cons::Spread`). The
+                // methods on the source's prototype chain are not copied.
                 if let Some(tm) = birth_tm {
                     self.m.tmpls[tm as usize].birth_keys.clear();
                     self.m.tmpls[tm as usize].definite.clear();
                     self.m.tmpls[tm as usize].has_computed_members = true;
                 }
-                self.store(
-                    fx,
-                    o,
-                    Key::any(),
-                    vals,
+                let site = self.store_site(
+                    fx.module,
+                    fx.f,
                     name.to_string(),
                     birth_tm,
                     birth_tm.is_some(),
                 );
+                self.m.cons(s, Cons::Spread { into: o, site });
                 self.prim_node(prim::UNDEF)
             }
             "js_object_literal_set_prototype" => {
