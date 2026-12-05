@@ -73,6 +73,77 @@ impl<'a> Gen<'a> {
         self.narrow_pop(pushed);
     }
 
+    /// An `if` statement whose test is `condition` (`Stmt::If`; under rule
+    /// IF-COMMA the last element of a comma test).
+    fn if_stmt(
+        &mut self,
+        fx: &Fx,
+        condition: &Expr,
+        then_branch: &[Stmt],
+        else_branch: Option<&[Stmt]>,
+    ) {
+        let plan = self.own_guard_plan(condition, Region::Stmts(then_branch));
+        let (t, then_test, else_test) = self.guard_test(fx, condition);
+        let own = self.own_guard_arm(plan, t);
+        // `if (__step_is_error)` / `if (IterResultGetDone)`: plain-async
+        // step arms keep the enclosing arm's `live` (not gated).
+        let special = matches!(condition, Expr::IterResultGetDone)
+            || matches!(condition, Expr::LocalGet(id) if self.step.by_flag.contains_key(&(fx.module, *id)));
+        let then_live = if special {
+            fx.live
+        } else {
+            self.arm_live(fx, t, then_test)
+        };
+        let then_fx = Fx {
+            guard: Some((t, then_test)),
+            live: then_live,
+            ..fx.clone()
+        };
+        // A branch that always leaves: its writes reach only where
+        // it jumps to (`narrow_leave`).
+        let pre = self.narrow_snapshot();
+        let k = self.narrow_guard(fx, condition, true);
+        // `if (__step_is_error)`: a plain-async step's error arm.
+        let arm = match condition {
+            Expr::LocalGet(id) => self.step.by_flag.get(&(fx.module, *id)).copied(),
+            _ => None,
+        };
+        if let Some(v) = arm {
+            self.step.arms.push((fx.module, v));
+        }
+        // `if (IterResultGetDone)`: the plain-async step's resolve
+        // arm, entered only after a `return` wrote the slot.
+        let done_arm = matches!(condition, Expr::IterResultGetDone)
+            .then(|| self.iter_done_arm.replace(fx.f));
+        self.stmts(&then_fx, then_branch);
+        if let Some(p) = done_arm {
+            self.iter_done_arm = p;
+        }
+        if arm.is_some() {
+            self.step.arms.pop();
+        }
+        self.narrow_pop(k);
+        self.narrow_leave(then_branch, pre);
+        self.own_guard_done(own);
+        if let Some(e) = else_branch {
+            let else_live = if special {
+                fx.live
+            } else {
+                self.arm_live(fx, t, else_test)
+            };
+            let else_fx = Fx {
+                guard: Some((t, else_test)),
+                live: else_live,
+                ..fx.clone()
+            };
+            let pre = self.narrow_snapshot();
+            let k = self.narrow_guard(fx, condition, false);
+            self.stmts(&else_fx, e);
+            self.narrow_pop(k);
+            self.narrow_leave(e, pre);
+        }
+    }
+
     pub(crate) fn stmt(&mut self, fx: &Fx, s: &Stmt) {
         if let Some((array, counter)) = guarded_for_of_walk(s) {
             self.for_of_walks.insert((fx.module, array, counter));
@@ -315,65 +386,29 @@ impl<'a> Gen<'a> {
                 then_branch,
                 else_branch,
             } => {
-                let plan = self.own_guard_plan(condition, Region::Stmts(then_branch));
-                let (t, then_test, else_test) = self.guard_test(fx, condition);
-                let own = self.own_guard_arm(plan, t);
-                // `if (__step_is_error)` / `if (IterResultGetDone)`: plain-async
-                // step arms keep the enclosing arm's `live` (not gated).
-                let special = matches!(condition, Expr::IterResultGetDone)
-                    || matches!(condition, Expr::LocalGet(id) if self.step.by_flag.contains_key(&(fx.module, *id)));
-                let then_live = if special {
-                    fx.live
-                } else {
-                    self.arm_live(fx, t, then_test)
-                };
-                let then_fx = Fx {
-                    guard: Some((t, then_test)),
-                    live: then_live,
-                    ..fx.clone()
-                };
-                // A branch that always leaves: its writes reach only where
-                // it jumps to (`narrow_leave`).
-                let pre = self.narrow_snapshot();
-                let k = self.narrow_guard(fx, condition, true);
-                // `if (__step_is_error)`: a plain-async step's error arm.
-                let arm = match condition {
-                    Expr::LocalGet(id) => self.step.by_flag.get(&(fx.module, *id)).copied(),
-                    _ => None,
-                };
-                if let Some(v) = arm {
-                    self.step.arms.push((fx.module, v));
-                }
-                // `if (IterResultGetDone)`: the plain-async step's resolve
-                // arm, entered only after a `return` wrote the slot.
-                let done_arm = matches!(condition, Expr::IterResultGetDone)
-                    .then(|| self.iter_done_arm.replace(fx.f));
-                self.stmts(&then_fx, then_branch);
-                if let Some(p) = done_arm {
-                    self.iter_done_arm = p;
-                }
-                if arm.is_some() {
-                    self.step.arms.pop();
-                }
-                self.narrow_pop(k);
-                self.narrow_leave(then_branch, pre);
-                self.own_guard_done(own);
-                if let Some(e) = else_branch {
-                    let else_live = if special {
-                        fx.live
-                    } else {
-                        self.arm_live(fx, t, else_test)
-                    };
-                    let else_fx = Fx {
-                        guard: Some((t, else_test)),
-                        live: else_live,
-                        ..fx.clone()
-                    };
-                    let pre = self.narrow_snapshot();
-                    let k = self.narrow_guard(fx, condition, false);
-                    self.stmts(&else_fx, e);
-                    self.narrow_pop(k);
-                    self.narrow_leave(e, pre);
+                // Rule IF-COMMA: `if ((a, b)) S else T` is `a; if (b) S else
+                // T` (ECMA-262 14.6.2: the test is evaluated once, before
+                // either branch; 13.16.1: the comma operator evaluates its
+                // left operand, then its right one, and yields the right
+                // one's value). So a direct write `x = v` among the leading
+                // elements is what both branches read until the next write
+                // of `x` on the way, exactly as for a statement `x = v;`
+                // before the `if` (`narrow_assigned_expr`); the narrowings
+                // end with the `if`. The branches are gated on the last
+                // element. `PERRY_FACTS_IF_COMMA=0` turns it off.
+                match condition {
+                    Expr::Sequence(es) if es.len() > 1 && if_comma_on() => {
+                        let (last, lead) = es.split_last().expect("two elements");
+                        let mut pushed = 0;
+                        for x in lead {
+                            self.last_local_set = None;
+                            let _ = self.expr_zs(fx, x);
+                            pushed += self.narrow_assigned_expr(fx, x);
+                        }
+                        self.if_stmt(fx, last, then_branch, else_branch.as_deref());
+                        self.narrow_pop(pushed);
+                    }
+                    _ => self.if_stmt(fx, condition, then_branch, else_branch.as_deref()),
                 }
             }
             Stmt::While { condition, body } => {
@@ -771,4 +806,11 @@ fn for_of_binding(ss: &[Stmt]) -> Option<u32> {
         && state != value
         && bound == value;
     ok.then_some(*value)
+}
+
+/// `PERRY_FACTS_IF_COMMA=0`: a comma test of an `if` is walked as one
+/// expression, its writes not read by the branches (rule IF-COMMA off).
+fn if_comma_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_IF_COMMA").as_deref() != Ok("0"))
 }
