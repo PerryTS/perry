@@ -392,9 +392,21 @@ pub(in crate::builtins) fn ns_method_inner(
                 stream_write(m, ns, call)
             })
         }
+        // A stream method whose effects the runtime declares at its body
+        // (`process.stdout.emit`: `process_stream_emit_stub` calls no listener,
+        // keeps no argument and returns true) runs that declaration.
         (BuiltinNs::Stdout | BuiltinNs::Stderr | BuiltinNs::Stdin, n) => {
-            host_call(m, ns, n, n, call, |m| {
-                unknown_method_proto(m, call, &format!("argument of host {ns:?}.{n}"), None, true)
+            let stream = match ns {
+                BuiltinNs::Stdout => "stdout",
+                BuiltinNs::Stderr => "stderr",
+                _ => "stdin",
+            };
+            let declared = (!m.unit_mode)
+                .then(|| effects::declared_static(&format!("process.{stream}.{n}")))
+                .flatten();
+            host_call(m, ns, n, n, call, |m| match declared {
+                Some(e) => effects::run_function(m, e, call),
+                None => unknown_method_proto(m, call, &format!("argument of host {ns:?}.{n}"), None, true),
             })
         }
         (BuiltinNs::Other, "setTimeout" | "setInterval" | "setImmediate" | "queueMicrotask") => {
