@@ -1692,12 +1692,13 @@ impl GcCycleState {
         // #7901: a non-moving sweep leaves dead holes beside survivors, so it
         // must publish the LIVE from-space share alongside the total; a
         // following copied minor subtracts that instead of the high-water.
-        let (arena_live_bytes, from_space_live) = match self.sweep {
+        let (arena_live_bytes, from_space_live, arena_large_live) = match self.sweep {
             Some(sweep) => (
                 sweep.arena_live_bytes as usize,
                 Some(sweep.arena_live_from_space_bytes as usize),
+                Some(sweep.arena_large_live_bytes as usize),
             ),
-            None => (crate::arena::arena_live_allocated_bytes(), None),
+            None => (crate::arena::arena_live_allocated_bytes(), None, None),
         };
         crate::arena::record_arena_live_census(arena_live_bytes, from_space_live);
         // #7865: arena-growth pacing tests a POST-collection occupancy, which
@@ -1709,6 +1710,7 @@ impl GcCycleState {
             super::allocation_pacing::finish_full(
                 arena_live_bytes.saturating_add(super::policy::external_side_live_bytes()),
                 self.freed_bytes as usize,
+                arena_large_live,
             );
         }
 
