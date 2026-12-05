@@ -33,7 +33,7 @@ gstreamer = "0.25"
 gstreamer-app = "0.25"
 # perry/media: MPRIS over D-Bus (Linux-only; gated by cfg(target_os = "linux") in source).
 # No tokio: without mpris-server's `tokio` feature, zbus runs on async-io with its own thread.
-mpris-server = "0.10"
+mpris-server = "0.11"
 # System tray via StatusNotifierItem over D-Bus, the Linux tray protocol (pure Rust).
 # ksni uses `async-io`: its `tokio` mode is mutually exclusive (`compile_error!`), and
 # async-io mode runs its own executor thread, so no ambient runtime is needed.
