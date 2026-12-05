@@ -49,7 +49,13 @@ impl<'a> Gen<'a> {
             }
             self.last_local_set = None;
             let da = self.def_assign_begin(fx, &ss[i]);
+            // Rule STMT-COMMA: the narrowings of a statement-level comma
+            // expression's leading writes outlive the statement.
+            let seq = std::mem::replace(&mut self.stmt_seq, stmt_comma(&ss[i]));
+            let kept = std::mem::take(&mut self.stmt_seq_kept);
             self.stmt(fx, &ss[i]);
+            pushed += std::mem::replace(&mut self.stmt_seq_kept, kept);
+            self.stmt_seq = seq;
             pushed += self.narrow_assigned(fx, &ss[i]);
             pushed += self.def_assign_end(fx, &ss[i], da);
             // Rule ASSERT-CALL: a call of an asserting function narrows its
@@ -832,6 +838,30 @@ fn for_of_binding(ss: &[Stmt]) -> Option<u32> {
         && state != value
         && bound == value;
     ok.then_some(*value)
+}
+
+/// Rule STMT-COMMA: the comma expression that is the whole expression of
+/// statement `s` (an expression statement, or a declaration's initializer:
+/// the lowered head of a `for-in`/`for-of` binds its object this way).
+/// ECMA-262 13.16.1: the comma operator evaluates its left operand, then
+/// its right one; 14.2.2: the next statement of the list runs only after
+/// `s` completes normally, so after every element ran. A direct write
+/// `x = v` among the leading elements is then what the statements after
+/// `s` read until the next write of `x` on the way, exactly as after a
+/// statement `x = v;` (`narrow_assigned`), and as rule IF-COMMA gives the
+/// branches of an `if` test. `PERRY_FACTS_STMT_COMMA=0` turns it off.
+fn stmt_comma(s: &Stmt) -> Option<*const Expr> {
+    let e = match s {
+        Stmt::Expr(e) => e,
+        Stmt::Let { init: Some(e), .. } => e,
+        _ => return None,
+    };
+    (matches!(e, Expr::Sequence(es) if es.len() > 1) && stmt_comma_on()).then_some(e as *const Expr)
+}
+
+fn stmt_comma_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_STMT_COMMA").as_deref() != Ok("0"))
 }
 
 /// `PERRY_FACTS_IF_COMMA=0`: a comma test of an `if` is walked as one
