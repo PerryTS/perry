@@ -1,0 +1,1 @@
+`Object.defineProperty(K, k, desc)` on a class constructor whose key is one of a few String constants now defines each constant by name, as it already did on ordinary objects and class prototypes, instead of under every key of the class. A named read of another key (`K.value`) no longer sees the defined value.

@@ -132,3 +132,42 @@ fn a_shaped_define_leaks_through_the_reads_that_may_name_it_only() {
         assert!(proven(&facts(&src), "m"), "{recv}.value: h.m not proven\n{src}");
     }
 }
+
+/// The `__decorate` helper also calls the decorator with one argument (a
+/// class decorator, `o3(r)`), so the wrapper's `i6` may be `undefined` and
+/// `` `$memoize$${i6}` `` may be "$memoize$undefined" (rule PLUS-NAMED).
+/// The memo is the instance `h`; an unseen module reads `K.other`, which
+/// the memo never names, so `h.m` stays proven.
+#[test]
+fn memoized_static_method_of_a_decorator_also_called_on_a_class_stays_known() {
+    let src = unseen(include_str!("memo_apply_class_too.ts"));
+    assert!(proven(&facts(&src), "m"), "h.m not proven");
+    for key in ["$memoize$isTouchDevice", "$memoize$undefined"] {
+        let src = src.replace("(K as any).other", &format!("(K as any)[\"{key}\"]"));
+        assert!(!proven(&facts(&src), "m"), "{key}: h.m proven");
+    }
+}
+
+/// `Object.defineProperty(K, k, { value: Function })` with `k` one of two
+/// String constants, then `K<read>` called with `apply`.
+fn define_consts(read: &str) -> String {
+    format!(
+        "{CLASS}\n\
+         Object.defineProperty(K, Math.random() > 1 ? \"$p$a\" : \"$p$b\", {{ configurable: true, value: Function }});\n\
+         const f = (K as any){read};\n\
+         if (typeof f === \"function\") console.log(f.apply(K, [\"return 1\"]));\n"
+    )
+}
+
+/// Rule DEFKEY-CLASS: a define on a class constructor under a key of
+/// String constants defines each constant by name (a function object's
+/// [[DefineOwnProperty]] is the ordinary one, ECMA-262 10.2, 10.1.6.3), so
+/// a named read of another key never sees the defined value.
+#[test]
+fn a_define_on_a_class_under_string_constants_defines_those_names() {
+    let s = stops(&define_consts(".value"));
+    assert!(s.is_empty(), "{}", s.join("\n"));
+    for read in ["[\"$p$a\"]", "[\"$p$b\"]", "[String(Date.now())]"] {
+        assert!(!stops(&define_consts(read)).is_empty(), "{read}: no STOP");
+    }
+}
