@@ -267,6 +267,58 @@ fn old_reclaim_pressure_is_proportional_only() {
 /// so `update_major_pacing_backoff` returned at `pre_in_use == 0` for every one
 /// of the 412 fulls a `tscwork.ts` transpile runs. A test that checked only the
 /// shift arithmetic would have passed throughout that.
+/// GCPROMO1 X1: the backoff prices a full in the band's own quantity. A full
+/// that releases only external side bytes (dead Buffer stores, finalized by
+/// the old-gen sweep) lowered the number the band watches, so it is productive
+/// and must not widen the band. gcstress `bigarrays_over`: recl 218 + ext 156
+/// MB was due against 247 + 123; the full freed 99 MB external, 0 arena, was
+/// priced futile on arena bytes, and the band stayed doubled to the end.
+#[test]
+fn an_old_reclaim_full_that_frees_only_external_bytes_is_productive() {
+    use super::super::policy::{
+        test_clear_old_reclaim_pre_in_use_bytes, test_old_reclaim_backoff_shift,
+        test_price_finished_old_reclaim_full, test_set_external_side_live_bytes,
+        test_set_old_reclaim_backoff_shift, test_set_old_reclaim_last_post_in_use,
+        test_set_pacing_arena_in_use,
+    };
+    let mib = 1024 * 1024;
+    let arena = 218 * mib;
+    let previous = test_set_old_reclaim_backoff_shift(0);
+    // The previous full left the same arena and external bytes this one leaves:
+    // the live set did not grow, so only productivity decides the shift.
+    let previous_post = test_set_old_reclaim_last_post_in_use(arena + 57 * mib);
+    let prev_seam = test_set_pacing_arena_in_use(Some(arena));
+    let prev_ext = test_set_external_side_live_bytes(156 * mib);
+    let baseline = 247 * mib;
+    let band0 = gc_old_reclaim_growth_band_bytes(baseline);
+
+    test_clear_old_reclaim_pre_in_use_bytes();
+    assert!(
+        old_reclaim_pressure_due(arena + 156 * mib, baseline),
+        "test setup: these values must be due"
+    );
+    // The full finalizes 99 MB of dead external stores and frees no arena byte.
+    test_set_external_side_live_bytes(57 * mib);
+    test_price_finished_old_reclaim_full();
+    assert_eq!(
+        test_old_reclaim_backoff_shift(),
+        0,
+        "a full that lowered the band's own reading by 26% is productive"
+    );
+    assert_eq!(gc_old_reclaim_growth_band_bytes(baseline), band0);
+
+    // And a full that releases nothing in either term is still futile.
+    test_clear_old_reclaim_pre_in_use_bytes();
+    assert!(old_reclaim_pressure_due(arena + 156 * mib, 57 * mib));
+    test_price_finished_old_reclaim_full();
+    assert_eq!(test_old_reclaim_backoff_shift(), 1);
+
+    test_set_external_side_live_bytes(prev_ext);
+    test_set_pacing_arena_in_use(prev_seam);
+    test_set_old_reclaim_last_post_in_use(previous_post);
+    test_set_old_reclaim_backoff_shift(previous);
+}
+
 #[test]
 fn old_reclaim_backoff_widens_band_on_futile_fulls() {
     use super::super::policy::{
