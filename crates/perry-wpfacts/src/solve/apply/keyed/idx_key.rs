@@ -288,6 +288,14 @@ impl Model {
                         self.edge(f, dst);
                     }
                 }
+                // Rule KEY-SYM-CHAIN: the Number-key chain walk, owed to a key
+                // that may hold a value other than a Symbol.
+                if crate::solve::sym_chain_on()
+                    && self.shape_may_be_numeric(shape)
+                    && crate::solve::key_may_be_non_symbol(toks, prim)
+                {
+                    self.plain_key_from(origin, obj, ChainAct::Load(dst, self.thrown));
+                }
                 // ToPropertyKey of `true`, `null`, `undefined` is a named key,
                 // also beside Strings read per entry (rule K8).
                 for (bit, keys) in [
@@ -384,7 +392,9 @@ impl Model {
                             let own = self.key_fields(t, Key::Any(shape));
                             self.bind_via(own, call, t);
                         }
-                        if self.shape_may_be_numeric(shape) {
+                        // Rule KEY-SYM-CHAIN: the Number-key chain walk is
+                        // `IdxKeyCall`'s, per value the key holds.
+                        if self.shape_may_be_numeric(shape) && !crate::solve::sym_chain_on() {
                             self.plain_key(t, ChainAct::Call(call));
                         }
                         self.cons(
@@ -406,6 +416,15 @@ impl Model {
                 shape,
             } => {
                 let named = index_needs_general_key(toks, prim);
+                // Rule KEY-SYM-CHAIN: the Number-key chain walk of a token
+                // receiver, owed to a key that may hold a non-Symbol value.
+                if obj != TOP
+                    && crate::solve::sym_chain_on()
+                    && self.shape_may_be_numeric(shape)
+                    && crate::solve::key_may_be_non_symbol(toks, prim)
+                {
+                    self.plain_key(obj, ChainAct::Call(call));
+                }
                 // One rule per receiver: a token, or (⊤) primitive kinds.
                 let rule = match obj {
                     TOP => 128 | recv_prim,

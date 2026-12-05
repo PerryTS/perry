@@ -199,7 +199,9 @@ impl Model {
                     self.cons(len, c);
                 }
             }
-            if self.shape_may_be_numeric(shape) {
+            // Rule KEY-SYM-CHAIN (`key_may_be_non_symbol`): the Number-key
+            // chain walk is `IdxKey`'s, per value the key holds.
+            if self.shape_may_be_numeric(shape) && !super::sym_chain_on() {
                 self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
             }
             self.cons(

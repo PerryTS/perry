@@ -81,6 +81,24 @@ fn index_has_numeric_key(prim: u16) -> bool {
     prim & (prim::NUM | prim::BIGINT) != 0
 }
 
+/// Rule KEY-SYM-CHAIN (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol; 6.1.7 a
+/// Symbol key is no String key; 10.1.8.1 OrdinaryGet looks that one key up
+/// on each link): a computed key's Number-key chain walk (`plain_key`, the
+/// number-named fields of every link) is owed only to a key that may hold
+/// a value other than a Symbol: a non-Symbol primitive, an object (its
+/// ToPrimitive runs program code) or ⊤. A key that holds only Symbols reads
+/// the chain under its Symbols alone (rules KEY-SYM-READ, SYM-ID). A key
+/// that grows past Symbols takes the walk then. `PERRY_FACTS_SYMCHAIN=0`:
+/// off (the walk at the read, whatever the key holds).
+pub(crate) fn key_may_be_non_symbol(toks: Tokens<'_>, prim: u16) -> bool {
+    !toks.is_empty() || prim & !prim::SYMBOL != 0
+}
+
+pub(crate) fn sym_chain_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_SYMCHAIN").as_deref() != Ok("0"))
+}
+
 mod fixpoint;
 mod implicit;
 pub(crate) use implicit::implsrc_on;
