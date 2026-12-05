@@ -69,6 +69,11 @@ pub struct StopTop {
     capture: bool,
     done: bool,
     pub(crate) paths: Vec<String>,
+    /// CJS modules are parsed WRAPPED (a prefix of `prefix` lines before the
+    /// body), so their offsets are in wrapped text: module -> (wrapped text,
+    /// prefix lines). A position in such a module is located in the wrapped
+    /// text and the prefix lines are deducted, which names the file's line.
+    pub(crate) wrapped: FxHashMap<u32, (String, u32)>,
     /// The (module, byte offset) generation is at: the innermost expression
     /// that carries a source offset.
     pub(crate) gen_pos: (u32, u32),
@@ -193,6 +198,15 @@ pub fn capture_on() {
 pub fn take_captured() -> Vec<String> {
     ANYKEY_CAPTURE.with(|c| c.set(false));
     CAPTURE.with_borrow_mut(|c| c.take()).unwrap_or_default()
+}
+
+/// The 1-based (line, column) of byte `o` of `src` (clamped to its end), and
+/// the byte where its line starts.
+pub(crate) fn locate(src: &[u8], o: usize) -> (usize, usize, usize) {
+    let o = o.min(src.len());
+    let line = 1 + src[..o].iter().filter(|&&c| c == b'\n').count();
+    let ls = src[..o].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
+    (line, 1 + o - ls, ls)
 }
 
 pub(crate) type RuleSaved = (Option<(NodeId, Cons)>, (u32, u32), (u32, u32), u32);
@@ -1418,15 +1432,18 @@ impl Model {
             .get(p.0 as usize)
             .cloned()
             .unwrap_or_else(|| format!("module#{}", p.0));
+        if let Some((text, prefix)) = s.wrapped.get(&p.0) {
+            return match locate(text.as_bytes(), p.1 as usize) {
+                (line, col, _) if line > *prefix as usize => {
+                    format!("{path}:{}:{col}", line - *prefix as usize)
+                }
+                _ => format!("{path} (CJS wrapper preamble)"),
+            };
+        }
         match std::fs::read(&path) {
             Ok(src) => {
-                let o = (p.1 as usize).min(src.len());
-                let line = 1 + src[..o].iter().filter(|&&c| c == b'\n').count();
-                let ls = src[..o]
-                    .iter()
-                    .rposition(|&c| c == b'\n')
-                    .map_or(0, |i| i + 1);
-                format!("{path}:{line}:{}", 1 + o - ls)
+                let (line, col, _) = locate(&src, p.1 as usize);
+                format!("{path}:{line}:{col}")
             }
             Err(_) => format!("{path} @byte {}", p.1),
         }
@@ -1437,7 +1454,14 @@ impl Model {
         if p == NOPOS || p.0 == SHARED {
             return None;
         }
-        let src = std::fs::read(s.paths.get(p.0 as usize)?).ok()?;
+        let read;
+        let src: &[u8] = match s.wrapped.get(&p.0) {
+            Some((text, _)) => text.as_bytes(),
+            None => {
+                read = std::fs::read(s.paths.get(p.0 as usize)?).ok()?;
+                &read
+            }
+        };
         let o = (p.1 as usize).min(src.len());
         let ls = src[..o]
             .iter()
@@ -1519,5 +1543,62 @@ impl Model {
             },
             pts.join(", ")
         )
+    }
+}
+
+#[cfg(test)]
+mod pos_tests {
+    use super::*;
+
+    fn model(wrapped: Option<(&str, u32)>, paths: Vec<String>) -> crate::model::Model {
+        let mut m = crate::model::Model::default();
+        let mut s = StopTop {
+            paths,
+            ..Default::default()
+        };
+        if let Some((t, n)) = wrapped {
+            s.wrapped.insert(0, (t.to_string(), n));
+        }
+        s.node_pos = vec![NOPOS, NOPOS];
+        m.stop_top = Some(Box::new(s));
+        m
+    }
+
+    /// (a) A CJS module is parsed wrapped: a position in wrapped text names
+    /// the file's line (prefix lines deducted), not the wrapped line, and not
+    /// the end of the file when the offset is past the file's length.
+    #[test]
+    fn pos_text_cjs_wrapped_names_file_line() {
+        let prefix = "(function(exports, require, module){\n\n";
+        let body = "var a = 1;\nfunction f() {\n  return g(a);\n}\n";
+        let wrapped = format!("{prefix}{body}");
+        let off = wrapped.find("g(a)").unwrap() as u32;
+        // The offset is past the end of the unwrapped file: the old code read
+        // the file and clamped it to the last position.
+        assert!(off as usize > body.len() - 4);
+        let m = model(Some((&wrapped, 2)), vec!["/nonexistent/x.js".into()]);
+        assert_eq!(m.pos_text((0, off)), "/nonexistent/x.js:3:10");
+        // A position inside the wrapper itself has no file line.
+        assert!(m.pos_text((0, 3)).contains("wrapper preamble"));
+    }
+
+    /// (b) A node generation recorded at an expression reports that
+    /// expression's line:col, and an unwrapped file maps directly.
+    #[test]
+    fn pos_text_node_names_its_expression() {
+        let dir = std::env::temp_dir().join(format!("posfix1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("m.js");
+        std::fs::write(&f, "x();\nfoo(\n  bar());\n").unwrap();
+        let src = std::fs::read_to_string(&f).unwrap();
+        let mut m = model(None, vec![f.to_string_lossy().into_owned()]);
+        let at = src.find("bar()").unwrap() as u32;
+        m.stop_top.as_mut().unwrap().node_pos[1] = (0, at);
+        assert_eq!(
+            m.pos_text(m.node_program_pos(1)),
+            format!("{}:3:3", f.display())
+        );
+        assert_eq!(m.source_line((0, at)).as_deref(), Some("bar());"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
