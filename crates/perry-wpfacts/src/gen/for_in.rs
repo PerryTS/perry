@@ -577,8 +577,10 @@ impl<'a> Gen<'a> {
                     return None;
                 }
                 let (key, obj) = (f.key, f.obj);
-                let w = self.written_locals(mi);
-                if w.contains(&key) || w.contains(&obj) {
+                if self.written_locals(mi).contains(&key) {
+                    return None;
+                }
+                if self.written_locals(mi).contains(&obj) && !self.enum_src_held(fx, obj, body) {
                     return None;
                 }
                 return Some((mi, key, EnumSubject::Local(obj)));
@@ -597,9 +599,12 @@ impl<'a> Gen<'a> {
         if w.contains(&obj) {
             return None;
         }
+        let src_written = src.is_some_and(|s| w.contains(&s));
+        let root_ok = path.as_ref().is_some_and(|p| p.root.is_none_or(|r| !w.contains(&r)));
+        let held = src.is_some_and(|s| !src_written || self.enum_src_held(fx, s, body));
         match (src, path) {
-            (Some(src), _) if !w.contains(&src) => Some((mi, key, EnumSubject::Local(src))),
-            (None, Some(p)) if p.root.is_none_or(|r| !w.contains(&r)) => {
+            (Some(src), _) if held => Some((mi, key, EnumSubject::Local(src))),
+            (None, Some(p)) if root_ok => {
                 let g = self.path_watch(fx, &f, &p);
                 if std::env::var_os("PERRY_FACTS_FORIN_PATH_COUNT").is_some() {
                     eprintln!("forin-path: module {mi} key {key} gate {g:?} path {p:?}");
@@ -1033,15 +1038,64 @@ impl<'a> Gen<'a> {
     pub(crate) fn written_locals(&mut self, mi: u32) -> &crate::pts::FxHashSet<u32> {
         if !self.written.contains_key(&mi) {
             let mut s = crate::pts::FxHashSet::default();
-            self.walked(mi as usize).each_expr(&mut |e| match e {
-                Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
-                    s.insert(*id);
+            self.walked(mi as usize).each_expr(&mut |e| {
+                if let Some(id) = local_written_by(e) {
+                    s.insert(id);
                 }
-                _ => {}
             });
             self.written.insert(mi, s);
         }
         &self.written[&mi]
+    }
+
+    /// ENUM-HEAD (exact): local `src` of the function being walked holds,
+    /// at every read in the loop body `body`, the object the head of its
+    /// for-in (or `Object.keys` walk) evaluated (ECMA-262 14.7.5.6
+    /// ForIn/OfHeadEvaluation evaluates the expression once): no write of
+    /// `src` can run between the head and the read. A local is written only
+    /// by its own frame or by a closure that captures it; `src` is a local
+    /// of this function (not module scope, which another function may
+    /// write), no closure captures it, and no write of it lies in the loop
+    /// body. A write elsewhere in the frame runs before the head or after
+    /// the loop, and entering the loop again evaluates the head again.
+    /// `PERRY_FACTS_ENUMHEAD=0`: off (the iterated local must be written
+    /// nowhere).
+    pub(crate) fn enum_src_held(&mut self, fx: &Fx, src: u32, body: &[Stmt]) -> bool {
+        if std::env::var("PERRY_FACTS_ENUMHEAD").as_deref() == Ok("0") {
+            return false;
+        }
+        let mi = fx.module;
+        let fi = &self.m.funcs[fx.f as usize];
+        if fi.parent == NO_FN && fi.func_id == u32::MAX {
+            return false;
+        }
+        if self.view.is_some_and(|v| v.foreign_locals.contains_key(&src)) {
+            return false;
+        }
+        match self.mods[mi as usize].locals.get(&src) {
+            Some(&n) if self.m.node_fn[n as usize] == fx.f => {}
+            _ => return false,
+        }
+        if !self.closure_captured.contains_key(&mi) {
+            let mut s = crate::pts::FxHashSet::default();
+            self.walked(mi as usize).each_expr(&mut |e| {
+                if let Expr::Closure {
+                    captures,
+                    mutable_captures,
+                    ..
+                } = e
+                {
+                    s.extend(captures.iter().chain(mutable_captures).copied());
+                }
+            });
+            self.closure_captured.insert(mi, s);
+        }
+        if self.closure_captured[&mi].contains(&src) {
+            return false;
+        }
+        let mut hit = false;
+        for_each_stmts_expr(body, &mut |e| hit |= local_written_by(e) == Some(src));
+        !hit
     }
 
     /// The key parameter of the for-in body being walked when `id` is its
@@ -1329,4 +1383,18 @@ fn path_body_pure(body: &[Stmt], key: u32) -> bool {
         };
     });
     ok
+}
+
+/// The local `e` assigns: `=`, `++`, or the binding a
+/// sloppy `with` assignment falls back to when the object lacks the name.
+fn local_written_by(e: &Expr) -> Option<u32> {
+    match e {
+        Expr::LocalSet(id, _) | Expr::Update { id, .. } => Some(*id),
+        Expr::WithSet {
+            fallback:
+                perry_hir::WithSetFallback::Local(id) | perry_hir::WithSetFallback::SloppyImplicit(id),
+            ..
+        } => Some(*id),
+        _ => None,
+    }
 }
