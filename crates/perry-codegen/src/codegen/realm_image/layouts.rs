@@ -3,6 +3,9 @@
 //! layouts in R are standalone descriptors under their own direct symbols,
 //! carrying their fixed native words (DESIGN §3.2 item 9).
 use super::*;
+
+mod absent;
+pub(crate) use absent::define_unreached_runtime_layouts;
 use crate::layout_desc::{desc_tail, key_off, ATOM_TY, DESC_TY, KEY_TY};
 
 pub(crate) struct LayoutKey {
@@ -356,7 +359,7 @@ pub(crate) fn emit_runtime_descriptors(
         let mark = module.global_mark();
         let (initializer, tags) = descriptor(module, &symbol, layout, &symbol)?;
         fixups.extend(tags);
-        module.insert_raw_global(mark, format!("@{symbol} = global {initializer}, align 8"));
+        module.insert_raw_global(mark, format!("@{symbol} = hidden global {initializer}, align 8"));
     }
     Ok(fixups)
 }
@@ -386,7 +389,8 @@ pub(crate) fn native_runtime_word(
 }
 
 /// WRT3p-A1: the descriptors and key lists of the runtime layouts R reaches,
-/// for the entry module's `main`. Nothing is emitted for a layout outside R.
+/// for the entry module's `main`. A layout outside R gets no descriptor; on
+/// Apple targets its symbol is defined as null (`absent`).
 /// The realm's own cells are PR B's; until then the runtime owns the symbols,
 /// so symbol keys name the runtime's atoms.
 pub(crate) fn emit_program_runtime_layouts(
@@ -394,6 +398,7 @@ pub(crate) fn emit_program_runtime_layouts(
     reach: &perry_hir::realm_reach::RealmReach,
 ) -> Result<Vec<TagFixup>, String> {
     let plan = crate::realm_plan::RealmPlan::from_reach(reach)?;
+    define_unreached_runtime_layouts(module, |name| plan.runtime_layouts.contains_key(name));
     if plan.runtime_layouts.is_empty() {
         return Ok(Vec::new());
     }
