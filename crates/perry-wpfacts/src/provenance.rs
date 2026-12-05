@@ -682,9 +682,19 @@ impl Model {
         }
         if arrive {
             let solve = w.solve;
+            let lab = |m: &Self, x: NodeId| -> String {
+                if x == NO_NODE || x as usize >= m.nodes.len() {
+                    return "-".into();
+                }
+                let l = m.labels.get(x as usize).copied().unwrap_or("?");
+                format!("{}|{}", l.replace(char::is_whitespace, "_"), m.why_fn(x))
+            };
             eprintln!(
-                "WHY ARRIVE solve={solve} n{n} value={} src=n{src} work={work} at={loc}",
-                self.why_val(v)
+                "WHY ARRIVE solve={solve} n{n} value={} src=n{src} work={work} at={loc} node=[{}] srcnode=[{}] edge={}",
+                self.why_val(v),
+                lab(self, n),
+                lab(self, src),
+                self.prov_edge_text("e", src, n)
             );
         }
         if check {
