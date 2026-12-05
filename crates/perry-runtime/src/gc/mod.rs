@@ -340,7 +340,7 @@ mod regex_census;
 pub use census::{census_poll_signal, gc_census_enabled};
 pub use heap_snapshot::gc_build_v8_heap_snapshot_json;
 pub(crate) use heap_snapshot::{gc_build_v8_heap_snapshot_json_with_format, HeapSnapshotFormat};
-pub(crate) use heap_stats::heap_stats;
+pub(crate) use heap_stats::{heap_stats, memory_usage_external};
 
 pub fn gc_collect_minor() -> u64 {
     if defer_gc_request(DeferredGcRequest::DirectMinor) {
