@@ -909,21 +909,30 @@ mod method_body_tests {
         assert_eq!(unsafe { slot_bits(obj, emitter_slot::EVENTS_COUNT) }, crate::value::TAG_HOLE);
         assert_eq!(count(r), 0.0);
         let end = name_key(b"end");
-        assert!(add_listener_fast(r, end, 1.0, false));
+        let listener = || {
+            crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+                crate::fn_info!(native_args super::super::ns_once_wrapper, 0),
+                4,
+            ) as i64)
+        };
+        let (l1, l2, l3) = (listener(), listener(), listener());
+        assert!(add_listener_fast(r, end, l1, false));
         assert_eq!(unsafe { slot_bits(obj, emitter_slot::EVENTS_COUNT) }, 1f64.to_bits());
         assert_eq!(count(r), 1.0);
-        assert_eq!(get_key(events(r), end), 1.0);
-        assert_eq!(listeners_of_fast(r, end), Some(1.0));
-        // The second and third listener: the pair, then a prepend; the count
-        // stays.
-        assert!(add_listener_fast(r, end, 2.0, false));
-        assert!(add_listener_fast(r, end, 3.0, true));
+        assert_eq!(get_key(events(r), end).to_bits(), l1.to_bits());
+        assert_eq!(listeners_of_fast(r, end).map(f64::to_bits), Some(l1.to_bits()));
+        // The second listener makes node's pair in the layout slot; the third,
+        // a prepend onto that list, is node's list path: the full algorithm.
+        // The count stays.
+        assert!(add_listener_fast(r, end, l2, false));
+        assert!(!add_listener_fast(r, end, l3, true));
+        super::super::add_stream_listener_for_event_with_options(r, end, l3, false, true);
         let list = get_key(events(r), end);
         assert!(is_array_value(list));
         let arr = crate::value::js_nanbox_get_pointer(list) as *const crate::array::ArrayHeader;
         assert_eq!(crate::array::js_array_length(arr), 3);
-        assert_eq!(crate::array::js_array_get_f64(arr, 0), 3.0);
-        assert_eq!(crate::array::js_array_get_f64(arr, 2), 2.0);
+        assert_eq!(crate::array::js_array_get_f64(arr, 0).to_bits(), l3.to_bits());
+        assert_eq!(crate::array::js_array_get_f64(arr, 2).to_bits(), l2.to_bits());
         assert_eq!(count(r), 1.0);
         // A key the preset lacks, on an Object.prototype map: the full path.
         let foo = name_key(b"foo");
