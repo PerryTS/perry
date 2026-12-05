@@ -41,7 +41,7 @@ impl Model {
                             dst,
                         },
                     );
-                    self.cons(one, Cons::Load { key, dst: read });
+                    self.cons(one, Cons::Load { key, dst: read, region: self.read_region() });
                 }
                 for &t in toks {
                     if t == TOP || self.is_marker(t) {
@@ -78,7 +78,7 @@ impl Model {
                     if fresh {
                         // A rule, not a one-off lookup: a later store on the
                         // chain (an `Object.prototype` member) re-runs it.
-                        self.cons(one, Cons::Load { key, dst: read });
+                        self.cons(one, Cons::Load { key, dst: read, region: self.read_region() });
                     }
                 }
             }
@@ -131,6 +131,7 @@ impl Model {
                             Cons::Load {
                                 key: then,
                                 dst: chain,
+                                region: self.read_region(),
                             },
                         );
                         let own = self.field_r(t, then_a);
@@ -141,6 +142,7 @@ impl Model {
                             Cons::Load {
                                 key: then,
                                 dst: read,
+                                region: self.read_region(),
                             },
                         );
                     }

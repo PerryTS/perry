@@ -1181,7 +1181,7 @@ impl Model {
                                     let mn = self.node_l("native-parent-module");
                                     self.add_tok(mn, mt);
                                     let key = Key::Named(self.atom(&name));
-                                    self.cons(mn, Cons::Load { key, dst: n });
+                                    self.cons(mn, Cons::Load { key, dst: n, region: self.read_region() });
                                 }
                                 None => self.add_tok(n, objproto),
                             }

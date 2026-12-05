@@ -37,8 +37,8 @@ impl Model {
                 self.atoms[key as usize].clone(),
                 dst
             ),
-            Cons::Load { key, dst } => format!("Load key={:?} dst={:?}", self.packet_key(key), dst),
-            Cons::OwnValues { dst } => format!("OwnValues dst={:?}", dst),
+            Cons::Load { key, dst, .. } => format!("Load key={:?} dst={:?}", self.packet_key(key), dst),
+            Cons::OwnValues { dst, .. } => format!("OwnValues dst={:?}", dst),
             Cons::MapEntryAt { value, dst } => format!("MapEntryAt value={value} dst={dst:?}"),
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
             Cons::OwnNames { dst } => format!("OwnNames dst={:?}", dst),
@@ -305,6 +305,7 @@ impl Model {
                 idx,
                 dst,
                 recv,
+                ..
             } => format!(
                 "FwdLoad key={:?} idx={idx} dst={dst} recv={:?}",
                 self.packet_key(key),
@@ -459,6 +460,7 @@ impl Model {
                 dst,
                 shape,
                 enumerable,
+                ..
             } => {
                 format!(
                     "IdxOwnLoad idx={:?} dst={:?} shape={:?} enumerable={enumerable}",
@@ -467,7 +469,7 @@ impl Model {
                     self.packet_shape(shape)
                 )
             }
-            Cons::IdxOwnKey { obj, dst, shape } => format!(
+            Cons::IdxOwnKey { obj, dst, shape, .. } => format!(
                 "IdxOwnKey obj={:?} dst={:?} shape={:?}",
                 self.packet_token(obj, packet),
                 dst,
@@ -480,6 +482,7 @@ impl Model {
                 dst,
                 shape,
                 enumerable,
+                ..
             } => format!(
                 "OwnGate obj={:?} idx={:?} dst={:?} shape={:?} enumerable={enumerable}",
                 obj,

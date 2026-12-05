@@ -166,6 +166,7 @@ impl Model {
                 Cons::Load {
                     key: ek,
                     dst: elems,
+                    region: self.thrown,
                 },
             );
             if let Some(fa) = rest_fa {

@@ -52,7 +52,7 @@ fn stack_hook(m: &mut Model) -> NodeId {
     m.add_tok(root, ctor);
     let key = Key::Named(m.atom("prepareStackTrace"));
     let value = m.node_l("stack-hook");
-    m.cons(root, Cons::Load { key, dst: value });
+    m.cons(root, Cons::Load { key, dst: value, region: m.thrown });
     let callee = m.node_l("stack-override");
     m.cons(value, Cons::StackOverride { dst: callee });
     m.stack_hook = Some(callee);

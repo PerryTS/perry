@@ -11,7 +11,7 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
     let out = m.node_l("b-iterated");
     m.set_native_frame(out, m.call_run(call));
     let ik = m.iter_key();
-    m.cons(v, Cons::Load { key: ik, dst: out });
+    m.cons(v, Cons::Load { key: ik, dst: out, region: m.thrown });
     let sub = |m: &mut Model, this: NodeId, key: Key, step: u32| -> NodeId {
         let ret = m.node_l("b-iter-ret");
         m.set_native_frame(ret, m.call_run(call));
@@ -44,8 +44,8 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
     let r1 = sub(m, it, na, 1);
     let r2 = sub(m, v, na, 2);
     let va = m.yield_key();
-    m.cons(r1, Cons::Load { key: va, dst: out });
-    m.cons(r2, Cons::Load { key: va, dst: out });
+    m.cons(r1, Cons::Load { key: va, dst: out, region: m.thrown });
+    m.cons(r2, Cons::Load { key: va, dst: out, region: m.thrown });
     m.step_done(r1);
     m.step_done(r2);
     // IteratorClose (ECMA-262 7.4.11): a built-in consumer that stops

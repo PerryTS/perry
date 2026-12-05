@@ -200,7 +200,7 @@ impl Model {
                 }
             }
             if self.shape_may_be_numeric(shape) {
-                self.plain_key_from(origin, t, ChainAct::Load(dst, self.thrown));
+                self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
             }
             self.cons(
                 idx,
@@ -210,6 +210,7 @@ impl Model {
                     prim: 0,
                     dst,
                     shape,
+                    region: self.read_region(),
                 },
             );
         }
@@ -447,7 +448,7 @@ impl Model {
                 } else if num {
                     let f = self.num_fields(t);
                     self.edge(f, dst);
-                    self.plain_key_from(origin, t, ChainAct::Load(dst, self.thrown));
+                    self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
                 } else {
                     self.load_from(origin, t, Key::Named(a), dst);
                 }
@@ -458,7 +459,7 @@ impl Model {
                 } else if num {
                     let f = self.num_fields(t);
                     self.edge(f, dst);
-                    self.plain_key_from(of, t, ChainAct::Load(dst, self.thrown));
+                    self.plain_key_from(of, t, ChainAct::Load(dst, self.read_region()));
                 } else {
                     self.load_from(of, t, Key::Named(a), dst);
                 }
@@ -505,7 +506,7 @@ impl Model {
         if matches!(key, Key::Any(_)) && self.enum_lost_exact(q) {
             self.enum_lost_read(q, EnumFiled::Chain { of, key, dst });
             self.enum_fields(of, q, key, dst);
-            self.accessor_walk(of, q, key, ChainAct::Load(dst, self.thrown));
+            self.accessor_walk(of, q, key, ChainAct::Load(dst, self.read_region()));
             let up = self.proto_node(q);
             self.cons(
                 up,
@@ -533,7 +534,7 @@ impl Model {
             .idx_done
             .insert((idx, t, dst, crate::model::IDX_ENUM_READ))
         {
-            self.accessor_walk(t, t, key, ChainAct::Load(dst, self.thrown));
+            self.accessor_walk(t, t, key, ChainAct::Load(dst, self.read_region()));
             let pn = self.proto_node(t);
             self.cons(
                 pn,
@@ -925,11 +926,11 @@ impl Model {
         if let Some(&a) = self.key_nodes.get(&idx) {
             let f = self.field_r(t, a);
             self.edge(f, dst);
-            self.accessor_walk(t, t, Key::Named(a), ChainAct::Load(dst, self.thrown));
+            self.accessor_walk(t, t, Key::Named(a), ChainAct::Load(dst, self.read_region()));
             return;
         }
         if self.idx_done.insert((idx, t, dst, IDX_OWN_KEY)) {
-            self.cons(idx, Cons::IdxOwnKey { obj: t, dst, shape });
+            self.cons(idx, Cons::IdxOwnKey { obj: t, dst, shape, region: self.read_region() });
         }
     }
 
@@ -948,7 +949,7 @@ impl Model {
         if !toks.is_empty() && self.idx_done.insert((n, obj, dst, IDX_OWN_ANY)) {
             self.own_read_census[2] += 1;
             if self.shape_may_be_numeric(shape) {
-                self.plain_key(obj, ChainAct::Load(dst, self.thrown));
+                self.plain_key(obj, ChainAct::Load(dst, self.read_region()));
             }
             self.load_from(obj, obj, Key::Any(shape), dst);
         }
@@ -958,7 +959,7 @@ impl Model {
         {
             let f = self.key_fields(obj, key);
             self.edge(f, dst);
-            self.accessor_walk(obj, obj, key, ChainAct::Load(dst, self.thrown));
+            self.accessor_walk(obj, obj, key, ChainAct::Load(dst, self.read_region()));
         }
         // ToPropertyKey of a Number or BigInt is a numeric string: the own
         // numeric fields, and an accessor under a numeric name.
@@ -967,7 +968,7 @@ impl Model {
             self.edge(f, dst);
             if self.numeric_accessor {
                 let nk = Key::Any(self.number_key_shape());
-                self.accessor_walk(obj, obj, nk, ChainAct::Load(dst, self.thrown));
+                self.accessor_walk(obj, obj, nk, ChainAct::Load(dst, self.read_region()));
             }
         }
         // ToPropertyKey of `true`, `false`, `null`, `undefined` is a named key.
@@ -984,7 +985,7 @@ impl Model {
                     let a = self.atom(k);
                     let f = self.field_r(obj, a);
                     self.edge(f, dst);
-                    self.accessor_walk(obj, obj, Key::Named(a), ChainAct::Load(dst, self.thrown));
+                    self.accessor_walk(obj, obj, Key::Named(a), ChainAct::Load(dst, self.read_region()));
                 }
             }
         }
@@ -1063,7 +1064,8 @@ impl Model {
                         dst,
                         shape,
                         enumerable,
-                    } => self.own_gate(obj, idx, dst, shape, enumerable),
+                        region,
+                    } => self.own_gate(obj, idx, dst, shape, enumerable, region),
                     _ => {}
                 }
             }
@@ -1087,7 +1089,8 @@ impl Model {
                 dst,
                 shape,
                 enumerable,
-            } => self.own_gate(obj, idx, dst, shape, enumerable),
+                region,
+            } => self.own_gate(obj, idx, dst, shape, enumerable, region),
             _ => {}
         }
     }
@@ -1100,6 +1103,7 @@ impl Model {
         dst: NodeId,
         shape: KeyShapeId,
         enumerable: bool,
+        region: NodeId,
     ) {
         if self.idx_done.insert((obj, TOP, dst, IDX_OWN_GATE)) {
             self.own_read_census[1] += 1;
@@ -1111,6 +1115,7 @@ impl Model {
                     shape,
                     enumerable,
                     kept: false,
+                    region,
                 },
             );
         }

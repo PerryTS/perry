@@ -138,6 +138,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                     shape: 0,
                     enumerable: false,
                     kept: false,
+                    region: m.thrown,
                 },
             );
             let region = m.thrown;

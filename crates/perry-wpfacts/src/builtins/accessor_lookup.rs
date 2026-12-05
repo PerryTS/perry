@@ -44,7 +44,7 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
     }
     for &s in &c.spread {
         let key = m.elem_key();
-        m.cons(s, Cons::Load { key, dst: v });
+        m.cons(s, Cons::Load { key, dst: v, region: m.thrown });
     }
     if has_arg {
         let reason = m.reason("ToString of a realm setter argument");
@@ -72,6 +72,7 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
         Cons::Load {
             key: Key::any(),
             dst: got,
+            region: m.thrown,
         },
     );
     m.cons(n, Cons::ProtoOf { dst: c.ret });

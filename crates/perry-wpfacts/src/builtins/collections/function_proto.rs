@@ -133,7 +133,7 @@ impl Model {
         }
         let dst = self.node_l("bound-spread-arg");
         let idx = self.index_literal(index);
-        self.cons(source, Cons::IdxLoad { idx, dst, shape: 0, enumerable: false, kept: false });
+        self.cons(source, Cons::IdxLoad { idx, dst, shape: 0, enumerable: false, kept: false, region: self.thrown });
         self.bound_spread_reads.insert((source, index), dst);
         dst
     }
@@ -449,6 +449,7 @@ pub(in crate::builtins) fn function_method(
                                 shape: 0,
                                 enumerable: false,
                                 kept: false,
+                                region: m.thrown,
                             },
                         );
                         p
@@ -561,6 +562,7 @@ pub(in crate::builtins) fn function_method(
                         Cons::Load {
                             key: Key::Named(k),
                             dst: cn,
+                            region: m.thrown,
                         },
                     );
                 }
@@ -586,7 +588,7 @@ pub(in crate::builtins) fn function_method(
             }
             for &spread in &c.spread {
                 let key = m.elem_key();
-                m.cons(spread, Cons::Load { key, dst: arg });
+                m.cons(spread, Cons::Load { key, dst: arg, region: m.thrown });
             }
             let region = m.calls[call as usize].region;
             gen_throw_passes(m, name, region, &[arg], &[]);
@@ -662,6 +664,6 @@ fn gen_throw_passes(
     }
     for &s in spread {
         let key = m.elem_key();
-        m.cons(s, Cons::Load { key, dst: thrown });
+        m.cons(s, Cons::Load { key, dst: thrown, region: m.thrown });
     }
 }

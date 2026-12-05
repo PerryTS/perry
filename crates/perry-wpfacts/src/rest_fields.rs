@@ -88,7 +88,7 @@ fn named_store(m: &Model, site: crate::model::SiteId) -> bool {
 /// (module docs): its kind.
 fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
     let ok = match *c {
-        Cons::Load { key, dst } => matches!(key, Key::Named(_)) && reads.contains(&dst),
+        Cons::Load { key, dst, .. } => matches!(key, Key::Named(_)) && reads.contains(&dst),
         Cons::Store { key, site, .. } => matches!(key, Key::Named(_)) && named_store(m, site),
         Cons::MCall { .. }
         | Cons::Identity { .. }

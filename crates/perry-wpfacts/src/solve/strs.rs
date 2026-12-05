@@ -1177,7 +1177,7 @@ impl Model {
             let key = Key::Named(self.atom(k));
             let dst = self.node_l("objtag-read");
             self.cons(dst, Cons::ObjTagProbe { t, key: i as u8 });
-            self.cons(recv, Cons::Load { key, dst });
+            self.cons(recv, Cons::Load { key, dst, region: self.read_region() });
         }
         self.add_tok(recv, t);
     }

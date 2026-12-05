@@ -438,7 +438,7 @@ impl Model {
             self.nodes[recv as usize].frame = home;
             self.nodes[dst as usize].frame = home;
             self.nodes[dst as usize].sink = true;
-            self.cons(recv, Cons::Load { key, dst });
+            self.cons(recv, Cons::Load { key, dst, region: self.read_region() });
             for proto in Self::touches_at(proto, shown) {
                 self.cons(
                     dst,
@@ -457,7 +457,7 @@ impl Model {
             self.nodes[recv as usize].frame = home;
             self.nodes[dst as usize].frame = home;
             self.nodes[dst as usize].sink = true;
-            self.cons(recv, Cons::OwnValues { dst });
+            self.cons(recv, Cons::OwnValues { dst, region: self.read_region() });
             for proto in Self::touches_at(proto, shown) {
                 self.cons(
                     dst,
@@ -483,8 +483,8 @@ impl Model {
             }
             self.nodes[arr as usize].sink = true;
             self.nodes[dst as usize].sink = true;
-            self.cons(recv, Cons::Load { key, dst: arr });
-            self.cons(arr, Cons::Load { key: ek, dst });
+            self.cons(recv, Cons::Load { key, dst: arr, region: self.read_region() });
+            self.cons(arr, Cons::Load { key: ek, dst, region: self.read_region() });
             self.cons(
                 dst,
                 Cons::Implicit {
@@ -506,7 +506,7 @@ impl Model {
                 self.nodes[n as usize].frame = home;
             }
             self.nodes[dst as usize].sink = true;
-            self.cons(recv, Cons::Load { key, dst });
+            self.cons(recv, Cons::Load { key, dst, region: self.read_region() });
             self.cons(dst, Cons::HasInstance { reason, arg: lhs });
             self.add_tok(lhs, t);
             self.add_tok(recv, t);

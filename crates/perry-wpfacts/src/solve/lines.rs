@@ -11,11 +11,11 @@ impl Model {
             Cons::OwnProp { key, idx } => format!("ownprop {n} {key:?} {idx}"),
             Cons::DeleteIdx { idx, .. } => format!("deleteidx {n} {idx}"),
             Cons::Meta { op, .. } => format!("meta {n} {op:?}"),
-            Cons::Load { key, dst } => format!("load {n} {} {dst}", self.key_name(*key)),
+            Cons::Load { key, dst, .. } => format!("load {n} {} {dst}", self.key_name(*key)),
             Cons::ProtoKey { key, dst } => {
                 format!("protokey {n} {} {dst}", self.key_name(Key::Named(*key)))
             }
-            Cons::OwnValues { dst } => format!("ownvalues {n} {dst}"),
+            Cons::OwnValues { dst, .. } => format!("ownvalues {n} {dst}"),
             Cons::MapEntryAt { value, dst } => format!("mapentryat {n} {value} {dst}"),
             Cons::OwnKeys { dst } => format!("ownkeys {n} {dst}"),
             Cons::OwnNames { dst } => format!("ownnames {n} {dst}"),
@@ -193,6 +193,7 @@ impl Model {
                 idx,
                 dst,
                 recv,
+                ..
             } => format!("fwdload {n} {key:?} {idx} {dst} {recv}"),
             Cons::FwdStore {
                 key,

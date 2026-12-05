@@ -17,11 +17,11 @@ const WK: &str = collections::WK_PREFIX;
 pub(super) fn intl_locales(m: &mut Model, l: NodeId) {
     let len = m.node_l("intl-locales-length");
     let key = Key::Named(m.atom("length"));
-    m.cons(l, Cons::Load { key, dst: len });
+    m.cons(l, Cons::Load { key, dst: len, region: m.thrown });
     to_prim(m, len, "locale list length");
     let e = m.node_l("intl-locales-elem");
     let key = m.elem_key();
-    m.cons(l, Cons::Load { key, dst: e });
+    m.cons(l, Cons::Load { key, dst: e, region: m.thrown });
     to_prim(m, e, "locale list element");
 }
 
@@ -32,7 +32,7 @@ pub(super) fn intl_options(m: &mut Model, o: NodeId, keys: &[&str]) {
     for k in keys {
         let v = m.node_l("intl-option");
         let key = Key::Named(m.atom(k));
-        m.cons(o, Cons::Load { key, dst: v });
+        m.cons(o, Cons::Load { key, dst: v, region: m.thrown });
         to_prim(m, v, "Intl option");
     }
 }
@@ -91,7 +91,7 @@ pub(super) fn coerce_operands(m: &mut Model, call: CallId, why: &str) {
     for &sp in &c.spread {
         let e = m.node_l("coerced-spread-elem");
         let key = m.elem_key();
-        m.cons(sp, Cons::Load { key, dst: e });
+        m.cons(sp, Cons::Load { key, dst: e, region: m.thrown });
         to_prim(m, e, why);
     }
 }
@@ -118,6 +118,7 @@ pub(crate) fn read_prim(m: &mut Model, recv: NodeId, key: &str, why: &str) {
         Cons::Load {
             key: Key::Named(a),
             dst,
+            region: m.thrown,
         },
     );
     to_prim(m, dst, why);
@@ -137,6 +138,7 @@ pub(crate) fn string_raw(m: &mut Model, template: NodeId, substitutions: NodeId)
         Cons::Load {
             key: Key::Named(ra),
             dst: raw,
+            region: m.thrown,
         },
     );
     read_prim(m, raw, "length", "String.raw segments length ToLength");
@@ -151,6 +153,7 @@ pub(crate) fn string_raw(m: &mut Model, template: NodeId, substitutions: NodeId)
             shape: 0,
             enumerable: false,
             kept: false,
+            region: m.thrown,
         },
     );
     to_prim(m, seg, "String.raw segment ToString");
@@ -166,6 +169,7 @@ pub(crate) fn read_only(m: &mut Model, recv: NodeId, key: &str) {
         Cons::Load {
             key: Key::Named(a),
             dst,
+            region: m.thrown,
         },
     );
 }
@@ -258,6 +262,7 @@ fn read_match(m: &mut Model, rec: NodeId) {
             shape: 0,
             enumerable: false,
             kept: false,
+            region: m.thrown,
         },
     );
     to_prim(m, cap, "match record capture ToString");
@@ -268,6 +273,7 @@ fn read_match(m: &mut Model, rec: NodeId) {
         Cons::Load {
             key: Key::Named(ga),
             dst: groups,
+            region: m.thrown,
         },
     );
     let g = m.node_l("match-group");
@@ -276,6 +282,7 @@ fn read_match(m: &mut Model, rec: NodeId) {
         Cons::Load {
             key: Key::any(),
             dst: g,
+            region: m.thrown,
         },
     );
     to_prim(m, g, "match record group ToString");
@@ -300,7 +307,7 @@ fn positions(m: &mut Model, c: &CallSite) -> Vec<NodeId> {
         .map(|&sp| {
             let e = m.node_l("spread-operand");
             let key = m.elem_key();
-            m.cons(sp, Cons::Load { key, dst: e });
+            m.cons(sp, Cons::Load { key, dst: e, region: m.thrown });
             e
         })
         .collect();
@@ -514,6 +521,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                     Cons::Load {
                         key: Key::Named(wk),
                         dst: g,
+                        region: m.thrown,
                     },
                 );
                 let conv = m.node_l("split separator");
@@ -801,6 +809,7 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
         Cons::Load {
             key: Key::Named(k),
             dst: cn,
+            region: m.thrown,
         },
     );
     // SpeciesConstructor: `constructor` undefined or a species of
@@ -814,6 +823,7 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
         Cons::Load {
             key: Key::Named(sp),
             dst: sc,
+            region: m.thrown,
         },
     );
     let fl = str_node(m);
@@ -854,6 +864,7 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
             shape: 0,
             enumerable: false,
             kept: false,
+            region: m.thrown,
         },
     );
     let a = site_tmpl(m, call, "Array");

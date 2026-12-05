@@ -102,6 +102,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
             Cons::Load {
                 key: Key::Named(ea),
                 dst: ret,
+                region: m.thrown,
             },
         );
         m.add_prim(ret, prim::UNDEF);
@@ -182,6 +183,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         Cons::Load {
             key: Key::Any(0),
             dst: cached,
+            region: m.thrown,
         },
     );
     let ea = m.atom("exports");
@@ -190,6 +192,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         Cons::Load {
             key: Key::Named(ea),
             dst: loaded,
+            region: m.thrown,
         },
     );
     // - an embedded text module (`embedded::lookup_text_module`): its text;
@@ -266,6 +269,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         Cons::Load {
             key: Key::Any(0),
             dst: handlers,
+            region: m.thrown,
         },
     );
     let record = m.node_l("require: record handed to an extension");

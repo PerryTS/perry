@@ -387,6 +387,7 @@ fn another_body_interning_key_shapes_does_not_change_transfer() {
                 shape,
                 enumerable: false,
                 kept: false,
+                region: m.thrown,
             },
         );
         m.packet_end(None, true);

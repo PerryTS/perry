@@ -58,7 +58,7 @@ pub fn module_instance_require(m: &mut Model, call: CallId, recv: NodeId) {
     for k in ["filename", "id"] {
         let key = Key::Named(m.atom(k));
         let dst = m.node_l("module-require-base");
-        m.cons(recv, Cons::Load { key, dst });
+        m.cons(recv, Cons::Load { key, dst, region: m.thrown });
     }
     let err = m.runtime_error();
     m.add_tok(m.calls[call as usize].region, err);

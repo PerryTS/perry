@@ -241,7 +241,7 @@ fn error_parent_args(m: &mut Model, call: CallId, inst: Tok, site: SiteId) {
         let ek = m.elem_key();
         for &s in &c.spread {
             let e = m.node_l("error-arg-spread");
-            m.cons(s, Cons::Load { key: ek, dst: e });
+            m.cons(s, Cons::Load { key: ek, dst: e, region: m.thrown });
             message.push(e);
             options.push(e);
         }
@@ -269,6 +269,7 @@ fn error_parent_args(m: &mut Model, call: CallId, inst: Tok, site: SiteId) {
             Cons::Load {
                 key: Key::Named(ca),
                 dst: cause,
+                region: m.thrown,
             },
         );
     }
@@ -1275,7 +1276,7 @@ pub fn settle_native_given(m: &mut Model) -> bool {
             more = true;
             let members = m.node_l("given-prototype-members");
             let key = Key::Any(0);
-            m.cons(src, crate::model::Cons::Load { key, dst: members });
+            m.cons(src, crate::model::Cons::Load { key, dst: members, region: m.thrown });
             let r = m.reason("E6 member of a prototype given to a runtime object");
             m.sink_node(members, r);
         }
@@ -1349,6 +1350,7 @@ fn given_read(m: &mut Model, src: NodeId, a: Atom) -> NodeId {
         crate::model::Cons::Load {
             key: Key::Named(a),
             dst: n,
+            region: m.thrown,
         },
     );
     m.given_reads.insert((src, a), n);
@@ -2018,6 +2020,7 @@ pub fn cjs_linked(m: &mut Model) -> NodeId {
         Cons::Load {
             key: Key::Any(0),
             dst: parents,
+            region: m.thrown,
         },
     );
     let stand_in = anon_tmpl(m, "CjsParent");
@@ -2057,6 +2060,7 @@ pub fn cjs_linked(m: &mut Model) -> NodeId {
         Cons::Load {
             key: Key::Named(ca),
             dst: kids,
+            region: m.thrown,
         },
     );
     let ek = m.elem_key();
@@ -2521,7 +2525,7 @@ pub fn global_any_navigator(m: &mut Model) {
     let r = m.node_l("global-any-Navigator");
     let p = m.node_l("global-any-Navigator.prototype");
     let key = Key::Named(m.atom("prototype"));
-    m.cons(r, Cons::Load { key, dst: p });
+    m.cons(r, Cons::Load { key, dst: p, region: m.thrown });
     m.given_prototype(nav, p);
     global_any_read(m, "Navigator", r);
 }
@@ -2895,7 +2899,7 @@ pub(crate) fn event_emitter_method(
                 }
                 for &s in &c.spread {
                     let key = m.elem_key();
-                    m.cons(s, Cons::Load { key, dst: thrown });
+                    m.cons(s, Cons::Load { key, dst: thrown, region: m.thrown });
                 }
             }
             if events_map {
