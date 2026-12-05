@@ -238,7 +238,9 @@ impl Model {
                     let star = self.atom(crate::STAR_KEY);
                     self.define_on.insert((d.o, star, true));
                     for t in self.nodes[d.o as usize].pts.to_sorted() {
-                        self.define_any_old(d, t);
+                        if !self.define_shaped_key(d, t) {
+                            self.define_any_old(d, t);
+                        }
                     }
                     return;
                 }
@@ -285,7 +287,11 @@ impl Model {
                         self.ordinary_define_part(d, t, Key::Named(a));
                     }
                 }
-                false => self.define_any_old(d, t),
+                false => {
+                    if !self.define_shaped_key(d, t) {
+                        self.define_any_old(d, t);
+                    }
+                }
             }
         }
         let Some(g) = glob else {
@@ -389,6 +395,64 @@ impl Model {
         self.ordinary_symbol_holder(t)
             || (!self.unit_mode
                 && matches!(self.toks[t as usize], TokKind::Proto(_)))
+    }
+
+    /// Rule DEF-SHAPE: `Object.defineProperty(o, k, d)` (direct or a value
+    /// call) whose key node holds Strings of known shape only (`key_entry_shapes`:
+    /// constants and solver prefix, suffix, infix and exclusion entries, rule
+    /// M3), beside `undefined`, `null` and the Booleans (rule K8). ToPropertyKey
+    /// of a String is that String and of the others their names (ECMA-262
+    /// 7.1.19, 7.1.17), so the define creates or replaces the one own property
+    /// under a name the key spells (20.1.2.4 -> 7.3.8 -> 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor) and writes no other key: a
+    /// constant defines by name, an entry of a shape under that shape (the
+    /// store `o[k] = v` under the same key takes, `key_store_node`), never
+    /// under any key. Taken for a data define (no `get` or `set` that may
+    /// hold a function; the rule runs again as they grow and then adds the
+    /// any-key path) on a receiver every shape splits (`shape_splits`);
+    /// any other define keeps `define_any_old`. True when taken.
+    fn define_shaped_key(&mut self, d: DefineAny, t: Tok) -> bool {
+        if self.unit_mode
+            || d.accessor
+            || self.may_hold_callable(d.get)
+            || self.may_hold_callable(d.set)
+        {
+            return false;
+        }
+        let Some(entries) = self.key_entry_shapes(d.key) else {
+            return false;
+        };
+        let mut keys = Vec::with_capacity(entries.len() + 4);
+        for (a, s) in entries {
+            if !self.atom_is_mark(a) {
+                keys.push(Key::Named(a));
+                continue;
+            }
+            if self.shape_splits(t, Key::Any(s)).is_none() {
+                return false;
+            }
+            keys.push(Key::Any(s));
+        }
+        let p = self.nodes[d.key as usize].prim;
+        for (bit, n) in [
+            (prim::UNDEF, "undefined"),
+            (prim::NULL, "null"),
+            (prim::TRUE, "true"),
+            (prim::FALSE, "false"),
+        ] {
+            if p & bit != 0 {
+                keys.push(Key::Named(self.atom(n)));
+            }
+        }
+        // A named part on a receiver with no shaped part: the DEFKEY-PROTO
+        // receivers only, as the define under String constants takes them.
+        if !keys.iter().any(|k| matches!(k, Key::Any(_))) && !self.exact_key_define_holder(t) {
+            return false;
+        }
+        for key in keys {
+            self.ordinary_define_part(d, t, key);
+        }
+        true
     }
 
     fn ordinary_define_part(&mut self, d: DefineAny, t: Tok, key: Key) {

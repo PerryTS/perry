@@ -386,6 +386,7 @@ mod spread_iterable_args;
 mod spread_root;
 mod rest_per_call_site;
 mod st2;
+mod memo_apply;
 mod stop_native_report;
 mod stop_dump_names;
 mod static_call_value;
