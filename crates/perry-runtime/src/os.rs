@@ -605,7 +605,7 @@ pub unsafe extern "C" fn js_set_process_entry_path(ptr: *const u8, len: u32) {
     }
     let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
     if let Ok(path) = std::str::from_utf8(bytes) {
-        let _ = PROCESS_ENTRY_PATH.set(path.to_owned());
+        let _ = PROCESS_ENTRY_PATH.set(crate::install_root::resolve(path, ptr).into_owned());
     }
 }
 

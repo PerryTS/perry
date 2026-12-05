@@ -23,6 +23,7 @@ pub mod generator;
 pub mod i18n;
 mod immutable_numeric_arrays;
 pub mod inline;
+pub mod install_paths;
 mod local_copies;
 mod local_occurrences;
 pub mod module_const_fold;

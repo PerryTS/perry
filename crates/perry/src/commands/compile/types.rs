@@ -109,7 +109,9 @@ pub struct CompileArgs {
     pub source_root: Option<PathBuf>,
 
     /// Absolute path that `--source-root` is mapped onto (also via
-    /// `PERRY_SOURCE_ROOT_TARGET`; default `/`).
+    /// `PERRY_SOURCE_ROOT_TARGET`; default `/`). `@entry` maps it onto the
+    /// directory of the program's image at run time (an executable's
+    /// directory, an agent dylib's), so no absolute path is baked.
     #[arg(long, value_name = "PATH")]
     pub source_root_target: Option<String>,
 

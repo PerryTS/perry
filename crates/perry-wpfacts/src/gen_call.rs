@@ -1405,6 +1405,9 @@ impl<'a> Gen<'a> {
             }
             // A `yield*` re-yield returns its pull's kind: this step closure
             // may hand back an inner result object (kind 2).
+            // A baked module path of an `@entry` program, with the install
+            // root put in (`perry-runtime` `install_root.rs`): a fresh string.
+            "js_install_path_literal" => self.prim_node(prim::STR),
             "js_iterator_delegate_kind" => {
                 self.m.funcs[fx.f as usize].gen_reyields = true;
                 self.prim_node(prim::NUM)

@@ -1865,6 +1865,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #6644: `module.createRequire(...)` devirt entry — arms the nm/submod
     // install-all hooks before delegating (see js_process_get_builtin_module_devirt).
     module.declare_function("js_module_create_require_devirt", DOUBLE, &[DOUBLE]);
+    // `--source-root-target @entry`: a baked path literal with the install
+    // root put in (perry-runtime install_root.rs).
+    module.declare_function("js_install_path_literal", DOUBLE, &[DOUBLE]);
     // Non-throwing global read for `typeof <unresolved>` + global read-modify-
     // write for `i++`/`i--` on a sloppy implicit global (#3575).
     module.declare_function("js_global_get_optional", DOUBLE, &[DOUBLE]);

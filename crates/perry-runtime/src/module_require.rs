@@ -1133,7 +1133,7 @@ fn module_lookup_key(path: &str) -> String {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_path_init(path_ptr: *const u8, path_len: i64, init_addr: i64) {
     let slice = std::slice::from_raw_parts(path_ptr, path_len as usize);
-    let key = String::from_utf8_lossy(slice).into_owned();
+    let key = crate::install_root::resolve_bytes(slice, path_ptr).into_owned();
     if !MODULE_PATH_REGISTRY.with(|r| r.register_init(key.clone(), init_addr as usize)) {
         eprintln!("perry: rejected duplicate path-module initializer for canonical path {key}");
     }
