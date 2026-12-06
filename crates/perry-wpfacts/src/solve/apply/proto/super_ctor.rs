@@ -90,7 +90,12 @@ impl Model {
                         // on its own object, which is sunk.
                         TokKind::Obj(..) if crate::host::construct::entry(self, parent).is_some() => {
                             let e = crate::host::construct::entry(self, parent).expect("guarded");
-                            if origin != TOP {
+                            if crate::host::construct::open(e) {
+                                // As the unknown parent (`TokKind::Top`).
+                                self.call_tok(call, TOP, Some(origin));
+                                let ret = self.calls[call as usize].ret;
+                                self.add_tok(ret, TOP);
+                            } else if origin != TOP {
                                 self.with_native(call, |m, call| {
                                     crate::host::construct::super_construct(m, e, call, origin)
                                 });

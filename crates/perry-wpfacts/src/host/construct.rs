@@ -46,6 +46,15 @@ pub(crate) fn global_entry(n: &str) -> Option<&'static RealmEntry> {
     h.entry(&format!("{}.{CONSTRUCT}", super::table::realm_name(r)))
 }
 
+/// An `open` construct (HOSTSURF §2.5, `new Blob(parts)`): its steps are
+/// unknown code, which `run_host_construct` never interprets. `new I(..)`
+/// of it is the unknown constructor's (`Model::construct` of ⊤, as a call
+/// of an `open` member is the unknown callee's), and `super(..)` into it
+/// is a super call of an unknown parent.
+pub(crate) fn open(e: &RealmEntry) -> bool {
+    crate::builtins::declares_open(e.effects)
+}
+
 /// The illegal constructor (no constructor operation): it throws.
 fn illegal(e: &RealmEntry) -> bool {
     matches!(e.effects, [RealmEffect::Returns(RealmOperand::Never)])
