@@ -2612,6 +2612,18 @@ pub fn global_field(m: &mut Model, g: Tok, a: Atom) -> NodeId {
     n
 }
 
+/// `PERRY_FACTS_FNPROTO=0`: rule FNPROTO-ABSENT off (`native_method`).
+fn fnproto_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_FNPROTO").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_PSYM=0`: rule PSYM-ABSENT off (`native_method`).
+fn psym_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_PSYM").as_deref() != Ok("0"))
+}
+
 pub(super) fn native_method(
     m: &mut Model,
     np: Tok,
@@ -2650,7 +2662,22 @@ pub(super) fn native_method(
         // methods); a key absent on both is no callee (the call throws).
         // Parked: a later write of the key onto `Array.prototype` (or one that
         // may reach it) replays the call as the opaque written member.
-        ("Array", n) if members::own(Family::Array, n).is_none() && !native_written(m, np, a) => {
+        //
+        // Rule FNPROTO-ABSENT: likewise past `Function.prototype`, whose own
+        // members ECMA-262 20.2.3 lists (`members::own(Family::Function)`:
+        // apply, bind, call, constructor, length, name, toString,
+        // @@hasInstance, arguments, caller): a key it does not own (pino's
+        // `this.emit(...)` on a redact clone whose prototype may be a
+        // function's) is `Object.prototype`'s or absent.
+        (f @ ("Array" | "Function"), n)
+            if (f == "Array" || fnproto_on())
+                && members::own(
+                    if f == "Array" { Family::Array } else { Family::Function },
+                    n,
+                )
+                .is_none()
+                && !native_written(m, np, a) =>
+        {
             m.native_missing
                 .push((np, a, NativeMiss::Call(origin, call)));
             match members::member(Family::Object, n) {
@@ -2661,6 +2688,22 @@ pub(super) fn native_method(
                 None => {}
                 Some(_) => unknown_method(m, call, &format!("argument of native {native}.{name}")),
             }
+        }
+        // Rule PSYM-ABSENT: a key made by a `Symbol(desc)` expression of the
+        // program (rule SYM-ID, `@@__perry_sy_`) is a new Symbol (ECMA-262
+        // 20.4.1.1 step 4), made after the realm's intrinsics (9.3.2), whose
+        // builtins own only their declared and well-known Symbol keys: no
+        // intrinsic prototype owns it, and only a write may add it (DEC 250
+        // refuses one; the write is still checked). Unwritten, the lookup
+        // passes every intrinsic link to `Object.prototype`, which lacks it
+        // too: no callee (the call throws, 7.3.14), nothing handed (pino:
+        // `this[setLevelSym](lvl)` on a redact clone whose prototype may be a
+        // builtin's). Parked as for `Array`: a later write replays the call.
+        // A `Symbol.for` key is not one: Node's intrinsics own registered
+        // Symbols (`nodejs.util.inspect.custom`).
+        (_, n) if psym_on() && n.starts_with(crate::model::SY_PREFIX) && !native_written(m, np, a) => {
+            m.native_missing
+                .push((np, a, NativeMiss::Call(origin, call)));
         }
         // A typed array's prototypes, under a key neither `%TypedArray%.prototype`
         // nor the kind's own prototype declares (ECMA-262 23.2.3, 23.2.7: the
