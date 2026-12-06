@@ -625,6 +625,9 @@ pub struct Gen<'a> {
     pub(crate) const_inits: FxHashMap<(u32, bool, u32), define_keys::ConstInit>,
     /// Per module: locals written or captured anywhere (`Gen::for_in_of`).
     pub(crate) unstable: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
+    /// Per module: locals written other than by a for-in head binding
+    /// (`Gen::rebound_locals`).
+    pub(crate) rebound: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
     /// Per module: its call-only functions' parameters and calls
     /// (`Gen::key_shape_of`).
     pub(crate) param_calls: FxHashMap<u32, param_key::ParamCalls<'a>>,
@@ -1011,6 +1014,7 @@ impl<'a> Gen<'a> {
             same_key_reads: FxHashMap::default(),
             const_inits: FxHashMap::default(),
             unstable: FxHashMap::default(),
+            rebound: FxHashMap::default(),
             param_calls: FxHashMap::default(),
         }
     }
