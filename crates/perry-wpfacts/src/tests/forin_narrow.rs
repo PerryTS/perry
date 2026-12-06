@@ -47,3 +47,47 @@ fn unguarded_read_in_for_in_body_keeps_the_object() {
     let pf = facts(&src(r#"if (typeof key === "string") value.slice(0, 1);"#));
     assert!(witness_escapes(&pf));
 }
+
+/// `src_outer`: the guard narrows `v`, a local of `g` that the for-in
+/// body's runs share; `body` runs under the guard.
+fn src_outer(body: &str) -> String {
+    format!(
+        r#"
+        class Cell {{ witness = 1; }}
+        const o: any = Object.create(String.prototype);
+        o.cell = new Cell();
+        function g(obj: any) {{
+            let v: any = process.argv[2];
+            const set = (x: any) => {{ v = x; }};
+            for (const key in obj) {{
+                if (typeof v === "string") {{
+                    {body}
+                }}
+            }}
+            return set;
+        }}
+        g({{ a: process.argv[2], b: o }});
+        console.log((o.cell as Cell).witness);
+    "#
+    )
+}
+
+/// Soundness (control): a loop nested in the guarded code reads `v`, then
+/// writes it; the read of a later run sees the write (`narrow_enter_loop`
+/// over `loop_fns`), so the slice may run on the object and hands it.
+#[test]
+fn nested_loop_write_after_the_read_keeps_the_object() {
+    let pf = facts(&src_outer(
+        r#"for (const j in obj) { v.slice(0, 1); v = obj[j]; }"#,
+    ));
+    assert!(witness_escapes(&pf));
+}
+
+/// Soundness (control): a closure writes `v` between the guard and the
+/// read; `v` is not the body's own local (`scope_locals`), so the guard
+/// does not narrow it and the slice hands the object.
+#[test]
+fn closure_write_between_guard_and_read_keeps_the_object() {
+    let pf = facts(&src_outer(r#"set(obj[key]); v.slice(0, 1);"#));
+    assert!(witness_escapes(&pf));
+}
