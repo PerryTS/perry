@@ -423,7 +423,8 @@ impl<'a> Gen<'a> {
 
 /// The locals of a function body (its parameters and every `let` outside
 /// nested function bodies) that no code but the body itself can write: not
-/// captured mutably by a closure in it, not in a hoisted box.
+/// captured mutably by a closure in it, not in a hoisted box, not a
+/// parameter a mapped `arguments` object aliases (`mapped_params`).
 pub(crate) fn scope_locals(
     params: &[perry_hir::Param],
     body: &[Stmt],
@@ -433,9 +434,36 @@ pub(crate) fn scope_locals(
     for p in params {
         decl.insert(p.id);
     }
+    excl.extend(mapped_params(params));
     scan_stmts(body, &mut decl, &mut excl);
     decl.retain(|id| !excl.contains(id));
     decl
+}
+
+/// Rule ARGALIAS: the parameters a sloppy function with a simple parameter
+/// list binds to its `arguments` object (ECMA-262 10.4.4.7
+/// CreateMappedArgumentsObject; the HIR lists them in
+/// `ArgumentsObjectMeta::mapped_parameter_ids`). A write of `arguments[i]`
+/// (10.4.4.2 [[DefineOwnProperty]], 10.4.4.4 [[Set]]) writes the parameter
+/// at no write of it in the text: in the body, in a callee handed the
+/// object, or in any code the object escaped to. So no code point of the
+/// body is known to keep such a parameter unwritten, and none of its
+/// narrowings (guards, assignment versions, rule DA, the in-bounds proof)
+/// may hold. The parameter's own node takes every such write (`gen.rs`,
+/// the mapped edges). Strict code (10.4.4.6) and a non-simple parameter
+/// list map nothing; an arrow has no `arguments` of its own.
+/// `PERRY_FACTS_ARGALIAS=0` turns the rule off (sabotage).
+pub(crate) fn mapped_params(params: &[perry_hir::Param]) -> impl Iterator<Item = u32> + '_ {
+    params
+        .iter()
+        .filter_map(|p| p.arguments_object.as_ref())
+        .filter(|a| arg_alias_on() && !a.strict && a.simple_parameters)
+        .flat_map(|a| a.mapped_parameter_ids.iter().map(|&(_, l)| l))
+}
+
+fn arg_alias_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_ARGALIAS").as_deref() != Ok("0"))
 }
 
 /// Rule PARAM-ENTRY: the parameters of a body that get an entry version

@@ -14,6 +14,7 @@ mod annexb_own_accessor;
 mod any_key_builtin_read;
 mod anykey_writes;
 mod args_beside_rest;
+mod arg_alias;
 mod arguments_instances;
 mod arguments_object;
 mod arr_floor;
