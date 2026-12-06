@@ -35,6 +35,7 @@ mod dump;
 mod element_floors;
 mod element_keys;
 pub mod family_reach;
+pub mod frame_closures;
 pub mod field_read_calls;
 mod fill_births;
 mod r#gen;
@@ -502,6 +503,9 @@ pub struct ProgramFacts {
     /// reads. Empty when the solve aborted.
     pub shadow_writes: std::collections::BTreeMap<u32, ShadowWrites>,
     module_digests: Vec<u64>,
+    /// FRAMECL S0: the closure literals passed as arguments, judged by the
+    /// whole-program parameter fates (`frame_closures`). Census only.
+    pub frame_closures: frame_closures::FrameClosures,
 }
 
 /// Run the analysis over every module (paths must be the keys the caller
@@ -518,6 +522,7 @@ pub fn compute_with(
     given: Option<Activation>,
 ) -> ProgramFacts {
     let mut pf = compute_act(modules, cfg, None, None, Some(given));
+    pf.frame_closures = frame_closures::solve(&pf, modules);
     if cfg.diagnostics {
         let mut sorted: Vec<(&str, &Module)> =
             modules.iter().map(|(p, m)| (p.as_str(), *m)).collect();
@@ -1700,6 +1705,7 @@ fn compute_act<'a>(
         bindings,
         indexed_metadata_unwritten: !g.m.aborted && g.m.native_writes.is_empty(),
         module_digests: Vec::new(),
+        frame_closures: Default::default(),
     };
     derive::dispatch::certify(&mut pf, &g, cfg);
     pf.module_digests = dump::module_digests(&pf);

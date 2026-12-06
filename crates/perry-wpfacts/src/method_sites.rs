@@ -71,6 +71,10 @@ pub const TYPED_ARRAY: u8 = perry_hir::folded_call::SITE_TYPED_ARRAY;
 /// receiver value (the `NativeMember` verdict over the Array family).
 pub const ARRAY_MEMBER: u8 = perry_hir::folded_call::SITE_ARRAY_MEMBER;
 
+/// [`ARRAY_MEMBER`] over the receiver values but `null` and `undefined`
+/// (whose member read throws before the arguments are evaluated).
+pub const ARRAY_MEMBER_OR_NULLISH: u8 = perry_hir::folded_call::SITE_ARRAY_MEMBER_OR_NULLISH;
+
 /// The site's receiver holds only Maps the realm bore.
 pub const MAP: u8 = perry_hir::folded_call::SITE_MAP;
 
@@ -148,13 +152,21 @@ fn not_bobjs(m: &Model, n: NodeId, what: &str) -> Option<&'static str> {
 /// `NativeMember` verdict as a call site at those nodes is judged,
 /// restricted to the Array family (every value an Array exotic object: no
 /// primitive, no ⊤, no marker, no other object).
-fn not_array_member(m: &Model, key: crate::model::Atom, recvs: &[NodeId]) -> Option<String> {
+/// `nullish`: the receiver primitives `null` and `undefined` are left out
+/// of the question (they throw at the member read).
+fn not_array_member(
+    m: &Model,
+    key: crate::model::Atom,
+    recvs: &[NodeId],
+    nullish: u16,
+) -> Option<String> {
     let why = |s: &str| Some(s.to_string());
     if recvs.iter().any(|&r| m.nodes[r as usize].dropped) {
         return why("receiver:dropped");
     }
     let set = crate::derive::receiver_set(m, recvs);
-    if set.prims != 0 {
+    let prims = set.prims & !nullish;
+    if prims != 0 {
         return why("receiver:primitive");
     }
     if set.toks.is_empty() {
@@ -180,7 +192,7 @@ fn not_array_member(m: &Model, key: crate::model::Atom, recvs: &[NodeId]) -> Opt
         value_call: false,
         func: 0,
     };
-    match crate::derive::native_member(m, &site, &set.toks, set.prims) {
+    match crate::derive::native_member(m, &site, &set.toks, prims) {
         Ok(_) => None,
         Err(reason) => Some(reason.unwrap_or_else(|| "member:own-or-undescribed".to_string())),
     }
@@ -273,7 +285,14 @@ pub(crate) fn collect(
             "array_member",
             array,
             ARRAY_MEMBER,
-            not_array_member(m, key, &nodes).filter(|_| !sabotage_array_member),
+            not_array_member(m, key, &nodes, 0).filter(|_| !sabotage_array_member),
+        );
+        fact(
+            "array_member_or_nullish",
+            array,
+            ARRAY_MEMBER_OR_NULLISH,
+            not_array_member(m, key, &nodes, crate::model::prim::NULL | crate::model::prim::UNDEF)
+                .filter(|_| !sabotage_array_member),
         );
         // Two atoms of one spelling (a private name and a public key) are
         // one key here: the site holds a fact only when both do.

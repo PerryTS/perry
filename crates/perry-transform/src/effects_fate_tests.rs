@@ -16,6 +16,8 @@ struct TestProof {
     methods: Vec<(&'static str, FuncId)>,
     /// Locals proven to hold only Numbers.
     numbers: HashSet<u32>,
+    /// Folded built-in method nodes resolved to one (seeded) key.
+    folded: Vec<(&'static str, FnKey)>,
 }
 
 impl TestProof {
@@ -28,31 +30,37 @@ impl TestProof {
 }
 
 impl FateProof for TestProof {
-    fn read(&self, func: FuncId, _: &Expr, property: &str, _: u32) -> Option<Proof> {
+    fn read(&self, func: FnKey, _: &Expr, property: &str, _: u32) -> Option<Proof> {
         let key = self
             .reads
             .iter()
-            .find(|(f, k)| *f == func && *k == property);
+            .find(|(f, k)| u64::from(*f) == func && *k == property);
         if key.is_some() {
             return Some(Proof::Proven);
         }
         self.bets
             .iter()
-            .find(|((f, k), _)| *f == func && *k == property)
+            .find(|((f, k), _)| u64::from(*f) == func && *k == property)
             .map(|(_, site)| Proof::Bet(*site))
     }
-    fn store(&self, _: FuncId, _: &str) -> Option<Proof> {
+    fn store(&self, _: FnKey, _: &str) -> Option<Proof> {
         None
     }
-    fn targets(&self, callee: &Expr) -> Option<(Vec<FuncId>, Proof)> {
+    fn targets(&self, func: FnKey, callee: &Expr) -> Option<(Vec<FnKey>, Proof)> {
         if let Expr::PropertyGet { property, .. } = callee {
             if let Some((_, f)) = self.methods.iter().find(|(k, _)| k == property) {
-                return Some((vec![*f], Proof::Proven));
+                return Some((vec![u64::from(*f)], Proof::Proven));
             }
         }
-        direct_target(callee)
+        direct_target(func, callee)
     }
-    fn primitive(&self, _: FuncId, local: u32) -> Option<Proof> {
+    fn folded(&self, _: FnKey, call: &FoldedCall<'_>) -> Option<(Vec<FnKey>, Proof)> {
+        self.folded
+            .iter()
+            .find(|(k, _)| *k == call.method)
+            .map(|(_, f)| (vec![*f], Proof::Proven))
+    }
+    fn primitive(&self, _: FnKey, local: u32) -> Option<Proof> {
         self.numbers.contains(&local).then_some(Proof::Proven)
     }
 }
@@ -177,7 +185,7 @@ fn fates(fns: &[Function], proof: &TestProof) -> Fates {
 }
 
 fn fate(f: &Fates, id: FuncId, i: usize) -> Fate {
-    f.of_fn(id).expect("function has fates").params[i].fate
+    f.of_fn(u64::from(id)).expect("function has fates").params[i].fate
 }
 
 /// The fixture's `score(p)`: reads `p.x`, `p.y`, then arithmetic on locals.
@@ -429,13 +437,13 @@ fn this_of_a_reading_method_drops() {
 // ─── Why a parameter is `Kept`: the first keeping use (data only) ───────
 
 fn why(f: &Fates, id: FuncId, i: usize) -> String {
-    let p = f.of_fn(id).expect("function has fates").params[i];
+    let p = f.of_fn(u64::from(id)).expect("function has fates").params[i];
     assert_eq!(p.fate, Fate::Kept, "only Kept carries a reason");
     p.why.expect("Kept has a reason").to_string()
 }
 
 fn this_why(f: &Fates, id: FuncId) -> String {
-    let p = f.of_fn(id).expect("function has fates").this;
+    let p = f.of_fn(u64::from(id)).expect("function has fates").this;
     assert_eq!(p.fate, Fate::Kept);
     p.why.expect("Kept has a reason").to_string()
 }
@@ -1090,7 +1098,7 @@ fn a_literal_shape_constructor_keeps_by_receiver() {
     assert_eq!(ff.params[1].fate, Fate::KeptByReceiver);
     assert!(ff.this.proven_dropped());
     assert_eq!(
-        f.construction_arg("__AnonShape_t", 1).fate,
+        f.construction_arg(0, "__AnonShape_t", 1).fate,
         Fate::KeptByReceiver
     );
 }
@@ -1106,4 +1114,207 @@ fn a_class_that_is_no_literal_shape_needs_the_store_proof() {
     assert!(!c.is_literal_shape());
     let f = Fates::compute(&[], &[&c], &TestProof::default());
     assert_eq!(fate(&f, 3, 0), Fate::Kept);
+}
+
+// FRAMECL S0 (gcaudit/DESIGN_frame_closures.md §3): the callee position.
+
+/// `fn(x)`: a parameter only called is dropped.
+#[test]
+fn framecl_a_parameter_only_called_is_dropped() {
+    let f1 = func(1, &[10, 11], vec![Stmt::Expr(call(lg(10), vec![lg(11)]))]);
+    let f = fates(&[f1], &TestProof::default());
+    assert!(f.of_fn(1).unwrap().params[0].proven_dropped());
+    // The argument handed to the unknown callee is kept.
+    assert_eq!(fate(&f, 1, 1), Fate::Kept);
+}
+
+/// Through a never-written copy `let g = fn; g(x)` too.
+#[test]
+fn framecl_a_called_copy_is_dropped() {
+    let f1 = func(1, &[10], vec![let_(12, lg(10)), Stmt::Expr(call(lg(12), vec![]))]);
+    let f = fates(&[f1], &TestProof::default());
+    assert!(f.of_fn(1).unwrap().params[0].proven_dropped());
+}
+
+/// s1/s2: called, then stored or pushed: kept.
+#[test]
+fn framecl_s1_s2_called_and_stored_keeps() {
+    let f1 = func(
+        1,
+        &[10, 20],
+        vec![Stmt::Expr(call(lg(10), vec![])), Stmt::Expr(set(lg(20), "cb", lg(10)))],
+    );
+    let f2 = func(2, &[10], vec![Stmt::Expr(call(lg(10), vec![])), push(lg(10))]);
+    let f = fates(&[f1, f2], &TestProof::default());
+    assert_eq!(fate(&f, 1, 0), Fate::Kept);
+    assert_eq!(fate(&f, 2, 0), Fate::Kept);
+}
+
+/// s3: called, then returned: not dropped.
+#[test]
+fn framecl_s3_called_and_returned_is_no_drop() {
+    let f1 = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![])), ret(lg(10))]);
+    let f = fates(&[f1], &TestProof::default());
+    assert_eq!(fate(&f, 1, 0), Fate::Returned);
+}
+
+/// s5: an async callee keeps every parameter, also one it only calls.
+#[test]
+fn framecl_s5_async_callee_keeps() {
+    let mut f1 = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![]))]);
+    f1.is_async = true;
+    let mut f2 = func(2, &[10], vec![Stmt::Expr(call(lg(10), vec![]))]);
+    f2.is_generator = true;
+    let f = fates(&[f1, f2], &TestProof::default());
+    assert_eq!(fate(&f, 1, 0), Fate::Kept);
+    assert_eq!(fate(&f, 2, 0), Fate::Kept);
+}
+
+/// s6/s7/s12: `fn.bind(o)`, `fn.call(t, x)`, `fn.k = 1`, `fn.name`: kept
+/// (a member read of the function the proof does not answer).
+#[test]
+fn framecl_s6_s7_s12_member_uses_keep() {
+    let b = func(1, &[10], vec![Stmt::Expr(call(get(lg(10), "bind"), vec![lg(900)]))]);
+    let c = func(2, &[10], vec![Stmt::Expr(call(get(lg(10), "call"), vec![lg(900)]))]);
+    let k = func(3, &[10], vec![Stmt::Expr(set(lg(10), "k", Expr::Number(1.0)))]);
+    let n = func(4, &[10], vec![Stmt::Expr(call(lg(10), vec![])), ret(get(lg(10), "name"))]);
+    let f = fates(&[b, c, k, n], &TestProof::default());
+    for id in 1..=4 {
+        assert_eq!(fate(&f, id, 0), Fate::Kept, "body {id}");
+    }
+}
+
+/// s9: `throw fn` keeps.
+#[test]
+fn framecl_s9_throw_keeps() {
+    let f1 = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![])), Stmt::Throw(lg(10))]);
+    let f = fates(&[f1], &TestProof::default());
+    assert_eq!(fate(&f, 1, 0), Fate::Kept);
+}
+
+/// A callee that builds a closure capturing the parameter keeps it.
+#[test]
+fn framecl_captured_by_a_closure_keeps() {
+    let mut c = closure(vec![Stmt::Expr(call(lg(10), vec![]))], false);
+    if let Expr::Closure { captures, .. } = &mut c {
+        captures.push(10);
+    }
+    let f1 = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![])), Stmt::Expr(c)]);
+    let f = fates(&[f1], &TestProof::default());
+    assert_eq!(fate(&f, 1, 0), Fate::Kept);
+}
+
+/// f2 / s15: `each(fn) { fn(x) }` called by `outer(fn) { each(fn) }` drops
+/// through the fixpoint; a recursive pair drops; once one path hands it to a
+/// keeper the whole cycle keeps.
+#[test]
+fn framecl_s15_pass_on_and_recursion() {
+    let each = func(2, &[20], vec![Stmt::Expr(call(lg(20), vec![]))]);
+    let outer = func(1, &[10], vec![Stmt::Expr(call(Expr::FuncRef(2), vec![lg(10)]))]);
+    let f = fates(&[outer.clone(), each.clone()], &TestProof::default());
+    assert!(f.of_fn(1).unwrap().params[0].proven_dropped());
+    // even/odd: each calls fn and hands it to the other.
+    let even = func(
+        3,
+        &[30],
+        vec![Stmt::Expr(call(lg(30), vec![])), Stmt::Expr(call(Expr::FuncRef(4), vec![lg(30)]))],
+    );
+    let odd = func(4, &[40], vec![Stmt::Expr(call(Expr::FuncRef(3), vec![lg(40)]))]);
+    let f = fates(&[even.clone(), odd], &TestProof::default());
+    assert!(f.of_fn(3).unwrap().params[0].proven_dropped());
+    assert!(f.of_fn(4).unwrap().params[0].proven_dropped());
+    let odd_keeps = func(
+        4,
+        &[40],
+        vec![Stmt::Expr(call(Expr::FuncRef(3), vec![lg(40)])), push(lg(40))],
+    );
+    let f = fates(&[even, odd_keeps], &TestProof::default());
+    assert_eq!(fate(&f, 3, 0), Fate::Kept);
+    assert_eq!(fate(&f, 4, 0), Fate::Kept);
+}
+
+/// (b) seeds: a body no unit defines reads its declared fates; a folded
+/// node the proof resolves takes them per position (f1, f3 / s13).
+#[test]
+fn framecl_seeded_builtin_and_folded_call() {
+    const DROPS: FnKey = (u32::MAX as u64) << 32;
+    const KEEPS: FnKey = DROPS | 1;
+    let seeds = || {
+        vec![
+            (DROPS, FnFates::declared(vec![ParamFate::DROPPED], ParamFate::KEPT, ParamFate::KEPT)),
+            (KEEPS, FnFates::declared(vec![ParamFate::KEPT], ParamFate::KEPT, ParamFate::KEPT)),
+        ]
+    };
+    let for_each = |cb: Expr| Expr::ArrayForEach {
+        array: Box::new(lg(900)),
+        callback: Box::new(cb),
+    };
+    let f1 = func(1, &[10], vec![Stmt::Expr(for_each(lg(10)))]);
+    fn units(f: &Function) -> Vec<Unit<'_>> {
+        vec![Unit {
+            unit: 0,
+            functions: vec![f],
+            classes: vec![],
+        }]
+    }
+    let drops = TestProof {
+        folded: vec![("forEach", DROPS)],
+        ..TestProof::default()
+    };
+    let f = Fates::compute_units(&units(&f1), &drops, seeds());
+    assert!(f.of_fn(1).unwrap().params[0].proven_dropped());
+    let keeps = TestProof {
+        folded: vec![("forEach", KEEPS)],
+        ..TestProof::default()
+    };
+    let f = Fates::compute_units(&units(&f1), &keeps, seeds());
+    assert_eq!(fate(&f, 1, 0), Fate::Kept);
+    // Unresolved (no folded answer): the node's own walk keeps it.
+    let f = Fates::compute_units(&units(&f1), &TestProof::default(), seeds());
+    assert_eq!(fate(&f, 1, 0), Fate::Kept);
+}
+
+/// (c) units: a call across units names the callee's unit by key; the same
+/// HIR id in two units is two bodies.
+#[test]
+fn framecl_units_keep_their_ids_apart() {
+    struct Cross;
+    impl FateProof for Cross {
+        fn read(&self, _: FnKey, _: &Expr, _: &str, _: u32) -> Option<Proof> {
+            None
+        }
+        fn store(&self, _: FnKey, _: &str) -> Option<Proof> {
+            None
+        }
+        fn targets(&self, func: FnKey, callee: &Expr) -> Option<(Vec<FnKey>, Proof)> {
+            match callee {
+                // `Lib.each` from unit 0 is unit 1's body 1.
+                Expr::PropertyGet { property, .. } if property == "each" => {
+                    Some((vec![fn_key(1, 1)], Proof::Proven))
+                }
+                _ => direct_target(func, callee),
+            }
+        }
+    }
+    // unit 0, body 1: `useIt(fn) { Lib.each(fn) }`; unit 1, body 1: `each(fn) { fn() }`;
+    // unit 1, body 2: `keep(fn) { kept.push(fn) }`.
+    let use_it = func(1, &[10], vec![Stmt::Expr(call(get(lg(900), "each"), vec![lg(10)]))]);
+    let each = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![]))]);
+    let keep = func(2, &[10], vec![push(lg(10))]);
+    let units = vec![
+        Unit {
+            unit: 0,
+            functions: vec![&use_it],
+            classes: vec![],
+        },
+        Unit {
+            unit: 1,
+            functions: vec![&each, &keep],
+            classes: vec![],
+        },
+    ];
+    let f = Fates::compute_units(&units, &Cross, Vec::new());
+    assert!(f.of_fn(fn_key(0, 1)).unwrap().params[0].proven_dropped());
+    assert!(f.of_fn(fn_key(1, 1)).unwrap().params[0].proven_dropped());
+    assert_eq!(f.of_fn(fn_key(1, 2)).unwrap().params[0].fate, Fate::Kept);
 }

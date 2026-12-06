@@ -382,6 +382,15 @@ pub(crate) fn run(
         std::process::exit(0);
     }
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    if std::env::var_os("PERRY_LIFE_CENSUS").is_some_and(|v| !v.is_empty()) {
+        let frame = pf.frame_closures.sites.iter().filter(|s| s.verdict == "frame").count();
+        eprintln!(
+            "perry: wpfacts: frame fates: {} argument closures, {} frame, {:.1} ms",
+            pf.frame_closures.sites.len(),
+            frame,
+            pf.frame_closures.ms
+        );
+    }
     if perry_codegen::verify_facts::enabled() {
         perry_codegen::verify_facts::register_site_claims(verification_sites(&pf, None));
     }
@@ -714,6 +723,12 @@ fn elision_for(
         contracts: contracts_requested(),
         ..Default::default()
     };
+    if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
+        for s in pf.frame_closures.sites.iter().filter(|s| s.module as usize == module) {
+            out.frame_closures
+                .insert(s.func_id, (s.verdict.clone(), s.targets.clone()));
+        }
+    }
     // The certificate is the decision; the driver only names its entry.
     // Keep this before early returns so disabled worlds are asserted too.
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
