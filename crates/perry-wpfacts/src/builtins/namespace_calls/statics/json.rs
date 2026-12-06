@@ -67,8 +67,13 @@ pub(super) fn json_parse(m: &mut Model, call: CallId) {
     ret_prim(m, call, if reviver { prim::ALL } else { prim::JSON });
     if let Some(rv) = arg(m, call, 1) {
         // reviver(key, value) with `this` = the holder, an object
-        // or an array
-        let ret = m.calls[call as usize].ret;
+        // or an array. What it returns is the holder's new value and, for
+        // the root holder, the result of JSON.parse (ECMA-262 25.5.1.1
+        // InternalizeJSONProperty step 3): a node of its own, as the call's
+        // result may be a sink (a protocol call's) with no edge out.
+        let ret = m.node_l("json-revived");
+        let out = m.calls[call as usize].ret;
+        m.edge(ret, out);
         let s = m.node_l("str");
         m.add_prim(s, prim::STR);
         for (hi, holder) in [j, ja].into_iter().enumerate() {
