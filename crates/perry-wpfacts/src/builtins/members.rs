@@ -899,6 +899,16 @@ pub(super) fn url_inherited(
     }
 }
 
+/// `{what}.prototype`'s realm declaration when member `name` of an object
+/// of kind `what` that owns no property (`realm_born_without_own_props`)
+/// is not one of that prototype's own, as `regexp_inherited`.
+pub(super) fn ownless_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    proto_inherited(&format!("{what}.prototype"), name)
+}
+
 /// The realm prototype `proto` when `name` is not one of its own members.
 fn proto_inherited(
     proto: &str,
