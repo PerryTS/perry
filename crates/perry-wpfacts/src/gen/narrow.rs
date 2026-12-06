@@ -51,6 +51,11 @@
 //! type (ECMA-262 13.5.3 typeof table, 7.2.15 IsStrictlyEqual of Strings).
 //! The other `typeof` results have no exact test; the false side implies
 //! nothing.
+//! Rule CASE-TYPEOF: in a `switch (typeof x)` clause (x a local) that only
+//! `case` tests of one String "string", "number", "boolean" or "undefined"
+//! select (`Gen::case_narrow`), `x` holds only values of that type, as
+//! rule T6 narrows `typeof x === s` (ECMA-262 14.12.2
+//! CaseClauseIsSelected). `PERRY_FACTS_CASE_TYPEOF=0` turns it off.
 //!
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
@@ -431,6 +436,32 @@ impl<'a> Gen<'a> {
         fs
     }
 
+    /// Rule FORIN-NARROW: whether the walked body `f` runs the statements
+    /// of the body whose narrowing scope is entered. An outlined for-in body
+    /// (`Gen::for_in_body`) is its own function but runs the enclosing
+    /// function's statements in place, once per key, as the loop does
+    /// (ECMA-262 14.7.5.7 ForIn/OfBodyEvaluation): a guard in it narrows the
+    /// enclosing body's locals as the same guard in a loop body does
+    /// (`write_fns`, as for its writes). `PERRY_FACTS_FORIN_NARROW=0` turns
+    /// it off: only the scope's own function narrows.
+    pub(crate) fn narrow_scope_covers(&self, f: crate::model::FnIdx) -> bool {
+        let Some((sf, _)) = self.narrow_scope.as_ref() else {
+            return false;
+        };
+        *sf == f || (forin_narrow_on() && self.write_fns(f).contains(sf))
+    }
+
+    /// The functions whose narrowings a nested loop walked in `f` may
+    /// write (`narrow_enter_loop`): `f`, and under FORIN-NARROW the bodies
+    /// an outlined for-in body runs the statements of (`write_fns`).
+    fn loop_fns(&self, f: crate::model::FnIdx) -> Vec<crate::model::FnIdx> {
+        if forin_narrow_on() {
+            self.write_fns(f)
+        } else {
+            vec![f]
+        }
+    }
+
     /// Before walking a branch of an `if`: each narrowing's `written`.
     pub(crate) fn narrow_snapshot(&self) -> Vec<bool> {
         if !self.leaving_writes {
@@ -478,10 +509,10 @@ impl<'a> Gen<'a> {
         if self.narrow.is_empty() {
             return;
         }
-        let f = self.m.cur_fn;
+        let fs = self.loop_fns(self.m.cur_fn);
         for i in 0..self.narrow.len() {
             let n = self.narrow[i];
-            if n.f == f && !n.written && stmt_has(s, &mut |e| writes(e, n.id)) {
+            if fs.contains(&n.f) && !n.written && stmt_has(s, &mut |e| writes(e, n.id)) {
                 self.narrow[i].written = true;
             }
         }
@@ -1690,6 +1721,18 @@ fn holds_past(f: &Implied, right: &Expr) -> bool {
     }
 }
 
+/// `PERRY_FACTS_FORIN_NARROW=0`: rule FORIN-NARROW off (`Gen::narrow_scope_covers`).
+fn forin_narrow_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_FORIN_NARROW").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_CASE_TYPEOF=0`: rule CASE-TYPEOF off (`Gen::case_narrow`).
+fn case_typeof_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_CASE_TYPEOF").as_deref() != Ok("0"))
+}
+
 /// Rule T6: `typeof x` (x a local read) compared with "string", "number",
 /// "boolean" or "undefined" (either order): `x` and the primitive mask of
 /// that type (13.5.3). "object", "function", "bigint", "symbol": `None`.
@@ -2074,7 +2117,7 @@ impl<'a> Gen<'a> {
     fn narrow_facts_apply(&mut self, fx: &Fx, mut facts: Vec<Implied>, skip: Option<u32>) -> usize {
         // The body being walked (`stmts` runs outside `stmt`'s `cur_fn`).
         let f = fx.f;
-        let local_scope = self.narrow_scope.as_ref().is_some_and(|(sf, _)| *sf == f);
+        let local_scope = self.narrow_scope_covers(f);
         // Without guard ranges (`FactsConfig::no_guard_ranges`) no clip;
         // without guard presence (`FactsConfig::no_guard_presence`) no
         // presence.
@@ -2280,6 +2323,9 @@ impl<'a> Gen<'a> {
     /// by their tests (`j` first, or clause `j - 1` leaves), all `case`
     /// literals of one type (no `default`: 14.12.4 enters it when no test
     /// is equal), narrow as `disc === test_i` true; any other clause none.
+    /// Rule CASE-TYPEOF: `disc` may be `typeof local`; the clauses `j..=i`
+    /// then test one same String, "string", "number", "boolean" or
+    /// "undefined", and narrow as rule T6 (`typeof local === s` true).
     pub(crate) fn case_narrow(
         &mut self,
         fx: &Fx,
@@ -2288,7 +2334,10 @@ impl<'a> Gen<'a> {
         i: usize,
         byte_offset: u32,
     ) -> usize {
-        if !matches!(disc, Expr::PropertyGet { .. }) {
+        // Rule CASE-TYPEOF: `switch (typeof local)` (`case_typeof_on`).
+        let by_typeof = case_typeof_on()
+            && matches!(disc, Expr::TypeOf(o) if matches!(o.as_ref(), Expr::LocalGet(_)));
+        if !matches!(disc, Expr::PropertyGet { .. }) && !by_typeof {
             return 0;
         }
         let mut j = i;
@@ -2297,6 +2346,21 @@ impl<'a> Gen<'a> {
         }
         if j > 0 && !case_leaves(&cases[j - 1]) {
             return 0;
+        }
+        // Under CASE-TYPEOF every test of the run is the same String, one of
+        // the `typeof` results rule T6 narrows by: the clause is entered
+        // exactly when `typeof local === s` (14.12.2 CaseClauseIsSelected,
+        // 7.2.15 IsStrictlyEqual of Strings, 13.5.3 typeof table).
+        if by_typeof {
+            let Some(Expr::String(s)) = cases[i].test.as_ref() else {
+                return 0;
+            };
+            let same = |c: &perry_hir::SwitchCase| matches!(&c.test, Some(Expr::String(t)) if t == s);
+            if !cases[j..=i].iter().all(same)
+                || typeof_local_mask(disc, cases[i].test.as_ref().unwrap()).is_none()
+            {
+                return 0;
+            }
         }
         let mut test = None;
         for c in &cases[j..=i] {
@@ -2370,10 +2434,11 @@ impl<'a> Gen<'a> {
         let direct = target == Some(id);
         if !direct
             || mi != fx.module
+            || !self.narrow_scope_covers(fx.f)
             || !self
                 .narrow_scope
                 .as_ref()
-                .is_some_and(|(f, ls)| *f == fx.f && ls.contains(&id))
+                .is_some_and(|(_, ls)| ls.contains(&id))
         {
             return 0;
         }
@@ -2614,12 +2679,12 @@ impl<'a> Gen<'a> {
         if !matches!(s, Stmt::If { .. } | Stmt::Switch { .. }) {
             return 0;
         }
-        let Some((f, scope)) = self.narrow_scope.as_ref() else {
-            return 0;
-        };
-        if *f != fx.f {
+        if !self.narrow_scope_covers(fx.f) {
             return 0;
         }
+        let Some((_, scope)) = self.narrow_scope.as_ref() else {
+            return 0;
+        };
         let mut ids: Vec<u32> = Vec::new();
         stmt_has(s, &mut |e| {
             if let Expr::LocalSet(l, _) = e {
