@@ -342,7 +342,9 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     // more, so the read continues on the prototype — `Function.prototype`
     // itself has own `name` ("") and `length` (0).
     if matches!(prop, "name" | "length") && !on_base && closure_is_key_deleted(ptr, prop) {
-        let proto = super::shape::function_prototype_ptr_materialized();
+        let proto = crate::value::js_nanbox_get_pointer(
+            crate::object::class_value::base_function_prototype(Some(ptr)),
+        ) as usize;
         if proto != 0 && proto != ptr {
             let key_hdr = crate::string::js_string_from_bytes(prop.as_ptr(), prop.len() as u32);
             let v = crate::object::js_object_get_field_by_name(
@@ -608,7 +610,9 @@ pub(crate) fn function_prototype_inherited_get(
         && !matches!(
             prop,
             "prototype" | "name" | "length" | "caller" | "arguments"
-        ) {
+        )
+        && crate::object::class_value::host_function_prototype(self_ptr).is_none()
+    {
         cold_materialize_function_prototype(self_ptr, receiver)
     } else {
         (self_ptr, receiver)
@@ -682,7 +686,10 @@ pub(crate) fn function_prototype_fallback_target(ptr: usize, prop: &str) -> Opti
     // been built: %Function.prototype% does not exist yet, so no descriptor
     // can sit on it — and asking must not build the realm global (defining a
     // static on %Object% or a class function object would otherwise do so).
-    let proto_ptr = crate::array::function_prototype_addr();
+    let proto_ptr = match crate::object::class_value::host_function_prototype(ptr) {
+        Some(proto) => crate::value::js_nanbox_get_pointer(proto) as usize,
+        None => crate::array::function_prototype_addr(),
+    };
     if proto_ptr == 0 || proto_ptr == ptr || is_closure_ptr(proto_ptr) {
         return None;
     }

@@ -1129,9 +1129,12 @@ unsafe fn function_bind_observable(
         bound
     };
     let bound_h = scope.root_raw_mut_ptr(bound);
-    let default_proto = crate::closure::shape::function_prototype_ptr_materialized();
+    let default_proto = crate::object::class_value::base_function_prototype(Some(
+        bound_h.with_mut_ptr(|bound: *mut ClosureHeader| bound as usize),
+    ))
+    .to_bits();
     let prototype = prototype_h.get_nanbox_f64().to_bits();
-    if prototype != JSValue::pointer(default_proto as *mut u8).bits() {
+    if prototype != default_proto {
         bound_h.with_mut_ptr(|bound: *mut ClosureHeader| {
             crate::closure::closure_set_static_prototype(bound as usize, prototype);
         });
