@@ -187,6 +187,7 @@ mod url_fresh;
 mod atomics_rw_decl;
 mod stdout_chain;
 mod weakref_deref;
+mod weakref_new;
 mod weakref_ownless;
 mod for_in_key_read_enumerable;
 mod for_in_key_store;

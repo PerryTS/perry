@@ -1415,6 +1415,12 @@ impl Run {
             // `new URL(href)` makes (constructors.rs), with its modelled
             // members (WHATWG URL 6.1). `PERRY_FACTS_URLFRESH=0`: off.
             Cow::Borrowed("URL.prototype") if url_fresh_on() => "URL",
+            // The WeakRef `new WeakRef(t)` makes by name (gen_rest
+            // builtin_objects.rs `WeakRefNew`) is the one the realm's
+            // constructor declares (`fresh(WeakRef.prototype, slots =
+            // {target: arg(0)})`, ECMA-262 26.1.1.1): one kind, its target in
+            // `[[target]]`, which `WeakRef.prototype.deref` reads.
+            Cow::Borrowed("WeakRef.prototype") => "WeakRef",
             Cow::Borrowed(p) => {
                 own = true;
                 p
