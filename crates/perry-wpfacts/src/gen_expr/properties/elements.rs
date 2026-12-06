@@ -204,6 +204,7 @@ impl<'a> Gen<'a> {
                         );
                     }
                     let subj = self.enum_key_subject(fx, index);
+                    let copy = self.same_key_copy(fx, index, value);
                     self.m.cons(
                         kp,
                         Cons::StoreKeyed {
@@ -212,6 +213,7 @@ impl<'a> Gen<'a> {
                             site,
                             subj,
                             region: self.region(),
+                            copy,
                         },
                     );
                 } else if let Some(ks) = self.const_key_set(fx.module, index) {

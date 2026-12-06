@@ -2804,6 +2804,16 @@ pub struct Model {
     /// watches (`Model::delete_enum_named`).
     pub enum_delete_watched: crate::pts::FxHashSet<(Tok, Atom, u32)>,
     pub enum_key_done: crate::pts::FxHashSet<(Tok, NodeId, NodeId, SiteId)>,
+    /// FORIN-SAMEKEY: a for-in subject (or chain link) token -> the
+    /// same-key copies (`o`, site, copy) its enumerated keys decide: a key
+    /// it gains later is copied too (`Model::forin_copy_store`).
+    pub forin_copies: FxHashMap<Tok, Vec<(NodeId, SiteId, SameCopy)>>,
+    /// FORIN-SAMEKEY: (origin, link, `o`, site) done; (subject, key) ->
+    /// its [[Get]] node; (subject, link, key node) -> the read `S[k]` of
+    /// that link alone.
+    pub forin_copy_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, SiteId)>,
+    pub forin_copy_get: FxHashMap<(Tok, Atom), NodeId>,
+    pub forin_copy_read: FxHashMap<(Tok, Tok, NodeId), NodeId>,
     pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
     pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,
     /// ENUM3: a for-in subject (or chain link) token -> the node its

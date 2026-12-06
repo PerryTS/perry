@@ -11,6 +11,7 @@
 mod accessor_lookup;
 mod accessors;
 mod copy;
+mod forin_copy;
 mod define;
 mod lookup;
 pub(crate) mod map_vals;

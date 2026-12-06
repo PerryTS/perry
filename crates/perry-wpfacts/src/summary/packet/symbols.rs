@@ -545,7 +545,9 @@ impl Model {
                 "DeleteEnumWhen t={t} key={key:?} reason={:?}",
                 self.reasons.get(reason as usize)
             ),
-            Cons::EnumKeyStore { o, src, site, from } => format!(
+            Cons::EnumKeyStore {
+                o, src, site, from, ..
+            } => format!(
                 "EnumKeyStore o={:?} src={:?} site={site} from={from:?}",
                 o, src
             ),
