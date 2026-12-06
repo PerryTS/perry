@@ -188,6 +188,7 @@ mod atomics_rw_decl;
 mod stdout_chain;
 mod fnproto_absent;
 mod psym_absent;
+mod rx_match_all;
 mod str_regexp_create;
 mod weakref_deref;
 mod weakref_new;
