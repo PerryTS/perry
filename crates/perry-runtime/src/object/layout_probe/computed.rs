@@ -914,6 +914,22 @@ pub(super) unsafe fn own_slot_holds(dir: *const u8, obj: *const ObjectHeader, ke
 /// Any value bits.
 #[inline(always)]
 pub(crate) unsafe fn in_keyed_leaf(obj_bits: u64, key_bits: u64) -> Result<(), (u64, u64)> {
+    keyed_presence_leaf(super::super::ordinary_dir_addr(), obj_bits, key_bits)
+}
+
+/// [`in_keyed_leaf`] with the agent's directory in hand (`dir`, or
+/// `PERRY_EMPTY_SHAPE_DIR`: its index and rows are empty, so the leaf
+/// resolves no text key and holds no record). The own-slot answer is the
+/// same for `in` and has-own: an own key is present for both.
+///
+/// # Safety
+/// Any value bits; `dir` is this agent's shape directory or the empty one.
+#[inline(always)]
+pub(crate) unsafe fn keyed_presence_leaf(
+    dir: *const u8,
+    obj_bits: u64,
+    key_bits: u64,
+) -> Result<(), (u64, u64)> {
     if obj_bits & TAG_MASK != POINTER_TAG {
         return Err((0, 0));
     }
@@ -921,7 +937,6 @@ pub(crate) unsafe fn in_keyed_leaf(obj_bits: u64, key_bits: u64) -> Result<(), (
     if payload < perry_abi::RECEIVER_HANDLE_FLOOR {
         return Err((0, 0));
     }
-    let dir = super::super::ordinary_dir_addr();
     let Some((key, hash)) = key_leaf(dir, key_bits) else {
         return Err((0, 0));
     };

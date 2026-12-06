@@ -374,9 +374,10 @@ const NOOP_BODY: &str = "global_this_builtin_noop_thunk";
 /// `array_error::object_prototype_has_own_property_thunk`).
 const HAS_OWN_BODY: &str = "object_prototype_has_own_property_thunk";
 
-/// Link name of `hasOwnProperty`'s semantics with `this` and the key as
-/// arguments (runtime `has_own::js_object_prototype_has_own_property_call`).
-const HAS_OWN_CALL: &str = "js_object_prototype_has_own_property_call";
+/// Link name of `hasOwnProperty`'s semantics with the agent's shape
+/// directory, `this` and the key as arguments (runtime
+/// `has_own::js_has_own_in`).
+const HAS_OWN_CALL: &str = "js_has_own_in";
 
 /// `f.call(a0, a1, ..)` where the value read, V, is `Function.prototype.call`'s
 /// own body: the call is that body's semantics with the arguments in place.
@@ -506,7 +507,7 @@ fn emit_call_lane(
     ctx.pending_declares
         .push((HAS_OWN_BODY.to_string(), DOUBLE, vec![PTR, I64, DOUBLE]));
     ctx.pending_declares
-        .push((HAS_OWN_CALL.to_string(), DOUBLE, vec![DOUBLE, DOUBLE]));
+        .push((HAS_OWN_CALL.to_string(), DOUBLE, vec![PTR, DOUBLE, DOUBLE]));
     {
         let blk = ctx.block();
         let code = blk.load(I64, &finfo);
@@ -520,8 +521,19 @@ fn emit_call_lane(
             .get(1)
             .cloned()
             .unwrap_or_else(|| undefined.clone());
+        // The directory the site's probes read (`emit_site_key`): the
+        // has-own leaf reads no thread-local of its own.
+        let dir = crate::expr::agent_ptr::emit_agent_ptr_or(
+            ctx,
+            crate::runtime_abi::AGENT_PTR_SHAPE_DIR,
+            EMPTY_SHAPE_DIR,
+        );
         let blk = ctx.block();
-        let r = blk.call(DOUBLE, HAS_OWN_CALL, &[(DOUBLE, &this_box), (DOUBLE, &key)]);
+        let r = blk.call(
+            DOUBLE,
+            HAS_OWN_CALL,
+            &[(PTR, &dir), (DOUBLE, &this_box), (DOUBLE, &key)],
+        );
         let end = blk.label.clone();
         blk.br(merge_l);
         results.push((r, end));
@@ -1111,14 +1123,17 @@ pub(crate) fn emit_method_site_lookup(
             crate::runtime_abi::BuiltinProto::Function as usize,
         );
         let packed = ((u64::from(colour) << 32) | u64::from(slot)) as i64;
+        // Only the decline needs the key: the address of its handle, a
+        // link-time constant (the runtime loads the atom and hashes it).
+        let key_idx = ctx.strings.intern(property);
+        let key_handle = format!("@{}", ctx.strings.entry(key_idx).handle_global);
         ctx.block().call(
             DOUBLE,
             "js_function_member_lookup",
             &[
                 (PTR, &dir),
                 (DOUBLE, recv_box),
-                (I64, &key_bits),
-                (I64, &hash),
+                (PTR, &key_handle),
                 (I64, method_id),
                 (I64, &packed.to_string()),
                 (PTR, &proto),
