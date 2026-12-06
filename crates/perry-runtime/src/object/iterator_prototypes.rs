@@ -376,7 +376,7 @@ fn build_iterator_prototypes() {
     // intrinsic builders (#7251).
     let _no_move = crate::gc::GcSuppressScope::new();
     // Shared %IteratorPrototype% — carries [Symbol.iterator] returning `this`.
-    let shared = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%IteratorPrototype%", members = { [Symbol.iterator]; [Symbol.toStringTag] = "Iterator", attrs = writable | enumerable | configurable; }; } };
+    let shared = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%IteratorPrototype%", members = { [Symbol.iterator]; constructor = accessor(get = "%IteratorPrototype%.constructor.<get>", set = "%IteratorPrototype%.constructor.<set>"); [Symbol.toStringTag] = "Iterator", attrs = writable | enumerable | configurable; map; filter; take; drop; flatMap; reduce; toArray; forEach; some; every; find; join; includes; [Symbol.dispose]; }; } };
     // SAFETY: the keyless newborn, unexposed, in this no-move window.
     unsafe { crate::object::shapes::stamp_born_prototype_root(shared) };
     if shared.is_null() {
