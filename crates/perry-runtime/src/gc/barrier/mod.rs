@@ -256,6 +256,23 @@ pub(in crate::gc) fn for_each_remembered_slot(mut visit: impl FnMut(*mut u64)) {
     }
 }
 
+/// The address of the first word covered by every remembered word that has a
+/// bit set, in address order, without consuming the bits. One remembered word
+/// covers 512 bytes of one block, so it never straddles a 4 KiB page: a
+/// caller that asks only which pages hold recorded slots pays per word, not
+/// per slot.
+pub(in crate::gc) fn for_each_remembered_word(mut visit: impl FnMut(usize)) {
+    for bits in crate::arena::old_block_bits() {
+        unsafe {
+            bits.for_each_summary_word(|word| {
+                if bits.peek_word(word) != 0 {
+                    visit(bits.slot_addr(word, 0));
+                }
+            });
+        }
+    }
+}
+
 /// Visit the recorded old in-body slots for a minor. With `consume`, each
 /// remembered word is taken (zeroed) before its slots are visited, and `visit`
 /// re-records the slots that still name a child a minor must keep. Without
@@ -1016,6 +1033,46 @@ pub(in crate::gc) fn old_arena_slot_unrecorded(
         // `remember_old_arena_slot`'s owner form, the child already classified.
         remember_old_to_young_external_slot(parent_addr, slot_addr);
         return;
+    }
+    // SAFETY: the parts of the `RememberedBits` the hit test just used.
+    let bits = unsafe { crate::arena::RememberedBits::from_parts(base, words, rs) };
+    if unsafe { bits.set(slot_addr) } && !ever_dirty_tracking_known_off() {
+        ever_dirty_note(crate::arena::generation_page_for_addr(slot_addr));
+    }
+}
+
+/// [`old_arena_slot_unrecorded`] for an array element slot
+/// (`js_write_barrier_slot_array_element`): the parent is an old `GC_TYPE_ARRAY` and
+/// the slot an inline element, an in-body strong word of a hook-free parent
+/// that is never a weak holder, so the parent questions of the general insert
+/// have their answer by type. The hit test already sent a traced store to
+/// the general path. What is left is the child's generation and the bit.
+#[inline(never)]
+pub(in crate::gc) fn old_arena_array_slot_unrecorded(
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+    base: usize,
+    words: usize,
+    rs: *mut u64,
+) {
+    match crate::arena::classify_heap_generation(child_addr) {
+        crate::arena::HeapGeneration::Nursery => {}
+        crate::arena::HeapGeneration::Old | crate::arena::HeapGeneration::Longlived => return,
+        crate::arena::HeapGeneration::Unknown => {
+            return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+        }
+    }
+    #[cfg(test)]
+    {
+        let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
+        assert!(
+            unsafe { (*header).obj_type == super::GC_TYPE_ARRAY && slot_takes_remembered_bit(header, slot_addr) },
+            "js_write_barrier_slot_array_element: slot {slot_addr:#x} is not an element of the array {parent_addr:#x}"
+        );
+        if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
+            return;
+        }
     }
     // SAFETY: the parts of the `RememberedBits` the hit test just used.
     let bits = unsafe { crate::arena::RememberedBits::from_parts(base, words, rs) };

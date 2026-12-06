@@ -110,7 +110,7 @@ fn values_append_inline_with_their_barrier_and_share_the_runtime_continuation() 
         ir.contains("415727871"),
         "the plain guard excludes raw and element-shape layouts"
     );
-    assert!(ir.contains("@js_write_barrier_slot_validated_parent("));
+    assert!(ir.contains("@js_write_barrier_slot_array_element("));
     assert!(!ir.contains("call i64 @js_array_append_grow("));
     assert!(!ir.contains("call double @js_array_note_numeric_write_value("));
     assert!(!ir.contains("call i32 @perry_array_element_kind("));

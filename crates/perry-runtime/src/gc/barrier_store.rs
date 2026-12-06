@@ -269,6 +269,52 @@ pub extern "C" fn js_write_barrier_slot(parent: u64, slot_addr: u64, child: u64)
     write_barrier_slot_inner(parent, slot_addr as usize, child, false);
 }
 
+/// The hit test of the validated-parent entries, expanded into each so that
+/// its `become`s are tail calls of that entry. `$miss` is the remembered-set
+/// insert for a clear bit.
+macro_rules! validated_parent_hit_test {
+    ($parent_user:ident, $slot_addr:ident, $child:ident, $miss:path) => {{
+        let (parent_user, slot_addr, child) = ($parent_user, $slot_addr, $child);
+        let tag = child & TAG_MASK;
+        if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
+            // `decode_heap_addr`'s non-heap arms: a double that cannot be an
+            // address and the inline tags (short string, internal word,
+            // primitive) owe nothing; a handle, an address-shaped word or a
+            // traced store take the general path.
+            let address_shaped =
+                tag < 0x7FF8_0000_0000_0000 && (child >> 48) == 0 && child >= 0x10000 && child & 0x7 == 0;
+            if address_shaped || tag == crate::value::HANDLE_TAG || !super::policy::gc_trace_known_off() {
+                become validated_parent_store_general(parent_user, slot_addr, child);
+            }
+            return;
+        }
+        let child_addr = (child & POINTER_MASK) as usize;
+        if child_addr == 0
+            || parent_user == 0
+            || !super::barrier::incremental_mark_barrier_globally_idle()
+            || !super::policy::gc_trace_known_off()
+            || !barrier_remembering_armed()
+            || super::leaf_escape::store_needs_probe(child_addr)
+        {
+            become validated_parent_store_general(parent_user, slot_addr, child);
+        }
+        let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) else {
+            become validated_parent_store_general(parent_user, slot_addr, child);
+        };
+        if unsafe { bits.is_recorded(slot_addr as usize) } {
+            return;
+        }
+        $miss(
+            parent_user as usize,
+            slot_addr as usize,
+            child_addr,
+            bits.base(),
+            bits.words(),
+            bits.rs(),
+        )
+    }};
+}
+
 /// [`js_write_barrier_slot`] for a parent the caller has ALREADY validated:
 /// `parent_user` is the raw (untagged) user pointer of a live, non-forwarded
 /// GC object whose header the emitted code dereferenced a few instructions
@@ -296,43 +342,22 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
     slot_addr: u64,
     child: u64,
 ) {
-    let tag = child & TAG_MASK;
-    if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
-        // `decode_heap_addr`'s non-heap arms: a double that cannot be an
-        // address and the inline tags (short string, internal word,
-        // primitive) owe nothing; a handle, an address-shaped word or a
-        // traced store take the general path.
-        let address_shaped =
-            tag < 0x7FF8_0000_0000_0000 && (child >> 48) == 0 && child >= 0x10000 && child & 0x7 == 0;
-        if address_shaped || tag == crate::value::HANDLE_TAG || !super::policy::gc_trace_known_off() {
-            become validated_parent_store_general(parent_user, slot_addr, child);
-        }
-        return;
-    }
-    let child_addr = (child & POINTER_MASK) as usize;
-    if child_addr == 0
-        || parent_user == 0
-        || !super::barrier::incremental_mark_barrier_globally_idle()
-        || !super::policy::gc_trace_known_off()
-        || !barrier_remembering_armed()
-        || super::leaf_escape::store_needs_probe(child_addr)
-    {
-        become validated_parent_store_general(parent_user, slot_addr, child);
-    }
-    let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) else {
-        become validated_parent_store_general(parent_user, slot_addr, child);
-    };
-    if unsafe { bits.is_recorded(slot_addr as usize) } {
-        return;
-    }
-    super::barrier::old_arena_slot_unrecorded(
-        parent_user as usize,
-        slot_addr as usize,
-        child_addr,
-        bits.base(),
-        bits.words(),
-        bits.rs(),
-    )
+    validated_parent_hit_test!(parent_user, slot_addr, child, super::barrier::old_arena_slot_unrecorded)
+}
+
+/// [`js_write_barrier_slot_validated_parent`] for an array ELEMENT store the
+/// emitted code just made: `parent_user` is a live, non-forwarded
+/// `GC_TYPE_ARRAY` and `slot_addr` one of its inline elements below
+/// `capacity` (the push lowering, `emit_write_barrier_slot_generation_tested`).
+/// Such a slot is an in-body strong word of a parent with no rewrite hook
+/// that is never a weak holder, which is everything
+/// `slot_takes_remembered_bit` asks of the parent. So the insert for a clear
+/// bit asks only the child's generation
+/// ([`old_arena_array_slot_unrecorded`](super::barrier::old_arena_array_slot_unrecorded)).
+/// The hit test and every other path are those of the validated-parent entry.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_write_barrier_slot_array_element(parent_user: u64, slot_addr: u64, child: u64) {
+    validated_parent_hit_test!(parent_user, slot_addr, child, super::barrier::old_arena_array_slot_unrecorded)
 }
 
 /// [`js_write_barrier_slot_validated_parent`] outside its hit test: the

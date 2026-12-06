@@ -380,9 +380,12 @@ pub(crate) fn emit_write_barrier_slot_generation_tested(
         // entry takes the raw handle and goes straight to the decoded barrier.
         // `parent_bits` is deliberately unused on this arm — it is the same
         // object, boxed or raw, and the raw handle is what the gate proved.
+        // The only caller is the array push: the parent is a GC_TYPE_ARRAY and
+        // the slot an inline element below capacity, so the array entry's
+        // insert asks only the child's generation.
         let _ = parent_bits;
         blk.call_void(
-            "js_write_barrier_slot_validated_parent",
+            "js_write_barrier_slot_array_element",
             &[(I64, parent_handle), (I64, slot_addr), (I64, child_bits)],
         );
         blk.br(&done_label);

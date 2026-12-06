@@ -146,6 +146,87 @@ fn sabotaged_barrier_bit_loses_the_old_array_element() {
     assert!(!recorded && !kept, "without its bit the element keeps the stale word");
 }
 
+/// (b) The array push's entry (`js_write_barrier_slot_array_element`): the element
+/// store records the same bit as the validated-parent entry, and an old child
+/// records none.
+fn array_entry_element_after_minor(producer: Option<u8>, old_child: bool) -> (bool, bool) {
+    isolated_minor_fixture(move || unsafe {
+        let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
+        let (arr, elements) = alloc_old_test_array(4);
+        let slot = elements.add(3);
+        if old_child {
+            let (other, _) = alloc_old_test_array(1);
+            *slot = ptr_bits(other as usize);
+            js_write_barrier_slot_array_element(arr as u64, slot as u64, ptr_bits(other as usize));
+            return (false, crate::arena::remembered_slot_is_set(slot as usize));
+        }
+        let child = young_leaf();
+        let expected = string_bytes(child);
+        *slot = string_bits(child);
+        {
+            let _sabotage = producer.map(sabotage::Guard::arm);
+            js_write_barrier_slot_array_element(arr as u64, slot as u64, string_bits(child));
+        }
+        let recorded = crate::arena::remembered_slot_is_set(slot as usize);
+        let _ = gc_collect_minor();
+        (rewritten_to_copy(slot, string_bits(child), &expected), recorded)
+    })
+    .expect("array entry fixture must not panic")
+}
+
+#[test]
+fn the_array_push_entry_records_a_young_element_and_the_minor_keeps_it() {
+    let (kept, recorded) = array_entry_element_after_minor(None, false);
+    assert!(recorded, "the array entry must record the element slot");
+    assert!(kept, "the recorded element must be rewritten to the copy");
+}
+
+#[test]
+fn the_array_push_entry_records_nothing_for_an_old_child() {
+    let (_, recorded) = array_entry_element_after_minor(None, true);
+    assert!(!recorded, "an old child owes the minor nothing");
+}
+
+#[test]
+fn sabotaged_array_push_entry_loses_the_element() {
+    let (kept, recorded) = array_entry_element_after_minor(Some(sabotage::BARRIER), false);
+    assert!(!recorded && !kept, "without its bit the element keeps the stale word");
+}
+
+/// The cohort probe's page set (`note_minor_remembered_parents`) is walked
+/// per remembered word: it names exactly the pages of the recorded slots,
+/// with one visit per word that has a bit, not one per slot.
+#[test]
+fn the_recorded_word_walk_names_the_pages_of_the_recorded_slots() {
+    isolated_minor_fixture(|| unsafe {
+        let (arr, elements) = alloc_old_test_array(1200);
+        let children: Vec<usize> = (0..4).map(|_| young_leaf()).collect();
+        // Three adjacent slots (at most two remembered words), one pages away.
+        for (i, &idx) in [0usize, 1, 2, 1100].iter().enumerate() {
+            let slot = elements.add(idx);
+            *slot = string_bits(children[i]);
+            js_write_barrier_slot_array_element(arr as u64, slot as u64, string_bits(children[i]));
+        }
+        let mut by_slot = std::collections::BTreeSet::new();
+        let mut slots = 0usize;
+        crate::gc::barrier::for_each_remembered_slot(|slot| {
+            slots += 1;
+            by_slot.insert(crate::arena::generation_page_for_addr(slot as usize));
+        });
+        let mut by_word = std::collections::BTreeSet::new();
+        let mut words = 0usize;
+        crate::gc::barrier::for_each_remembered_word(|addr| {
+            words += 1;
+            by_word.insert(crate::arena::generation_page_for_addr(addr));
+        });
+        assert_eq!(slots, 4, "all four element stores record a bit");
+        assert!(words < slots, "the walk visits words, not slots ({words} words)");
+        assert_eq!(by_word, by_slot, "the same pages either way");
+        assert!(by_slot.len() >= 2, "the far element is on another page");
+    })
+    .expect("word walk fixture must not panic");
+}
+
 /// (b) A bulk copy (memmove) of young values into an old array, settled by
 /// the range replay: every element is tested and each young one gets a bit.
 fn bulk_copy_into_old_array(producer: Option<u8>) -> (usize, usize) {

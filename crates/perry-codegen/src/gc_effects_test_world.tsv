@@ -62,6 +62,7 @@ js_typed_i32_arg_to_raw	Leaf	no
 js_write_barrier	Leaf	no
 js_write_barrier_birth_slots	Leaf	no
 js_write_barrier_slot	Leaf	no
+js_write_barrier_slot_array_element	Leaf	no
 js_write_barrier_slot_validated_parent	Leaf	no
 perry_alloc_layout	AllocOnly	no
 perry_alloc_literal_layout	Reenters	yes
