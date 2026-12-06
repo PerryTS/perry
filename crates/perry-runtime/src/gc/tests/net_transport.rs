@@ -602,8 +602,14 @@ fn n9_a_stale_resolve_leaves_the_new_plan_and_backlog_alone() {
         pump_until(|| count(NET_CONNECT, link) == 1),
         "new resolver must connect despite the old terminal completion"
     );
+    // The flushed write the kernel took whole completes in a nextTick
+    // (`post_whole`, bee93598cd); the poll phase of a real loop runs that
+    // checkpoint after each callback, this test's bare turns do not.
     assert!(
-        pump_until(|| count(crate::turnloop_net::NET_WROTE, link) == 1),
+        pump_until(|| {
+            crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+            count(crate::turnloop_net::NET_WROTE, link) == 1
+        }),
         "pre-connect write must leave the backlog"
     );
     let (mut peer, _) = listener
