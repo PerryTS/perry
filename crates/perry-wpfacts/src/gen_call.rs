@@ -133,8 +133,20 @@ impl<'a> Gen<'a> {
             if self.is_runtime_extern(fx.module, name) {
                 let lits: Vec<Option<String>> = args
                     .iter()
-                    .map(|x| match x {
+                    .enumerate()
+                    .map(|(i, x)| match x {
                         Expr::String(s) => Some(s.clone()),
+                        // Rule LIT-ACC-KEY: an object literal's accessor under
+                        // a computed key that names one property key (a
+                        // well-known symbol, a constant) is that key's
+                        // accessor, as a class's is (`accessor_key`).
+                        _ if i == 1
+                            && name == "js_object_define_accessor"
+                            && crate::r#gen::lit_acc_key_rule() =>
+                        {
+                            self.accessor_key(fx.module, x)
+                                .map(|a| self.m.atoms[a as usize].to_string())
+                        }
                         _ if matches!(
                             name.as_str(),
                             "js_object_define_getter" | "js_object_define_setter"

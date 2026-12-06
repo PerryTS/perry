@@ -111,3 +111,27 @@ fn site_run_twice_reads_both_values() {
                console.log(new R(o[s1]).v);\n");
     assert!(k.top || (k.prims & prim::NUM != 0 && k.funcs > 0), "{}", k.desc());
 }
+
+/// Rule LIT-ACC-KEY: an object literal's `get [Symbol.toStringTag]()` is
+/// the accessor of that one key, so a read under a registry symbol on an
+/// heir does not run it (pino's prototype: `this[serializersSym]` held
+/// the getter's 'Pino'). `PERRY_FACTS_LITACCKEY=0` fails it.
+#[test]
+fn literal_well_known_accessor_stays_on_its_key() {
+    let k = v("const sym = Symbol.for(\"pino.serializers\");\n\
+               const p: any = { get [Symbol.toStringTag]() { return \"Pino\"; },\n\
+                 child(this: any) { return this[sym]; } };\n\
+               const i: any = Object.create(p);\n\
+               i[sym] = { x: 1 };\n\
+               console.log(new R(i.child()).v);\n");
+    assert!(!k.top && k.prims & prim::STR == 0, "{}", k.desc());
+}
+
+/// Soundness: the read under the accessor's own key still runs it.
+#[test]
+fn literal_well_known_accessor_runs_under_its_key() {
+    let k = v("const p: any = { get [Symbol.toStringTag]() { return \"Pino\"; } };\n\
+               const i: any = Object.create(p);\n\
+               console.log(new R(i[Symbol.toStringTag]).v);\n");
+    assert!(k.top || k.prims & prim::STR != 0, "{}", k.desc());
+}
