@@ -1,1 +1,0 @@
-wpfacts: the element read of a function value (a spread or array-like argument list, a bound function's argument list) reads its index keys only, so it no longer yields `Object.prototype` methods (rule SPREAD-FN-ELEMS).
