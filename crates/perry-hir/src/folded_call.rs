@@ -58,6 +58,14 @@ pub const SITE_TYPED_ARRAY: u8 = 1;
 /// Array family (wpfacts `method_sites`).
 pub const SITE_ARRAY_MEMBER: u8 = 2;
 
+/// [`SITE_ARRAY_MEMBER`] over the receiver values that are not `null` or
+/// `undefined`: a call through the site runs the realm's `Array.prototype`
+/// built-in, or throws a TypeError at the member read (GetValue on a
+/// nullish base, ECMA-262 13.3.2.1), before its argument list is evaluated
+/// (13.3.6.1). It runs no other code with its arguments. The receiver may be
+/// nullish, so no dispatch may rely on it (wpfacts `method_sites`).
+pub const SITE_ARRAY_MEMBER_OR_NULLISH: u8 = 128;
+
 /// Every value reaching the receiver is a `Map` the realm bore (`new Map`),
 /// at every copy of the site (wpfacts `method_sites`). Nothing about the
 /// member: an own or prototype `get` is the own-override guard's question.

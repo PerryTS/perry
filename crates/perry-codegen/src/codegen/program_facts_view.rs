@@ -713,6 +713,11 @@ pub struct ElisionFacts {
     /// to the method its class declares (`SiteFacts::closed_methods`): a
     /// dispatch on the receiver's class alone needs no shadow test.
     pub closed_methods: std::collections::BTreeSet<(u32, String)>,
+    /// FRAMECL S0: this module's closure literals passed as a call argument,
+    /// by HIR id: `frame` (every target drops the argument, the literal has
+    /// none of the exclusions) or `heap:<why>`, and the call's targets
+    /// (wpfacts `frame_closures`). Read by the census only.
+    pub frame_closures: std::collections::BTreeMap<u32, (String, String)>,
 }
 
 impl ElisionFacts {
