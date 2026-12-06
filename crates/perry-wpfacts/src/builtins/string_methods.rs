@@ -702,7 +702,13 @@ pub(super) fn regexp_described(name: &str) -> bool {
             | "@@__perry_wk_match"
             | "@@__perry_wk_search"
             | "@@__perry_wk_split"
-    )
+    ) || (name == "@@__perry_wk_matchAll" && rx_match_all_on())
+}
+
+/// `PERRY_FACTS_RXMATCHALL=0`: rule RXMATCHALL off (`regexp_described`).
+fn rx_match_all_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_RXMATCHALL").as_deref() != Ok("0"))
 }
 
 /// Rule RT (`regex_tail`): the record `rec` of `exec` on receiver `t`
@@ -773,6 +779,10 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
         }
         "@@__perry_wk_split" => {
             split(m, call, recv);
+            return;
+        }
+        "@@__perry_wk_matchAll" => {
+            match_all(m, call, recv);
             return;
         }
         _ => {
@@ -939,6 +949,76 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
     m.add_prim(fa, prim::STR);
     m.edge(cap, fa);
     ret_tok(m, call, a);
+}
+
+/// Rule RXMATCHALL: 22.2.6.9 `RegExp.prototype[@@matchAll]` (perry-runtime
+/// regex/match_all.rs `regexp_owned`). The matcher is constructed by the
+/// species constructor (the receiver's `constructor` and its `@@species`,
+/// or `%RegExp%`) from the receiver and its ToString'd `flags`; the
+/// receiver's `lastIndex` is ToLength'd and Set on the matcher. The result
+/// is a RegExp String Iterator (`%RegExpStringIteratorPrototype%`, 22.2.9)
+/// whose `next` (22.2.9.2.1, `next_owned`) runs RegExpExec(matcher, S)
+/// through the property lookup, reads the match's `0` (ToString) and, on
+/// an empty match, the matcher's `lastIndex` and Sets it; it yields every
+/// match but `null`. RegExpExec gives an Object or null, a TypeError
+/// otherwise, so no yielded value is `undefined` either.
+fn match_all(m: &mut Model, call: CallId, recv: NodeId) {
+    let c = m.calls[call as usize].clone();
+    let k = m.atom("constructor");
+    let cn = m.node_l("species-constructor");
+    m.cons(
+        recv,
+        Cons::Load {
+            key: Key::Named(k),
+            dst: cn,
+        },
+    );
+    // SpeciesConstructor: `constructor` undefined or a species of
+    // undefined/null is `%RegExp%`.
+    let sc = m.node_l("species");
+    let rx = m.tok(TokKind::Builtin(BuiltinNs::RegExp));
+    m.add_tok(sc, rx);
+    let sp = m.atom(&format!("{WK}species"));
+    m.cons(
+        cn,
+        Cons::Load {
+            key: Key::Named(sp),
+            dst: sc,
+        },
+    );
+    read_prim(m, recv, "flags", "@@matchAll flags ToString");
+    let fl = str_node(m);
+    let matcher = construct(m, call, sc, vec![recv, fl]);
+    read_prim(m, recv, "lastIndex", "@@matchAll lastIndex ToLength");
+    let li = m.atom("lastIndex");
+    let vals = m.node_l("matchAll-match");
+    if let Some(&s) = c.arg(0) {
+        // Set(matcher, "lastIndex", ToLength(lastIndex)) here and, after an
+        // empty match, AdvanceStringIndex in `next`: a Number each time.
+        let q = m.node_l("matchAll-lastIndex");
+        m.add_prim(q, prim::NUM);
+        let site = m.anon_post_site("RegExp.prototype[@@matchAll] lastIndex");
+        m.cons(
+            matcher,
+            Cons::Store {
+                key: Key::Named(li),
+                src: q,
+                site,
+                region: m.thrown,
+            },
+        );
+        let r = method_call(m, call, matcher, "exec", vec![s]);
+        read_prim(m, r, "0", "RegExp String Iterator match ToString");
+        read_prim(
+            m,
+            matcher,
+            "lastIndex",
+            "RegExp String Iterator lastIndex ToLength",
+        );
+        m.cons(r, Cons::NotNullish { dst: vals });
+    }
+    let it = collections::iter_over(m, call, members::REGEXP_STRING_ITERATOR, vals);
+    ret_tok(m, call, it);
 }
 
 /// `Construct(ctor, args)` the builtin makes while it runs.

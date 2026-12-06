@@ -654,6 +654,9 @@ pub(crate) const SET_ITERATOR: &str = "SetIterator";
 /// `%StringIteratorPrototype%` (22.1.5.1), what `String.prototype[@@iterator]`
 /// (22.1.3.36) gives its iterator.
 pub(crate) const STRING_ITERATOR: &str = "StringIterator";
+/// `%RegExpStringIteratorPrototype%` (22.2.9.2), what
+/// `RegExp.prototype[@@matchAll]` (22.2.6.9) gives its iterator.
+pub(crate) const REGEXP_STRING_ITERATOR: &str = "RegExpStringIterator";
 /// `%AsyncFromSyncIteratorPrototype%` (27.1.6.2), the wrapper
 /// CreateAsyncFromSyncIterator (27.1.6.1) makes for a `for await` over a
 /// sync iterable (perry-runtime `async_from_sync_wrap_iterator`): `next`,
@@ -675,6 +678,10 @@ pub(crate) fn image_locked_prototype(what: &str) -> Option<(&'static str, LockHo
         MAP_ITERATOR => Some(("%MapIteratorPrototype%", LockHolder::MapIterator)),
         SET_ITERATOR => Some(("%SetIteratorPrototype%", LockHolder::SetIterator)),
         STRING_ITERATOR => Some(("%StringIteratorPrototype%", LockHolder::StringIterator)),
+        REGEXP_STRING_ITERATOR => Some((
+            "%RegExpStringIteratorPrototype%",
+            LockHolder::RegExpStringIterator,
+        )),
         "RegExp" => Some(("RegExp.prototype", LockHolder::Proto(P::RegExp))),
         "Date" => Some(("Date.prototype", LockHolder::Proto(P::Date))),
         _ => None,
@@ -694,10 +701,13 @@ pub(super) fn collection_iterator(what: &str) -> &'static str {
 pub(super) fn bobj_family(what: &str) -> Family {
     match what {
         "Map" | "Set" | "WeakMap" | "WeakSet" => Family::Collection,
-        ANY_ITERATOR | ARRAY_ITERATOR | MAP_ITERATOR | SET_ITERATOR | STRING_ITERATOR
-        | ASYNC_FROM_SYNC_ITERATOR => {
-            Family::Iterator
-        }
+        ANY_ITERATOR
+        | ARRAY_ITERATOR
+        | MAP_ITERATOR
+        | SET_ITERATOR
+        | STRING_ITERATOR
+        | REGEXP_STRING_ITERATOR
+        | ASYNC_FROM_SYNC_ITERATOR => Family::Iterator,
         "Promise" => Family::Promise,
         "Error" => Family::Error,
         "IterResult" | "settledRecord" | "unresolved namespace" | "CjsParent" | "CjsRecord" | "require.cache" | "require.extensions" => {
