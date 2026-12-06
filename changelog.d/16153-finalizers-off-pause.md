@@ -1,0 +1,1 @@
+- perf(runtime): a GC collection no longer runs native finalizers inside the pause; released native payloads are freed at the next precise safepoint, and their external bytes are released by the collection that finds them dead.
