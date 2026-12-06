@@ -968,8 +968,8 @@ fn get_field_by_name_past_data_probe(
     // instance — `typeof wr.deref`, `const d = wr.deref`, `wr.deref.bind(wr)`.
     // These wrappers had no prototype thunks at all before #7947, so every such
     // read answered `undefined` (and `.bind` threw "Bind must be called on a
-    // function"). Own keys keep precedence — fresh instances carry only the
-    // `__perry_wr_target` / `__perry_fr_*` sentinels.
+    // function"). Own keys keep precedence — fresh instances own no property
+    // (their state is in private internal slots, `weakref.rs`).
     if !key.is_null()
         && ((obj as u64) >> 48) == 0
         && crate::value::addr_class::is_above_handle_band(obj as usize)
