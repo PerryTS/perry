@@ -420,3 +420,90 @@ fn a_finalization_records_target_and_token_never_take_a_bit() {
     let bits = weak_slot_bits(crate::weakref::CLASS_ID_FINALIZATION_RECORD, 3);
     assert_eq!(bits, vec![(0, false), (1, false), (2, true)]);
 }
+
+/// Every live block of `arena`: (owns a remembered bitmap, metadata bytes,
+/// object-start words).
+fn arena_meta(arena: &crate::arena::Arena) -> Vec<(bool, usize, usize)> {
+        arena
+            .blocks
+            .iter()
+            .filter(|block| !block.data.is_null() && block.size != 0)
+            .map(|block| {
+                (
+                    block.object_starts.has_remembered(),
+                    block.object_starts.bytes(),
+                    block.object_start_words().len(),
+                )
+            })
+            .collect()
+}
+
+/// GCB1M: the remembered bitmap exists only for old blocks. A nursery block's
+/// metadata is the two header words and its object starts, nothing more
+/// (before GCB1M every block carried `[W | starts | remembered | summary]`,
+/// twice the bytes, zeroed and resident).
+#[test]
+fn nursery_blocks_own_no_remembered_bitmap_and_old_blocks_do() {
+    std::thread::spawn(|| {
+        let _guard = CopyingNurseryTestGuard::new(2);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        let (old, _) = unsafe { alloc_old_test_object(1) };
+        let (young, _) = unsafe { alloc_nursery_test_object(1) };
+        assert!(crate::arena::pointer_in_old_gen(old as usize));
+        assert!(crate::arena::pointer_in_nursery(young as usize));
+        let nursery = crate::arena::ARENA.with(|c| arena_meta(unsafe { &*c.get() }));
+        assert!(!nursery.is_empty(), "fixture: Eden has a block");
+        for (owns, bytes, words) in nursery {
+            assert!(!owns, "a nursery block owns no remembered bitmap");
+            assert_eq!(bytes, (2 + words) * 8, "nursery metadata = [W | rs | starts]");
+        }
+        let old_blocks = crate::arena::OLD_ARENA.with(|c| arena_meta(unsafe { &*c.get() }));
+        assert!(!old_blocks.is_empty(), "fixture: the old arena has a block");
+        assert!(old_blocks.iter().all(|&(owns, _, _)| owns), "every old block owns its bitmap");
+    })
+    .join()
+    .expect("remembered-bitmap ownership test thread must not panic");
+}
+
+/// The bitmap of an old block is demand-zero: becoming old makes none of it
+/// resident, and one recorded slot makes resident only the page of its bit
+/// and the summary page.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_old_blocks_remembered_bitmap_is_resident_only_where_bits_were_set() {
+    std::thread::spawn(|| {
+        let _guard = CopyingNurseryTestGuard::new(2);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        let (parent, fields) = unsafe { alloc_old_test_object(1) };
+        let bits = crate::arena::remembered_bits_for_old(fields as usize).expect("old block bitmap");
+        let resident = |bits: crate::arena::RememberedBits| {
+            let bytes = ((bits.words() + bits.words().div_ceil(64)) * 8).next_multiple_of(4096);
+            let mut vec = vec![0u8; bytes / 4096];
+            let rc = unsafe { libc::mincore(bits.rs().cast(), bytes, vec.as_mut_ptr()) };
+            assert_eq!(rc, 0, "mincore on the remembered mapping");
+            vec.iter().filter(|&&v| v & 1 != 0).count()
+        };
+        // Other fixtures of this thread may share the block; count what this
+        // record adds.
+        let before = resident(bits);
+        if unsafe { bits.count() } == 0 {
+            assert_eq!(before, 0, "an old block with no recorded slot has no resident bitmap page");
+        }
+        let child = young_leaf();
+        unsafe { *fields = ptr_bits(child) };
+        js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, ptr_bits(child));
+        assert!(crate::arena::remembered_slot_is_set(fields as usize));
+        let after = resident(bits);
+        assert!(after <= before + 2, "one bit touches at most its page and the summary page");
+        assert!(after >= 1);
+        if bits.words() >= 8 * 512 {
+            assert!(after < (bits.words() * 8).div_ceil(4096), "the bitmap is not resident whole");
+        }
+    })
+    .join()
+    .expect("remembered-bitmap residency test thread must not panic");
+}
