@@ -144,6 +144,26 @@ fn coloured_intrinsic_member_reads_the_current_data_slot() {
 }
 
 #[test]
+fn function_receiver_record_reads_the_passed_directory() {
+    on_a_fresh_thread(|| unsafe {
+        let _ = realm();
+        let empty = std::ptr::addr_of!(crate::object::shapes::PERRY_EMPTY_SHAPE_DIR) as *const u8;
+        for row in 0..perry_abi::FUNCTION_FAMILY_ROWS {
+            let word = perry_abi::FUNCTION_LAYOUT_WORD + row;
+            // The empty directory names no row, a family row included.
+            assert!(crate::object::shapes::function_receiver_record_in(empty, word).is_none());
+            // The agent directory answers as the thread-local read does.
+            assert_eq!(
+                crate::object::shapes::function_receiver_record_in(test_dir(), word)
+                    .map(|r| r.proto_id()),
+                crate::object::shapes::shape_record_of_function_receiver(word)
+                    .map(|r| r.proto_id())
+            );
+        }
+    });
+}
+
+#[test]
 fn closure_and_array_reads_continue_through_the_builtin_prototypes() {
     on_a_fresh_thread(|| unsafe {
         let (op, _fp, ap) = realm();

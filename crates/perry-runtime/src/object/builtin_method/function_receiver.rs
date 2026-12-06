@@ -21,8 +21,20 @@ pub(in crate::object) unsafe fn function_ok(v: f64, name: &[u8]) -> bool {
 /// with neither key continues on the prototype its shape names. Reading
 /// the live data slot here captures the callee before its arguments run.
 ///
+/// A leaf that names no thread-local: the site passes the agent's
+/// directory and its intrinsic `Function.prototype` slot (`proto`), and the
+/// key's colour and slot as one word (`member` = colour << 32 | slot), so
+/// every argument stays in a register and a decline is a sibling call.
+///
+/// The member is read first: it needs only `dir`, `proto` and `member`, and
+/// the last two are dead after it, so the receiver's tests run in the
+/// registers they free while the decline's arguments stay where the caller
+/// put them (no frame, no spill). Every read is pure, so the order is
+/// unobservable; the answer is the member only when both halves admit it.
+///
 /// # Safety
-/// As for [`super::js_bm_lookup`]. The emitted colour and slot describe
+/// As for [`super::js_bm_lookup`]. `proto` is this agent's intrinsic slot
+/// of `BuiltinProto::Function`. The emitted colour and slot describe
 /// `key_bits` in this image.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_function_member_lookup(
@@ -31,29 +43,41 @@ pub unsafe extern "C-unwind" fn js_function_member_lookup(
     key_bits: u64,
     hash: u64,
     method_id: i64,
-    colour: u32,
-    slot: u32,
+    member: u64,
+    proto: *const crate::ObjectHeader,
 ) -> f64 {
-    if let Some(header) = heap_cell(recv)
-        && (*header).obj_type == crate::gc::GC_TYPE_CLOSURE
+    if let Some(value) = crate::object::shapes::coloured_intrinsic_member(
+        dir,
+        proto,
+        (member >> 32) as u32,
+        member as u32,
+    ) && inherits_function_members(dir, recv)
     {
-        let closure = raw(recv).cast::<crate::closure::ClosureHeader>();
-        let word = (*closure).shape_id.0;
-        if !perry_abi::is_function_differs_word(word)
-            && let Some(record) = crate::object::shapes::shape_record_of_function_receiver(word)
-            && record.object_kind().is_function_layout()
-            && record.proto_id() == crate::closure::shape::INTRINSIC_SERIAL_FUNCTION
-            && record.proves_no_function_method_keys()
-        {
-            let proto = crate::agent_ptrs::intrinsic_proto(BuiltinProto::Function as usize);
-            if let Some(value) =
-                crate::object::shapes::coloured_intrinsic_member(dir, proto, colour, slot)
-            {
-                return value;
-            }
-        }
+        return value;
     }
     super::js_bm_lookup(dir, recv, key_bits, hash, method_id, super::FAMILY_FUNCTION)
+}
+
+/// Is `recv` a function whose shape (in `dir`) is a function layout whose
+/// `[[Prototype]]` is %Function.prototype% and which has no own key of
+/// `Function.prototype`'s methods?
+#[inline(always)]
+unsafe fn inherits_function_members(dir: *const u8, recv: f64) -> bool {
+    let Some(header) = heap_cell(recv) else {
+        return false;
+    };
+    if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE {
+        return false;
+    }
+    let word = (*raw(recv).cast::<crate::closure::ClosureHeader>())
+        .shape_id
+        .0;
+    !perry_abi::is_function_differs_word(word)
+        && crate::object::shapes::function_receiver_record_in(dir, word).is_some_and(|record| {
+            record.object_kind().is_function_layout()
+                && record.proto_id() == crate::closure::shape::INTRINSIC_SERIAL_FUNCTION
+                && record.proves_no_function_method_keys()
+        })
 }
 
 /// Does function `closure` inherit `name` from `Function.prototype`, directly
