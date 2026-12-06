@@ -482,6 +482,9 @@ pub struct Gen<'a> {
     /// Guards narrow locals by presence: a truthy or non-nullish test
     /// filters out `null`/`undefined` (`FactsConfig::no_guard_presence`).
     pub guard_presence: bool,
+    /// Rule ALIAS-GUARD: the `(v, x)` pairs of `let v = x` right before
+    /// the early-exit guard being narrowed (`narrow::guard_aliases`).
+    pub(crate) guard_aliases: Vec<(u32, u32)>,
     /// A name-keyed fold (`Expr::WeakRefDeref`, the FinalizationRegistry
     /// pair) is also the ordinary method call its helper makes on a
     /// receiver of another kind (`reach::name_folds`).
@@ -950,6 +953,7 @@ impl<'a> Gen<'a> {
             push_fill_new: None,
             guard_ranges: true,
             guard_presence: true,
+            guard_aliases: Vec::new(),
             name_folds: true,
             leaving_writes: true,
             zs_ok: false,

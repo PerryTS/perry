@@ -52,6 +52,11 @@ impl<'a> Gen<'a> {
             self.stmt(fx, &ss[i]);
             pushed += self.narrow_assigned(fx, &ss[i]);
             pushed += self.def_assign_end(fx, &ss[i], da);
+            // Rule ASSERT-CALL: a call of an asserting function narrows its
+            // local arguments for what follows (`narrow_asserts`).
+            if let Stmt::Expr(e) = &ss[i] {
+                pushed += self.narrow_asserts(fx, e);
+            }
             // An `if` whose one branch always leaves: what follows runs
             // under the other outcome of its test (`narrow_guard`).
             if let Stmt::If {
@@ -61,11 +66,15 @@ impl<'a> Gen<'a> {
             } = &ss[i]
             {
                 let else_exits = else_branch.as_deref().is_some_and(narrow::always_exits);
+                // Rule ALIAS-GUARD: what the test implies of `v` it implies
+                // of `x` for a `let v = x` right before it.
+                self.guard_aliases = narrow::guard_aliases(ss, i);
                 if narrow::always_exits(then_branch) && !else_exits {
                     pushed += self.narrow_guard(fx, condition, false);
                 } else if else_exits && !narrow::always_exits(then_branch) {
                     pushed += self.narrow_guard(fx, condition, true);
                 }
+                self.guard_aliases.clear();
             }
             i += 1;
         }
