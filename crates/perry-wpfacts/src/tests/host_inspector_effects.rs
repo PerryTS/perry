@@ -38,7 +38,7 @@ fn cjs_default_reads_the_declared_module_object() {
     assert!(
         !q.top
             && !q.receivers.is_empty()
-            && q.receivers
+            && objects_of(&q.receivers)
                 .iter()
                 .all(|r| r.contains("node:inspector.Session")),
         "{:?}\n{}",

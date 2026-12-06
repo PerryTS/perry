@@ -131,7 +131,7 @@ fn buffer_and_data_view_instances_read_their_own_prototype_members() {
         format!("{AB}.grow"),
     ] {
         let r = receivers_of("", &v);
-        if r.iter().any(|t| t != "t.ts:Svc") {
+        if objects_of(&r).iter().any(|t| t != "t.ts:Svc") {
             wrong.push(format!("{v}: want only t.ts:Svc, got {r:?}"));
         }
     }

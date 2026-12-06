@@ -501,16 +501,47 @@ fn mark_foreign(hir: &mut perry_hir::Module, relative: bool) {
     }
 }
 
-/// The object receivers of a read: `recv` tokens without the
-/// `undefined (TypeError)` arm. A read under a key the model cannot show
-/// present may read `undefined` (ECMA-262 10.1.8.1 OrdinaryGet: an absent
-/// key reads `undefined`; the model is flow-insensitive), and the member
-/// read on it throws: tests that pin the objects a read sees allow that arm.
+/// The receivers of a read that are program values: `recv` tokens without
+/// the TypeError arm (`undefined (TypeError)`, `null (TypeError)`, with or
+/// without the `primitive:` prefix). A member read on `undefined` or `null`
+/// throws (ECMA-262 13.3.2.1 / 7.1.18 RequireObjectCoercible), so the model
+/// adds that arm wherever the receiver may be nullish (a read under a key the
+/// model cannot show present may read `undefined`: 10.1.8.1 OrdinaryGet).
+/// Tests that pin the program values a read sees drop it here; the arm
+/// itself is pinned by `member_read_keeps_the_typeerror_arm`.
 fn objects_of(v: &[String]) -> Vec<String> {
     v.iter()
-        .filter(|r| r.as_str() != "undefined (TypeError)")
+        .filter(|r| !r.ends_with("(TypeError)"))
         .cloned()
         .collect()
+}
+
+/// The TypeError arm stays in the result set where the receiver may be
+/// `undefined` or `null`: the read throws there (ECMA-262 13.3.2.1).
+#[test]
+fn member_read_keeps_the_typeerror_arm() {
+    let pf = facts(
+        r#"
+        class A { p = 1; }
+        function get(o: any) { return o.p; }
+        console.log(get(new A()), get(undefined), get(null));
+        "#,
+    );
+    let all: Vec<String> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "p" && !s.is_call)
+        .flat_map(|s| s.receivers.clone())
+        .collect();
+    assert!(
+        all.iter().any(|r| r.ends_with("undefined (TypeError)")),
+        "{all:?}"
+    );
+    assert!(
+        all.iter().any(|r| r.ends_with("null (TypeError)")),
+        "{all:?}"
+    );
+    assert_eq!(objects_of(&all), vec!["t.ts:A".to_string()], "{all:?}");
 }
 
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {

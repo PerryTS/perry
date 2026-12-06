@@ -20,7 +20,7 @@ fn holds(pf: &ProgramFacts, key: &str, want: &[&str]) {
     for s in sites(pf, key) {
         let mut w: Vec<String> = want.iter().map(|x| format!("t.ts:{x}")).collect();
         w.sort();
-        let mut got = s.receivers.clone();
+        let mut got = objects_of(&s.receivers);
         got.sort();
         assert!(
             !s.top && got == w,

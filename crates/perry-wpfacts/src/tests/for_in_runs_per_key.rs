@@ -32,8 +32,8 @@ fn read_classes(pf: &ProgramFacts, key: &str) -> Vec<String> {
         .sites
         .iter()
         .filter(|s| s.key == key && !s.is_call)
-        .flat_map(|s| s.receivers.iter())
-        .map(|r| r.rsplit(':').next().unwrap_or(r).to_string())
+        .flat_map(|s| objects_of(&s.receivers))
+        .map(|r| r.rsplit(':').next().unwrap_or(&r).to_string())
         .collect();
     v.sort();
     v.dedup();
