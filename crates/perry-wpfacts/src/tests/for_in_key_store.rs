@@ -239,3 +239,41 @@ fn for_in_same_key_copy_keeps_unknown_keys() {
     assert!(k.objs.iter().any(|o| o.ends_with(":K")), "unknown-key value lost: {k:?}");
     assert!(k.top, "unknown code's object under a name: {k:?}");
 }
+
+/// FORIN-HEADKEY: a head that assigns a `var` declared elsewhere
+/// (`for (k in …)`, react's createElement) binds the iteration's key before
+/// the body (ECMA-262 14.7.5.7 PutValue), and a comma subject is its last
+/// operand (13.16.1): the copies are per key of the head's value, not every
+/// value of the re-assigned local `n` (a Number's chain) under every key.
+#[test]
+fn for_in_head_assign_copy_keeps_each_key() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class Q { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         function make(type: any, config: any): any {
+           var k: any, props: any = {}, key: any = null;
+           if (null != config)
+             for (k in (void 0 !== config.key && (key = \"\" + config.key), config))
+               \"key\" !== k && (props[k] = config[k]);
+           var n: any = arguments.length - 2;
+           if (1 === n) props.children = key;
+           if (type && type.defaultProps)
+             for (k in ((n = type.defaultProps), n)) void 0 === props[k] && (props[k] = n[k]);
+           return props;
+         }
+         function T() {}
+         (T as any).defaultProps = { color: new K() };
+         const p = make(T, { label: [1], key: \"x\" });
+         const r = new R(p.color);
+         const q = new Q(p.label);
+         console.log(r.v, q.v);",
+    );
+    let r = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(!r.top, "{r:?}");
+    assert!(r.objs.iter().any(|o| o.ends_with(":K")), "p.color lost K: {r:?}");
+    assert_eq!(r.objs.len(), 1, "p.color took another key's value or a Number member: {r:?}");
+    assert_eq!((r.funcs, r.builtin_objs), (0, 0), "p.color holds a Number's chain members: {r:?}");
+    let q = field(tmpl(&pf, "Q"), "v").kind.clone();
+    assert!(!q.objs.iter().any(|o| o.ends_with(":K")), "p.label took color's value: {q:?}");
+}

@@ -375,7 +375,13 @@ impl<'a> Gen<'a> {
                         self.keys_generic.insert((fx.module, *id), g);
                     }
                 }
-                if let Some(perry_hir::Expr::LocalGet(src)) = init {
+                // `__forin_obj = (e1, …, s)` copies `s` too: a comma
+                // expression's value is its last operand's (ECMA-262 13.16.1).
+                let copied = match init {
+                    Some(perry_hir::Expr::Sequence(es)) if name.starts_with("__forin_obj_") => es.last(),
+                    i => i.as_ref(),
+                };
+                if let Some(perry_hir::Expr::LocalGet(src)) = copied {
                     self.local_copies.insert((fx.module, *id), *src);
                 }
                 if name.starts_with("__forin_obj_") {
