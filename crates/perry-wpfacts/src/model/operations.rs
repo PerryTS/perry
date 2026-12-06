@@ -2386,13 +2386,25 @@ impl Model {
         let t = self.tok(TokKind::Obj(tm, NO_CTX));
         for k in ["message", "stack", "name"] {
             let a = self.atom(k);
-            let f = self.field(t, a);
+            let f = self.error_birth_field(t, a);
             self.add_prim(f, prim::STR);
         }
         let fa = self.field_any(t);
         self.add_prim(fa, prim::ALL);
         self.runtime_err = Some(t);
         t
+    }
+
+    /// Field `a` of Error `t` as its birth makes it: under rule ENUM-ERROR
+    /// (`builtins::enum_error`) a non-enumerable own property (`message`,
+    /// `cause`, `errors`: CreateNonEnumerableDataPropertyOrThrow, ECMA-262
+    /// 20.5.1.1, 20.5.8.1, 20.5.7.1.1; Node's `stack`), not an enumerable
+    /// key a for-in visits (`Node::enum_key`).
+    pub(crate) fn error_birth_field(&mut self, t: Tok, a: Atom) -> NodeId {
+        match crate::builtins::enum_error() {
+            true => self.field_r(t, a),
+            false => self.field(t, a),
+        }
     }
 
     /// R-CEOWN: the own properties a runtime producer gives a core error

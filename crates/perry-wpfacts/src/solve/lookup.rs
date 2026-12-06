@@ -730,7 +730,7 @@ impl Model {
     pub(crate) fn enum_free(&self, t: Tok) -> bool {
         match &self.toks[t as usize] {
             TokKind::Builtin(ns) => builtins::enum_free_ns(*ns),
-            TokKind::NativeProto(_, ns) => ns.is_some_and(builtins::enum_free_ns),
+            TokKind::NativeProto(_, ns) => ns.is_some_and(builtins::enum_free_proto_ns),
             TokKind::BuiltinFn(crate::model::Native::Member { identity, .. }) => {
                 builtins::enum_free_fn(identity)
             }

@@ -143,7 +143,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                     let elems = m.field_any(arr);
                     m.edge(vals, elems);
                     let errors = m.atom("errors");
-                    let f = m.field(e, errors);
+                    let f = m.error_birth_field(e, errors);
                     m.add_tok(f, arr);
                 }
                 2
@@ -152,7 +152,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             };
             if let Some(o) = arg(m, call, options) {
                 let ca = m.atom("cause");
-                let f = m.field(e, ca);
+                let f = m.error_birth_field(e, ca);
                 m.cons(
                     o,
                     Cons::Load {

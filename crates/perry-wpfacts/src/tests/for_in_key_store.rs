@@ -319,3 +319,48 @@ fn for_in_narrowed_subject_copy_reads_enumerable_keys() {
     assert_eq!(r.objs.len(), 1, "a copy took another value: {r:?}");
     assert_eq!((r.funcs, r.builtin_objs), (0, 0), "a primitive subject copied its prototype members: {r:?}");
 }
+
+/// Rule ENUM-ERROR: a for-in copy over an Error (a language one, one the
+/// program gave `code`, one with a `cause`, the core error a failed
+/// `JSON.parse` throws) reads only its enumerable keys: what the program
+/// created on it (`code`) and the host keys of the core error, never the
+/// non-enumerable `message`, `stack`, `cause`, nor a member of its
+/// prototype chain (the Error constructors, `Error.prototype.toString`,
+/// the `Object.prototype` methods), through the plain subject (ENUM1) and
+/// the narrowed one (FORIN-SAMEKEY-ENUM) alike.
+#[test]
+fn for_in_error_subject_copy_reads_enumerable_keys() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         class C { y = 2; }
+         function resolve(T: any, base: any): any {
+           var np: any = base, p: any;
+           if ((T = T.defaultProps)) {
+             np = {};
+             for (p in T) void 0 === np[p] && (np[p] = T[p]);
+           }
+           return np;
+         }
+         function copy(S: any): any { const d: any = {}; for (const k in S) d[k] = S[k]; return d; }
+         const e1: any = new Error(\"m\");
+         const e2: any = new TypeError(\"t\");
+         e2.code = new K();
+         const e3: any = new Error(\"c\", { cause: new C() });
+         let e4: any = null;
+         try { JSON.parse(String(Math.random())); } catch (e) { e4 = e; }
+         function A() {}
+         function B() {}
+         (A as any).defaultProps = e2;
+         (B as any).defaultProps = e4;
+         const xs = [copy(e1), copy(e2), copy(e3), copy(e4), resolve(A, {}), resolve(B, {})];
+         for (const x of xs) for (const k in x) console.log(new R(x[k]).v);",
+    );
+    let r = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(!r.top, "{r:?}");
+    assert!(r.objs.iter().any(|o| o.ends_with(":K")), "lost K: {r:?}");
+    assert_eq!(r.objs.len(), 1, "a copy took a non-enumerable value (cause): {r:?}");
+    // The one builtin object is the core error's `requireStack` array
+    // (R-CEOWN), an enumerable own key of a failed require's error in Node.
+    assert_eq!((r.funcs, r.builtin_objs), (0, 1), "an Error subject copied its chain's members: {r:?}");
+}

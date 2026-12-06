@@ -84,7 +84,7 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
         m.edge(thrown, efa);
         m.edge(item_rej, efa);
         let ea = m.atom("errors");
-        let f = m.field(e, ea);
+        let f = m.error_birth_field(e, ea);
         m.add_tok(f, errs);
         m.add_tok(thrown, e);
         let r = promise_reason(m, p);

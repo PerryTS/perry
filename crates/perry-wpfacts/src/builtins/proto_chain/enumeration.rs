@@ -167,13 +167,54 @@ pub(crate) fn ordinary_box(m: &Model, t: Tok) -> bool {
 /// for-in over it visits only keys the program wrote on it or its chain
 /// (perry-runtime `js_for_in_keys_value`: a Date's or RegExp's enumerable
 /// expandos), so `o[k]` of that for-in reads no builtin member. Not an
-/// iterator, an Error (the V8 `stack` own property), a typed array (its
+/// iterator, an Error (except under ENUM-ERROR below), a typed array (its
 /// indices are enumerable) or a host object.
+///
+/// Rule ENUM-ERROR: an Error born at a site the model owns (not a
+/// stand-in, `site: u32::MAX`) too. Its built-in own properties are not
+/// enumerable: `message`, `cause` and an AggregateError's `errors` are made
+/// by CreateNonEnumerableDataPropertyOrThrow (ECMA-262 20.5.1.1 step 3.c,
+/// 20.5.8.1, 20.5.7.1.1), Node's `stack` is a non-enumerable own data
+/// property, a `[[Set]]` of an existing one keeps its attributes
+/// (10.1.9.2), and the members of `Error.prototype` and the NativeError
+/// prototypes are non-enumerable (20.5.3, 20.5.6.3, clause 18). Its
+/// enumerable own keys are those the program created, and for the core
+/// error (`Model::runtime_error`) the host keys the runtime writes
+/// (`code`, `errno`, `syscall`, `path`: its any-key field; `requireStack`:
+/// R-CEOWN), all fields the enumerable read sees. Not the `Error`
+/// constructor (`Error.stackTraceLimit` is enumerable in Node).
+/// `PERRY_FACTS_ENUM_ERROR=0` turns it off.
 pub(crate) fn enum_free_instance(m: &Model, t: Tok) -> bool {
     matches!(m.toks[t as usize], TokKind::Obj(tm, _)
-        if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, .. }
-            if matches!(members::bobj_family(what), Family::Collection | Family::Promise)
-                || matches!(what, "RegExp" | "Date")))
+        if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, site, .. }
+            if match members::bobj_family(what) {
+                Family::Collection | Family::Promise => true,
+                _ if matches!(what, "RegExp" | "Date") => true,
+                Family::Error => site != u32::MAX && enum_error(),
+                _ => false,
+            }))
+}
+
+/// ENUM1: the intrinsic prototype of namespace `ns` holds no enumerable
+/// built-in property: that of an `enum_free_ns` namespace, and under rule
+/// ENUM-ERROR `Error.prototype`, the NativeError prototypes and
+/// `AggregateError.prototype` (ECMA-262 20.5.3, 20.5.6.3, 20.5.7.3: their
+/// `constructor`, `name`, `message` and `toString` are non-enumerable,
+/// clause 18; Node adds none). Not their constructors (`enum_free_ns`):
+/// `Error.stackTraceLimit` is enumerable in Node.
+pub(crate) fn enum_free_proto_ns(ns: BuiltinNs) -> bool {
+    enum_free_ns(ns)
+        || matches!(
+            ns,
+            BuiltinNs::Error | BuiltinNs::NativeError(_) | BuiltinNs::AggregateError
+        ) && enum_error()
+}
+
+/// Rule ENUM-ERROR is on (`enum_free_instance`): an Error's built-in own
+/// properties are born non-enumerable (`Model::error_birth_field`).
+pub(crate) fn enum_error() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PERRY_FACTS_ENUM_ERROR").is_none_or(|v| v != "0"))
 }
 
 /// SKINROOT7: a built-in instance on a chain an enumerable-key read walks
@@ -189,9 +230,9 @@ pub(crate) fn enum_free_instance(m: &Model, t: Tok) -> bool {
 ///   (10.4.5.1 [[GetOwnProperty]]: {[[Enumerable]]: true}, a Number or
 ///   BigInt, 10.4.5.15 TypedArrayGetElement), nothing else (23.2.5.1);
 /// - the `enum_free_instance` kinds (Map, Set, WeakMap, WeakSet, Promise,
-///   Date, RegExp).
+///   Date, RegExp, an Error under ENUM-ERROR).
 /// Not a host `Buffer` (Node's `Buffer.prototype` members are enumerable),
-/// not an Error, not a marker (it stands for a caller's value). A prototype
+/// not a marker (it stands for a caller's value). A prototype
 /// the program gave the instance is the next link (`proto_node`); a
 /// program-made member of the built-in prototype is `enum_top_written`.
 pub(crate) fn enum_free_link_obj(m: &Model, t: Tok) -> bool {

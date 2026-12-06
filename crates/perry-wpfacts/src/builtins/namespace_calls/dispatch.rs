@@ -166,7 +166,7 @@ pub(in crate::builtins) fn error_tok(m: &mut Model, call: CallId) -> Tok {
     let e = site_tmpl(m, call, "Error");
     for k in ["message", "stack", "name"] {
         let a = m.atom(k);
-        let f = m.field(e, a);
+        let f = m.error_birth_field(e, a);
         m.add_prim(f, prim::STR);
     }
     e
