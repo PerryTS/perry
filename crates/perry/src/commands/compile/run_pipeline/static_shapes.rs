@@ -107,6 +107,7 @@ pub(super) fn assign<'a>(
     >,
     program_step: &impl Fn(&str, Option<Instant>),
     static_shape_started: Instant,
+    dynamic_layouts: bool,
 ) -> Result<StaticShapes<'a>> {
     let descriptor_inputs = std::sync::Mutex::new(Vec::new());
     let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
@@ -144,29 +145,56 @@ pub(super) fn assign<'a>(
         })
         .map_err(|error| anyhow!(error))?;
     program_step("births pre-pass", Some(static_shape_started));
-    let static_shape_ids = perry_codegen::assign_static_shape_ids(
-        module_births
-            .iter()
-            .flat_map(|(_, b)| b.iter().map(|m| &m.shape))
-            .chain(
-                exported_object_literals
-                    .values()
-                    .filter_map(|c| c.final_shape.as_ref()),
-            ),
-    );
+    // A dynamic-layout native image owns no static identities or rows: its
+    // births take the runtime's dynamic publication, and its layout image is
+    // the runtime catalog alone, so it can share an agent with the image that
+    // owns the program rows.
+    let static_shape_ids = if dynamic_layouts {
+        HashMap::new()
+    } else {
+        perry_codegen::assign_static_shape_ids(
+            module_births
+                .iter()
+                .flat_map(|(_, b)| b.iter().map(|m| &m.shape))
+                .chain(
+                    exported_object_literals
+                        .values()
+                        .filter_map(|c| c.final_shape.as_ref()),
+                ),
+        )
+    };
     let mut ordinal_inputs = descriptor_inputs.into_inner().unwrap();
+    if dynamic_layouts && !ordinal_inputs.is_empty() {
+        let names: Vec<String> = ordinal_inputs
+            .iter()
+            .take(40)
+            .map(|input| match &input.key {
+                perry_codegen::layout_ordinals::LayoutKey::Descriptor { symbol, .. } => {
+                    symbol.clone()
+                }
+                _ => "<identity>".to_string(),
+            })
+            .collect();
+        return Err(anyhow!(
+            "--native-dynamic-layouts: this image still emits {} static layout descriptor(s): {}",
+            ordinal_inputs.len(),
+            names.join(", ")
+        ));
+    }
     ordinal_inputs.extend(
         static_shape_ids
             .iter()
             .map(|(shape, id)| perry_codegen::layout_ordinals::identity_input(shape, *id)),
     );
-    let program_layout_ordinals = std::sync::Arc::new(
-        perry_codegen::ProgramLayoutOrdinals::assign(
+    let program_layout_ordinals = std::sync::Arc::new({
+        let mut plan = perry_codegen::ProgramLayoutOrdinals::assign(
             perry_codegen::layout_ordinals::native_inputs(),
             ordinal_inputs,
         )
-        .map_err(|error| anyhow!(error))?,
-    );
+        .map_err(|error| anyhow!(error))?;
+        plan.dynamic_layouts = dynamic_layouts;
+        plan
+    });
     // Completed guard facts stay separate from class allocation suppliers.
     // Include a foreign class's final content in an importer's cache inputs,
     // so warm guards cannot retain an older body/rep/id assignment.

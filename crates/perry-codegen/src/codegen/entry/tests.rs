@@ -887,3 +887,34 @@ fn tla_program_emits_record_owned_dependency_visitor_in_source_order() {
     assert!(ir.contains("call void @js_async_module_entry"));
     assert!(ir.contains("internal global [16 x i64] zeroinitializer"));
 }
+
+/// `--native-worker-image`: a browser Script compiled with the Worker program
+/// lowering keeps the host's `perry_module_eval_v2` entry ABI, while its
+/// module state (literal guard, string pools) is per agent, so several
+/// instances run on several host threads at once. Any other browser image
+/// with Worker lowering is still refused.
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_worker_image_is_a_browser_script_with_agent_local_state() {
+    let mut module = empty_module();
+    module.name = "perry_worker_0123456789abcdef.js".to_string();
+    module.browser_code_type = Some(perry_hir::BrowserCodeType::Script);
+    let mut opts = entry_opts("staticlib");
+    opts.program_has_worker = true;
+    let ir = String::from_utf8(compile_module(&module, opts).expect("worker image compiles"))
+        .expect("LLVM IR should be UTF-8");
+    assert!(ir.contains("define double @perry_module_eval_v2("), "{ir}");
+    assert!(
+        ir.lines().any(|line| line.starts_with("@__perry_literals_ready_")
+            && line.contains("thread_local global")),
+        "literal preparation must be agent-local:\n{ir}"
+    );
+    assert!(!ir.contains("call void @js_worker_threads_register_entry"));
+
+    let mut module_goal = empty_module();
+    module_goal.browser_code_type = Some(perry_hir::BrowserCodeType::Module);
+    let mut opts = entry_opts("staticlib");
+    opts.program_has_worker = true;
+    let error = compile_module(&module_goal, opts).expect_err("a worker browser Module is refused");
+    assert!(format!("{error:#}").contains("worker/top-level-await/dynamic-import"), "{error:#}");
+}
