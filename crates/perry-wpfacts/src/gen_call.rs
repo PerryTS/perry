@@ -1136,7 +1136,18 @@ impl<'a> Gen<'a> {
                     Key::Any(_) => arg(1).map(|k| self.prop_key_of.get(&k).copied().unwrap_or(k)),
                 };
                 if let Some(k) = key_node {
-                    let site = self.store_site(fx.module, fx.f, name.to_string(), birth_tm, birth_tm.is_some());
+                    // The member is defined (CreateDataPropertyOrThrow,
+                    // DefineMethodProperty: ECMA-262 13.2.5.5, 15.4.4), never
+                    // a [[Set]]: under `"__proto__"` it is an own property and
+                    // runs no setter (B.3.1 is the non-computed form only),
+                    // `Model::own_define_site`.
+                    let site = self.store_site(
+                        fx.module,
+                        fx.f,
+                        format!("define {name}"),
+                        birth_tm,
+                        birth_tm.is_some(),
+                    );
                     self.m.stores[site as usize].key_value = Some(k);
                     self.m.cons(
                         k,
