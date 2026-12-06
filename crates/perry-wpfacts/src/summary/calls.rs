@@ -355,6 +355,18 @@ impl Model {
     /// key 4), a finite set.
     #[track_caller]
     pub(crate) fn solver_call_raw(&mut self, by: CallId, mut cs: CallSite) -> CallId {
+        // SHARED-RET: later makers join a made call (`chain_join`,
+        // `solver_call_keyed_id`), and its result reaches each joiner's
+        // result over an edge out of its own. A maker's result node that is
+        // a sink (a protocol call's: the values go back to the runtime only)
+        // has no edge out, so it is not the shared call's result: the call
+        // gets a result node of its own, which reaches the maker's.
+        if self.nodes[cs.ret as usize].sink {
+            let ret = self.node_l("made-ret");
+            self.nodes[ret as usize].frame = self.nodes[cs.ret as usize].frame;
+            self.edge(ret, cs.ret);
+            cs.ret = ret;
+        }
         let id = self.calls.len() as CallId;
         let root = self.made_root.get(&by).copied().unwrap_or(by);
         if self.sum.ready && cs.site == id {

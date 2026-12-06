@@ -1718,6 +1718,7 @@ mod tokid_parent;
 mod vbuf_red;
 mod hubon_red;
 mod native_parent_program_class;
+mod sink_result;
 mod nparg_error_args;
 mod keyset_store;
 mod native_proto_member;
