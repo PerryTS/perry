@@ -110,7 +110,7 @@ pub enum MetaOp {
 
 /// FORIN-SAMEKEY: `D[k] = S[k]` in `for (k in S)` (`k` and `S` never
 /// written): the read `S[k]`'s key shape and whether it is the enumerable
-/// read (ENUM1).
+/// read (FORIN-SAMEKEY-ENUM: always, unless switched off).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SameKey {
     pub shape: KeyShapeId,
