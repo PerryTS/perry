@@ -382,6 +382,12 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
 /// or `SharedArrayBuffer` (its own prototype, then `Object.prototype`)? The
 /// realm declares those prototypes' string keys exactly and none of them an
 /// `@@iterator`; another symbol key is left undescribed.
+/// `PERRY_FACTS_OWNLESS=0`: rule OWNLESS-CHAIN off (`inherited_member_absent`).
+fn ownless_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_OWNLESS").as_deref() != Ok("0"))
+}
+
 /// Whether the chain of a RegExp, URL or URLSearchParams object lacks key
 /// `name`: the object's prototype (`RegExp.prototype`, `URL.prototype`,
 /// `URLSearchParams.prototype`) does not own it (`regexp_inherited`,
@@ -398,11 +404,24 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
 /// property (21.4.5), so the same holds for a member `Date.prototype` does
 /// not own (`date_inherited`; workbench reads a URI's `scheme` off a
 /// receiver set that holds a Date).
+///
+/// Rule OWNLESS-CHAIN: likewise an object of a kind the realm's constructor
+/// makes with no own property at all, only internal slots
+/// (`realm_born_without_own_props`: a WeakRef, ECMA-262 26.1.1.1, 26.1.4,
+/// whose target is `[[target]]`; a FinalizationRegistry, 26.2.1.1, 26.2.4; a
+/// Date, 21.4.2.1): its chain starts at the constructor's prototype
+/// (`members::ownless_inherited`), so a key that prototype's realm chain
+/// lacks (on-exit-leak-free's `ref.fn` on a WeakRef) is the program's own
+/// field or `undefined`, never an opaque builtin function.
+/// `PERRY_FACTS_OWNLESS=0`: off.
 fn inherited_member_absent(what: Option<&str>, name: &str) -> bool {
     let inherited = match what {
         Some("RegExp") => members::regexp_inherited(name),
         Some(w @ ("URL" | "URLSearchParams")) => members::url_inherited(w, name),
         Some("Date") => members::date_inherited(name),
+        Some(w) if ownless_on() && realm_born_without_own_props(w) => {
+            members::ownless_inherited(w, name)
+        }
         _ => None,
     };
     inherited.is_some_and(|p| {
