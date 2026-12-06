@@ -1091,6 +1091,13 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
             return;
         }
     }
+    // STDOUT-CHAIN: a key the two layouts of `process.stdout` /
+    // `process.stderr` do not hold alike reads each layout's value.
+    if let Some((entry, layouts)) = members::stdio_layouts(ns, &name) {
+        if members::ns_member(ns, &name).is_none() {
+            return stdio_union_load(m, t, entry, layouts, a, &name, dst);
+        }
+    }
     if !m.unit_mode {
         if let Some(n) = namespace_native(m, t, ns, &name) {
             if opaque_written(m, t, a, NativeMiss::Load(dst)) {
@@ -1151,10 +1158,62 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
         None => m.add_prim(dst, prim::UNDEF),
     }
     // Absent on the namespace and on its chain: a key the program writes
-    // onto a builtin prototype is a member of the chain then.
-    if mem.is_none() && !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst))
+    // onto a builtin prototype is a member of the chain then. A stdio
+    // stream's chain is also its TTY layout's (`members::stdio_layouts`).
+    let holder = members::stdio_layouts(ns, &name).map(|_| members::TTY_WRITE_PROTO);
+    if mem.is_none()
+        && !locked_chain_read(m, t, a)
+        && !super::intrinsic_miss_on(m, holder, a, NativeMiss::Load(dst))
     {
         opaque_member(m, dst);
+    }
+}
+
+/// STDOUT-CHAIN: [[Get]] of key `a` on `process.stdout` / `process.stderr`
+/// where its two layouts (`members::stdio_layouts`) differ: each layout's
+/// value. A layout without the key gives `undefined` (ECMA-262 10.1.8.1);
+/// a key the realm declares on it or its chain reads that declaration
+/// (`hostval_member`); an own primitive of the TTY layout reads its kind.
+/// A write of the key onto the stream, or onto a prototype of the chain,
+/// makes the read opaque.
+fn stdio_union_load(
+    m: &mut Model,
+    t: Tok,
+    entry: &'static str,
+    layouts: [members::StdioHas; 2],
+    a: Atom,
+    name: &str,
+    dst: NodeId,
+) {
+    if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+        return opaque_member(m, dst);
+    }
+    for (start, has) in [entry, members::TTY_WRITE_PROTO].into_iter().zip(layouts) {
+        let holder = (start == members::TTY_WRITE_PROTO).then_some(start);
+        match has {
+            members::StdioHas::Absent => m.add_prim(dst, prim::UNDEF),
+            members::StdioHas::TtyOwn(Mem::Prim(p)) => m.add_prim(dst, p),
+            members::StdioHas::TtyOwn(_) => {
+                let f = builtin_fn(m, "TTY stdio stream own method");
+                m.add_tok(dst, f);
+            }
+            members::StdioHas::Realm(..) => {
+                let e = members::realm_entry(start).expect("declared layout");
+                if !hostval_member(m, t, e, a, name, false, dst) {
+                    anyfall("undeclared stdio stream member value", &start, &name);
+                    undescribed_member(m, dst);
+                }
+            }
+            members::StdioHas::Undescribed => {
+                anyfall("undeclared stdio stream prototype", &start, &name);
+                undescribed_member(m, dst);
+            }
+        }
+        if !matches!(has, members::StdioHas::TtyOwn(_))
+            && !super::intrinsic_miss_on(m, holder, a, NativeMiss::Load(dst))
+        {
+            opaque_member(m, dst);
+        }
     }
 }
 

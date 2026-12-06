@@ -1507,7 +1507,123 @@ pub(super) fn global_runtime_reads(name: &str) -> bool {
 /// for a namespace object (`Math`, `JSON`, `Reflect`). Outer `None`: the
 /// namespace is not described (every name may be a member).
 pub(super) fn ns_member(ns: BuiltinNs, name: &str) -> Option<Option<Mem>> {
+    if let Some(described) = stdio_member(ns, name) {
+        return described;
+    }
     described_member(ns_statics(ns), name)
+}
+
+/// STDOUT-CHAIN switch: `PERRY_FACTS_STDOUTCHAIN=0` turns the two-layout
+/// description of `process.stdout` / `process.stderr` off (their listed
+/// own members on an undescribed chain, as before).
+pub(crate) fn stdout_chain() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_STDOUTCHAIN").as_deref() != Ok("0"))
+}
+
+/// The own members of the TTY layout of `process.stdout` / `process.stderr`
+/// (os_process_streams_build.rs `build_stream_object_with_write`, class
+/// `CLASS_ID_TTY_WRITE_STREAM`: its key list, then `columns` and `rows`,
+/// which `tty::refresh_write_stream_size` sets by name). The realm declares
+/// this layout's chain (`TTY_WRITE_PROTO`), not its birth.
+const TTY_WRITE_OWN: &[(&str, Mem)] = &[
+    ("addListener", FN),
+    ("columns", N),
+    ("emit", FN),
+    ("fd", N),
+    ("off", FN),
+    ("on", FN),
+    ("once", FN),
+    ("removeAllListeners", FN),
+    ("removeListener", FN),
+    ("rows", N),
+    ("writable", Mem::Prim(prim::BOOL)),
+    ("write", FN),
+    ("writableHighWaterMark", N),
+    ("writableLength", N),
+    ("writableNeedDrain", Mem::Prim(prim::BOOL)),
+];
+
+/// The [[Prototype]] of the TTY layout (`tty::attach_tty_constructor_prototype`:
+/// the class prototype the realm declares as `node:tty.WriteStream.prototype`,
+/// extending `node:net.Socket.prototype`).
+pub(super) const TTY_WRITE_PROTO: &str = "node:tty.WriteStream.prototype";
+
+/// What one layout of a stdio write stream holds under a key.
+#[derive(Clone, Copy)]
+pub(super) enum StdioHas {
+    /// Neither an own key nor one of its declared chain: [[Get]] gives
+    /// `undefined` (ECMA-262 10.1.8.1 OrdinaryGet).
+    Absent,
+    /// The realm's declaration of the key on the stream itself or on the
+    /// prototype of its chain that holds it.
+    Realm(&'static RealmOwn, &'static RealmEntry),
+    /// An own member of the TTY layout.
+    TtyOwn(Mem),
+    /// A [[Prototype]] the realm names but does not declare.
+    Undescribed,
+}
+
+/// The key `name` on the realm declaration `start` and its declared chain.
+fn realm_layout_find(start: &str, name: &str) -> StdioHas {
+    let Some(mut at) = realm_entry(start) else {
+        return StdioHas::Undescribed;
+    };
+    loop {
+        if let Some(p) = at.own.iter().find(|p| realm_key_is(p, name)) {
+            return StdioHas::Realm(p, at);
+        }
+        match at.proto {
+            None => return StdioHas::Absent,
+            Some(next) => match realm_entry(next) {
+                Some(e) => at = e,
+                None => return StdioHas::Undescribed,
+            },
+        }
+    }
+}
+
+/// STDOUT-CHAIN: `process.stdout` / `process.stderr` is one of the two
+/// objects `build_stream_object_with_write` makes, chosen at run time by
+/// `tty::is_tty_fd`: the realm's `process.stdout` / `process.stderr` birth
+/// (its declared own keys, `Object.prototype`), or the TTY layout
+/// (`TTY_WRITE_OWN` on `TTY_WRITE_PROTO`'s declared chain). The realm name
+/// of the plain birth and what each layout holds under `name`; `None`: not a
+/// stdio write stream, or the rule is off.
+pub(super) fn stdio_layouts(ns: BuiltinNs, name: &str) -> Option<(&'static str, [StdioHas; 2])> {
+    let entry = match ns {
+        BuiltinNs::Stdout => "process.stdout",
+        BuiltinNs::Stderr => "process.stderr",
+        _ => return None,
+    };
+    if !stdout_chain() {
+        return None;
+    }
+    let plain = realm_layout_find(entry, name);
+    let tty = match find(TTY_WRITE_OWN, name) {
+        Some(mem) => StdioHas::TtyOwn(mem),
+        None => realm_layout_find(TTY_WRITE_PROTO, name),
+    };
+    Some((entry, [plain, tty]))
+}
+
+/// `ns_member` of a stdio write stream (`stdio_layouts`): absent from both
+/// layouts reads `undefined`; an own member of both of one kind, or one
+/// declaration both chains reach (`Object.prototype`'s), is that member. A
+/// key the layouts hold apart is no one member (`loads::ns_load` reads each
+/// layout's value).
+fn stdio_member(ns: BuiltinNs, name: &str) -> Option<Option<Option<Mem>>> {
+    let (entry, [plain, tty]) = stdio_layouts(ns, name)?;
+    Some(match (plain, tty) {
+        (StdioHas::Absent, StdioHas::Absent) => Some(None),
+        (StdioHas::Realm(p, holder), StdioHas::TtyOwn(mem))
+            if holder.name == entry && realm_mem(p) == Some(mem) =>
+        {
+            Some(Some(mem))
+        }
+        (StdioHas::Realm(p, _), StdioHas::Realm(q, _)) if std::ptr::eq(p, q) => realm_mem(p).map(Some),
+        _ => None,
+    })
 }
 
 /// Does the realm declare `name` on namespace `ns` (MATHB1)?
