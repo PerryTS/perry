@@ -1029,12 +1029,29 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
         return false;
     };
     let name = m.atoms[a as usize].as_str();
-    if !native_parent_summarized(native)
+    let iter = iterproto_on() && iterator_proto_name(native);
+    if !(native_parent_summarized(native) || iter)
         || name.starts_with(WK_PREFIX)
         || name == crate::STAR_KEY
         || native_proto_keys(native).contains(&name)
     {
         return false;
+    }
+    // Rule ITERPROTO-ABSENT: a builtin iterator prototype owns exactly the
+    // keys its realm declaration lists (the runtime installs no other and
+    // `seal_iterator_prototypes` seals it), so a key the declaration does
+    // not list is not on this link: [[Get]] goes on to its [[Prototype]]
+    // (10.1.8.1 OrdinaryGet; `%StringIteratorPrototype%` ->
+    // `%IteratorPrototype%` -> `Object.prototype`), which the chain walk
+    // reads as its own link.
+    if iter {
+        let (native, name) = (native.clone(), name.to_string());
+        let Some(holder) = m.declarations.named(&native, m) else {
+            return false;
+        };
+        if m.declarations.property(holder, &name, m).is_some() {
+            return false;
+        }
     }
     if native_written(m, np, a) {
         return answer_stored(m, np, a, miss);
@@ -2616,6 +2633,28 @@ pub fn global_field(m: &mut Model, g: Tok, a: Atom) -> NodeId {
 fn fnproto_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_FNPROTO").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_ITERPROTO=0`: rule ITERPROTO-ABSENT off (`native_method`).
+fn iterproto_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_ITERPROTO").as_deref() != Ok("0"))
+}
+
+/// A builtin sync iterator prototype: `%IteratorPrototype%` (ECMA-262
+/// 27.1.4) and the concrete ones whose [[Prototype]] it is (23.1.5.2,
+/// 24.1.5.2, 24.2.6.2, 22.1.5.1, 22.2.9.2), built and sealed together by
+/// perry-runtime `build_iterator_prototypes`.
+fn iterator_proto_name(n: &str) -> bool {
+    matches!(
+        n,
+        "%IteratorPrototype%"
+            | "%ArrayIteratorPrototype%"
+            | "%MapIteratorPrototype%"
+            | "%SetIteratorPrototype%"
+            | "%StringIteratorPrototype%"
+            | "%RegExpStringIteratorPrototype%"
+    )
 }
 
 /// `PERRY_FACTS_PSYM=0`: rule PSYM-ABSENT off (`native_method`).

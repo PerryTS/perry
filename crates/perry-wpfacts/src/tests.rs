@@ -187,6 +187,7 @@ mod url_fresh;
 mod atomics_rw_decl;
 mod stdout_chain;
 mod fnproto_absent;
+mod iterproto_absent;
 mod psym_absent;
 mod rx_match_all;
 mod str_regexp_create;
