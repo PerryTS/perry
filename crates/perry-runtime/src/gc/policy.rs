@@ -50,7 +50,7 @@ pub(in crate::gc) use external_side::{
 pub(crate) use external_side::{gc_note_external_side_alloc, gc_note_external_side_free};
 
 mod knobs;
-pub(in crate::gc) use knobs::gc_trace_enabled;
+pub(in crate::gc) use knobs::{gc_trace_enabled, gc_trace_known_off};
 #[cfg(test)]
 pub(crate) use knobs::moving_loop_polls_enabled_from_env;
 #[cfg(test)]

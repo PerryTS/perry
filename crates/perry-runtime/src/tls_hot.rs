@@ -464,10 +464,28 @@ pub(crate) mod darwin_tsd {
     }
 }
 
-/// Native-thread identity is the address of existing const TLS storage.
-/// Resolving it neither fills the hot pointers nor adds a cached identity;
-/// arena mappings can use it during allocator initialization and teardown.
-#[cfg(target_os = "linux")]
+/// Native-thread identity is the thread pointer (`%fs:0` on x86_64,
+/// `tpidr_el0` on AArch64): distinct for every live thread, set before the
+/// thread runs any code, and read by one instruction. Resolving it neither
+/// fills the hot pointers nor adds a cached identity; arena mappings can use
+/// it during allocator initialization and teardown. The write barrier's
+/// owner test reads it on its hit path, which must stay a leaf: the address
+/// of a `thread_local!` is a general-dynamic TLS access there, a call to the
+/// register allocator even where the link relaxes it.
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline(always)]
+pub(crate) fn thread_identity() -> usize {
+    unsafe extern "llvm-intrinsic" {
+        #[link_name = "llvm.thread.pointer.p0"]
+        fn llvm_thread_pointer() -> *const u8;
+    }
+    // SAFETY: reads the thread-pointer register; no memory access.
+    unsafe { llvm_thread_pointer() as usize }
+}
+
+/// [`thread_identity`] where the thread pointer has no intrinsic lowering:
+/// the address of existing const TLS storage.
+#[cfg(all(target_os = "linux", not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
 #[inline(always)]
 pub(crate) fn thread_identity() -> usize {
     HOT.with(|cell| cell.get() as usize)
