@@ -497,8 +497,8 @@ impl Model {
     /// symbol it throws. A `Number`, `Boolean`, `Symbol` or `BigInt` method
     /// starts with `thisNumberValue(this)` (and the like), which throws on a
     /// foreign primitive: no callee, nothing escapes. So does each `RegExp`,
-    /// `Map`, `Set`, `WeakMap` and `WeakSet` member (rule PRIMBRAND,
-    /// `builtins::primitive_this_throws`). On any other family's
+    /// `Map`, `Set`, `WeakMap` and `WeakSet` member, and `Error.prototype.toString`
+    /// (rules PRIMBRAND, ERRSTR-PRIM, `builtins::primitive_this_throws`). On any other family's
     /// method (generic `ToObject(this)`) the primitive is an unknown
     /// callee's call.
     pub(super) fn native_this(&mut self, call: CallId, f: Tok, toks: Tokens<'_>, prim: u16) {
@@ -586,9 +586,10 @@ impl Model {
             }
             return;
         }
-        // Rule PRIMBRAND: a RegExp or collection member rejects a primitive
+        // Rules PRIMBRAND, ERRSTR-PRIM: a RegExp or collection member, and
+        // `Error.prototype.toString`, reject a primitive
         // `this` first (`builtins::primitive_this_throws`).
-        if builtins::primitive_this_throws(fam, what) {
+        if builtins::primitive_this_throws(fam, what, &name) {
             self.diagnostic_callee(call, f);
             return;
         }
