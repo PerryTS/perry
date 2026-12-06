@@ -93,11 +93,14 @@ case!(
     true,
     r#"Object.defineProperty(ta, "length", { value: "a" });"#
 );
-// (d) control: a replaced prototype answers its own `length`.
+// (d) control: a replaced prototype answers its own `length`. As in (c),
+// its value is the key `h.a` reads (`"a"`): `h[1n]` would store under "1"
+// (ECMA-262 7.1.19), which `h.a` never reads, so it showed nothing of the
+// read once the prototype change wrote no own field (SETPROTO-NOSEED).
 case!(
     typed_array_length_prototype_replaced,
     true,
-    r#"Object.setPrototypeOf(ta, { length: 1n });"#
+    r#"Object.setPrototypeOf(ta, { length: "a" });"#
 );
 // (e) a plain [[Set]] of `length` fails (no setter): still the Number.
 lock_case!(
