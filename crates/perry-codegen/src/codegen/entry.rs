@@ -151,6 +151,16 @@ pub(super) fn compile_module_entry(
     realm_reach: Option<&perry_hir::realm_reach::RealmReach>,
 ) -> Result<()> {
     let browser_eval = hir.browser_code_type.is_some();
+    // A native worker image (`--native-worker-image`) is the one browser image
+    // with per-agent module state: a browser Script entry with no dependency
+    // modules, started by its host once per worker agent through the browser
+    // entry, never Perry's worker entry ABI.
+    let native_worker_image = browser_eval
+        && llmod.program_has_worker
+        && hir.browser_code_type == Some(perry_hir::BrowserCodeType::Script)
+        && is_entry
+        && non_entry_module_prefixes.is_empty()
+        && crate::codegen::worker_entries().is_empty();
     if browser_eval {
         anyhow::ensure!(
             cfg!(feature = "native-frontend-host"),
@@ -164,7 +174,7 @@ pub(super) fn compile_module_entry(
         // runs inside the guarded initializer (worker, top-level await) and no
         // module is reached through a lazy `__init` (dynamic or deferred import).
         anyhow::ensure!(
-            !llmod.program_has_worker
+            (!llmod.program_has_worker || native_worker_image)
                 && !cross_module.program_has_tla
                 && !cross_module.is_dynamic_import_target
                 && cross_module.dynamic_import_path_to_prefix.is_empty()
@@ -191,7 +201,8 @@ pub(super) fn compile_module_entry(
     // A worker evaluates the program entry as a module on its own thread.
     // Share the ordinary initializer (including its per-thread guard and
     // dependency walk) with main instead of giving the entry a no-op stub.
-    let entry_in_init = is_entry && (llmod.program_has_worker || cross_module.program_has_tla);
+    let entry_in_init = is_entry
+        && ((llmod.program_has_worker && !native_worker_image) || cross_module.program_has_tla);
     // Image run (`PERRY_SNAP_IMAGE_RUN` set while compiling): a plain program
     // only; one with top-level await or a worker has no image.
     let snap_image = crate::stubs::snap_image_run() && !entry_in_init;
@@ -544,19 +555,30 @@ pub(super) fn compile_module_entry(
         } else {
             Vec::new()
         };
-        llmod.add_raw_global("@perry_static_seeds = external constant i8".to_string());
+        let dynamic_layouts = crate::layout_ordinals::current_plan().dynamic_layouts;
+        if dynamic_layouts {
+            // No seed unit: the image names the runtime's empty program table.
+            llmod.add_raw_global(format!(
+                "@{} = external constant i8",
+                perry_abi::EMPTY_PROGRAM_TABLE_SYMBOL
+            ));
+        } else {
+            llmod.add_raw_global("@perry_static_seeds = external constant i8".to_string());
+        }
         // A library image names its layout image with a stable external symbol
         // (`perry_program_layout_image_v1`): a host that initializes the runtime
         // before `perry_module_init` binds it with `js_gc_init_with_layouts`
-        // before any runtime state exists. An executable keeps it private.
-        let layout_image = if is_dylib {
+        // before any runtime state exists. An executable keeps it private, and
+        // so does a dynamic-layout image: it is catalog-only, the host binds
+        // the one application image that owns the program rows.
+        let layout_image = if is_dylib && !dynamic_layouts {
             "perry_program_layout_image_v1"
         } else {
             "perry_layout_image"
         };
         llmod.add_raw_global(format!(
             "@{layout_image} = {} constant {{ i32, i32, i32, i32, ptr }} {}, align 8",
-            if is_dylib { "" } else { "private" },
+            if is_dylib && !dynamic_layouts { "" } else { "private" },
             crate::layout_ordinals::current_plan().image_initializer()
         ));
         let layout_image_ref = format!("@{layout_image}");

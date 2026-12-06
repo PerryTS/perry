@@ -222,6 +222,21 @@ pub struct CompileArgs {
     /// Publish successful allocation and emitted-artifact SHA-256 receipt.
     #[arg(long)]
     pub native_class_id_receipt: Option<PathBuf>,
+    /// Native host libraries only: assign no static shape identities, so this
+    /// image owns no program layout rows and bakes only runtime-catalog words.
+    /// Several separately compiled images share one agent's dense layout rows;
+    /// at most one of them (the application module) may own program rows.
+    #[arg(long)]
+    pub native_dynamic_layouts: bool,
+    /// Native host libraries only: a precompiled Web Worker script. Every
+    /// agent (thread) that evaluates this image gets its own module state
+    /// (init guards, module globals, string pools), the lowering Perry uses
+    /// for programs with Workers; several instances of one worker script run
+    /// at once on different threads. Requires a browser Script with
+    /// `--native-dynamic-layouts` (the worker shares its agent's layout plan
+    /// with the page's application image).
+    #[arg(long)]
+    pub native_worker_image: bool,
 
     /// Bundle TypeScript extensions from directory.
     /// Scans subdirectories for package.json with openclaw.extensions entries

@@ -132,6 +132,12 @@ pub struct PerryLayoutImageV1 {
 // The program table is immutable program data every agent reads.
 unsafe impl Send for PerryLayoutImageV1 {}
 unsafe impl Sync for PerryLayoutImageV1 {}
+/// The runtime's exported [`PerryProgramTableV1::EMPTY`]: the program table an
+/// image without static identities names (an image compiled with dynamic
+/// layouts emits no seed unit, so several of them link into one executable
+/// next to the image that owns the program rows).
+pub const EMPTY_PROGRAM_TABLE_SYMBOL: &str = "perry_empty_program_table";
+
 impl PerryLayoutImageV1 {
     pub const RUNTIME: Self = Self {
         abi_version: LAYOUT_WORD_ABI_VERSION,

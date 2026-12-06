@@ -59,7 +59,10 @@ pub(super) fn analyze(
     // site at all). CommonJS and namespace constructors can lower to
     // NewDynamic instead, so any worker_threads use must count too. Programs
     // without worker_threads use keep process-wide globals.
-    let program_has_worker = ctx.uses_worker_threads
+    // A precompiled native Web Worker image runs once per worker agent, so its
+    // module state takes the same per-thread lowering as a Worker program.
+    let program_has_worker = args.native_worker_image
+        || ctx.uses_worker_threads
         || !ctx.worker_url_entries.is_empty()
         || ctx.native_modules.values().any(|hir_module| {
             let mut found = false;

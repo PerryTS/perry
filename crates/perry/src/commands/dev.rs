@@ -304,6 +304,8 @@ fn build_once(
         host_surface: Vec::new(),
         native_class_id_limit: None,
         native_class_id_receipt: None,
+        native_dynamic_layouts: false,
+        native_worker_image: false,
         bundle_extensions: None,
         embed: Vec::new(),
         sea: false,

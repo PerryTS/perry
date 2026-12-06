@@ -56,6 +56,11 @@ pub struct ProgramLayoutOrdinals {
     /// layout's facts: they name the native row and get no static row, so no
     /// image record with those facts is published in front of the seed.
     pub empty_ordinary: Vec<u32>,
+    /// `--native-dynamic-layouts`: a catalog-only image (a native host's
+    /// classic Script or worker image, run on an agent whose program image is
+    /// the application's) whose class layouts are published dynamically; not
+    /// an image build for [`image_plan_active`].
+    pub dynamic_layouts: bool,
 }
 
 impl ProgramLayoutOrdinals {
@@ -146,6 +151,7 @@ impl ProgramLayoutOrdinals {
             family_count,
             prototype_serial_end: perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL,
             empty_ordinary,
+            dynamic_layouts: false,
         })
     }
 
@@ -213,16 +219,28 @@ impl ProgramLayoutOrdinals {
         )
     }
 
-    /// The `PerryLayoutImageV1` initializer; `@perry_static_seeds` is the
-    /// program table of the static seed unit (`stubs::static_shape_seed_ll_with_plan`).
+    /// The `PerryLayoutImageV1` initializer; [`Self::seed_table`] is its
+    /// program table.
     pub fn image_initializer(&self) -> String {
         format!(
-            "{{ i32 {}, i32 {}, i32 {}, i32 {}, ptr @perry_static_seeds }}",
+            "{{ i32 {}, i32 {}, i32 {}, i32 {}, ptr {} }}",
             perry_abi::LAYOUT_WORD_ABI_VERSION,
             self.static_rows(),
             self.family_first,
             self.family_count,
+            self.seed_table(),
         )
+    }
+
+    /// What the image's `program` word names: the seed unit's table, or the
+    /// runtime's empty program table (`perry_abi::EMPTY_PROGRAM_TABLE_SYMBOL`)
+    /// for a dynamic-layout image, which emits no seed unit.
+    pub fn seed_table(&self) -> &'static str {
+        if self.dynamic_layouts {
+            "@perry_empty_program_table"
+        } else {
+            "@perry_static_seeds"
+        }
     }
 
     /// The program table's lazy span fields after `count`
@@ -277,6 +295,19 @@ mod tests {
             proto_kind: kind,
             role,
         }
+    }
+
+    /// A dynamic-layout image (a native host's classic script or worker image)
+    /// names no seed table, so it neither references nor defines the one
+    /// `perry_static_seeds` of the image that owns the program rows.
+    #[test]
+    fn only_a_row_owning_image_names_the_seed_table() {
+        let mut plan = ProgramLayoutOrdinals::assign(native_inputs(), Vec::new()).unwrap();
+        assert!(plan.image_initializer().ends_with(", ptr @perry_static_seeds }"));
+        plan.dynamic_layouts = true;
+        let image = plan.image_initializer();
+        assert!(image.ends_with(", ptr @perry_empty_program_table }"), "{image}");
+        assert!(!image.contains("perry_static_seeds"));
     }
 
     #[test]
@@ -520,11 +551,13 @@ pub(crate) fn collecting() -> bool {
 }
 /// An image build of this module: the whole-program ordinal plan is installed
 /// and this is not the births pre-pass. Compiled state of such a build that
-/// agents share may hold only static words.
+/// agents share may hold only static words. A `--native-dynamic-layouts`
+/// image is not one: its class layouts are published dynamically, as in a
+/// compile without a program plan.
 pub(crate) fn image_plan_active() -> bool {
     MODULE.with(|m| {
         let m = m.borrow();
-        !m.collecting && !m.plan.entries.is_empty()
+        !m.collecting && !m.plan.entries.is_empty() && !m.plan.dynamic_layouts
     })
 }
 pub(crate) fn current_plan() -> std::sync::Arc<ProgramLayoutOrdinals> {

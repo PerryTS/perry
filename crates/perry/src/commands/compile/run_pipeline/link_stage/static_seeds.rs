@@ -12,13 +12,25 @@ pub(super) fn write_object(
     program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
     target: &Option<String>,
     verbose: u8,
-) -> Result<PathBuf> {
+) -> Result<Option<PathBuf>> {
     let program_static_seeds: Vec<(u32, perry_codegen::BirthShape)> = program_static_seeds
         .into_inner()
         .unwrap_or_else(|e| e.into_inner())
         .into_iter()
         .collect();
-    let seed_path = {
+    // A dynamic-layout native image owns no static identities: its layout
+    // image names no seed table (`ProgramLayoutOrdinals::seed_table`), so it
+    // emits no seed unit and several such images link next to the one image
+    // that owns the program rows and `perry_static_seeds`.
+    let seed_path = if program_layout_ordinals.dynamic_layouts {
+        if !program_static_seeds.is_empty() {
+            return Err(anyhow!(
+                "--native-dynamic-layouts: this image still has {} static shape seed(s)",
+                program_static_seeds.len()
+            ));
+        }
+        None
+    } else {
         if matches!(format, OutputFormat::Text) && verbose > 0 {
             eprintln!("  static shape seeds: {}", program_static_seeds.len());
         }
@@ -34,7 +46,7 @@ pub(super) fn write_object(
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");
         fs::write(&seed_path, &seed_bytes)?;
-        seed_path
+        Some(seed_path)
     };
 
     // Standalone WASI (#11379): link the wasm32 objects against the runtime

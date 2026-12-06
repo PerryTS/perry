@@ -56,6 +56,19 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
             "Browser eval V2 requires library output"
         );
     }
+    if args.native_worker_image {
+        anyhow::ensure!(
+            matches!(
+                args.native_browser_code_type,
+                Some(NativeBrowserCodeType::Script)
+            ),
+            "--native-worker-image requires --native-browser-code-type script"
+        );
+        anyhow::ensure!(
+            args.native_dynamic_layouts,
+            "--native-worker-image requires --native-dynamic-layouts (a worker shares its agent's layout plan)"
+        );
+    }
     args.target = apply_libc_to_target(args.target.take(), args.libc.as_deref())?;
 
     // `--source-root` / `PERRY_SOURCE_ROOT`: bake module source paths relative
