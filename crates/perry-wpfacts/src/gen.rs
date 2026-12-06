@@ -1408,8 +1408,11 @@ impl<'a> Gen<'a> {
                     // through it reach them (E24). The synthetic parameter
                     // may come before the named ones, so the edges are added
                     // once every parameter is known.
-                    if p.arguments_object.as_ref().is_some_and(|a| !a.strict) {
-                        mapped = Some((fa, self.m.all_fields(at)));
+                    // Only the parameters 10.4.4.7 maps: none for a
+                    // non-simple parameter list (10.4.4.6 unmapped object).
+                    if !ao.strict && ao.simple_parameters {
+                        let ids: Vec<_> = ao.mapped_parameter_ids.iter().map(|&(_, l)| l).collect();
+                        mapped = Some((fa, self.m.all_fields(at), ids));
                     }
                 }
                 if p.is_rest {
@@ -1460,14 +1463,15 @@ impl<'a> Gen<'a> {
                 self.m.args_exact_tmpls.insert(tm);
             }
         }
-        if let Some((fa, all)) = mapped {
+        if let Some((fa, all, ids)) = mapped {
             // Both directions: a write to `arguments[i]` reaches the
             // parameter, and an assignment to the parameter is read back
             // through `arguments[i]`. A write under a constant index lands
             // in that index's field, so the write direction reads every
             // field of the arguments object; the read direction feeds the
             // any-field node, which reaches every named field.
-            for &q in &ps {
+            for l in ids {
+                let q = self.local(mi, l);
                 self.m.edge(all, q);
                 self.m.edge(q, fa);
             }

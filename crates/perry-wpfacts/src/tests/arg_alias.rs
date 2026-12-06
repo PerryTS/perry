@@ -33,6 +33,7 @@ function a3(a: any) { held = arguments; a = new Foo(); pokeHeld(); return a.k; }
 function s1(a: any) { "use strict"; if (typeof a === "string") { arguments[0] = new Obj(); return a.k; } return "-"; } // s1
 function n1(a: any = 0) { if (typeof a === "string") { arguments[0] = new Obj(); return a.k; } return "-"; } // n1
 function n2(a: any, ...r: any[]) { if (typeof a === "string") { arguments[0] = new Obj(); return a.k; } return "-"; } // n2
+function n3(a: any = 0) { arguments[0] = new Obj(); return a.k; } // n3
 function r1(a: any) {
   const g = (b: any) => {
     if (typeof b === "string") {
@@ -45,7 +46,7 @@ function r1(a: any) {
   return g("s");
 }
 console.log(t1("s"), t2("s"), t3("s"), i1(new Foo()), i2(new Foo()), i3(new Foo()), b1(new Foo()), e1(new Foo()), b2(0), b3(""),
-  a1(1), a2(1), a3(1), s1("s"), n1("s"), n2("s"), r1(new Foo()));
+  a1(1), a2(1), a3(1), s1("s"), n1("s"), n2("s"), n3(new Foo()), r1(new Foo()));
 "#;
 
 /// A sloppy script (CommonJS by its extension, whatever the cwd).
@@ -141,4 +142,20 @@ fn a_mapped_write_withdraws_the_in_bounds_read() {
     eprintln!("{lines:#?}");
     let kept = lines.iter().filter(|l| l.contains(" kept=1")).count();
     assert_eq!(kept, 1, "{lines:#?}");
+}
+
+/// A non-simple parameter list gets an unmapped `arguments` object
+/// (10.4.4.7 maps only for simple lists): its writes never reach a
+/// parameter, so the parameter takes neither the written value nor the
+/// object's `callee` (the default `0` is its own number).
+#[test]
+fn an_unmapped_arguments_write_does_not_reach_the_parameter() {
+    let pf = sloppy(SRC, FactsConfig::default());
+    let r = receivers(&pf, "n3");
+    eprintln!("n3: {r:?}");
+    assert!(r.iter().any(|x| x.contains("t.cts:Foo")), "n3: receivers {r:?}");
+    assert!(
+        !r.iter().any(|x| x.contains("t.cts:Obj") || x.starts_with("fn:")),
+        "n3: receivers {r:?}"
+    );
 }
