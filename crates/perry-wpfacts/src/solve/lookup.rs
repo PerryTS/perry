@@ -171,10 +171,13 @@ impl Model {
                 self.index_accessors(origin, t, ChainAct::Load(dst, self.thrown));
                 return;
             }
+            // A builtin function value: its own number-named fields and,
+            // along its chain, only number-named members and accessors
+            // (rule SPREAD-FN-ELEMS below), never `caller`/`arguments`.
             if builtins::builtin_function(self, t) {
                 self.builtin_field_use(t, key, ChainAct::Load(dst, self.thrown));
                 self.add_prim(dst, prim::UNDEF);
-                self.accessor_walk(t, t, Key::any(), ChainAct::Load(dst, self.thrown));
+                self.plain_key(t, ChainAct::Load(dst, self.thrown));
                 return;
             }
             // An element of ⊤ is ⊤. Its key is an index, never
@@ -190,10 +193,20 @@ impl Model {
             // chain, only number-named members and accessors (`plain_key`),
             // never an identifier-named method. A marker's fields are its
             // reach markers, and another value (the global object, a
-            // namespace, a function) keeps the computed read.
+            // namespace) keeps the computed read.
+            // Rule SPREAD-FN-ELEMS: so does a function value. The element
+            // read of a spread or an array-like argument list (7.3.18
+            // CreateListFromArrayLike; a bound function's list, which holds
+            // the bound value itself for the arguments routed through it,
+            // `bound_merged`) reads its index keys, and no index names a
+            // member of `%Function.prototype%` or `%Object.prototype%`
+            // (20.2.3, 20.1.3): no `Object.prototype` method.
             if origin == t
-                && matches!(self.toks[t as usize], TokKind::Obj(..))
-                && !self.is_marker(t)
+                && (matches!(self.toks[t as usize], TokKind::Obj(..)) && !self.is_marker(t)
+                    || matches!(
+                        self.toks[t as usize],
+                        TokKind::Func(..) | TokKind::Bound(_) | TokKind::ClassObj(_)
+                    ))
             {
                 self.builtin_field_use(t, key, ChainAct::Load(dst, self.thrown));
                 let f = self.num_fields(t);
