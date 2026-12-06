@@ -338,7 +338,7 @@ pub(crate) extern "C" fn date_prototype_to_string_thunk(
 
 // Codegen names this body by its symbol: `hasOwnProperty.call(o, k)` that
 // found this body and `Function.prototype.call`'s enters
-// `js_object_prototype_has_own_property_call` (`emit_call_lane`).
+// `js_has_own_in` (`emit_call_lane`).
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn object_prototype_has_own_property_thunk(
     _closure: *const crate::closure::ClosureHeader,
