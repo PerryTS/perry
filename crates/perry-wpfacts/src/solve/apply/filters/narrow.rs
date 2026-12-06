@@ -23,6 +23,8 @@ impl Model {
                     }
                     guard::NOT_OBJECT_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Object))),
                     guard::NOT_ERROR_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Error))),
+                    guard::NOT_ARRAY_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Array))),
+                    guard::NOT_DATE_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Date))),
                     _ => None,
                 };
                 // A marker beside its values is no value (DECISIONS 74):
@@ -307,14 +309,14 @@ impl Model {
                     self.cur_range = saved;
                 }
             }
-            // Rule NOT-ERROR (`solve/not_error.rs`): every value but the
-            // ones whose chain surely reaches `%Error.prototype%`; a dropped
-            // token is held for `settle_not_error`.
-            Cons::NotError { hook, dst } => {
+            // Rules NOT-ERROR, NOT-INSTANCE (`solve/not_error.rs`): every
+            // value but the ones whose chain surely reaches `%C.prototype%`;
+            // a dropped token is held for `settle_not_error`.
+            Cons::NotInstance { ns, hook, dst } => {
                 for &t in toks {
-                    if self.not_error_drops(t, hook) {
-                        if self.not_error_seen.insert((t, hook, dst)) {
-                            self.not_error_held.push((t, hook, dst));
+                    if self.not_instance_drops(t, ns, hook) {
+                        if self.not_instance_seen.insert((t, ns, hook, dst)) {
+                            self.not_instance_held.push((t, ns, hook, dst));
                         }
                     } else {
                         self.add_tok(dst, t);

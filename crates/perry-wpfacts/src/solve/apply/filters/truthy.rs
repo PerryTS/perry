@@ -89,6 +89,22 @@ impl Model {
                     self.add_tok(dst, t);
                 }
             }
+            Cons::TypeofObject { function, dst } => {
+                // Rule TYPEOF-CALL (13.5.3): [[Call]] decides "object" or
+                // "function"; a token whose kind may go either way stays.
+                for &t in toks {
+                    let pass = t == TOP
+                        || self.is_marker(t)
+                        || if function {
+                            !crate::builtins::never_callable(self, t)
+                        } else {
+                            !self.typeof_function_tok(t)
+                        };
+                    if pass {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
             Cons::Fulfil { dst } => {
                 // Nodes per (constraint, token); per-token read node is a planned follow-up (CWN).
                 // A primitive has no `then` (27.2.1.3.2 step 8): it fulfils.

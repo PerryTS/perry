@@ -554,7 +554,7 @@ impl Model {
                 | Cons::CallableValues { dst }
                 | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
-                | Cons::NotError { dst, .. }
+                | Cons::NotInstance { dst, .. }
                 | Cons::NotRegExp { dst }
                 | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }
@@ -565,6 +565,7 @@ impl Model {
  | Cons::SpreadForeign { dst, .. }
                 | Cons::TypeIs { dst, .. }
                 | Cons::Objects { dst }
+                | Cons::TypeofObject { dst, .. }
                 | Cons::Brand { dst, .. }
                 | Cons::NotUndefined { dst }
                 // The gate of an own-only read runs where the read does.

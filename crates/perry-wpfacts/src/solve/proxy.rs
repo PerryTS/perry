@@ -2212,6 +2212,7 @@ impl Model {
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
+            | Cons::TypeofObject { .. }
             | Cons::Brand { .. }
             // Rule G1/G2 (`x && x.key`, `x.key === b`): the test reads
             // `x.key` = p.[[Get]](key) (10.5.8, `proxy_get`: the get trap
@@ -2288,7 +2289,7 @@ impl Model {
             | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
-            | Cons::NotError { .. }
+            | Cons::NotInstance { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }

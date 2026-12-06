@@ -169,11 +169,13 @@ pub fn map_cons(
         CallableValues { dst } => CallableValues { dst: n(dst) },
         StackOverride { dst } => StackOverride { dst: n(dst) },
         NotObjectProto { dst } => NotObjectProto { dst: n(dst) },
-        NotError { hook, dst } => NotError {
+        NotInstance { ns, hook, dst } => NotInstance {
+            ns,
             hook: n(hook),
             dst: n(dst),
         },
         Objects { dst } => Objects { dst: n(dst) },
+        TypeofObject { function, dst } => TypeofObject { function, dst: n(dst) },
         Brand { proto, dst } => Brand { proto, dst: n(dst) },
         TopIfAny { dst, from, reason } => TopIfAny {
             dst: n(dst),
@@ -818,7 +820,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | CallableValues { .. }
             | StackOverride { .. }
             | NotObjectProto { .. }
-            | NotError { .. }
+            | NotInstance { .. }
             | NotRegExp { .. }
             | ProtoObjects { .. }
             | NotNull { .. }
@@ -830,6 +832,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | SpreadForeign { .. }
             | TypeIs { .. }
             | Objects { .. }
+            | TypeofObject { .. }
             | Brand { .. }
             | NotUndefined { .. }
             | Hard { .. }
