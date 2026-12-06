@@ -946,9 +946,19 @@ impl<'a> Gen<'a> {
         if k2 != k || !self.same_key_subject(fx, *k, *s) {
             return None;
         }
+        // FORIN-SAMEKEY-ENUM: `same_key_subject` proves `s` holds the object
+        // the head enumerated and `k` this iteration's key (ENUM1 or the
+        // narrowed head copy alike), so `s[k]` is the enumerable read
+        // (14.7.5.9: only enumerable String keys of ToObject(s) and its
+        // chain; a primitive's built-in prototype members are not).
+        // `PERRY_FACTS_FORIN_SAMEKEY_ENUM=0` keeps it for ENUM1 subjects only.
+        static ENUM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let enumerable = *ENUM.get_or_init(|| {
+            std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY_ENUM").is_none_or(|v| v != "0")
+        }) || self.enum_read(fx.module, object, index);
         Some(SameKey {
             shape: self.key_shape(fx.module, index),
-            enumerable: self.enum_read(fx.module, object, index),
+            enumerable,
         })
     }
 

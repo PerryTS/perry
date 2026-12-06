@@ -277,3 +277,45 @@ fn for_in_head_assign_copy_keeps_each_key() {
     let q = field(tmpl(&pf, "Q"), "v").kind.clone();
     assert!(!q.objs.iter().any(|o| o.ends_with(":K")), "p.label took color's value: {q:?}");
 }
+
+/// FORIN-SAMEKEY-ENUM: the copy `np[p] = C[p]` in `for (p in C)` whose
+/// subject is a re-assigned parameter (`C = C.defaultProps`, the narrowed
+/// head copy, not ENUM1) reads only C's enumerable keys (ECMA-262 14.7.5.9):
+/// a Number or Boolean subject yields no key, a String its index keys; the
+/// built-in prototype members (`toFixed`, `constructor`, ...) are not
+/// enumerable and never reach the copy, also under the unknown key that
+/// `u`'s computed write leaves among the loop's keys.
+#[test]
+fn for_in_narrowed_subject_copy_reads_enumerable_keys() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         function resolve(C: any, base: any): any {
+           var np: any = base, p: any;
+           if ((C = C.defaultProps)) {
+             np = {};
+             for (p in C) void 0 === np[p] && (np[p] = C[p]);
+           }
+           return np;
+         }
+         function A() {}
+         function B() {}
+         function D() {}
+         function E() {}
+         (A as any).defaultProps = { color: new K() };
+         (B as any).defaultProps = 5;
+         (D as any).defaultProps = true;
+         function U() {}
+         (E as any).defaultProps = \"ab\";
+         const u: any = {};
+         u[String(Math.random())] = 2;
+         (U as any).defaultProps = u;
+         const xs = [resolve(A, {}), resolve(B, {}), resolve(D, {}), resolve(E, {}), resolve(U, {})];
+         for (const x of xs) console.log(new R(x.color).v, new R(x[0]).v);",
+    );
+    let r = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(!r.top, "{r:?}");
+    assert!(r.objs.iter().any(|o| o.ends_with(":K")), "lost K: {r:?}");
+    assert_eq!(r.objs.len(), 1, "a copy took another value: {r:?}");
+    assert_eq!((r.funcs, r.builtin_objs), (0, 0), "a primitive subject copied its prototype members: {r:?}");
+}
