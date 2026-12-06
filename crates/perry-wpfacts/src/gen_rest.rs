@@ -1086,6 +1086,61 @@ impl<'a> Gen<'a> {
                 );
                 out
             }
+            // Rule STRING-CALL, ECMA-262 22.1.1.1 `String(value)`: a Symbol
+            // is its SymbolDescriptiveString (20.4.3.3.1, "Symbol(" + its
+            // description + ")"), every other value ToString(value) (7.1.17,
+            // hint string): the text of a template substitution of it
+            // (above; a Number its canonical numeric text, 6.1.6.1.20). So
+            // `o[String(n)]` names only the keys `o[n]` names.
+            // `PERRY_FACTS_STRING_CALL=0` (sabotage): any String.
+            Expr::StringCoerce(x) if string_call_exact() => {
+                let v = self.expr(fx, x);
+                let r = self.m.reason("primitive builtin operand");
+                self.m.cons(
+                    v,
+                    Cons::Implicit {
+                        reason: r,
+                        proto: Protocol::ToPrimitive,
+                        region: self.m.thrown,
+                    },
+                );
+                let empty = self.str_literal("");
+                let out = self.tmp("string-call");
+                let (nl, nr) = (self.tmp("plus-num"), self.tmp("plus-num"));
+                self.m.cons(
+                    empty,
+                    Cons::Plus {
+                        str: out,
+                        num: nl,
+                        other: v,
+                        right: false,
+                    },
+                );
+                self.m.cons(
+                    v,
+                    Cons::Plus {
+                        str: out,
+                        num: nr,
+                        other: empty,
+                        right: true,
+                    },
+                );
+                // A Symbol (or a BigInt, whose text the pair already spells):
+                // a String that begins "Symbol(".
+                let sym = self.tmp("symbol-text");
+                let pa = self.m.prefix_atom("Symbol(");
+                let set = self.m.str_set(&[pa]);
+                self.m.add_s(sym, &[], prim::STR, set);
+                self.m.cons(
+                    v,
+                    Cons::Guard {
+                        test: guard::BOXED_OTHER,
+                        from: sym,
+                        dst: out,
+                    },
+                );
+                out
+            }
             Expr::StringCoerce(..) => self.prim_kids(
                 fx,
                 e,
@@ -1556,4 +1611,10 @@ impl<'a> Gen<'a> {
             | Expr::PutValueSet { .. } => self.expr_rest_reflection(fx, e),
         }
     }
+}
+
+/// Rule STRING-CALL on (`PERRY_FACTS_STRING_CALL=0` turns it off: sabotage).
+fn string_call_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_STRING_CALL").as_deref() != Ok("0"))
 }

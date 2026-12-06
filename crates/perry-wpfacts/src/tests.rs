@@ -333,6 +333,7 @@ mod promise_all_result_instance;
 mod proof_receivers;
 mod proto_key_read;
 mod proto_lock_keys;
+mod string_call_key;
 mod proto_value;
 mod protocol_calls;
 mod protocol_keys;
