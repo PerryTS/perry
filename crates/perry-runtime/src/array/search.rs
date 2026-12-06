@@ -208,6 +208,112 @@ unsafe fn numeric_raw_f64_search(
     Some(-1)
 }
 
+/// The live head of an ordinary `GC_TYPE_ARRAY` receiver, or `None` for every
+/// other receiver (Buffer, TypedArray, array-like object, handle, null). A
+/// `GC_TYPE_ARRAY` header is never a registered Buffer or typed array, so the
+/// registry probes of the slow entry are skipped for it.
+#[inline(always)]
+fn plain_array_head(arr: *const ArrayHeader) -> Option<*const ArrayHeader> {
+    let live = crate::array::clean_arr_ptr(arr);
+    if live.is_null() || super::header::receiver_may_be_registered_exotic(live) {
+        None
+    } else {
+        Some(live)
+    }
+}
+
+/// Forward search (`indexOf` strict equality, `includes` SameValueZero) over a
+/// plain Array head, dispatched once on the receiver's own element kind: a
+/// proven dense raw-f64 array runs a bounded f64 compare loop, any other
+/// element kind runs one loop over its slots, an exotic array (index accessor,
+/// inherited index, sparse store, re-parented, or resized by the `fromIndex`
+/// coercion) runs the spec `HasProperty`/`Get` loop. Always answers: the
+/// observable steps keep the spec order (`len == 0`, `fromIndex` coercion
+/// once, then the element walk), so the caller never coerces a second time.
+#[inline]
+unsafe fn plain_array_forward_search(
+    live: *const ArrayHeader,
+    value: f64,
+    from_index: f64,
+    has_from: i32,
+    same_value_zero: bool,
+) -> i64 {
+    let length = (*live).length as i64;
+    if length == 0 {
+        return -1;
+    }
+    let Some(start) = forward_start_index(length, from_index, has_from) else {
+        return -1;
+    };
+    // The coercion can run user code that grows the array (the head moves).
+    let live = if has_from != 0 {
+        crate::array::clean_arr_ptr(live)
+    } else {
+        live
+    };
+    if live.is_null() {
+        return -1;
+    }
+    if crate::array::array_iteration_is_exotic_resolved(live) || (*live).length as i64 != length {
+        for i in start..length {
+            // `includes` reads every index (`Get`); `indexOf` skips absent ones (`HasProperty`).
+            if !same_value_zero && !crate::array::array_spec_has_index(live, i as u32) {
+                continue;
+            }
+            let element = crate::array::array_spec_get(live, i as u32);
+            let eq = if same_value_zero {
+                crate::value::js_jsvalue_same_value_zero(element, value)
+            } else {
+                crate::value::js_jsvalue_equals(element, value)
+            };
+            if eq == 1 {
+                return i;
+            }
+        }
+        return -1;
+    }
+    if super::header::ensure_array_numeric_raw_f64_resolved(live as *mut ArrayHeader) {
+        let Some(search) = super::header::value_bits_to_number(value.to_bits()) else {
+            return -1;
+        };
+        let elements = array_elements_ptr(live);
+        if same_value_zero && search.is_nan() {
+            for i in start..length {
+                if (*elements.add(i as usize)).is_nan() {
+                    return i;
+                }
+            }
+        } else {
+            for i in start..length {
+                if *elements.add(i as usize) == search {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+    let elements = array_elements_ptr(live);
+    for i in start..length {
+        let element = if same_value_zero {
+            array_element_get_value(elements, i as usize)
+        } else {
+            match present_array_element(elements, i as usize) {
+                Some(e) => e,
+                None => continue,
+            }
+        };
+        let eq = if same_value_zero {
+            crate::value::js_jsvalue_same_value_zero(element, value)
+        } else {
+            crate::value::js_jsvalue_equals(element, value)
+        };
+        if eq == 1 {
+            return i;
+        }
+    }
+    -1
+}
+
 /// indexOf for arrays, using jsvalue comparison (handles NaN-boxed strings
 /// correctly). `from_index` / `has_from` implement the optional ECMA-262
 /// `fromIndex` argument (#2804); `has_from == 0` searches from index 0.
@@ -218,6 +324,9 @@ pub extern "C" fn js_array_indexOf_jsvalue(
     from_index: f64,
     has_from: i32,
 ) -> i64 {
+    if let Some(live) = plain_array_head(arr) {
+        return unsafe { plain_array_forward_search(live, value, from_index, has_from, false) };
+    }
     if let Some(found) = buffer_receiver_search(arr, "indexOf", value, from_index, has_from) {
         return found as i64;
     }
@@ -416,6 +525,10 @@ pub extern "C" fn js_array_includes_jsvalue(
     from_index: f64,
     has_from: i32,
 ) -> i32 {
+    if let Some(live) = plain_array_head(arr) {
+        let found = unsafe { plain_array_forward_search(live, value, from_index, has_from, true) };
+        return (found >= 0) as i32;
+    }
     if let Some(found) = buffer_receiver_search(arr, "includes", value, from_index, has_from) {
         return (found.to_bits() == crate::value::TAG_TRUE) as i32;
     }
