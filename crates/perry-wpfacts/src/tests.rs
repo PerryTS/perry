@@ -189,6 +189,7 @@ mod stdout_chain;
 mod fnproto_absent;
 mod iterproto_absent;
 mod wrapper_proto_of;
+mod create_props;
 mod psym_absent;
 mod rx_match_all;
 mod str_regexp_create;
