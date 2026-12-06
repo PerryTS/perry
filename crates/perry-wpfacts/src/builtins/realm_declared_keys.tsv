@@ -1322,6 +1322,7 @@ native	%NodeEventTarget.prototype%	once	%NodeEventTarget.prototype%.once
 native	%NodeEventTarget.prototype%	removeAllListeners	%NodeEventTarget.prototype%.removeAllListeners
 native	%NodeEventTarget.prototype%	removeListener	%NodeEventTarget.prototype%.removeListener
 native	%NodeEventTarget.prototype%	setMaxListeners	%NodeEventTarget.prototype%.setMaxListeners
+native	%RegExpStringIteratorPrototype%	next	%RegExpStringIteratorPrototype%.next
 native	%SetIteratorPrototype%	next	%SetIteratorPrototype%.next
 native	%StringIteratorPrototype%	next	%StringIteratorPrototype%.next
 native	%TypedArray%	@@hasInstance	Function.prototype["@@hasInstance"]

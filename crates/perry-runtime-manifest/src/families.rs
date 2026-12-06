@@ -626,6 +626,7 @@ pub const CORE_HOLDERS: &[&str] = &[
     "%IteratorPrototype%",
     "%MapIteratorPrototype%",
     "%ReadableStatePrototype%",
+    "%RegExpStringIteratorPrototype%",
     "%RequireResolve%",
     "%SetIteratorPrototype%",
     "%StatWatcherOff%",
