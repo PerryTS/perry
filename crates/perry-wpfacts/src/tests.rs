@@ -296,6 +296,7 @@ mod outlined_body_narrowing;
 mod own_data_stops_chain;
 mod own_guarded_read;
 mod for_in_json_revive;
+mod assert_call;
 mod one_arm_assign;
 mod own_helper_guard;
 mod own_key_shadow;

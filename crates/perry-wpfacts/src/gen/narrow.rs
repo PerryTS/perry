@@ -1637,7 +1637,162 @@ pub(crate) fn predicate_of(f: &perry_hir::Function) -> Option<Predicate<'_>> {
     }
 }
 
+/// Rule ASSERT-CALL: the leading guards of an asserting function `f`, each
+/// `if (C) <throws>` (no `else`): the maximal prefix of its body of such
+/// statements (box preallocations skipped). On every normal completion of
+/// a call of `f` every one of them ran with `C` false: nothing before a
+/// guard can complete the call (a guard's branch leaves by `throw` only,
+/// ECMA-262 14.14.1; a throw completion propagates out of the call,
+/// 10.2.1.4), and nothing before it writes a parameter, so a parameter
+/// read in `C` is the argument (10.2.11). Not for an async function (its
+/// throw rejects the promise it returns; the call completes normally) or a
+/// generator (its body runs at `next()`), nor for a rest or defaulted
+/// parameter (not the argument value).
+pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param], Vec<&Expr>)> {
+    if f.is_async || f.is_generator || f.params.iter().any(|p| p.is_rest || p.default.is_some()) {
+        return None;
+    }
+    let mut guards = Vec::new();
+    for st in &f.body {
+        match st {
+            Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) => {}
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch: None,
+            } if always_exits(then_branch)
+                && throws_only(then_branch)
+                && !expr_has(condition, &mut |x| {
+                    matches!(
+                        x,
+                        Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
+                    )
+                }) =>
+            {
+                guards.push(condition)
+            }
+            _ => break,
+        }
+    }
+    (!guards.is_empty()).then_some((f.params.as_slice(), guards))
+}
+
+/// Rule ALIAS-GUARD: the `(v, x)` pairs of the statements `let v = x` (`x`
+/// a local) in the run right before the early-exit guard `ss[i]` of such
+/// lets and early-exit guards (no `else`) whose tests write nothing; empty
+/// when the test of `ss[i]` writes. Where `ss[i]`'s test runs, `v` holds
+/// the value `x` holds: the let copied it (ECMA-262 14.3.1.2), and nothing
+/// between writes either (a let of a local read, a test without a write,
+/// a branch that always leaves and so never reaches here). So what the
+/// test implies of `v` it implies of `x` (a closure that writes `x` keeps
+/// `x` out of the narrowing, `scope_locals`). The inliner binds a
+/// parameter so: `validateString(path)` becomes `let value = path; if
+/// (typeof value !== "string") throw ..`.
+pub(crate) fn guard_aliases(ss: &[Stmt], i: usize) -> Vec<(u32, u32)> {
+    let writes = |c: &Expr| {
+        expr_has(c, &mut |x| {
+            matches!(
+                x,
+                Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
+            )
+        })
+    };
+    let mut out = Vec::new();
+    let Some(Stmt::If { condition, .. }) = ss.get(i) else {
+        return out;
+    };
+    if writes(condition) {
+        return out;
+    }
+    for st in ss[..i].iter().rev() {
+        match st {
+            Stmt::Let {
+                id,
+                init: Some(Expr::LocalGet(x)),
+                ..
+            } => out.push((*id, *x)),
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch: None,
+            } if always_exits(then_branch) && !writes(condition) => {}
+            _ => break,
+        }
+    }
+    out
+}
+
+/// Statements that leave, when they leave, only by `throw`: no `return`,
+/// `break`, `continue` or `try` (which could turn the throw into a normal
+/// completion) among them.
+fn throws_only(ss: &[Stmt]) -> bool {
+    ss.iter().all(|st| match st {
+        Stmt::Expr(_) | Stmt::Let { .. } | Stmt::Throw(_) => true,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => throws_only(then_branch) && else_branch.as_deref().is_none_or(throws_only),
+        _ => false,
+    })
+}
+
 impl<'a> Gen<'a> {
+    /// Rule ASSERT-CALL: the expression statement `f(a0, .., an)` (`f` a
+    /// function declaration; a spread call is `CallSpread`, not taken) narrows, for the statements after
+    /// it, each argument that is a local as `if (C) throw` written here
+    /// would, for every leading guard `C` of `f` (`asserts_of`): the code
+    /// after the statement runs only when each `C` was false of the
+    /// argument values. How many narrowings to pop after the block.
+    pub(crate) fn narrow_asserts(&mut self, fx: &Fx, e: &Expr) -> usize {
+        if !self.guard_ranges && !self.guard_presence {
+            return 0;
+        }
+        let (Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }) = e else {
+            return 0;
+        };
+        let Expr::FuncRef(fid) = callee.as_ref() else {
+            return 0;
+        };
+        let module: &'a perry_hir::Module = self.modules[fx.module as usize].1;
+        let Some((params, guards)) = module
+            .functions
+            .iter()
+            .find(|f| f.id == *fid)
+            .and_then(asserts_of)
+        else {
+            return 0;
+        };
+        let here = |l: u32| Some(Bound::Local(l));
+        let actual: Vec<Option<Bound>> = args.iter().map(|a| bound_of(a, &here)).collect();
+        let inner = |id: u32| {
+            params
+                .iter()
+                .position(|p| p.id == id)
+                .and_then(|i| actual.get(i).cloned().flatten())
+        };
+        let pred = |fid: u32| -> Option<Predicate<'a>> {
+            module
+                .functions
+                .iter()
+                .find(|f| f.id == fid)
+                .and_then(predicate_of)
+        };
+        let mut facts = Vec::new();
+        for c in guards {
+            implied(c, false, &inner, &pred, 1, &mut facts);
+        }
+        // Only facts of the argument locals: a guard of the global object
+        // or of `this` held at the guard, and the callee's body runs on.
+        facts.retain(|x| {
+            let (Implied::Clip(id, ..) | Implied::Present(id, _)) = x;
+            actual
+                .iter()
+                .any(|a| matches!(a, Some(Bound::Local(l)) if l == id))
+        });
+        self.narrow_facts_apply(fx, facts, None)
+    }
+
     /// The node of bound `b` as read here.
     fn bound_node(&mut self, mi: u32, b: Bound) -> NodeId {
         match b {
@@ -1695,9 +1850,6 @@ impl<'a> Gen<'a> {
         if !self.guard_ranges && !self.guard_presence {
             return 0;
         }
-        // The body being walked (`stmts` runs outside `stmt`'s `cur_fn`).
-        let f = fx.f;
-        let local_scope = self.narrow_scope.as_ref().is_some_and(|(sf, _)| *sf == f);
         let mut facts = Vec::new();
         let module: &'a perry_hir::Module = self.modules[fx.module as usize].1;
         let pred = |fid: u32| -> Option<Predicate<'a>> {
@@ -1715,6 +1867,34 @@ impl<'a> Gen<'a> {
             0,
             &mut facts,
         );
+        // Rule ALIAS-GUARD (`guard_aliases`): a fact of `v` holds of `x`,
+        // through a chain of such lets too.
+        let mut k = 0;
+        let cap = facts.len() * (1 + self.guard_aliases.len());
+        while k < facts.len().min(cap) {
+            let (Implied::Clip(v, ..) | Implied::Present(v, _)) = &facts[k];
+            let v = *v;
+            for &(a, x) in &self.guard_aliases {
+                if a != v || x == v {
+                    continue;
+                }
+                let f = match &facts[k] {
+                    Implied::Clip(_, kind, b) => Implied::Clip(x, *kind, b.clone()),
+                    Implied::Present(_, p) => Implied::Present(x, p.clone()),
+                };
+                facts.push(f);
+            }
+            k += 1;
+        }
+        self.narrow_facts_apply(fx, facts, skip)
+    }
+
+    /// Push the narrowings of `facts` (`narrow_guard`, `narrow_asserts`)
+    /// but those of local `skip`; how many to pop.
+    fn narrow_facts_apply(&mut self, fx: &Fx, mut facts: Vec<Implied>, skip: Option<u32>) -> usize {
+        // The body being walked (`stmts` runs outside `stmt`'s `cur_fn`).
+        let f = fx.f;
+        let local_scope = self.narrow_scope.as_ref().is_some_and(|(sf, _)| *sf == f);
         // Without guard ranges (`FactsConfig::no_guard_ranges`) no clip;
         // without guard presence (`FactsConfig::no_guard_presence`) no
         // presence.
