@@ -1339,6 +1339,9 @@ impl Model {
             // before.
             TokKind::Obj(..) if crate::host::construct::entry(self, t).is_some() => {
                 let e = crate::host::construct::entry(self, t).expect("guarded");
+                if crate::host::construct::open(e) {
+                    return self.construct(call, TOP);
+                }
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| crate::host::construct::construct(m, e, call));
             }
