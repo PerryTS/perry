@@ -476,18 +476,22 @@ impl<'a> Gen<'a> {
                 body,
             } => {
                 self.narrow_enter_loop(s);
+                self.last_local_set = None;
                 if let Some(i) = init {
                     self.stmt(fx, i);
                 }
+                // The init's write (rule FOR-ASSIGN, `narrow_for`).
+                let init_set = self.last_local_set;
                 self.loop_depth += 1;
                 self.jumps += 1;
                 if let Some(c) = condition {
                     let _ = self.expr_zs(fx, c);
                 }
                 // The update runs after the body: it reads the end node.
-                let narrowed = self.narrow_for(
+                let counter = self.narrow_for(
                     fx,
                     init.as_deref(),
+                    init_set,
                     condition.as_ref(),
                     update.as_ref(),
                     body,
@@ -495,10 +499,7 @@ impl<'a> Gen<'a> {
                 // `for (init; c; u) B` is `init; while (c) { B; u }`: B and
                 // u see `c` true, as a `while` body does. The counter
                 // `narrow_for` narrows keeps its ranges alone.
-                let counter = match (narrowed, init.as_deref()) {
-                    (true, Some(Stmt::Let { id, .. })) => Some(*id),
-                    _ => None,
-                };
+                let narrowed = counter.is_some();
                 let k = match condition {
                     Some(c) => self.narrow_guard_skip(fx, c, true, counter),
                     None => 0,

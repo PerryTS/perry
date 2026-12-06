@@ -360,6 +360,10 @@ pub struct Gen<'a> {
     /// The function body being walked and its locals a guard may narrow
     /// (`narrow::scope_locals`).
     pub(crate) narrow_scope: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    /// The parameters of the body being walked that a sloppy mapped
+    /// `arguments` aliases (ECMA-262 10.4.4.7): a write of `arguments[i]`
+    /// writes one at no write of it in the text (rule FOR-ASSIGN).
+    pub(crate) mapped_params: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
     /// The `const` bindings the bodies being walked declare
     /// (`narrow::Consts`): a body a closure creates may narrow the ones it
     /// captures.
@@ -919,6 +923,7 @@ impl<'a> Gen<'a> {
             new_array_elem: false,
             in_bounds: Default::default(),
             narrow_scope: None,
+            mapped_params: None,
             narrow_consts: Default::default(),
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),

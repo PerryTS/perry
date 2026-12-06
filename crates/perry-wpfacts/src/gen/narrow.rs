@@ -109,6 +109,10 @@ pub(crate) struct Narrow {
     /// Pushed by an assignment (`Gen::narrow_assigned`), not by a test:
     /// it implies no interval or presence of the local.
     assigned: bool,
+    /// Rule FOR-ASSIGN: the loop head of a counter its `for` init assigns
+    /// (`Gen::narrow_for`): every write of the local in the loop, the
+    /// update's too, reaches it (`narrowed_write`). `NO_NODE` otherwise.
+    head: NodeId,
 }
 
 impl Narrow {
@@ -168,6 +172,13 @@ fn writes(e: &Expr, id: u32) -> bool {
     matches!(e, Expr::LocalSet(l, _) | Expr::Update { id: l, .. } if *l == id)
 }
 
+/// Rule FOR-ASSIGN on (`PERRY_FACTS_FOR_ASSIGN=0`: a counter its `for` init
+/// assigns is narrowed from the local's node, the join of all its writes).
+fn for_assign_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_FOR_ASSIGN").as_deref() != Ok("0"))
+}
+
 impl<'a> Gen<'a> {
     /// Start narrowing the counter of a `for` loop (see the module docs);
     /// whether it did. Called after the test is walked, before the update
@@ -176,21 +187,29 @@ impl<'a> Gen<'a> {
         &mut self,
         fx: &Fx,
         init: Option<&Stmt>,
+        init_set: Option<(u32, u32, NodeId, Option<(NodeId, u8)>)>,
         condition: Option<&Expr>,
         update: Option<&Expr>,
         body: &[Stmt],
-    ) -> bool {
+    ) -> Option<u32> {
         if !self.int_ranges {
-            return false;
+            return None;
         }
-        let Some(Stmt::Let { id, .. }) = init else {
-            return false;
+        // The counter: declared by the init (`for (let i = a; ...)`), or
+        // (rule FOR-ASSIGN) assigned by it (`for (i = a; ...)`), its value
+        // node `init_set` (the init's write, `last_local_set`).
+        let (id, assigned) = match init {
+            Some(Stmt::Let { id, .. }) => (*id, None),
+            Some(Stmt::Expr(Expr::LocalSet(id, _))) if for_assign_on() => match init_set {
+                Some((m, l, vn, guard)) if m == fx.module && l == *id => (*id, Some((vn, guard))),
+                _ => return None,
+            },
+            _ => return None,
         };
-        let id = *id;
         // Every comparison of the counter the test implies (`implied`:
         // through `&&`, predicates, pure bound expressions).
         let Some(cond) = condition else {
-            return false;
+            return None;
         };
         let module: &'a perry_hir::Module = self.modules[fx.module as usize].1;
         let pred = |fid: u32| -> Option<Predicate<'a>> {
@@ -220,19 +239,58 @@ impl<'a> Gen<'a> {
             .map(|(_, k, b)| (k, b))
             .collect();
         if clips.is_empty() {
-            return false;
+            return None;
         }
         let closure = &mut |e: &Expr| matches!(e, Expr::Closure { .. });
         if body.iter().any(|s| stmt_has(s, closure))
             || update.is_some_and(|u| expr_has(u, closure))
             || expr_has(cond, closure)
         {
-            return false;
+            return None;
         }
         let mi = fx.module;
         let i = self.local(mi, id);
+        // Rule FOR-ASSIGN (ECMA-262 14.7.4.2 ForLoopEvaluation, 14.7.4.3
+        // ForBodyEvaluation): `for (i = a; c; u) B` runs `i = a`, then test,
+        // body and increment per iteration. Where no other code writes `i`
+        // while the loop runs (a local of this body no closure writes and no
+        // box holds, `scope_locals`; no closure in the loop, above; not a
+        // parameter a sloppy mapped `arguments` aliases, 10.4.4.7) and the
+        // test writes no `i`, an iteration starts with `a`'s value or the
+        // last write of `i` in the loop: the head joins those (the init's
+        // value here, the loop's writes in `narrowed_write`). The local's
+        // node, the join of every write of `i` in the body, stays what the
+        // reads after the loop see.
+        let mut head = NO_NODE;
+        if let Some((vn, guard)) = assigned {
+            let own = self
+                .narrow_scope
+                .as_ref()
+                .is_some_and(|(f, ls)| *f == fx.f && ls.contains(&id));
+            let mapped = self
+                .mapped_params
+                .as_ref()
+                .is_some_and(|(f, ps)| *f == fx.f && ps.contains(&id));
+            if !own || mapped || expr_has(cond, &mut |e| writes(e, id)) {
+                return None;
+            }
+            head = self.tmp("for-assign head");
+            self.zs_carrier(head);
+            match guard {
+                None => self.m.edge(vn, head),
+                Some((t, test)) => self.m.cons(
+                    t,
+                    Cons::Guard {
+                        test,
+                        from: vn,
+                        dst: head,
+                    },
+                ),
+            }
+            self.named_reads(i, &[head]);
+        }
         // One clip per comparison, chained: the reads see their meet.
-        let mut start = i;
+        let mut start = if head == NO_NODE { i } else { head };
         let mut below = None;
         let mut below_l = None;
         for (kind, bound) in clips {
@@ -262,8 +320,9 @@ impl<'a> Gen<'a> {
             below_length: below,
             below_local: below_l,
             assigned: false,
+            head,
         });
-        true
+        Some(id)
     }
 
     /// Walking the update (`true`) or the body (`false`) of the `n`
@@ -332,6 +391,14 @@ impl<'a> Gen<'a> {
                 n.end
             })
             .collect();
+        // Rule FOR-ASSIGN: a write in the loop of a counter its init assigns
+        // (the update's too) reaches the loop head.
+        let heads: Vec<NodeId> = self
+            .narrow
+            .iter()
+            .filter(|n| n.mi == mi && n.id == id && fs.contains(&n.f) && n.head != NO_NODE)
+            .map(|n| n.head)
+            .collect();
         // Rule DA: the write reaches the collector of every `if`/`switch`
         // being walked that writes the local on each normal completion.
         let cs: Vec<NodeId> = self
@@ -340,7 +407,7 @@ impl<'a> Gen<'a> {
             .filter(|c| c.0 == mi && c.1 == id && fs.contains(&c.2))
             .map(|c| c.3)
             .collect();
-        for e in ends.into_iter().chain(cs) {
+        for e in ends.into_iter().chain(heads).chain(cs) {
             if self.m.node_fn[e as usize] != cur {
                 self.m.captures.insert((e, cur));
             }
@@ -631,6 +698,7 @@ fn own_consts(ss: &[Stmt], out: &mut Vec<u32>) {
 /// captures (`Gen::narrow_consts`). `exit` restores the walk's state.
 pub(crate) struct Scope {
     saved: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    saved_mapped: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
     mi: u32,
     own: Vec<u32>,
     /// The parameters' entry versions it pushed (rule PARAM-ENTRY).
@@ -710,6 +778,15 @@ impl<'a> Gen<'a> {
         });
         let in_bounds = self.in_bounds_enter_body(f, params, body);
         let saved = std::mem::replace(&mut self.narrow_scope, scope);
+        let mapped: crate::pts::FxHashSet<u32> = if params
+            .iter()
+            .any(|p| p.arguments_object.as_ref().is_some_and(|a| !a.strict))
+        {
+            params.iter().map(|p| p.id).collect()
+        } else {
+            Default::default()
+        };
+        let saved_mapped = std::mem::replace(&mut self.mapped_params, Some((f, mapped)));
         // Rule PARAM-ENTRY: ECMA-262 10.2.11 FunctionDeclarationInstantiation
         // binds each parameter to its argument (steps 24-26) before the
         // body's first statement runs, so a parameter is a `let p = arg;`
@@ -732,6 +809,7 @@ impl<'a> Gen<'a> {
         }
         Scope {
             saved,
+            saved_mapped,
             mi,
             own,
             entry,
@@ -746,6 +824,7 @@ impl<'a> Gen<'a> {
             self.narrow_consts.remove(&(s.mi, id));
         }
         self.narrow_scope = s.saved;
+        self.mapped_params = s.saved_mapped;
     }
 }
 
@@ -2161,6 +2240,7 @@ impl<'a> Gen<'a> {
                 below_length: below,
                 below_local: below_l,
                 assigned: false,
+                head: NO_NODE,
             });
             pushed += 1;
         }
@@ -2330,6 +2410,7 @@ impl<'a> Gen<'a> {
             below_length: None,
             below_local: None,
             assigned: true,
+            head: NO_NODE,
         });
         1
     }
@@ -2588,6 +2669,7 @@ impl<'a> Gen<'a> {
                 below_length: None,
                 below_local: None,
                 assigned: true,
+                head: NO_NODE,
             });
         }
         self.m.cur_fn = prev;
