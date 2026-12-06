@@ -207,7 +207,7 @@ pub(super) fn family_member(
                     // A primitive's or a wrapper's chain is the realm's
                     // (`wrapper_member`).
                     if let Some(protos) = members::wrapper_protos(fam, what) {
-                        wrapper_member(m, protos, &name, dst);
+                        wrapper_member(m, t, protos, &name, dst);
                         return;
                     }
                     anyfall("described member", &(fam, what), &name);
@@ -376,7 +376,15 @@ fn family_ns(fam: Family, what: Option<&str>) -> Option<BuiltinNs> {
 /// The runtime realm declares those prototypes' own keys exactly, the
 /// well-known symbol keys included: only `Symbol.prototype` holds
 /// `@@toPrimitive` (ECMA-262 20.4.3.5).
-fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
+///
+/// Rule WRAP-GETTER: an accessor of that chain (`Symbol.prototype.description`,
+/// ECMA-262 20.4.3.2) reads what its getter returns on receiver `t`
+/// (10.1.8.1 OrdinaryGet step 7: Call(getter, Receiver)), as its declaration
+/// says (`effects::getter_load`); an accessor with no getter reads
+/// `undefined` (step 6). Never a function value of the chain.
+/// `PERRY_FACTS_WRAP_GETTER=0`: rule off.
+fn wrapper_member(m: &mut Model, t: Option<Tok>, protos: &[&str], name: &str, dst: NodeId) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
     for p in protos {
         let found = members::realm_entry(p).map(|e| members::realm_chain_find(e, name));
         let identity = match found {
@@ -386,6 +394,28 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
             }
             Some(members::RealmFind::Own(o, _)) if realm_prim(o).is_some() => {
                 m.add_prim(dst, realm_prim(o).unwrap());
+                continue;
+            }
+            Some(members::RealmFind::Own(o, _))
+                if wrap_getter_on() && matches!(o.value, V::Accessor { .. }) =>
+            {
+                let V::Accessor { get, .. } = o.value else {
+                    unreachable!()
+                };
+                let Some(get) = get else {
+                    m.add_prim(dst, prim::UNDEF);
+                    continue;
+                };
+                let decl = get
+                    .strip_suffix(".<get>")
+                    .and_then(|owner| super::effects::declared_at(owner, "<get>"));
+                match (t, decl) {
+                    (Some(t), Some(e)) => {
+                        let a = m.atom(name);
+                        super::effects::getter_load(m, e, t, a, dst);
+                    }
+                    _ => undeclared_getter_result(m, dst),
+                }
                 continue;
             }
             Some(members::RealmFind::Own(_, at)) => m
@@ -407,6 +437,12 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
         };
         m.add_tok(dst, f);
     }
+}
+
+/// Rule WRAP-GETTER (`wrapper_member`); `PERRY_FACTS_WRAP_GETTER=0`: off.
+fn wrap_getter_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_WRAP_GETTER").as_deref() != Ok("0"))
 }
 
 /// Is `name` absent from the intrinsic chain of a `DataView`, `ArrayBuffer`
@@ -622,7 +658,7 @@ fn realm_chain_any(
                 continue;
             }
             if wrapper {
-                wrapper_member(m, &[s.name], &n, dst);
+                wrapper_member(m, Some(t), &[s.name], &n, dst);
             } else {
                 // 13.3.2.1, 7.3.2: `o[k]` is the [[Get]] `o.name` is: the
                 // member as its named read finds it (`tok_load`): an

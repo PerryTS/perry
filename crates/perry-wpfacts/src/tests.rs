@@ -1873,6 +1873,7 @@ mod computed_realm_proto;
 mod key_sym_read;
 mod key_sym_ns;
 mod sym_id;
+mod wrap_getter;
 mod cjs_fresh_key;
 mod birthdef1;
 mod siteb4;
