@@ -23,8 +23,22 @@ use crate::builtins::*;
 ///   `map_receiver_or_throw` / `set_receiver_or_throw`, weakref
 ///   operations.rs `Receiver::Prototype`.
 ///
+/// - `%Error.prototype%.toString` (20.5.3.4, rule ERRSTR-PRIM): step 2 "If O
+///   is not an Object, throw a TypeError", before `name` or `message` is
+///   read. The runtime: array_error.rs `error_prototype_to_string_thunk`
+///   (a non-pointer, null, undefined or symbol `this` throws first),
+///   host_error_intrinsics.rs `to_string_method` (the same check).
+///
 /// So a primitive `this` reaches no code and hands nothing on: no callee,
 /// nothing escapes (as `thisNumberValue` & co. on a foreign primitive).
-pub(crate) fn primitive_this_throws(fam: Family, what: Option<&str>) -> bool {
-    fam == Family::Collection || (fam == Family::Opaque && what == Some("RegExp"))
+pub(crate) fn primitive_this_throws(fam: Family, what: Option<&str>, name: &str) -> bool {
+    fam == Family::Collection
+        || (fam == Family::Opaque && what == Some("RegExp"))
+        || (fam == Family::Error && what.is_none() && name == "toString" && errstr_prim_on())
+}
+
+/// `PERRY_FACTS_ERRSTR_PRIM=0` (sabotage): rule ERRSTR-PRIM off.
+fn errstr_prim_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PERRY_FACTS_ERRSTR_PRIM").is_none_or(|v| v != "0"))
 }

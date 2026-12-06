@@ -102,3 +102,32 @@ fn a_promise_catch_on_a_primitive_stays_unknown() {
     let v = verdicts(&pf, &src, "// SITE", "x");
     assert!(!proven(&pf, &src, "// SITE", "x"), "{v}");
 }
+
+/// Rule ERRSTR-PRIM, red without it (`PERRY_FACTS_ERRSTR_PRIM=0`):
+/// `Error.prototype.toString` called through `.call` on a string, number
+/// or boolean throws a TypeError at step 2 (ECMA-262 20.5.3.4, perry-runtime
+/// `error_prototype_to_string_thunk`) before it reads `name`: it hands `p`
+/// to no code, and what the call throws is the runtime's TypeError, no
+/// unknown value (d_react_ssr seed s8b, react-dom-server-legacy 4842:22).
+#[test]
+fn error_to_string_on_a_primitive_throws_and_sinks_no_argument() {
+    let mut open = Vec::new();
+    for this in ["\"abc\"", "1", "true"] {
+        let src = case("Error.prototype.toString", this);
+        let pf = facts(&src);
+        if !proven(&pf, &src, "// SITE", "x") {
+            open.push(format!("on {this}: {}", verdicts(&pf, &src, "// SITE", "x")));
+        }
+        let src = format!(
+            "const g: any = Error.prototype.toString;\n\
+             let r: any = {{ x: 1 }};\n\
+             try {{ g.call({this}); }} catch (e) {{ r = e; }}\n\
+             console.log(r.x); // SITE\n"
+        );
+        let pf = facts(&src);
+        if at(&pf, &src, "// SITE", "x").iter().any(|s| s.top) {
+            open.push(format!("caught on {this}: {}", verdicts(&pf, &src, "// SITE", "x")));
+        }
+    }
+    assert!(open.is_empty(), "{open:#?}");
+}
