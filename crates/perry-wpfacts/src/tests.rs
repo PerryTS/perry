@@ -190,6 +190,7 @@ mod fnproto_absent;
 mod iterproto_absent;
 mod wrapper_proto_of;
 mod create_props;
+mod create_exact;
 mod psym_absent;
 mod rx_match_all;
 mod str_regexp_create;

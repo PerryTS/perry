@@ -1129,6 +1129,15 @@ impl Model {
                     self.add_tok(fp, p);
                     self.edge(fp, n);
                 }
+                // Rule CREATE-EXACT: an `Object.create(p)` object is born by
+                // OrdinaryObjectCreate(p) (ECMA-262 20.1.2.2 step 2,
+                // 10.1.12): its [[Prototype]] is what `p` holds and nothing
+                // else (`object_statics::create_proto` edges `p` in; `null`
+                // ends the chain), never an `Object.prototype` seed.
+                // `PERRY_FACTS_CREATE_EXACT=0`: off (seeded as below).
+                TmplKind::ObjCreate { .. }
+                    if !self.virt_protos.contains_key(&t)
+                        && crate::builtins::object_statics::create_exact_rule() => {}
                 // Object.create / literal prototypes are added by gen. A
                 // receiver token or marker has its classes' (DECISIONS 59).
                 _ => match self.virt_protos.get(&t).cloned() {

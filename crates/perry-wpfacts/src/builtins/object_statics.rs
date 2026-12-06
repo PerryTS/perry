@@ -62,6 +62,14 @@ pub(crate) fn descriptor_reads(
     used
 }
 
+/// Rule CREATE-EXACT: the chain of an `Object.create(p)` object starts at
+/// what `p` holds only (OrdinaryObjectCreate(p), ECMA-262 20.1.2.2, 10.1.12),
+/// so `Object.create(null)` has no `Object.prototype` member
+/// (`Model::proto_node`). `PERRY_FACTS_CREATE_EXACT=0`: off.
+pub(crate) fn create_exact_rule() -> bool {
+    crate::provenance::env("PERRY_FACTS_CREATE_EXACT").as_deref() != Some("0")
+}
+
 /// Rule CREATE-PROPS: `Object.create(O, Properties)` with `Properties`
 /// defines them as `Object.defineProperties(obj, Properties)` does (ECMA-262
 /// 20.1.2.2 step 3, ObjectDefineProperties 20.1.2.3.1): a literal map of
