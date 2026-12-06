@@ -13,8 +13,7 @@ fn sites<'a>(pf: &'a ProgramFacts, key: &str) -> Vec<&'a crate::SiteFacts> {
 /// Every read of `key` sees exactly the receivers `want` (class names).
 fn only(pf: &ProgramFacts, key: &str, want: &[&str]) {
     for s in sites(pf, key) {
-        let mut got: Vec<String> = s
-            .receivers
+        let mut got: Vec<String> = objects_of(&s.receivers)
             .iter()
             .map(|r| r.rsplit(':').next().unwrap().to_string())
             .collect();
