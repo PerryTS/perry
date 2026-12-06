@@ -187,16 +187,18 @@ fn a_computed_key_write_into_json_data_is_copied() {
     assert!(!verdicts_unseen(&source, "Object.assign({ a: obj }, src)").1);
 }
 
-/// Sabotage twin: a primitive method's container (`"ab".match("a")`, an
-/// undescribed result) is born with an empty any key; its strings come from
-/// the load rule, not its fields. The copy's `o[0]` is a String at run
-/// time, so `(o[0] || obj).len()` is no call of `V::len` only.
+/// Sabotage twin: a primitive method's container (the result of a Date
+/// method the model does not describe, `toLocaleDateString`) is born with
+/// an empty any key; its strings come from the load rule, not its fields.
+/// A copy through its fields would hold nothing under `o[0]` and prove
+/// `(o[0] || obj).len()` a call of `V::len` alone; the container stays
+/// unknown, so the call is not proven.
 #[test]
 fn a_spread_of_a_primitive_method_result_keeps_its_strings() {
     let src = r#"
 class V { k = 1; len() { return this.k; } }
 const obj = new V();
-const s: any = "ab".match("a");
+const s: any = new Date(0).toLocaleDateString();
 const o: any = { ...s };
 const v = o[0] || obj;
 console.log(v.len());

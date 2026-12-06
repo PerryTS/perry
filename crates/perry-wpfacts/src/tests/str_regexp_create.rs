@@ -7,7 +7,7 @@
 //! `emit`: it throws a TypeError and `x` reaches no code (pino `this.emit`
 //! on @pinojs/redact clones). `PERRY_FACTS_STRRX=0`: off.
 use super::*;
-use super::call_shadow::{call_of, proven};
+use super::call_shadow::call_of;
 
 const SRC: &str = r#"class H { v: number; constructor(v: number) { this.v = v; } }
 function clone(v: any) { return Object.create(Object.getPrototypeOf(v)); }
@@ -41,5 +41,12 @@ const v = s[0] || obj;
 console.log(v.len());
 "#;
     let pf = facts(src);
-    assert!(!proven(&call_of(&pf, "len").verdict), "{}", pf.dump_text());
+    let c = call_of(&pf, "len");
+    assert!(!c.top, "{}", pf.dump_text());
+    assert_ne!(
+        c.receiver_prims & crate::model::prim::STR,
+        0,
+        "{}",
+        pf.dump_text()
+    );
 }
