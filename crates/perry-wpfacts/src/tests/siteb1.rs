@@ -51,8 +51,8 @@ fn siteb1_written_global_not_decided() {
         "(globalThis as any).Math = { abs: (x: number) => x };\n",
         "delete (globalThis as any).Math;\n",
         "Object.defineProperty(globalThis, \"Math\", { value: 1 });\n",
-        "const k: string = String(Date.now());\n(globalThis as any)[k] = 1;\n",
-        "const k: string = String(Date.now());\nObject.defineProperty(globalThis, k, { value: 1 });\n",
+        "const k: string = String(process.argv[2]);\n(globalThis as any)[k] = 1;\n",
+        "const k: string = String(process.argv[2]);\nObject.defineProperty(globalThis, k, { value: 1 });\n",
         "(globalThis as any)[\"Ma\" + \"th\"] = { abs: (x: number) => x };\n",
     ] {
         let pf = one(&format!(
