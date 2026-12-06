@@ -154,11 +154,19 @@ pub(in crate::gc) fn note_minor_remembered_parents(snapshot: &RememberedDirtySna
     let parents = (snapshot.external_dirty_entries.is_empty()
         && snapshot.fallback_headers.is_empty())
     .then(|| RememberedParents {
-        // The pages of the recorded slots, before the minor consumes them.
+        // The pages of the recorded slots, before the minor consumes them:
+        // one remembered word lies inside one page, so a page is asked once
+        // per recorded word (once per run of words on the same page), never
+        // once per slot.
         dirty_old_pages: {
             let mut pages = crate::fast_hash::new_ptr_hash_set();
-            crate::gc::barrier::for_each_remembered_slot(|slot| {
-                pages.insert(crate::arena::generation_page_for_addr(slot as usize));
+            let mut last = usize::MAX;
+            crate::gc::barrier::for_each_remembered_word(|addr| {
+                let page = crate::arena::generation_page_for_addr(addr);
+                if page != last {
+                    pages.insert(page);
+                    last = page;
+                }
             });
             pages
         },
