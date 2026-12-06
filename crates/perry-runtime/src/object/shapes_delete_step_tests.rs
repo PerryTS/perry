@@ -288,6 +288,9 @@ unsafe fn old_receiver_body() {
             crate::value::JSValue::from_bits(*fields.add(1)).as_pointer::<u8>() as usize
         ));
         crate::gc::remembered_set_clear();
+        // The owner-form set is cleared above; the per-slot bits are not
+        // (`remembered_set_clear`), so drop this object's own.
+        crate::arena::remembered_range_clear(fields as usize, 4 * 8);
         assert!(
             !crate::gc::old_slot_page_is_remembered_for_test(fields as usize),
             "premise"
