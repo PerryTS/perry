@@ -1,0 +1,1 @@
+- perry-runtime tests: the shapes delete-step test no longer assumes remembered_set_clear clears slot bits.
