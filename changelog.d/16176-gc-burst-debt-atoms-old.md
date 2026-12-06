@@ -1,0 +1,1 @@
+- perf(runtime): a full collection pays the burst debt it finds dead once, property atoms are born old, a full's young census replaces stale promotion readings, external bytes count in the futile-full rule, and minors fill old-gen holes before promoting in place (gcstress -63% instructions, -9% peak RSS).
