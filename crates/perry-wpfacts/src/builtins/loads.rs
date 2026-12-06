@@ -265,6 +265,20 @@ pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>,
             Some(members::BoxChain::Null) => return m.add_prim(dst, prim::NULL),
             _ => {}
         },
+        // Rule WRAP-PROTO: `Object(value)` (20.1.1.1) is an ordinary object
+        // (of no value, `undefined` or `null`: OrdinaryObjectCreate of
+        // %Object.prototype%) or, by ToObject (7.1.18), a wrapper of the
+        // value's kind, whose [[Prototype]] is that kind's prototype
+        // (`members::wrapper_protos`): those prototypes, each its own token.
+        Family::Wrapper if wrap_proto_on() => {
+            if let Some(protos) = members::wrapper_protos(fam, what) {
+                for p in protos {
+                    let t = wrapper_proto_tok(m, p);
+                    m.add_tok(dst, t);
+                }
+                return;
+            }
+        }
         _ => {}
     }
     let p = match family_ns(fam, what).and_then(|ns| builtin_proto_tok(m, ns)) {
@@ -279,6 +293,23 @@ pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>,
         ),
     };
     m.add_tok(dst, p);
+}
+
+/// `PERRY_FACTS_WRAPPROTO=0`: rule WRAP-PROTO off (`family_proto_value`).
+fn wrap_proto_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_WRAPPROTO").as_deref() != Ok("0"))
+}
+
+/// The token of realm prototype `p` a primitive wrapper may have
+/// (`members::wrapper_protos`): `ObjectProto` for `Object.prototype`, a
+/// primitive's builtin prototype by its own token (`builtin_proto_tok`).
+fn wrapper_proto_tok(m: &mut Model, p: &str) -> Tok {
+    let ns = p.strip_suffix(".prototype").and_then(super::ns_by_name);
+    match ns.filter(|ns| *ns != BuiltinNs::Object).and_then(|ns| builtin_proto_tok(m, ns)) {
+        Some(t) => t,
+        None => m.tok(TokKind::ObjectProto),
+    }
 }
 
 /// Rule OPROTO (M1): the token of family `fam`'s intrinsic prototype
