@@ -283,12 +283,64 @@ pub extern "C" fn js_write_barrier_slot(parent: u64, slot_addr: u64, child: u64)
 /// skip, is refused there instead because an inline slot never qualifies as
 /// external. On a 5k-entity ECS frame the buckets' `push` stores were
 /// classifying each old parent twice per command.
+///
+/// The body is the hit test only, a leaf: a store that leaves nothing to do
+/// (a word that is no address, or a heap child stored into an old slot whose
+/// remembered bit is already set, with no cycle, trace or escape probe owed)
+/// returns without a call or a register save. A clear bit goes straight to
+/// the remembered-set half; every other case takes
+/// [`validated_parent_store_general`], the full barrier.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_slot_validated_parent(
     parent_user: u64,
     slot_addr: u64,
     child: u64,
 ) {
+    let tag = child & TAG_MASK;
+    if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
+        // `decode_heap_addr`'s non-heap arms: a double that cannot be an
+        // address and the inline tags (short string, internal word,
+        // primitive) owe nothing; a handle, an address-shaped word or a
+        // traced store take the general path.
+        let address_shaped =
+            tag < 0x7FF8_0000_0000_0000 && (child >> 48) == 0 && child >= 0x10000 && child & 0x7 == 0;
+        if address_shaped || tag == crate::value::HANDLE_TAG || !super::policy::gc_trace_known_off() {
+            become validated_parent_store_general(parent_user, slot_addr, child);
+        }
+        return;
+    }
+    let child_addr = (child & POINTER_MASK) as usize;
+    if child_addr == 0
+        || parent_user == 0
+        || !super::barrier::incremental_mark_barrier_globally_idle()
+        || !super::policy::gc_trace_known_off()
+        || !barrier_remembering_armed()
+        || super::leaf_escape::store_needs_probe(child_addr)
+    {
+        become validated_parent_store_general(parent_user, slot_addr, child);
+    }
+    let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) else {
+        become validated_parent_store_general(parent_user, slot_addr, child);
+    };
+    if unsafe { bits.is_recorded(slot_addr as usize) } {
+        return;
+    }
+    super::barrier::old_arena_slot_unrecorded(
+        parent_user as usize,
+        slot_addr as usize,
+        child_addr,
+        bits.base(),
+        bits.words(),
+        bits.rs(),
+    )
+}
+
+/// [`js_write_barrier_slot_validated_parent`] outside its hit test: the
+/// shading prologue, the trace counters, the escape probe and the parent
+/// paths. Out of line and cold, so their calls give the hit test no frame.
+#[cold]
+#[inline(never)]
+extern "C" fn validated_parent_store_general(parent_user: u64, slot_addr: u64, child: u64) {
     let Some(child_addr) = barrier_child_prologue(child) else {
         return;
     };

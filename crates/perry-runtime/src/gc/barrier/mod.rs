@@ -975,8 +975,60 @@ pub(in crate::gc) fn old_arena_parent_store(
 /// [`old_arena_parent_store`] for a slot without its bit: only a child the
 /// minor must keep sets it. The bitmap comes as its three words in registers
 /// (a by-reference struct would make the hit path spill it to the stack).
+///
+/// Its body is the insert itself, a leaf like the hit test: an old or
+/// longlived child returns, a nursery child stored into a slot that takes a
+/// bit sets it. A malloc candidate child (the registry lookup), the owner
+/// form, the trace counters and the evacuation verifier's page note take
+/// [`old_arena_slot_unrecorded_general`].
 #[inline(never)]
-fn old_arena_slot_unrecorded(
+pub(in crate::gc) fn old_arena_slot_unrecorded(
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+    base: usize,
+    words: usize,
+    rs: *mut u64,
+) {
+    if !super::policy::gc_trace_known_off() {
+        return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+    }
+    match crate::arena::classify_heap_generation(child_addr) {
+        crate::arena::HeapGeneration::Nursery => {}
+        crate::arena::HeapGeneration::Old | crate::arena::HeapGeneration::Longlived => return,
+        crate::arena::HeapGeneration::Unknown => {
+            return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+        }
+    }
+    let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
+    #[cfg(test)]
+    let sabotaged = crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER);
+    #[cfg(not(test))]
+    let sabotaged = false;
+    // `slot_takes_remembered_bit` without its weak-holder slot lookup (a
+    // call): a weak holder parent takes the general path, which asks it.
+    let start = header as usize;
+    let in_body = slot_addr >= start + GC_HEADER_SIZE && slot_addr < start + unsafe { (*header).size } as usize;
+    if slot_addr == 0 || sabotaged || unsafe { crate::weakref::is_weak_holder_header(header) } {
+        return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+    }
+    if !in_body || !unsafe { parent_type_takes_remembered_bits(header) } {
+        // `remember_old_arena_slot`'s owner form, the child already classified.
+        remember_old_to_young_external_slot(parent_addr, slot_addr);
+        return;
+    }
+    // SAFETY: the parts of the `RememberedBits` the hit test just used.
+    let bits = unsafe { crate::arena::RememberedBits::from_parts(base, words, rs) };
+    if unsafe { bits.set(slot_addr) } && !ever_dirty_tracking_known_off() {
+        ever_dirty_note(crate::arena::generation_page_for_addr(slot_addr));
+    }
+}
+
+/// [`old_arena_slot_unrecorded`] outside its insert: the full classification
+/// of the child, the owner form and the trace counters. Cold and out of line.
+#[cold]
+#[inline(never)]
+fn old_arena_slot_unrecorded_general(
     parent_addr: usize,
     slot_addr: usize,
     child_addr: usize,
@@ -1552,10 +1604,17 @@ crate::perry_thread_local! {
         std::cell::RefCell::new(crate::fast_hash::new_ptr_hash_set());
 }
 
+static EVER_DIRTY_TRACKING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Is the ever-dirty page note known to be off? One load, no resolution: an
+/// unresolved knob reads as not off, and [`ever_dirty_note`] resolves it.
+#[inline(always)]
+fn ever_dirty_tracking_known_off() -> bool {
+    matches!(EVER_DIRTY_TRACKING.get(), Some(false))
+}
+
 fn ever_dirty_tracking_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&CACHED, || {
+    *crate::once_init::get_or_init(&EVER_DIRTY_TRACKING, || {
         // #7991: value-parsed, not presence-parsed. This site read the same
         // knob as `gc::gc_verify_evacuation_enabled()` but with the opposite
         // convention, so `PERRY_GC_VERIFY_EVACUATION=0` switched the verifier
@@ -1565,6 +1624,8 @@ fn ever_dirty_tracking_enabled() -> bool {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn ever_dirty_note(page: usize) {
     if !ever_dirty_tracking_enabled() {
         return;
