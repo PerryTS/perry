@@ -62,6 +62,17 @@ pub(crate) fn descriptor_reads(
     used
 }
 
+/// Rule CREATE-PROPS: `Object.create(O, Properties)` with `Properties`
+/// defines them as `Object.defineProperties(obj, Properties)` does (ECMA-262
+/// 20.1.2.2 step 3, ObjectDefineProperties 20.1.2.3.1): a literal map of
+/// exactly known keys defines each key by its descriptor, a named
+/// definition, not one under a computed key. `PERRY_FACTS_CREATEPROPS=0`:
+/// off (every property under a computed key, as before).
+pub(crate) fn create_props_rule() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_CREATEPROPS").as_deref() != Ok("0"))
+}
+
 /// `defineProperties(on, pn)`: each own value of the map is a descriptor
 /// (`descs`, read as `reads`), defined under a computed key.
 #[allow(clippy::too_many_arguments)]
@@ -317,7 +328,13 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let obj = node(m, call, "b-create");
             m.add_tok(obj, t);
             m.edge(obj, ret);
-            if let Some(props) = arg(m, call, 1) {
+            if let Some(props) = arg(m, call, 1).filter(|_| create_props_rule()) {
+                // Rule CREATE-PROPS (step 3): `defineProperties(obj, props)`.
+                let descs = node(m, call, "own-descriptors");
+                let reads = descriptor_reads(m, descs, |m| node(m, call, "b-desc"));
+                let site = m.anon_post_site("defineProperty (value call)");
+                define_all(m, obj, props, descs, reads, site, r);
+            } else if let Some(props) = arg(m, call, 1) {
                 let descs = node(m, call, "b-load");
                 m.cons(
                     props,

@@ -270,8 +270,39 @@ impl<'a> Gen<'a> {
                 let n = self.tok_node(t);
                 if let Some(props) = props {
                     let pv = self.expr(fx, props);
-                    let descs = self.load(pv, Key::any());
-                    self.define_property(fx, n, None, descs, r, false, [None, None], None, false);
+                    if crate::builtins::object_statics::create_props_rule() {
+                        // Rule CREATE-PROPS: 20.1.2.2 step 3 is
+                        // ObjectDefineProperties(obj, Properties) (20.1.2.3.1),
+                        // `Object.defineProperties` on the object made here:
+                        // a map of exactly known keys defines each by its
+                        // descriptor (`Cons::DefineAll`).
+                        let descs = self.tmp("own-descriptors");
+                        let reads = self.descriptor_reads(descs);
+                        let site =
+                            self.store_site(fx.module, fx.f, "defineProperty".into(), None, false);
+                        crate::builtins::object_statics::define_all(
+                            &mut self.m,
+                            n,
+                            pv,
+                            descs,
+                            reads,
+                            site,
+                            r,
+                        );
+                    } else {
+                        let descs = self.load(pv, Key::any());
+                        self.define_property(
+                            fx,
+                            n,
+                            None,
+                            descs,
+                            r,
+                            false,
+                            [None, None],
+                            None,
+                            false,
+                        );
+                    }
                 }
                 n
             }
