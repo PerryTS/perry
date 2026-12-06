@@ -316,6 +316,7 @@ mod proxy_new_value;
 mod prim_absent_member;
 mod prim_result;
 mod primb1;
+mod spread_fn_elems;
 mod delseed1;
 mod ownabs1;
 mod private_accessor_reach;
