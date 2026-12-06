@@ -392,6 +392,23 @@ pub(in crate::builtins) fn ns_method_inner(
                 stream_write(m, ns, call)
             })
         }
+        // STDOUT-CHAIN: `process.stdout` / `process.stderr` is one of two
+        // layouts (`members::stdio_layouts`). A key they do not hold alike
+        // calls each layout's value: none where the layout lacks the key or
+        // holds a primitive (TypeError, ECMA-262 7.3.13 Call), the declared
+        // effects of the realm function it holds, an unknown call where the
+        // realm declares none.
+        (BuiltinNs::Stdout | BuiltinNs::Stderr, n)
+            if !matches!(members::ns_member(ns, n), Some(Some(_)))
+                && members::stdio_layouts(ns, n).is_some() =>
+        {
+            let (_, layouts) = members::stdio_layouts(ns, n).expect("guarded");
+            host_call(m, ns, n, n, call, |m| {
+                for has in layouts {
+                    stdio_layout_call(m, ns, n, has, call);
+                }
+            })
+        }
         // A stream method whose effects the runtime declares at its body
         // (`process.stdout.emit`: `process_stream_emit_stub` calls no listener,
         // keeps no argument and returns true) runs that declaration.
@@ -919,4 +936,28 @@ fn statics_ignore_this(ns: BuiltinNs) -> bool {
         ns,
         BuiltinNs::Object | BuiltinNs::Reflect | BuiltinNs::Math | BuiltinNs::Json
     )
+}
+
+/// STDOUT-CHAIN: a call of what one layout of a stdio write stream holds
+/// under `n` (`members::stdio_layouts`).
+fn stdio_layout_call(m: &mut Model, ns: BuiltinNs, n: &str, has: members::StdioHas, call: CallId) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let why = format!("argument of host {ns:?}.{n}");
+    match has {
+        members::StdioHas::Absent | members::StdioHas::TtyOwn(members::Mem::Prim(_)) => {}
+        members::StdioHas::Realm(p, _) => match p.value {
+            V::Undefined | V::Null | V::Boolean | V::Number | V::String | V::Symbol => {}
+            // A method of the TTY chain (`node:stream.Readable.prototype.pause`)
+            // runs its prototype declaration where the runtime makes one.
+            V::Reference(r) => match (!m.unit_mode)
+                .then(|| effects::declared_static(r).or_else(|| effects::declared_proto_method(r)))
+                .flatten()
+            {
+                Some(e) => effects::run_function(m, e, call),
+                None => unknown_method_proto(m, call, &why, None, true),
+            },
+            _ => unknown_method_proto(m, call, &why, None, true),
+        },
+        _ => unknown_method_proto(m, call, &why, None, true),
+    }
 }
