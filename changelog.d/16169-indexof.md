@@ -1,0 +1,1 @@
+`Array.prototype.indexOf` / `includes` on an ordinary Array resolve the receiver head once and search it directly (raw-f64 loop, one slot loop, or the spec HasProperty/Get loop for exotic or resized arrays) instead of re-probing the buffer and typed-array registries four times per call; a plain 2-element `indexOf` drops from about 540 to about 290 instructions.
