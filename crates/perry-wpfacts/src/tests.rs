@@ -184,6 +184,7 @@ mod worker_value;
 mod url_fresh;
 mod atomics_rw_decl;
 mod stdout_chain;
+mod weakref_deref;
 mod for_in_key_read_enumerable;
 mod for_in_key_store;
 mod for_in_keys;
