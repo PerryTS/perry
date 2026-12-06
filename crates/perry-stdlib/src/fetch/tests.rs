@@ -696,3 +696,40 @@ fn reading_a_request_body_moves_the_bytes_out_of_the_record() {
     ));
     REQUEST_REGISTRY.lock().unwrap().remove(&id);
 }
+
+/// The runtime's `declaration_keys_tests` cannot see `Headers.prototype`'s
+/// members (this crate installs them, 7786ead768): after the install the
+/// prototype owns exactly the realm declaration's string keys.
+#[test]
+fn headers_prototype_holds_the_declared_keys() {
+    crate::test_runtime::initialize();
+    let proto = perry_runtime::object::js_object_alloc(0, 0);
+    headers::install_headers_prototype(proto);
+    let value = perry_runtime::js_nanbox_pointer(proto as i64);
+    let names = perry_runtime::object::js_object_get_own_property_names(value);
+    let array = perry_runtime::js_nanbox_get_pointer(names) as *const perry_runtime::ArrayHeader;
+    let mut got: Vec<String> = (0..perry_runtime::js_array_length(array))
+        .map(|i| {
+            let key = f64::from_bits(perry_runtime::js_array_get(array, i).bits());
+            let s = perry_runtime::js_get_string_pointer_unified(key);
+            let s = unsafe { perry_ffi::JsString::from_raw(s as *mut perry_ffi::StringHeader) };
+            String::from_utf8(perry_ffi::read_bytes(s).expect("key").to_vec()).unwrap()
+        })
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "append",
+            "delete",
+            "entries",
+            "forEach",
+            "get",
+            "getSetCookie",
+            "has",
+            "keys",
+            "set",
+            "values"
+        ]
+    );
+}
