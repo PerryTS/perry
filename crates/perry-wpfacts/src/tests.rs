@@ -184,6 +184,8 @@ mod worker_value;
 mod url_fresh;
 mod atomics_rw_decl;
 mod stdout_chain;
+mod fnproto_absent;
+mod psym_absent;
 mod weakref_deref;
 mod weakref_new;
 mod weakref_ownless;
