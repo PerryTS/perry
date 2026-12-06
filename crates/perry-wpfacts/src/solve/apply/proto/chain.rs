@@ -180,11 +180,19 @@ impl Model {
                     if !matches!(self.toks[h as usize], TokKind::ObjectProto) {
                         self.visits.entry(h).or_default().insert((origin, key, act));
                     }
+                    // Rule SYM-ID: a Symbol of known identity is a named
+                    // key; on a holder whose Symbol-keyed accessors were
+                    // defined under a key of unknown identity (the
+                    // any-Symbol descriptor, `install_symbol_accessors`) it
+                    // meets them as a computed Symbol key does
+                    // (`accessor_walk`, `chain_step`).
+                    self.symbol_access(origin, h, key, act);
                     self.accessor_hit(origin, h, key, act);
                 }
             }
             Cons::VisitStop { origin, key, act } => {
                 for &h in toks {
+                    self.symbol_access(origin, h, key, act);
                     self.accessor_hit(origin, h, key, act);
                 }
             }
