@@ -3838,6 +3838,12 @@ pub struct Model {
     /// Selected before generation on a fresh fallback solve. A generated
     /// string uses an unrestricted key, including a class's own prototype.
     pub finite_fallback: bool,
+    /// Rule FB-RECV (finite fallback only; `PERRY_FACTS_FBRECV=0` turns it
+    /// off): a method call binds a builtin method once per (call, callee);
+    /// what the method does with each receiver that does not depend on
+    /// which method it is runs once per (call, receiver)
+    /// (`solve::native_value::FB_RECV`).
+    pub fb_recv: bool,
     /// Finite fallback: the longest explicit argument list of a program
     /// call (`Model::finite_call_list`), computed at the first made call.
     pub finite_arity: Option<usize>,
