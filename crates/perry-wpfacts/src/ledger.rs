@@ -240,7 +240,9 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.strip_prefix("argument of ").is_some_and(|r| r.contains('.') && !r.contains(' '))
             || starts("argument of unmodeled runtime entry")
             || starts("argument of runtime glue")
-            || (starts("argument of host ") && w.ends_with(" (beside foreign code)"))
+            // A host stream's method (`process.stdout.write`, its TTY
+            // layout's own and chain methods): beside foreign code or not.
+            || starts("argument of host ")
             || starts("result of unmodeled runtime entry")
             || starts("result of runtime glue")
             || starts("Array.prototype method on an array-like")
