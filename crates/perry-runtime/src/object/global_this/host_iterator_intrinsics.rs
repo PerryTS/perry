@@ -10,15 +10,21 @@
 //! and helper objects follow the generator state machine of
 //! CreateIteratorFromClosure (running / completed, GeneratorValidate).
 //!
-//! Helper and wrapper objects carry their internal slots in key-less fields of
-//! an object with a reserved class id, so no program can read or forge them.
+//! Helper and wrapper objects carry their internal slots as private
+//! runtime-symbol keys of their own layout (their first keys, read and written
+//! by storage slot) on an object with a reserved class id: no program can read,
+//! forge or overwrite them, and a program property added to a helper takes a
+//! slot after them.
 use super::host_core_intrinsics::{
     completion, define_data, factory_function, intrinsic_default_prototype, protected,
 };
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
     gc::RuntimeHandleScope,
-    object::{host_objects::HostObjectResult, js_object_alloc, js_object_get_field, js_object_set_field, ObjectHeader},
+    object::{
+        host_objects::HostObjectResult, js_object_alloc, js_object_get_field, js_object_set_field,
+        layout_desc::StaticAtom, runtime_layouts, ObjectHeader,
+    },
     value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED},
 };
 
@@ -44,6 +50,23 @@ const F_INNER: u32 = 6; // flatMap / concat inner iterator (or undefined)
 const F_INNER_NEXT: u32 = 7;
 const F_INDEX: u32 = 8; // concat: next item index
 const HELPER_FIELDS: u32 = 9;
+/// The private keys of the helper slots, in field order.
+const HELPER_SLOTS: [&StaticAtom; HELPER_FIELDS as usize] = [
+    &runtime_layouts::NP_SYMBOL_UNDERLYING_ITERATOR,
+    &runtime_layouts::NP_SYMBOL_UNDERLYING_NEXT_METHOD,
+    &runtime_layouts::NP_SYMBOL_HELPER_OPERATION,
+    &runtime_layouts::NP_SYMBOL_HELPER_ARGUMENT,
+    &runtime_layouts::NP_SYMBOL_HELPER_COUNTER,
+    &runtime_layouts::NP_SYMBOL_GENERATOR_STATE,
+    &runtime_layouts::NP_SYMBOL_INNER_ITERATOR,
+    &runtime_layouts::NP_SYMBOL_INNER_NEXT_METHOD,
+    &runtime_layouts::NP_SYMBOL_CONCAT_INDEX,
+];
+/// The wrapper's [[Iterated]] record: `F_ITERATOR`, `F_NEXT`.
+const WRAP_SLOTS: [&StaticAtom; 2] = [
+    &runtime_layouts::NP_SYMBOL_UNDERLYING_ITERATOR,
+    &runtime_layouts::NP_SYMBOL_UNDERLYING_NEXT_METHOD,
+];
 
 const OP_MAP: f64 = 0.0;
 const OP_FILTER: f64 = 1.0;
@@ -170,14 +193,13 @@ fn has_class(value: f64, class_id: u32) -> bool {
 }
 
 /// An internal-slot object of `class_id` whose [[Prototype]] is `family` of
-/// the realm owning `owner`.
-fn alloc_internal(owner: f64, class_id: u32, fields: u32, family: u32) -> f64 {
+/// the realm owning `owner`, its internal slots `slots` (field `i` is
+/// `slots[i]`) holding `undefined`.
+fn alloc_internal(owner: f64, class_id: u32, slots: &[&'static StaticAtom], family: u32) -> f64 {
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
-    let object = scope.root_raw_mut_ptr(js_object_alloc(class_id, fields));
-    for index in 0..fields {
-        js_object_set_field(object.get_raw_mut_ptr(), index, JSValue::undefined());
-    }
+    let object = scope.root_raw_mut_ptr(js_object_alloc(class_id, slots.len() as u32));
+    crate::object::shaped_symbols::define_internal_slots(&object, slots);
     let value = crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<ObjectHeader>() as i64);
     let prototype = intrinsic_default_prototype(owner.get_nanbox_f64(), family)
         .unwrap_or_else(|| type_error("Iterator helper lacks its realm prototype"));
@@ -322,7 +344,7 @@ fn helper(owner: f64, iterator: f64, next: f64, op: f64, arg: f64) -> f64 {
     let object = scope.root_nanbox_f64(alloc_internal(
         owner,
         HOST_ITERATOR_HELPER_CLASS_ID,
-        HELPER_FIELDS,
+        &HELPER_SLOTS,
         FAMILY_HELPER_PROTOTYPE,
     ));
     let o = object.get_nanbox_f64();
@@ -684,7 +706,7 @@ fn iterator_from(value: f64, owner: f64) -> f64 {
         }
         cursor = crate::proxy::js_reflect_get_prototype_of(cursor);
     }
-    let wrapper = alloc_internal(owner, HOST_WRAP_FOR_VALID_ITERATOR_CLASS_ID, 2, FAMILY_WRAP_PROTOTYPE);
+    let wrapper = alloc_internal(owner, HOST_WRAP_FOR_VALID_ITERATOR_CLASS_ID, &WRAP_SLOTS, FAMILY_WRAP_PROTOTYPE);
     set_field(wrapper, F_ITERATOR, iterator.get_nanbox_f64());
     set_field(wrapper, F_NEXT, next.get_nanbox_f64());
     wrapper

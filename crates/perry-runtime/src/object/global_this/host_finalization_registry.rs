@@ -1,7 +1,7 @@
 //! `FinalizationRegistry` (ECMA-262 26.2) for a native host realm.
 //!
-//! A registry is an internal-slot object (reserved class id) whose fields hold
-//! [[CleanupCallback]] and the [[Cells]] list, and which owns an object-owned
+//! A registry is an internal-slot object (reserved class id) whose internal
+//! slots (private keys of its layout) hold [[CleanupCallback]] and the [[Cells]] list, and which owns an object-owned
 //! weak storage (the cppgc-ephemeron cell WeakMap uses) mapping each target to
 //! the indices of its cells. The target is never a strong edge: when the
 //! collector proves it dead it unlinks the storage entry, so the target's
@@ -30,6 +30,14 @@ const F_CLEANUP: u32 = 0;
 const F_CELLS: u32 = 1; // flat array: [holdings, state] per cell
 const F_TOKENS: u32 = 2; // the token table object (owns the token weak storage)
 const REGISTRY_FIELDS: u32 = 3;
+/// The registry's internal slots, in field order: private runtime-symbol keys
+/// of its own layout (never a property; a program property added to the
+/// registry takes a slot after them), read and written by storage slot.
+const REGISTRY_SLOTS: [&crate::object::layout_desc::StaticAtom; REGISTRY_FIELDS as usize] = [
+    &crate::object::runtime_layouts::NP_SYMBOL_CLEANUP_CALLBACK,
+    &crate::object::runtime_layouts::NP_SYMBOL_FINALIZATION_CELLS,
+    &crate::object::runtime_layouts::NP_SYMBOL_TOKEN_TABLE,
+];
 
 /// Cell states (the second word of each cell).
 const CELL_LIVE: f64 = 1.0;
@@ -154,9 +162,7 @@ pub extern "C" fn perry_host_finalization_registry_new_v1(prototype: u64, cleanu
             type_error("FinalizationRegistry: cleanup must be callable");
         }
         let registry = scope.root_raw_mut_ptr(js_object_alloc(FINALIZATION_REGISTRY_CLASS_ID, REGISTRY_FIELDS));
-        for index in 0..REGISTRY_FIELDS {
-            js_object_set_field(registry.get_raw_mut_ptr(), index, JSValue::undefined());
-        }
+        crate::object::shaped_symbols::define_internal_slots(&registry, &REGISTRY_SLOTS);
         crate::object::prototype_chain::object_set_static_prototype(
             registry.get_raw_mut_ptr::<ObjectHeader>() as usize,
             prototype.get_nanbox_u64(),

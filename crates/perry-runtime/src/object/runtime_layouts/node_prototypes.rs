@@ -498,10 +498,28 @@ runtime_symbol_atom!(NP_SYMBOL_FINALIZATION_CELLS, "[[Cells]]", 25);
 // key `_addListener` writes on a listener list it makes and reads off an
 // existing one before it grows it.
 runtime_symbol_atom!(NP_SYMBOL_K_EMITTING, "events.emitting", 26);
+// The private keys of the internal slots of a DisposableStack /
+// AsyncDisposableStack (ECMA-262 27.3.3 / 27.4.3: [[DisposableState]],
+// [[DisposeCapability]]), of an iterator helper / wrapper of a native host
+// realm (27.1.2.1 [[UnderlyingIterator]], 27.1.3.2.1 the helper's closure
+// state, 27.1.3.1.1 [[Iterated]]) and of a host FinalizationRegistry's token
+// table: runtime-only entries, never a property.
+runtime_symbol_atom!(NP_SYMBOL_DISPOSE_CAPABILITY, "[[DisposeCapability]]", 27);
+runtime_symbol_atom!(NP_SYMBOL_DISPOSABLE_STATE, "[[DisposableState]]", 28);
+runtime_symbol_atom!(NP_SYMBOL_UNDERLYING_ITERATOR, "[[UnderlyingIterator]]", 29);
+runtime_symbol_atom!(NP_SYMBOL_UNDERLYING_NEXT_METHOD, "[[UnderlyingNextMethod]]", 30);
+runtime_symbol_atom!(NP_SYMBOL_HELPER_OPERATION, "[[HelperOperation]]", 31);
+runtime_symbol_atom!(NP_SYMBOL_HELPER_ARGUMENT, "[[HelperArgument]]", 32);
+runtime_symbol_atom!(NP_SYMBOL_HELPER_COUNTER, "[[HelperCounter]]", 33);
+runtime_symbol_atom!(NP_SYMBOL_GENERATOR_STATE, "[[GeneratorState]]", 34);
+runtime_symbol_atom!(NP_SYMBOL_INNER_ITERATOR, "[[InnerIterator]]", 35);
+runtime_symbol_atom!(NP_SYMBOL_INNER_NEXT_METHOD, "[[InnerNextMethod]]", 36);
+runtime_symbol_atom!(NP_SYMBOL_CONCAT_INDEX, "[[ConcatIndex]]", 37);
+runtime_symbol_atom!(NP_SYMBOL_TOKEN_TABLE, "[[TokenTable]]", 38);
 
 /// The runtime symbol atoms by number, and whether each is a registry symbol
 /// (`Symbol.for(description)`) rather than a symbol of its own.
-static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 27] = [
+static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 39] = [
     (&NP_SYMBOL_K_CAPTURE, false),
     (&NP_SYMBOL_NODEJS_REJECTION, true),
     (&NP_SYMBOL_TO_ASYNC_STREAMABLE, true),
@@ -529,9 +547,21 @@ static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 27] = [
     (&NP_SYMBOL_CLEANUP_CALLBACK, false),
     (&NP_SYMBOL_FINALIZATION_CELLS, false),
     (&NP_SYMBOL_K_EMITTING, false),
+    (&NP_SYMBOL_DISPOSE_CAPABILITY, false),
+    (&NP_SYMBOL_DISPOSABLE_STATE, false),
+    (&NP_SYMBOL_UNDERLYING_ITERATOR, false),
+    (&NP_SYMBOL_UNDERLYING_NEXT_METHOD, false),
+    (&NP_SYMBOL_HELPER_OPERATION, false),
+    (&NP_SYMBOL_HELPER_ARGUMENT, false),
+    (&NP_SYMBOL_HELPER_COUNTER, false),
+    (&NP_SYMBOL_GENERATOR_STATE, false),
+    (&NP_SYMBOL_INNER_ITERATOR, false),
+    (&NP_SYMBOL_INNER_NEXT_METHOD, false),
+    (&NP_SYMBOL_CONCAT_INDEX, false),
+    (&NP_SYMBOL_TOKEN_TABLE, false),
 ];
-static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 27] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 27];
+static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 39] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 39];
 
 /// The symbol runtime symbol atom `atom` names: created once per process, the
 /// same symbol in every agent (registration binds every layout key to it),
