@@ -2594,6 +2594,21 @@ pub fn short_path(p: &str) -> String {
     p.to_string()
 }
 
+/// Rule LIT-ACC-KEY (ECMA-262 13.2.5.5 PropertyDefinitionEvaluation, 15.4.4
+/// MethodDefinitionEvaluation of `get [k]() {}` in an object literal:
+/// DefinePropertyOrThrow of the object under ToPropertyKey of `k`): a computed key that names one
+/// property key (a well-known symbol, a constant; `Gen::accessor_key`)
+/// installs the accessor under that key alone, as a class's
+/// `get [k]()` does, not under a key not known (`STAR_KEY`), which every
+/// named [[Get]] of the object and its heirs would run. pino's
+/// `get [Symbol.toStringTag]() { return 'Pino' }` gave
+/// `this[serializersSym]` the String 'Pino'. `PERRY_FACTS_LITACCKEY=0`:
+/// off (every computed literal accessor under `STAR_KEY`, as before).
+pub(crate) fn lit_acc_key_rule() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_LITACCKEY").as_deref() != Ok("0"))
+}
+
 pub(crate) fn push_unique(v: &mut Vec<Atom>, a: Atom) {
     if !v.contains(&a) {
         v.push(a);
