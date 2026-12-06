@@ -1877,6 +1877,7 @@ mod sym_id;
 mod wrap_getter;
 mod case_typeof;
 mod forin_narrow;
+mod typeof_object;
 mod cjs_fresh_key;
 mod birthdef1;
 mod siteb4;

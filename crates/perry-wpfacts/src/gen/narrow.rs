@@ -56,6 +56,10 @@
 //! select (`Gen::case_narrow`), `x` holds only values of that type, as
 //! rule T6 narrows `typeof x === s` (ECMA-262 14.12.2
 //! CaseClauseIsSelected). `PERRY_FACTS_CASE_TYPEOF=0` turns it off.
+//! Rule TYPEOF-OBJECT: `typeof x === "object"` true leaves `x` its objects
+//! and `null`, "function" its objects (13.5.3 typeof table: every other
+//! primitive type has its own result), also as a CASE-TYPEOF clause.
+//! `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off.
 //!
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
@@ -1088,6 +1092,10 @@ pub(crate) enum Presence {
     /// Rule T6 (`Cons::TypeIs`): only the primitives of the mask, the one
     /// type whose `typeof` the guard compared with.
     TypeIs(u16),
+    /// Rule TYPEOF-OBJECT (`Cons::Objects`, `Cons::TypeIs`): every object
+    /// and function, and of the primitives only those of the mask: `null`
+    /// for `typeof x === "object"`, none for "function".
+    ObjectOr(u16),
     /// `local.key` decided by a test of the read (`Cons::FieldTruthy`):
     /// rule G2 `guard::TRUTHY` (truthy), rule G1 `guard::IS_FALSE`/
     /// `NOT_FALSE`/`IS_TRUE`/`NOT_TRUE` (`=== false`/`true` decided). Neither
@@ -1136,7 +1144,10 @@ fn needs_iterator_of(e: &Expr) -> Option<&Expr> {
             object: None,
             args,
             ..
-        } if module == "__perry_runtime" && method == "arrayRecordNeedsIterator" && args.len() == 1 => {
+        } if module == "__perry_runtime"
+            && method == "arrayRecordNeedsIterator"
+            && args.len() == 1 =>
+        {
             args.first()
         }
         _ => None,
@@ -1331,7 +1342,9 @@ fn implied<'p>(
         // only when it is that object (7.2.15 step 1, 7.2.16 step 2). The
         // global's other values let every value through
         // (`guard::NOT_OBJECT_CTOR`).
-        Expr::Compare { op, left, right, .. } if object_prototype(left) || object_prototype(right) => {
+        Expr::Compare {
+            op, left, right, ..
+        } if object_prototype(left) || object_prototype(right) => {
             let x = if object_prototype(right) { left } else { right };
             let holds = matches!(
                 (op, positive),
@@ -1476,11 +1489,11 @@ fn implied<'p>(
         } if (matches!(op, CompareOp::Eq) == positive)
             && typeof_local_mask(left, right).is_some() =>
         {
-            let Some((x, mask)) = typeof_local_mask(left, right) else {
+            let Some((x, presence)) = typeof_local_mask(left, right) else {
                 return;
             };
             if let Some(Bound::Local(id)) = bound_of(x, subst) {
-                out.push(Implied::Present(id, Presence::TypeIs(mask)));
+                out.push(Implied::Present(id, presence));
             }
         }
         // Rule T2: `host.key !== null` true (`=== null` false), `!==
@@ -1727,6 +1740,12 @@ fn forin_narrow_on() -> bool {
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_FORIN_NARROW").as_deref() != Ok("0"))
 }
 
+/// `PERRY_FACTS_TYPEOF_OBJECT=0`: rule TYPEOF-OBJECT off (`typeof_local_mask`).
+fn typeof_object_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_TYPEOF_OBJECT").as_deref() != Ok("0"))
+}
+
 /// `PERRY_FACTS_CASE_TYPEOF=0`: rule CASE-TYPEOF off (`Gen::case_narrow`).
 fn case_typeof_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1735,8 +1754,13 @@ fn case_typeof_on() -> bool {
 
 /// Rule T6: `typeof x` (x a local read) compared with "string", "number",
 /// "boolean" or "undefined" (either order): `x` and the primitive mask of
-/// that type (13.5.3). "object", "function", "bigint", "symbol": `None`.
-fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, u16)> {
+/// that type (13.5.3), `Presence::TypeIs`.
+/// Rule TYPEOF-OBJECT: "object" (`null`, or an Object without [[Call]]) and
+/// "function" (an Object with [[Call]]): `Presence::ObjectOr`, every object
+/// kept and of the primitives `null` ("object") or none ("function"); every
+/// other primitive type has its own result in the table.
+/// `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off. "bigint", "symbol": `None`.
+fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, Presence)> {
     use crate::model::prim;
     let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
         return None;
@@ -1744,14 +1768,16 @@ fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, u16)> {
     if !matches!(o.as_ref(), Expr::LocalGet(_)) {
         return None;
     }
-    let mask = match s.as_str() {
-        "string" => prim::STR,
-        "number" => prim::NUM,
-        "boolean" => prim::BOOL,
-        "undefined" => prim::UNDEF,
+    let presence = match s.as_str() {
+        "string" => Presence::TypeIs(prim::STR),
+        "number" => Presence::TypeIs(prim::NUM),
+        "boolean" => Presence::TypeIs(prim::BOOL),
+        "undefined" => Presence::TypeIs(prim::UNDEF),
+        "object" if typeof_object_on() => Presence::ObjectOr(prim::NULL),
+        "function" if typeof_object_on() => Presence::ObjectOr(0),
         _ => return None,
     };
-    Some((o.as_ref(), mask))
+    Some((o.as_ref(), presence))
 }
 
 /// A clause body that never completes normally into the next clause: its
@@ -2211,6 +2237,14 @@ impl<'a> Gen<'a> {
                 Implied::Present(_, Presence::TypeIs(mask)) => {
                     self.m.cons(src, Cons::TypeIs { mask, dst: start })
                 }
+                // Rule TYPEOF-OBJECT: the objects, and the primitives of
+                // the mask (`null` under "object").
+                Implied::Present(_, Presence::ObjectOr(mask)) => {
+                    self.m.cons(src, Cons::Objects { dst: start });
+                    if mask != 0 {
+                        self.m.cons(src, Cons::TypeIs { mask, dst: start });
+                    }
+                }
                 Implied::Present(_, Presence::NotBuffer(shared)) => {
                     self.m.cons(src, Cons::NotBuffer { shared, dst: start });
                     // The global's value (`globalThis.ArrayBuffer`, the
@@ -2325,7 +2359,8 @@ impl<'a> Gen<'a> {
     /// is equal), narrow as `disc === test_i` true; any other clause none.
     /// Rule CASE-TYPEOF: `disc` may be `typeof local`; the clauses `j..=i`
     /// then test one same String, "string", "number", "boolean" or
-    /// "undefined", and narrow as rule T6 (`typeof local === s` true).
+    /// "undefined", and narrow as rule T6 (`typeof local === s` true), or
+    /// "object" or "function" (rule TYPEOF-OBJECT).
     pub(crate) fn case_narrow(
         &mut self,
         fx: &Fx,
@@ -2348,14 +2383,15 @@ impl<'a> Gen<'a> {
             return 0;
         }
         // Under CASE-TYPEOF every test of the run is the same String, one of
-        // the `typeof` results rule T6 narrows by: the clause is entered
+        // the `typeof` results rule T6 (or TYPEOF-OBJECT) narrows by: the clause is entered
         // exactly when `typeof local === s` (14.12.2 CaseClauseIsSelected,
         // 7.2.15 IsStrictlyEqual of Strings, 13.5.3 typeof table).
         if by_typeof {
             let Some(Expr::String(s)) = cases[i].test.as_ref() else {
                 return 0;
             };
-            let same = |c: &perry_hir::SwitchCase| matches!(&c.test, Some(Expr::String(t)) if t == s);
+            let same =
+                |c: &perry_hir::SwitchCase| matches!(&c.test, Some(Expr::String(t)) if t == s);
             if !cases[j..=i].iter().all(same)
                 || typeof_local_mask(disc, cases[i].test.as_ref().unwrap()).is_none()
             {
