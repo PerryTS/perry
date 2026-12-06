@@ -172,6 +172,7 @@ mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
 mod fn_proto_members;
 mod folded_call_own;
+mod for_assign_counter;
 mod for_guard_narrow;
 mod for_in_enumerable_keys;
 mod for_in_key_read_enumerable;
