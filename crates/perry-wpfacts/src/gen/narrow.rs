@@ -60,6 +60,11 @@
 //! and `null`, "function" its objects (13.5.3 typeof table: every other
 //! primitive type has its own result), also as a CASE-TYPEOF clause.
 //! `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off.
+//! Rule TYPEOF-CALL: of the objects, "object" keeps those without [[Call]]
+//! and "function" those with it (13.5.3; `Cons::TypeofObject`). A value
+//! that passed `typeof x === "object"` is no function, so
+//! `Object.getPrototypeOf(x)` there is not `Function.prototype`.
+//! `PERRY_FACTS_TYPEOF_CALL=0` turns it off.
 //!
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
@@ -1092,8 +1097,9 @@ pub(crate) enum Presence {
     /// Rule T6 (`Cons::TypeIs`): only the primitives of the mask, the one
     /// type whose `typeof` the guard compared with.
     TypeIs(u16),
-    /// Rule TYPEOF-OBJECT (`Cons::Objects`, `Cons::TypeIs`): every object
-    /// and function, and of the primitives only those of the mask: `null`
+    /// Rule TYPEOF-OBJECT (`Cons::TypeofObject`, `Cons::TypeIs`): the
+    /// objects without [[Call]] ("object") or with it ("function", rule
+    /// TYPEOF-CALL), and of the primitives only those of the mask: `null`
     /// for `typeof x === "object"`, none for "function".
     ObjectOr(u16),
     /// `local.key` decided by a test of the read (`Cons::FieldTruthy`):
@@ -1111,10 +1117,11 @@ pub(crate) enum Presence {
     /// holds the intrinsic constructor.
     NotObjectProto,
     /// Rule NOT-ERROR: `local instanceof Error` failed, the bare global
-    /// name (`Cons::NotError`): no value whose prototype chain surely
+    /// name (`Cons::NotInstance`): no value whose prototype chain surely
     /// reaches `%Error.prototype%`, while the global holds the intrinsic
-    /// constructor.
-    NotError,
+    /// constructor. Rule NOT-INSTANCE: the same for `Array` and `Date`
+    /// (`ns`).
+    NotInstance(crate::model::BuiltinNs),
     /// Rule RP2: `arrayRecordNeedsIterator(local)` true (`Cons::RecordEntry`):
     /// no Array the runtime takes the array arm for.
     RecordProtocol,
@@ -1318,14 +1325,16 @@ fn implied<'p>(
         } if !positive => {
             // Rule NOT-ERROR: `Error` the same way; the runtime answers a
             // native Error by its brand and any other object by its chain
-            // (`Cons::NotError`).
+            // (`Cons::NotInstance`).
             let presence = match rhs.as_ref() {
                 Expr::PropertyGet {
                     object, property, ..
                 } if matches!(object.as_ref(), Expr::GlobalGet(0)) => match property.as_str() {
                     "ArrayBuffer" => Some(Presence::NotBuffer(false)),
                     "SharedArrayBuffer" => Some(Presence::NotBuffer(true)),
-                    "Error" => Some(Presence::NotError),
+                    "Error" => Some(Presence::NotInstance(BuiltinNs::Error)),
+                    "Array" if not_instance_on() => Some(Presence::NotInstance(BuiltinNs::Array)),
+                    "Date" if not_instance_on() => Some(Presence::NotInstance(BuiltinNs::Date)),
                     _ => None,
                 },
                 _ => None,
@@ -1744,6 +1753,20 @@ fn forin_narrow_on() -> bool {
 fn typeof_object_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_TYPEOF_OBJECT").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_NOT_INSTANCE=0`: rule NOT-INSTANCE off (a failed
+/// `instanceof Array` / `instanceof Date` narrows nothing).
+fn not_instance_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_NOT_INSTANCE").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_TYPEOF_CALL=0`: rule TYPEOF-CALL off (`Presence::ObjectOr`
+/// keeps every object, callable or not).
+fn typeof_call_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_TYPEOF_CALL").as_deref() != Ok("0"))
 }
 
 /// `PERRY_FACTS_CASE_TYPEOF=0`: rule CASE-TYPEOF off (`Gen::case_narrow`).
@@ -2239,8 +2262,15 @@ impl<'a> Gen<'a> {
                 }
                 // Rule TYPEOF-OBJECT: the objects, and the primitives of
                 // the mask (`null` under "object").
+                // Rule TYPEOF-CALL: of the objects, those without [[Call]]
+                // ("object", `null` in the mask) or with it ("function").
                 Implied::Present(_, Presence::ObjectOr(mask)) => {
-                    self.m.cons(src, Cons::Objects { dst: start });
+                    if typeof_call_on() {
+                        let function = mask & crate::model::prim::NULL == 0;
+                        self.m.cons(src, Cons::TypeofObject { function, dst: start });
+                    } else {
+                        self.m.cons(src, Cons::Objects { dst: start });
+                    }
                     if mask != 0 {
                         self.m.cons(src, Cons::TypeIs { mask, dst: start });
                     }
@@ -2289,25 +2319,30 @@ impl<'a> Gen<'a> {
                         },
                     );
                 }
-                Implied::Present(_, Presence::NotError) => {
+                Implied::Present(_, Presence::NotInstance(ns)) => {
                     // The global's value (`globalThis.Error`, the read the
                     // right-hand side makes): any value but the intrinsic
                     // constructor lets every value through. `hook`: what
                     // `GetMethod(Error, @@hasInstance)` may find (13.10.2
                     // step 2); a program-installed one lets every value
-                    // through as well (`Model::not_error_drops`).
+                    // through as well (`Model::not_instance_drops`).
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("instanceof-ctor");
-                    let key = Key::Named(self.m.atom("Error"));
+                    let key = Key::Named(self.m.atom(&format!("{ns:?}")));
                     self.m.cons(global, Cons::Load { key, dst: ctor, region: self.region() });
                     let hook = self.tmp("instanceof-hook");
                     let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
                     self.m.cons(ctor, Cons::Load { key: hk, dst: hook, region: self.region() });
-                    self.m.cons(src, Cons::NotError { hook, dst: start });
+                    self.m.cons(src, Cons::NotInstance { ns, hook, dst: start });
+                    let test = match ns {
+                        BuiltinNs::Array => crate::model::guard::NOT_ARRAY_CTOR,
+                        BuiltinNs::Date => crate::model::guard::NOT_DATE_CTOR,
+                        _ => crate::model::guard::NOT_ERROR_CTOR,
+                    };
                     self.m.cons(
                         ctor,
                         Cons::Guard {
-                            test: crate::model::guard::NOT_ERROR_CTOR,
+                            test,
                             from: src,
                             dst: start,
                         },

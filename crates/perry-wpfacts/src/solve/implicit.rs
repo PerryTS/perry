@@ -99,6 +99,23 @@ impl Model {
         )
     }
 
+    /// Rule TYPEOF-CALL: `typeof` of token `t` is surely "function" (an
+    /// Object with [[Call]], ECMA-262 13.5.3): a function, class, bound or
+    /// builtin function value (`builtins::surely_callable`),
+    /// `Function.prototype` (itself a builtin function, 20.2.3), or a
+    /// Proxy whose target is callable ([[Call]] is set at ProxyCreate,
+    /// 10.5.14 step 7, and never removed). ⊤ and markers are not.
+    pub(crate) fn typeof_function_tok(&self, t: Tok) -> bool {
+        if t == TOP || self.is_marker(t) {
+            return false;
+        }
+        match &self.toks[t as usize] {
+            TokKind::NativeProto(_, Some(BuiltinNs::Function)) => true,
+            TokKind::Proxy(p) => self.proxies[*p as usize].callable,
+            _ => crate::builtins::surely_callable(self, t),
+        }
+    }
+
     /// The throw region of touch `proto` on `t`, fed into `region`: `None`
     /// when the touch is already made (its region then feeds `region` too),
     /// else the new region its calls and nested touches throw into.

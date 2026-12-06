@@ -107,9 +107,10 @@ impl Model {
             Cons::CallableValues { dst } => format!("callablevalues {n} {dst}"),
             Cons::StackOverride { dst } => format!("stackoverride {n} {dst}"),
             Cons::NotObjectProto { dst } => format!("notobjectproto {n} {dst}"),
-            Cons::NotError { hook, dst } => format!("noterror {n} {hook} {dst}"),
+            Cons::NotInstance { ns, hook, dst } => format!("notinstance {n} {ns:?} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
             Cons::Objects { dst } => format!("objects {n} {dst}"),
+            Cons::TypeofObject { function, dst } => format!("typeofobject {n} {function} {dst}"),
             Cons::Brand { proto, dst } => format!("brand {n} {dst} proto={proto}"),
             Cons::TopIfAny { dst, from, reason } => format!(
                 "topifany {n} {dst} {from} {}",

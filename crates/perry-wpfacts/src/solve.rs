@@ -465,7 +465,7 @@ impl Model {
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
-                | Cons::NotError { .. }
+                | Cons::NotInstance { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -477,6 +477,7 @@ impl Model {
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::Objects { .. }
+                | Cons::TypeofObject { .. }
                 | Cons::Brand { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::TopSink { .. }

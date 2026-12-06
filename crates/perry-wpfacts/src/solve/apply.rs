@@ -91,10 +91,11 @@ impl Model {
             | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
-            | Cons::NotError { .. }
+            | Cons::NotInstance { .. }
             | Cons::NotRegExp { .. } => self.apply_narrow(n, c, toks, prim),
             Cons::FieldTruthy { .. }
             | Cons::Objects { .. }
+            | Cons::TypeofObject { .. }
             | Cons::Fulfil { .. }
             | Cons::Falsy { .. }
             | Cons::TopIfAny { .. }

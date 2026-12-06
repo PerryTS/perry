@@ -1,6 +1,6 @@
 //! Rule NOT-ERROR: the false side of `x instanceof Error`, the right-hand
 //! side the bare global name holding the intrinsic constructor
-//! (`Cons::NotError`), never holds a value whose prototype chain reaches
+//! (`Cons::NotInstance`), never holds a value whose prototype chain reaches
 //! `%Error.prototype%`.
 //!
 //! InstanceofOperator (ECMA-262 13.10.2) runs `GetMethod(Error,
@@ -27,6 +27,19 @@
 //!
 //! Once one of them fails, `settle_not_error` passes the token (monotone:
 //! a released token stays released).
+//!
+//! Rule NOT-INSTANCE: `x instanceof Array` and `x instanceof Date` false
+//! the same way (`Cons::NotInstance` with `ns` `Array`, `Date`): the
+//! intrinsic constructor's `prototype` is non-writable and
+//! non-configurable (23.1.2.4, 21.4.3.3), and an Array (an `Arr` birth:
+//! ArrayCreate, 10.4.2.2) or a Date (OrdinaryCreateFromConstructor with
+//! `%Date.prototype%`, 21.4.2.1) has that object as its [[Prototype]] from
+//! birth; so does an instance of a program class whose static `extends`
+//! chain ends at the built-in `Array` (`Date`). The same conditions hold
+//! them back: no outside code, hard operation or [[Prototype]] write on
+//! the value or a class prototype of that chain, the intrinsic hook, the
+//! constructor intact. `PERRY_FACTS_NOT_INSTANCE=0` turns the `Array` and
+//! `Date` forms off (`gen::narrow`).
 use crate::model::*;
 
 /// The constructors whose `prototype` has `%Error.prototype%` on its
@@ -68,8 +81,23 @@ impl Model {
         )
     }
 
-    /// Does the false side of `instanceof Error` never see `t` now?
-    pub(crate) fn not_error_drops(&mut self, t: Tok, hook: NodeId) -> bool {
+    /// Is `t` a native object of constructor `ns`'s family, born with a
+    /// chain that reaches `%ns.prototype%`: a native Error, an Array birth,
+    /// a Date.
+    fn native_instance_tok(&self, t: Tok, ns: BuiltinNs) -> bool {
+        match ns {
+            BuiltinNs::Error => self.native_error_tok(t),
+            BuiltinNs::Array => matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+                if matches!(self.tmpls[tm as usize].kind, TmplKind::Arr { .. })),
+            BuiltinNs::Date => matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+                if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what: "Date", .. })),
+            _ => false,
+        }
+    }
+
+    /// Does the false side of `instanceof ns` (`Error`, `Array`, `Date`)
+    /// never see `t` now?
+    pub(crate) fn not_instance_drops(&mut self, t: Tok, ns: BuiltinNs, hook: NodeId) -> bool {
         if t == TOP || self.is_marker(t) || !self.not_error_intact(t) {
             return false;
         }
@@ -81,11 +109,11 @@ impl Model {
         {
             return false;
         }
-        let ctor = self.tok(TokKind::Builtin(BuiltinNs::Error));
+        let ctor = self.tok(TokKind::Builtin(ns));
         if self.hard.contains_key(&ctor) || self.super_relink.contains(&ctor) {
             return false;
         }
-        if self.native_error_tok(t) {
+        if self.native_instance_tok(t, ns) {
             return true;
         }
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
@@ -108,7 +136,15 @@ impl Model {
             match (info.parent, info.native_parent.clone()) {
                 (Some(parent), _) => q = self.constructor_origin(parent),
                 (None, Some((module, name))) => {
-                    if module != "builtin" || !ERROR_CTORS.contains(&name.as_str()) {
+                    if module != "builtin" {
+                        return false;
+                    }
+                    if ns != BuiltinNs::Error {
+                        // `extends Array` (`Date`): the class chain ends at
+                        // the intrinsic `prototype` itself.
+                        return name == format!("{ns:?}");
+                    }
+                    if !ERROR_CTORS.contains(&name.as_str()) {
                         return false;
                     }
                     if name == "Error" {
@@ -126,19 +162,19 @@ impl Model {
     /// Once the worklist is empty: pass every held token that no longer
     /// qualifies (`not_error_drops`).
     pub(crate) fn settle_not_error(&mut self) -> bool {
-        if self.not_error_held.is_empty() {
+        if self.not_instance_held.is_empty() {
             return false;
         }
-        let held = std::mem::take(&mut self.not_error_held);
+        let held = std::mem::take(&mut self.not_instance_held);
         let mut kept = Vec::with_capacity(held.len());
-        for (t, hook, dst) in held {
-            if self.not_error_drops(t, hook) {
-                kept.push((t, hook, dst));
+        for (t, ns, hook, dst) in held {
+            if self.not_instance_drops(t, ns, hook) {
+                kept.push((t, ns, hook, dst));
             } else {
                 self.add_tok(dst, t);
             }
         }
-        self.not_error_held = kept;
+        self.not_instance_held = kept;
         !self.wl.is_empty()
     }
 }

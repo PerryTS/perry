@@ -266,13 +266,14 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // Presence: no protocol, no identity.
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
         | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
-        | Cons::NotError { .. }
+        | Cons::NotInstance { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
@@ -438,13 +439,14 @@ fn array_use(c: &Cons, m: &Model) -> Use {
     match c {
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
         | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
-        | Cons::NotError { .. }
+        | Cons::NotInstance { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
@@ -1391,13 +1393,14 @@ impl<'a, 'g> Scan<'a, 'g> {
                                 k,
                                 Cons::Falsy { .. }
                                     | Cons::Objects { .. }
+                                    | Cons::TypeofObject { .. }
                                     | Cons::Brand { .. }
                                     | Cons::NotNullish { .. }
                                     | Cons::NotBuffer { .. }
                                     | Cons::CallableValues { .. }
                                     | Cons::StackOverride { .. }
                                     | Cons::NotObjectProto { .. }
-                                    | Cons::NotError { .. }
+                                    | Cons::NotInstance { .. }
                                     | Cons::NotRegExp { .. }
                                     | Cons::NotNull { .. }
                                     | Cons::RecordEntry { .. }
@@ -1969,13 +1972,14 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::Fulfil { .. }
                 | Cons::Falsy { .. }
                 | Cons::Objects { .. }
+                | Cons::TypeofObject { .. }
                 | Cons::Brand { .. }
                 | Cons::NotNullish { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
-                | Cons::NotError { .. }
+                | Cons::NotInstance { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }
