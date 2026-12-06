@@ -1323,6 +1323,24 @@ mod under_a_host_heap {
 
     #[cfg(feature = "native-host-objects")]
     #[test]
+    fn the_host_function_prototype_is_the_function_prototype_object() {
+        in_host_realm(
+            "the_host_function_prototype_is_the_function_prototype_object",
+            |function| {
+                assert!(
+                    crate::object::is_function_prototype_object_value(function),
+                    "a host realm's Function.prototype is not the agent's slot"
+                );
+                let object = f64::from_bits(REALM.with(|r| r.get()).0);
+                assert!(!crate::object::is_function_prototype_object_value(object));
+                let (_, closure) = plain_function();
+                assert!(!crate::object::is_function_prototype_object_value(closure));
+            },
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
     fn bound_function_keeps_the_host_function_prototype_as_its_default() {
         in_host_realm(
             "bound_function_keeps_the_host_function_prototype_as_its_default",
