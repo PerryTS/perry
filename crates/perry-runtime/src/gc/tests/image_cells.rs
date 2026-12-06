@@ -1223,4 +1223,124 @@ mod under_a_host_heap {
             "a base class inherits the realm's Function.prototype"
         );
     }
+
+    /// Run `body` in a child process whose native host realm names a fresh
+    /// object as %Function.prototype%; `body` gets that object.
+    #[cfg(feature = "native-host-objects")]
+    fn in_host_realm(test: &str, body: fn(f64)) {
+        const CHILD: &str = "PERRY_FNPROTO_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    &format!("gc::tests::image_cells::under_a_host_heap::{test}"),
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "child test failed");
+            return;
+        }
+        let _image = ImageFixture::take();
+        install_host_only();
+        assert!(crate::object::global_this::host_core_intrinsics::perry_host_default_prototype_install_v1(
+            realm_provider
+        ));
+        let object = crate::object::js_object_alloc(0, 0);
+        let function = crate::object::js_object_alloc(0, 0);
+        let object = crate::value::js_nanbox_pointer(object as i64);
+        let function = crate::value::js_nanbox_pointer(function as i64);
+        REALM.with(|r| r.set((object.to_bits(), function.to_bits())));
+        body(function);
+    }
+    #[cfg(feature = "native-host-objects")]
+    fn function_proto_set(function: f64, name: &str, value: f64) {
+        crate::object::js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(function) as *mut ObjectHeader,
+            key(name),
+            value,
+        );
+    }
+    #[cfg(feature = "native-host-objects")]
+    fn plain_function() -> (usize, f64) {
+        extern "C" fn body(_: *const ClosureHeader, _: crate::closure::JsThis, value: f64) -> f64 {
+            value
+        }
+        let closure = crate::closure::js_closure_alloc(crate::fn_info!(body, 1), 0) as usize;
+        (closure, crate::value::js_nanbox_pointer(closure as i64))
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn deleted_name_read_continues_on_the_host_function_prototype() {
+        in_host_realm(
+            "deleted_name_read_continues_on_the_host_function_prototype",
+            |function| {
+                function_proto_set(function, "name", 7.0);
+                let (closure, _) = plain_function();
+                crate::closure::closure_mark_key_deleted(closure, "name");
+                assert_eq!(
+                    crate::closure::closure_get_dynamic_prop(closure, "name"),
+                    7.0
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn expando_on_the_host_function_prototype_is_read_through_a_function() {
+        in_host_realm(
+            "expando_on_the_host_function_prototype_is_read_through_a_function",
+            |function| {
+                function_proto_set(function, "helper", 5.0);
+                let (closure, _) = plain_function();
+                assert_eq!(
+                    crate::closure::closure_get_dynamic_prop(closure, "helper"),
+                    5.0
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn symbol_read_through_a_function_reaches_the_host_function_prototype() {
+        in_host_realm(
+            "symbol_read_through_a_function_reaches_the_host_function_prototype",
+            |function| unsafe {
+                let sym = crate::symbol::js_symbol_new(f64::from_bits(crate::value::TAG_UNDEFINED));
+                crate::symbol::js_object_set_symbol_property(function, sym, 9.0);
+                let (_, closure) = plain_function();
+                assert_eq!(
+                    crate::symbol::js_object_get_symbol_property(closure, sym),
+                    9.0
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn bound_function_keeps_the_host_function_prototype_as_its_default() {
+        in_host_realm(
+            "bound_function_keeps_the_host_function_prototype_as_its_default",
+            |function| unsafe {
+                let (_, target) = plain_function();
+                let this = f64::from_bits(crate::value::TAG_UNDEFINED);
+                let bound = crate::closure::js_function_bind(target, &this, 1);
+                let bound_ptr = crate::value::js_nanbox_get_pointer(bound) as usize;
+                assert_eq!(
+                    crate::object::js_object_get_prototype_of(bound).to_bits(),
+                    function.to_bits()
+                );
+                assert_eq!(
+                    crate::closure::closure_static_prototype(bound_ptr),
+                    None,
+                    "the host realm's Function.prototype is the default, not a recorded link"
+                );
+            },
+        );
+    }
 }

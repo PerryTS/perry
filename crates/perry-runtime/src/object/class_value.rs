@@ -1346,20 +1346,33 @@ pub(crate) fn definition_parent_value(class_id: u32) -> f64 {
 /// there: the realm that allocated `owner` names it (family 1 of the
 /// host's default-prototype provider), as for every other runtime-born
 /// cell. Otherwise the agent's own.
-fn base_function_prototype(owner: Option<usize>) -> f64 {
-    #[cfg(feature = "native-host-objects")]
-    if let Some(owner) = owner.filter(|_| crate::gc::host_active())
-        && let Some(proto) = super::global_this::host_core_intrinsics::intrinsic_default_prototype(
-            crate::value::js_nanbox_pointer(owner as i64),
-            1,
-        )
-    {
+pub(crate) fn base_function_prototype(owner: Option<usize>) -> f64 {
+    if let Some(proto) = owner.and_then(host_function_prototype) {
         return proto;
     }
-    let _ = owner;
     crate::value::js_nanbox_pointer(
         crate::closure::shape::function_prototype_ptr_materialized() as i64
     )
+}
+
+/// The %Function.prototype% the native host realm that allocated `owner`
+/// names (family 1 of the host's default-prototype provider); `None` when
+/// no native host realm owns `owner`, so the agent's own applies.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn host_function_prototype(owner: usize) -> Option<f64> {
+    if !crate::gc::host_active() {
+        return None;
+    }
+    super::global_this::host_core_intrinsics::intrinsic_default_prototype(
+        crate::value::js_nanbox_pointer(owner as i64),
+        1,
+    )
+}
+
+#[cfg(not(feature = "native-host-objects"))]
+#[inline(always)]
+pub(crate) fn host_function_prototype(_owner: usize) -> Option<f64> {
+    None
 }
 
 /// [`definition_parent_value`] when the caller holds the class function
