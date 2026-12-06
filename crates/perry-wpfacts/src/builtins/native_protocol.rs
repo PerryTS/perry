@@ -1030,7 +1030,8 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
     };
     let name = m.atoms[a as usize].as_str();
     let iter = iterproto_on() && iterator_proto_name(native);
-    if !(native_parent_summarized(native) || iter)
+    let prim = prim_proto_entry(native);
+    if !(native_parent_summarized(native) || iter || prim.is_some())
         || name.starts_with(WK_PREFIX)
         || name == crate::STAR_KEY
         || native_proto_keys(native).contains(&name)
@@ -1044,6 +1045,17 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
     // (10.1.8.1 OrdinaryGet; `%StringIteratorPrototype%` ->
     // `%IteratorPrototype%` -> `Object.prototype`), which the chain walk
     // reads as its own link.
+    // Rule WRAP-PROTO: a primitive's prototype (`String.prototype`, ...; a
+    // wrapper's [[Prototype]], `members::wrapper_protos`) owns exactly the
+    // keys the realm declares for it: any other key goes on up its chain
+    // (10.1.8.1) to `Object.prototype`.
+    if let Some(entry) = prim {
+        if matches!(members::realm_chain_find(entry, name),
+            members::RealmFind::Own(_, at) if std::ptr::eq(at, entry))
+        {
+            return false;
+        }
+    }
     if iter {
         let (native, name) = (native.clone(), name.to_string());
         let Some(holder) = m.declarations.named(&native, m) else {
@@ -2655,6 +2667,20 @@ fn iterator_proto_name(n: &str) -> bool {
             | "%StringIteratorPrototype%"
             | "%RegExpStringIteratorPrototype%"
     )
+}
+
+/// The realm declaration of primitive prototype `native` (`String`,
+/// `Number`, `Boolean`, `Symbol`, `BigInt`: its constructor's name) under
+/// rule WRAP-PROTO (`PERRY_FACTS_WRAPPROTO=0`: off).
+fn prim_proto_entry(native: &str) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("PERRY_FACTS_WRAPPROTO").as_deref() != Ok("0")) {
+        return None;
+    }
+    if !matches!(native, "String" | "Number" | "Boolean" | "Symbol" | "BigInt") {
+        return None;
+    }
+    members::realm_entry(&format!("{native}.prototype"))
 }
 
 /// `PERRY_FACTS_PSYM=0`: rule PSYM-ABSENT off (`native_method`).
