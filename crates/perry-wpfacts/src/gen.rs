@@ -30,6 +30,7 @@ mod proto_first;
 mod shared_closures;
 mod view;
 mod walk;
+pub(crate) mod webs;
 pub(crate) mod zero_sign;
 pub(crate) use walk::variant_name;
 
@@ -364,6 +365,9 @@ pub struct Gen<'a> {
     /// `arguments` aliases (ECMA-262 10.4.4.7): a write of `arguments[i]`
     /// writes one at no write of it in the text (rule FOR-ASSIGN).
     pub(crate) mapped_params: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    /// `PERRY_FACTS_WEBS=count` (`gen/webs.rs`): the def-use web pass runs
+    /// beside the walk and only counts.
+    pub(crate) webs: Option<Box<webs::WebsCount>>,
     /// The `const` bindings the bodies being walked declare
     /// (`narrow::Consts`): a body a closure creates may narrow the ones it
     /// captures.
@@ -932,6 +936,7 @@ impl<'a> Gen<'a> {
             in_bounds: Default::default(),
             narrow_scope: None,
             mapped_params: None,
+            webs: webs::WebsCount::from_env(),
             narrow_consts: Default::default(),
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),

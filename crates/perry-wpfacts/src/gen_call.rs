@@ -821,6 +821,7 @@ impl<'a> Gen<'a> {
         }
         self.order_ok = true;
         let own = self.own_helper_shape(params, body, *is_async || *is_generator);
+        self.webs_enter(cfx.module, params, body);
         let scope = self.narrow_enter_body(cfx.module, f, params, body, captures);
         self.stmts(cfx, body);
         if crate::r#gen::narrow::may_complete(body) {
@@ -828,6 +829,7 @@ impl<'a> Gen<'a> {
             self.m.add_prim(ret, prim::UNDEF);
         }
         self.narrow_exit_body(scope);
+        self.webs_exit();
         self.own_helper_finish(f, own);
         #[cfg(test)]
         {

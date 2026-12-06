@@ -1231,6 +1231,7 @@ fn compute_act<'a>(
         }
     }
     g.m.dump_meta();
+    g.webs_report();
     // Whether the analysis runs beside code it does not see
     // (`Model::foreign_code`): every rule that keeps a whole-program premise
     // reads it.

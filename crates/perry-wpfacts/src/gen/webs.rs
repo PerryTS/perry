@@ -1,0 +1,1905 @@
+//! Rule WEB (WEB1, design nightly/CW/WEB1_DESIGN_2026-12-06.md): the def-use
+//! webs of a body's private locals.
+//!
+//! For a local x private to a function body B, the defs of x are partitioned
+//! into webs: the classes of "two defs reach one read of x" (reaching
+//! definitions over B's control flow, closed transitively). The pass builds
+//! SSA form for the tracked locals directly from the structured HIR (Braun et
+//! al. 2013, "Simple and Efficient Construction of Static Single Assignment
+//! Form": on-demand phis, sealed blocks) and unions every phi with its
+//! operands; a web is a union-find class that holds a use. The SSA graph is
+//! kept in the result (`Ssa`): a read's own reaching value is `uses[i].val`.
+//!
+//! Soundness: a read evaluates to a value some def stored into x's slot; the
+//! slot has no writer outside B's own HIR defs (`ModuleElig`), and the control
+//! flow below includes every transfer of the body (abrupt completions to
+//! handlers and finally blocks included, ECMA-262 14.15.3), so that def
+//! reaches the read and is in the read's web.
+//!
+//! Compiler-internal: computed for one body right before it is walked and
+//! dropped with the walk.
+
+use crate::pts::{FxHashMap, FxHashSet};
+use perry_hir::{
+    CatchClause, Class, Expr, Function, LogicalOp, Module, Param, Stmt, WithSetFallback,
+};
+
+type Local = u32;
+type Blk = u32;
+type ValId = u32;
+
+/// Why a local is not split (`ModuleElig`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub(crate) enum Excl {
+    /// Occurs in two or more bodies (E1).
+    MultiBody,
+    /// In a closure's or function's capture list (E1, read-only too: D4).
+    Captured,
+    /// Read by a class capture form (`RegisterClassCaptures`,
+    /// `RefreshClassExprCaptures`, `ClassExprFresh.captured_args`, the
+    /// appended capture args of `New`).
+    ClassCapture,
+    /// Written by a path that is not an HIR def (`ClassExprFresh`'s
+    /// `evaluation_owner`, generator controls, `Try.forof_completion`, the
+    /// script completion local).
+    Opaque,
+    /// Lives in a box (E2).
+    Boxed,
+    /// A parameter mapped by a sloppy `arguments` object (E4, ECMA-262
+    /// 10.4.4.7).
+    MappedArgs,
+    /// Resolved through a `with` object environment (E5, 14.11).
+    With,
+    /// A binding of the module's top-level body (E6).
+    ModuleScope,
+}
+
+/// Which locals of a module may be split (design §2), computed once per
+/// module.
+#[derive(Default)]
+pub(crate) struct ModuleElig {
+    /// The body of a local's occurrences (ids of `ModuleElig`'s own walk).
+    home: FxHashMap<Local, u32>,
+    excluded: FxHashMap<Local, Excl>,
+}
+
+impl ModuleElig {
+    pub(crate) fn compute(m: &Module) -> ModuleElig {
+        let mut w = EligWalk {
+            e: ModuleElig::default(),
+            next_body: 0,
+        };
+        let init = w.body();
+        w.stmts(init, &m.init);
+        for f in &m.functions {
+            w.function(f);
+        }
+        for c in &m.classes {
+            w.class(c);
+        }
+        for g in &m.globals {
+            if let Some(i) = &g.init {
+                let b = w.body();
+                w.expr(b, i);
+            }
+        }
+        if let Some(id) = m.native_script_completion_local {
+            w.exclude(id, Excl::Opaque);
+        }
+        // E6: every local whose occurrences are all in the init body.
+        let module_scope: Vec<Local> =
+            w.e.home
+                .iter()
+                .filter(|&(_, &b)| b == init)
+                .map(|(&l, _)| l)
+                .collect();
+        for l in module_scope {
+            w.exclude(l, Excl::ModuleScope);
+        }
+        w.e
+    }
+
+    /// Whether `id` may be split: all its occurrences are in one body, not
+    /// the module's top level, and nothing else reaches its slot.
+    pub(crate) fn eligible(&self, id: Local) -> bool {
+        !self.excluded.contains_key(&id) && self.home.contains_key(&id)
+    }
+
+    #[allow(dead_code)] // the tests; P2 diagnostics
+    pub(crate) fn exclusion(&self, id: Local) -> Option<Excl> {
+        self.excluded.get(&id).copied()
+    }
+
+    /// Excluded locals by reason.
+    pub(crate) fn excluded_counts(&self) -> FxHashMap<Excl, usize> {
+        let mut c = FxHashMap::default();
+        for e in self.excluded.values() {
+            *c.entry(*e).or_insert(0) += 1;
+        }
+        c
+    }
+}
+
+struct EligWalk {
+    e: ModuleElig,
+    next_body: u32,
+}
+
+impl EligWalk {
+    fn body(&mut self) -> u32 {
+        self.next_body += 1;
+        self.next_body
+    }
+
+    fn exclude(&mut self, id: Local, why: Excl) {
+        // The first reason found is kept (any reason excludes).
+        self.e.excluded.entry(id).or_insert(why);
+    }
+
+    fn occur(&mut self, b: u32, id: Local) {
+        match self.e.home.get(&id) {
+            None => {
+                self.e.home.insert(id, b);
+            }
+            Some(&h) if h != b => self.exclude(id, Excl::MultiBody),
+            Some(_) => {}
+        }
+    }
+
+    fn params(&mut self, b: u32, params: &[Param]) {
+        for p in params {
+            self.occur(b, p.id);
+            if let Some(d) = &p.default {
+                self.expr(b, d);
+            }
+            if let Some(meta) = &p.arguments_object {
+                for &(_, id) in &meta.mapped_parameter_ids {
+                    self.exclude(id, Excl::MappedArgs);
+                }
+            }
+            for d in &p.decorators {
+                let db = self.body();
+                for a in &d.args {
+                    self.expr(db, a);
+                }
+            }
+        }
+    }
+
+    fn function(&mut self, f: &Function) {
+        let b = self.body();
+        for &c in &f.captures {
+            self.exclude(c, Excl::Captured);
+        }
+        self.params(b, &f.params);
+        self.stmts(b, &f.body);
+        for d in &f.decorators {
+            let db = self.body();
+            for a in &d.args {
+                self.expr(db, a);
+            }
+        }
+    }
+
+    fn class(&mut self, c: &Class) {
+        // Expressions evaluated at class definition or construction: each a
+        // body of its own, so any outer local they name fails E1.
+        let own = |w: &mut EligWalk, e: &Expr| {
+            let b = w.body();
+            w.expr(b, e);
+        };
+        if let Some(e) = &c.extends_expr {
+            own(self, e);
+        }
+        for f in c.fields.iter().chain(&c.static_fields) {
+            if let Some(e) = &f.key_expr {
+                own(self, e);
+            }
+            if let Some(e) = &f.init {
+                own(self, e);
+            }
+            for d in &f.decorators {
+                for a in &d.args {
+                    own(self, a);
+                }
+            }
+        }
+        for d in &c.decorators {
+            for a in &d.args {
+                own(self, a);
+            }
+        }
+        if let Some(f) = &c.constructor {
+            self.function(f);
+        }
+        for f in c
+            .methods
+            .iter()
+            .chain(&c.static_methods)
+            .chain(c.getters.iter().map(|(_, f)| f))
+            .chain(c.setters.iter().map(|(_, f)| f))
+        {
+            self.function(f);
+        }
+        for m in &c.computed_members {
+            own(self, &m.key_expr);
+            self.function(&m.function);
+        }
+    }
+
+    fn stmts(&mut self, b: u32, ss: &[Stmt]) {
+        for s in ss {
+            self.stmt(b, s);
+        }
+    }
+
+    fn stmt(&mut self, b: u32, s: &Stmt) {
+        match s {
+            Stmt::Let { id, init, .. } => {
+                self.occur(b, *id);
+                if let Some(e) = init {
+                    self.expr(b, e);
+                }
+            }
+            Stmt::Expr(e) | Stmt::Throw(e) => self.expr(b, e),
+            Stmt::Return(e, _) => {
+                if let Some(e) = e {
+                    self.expr(b, e);
+                }
+            }
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.expr(b, condition);
+                self.stmts(b, then_branch);
+                if let Some(e) = else_branch {
+                    self.stmts(b, e);
+                }
+            }
+            Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
+                self.expr(b, condition);
+                self.stmts(b, body);
+            }
+            Stmt::For {
+                init,
+                condition,
+                update,
+                body,
+            } => {
+                if let Some(i) = init {
+                    self.stmt(b, i);
+                }
+                if let Some(c) = condition {
+                    self.expr(b, c);
+                }
+                if let Some(u) = update {
+                    self.expr(b, u);
+                }
+                self.stmts(b, body);
+            }
+            Stmt::Labeled { body, .. } => self.stmt(b, body),
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                forof_completion,
+                ..
+            } => {
+                if let Some(id) = forof_completion {
+                    self.occur(b, *id);
+                    self.exclude(*id, Excl::Opaque);
+                }
+                self.stmts(b, body);
+                if let Some(c) = catch {
+                    if let Some((id, _)) = &c.param {
+                        self.occur(b, *id);
+                    }
+                    self.stmts(b, &c.body);
+                }
+                if let Some(f) = finally {
+                    self.stmts(b, f);
+                }
+            }
+            Stmt::Switch {
+                discriminant,
+                cases,
+                ..
+            } => {
+                self.expr(b, discriminant);
+                for c in cases {
+                    if let Some(t) = &c.test {
+                        self.expr(b, t);
+                    }
+                    self.stmts(b, &c.body);
+                }
+            }
+            Stmt::PreallocateBoxes(ids)
+            | Stmt::PreallocateTdzBoxes(ids)
+            | Stmt::ReleaseBoxes(ids) => {
+                for &id in ids {
+                    self.occur(b, id);
+                    self.exclude(id, Excl::Boxed);
+                }
+            }
+            Stmt::Break | Stmt::Continue | Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => {}
+        }
+    }
+
+    /// Every LocalId of an `Expr` subtree, matched by field name (the
+    /// LocalId-bearing fields of ir/expr.rs), with `Closure` bodies as
+    /// bodies of their own.
+    fn expr(&mut self, b: u32, e: &Expr) {
+        stacker::maybe_grow(RED_ZONE, SEGMENT, || self.expr_level(b, e))
+    }
+
+    fn expr_level(&mut self, b: u32, e: &Expr) {
+        match e {
+            Expr::LocalGet(id)
+            | Expr::LocalSet(id, _)
+            | Expr::Update { id, .. }
+            | Expr::ScopedTemp { id, .. } => self.occur(b, *id),
+            Expr::ArrayPush { array_id, .. }
+            | Expr::ArrayPushSpread { array_id, .. }
+            | Expr::ArrayUnshift { array_id, .. }
+            | Expr::ArraySplice { array_id, .. }
+            | Expr::ArrayCopyWithin { array_id, .. }
+            | Expr::ArrayPop(array_id)
+            | Expr::ArrayShift(array_id)
+            | Expr::SetAdd {
+                set_id: array_id, ..
+            } => self.occur(b, *array_id),
+            Expr::WithSet { fallback, .. } => {
+                if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+                    self.occur(b, *id);
+                    self.exclude(*id, Excl::With);
+                }
+            }
+            Expr::WithGet { fallback, .. } => {
+                let mut ids = Vec::new();
+                local_gets(fallback, &mut ids);
+                for id in ids {
+                    self.exclude(id, Excl::With);
+                }
+            }
+            Expr::LinkGeneratorPrototype {
+                i32_controls,
+                i1_controls,
+                ..
+            } => {
+                for &id in i32_controls.iter().chain(i1_controls) {
+                    self.occur(b, id);
+                    self.exclude(id, Excl::Opaque);
+                }
+            }
+            Expr::ClassExprFresh {
+                evaluation_owner,
+                captured_args,
+                ..
+            } => {
+                if let Some(id) = evaluation_owner {
+                    self.occur(b, *id);
+                    self.exclude(*id, Excl::Opaque);
+                }
+                let mut ids = Vec::new();
+                for a in captured_args {
+                    local_gets(a, &mut ids);
+                }
+                for id in ids {
+                    self.exclude(id, Excl::ClassCapture);
+                }
+            }
+            Expr::RegisterClassCaptures { captures, .. }
+            | Expr::RefreshClassExprCaptures { captures, .. } => {
+                let mut ids = Vec::new();
+                for a in captures {
+                    local_gets(a, &mut ids);
+                }
+                for id in ids {
+                    self.exclude(id, Excl::ClassCapture);
+                }
+            }
+            Expr::New {
+                args,
+                cap_args_appended,
+                ..
+            } => {
+                let n = (*cap_args_appended as usize).min(args.len());
+                let mut ids = Vec::new();
+                for a in &args[args.len() - n..] {
+                    local_gets(a, &mut ids);
+                }
+                for id in ids {
+                    self.exclude(id, Excl::ClassCapture);
+                }
+            }
+            Expr::Closure {
+                params,
+                body,
+                captures,
+                mutable_captures,
+                ..
+            } => {
+                for &c in captures.iter().chain(mutable_captures) {
+                    self.exclude(c, Excl::Captured);
+                }
+                let cb = self.body();
+                self.params(cb, params);
+                self.stmts(cb, body);
+                return;
+            }
+            _ => {}
+        }
+        perry_hir::walker::walk_expr_children(e, &mut |c| self.expr(b, c));
+    }
+}
+
+/// The locals an expression names (closure bodies included).
+fn local_gets(e: &Expr, out: &mut Vec<Local>) {
+    let mut seen = std::collections::HashSet::new();
+    perry_hir::analysis::collect_local_refs_expr(e, out, &mut seen);
+}
+
+const RED_ZONE: usize = 256 * 1024;
+const SEGMENT: usize = 2 * 1024 * 1024;
+
+/// A def or use position of the walked HIR: the address of the `Expr`
+/// (`LocalGet`, `LocalSet`, `Update`, `ScopedTemp`, the `Array*`/`SetAdd`
+/// write-back forms), the `Stmt::Let`, the `CatchClause` or the `Param`.
+/// Addresses are valid while the walked slices live (one body walk).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub(crate) enum Site {
+    Expr(usize),
+    Stmt(usize),
+    Catch(usize),
+    Param(usize),
+}
+
+impl Site {
+    pub(crate) fn expr(e: &Expr) -> Site {
+        Site::Expr(e as *const Expr as usize)
+    }
+    pub(crate) fn stmt(s: &Stmt) -> Site {
+        Site::Stmt(s as *const Stmt as usize)
+    }
+    pub(crate) fn catch(c: &CatchClause) -> Site {
+        Site::Catch(c as *const CatchClause as usize)
+    }
+    pub(crate) fn param(p: &Param) -> Site {
+        Site::Param(p as *const Param as usize)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Role {
+    Use,
+    Def,
+}
+
+/// An SSA value of one tracked local.
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub(crate) enum Val {
+    /// The slot before any store of this activation (not a parameter).
+    Entry,
+    /// What a read in unreachable code sees (no def reaches it).
+    Dead,
+    /// The value stored at a def site.
+    Def(Site),
+    /// A join at a block (or the merge of a weak `Let`); operands in
+    /// `Ssa::phi_ops`.
+    Phi(Blk),
+}
+
+/// The SSA graph of the tracked locals (the P5 refinement reads it as is).
+#[derive(Default)]
+#[allow(dead_code)] // `vals`, `val_local`, `phi_ops`: P5
+pub(crate) struct Ssa {
+    pub(crate) vals: Vec<Val>,
+    pub(crate) val_local: Vec<Local>,
+    pub(crate) phi_ops: FxHashMap<ValId, Vec<ValId>>,
+    /// In evaluation order: (site, local, the value the read sees).
+    pub(crate) uses: Vec<(Site, Local, ValId)>,
+    /// In evaluation order: (site, local, the value stored).
+    pub(crate) defs: Vec<(Site, Local, ValId)>,
+}
+
+/// One def-use web of a local.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Web {
+    pub(crate) defs: Vec<Site>,
+    pub(crate) uses: Vec<Site>,
+    /// The local's entry value (an unwritten non-parameter slot) reaches
+    /// a read of this web.
+    pub(crate) entry: bool,
+    /// Only reads in dead code (no def, no entry value): no value.
+    pub(crate) unreachable: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LocalWebs {
+    pub(crate) local: Local,
+    /// Webs with a read, ordered by first def (an entry web first).
+    pub(crate) webs: Vec<Web>,
+    /// Defs no read sees.
+    pub(crate) dead_defs: Vec<Site>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WebStats {
+    pub(crate) blocks: u32,
+    pub(crate) phis: u32,
+    pub(crate) may_regions: u32,
+    pub(crate) weak_lets: u32,
+    /// Reads whose web holds the entry value.
+    pub(crate) entry_reads: u32,
+    /// An unresolved jump label: nothing of the body is split.
+    pub(crate) unsupported: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct BodyWebs {
+    /// The eligible locals occurring in the body.
+    pub(crate) tracked: FxHashSet<Local>,
+    /// The tracked locals, in order of first occurrence.
+    pub(crate) locals: Vec<LocalWebs>,
+    /// Each tracked site's (local, web index into `locals[..].webs`); a def
+    /// no read sees maps to `None`.
+    pub(crate) site_web: FxHashMap<(Site, Role), (Local, Option<u32>)>,
+    pub(crate) ssa: Ssa,
+    pub(crate) stats: WebStats,
+}
+
+/// The webs of the eligible locals of one body: `params` then `body`,
+/// exactly the slices the walk visits.
+pub(crate) fn body_webs(elig: &ModuleElig, params: &[Param], body: &[Stmt]) -> BodyWebs {
+    // The tracked locals, in order of first occurrence.
+    let mut order = Vec::new();
+    {
+        let mut seen = FxHashSet::default();
+        let mut note = |id: Local| {
+            if elig.eligible(id) && seen.insert(id) {
+                order.push(id);
+            }
+        };
+        for p in params {
+            note(p.id);
+            if let Some(d) = &p.default {
+                occurrences(d, &mut note);
+            }
+        }
+        for s in body {
+            stmt_occurrences(s, &mut note);
+        }
+    }
+    let tracked: FxHashSet<Local> = order.iter().copied().collect();
+    let mut b = Builder::new(tracked.clone());
+    if !b.tracked.is_empty() {
+        for p in params {
+            b.mark_defs(p.default.as_ref());
+        }
+        for s in body {
+            b.mark_stmt_defs(s);
+        }
+        b.params(params);
+        b.stmts(body);
+    }
+    let mut out = b.finish(order);
+    out.tracked = tracked;
+    out
+}
+
+fn stmt_occurrences(s: &Stmt, note: &mut impl FnMut(Local)) {
+    match s {
+        Stmt::Let { id, .. } => note(*id),
+        Stmt::Try {
+            catch:
+                Some(CatchClause {
+                    param: Some((id, _)),
+                    ..
+                }),
+            ..
+        } => note(*id),
+        _ => {}
+    }
+    for_child_stmts(s, &mut |c| stmt_occurrences(c, note));
+    own_exprs(s, &mut |e| occurrences(e, note));
+}
+
+/// The expressions of `s` itself, not of its child statements.
+pub(crate) fn own_exprs<'a>(s: &'a Stmt, f: &mut impl FnMut(&'a Expr)) {
+    match s {
+        Stmt::Let { init: Some(e), .. }
+        | Stmt::Return(Some(e), _)
+        | Stmt::Expr(e)
+        | Stmt::Throw(e) => f(e),
+        Stmt::If { condition, .. }
+        | Stmt::While { condition, .. }
+        | Stmt::DoWhile { condition, .. } => f(condition),
+        Stmt::For {
+            condition, update, ..
+        } => {
+            if let Some(c) = condition {
+                f(c);
+            }
+            if let Some(u) = update {
+                f(u);
+            }
+        }
+        Stmt::Switch {
+            discriminant,
+            cases,
+            ..
+        } => {
+            f(discriminant);
+            for c in cases {
+                if let Some(t) = &c.test {
+                    f(t);
+                }
+            }
+        }
+        Stmt::Let { init: None, .. }
+        | Stmt::Return(None, _)
+        | Stmt::Labeled { .. }
+        | Stmt::Try { .. }
+        | Stmt::Break
+        | Stmt::Continue
+        | Stmt::LabeledBreak(_)
+        | Stmt::LabeledContinue(_)
+        | Stmt::PreallocateBoxes(_)
+        | Stmt::PreallocateTdzBoxes(_)
+        | Stmt::ReleaseBoxes(_) => {}
+    }
+}
+
+/// The direct child statements of `s` (bodies of compound statements).
+pub(crate) fn for_child_stmts<'a>(s: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
+    match s {
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            then_branch.iter().for_each(&mut *f);
+            if let Some(e) = else_branch {
+                e.iter().for_each(&mut *f);
+            }
+        }
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => body.iter().for_each(f),
+        Stmt::For { init, body, .. } => {
+            if let Some(i) = init {
+                f(i);
+            }
+            body.iter().for_each(f);
+        }
+        Stmt::Labeled { body, .. } => f(body),
+        Stmt::Try {
+            body,
+            catch,
+            finally,
+            ..
+        } => {
+            body.iter().for_each(&mut *f);
+            if let Some(c) = catch {
+                c.body.iter().for_each(&mut *f);
+            }
+            if let Some(fin) = finally {
+                fin.iter().for_each(&mut *f);
+            }
+        }
+        Stmt::Switch { cases, .. } => {
+            for c in cases {
+                c.body.iter().for_each(&mut *f);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The local occurrences of an expression outside nested closure bodies
+/// (`own_exprs` hands only the statement's own expressions).
+fn occurrences(e: &Expr, note: &mut impl FnMut(Local)) {
+    stacker::maybe_grow(RED_ZONE, SEGMENT, || {
+        match e {
+            Expr::LocalGet(id)
+            | Expr::LocalSet(id, _)
+            | Expr::Update { id, .. }
+            | Expr::ScopedTemp { id, .. } => note(*id),
+            Expr::Closure { .. } => return,
+            _ => {
+                if let Some(id) = array_use(e) {
+                    note(id);
+                }
+            }
+        }
+        perry_hir::walker::walk_expr_children(e, &mut |c| occurrences(c, note));
+    })
+}
+
+/// The local an identity-preserving write-back form reads.
+fn array_use(e: &Expr) -> Option<Local> {
+    match e {
+        Expr::ArrayPush { array_id, .. }
+        | Expr::ArrayPushSpread { array_id, .. }
+        | Expr::ArrayUnshift { array_id, .. }
+        | Expr::ArraySplice { array_id, .. }
+        | Expr::ArrayCopyWithin { array_id, .. }
+        | Expr::ArrayPop(array_id)
+        | Expr::ArrayShift(array_id)
+        | Expr::SetAdd {
+            set_id: array_id, ..
+        } => Some(*array_id),
+        _ => None,
+    }
+}
+
+struct Block {
+    preds: Vec<Blk>,
+    sealed: bool,
+    /// No path from the body entry reaches it (code after a jump, a loop
+    /// nothing leaves): never a pred, so no value flows out of it.
+    dead: bool,
+    incomplete: Vec<(Local, ValId)>,
+}
+
+struct Target {
+    labels: Vec<String>,
+    brk: Blk,
+    cont: Option<Blk>,
+    /// An unlabeled `break` may target it (a loop or a switch).
+    breakable: bool,
+    /// `regions.len()` when the target was pushed.
+    depth: usize,
+}
+
+/// One try-part or catch-part on the region stack.
+struct Region {
+    catch: Option<Blk>,
+    finally: Option<usize>,
+}
+
+struct Finally {
+    entry: Blk,
+    /// Jump targets reached through this finally.
+    targets: Vec<Blk>,
+}
+
+struct Builder {
+    tracked: FxHashSet<Local>,
+    /// Exprs whose subtree defs a tracked local.
+    has_def: FxHashSet<usize>,
+    blocks: Vec<Block>,
+    cur_defs: FxHashMap<(Blk, Local), ValId>,
+    entry_vals: FxHashMap<Local, ValId>,
+    dead_vals: FxHashMap<Local, ValId>,
+    uf: Vec<ValId>,
+    ssa: Ssa,
+    cur: Blk,
+    targets: Vec<Target>,
+    pending_labels: Vec<String>,
+    regions: Vec<Region>,
+    finallys: Vec<Finally>,
+    stats: WebStats,
+}
+
+const ENTRY: Blk = 0;
+
+impl Builder {
+    fn new(tracked: FxHashSet<Local>) -> Builder {
+        Builder {
+            tracked,
+            has_def: FxHashSet::default(),
+            blocks: vec![Block {
+                preds: Vec::new(),
+                sealed: true,
+                dead: false,
+                incomplete: Vec::new(),
+            }],
+            cur_defs: FxHashMap::default(),
+            entry_vals: FxHashMap::default(),
+            dead_vals: FxHashMap::default(),
+            uf: Vec::new(),
+            ssa: Ssa::default(),
+            cur: ENTRY,
+            targets: Vec::new(),
+            pending_labels: Vec::new(),
+            regions: Vec::new(),
+            finallys: Vec::new(),
+            stats: WebStats::default(),
+        }
+    }
+
+    // ── def marking ────────────────────────────────────────────────────
+
+    fn mark_stmt_defs(&mut self, s: &Stmt) {
+        for_child_stmts(s, &mut |c| self.mark_stmt_defs(c));
+        own_exprs(s, &mut |e| {
+            self.mark_defs(Some(e));
+        });
+    }
+
+    /// Records every Expr whose subtree defs a tracked local; returns
+    /// whether `e` does.
+    fn mark_defs(&mut self, e: Option<&Expr>) -> bool {
+        let Some(e) = e else { return false };
+        stacker::maybe_grow(RED_ZONE, SEGMENT, || {
+            let mut any = match e {
+                Expr::LocalSet(id, _) | Expr::Update { id, .. } | Expr::ScopedTemp { id, .. } => {
+                    self.tracked.contains(id)
+                }
+                Expr::Closure { .. } => return false,
+                _ => false,
+            };
+            perry_hir::walker::walk_expr_children(e, &mut |c| any |= self.mark_defs(Some(c)));
+            if any {
+                self.has_def.insert(e as *const Expr as usize);
+            }
+            any
+        })
+    }
+
+    fn defs_in(&self, e: &Expr) -> bool {
+        self.has_def.contains(&(e as *const Expr as usize))
+    }
+
+    // ── blocks and SSA values ──────────────────────────────────────────
+
+    /// A new block with `preds`; inside a protected region it is also a
+    /// pred of the innermost catch handler and of every finally entry on
+    /// the region stack.
+    fn block(&mut self, preds: &[Blk], sealed: bool) -> Blk {
+        let b = self.blocks.len() as Blk;
+        let live: Vec<Blk> = preds
+            .iter()
+            .copied()
+            .filter(|&p| !self.blocks[p as usize].dead)
+            .collect();
+        // A sealed block without a live pred is dead; an unsealed one may
+        // still gain preds.
+        let dead = sealed && live.is_empty();
+        self.blocks.push(Block {
+            preds: live,
+            sealed: false,
+            dead,
+            incomplete: Vec::new(),
+        });
+        self.stats.blocks += 1;
+        if sealed {
+            self.seal(b);
+        }
+        if dead {
+            return b;
+        }
+        if let Some(h) = self.regions.iter().rev().find_map(|r| r.catch) {
+            self.add_pred(h, b);
+        }
+        let fins: Vec<Blk> = self
+            .regions
+            .iter()
+            .filter_map(|r| r.finally.map(|f| self.finallys[f].entry))
+            .collect();
+        for f in fins {
+            self.add_pred(f, b);
+        }
+        b
+    }
+
+    /// Continue in a new sealed block after `preds`.
+    fn goto(&mut self, preds: &[Blk]) {
+        self.cur = self.block(preds, true);
+    }
+
+    /// Code after a jump: a block no edge reaches.
+    fn dead(&mut self) {
+        self.cur = self.block(&[], true);
+    }
+
+    fn add_pred(&mut self, b: Blk, p: Blk) {
+        debug_assert!(
+            !self.blocks[b as usize].sealed,
+            "pred added to a sealed block"
+        );
+        if !self.blocks[p as usize].dead {
+            self.blocks[b as usize].preds.push(p);
+        }
+    }
+
+    fn seal(&mut self, b: Blk) {
+        let inc = std::mem::take(&mut self.blocks[b as usize].incomplete);
+        let dead = b != ENTRY && self.live_preds(b).is_empty();
+        let blk = &mut self.blocks[b as usize];
+        blk.sealed = true;
+        blk.dead |= dead;
+        for (l, phi) in inc {
+            self.phi_operands(l, phi, b);
+        }
+    }
+
+    fn val(&mut self, l: Local, v: Val) -> ValId {
+        let id = self.ssa.vals.len() as ValId;
+        self.ssa.vals.push(v);
+        self.ssa.val_local.push(l);
+        self.uf.push(id);
+        id
+    }
+
+    fn find(&mut self, mut v: ValId) -> ValId {
+        while self.uf[v as usize] != v {
+            let p = self.uf[v as usize];
+            self.uf[v as usize] = self.uf[p as usize];
+            v = p;
+        }
+        v
+    }
+
+    fn union(&mut self, a: ValId, b: ValId) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        if ra != rb {
+            let (lo, hi) = if ra < rb { (ra, rb) } else { (rb, ra) };
+            self.uf[hi as usize] = lo;
+        }
+    }
+
+    fn phi(&mut self, l: Local, b: Blk) -> ValId {
+        self.stats.phis += 1;
+        let p = self.val(l, Val::Phi(b));
+        self.ssa.phi_ops.insert(p, Vec::new());
+        p
+    }
+
+    /// The preds of a sealed block that some path reaches (a block made
+    /// before it was known to be dead may have become a pred).
+    fn live_preds(&self, b: Blk) -> Vec<Blk> {
+        self.blocks[b as usize]
+            .preds
+            .iter()
+            .copied()
+            .filter(|&p| !self.blocks[p as usize].dead)
+            .collect()
+    }
+
+    fn phi_operands(&mut self, l: Local, phi: ValId, b: Blk) {
+        let preds = self.live_preds(b);
+        for p in preds {
+            let v = self.read(l, p);
+            self.ssa.phi_ops.get_mut(&phi).expect("phi").push(v);
+            self.union(phi, v);
+        }
+    }
+
+    /// The value of `l` at the end of block `b` (Braun's readVariable).
+    fn read(&mut self, l: Local, b: Blk) -> ValId {
+        stacker::maybe_grow(RED_ZONE, SEGMENT, || {
+            // Single-pred chains iteratively (a region splits a block after
+            // every def, so chains can be long).
+            let mut chain = Vec::new();
+            let mut at = b;
+            let v = loop {
+                if let Some(&v) = self.cur_defs.get(&(at, l)) {
+                    break v;
+                }
+                let sealed = self.blocks[at as usize].sealed;
+                let live = if sealed {
+                    self.live_preds(at)
+                } else {
+                    Vec::new()
+                };
+                if sealed && live.len() == 1 {
+                    chain.push(at);
+                    at = live[0];
+                    continue;
+                }
+                let v = if !sealed {
+                    let p = self.phi(l, at);
+                    self.blocks[at as usize].incomplete.push((l, p));
+                    p
+                } else if live.is_empty() {
+                    if at == ENTRY {
+                        match self.entry_vals.get(&l) {
+                            Some(&v) => v,
+                            None => {
+                                let v = self.val(l, Val::Entry);
+                                self.entry_vals.insert(l, v);
+                                v
+                            }
+                        }
+                    } else {
+                        match self.dead_vals.get(&l) {
+                            Some(&v) => v,
+                            None => {
+                                let v = self.val(l, Val::Dead);
+                                self.dead_vals.insert(l, v);
+                                v
+                            }
+                        }
+                    }
+                } else {
+                    let p = self.phi(l, at);
+                    // Written before the operands: breaks cycles.
+                    self.cur_defs.insert((at, l), p);
+                    self.phi_operands(l, p, at);
+                    p
+                };
+                self.cur_defs.insert((at, l), v);
+                break v;
+            };
+            for c in chain {
+                self.cur_defs.insert((c, l), v);
+            }
+            v
+        })
+    }
+
+    fn use_(&mut self, l: Local, site: Site) {
+        if !self.tracked.contains(&l) {
+            return;
+        }
+        let v = self.read(l, self.cur);
+        self.ssa.uses.push((site, l, v));
+    }
+
+    fn def(&mut self, l: Local, site: Site) {
+        if !self.tracked.contains(&l) {
+            return;
+        }
+        let v = self.val(l, Val::Def(site));
+        self.ssa.defs.push((site, l, v));
+        self.cur_defs.insert((self.cur, l), v);
+        self.after_def();
+    }
+
+    /// Inside a protected region the state after a def is a new block, so
+    /// a throw before and after the def reach the handler with their own
+    /// values.
+    fn after_def(&mut self) {
+        if !self.regions.is_empty() {
+            let c = self.cur;
+            self.goto(&[c]);
+        }
+    }
+
+    /// `Let { init: None }`: the binding's first initialization when only
+    /// the entry value reaches it; else (a `var x;` redeclaration keeps the
+    /// prior value, a `let x;` in a loop) a weak def merged with the prior
+    /// value.
+    fn let_none(&mut self, l: Local, site: Site) {
+        if !self.tracked.contains(&l) {
+            return;
+        }
+        let prior = self.read(l, self.cur);
+        if matches!(self.ssa.vals[prior as usize], Val::Entry) {
+            self.def(l, site);
+            return;
+        }
+        self.stats.weak_lets += 1;
+        let d = self.val(l, Val::Def(site));
+        self.ssa.defs.push((site, l, d));
+        let m = self.phi(l, self.cur);
+        self.ssa.phi_ops.insert(m, vec![prior, d]);
+        self.union(m, prior);
+        self.union(m, d);
+        self.cur_defs.insert((self.cur, l), m);
+        self.after_def();
+    }
+
+    // ── statements ─────────────────────────────────────────────────────
+
+    fn params(&mut self, params: &[Param]) {
+        for p in params {
+            if let Some(d) = &p.default {
+                // Evaluated only for an `undefined` argument, before the
+                // binding is initialized.
+                self.cond_expr(d);
+            }
+            self.def(p.id, Site::param(p));
+        }
+    }
+
+    fn stmts(&mut self, ss: &[Stmt]) {
+        for s in ss {
+            self.stmt(s);
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Let { id, init, .. } => match init {
+                Some(e) => {
+                    self.expr(e);
+                    self.def(*id, Site::stmt(s));
+                }
+                None => self.let_none(*id, Site::stmt(s)),
+            },
+            Stmt::Expr(e) => self.expr(e),
+            Stmt::Return(e, _) => {
+                if let Some(e) = e {
+                    self.expr(e);
+                }
+                self.dead();
+            }
+            Stmt::Throw(e) => {
+                self.expr(e);
+                self.dead();
+            }
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.expr(condition);
+                let c = self.cur;
+                self.goto(&[c]);
+                self.stmts(then_branch);
+                let t = self.cur;
+                let e = match else_branch {
+                    Some(eb) => {
+                        self.goto(&[c]);
+                        self.stmts(eb);
+                        self.cur
+                    }
+                    None => c,
+                };
+                self.goto(&[t, e]);
+            }
+            Stmt::While { condition, body } => {
+                let labels = std::mem::take(&mut self.pending_labels);
+                let c = self.cur;
+                let h = self.block(&[c], false);
+                self.cur = h;
+                self.expr(condition);
+                let ce = self.cur;
+                let x = self.block(&[ce], false);
+                self.push_target(labels, x, Some(h), true);
+                self.goto(&[ce]);
+                self.stmts(body);
+                let end = self.cur;
+                self.add_pred(h, end);
+                self.targets.pop();
+                self.seal(h);
+                self.seal(x);
+                self.cur = x;
+            }
+            Stmt::DoWhile { body, condition } => {
+                let labels = std::mem::take(&mut self.pending_labels);
+                let c = self.cur;
+                let h = self.block(&[c], false);
+                let cont = self.block(&[], false);
+                let x = self.block(&[], false);
+                self.push_target(labels, x, Some(cont), true);
+                self.cur = h;
+                self.stmts(body);
+                let end = self.cur;
+                self.add_pred(cont, end);
+                self.targets.pop();
+                self.seal(cont);
+                self.cur = cont;
+                self.expr(condition);
+                let ce = self.cur;
+                self.add_pred(h, ce);
+                self.add_pred(x, ce);
+                self.seal(h);
+                self.seal(x);
+                self.cur = x;
+            }
+            Stmt::For {
+                init,
+                condition,
+                update,
+                body,
+            } => {
+                let labels = std::mem::take(&mut self.pending_labels);
+                if let Some(i) = init {
+                    self.stmt(i);
+                }
+                let c = self.cur;
+                let h = self.block(&[c], false);
+                self.cur = h;
+                if let Some(cond) = condition {
+                    self.expr(cond);
+                }
+                let ce = self.cur;
+                let x = if condition.is_some() {
+                    self.block(&[ce], false)
+                } else {
+                    self.block(&[], false)
+                };
+                let u = self.block(&[], false);
+                self.push_target(labels, x, Some(u), true);
+                self.goto(&[ce]);
+                self.stmts(body);
+                let end = self.cur;
+                self.add_pred(u, end);
+                self.targets.pop();
+                self.seal(u);
+                self.cur = u;
+                if let Some(up) = update {
+                    self.expr(up);
+                }
+                let ue = self.cur;
+                self.add_pred(h, ue);
+                self.seal(h);
+                self.seal(x);
+                self.cur = x;
+            }
+            Stmt::Labeled { label, body } => {
+                self.pending_labels.push(label.clone());
+                if matches!(
+                    **body,
+                    Stmt::While { .. }
+                        | Stmt::DoWhile { .. }
+                        | Stmt::For { .. }
+                        | Stmt::Labeled { .. }
+                ) {
+                    self.stmt(body);
+                } else {
+                    let labels = std::mem::take(&mut self.pending_labels);
+                    let x = self.block(&[], false);
+                    self.push_target(labels, x, None, false);
+                    self.stmt(body);
+                    let end = self.cur;
+                    self.add_pred(x, end);
+                    self.targets.pop();
+                    self.seal(x);
+                    self.cur = x;
+                }
+            }
+            Stmt::Break => {
+                let t = self.targets.iter().rposition(|t| t.breakable);
+                self.jump(t, false);
+            }
+            Stmt::Continue => {
+                let t = self.targets.iter().rposition(|t| t.cont.is_some());
+                self.jump(t, true);
+            }
+            Stmt::LabeledBreak(l) => {
+                let t = self.targets.iter().rposition(|t| t.labels.contains(l));
+                self.jump(t, false);
+            }
+            Stmt::LabeledContinue(l) => {
+                let t = self
+                    .targets
+                    .iter()
+                    .rposition(|t| t.cont.is_some() && t.labels.contains(l));
+                self.jump(t, true);
+            }
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => self.try_stmt(body, catch.as_ref(), finally.as_deref()),
+            Stmt::Switch {
+                discriminant,
+                cases,
+                ..
+            } => {
+                let labels = std::mem::take(&mut self.pending_labels);
+                self.expr(discriminant);
+                // The tests in source order, each after the previous one
+                // failed (ECMA-262 14.12.4 CaseBlockEvaluation).
+                let mut chain = self.cur;
+                let mut test_end = Vec::with_capacity(cases.len());
+                for c in cases {
+                    match &c.test {
+                        Some(t) => {
+                            self.goto(&[chain]);
+                            self.expr(t);
+                            chain = self.cur;
+                            test_end.push(Some(chain));
+                        }
+                        None => test_end.push(None),
+                    }
+                }
+                let no_match = chain;
+                let x = self.block(&[], false);
+                self.push_target(labels, x, None, true);
+                let mut prev: Option<Blk> = None;
+                let mut has_default = false;
+                for (c, te) in cases.iter().zip(test_end) {
+                    let mut preds: Vec<Blk> = prev.into_iter().collect();
+                    match te {
+                        Some(t) => preds.push(t),
+                        None => {
+                            has_default = true;
+                            preds.push(no_match);
+                        }
+                    }
+                    self.goto(&preds);
+                    self.stmts(&c.body);
+                    prev = Some(self.cur);
+                }
+                if let Some(p) = prev {
+                    self.add_pred(x, p);
+                }
+                if !has_default {
+                    self.add_pred(x, no_match);
+                }
+                self.targets.pop();
+                self.seal(x);
+                self.cur = x;
+            }
+            Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) | Stmt::ReleaseBoxes(_) => {}
+        }
+    }
+
+    fn push_target(&mut self, labels: Vec<String>, brk: Blk, cont: Option<Blk>, breakable: bool) {
+        let depth = self.regions.len();
+        self.targets.push(Target {
+            labels,
+            brk,
+            cont,
+            breakable,
+            depth,
+        });
+    }
+
+    /// `break`/`continue` to target `t`. Through a finally the jump goes to
+    /// the finally entry (the source block is its pred already) and the
+    /// finally's end goes on to the target.
+    fn jump(&mut self, t: Option<usize>, cont: bool) {
+        let Some(t) = t else {
+            self.stats.unsupported = true;
+            self.dead();
+            return;
+        };
+        let tgt = &self.targets[t];
+        let to = if cont {
+            tgt.cont.expect("loop")
+        } else {
+            tgt.brk
+        };
+        let crossed: Vec<usize> = self.regions[tgt.depth..]
+            .iter()
+            .filter_map(|r| r.finally)
+            .collect();
+        if crossed.is_empty() {
+            let c = self.cur;
+            self.add_pred(to, c);
+        } else {
+            for f in crossed {
+                if !self.finallys[f].targets.contains(&to) {
+                    self.finallys[f].targets.push(to);
+                }
+            }
+        }
+        self.dead();
+    }
+
+    fn try_stmt(&mut self, body: &[Stmt], catch: Option<&CatchClause>, finally: Option<&[Stmt]>) {
+        // Handlers are made before this try's regions are pushed: they are
+        // blocks of the enclosing regions.
+        let fin = finally.map(|_| {
+            let entry = self.block(&[], false);
+            self.finallys.push(Finally {
+                entry,
+                targets: Vec::new(),
+            });
+            self.finallys.len() - 1
+        });
+        let hc = catch.map(|_| self.block(&[], false));
+        self.regions.push(Region {
+            catch: hc,
+            finally: fin,
+        });
+        // The region's entry state (a throw before its first def): an
+        // empty block of the region, then the try body's first block.
+        let c = self.cur;
+        self.goto(&[c]);
+        let e = self.cur;
+        self.goto(&[e]);
+        self.stmts(body);
+        let mut ends = vec![self.cur];
+        self.regions.pop();
+        if let (Some(c), Some(hc)) = (catch, hc) {
+            self.seal(hc);
+            self.regions.push(Region {
+                catch: None,
+                finally: fin,
+            });
+            if let Some(f) = fin {
+                let e = self.finallys[f].entry;
+                self.add_pred(e, hc);
+            }
+            self.cur = hc;
+            if let Some((id, _)) = &c.param {
+                self.def(*id, Site::catch(c));
+            }
+            self.stmts(&c.body);
+            ends.push(self.cur);
+            self.regions.pop();
+        }
+        match (fin, finally) {
+            (Some(f), Some(fbody)) => {
+                let e = self.finallys[f].entry;
+                for end in ends {
+                    self.add_pred(e, end);
+                }
+                self.seal(e);
+                self.cur = e;
+                self.stmts(fbody);
+                let fend = self.cur;
+                let targets = std::mem::take(&mut self.finallys[f].targets);
+                for t in targets {
+                    self.add_pred(t, fend);
+                }
+                self.goto(&[fend]);
+            }
+            _ => self.goto(&ends),
+        }
+    }
+
+    // ── expressions ────────────────────────────────────────────────────
+
+    /// `e` evaluated or not (a parameter default, a short-circuit operand).
+    fn cond_expr(&mut self, e: &Expr) {
+        if !self.defs_in(e) {
+            return self.expr(e);
+        }
+        let c = self.cur;
+        self.goto(&[c]);
+        self.expr(e);
+        let end = self.cur;
+        self.goto(&[c, end]);
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        stacker::maybe_grow(RED_ZONE, SEGMENT, || self.expr_level(e))
+    }
+
+    fn expr_level(&mut self, e: &Expr) {
+        let site = Site::expr(e);
+        match e {
+            Expr::LocalGet(id) => return self.use_(*id, site),
+            Expr::LocalSet(id, v) => {
+                self.expr(v);
+                return self.def(*id, site);
+            }
+            Expr::Update { id, .. } => {
+                self.use_(*id, site);
+                return self.def(*id, site);
+            }
+            Expr::ScopedTemp { id, value, body } => {
+                self.expr(value);
+                self.def(*id, site);
+                return self.expr(body);
+            }
+            Expr::Closure { .. } => return,
+            _ => {}
+        }
+        if !self.defs_in(e) {
+            // No def below: every read sees one state.
+            if let Some(id) = array_use(e) {
+                self.use_(id, site);
+            }
+            perry_hir::walker::walk_expr_children(e, &mut |c| self.expr(c));
+            return;
+        }
+        match e {
+            Expr::Logical {
+                left, right, op, ..
+            } => {
+                let _: &LogicalOp = op;
+                self.expr(left);
+                self.cond_expr(right);
+            }
+            Expr::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.expr(condition);
+                let c = self.cur;
+                self.goto(&[c]);
+                self.expr(then_expr);
+                let t = self.cur;
+                self.goto(&[c]);
+                self.expr(else_expr);
+                let f = self.cur;
+                self.goto(&[t, f]);
+            }
+            // Ordered allow-list: children in ECMA-262 evaluation order.
+            Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
+                self.expr(left);
+                self.expr(right);
+            }
+            Expr::Unary { operand: v, .. }
+            | Expr::TypeOf(v)
+            | Expr::Void(v)
+            | Expr::Await(v, _)
+            | Expr::PropertyGet { object: v, .. }
+            | Expr::GlobalSet(_, v) => self.expr(v),
+            Expr::PropertySet { object, value, .. } => {
+                self.expr(object);
+                self.expr(value);
+            }
+            Expr::IndexGet { object, index, .. } => {
+                self.expr(object);
+                self.expr(index);
+            }
+            Expr::IndexSet {
+                object,
+                index,
+                value,
+                ..
+            } => {
+                self.expr(object);
+                self.expr(index);
+                self.expr(value);
+            }
+            Expr::Call { callee, args, .. } => {
+                self.expr(callee);
+                for a in args {
+                    self.expr(a);
+                }
+            }
+            Expr::CallSpread { callee, args, .. } => {
+                self.expr(callee);
+                for a in args {
+                    match a {
+                        perry_hir::CallArg::Expr(x) | perry_hir::CallArg::Spread(x) => self.expr(x),
+                    }
+                }
+            }
+            Expr::New { args, .. } | Expr::Array(args, _) | Expr::Sequence(args) => {
+                for a in args {
+                    self.expr(a);
+                }
+            }
+            Expr::ArraySpread(elements) => {
+                for el in elements {
+                    match el {
+                        perry_hir::ArrayElement::Expr(x) | perry_hir::ArrayElement::Spread(x) => {
+                            self.expr(x)
+                        }
+                        perry_hir::ArrayElement::Hole => {}
+                    }
+                }
+            }
+            Expr::Object(fields) => {
+                for (_, v) in fields {
+                    self.expr(v);
+                }
+            }
+            _ => self.may_region(e, site),
+        }
+    }
+
+    /// A variant whose evaluation order, conditionality or repetition the
+    /// pass does not model: every child starts from block M and flows back
+    /// to it, and the continuation reads M, so any order, subset or
+    /// repetition of the children is covered.
+    fn may_region(&mut self, e: &Expr, site: Site) {
+        self.stats.may_regions += 1;
+        let c = self.cur;
+        let m = self.block(&[c], false);
+        self.cur = m;
+        if let Some(id) = array_use(e) {
+            self.use_(id, site);
+        }
+        let mut kids = Vec::new();
+        perry_hir::walker::walk_expr_children(e, &mut |k| kids.push(k));
+        for k in kids {
+            self.goto(&[m]);
+            self.expr(k);
+            let end = self.cur;
+            self.add_pred(m, end);
+        }
+        self.seal(m);
+        self.goto(&[m]);
+    }
+
+    // ── result ─────────────────────────────────────────────────────────
+
+    fn finish(mut self, order: Vec<Local>) -> BodyWebs {
+        let mut out = BodyWebs::default();
+        if self.stats.unsupported {
+            out.stats = self.stats;
+            out.locals = order
+                .into_iter()
+                .map(|local| LocalWebs {
+                    local,
+                    ..LocalWebs::default()
+                })
+                .collect();
+            return out;
+        }
+        debug_assert!(
+            self.blocks.iter().all(|b| b.sealed),
+            "unsealed block at body end"
+        );
+        // Group by (local, class root).
+        #[derive(Default)]
+        struct Class {
+            defs: Vec<Site>,
+            uses: Vec<Site>,
+            first_def: usize,
+            entry: bool,
+        }
+        let mut classes: FxHashMap<(Local, ValId), Class> = FxHashMap::default();
+        let defs = std::mem::take(&mut self.ssa.defs);
+        let uses = std::mem::take(&mut self.ssa.uses);
+        for (i, &(site, l, v)) in defs.iter().enumerate() {
+            let r = self.find(v);
+            let c = classes.entry((l, r)).or_insert_with(|| Class {
+                first_def: i + 1,
+                ..Class::default()
+            });
+            c.defs.push(site);
+        }
+        let entries: Vec<(Local, ValId)> = self.entry_vals.iter().map(|(&l, &v)| (l, v)).collect();
+        for (l, v) in entries {
+            let r = self.find(v);
+            let c = classes.entry((l, r)).or_default();
+            c.entry = true;
+            c.first_def = 0;
+        }
+        for &(site, l, v) in &uses {
+            let r = self.find(v);
+            let c = classes.entry((l, r)).or_insert_with(|| Class {
+                first_def: usize::MAX,
+                ..Class::default()
+            });
+            c.uses.push(site);
+        }
+        let mut per_local: FxHashMap<Local, Vec<Class>> = FxHashMap::default();
+        for ((l, _), c) in classes {
+            per_local.entry(l).or_default().push(c);
+        }
+        for local in order {
+            let mut lw = LocalWebs {
+                local,
+                ..LocalWebs::default()
+            };
+            let mut cs = per_local.remove(&local).unwrap_or_default();
+            cs.sort_by_key(|c| c.first_def);
+            for c in cs {
+                if c.uses.is_empty() {
+                    lw.dead_defs.extend(c.defs);
+                    continue;
+                }
+                if c.entry {
+                    self.stats.entry_reads += c.uses.len() as u32;
+                }
+                let k = lw.webs.len() as u32;
+                for &s in &c.defs {
+                    out.site_web.insert((s, Role::Def), (local, Some(k)));
+                }
+                for &s in &c.uses {
+                    out.site_web.insert((s, Role::Use), (local, Some(k)));
+                }
+                let unreachable = c.defs.is_empty() && !c.entry;
+                lw.webs.push(Web {
+                    defs: c.defs,
+                    uses: c.uses,
+                    entry: c.entry,
+                    unreachable,
+                });
+            }
+            for &s in &lw.dead_defs {
+                out.site_web.insert((s, Role::Def), (local, None));
+            }
+            out.locals.push(lw);
+        }
+        self.ssa.defs = defs;
+        self.ssa.uses = uses;
+        out.ssa = self.ssa;
+        out.stats = self.stats;
+        out
+    }
+}
+
+// ── PERRY_FACTS_WEBS=count: run the pass beside the walk, change nothing ──
+
+/// Totals of one module's walked bodies.
+#[derive(Default, Clone)]
+struct Tot {
+    bodies: u64,
+    tracked: u64,
+    split_locals: u64,
+    split_read_webs: u64,
+    read_webs: u64,
+    max_per_local: u64,
+    dead_defs: u64,
+    entry_reads: u64,
+    may_regions: u64,
+    weak_lets: u64,
+    blocks: u64,
+    phis: u64,
+    unsupported: u64,
+    hit: u64,
+    def_miss: u64,
+    use_miss: u64,
+}
+
+impl Tot {
+    fn add(&mut self, o: &Tot) {
+        self.bodies += o.bodies;
+        self.tracked += o.tracked;
+        self.split_locals += o.split_locals;
+        self.split_read_webs += o.split_read_webs;
+        self.read_webs += o.read_webs;
+        self.max_per_local = self.max_per_local.max(o.max_per_local);
+        self.dead_defs += o.dead_defs;
+        self.entry_reads += o.entry_reads;
+        self.may_regions += o.may_regions;
+        self.weak_lets += o.weak_lets;
+        self.blocks += o.blocks;
+        self.phis += o.phis;
+        self.unsupported += o.unsupported;
+        self.hit += o.hit;
+        self.def_miss += o.def_miss;
+        self.use_miss += o.use_miss;
+    }
+
+    fn line(&self) -> String {
+        format!(
+            "bodies={} eligible_locals={} split_locals={} read_webs_in_split={} read_webs={} max_per_local={} \
+             dead_defs={} entry_reads={} may_regions={} weak_lets={} blocks={} phis={} unsupported={} \
+             site_hits={} def_miss={} use_miss={}",
+            self.bodies,
+            self.tracked,
+            self.split_locals,
+            self.split_read_webs,
+            self.read_webs,
+            self.max_per_local,
+            self.dead_defs,
+            self.entry_reads,
+            self.may_regions,
+            self.weak_lets,
+            self.blocks,
+            self.phis,
+            self.unsupported,
+            self.hit,
+            self.def_miss,
+            self.use_miss
+        )
+    }
+}
+
+/// `PERRY_FACTS_WEBS=count`: the pass runs on every body the walk enters,
+/// its sites are checked against the walk's local reads and writes, and
+/// totals are printed at the end. No node, edge or fact changes.
+#[derive(Default)]
+pub(crate) struct WebsCount {
+    elig: FxHashMap<u32, ModuleElig>,
+    /// The tables of the bodies being walked (a closure body walked
+    /// meanwhile pushes its own).
+    stack: Vec<(u32, BodyWebs)>,
+    /// Bodies already counted (a body walked again adds no totals).
+    seen: FxHashSet<(usize, usize, usize)>,
+    per_module: FxHashMap<u32, Tot>,
+    elig_time: std::time::Duration,
+    pass_time: std::time::Duration,
+}
+
+impl WebsCount {
+    pub(crate) fn from_env() -> Option<Box<WebsCount>> {
+        std::env::var("PERRY_FACTS_WEBS")
+            .is_ok_and(|v| v == "count")
+            .then(Box::default)
+    }
+}
+
+impl<'a> super::Gen<'a> {
+    /// Entering a walked body (`params` then `body`, the walked slices).
+    pub(crate) fn webs_enter(&mut self, mi: u32, params: &[Param], body: &[Stmt]) {
+        let Some(c) = self.webs.as_mut() else { return };
+        if !c.elig.contains_key(&mi) {
+            let t = std::time::Instant::now();
+            let e = ModuleElig::compute(self.modules[mi as usize].1);
+            c.elig_time += t.elapsed();
+            c.elig.insert(mi, e);
+        }
+        let t = std::time::Instant::now();
+        let bw = body_webs(&c.elig[&mi], params, body);
+        c.pass_time += t.elapsed();
+        let key = (params.as_ptr() as usize, body.as_ptr() as usize, body.len());
+        if c.seen.insert(key) {
+            let tot = c.per_module.entry(mi).or_default();
+            tot.bodies += 1;
+            tot.tracked += bw.locals.len() as u64;
+            for l in &bw.locals {
+                let n = l.webs.len() as u64;
+                tot.read_webs += n;
+                tot.max_per_local = tot.max_per_local.max(n);
+                tot.dead_defs += l.dead_defs.len() as u64;
+                if n >= 2 {
+                    tot.split_locals += 1;
+                    tot.split_read_webs += n;
+                }
+            }
+            tot.entry_reads += bw.stats.entry_reads as u64;
+            tot.may_regions += bw.stats.may_regions as u64;
+            tot.weak_lets += bw.stats.weak_lets as u64;
+            tot.blocks += bw.stats.blocks as u64;
+            tot.phis += bw.stats.phis as u64;
+            tot.unsupported += bw.stats.unsupported as u64;
+        }
+        c.stack.push((mi, bw));
+    }
+
+    pub(crate) fn webs_exit(&mut self) {
+        if let Some(c) = self.webs.as_mut() {
+            c.stack.pop();
+        }
+    }
+
+    /// A local read or write the walk visits: is it in the table of the
+    /// body being walked?
+    pub(crate) fn webs_note(&mut self, mi: u32, site: Site, role: Role, local: u32) {
+        let Some(c) = self.webs.as_mut() else { return };
+        let Some((smi, bw)) = c.stack.last() else {
+            return;
+        };
+        if *smi != mi || !bw.tracked.contains(&local) {
+            return;
+        }
+        let found = bw.site_web.contains_key(&(site, role));
+        let smi = *smi;
+        let tot = c.per_module.entry(smi).or_default();
+        match (found, role) {
+            (true, _) => tot.hit += 1,
+            (false, Role::Def) => tot.def_miss += 1,
+            (false, Role::Use) => tot.use_miss += 1,
+        }
+    }
+
+    /// The local sites of an expression the walk evaluates.
+    pub(crate) fn webs_note_expr(&mut self, mi: u32, e: &Expr) {
+        if self.webs.is_none() {
+            return;
+        }
+        let site = Site::expr(e);
+        match e {
+            Expr::LocalGet(id) => self.webs_note(mi, site, Role::Use, *id),
+            Expr::LocalSet(id, _) | Expr::ScopedTemp { id, .. } => {
+                self.webs_note(mi, site, Role::Def, *id)
+            }
+            Expr::Update { id, .. } => {
+                self.webs_note(mi, site, Role::Use, *id);
+                self.webs_note(mi, site, Role::Def, *id);
+            }
+            _ => {}
+        }
+    }
+
+    /// Prints the totals (end of compute).
+    pub(crate) fn webs_report(&self) {
+        let Some(c) = self.webs.as_ref() else { return };
+        let mut all = Tot::default();
+        let mut mods: Vec<&u32> = c.per_module.keys().collect();
+        mods.sort();
+        for mi in mods {
+            let t = &c.per_module[mi];
+            all.add(t);
+            if t.tracked > 0 {
+                eprintln!(
+                    "perry: wpfacts webs module {} {}",
+                    self.modules[*mi as usize].0,
+                    t.line()
+                );
+            }
+        }
+        let mut excl: FxHashMap<Excl, usize> = FxHashMap::default();
+        let mut homed = 0usize;
+        for e in c.elig.values() {
+            homed += e.home.len();
+            for (k, n) in e.excluded_counts() {
+                *excl.entry(k).or_insert(0) += n;
+            }
+        }
+        let mut ex: Vec<_> = excl.into_iter().collect();
+        ex.sort();
+        eprintln!(
+            "perry: wpfacts webs total {} modules={} module_locals={} excluded={:?} elig_ms={} pass_ms={}",
+            all.line(),
+            c.elig.len(),
+            homed,
+            ex,
+            c.elig_time.as_millis(),
+            c.pass_time.as_millis()
+        );
+    }
+}

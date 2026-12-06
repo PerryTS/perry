@@ -187,7 +187,9 @@ impl<'a> Gen<'a> {
                 .filter(|s| !crate::r#gen::is_forward_of(s, rest))
                 .cloned()
                 .collect();
+            self.webs_enter(fx.module, &f.params, &body);
             self.stmts(&fx, &body);
+            self.webs_exit();
             // Its normal completion returns `undefined`, which `new` turns
             // into the this binding (ECMA-262 10.2.2 step 12).
             if narrow::may_complete(&body) {
@@ -197,6 +199,7 @@ impl<'a> Gen<'a> {
         }
         let own = self.own_helper_shape(&f.params, &f.body, f.is_async || f.is_generator);
         self.note_own_stores(f);
+        self.webs_enter(fx.module, &f.params, &f.body);
         let scope = self.narrow_enter_body(fx.module, fxi, &f.params, &f.body, &f.captures);
         // Rule M1: a clause of an enclosing function's switch is not this
         // body's.
@@ -210,6 +213,7 @@ impl<'a> Gen<'a> {
             self.m.add_prim(fx.ret, prim::UNDEF);
         }
         self.narrow_exit_body(scope);
+        self.webs_exit();
         self.own_helper_finish(fxi, own);
     }
 

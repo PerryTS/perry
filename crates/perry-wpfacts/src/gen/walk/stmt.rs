@@ -1,6 +1,7 @@
 //! Constraint generation, part 1c: walking statements.
 
 use super::*;
+use crate::r#gen::webs::{Role, Site};
 
 impl<'a> Gen<'a> {
     // ---------------------------------------------------------- statements
@@ -249,6 +250,7 @@ impl<'a> Gen<'a> {
                 mutable,
                 ..
             } => {
+                self.webs_note(fx.module, Site::stmt(s), Role::Def, *id);
                 let n = self.local(fx.module, *id);
                 if let (
                     false,
@@ -562,6 +564,7 @@ impl<'a> Gen<'a> {
                 self.m.gen_region = outer;
                 if let Some(c) = catch {
                     if let Some((id, _)) = &c.param {
+                        self.webs_note(fx.module, Site::catch(c), Role::Def, *id);
                         let n = self.local(fx.module, *id);
                         self.m.edge(rt, n);
                         self.m.edge(self.thrown, n);
