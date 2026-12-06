@@ -140,7 +140,7 @@ fn install_generic_string_proto_methods(proto_obj: *mut ObjectHeader) {
                     crate::fn_info!(#[realm(String.prototype.split)] export crate::object::string_proto_thunks::string_proto_split_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN))
                 }
                 _ => {
-                    crate::fn_info!(#[realm(String.prototype.search)] export crate::object::string_proto_thunks::string_proto_search_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+                    crate::fn_info!(#[realm(String.prototype.search, births = [RegExp])] export crate::object::string_proto_thunks::string_proto_search_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
                 }
             };
             super::global_this::install_proto_method(proto_obj, name, fp, spec_length);
