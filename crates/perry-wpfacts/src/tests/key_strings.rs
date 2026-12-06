@@ -37,7 +37,7 @@ fn src(extra: &str) -> String {
         function setCached(t: any, key: string, v: any) {{ return t[key] = v; }}
         function getCached(t: any, key: string) {{ return t[key]; }}
         function via(t: any, r: {{ cacheKey: string }}, v: any) {{ return setCached(t, r.cacheKey, v); }}
-        const recv = readAny(plain, String(Date.now()));
+        const recv = readAny(plain, String(process.argv[2]));
         class Svc {{ size = 3; }}
         const box: any = {{ svc: new Svc() }};
         via(recv, R1, box); via(recv, R2, box);
@@ -91,7 +91,7 @@ fn a_concatenation_whose_shape_excludes_proto_gives_nothing() {
     // (c4b) any string, but the store's key shape `iter*` never names
     // `__proto__` (a shape is the store site's: through `setCached`'s
     // parameter the key is any string of any shape).
-    assert!(no_give(r#"recv["iter" + String(Date.now())] = box;"#));
+    assert!(no_give(r#"recv["iter" + String(process.argv[2])] = box;"#));
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn a_written_field_is_any_string() {
     // OPTIMISTIC (owner 2026-11-16, solve/store.rs): a store key of
     // unknown string content is never `__proto__`; only a key whose known
     // strings include it runs the setter. So this store gives nothing.
-    assert!(no_give("R1.cacheKey = String(Date.now());"));
+    assert!(no_give("R1.cacheKey = String(process.argv[2]);"));
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn an_any_key_string_store_into_the_resolver_is_any_string() {
     // unknown string content is never `__proto__`; only a key whose known
     // strings include it runs the setter. So this store gives nothing.
     assert!(no_give(
-        "(R1 as any)[String(Date.now())] = String(Math.random());"
+        "(R1 as any)[String(process.argv[2])] = String(process.argv[2]);"
     ));
 }
 
@@ -138,7 +138,7 @@ fn a_concatenation_whose_shape_admits_proto_gives() {
     // OPTIMISTIC (owner 2026-11-16, solve/store.rs): a store key of
     // unknown string content is never `__proto__`; only a key whose known
     // strings include it runs the setter. So this store gives nothing.
-    assert!(no_give(r#"recv["__pro" + String(Date.now())] = box;"#));
+    assert!(no_give(r#"recv["__pro" + String(process.argv[2])] = box;"#));
 }
 
 #[test]

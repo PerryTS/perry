@@ -83,7 +83,7 @@ fn a_typed_array_operand_has_no_to_primitive() {
 #[test]
 fn a_written_to_primitive_is_read() {
     let pf = converted(
-        "(Float64Array.prototype as any)[Symbol.toPrimitive] = (globalThis as any)[String(Math.random())];",
+        "(Float64Array.prototype as any)[Symbol.toPrimitive] = (globalThis as any)[String(process.argv[2])];",
         "new Float64Array(2)",
         SET,
     );

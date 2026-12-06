@@ -25,9 +25,9 @@ fn program(decls: &str, calls: &str) -> String {
         class V {{ k = 1; len() {{ return this.k; }} }}
         const obj = new V();
         const plain: any = {{ x: 1 }};
-        const got: any = plain[String(Math.random())];
+        const got: any = plain[String(process.argv[2])];
         const cached: any = {{ y: 1 }};
-        cached[String(Math.random())] = 2;
+        cached[String(process.argv[2])] = 2;
         function setCached(type: any, key: string, v: any) {{ type[key] = v; }}
         function viaParam(type: any, key: string, v: any) {{ setCached(type, key, v); }}
         {decls}
@@ -106,7 +106,7 @@ fn a_call_passing_proto_gives_the_prototype() {
 /// Only a computed key whose known strings include "__proto__" can give
 /// the prototype (DECISIONS 217). Check the same path with both keys.
 fn check_setter_key(program_for: impl Fn(&str) -> String) {
-    let ordinary = facts(&program_for("String(Math.random())"));
+    let ordinary = facts(&program_for("String(process.argv[2])"));
     let call = call_of(&ordinary, "len");
     assert_eq!(call.verdict, Verdict::T0Mono);
     assert!(matches!(call.targets.as_slice(), [t] if t.starts_with("t.ts:V::len#")));

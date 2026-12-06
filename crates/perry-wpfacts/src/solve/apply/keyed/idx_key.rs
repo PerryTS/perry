@@ -390,12 +390,50 @@ impl Model {
                     ),
                     false => (rule, shape),
                 };
-                if named && self.idx_done.insert((n, obj, call, rule)) {
-                    match obj {
-                        TOP => self.with_native(call, |m, call| {
-                            builtins::prim_method(m, recv_prim, Key::Any(shape), call)
-                        }),
-                        _ => self.method_on(obj, Key::Any(shape), call),
+                // Rule M3-CALL (ECMA-262 13.3.6.1 EvaluateCall of a
+                // computed member: the callee is the [[Get]] of
+                // ToPropertyKey(k), 13.3.2.1, as `o[k]` reads): a key of
+                // String constants and solver entries (`key_entry_shapes`)
+                // calls, per entry, the methods under the names that entry
+                // admits, as `IdxKey` reads them (`String(b)` of a Boolean
+                // `b` is "true" or "false", 7.1.17: those two methods). A
+                // constant that spells a Number key on an array-like
+                // receiver is its element: the site's shape, as before.
+                // Any other key calls under the site's shape.
+                // `PERRY_FACTS_CALL_KEY_ENTRIES=0` (sabotage): the site's
+                // shape for every key.
+                let entries = match (named, obj) {
+                    (true, TOP) => None,
+                    (true, _) if call_key_entries_exact() => self.key_entry_shapes(n),
+                    _ => None,
+                };
+                match entries {
+                    Some(entries) => {
+                        for (a, s) in entries {
+                            let key = match self.atom_is_mark(a) {
+                                true => Key::Any(s),
+                                false
+                                    if self.is_array_like(obj)
+                                        && crate::solve::numeric_key(&self.atoms[a as usize]) =>
+                                {
+                                    Key::Any(shape)
+                                }
+                                false => Key::Named(a),
+                            };
+                            if self.idx_call_atom_done.insert((n, obj, call, a)) {
+                                self.method_on(obj, key, call);
+                            }
+                        }
+                    }
+                    None => {
+                        if named && self.idx_done.insert((n, obj, call, rule)) {
+                            match obj {
+                                TOP => self.with_native(call, |m, call| {
+                                    builtins::prim_method(m, recv_prim, Key::Any(shape), call)
+                                }),
+                                _ => self.method_on(obj, Key::Any(shape), call),
+                            }
+                        }
                     }
                 }
                 if obj != TOP
@@ -454,4 +492,10 @@ impl Model {
             _ => unreachable!(),
         }
     }
+}
+
+/// Rule M3-CALL on (`PERRY_FACTS_CALL_KEY_ENTRIES=0` turns it off: sabotage).
+fn call_key_entries_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_CALL_KEY_ENTRIES").as_deref() != Ok("0"))
 }

@@ -70,7 +70,7 @@ console.log(f(1, Number(process.argv[2]) || 2));
 fn r9birth7_r2_typed_array_members() {
     let pf = facts(
         "const n = Number(process.argv[2]) || 3;
-const ta = String(Math.random()) < '0.5' ? new Float32Array(n) : new Uint16Array(n);
+const ta = String(process.argv[2]) < '0.5' ? new Float32Array(n) : new Uint16Array(n);
 console.log(ta.length, ta.byteLength, ta.BYTES_PER_ELEMENT);
 ",
     );
@@ -86,7 +86,7 @@ console.log(ta.length, ta.byteLength, ta.BYTES_PER_ELEMENT);
 #[test]
 fn r9birth7_r3_array_or_typed_length() {
     let pf = facts(
-        "function conv(a: any) { return String(Math.random()) < '0.5' ? a : new Float32Array(a); }
+        "function conv(a: any) { return String(process.argv[2]) < '0.5' ? a : new Float32Array(a); }
 const x = conv([1, 2, Number(process.argv[2]) || 3]);
 console.log(x.length);
 ",
@@ -137,7 +137,7 @@ console.log(ta.length);
     let pf = facts(
         "const ta = new Float32Array(Number(process.argv[2]) || 3);
 Object.defineProperty(ta, 'length', { value: 1 });
-const x: any = String(Math.random()) < '0.5' ? [1, 2] : ta;
+const x: any = String(process.argv[2]) < '0.5' ? [1, 2] : ta;
 console.log(x.length);
 ",
     );
@@ -148,7 +148,7 @@ console.log(x.length);
 #[test]
 fn r9birth7_k4_array_or_object_length() {
     let pf = facts(
-        "const x: any = String(Math.random()) < '0.5' ? [1, 2] : { length: Number(process.argv[2]) || 3 };
+        "const x: any = String(process.argv[2]) < '0.5' ? [1, 2] : { length: Number(process.argv[2]) || 3 };
 console.log(x.length);
 ",
     );
@@ -159,7 +159,7 @@ console.log(x.length);
 #[test]
 fn r9birth7_k5_arguments_to_unknown() {
     let pf = facts(
-        "function f(a?: any) { const u: any = (globalThis as any)[String(Math.random())]; if (u) u(arguments); return arguments.length; }
+        "function f(a?: any) { const u: any = (globalThis as any)[String(process.argv[2])]; if (u) u(arguments); return arguments.length; }
 console.log(f(Number(process.argv[2]) || 1));
 ",
     );
@@ -218,7 +218,7 @@ fn r9birth7_s1_settled_static() {
     let pf = facts(
         "class T { v: any; constructor(v: any = (T as any).DEF) { this.v = v; } }
 (T as any).DEF = 'd';
-const t = new T(String(Math.random()) < '0.5' ? undefined : process.argv[2]);
+const t = new T(String(process.argv[2]) < '0.5' ? undefined : process.argv[2]);
 console.log(t.v, (T as any).DEF);
 ",
     );

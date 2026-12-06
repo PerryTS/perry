@@ -3499,6 +3499,9 @@ pub struct Model {
     /// (key node, holder, destination, entry) a rule-M3 `IdxKey` read has
     /// been made for: one per string constant or known prefix of the key.
     pub idx_atom_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, Atom)>,
+    /// (key node, holder, call, entry) a rule-M3-CALL `IdxKeyCall` lookup
+    /// has been made for: one per string constant or known prefix of the key.
+    pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Atom)>,
     /// The interned string-constant sets (`StrSet`) and their index.
     pub str_sets: Vec<Box<[Atom]>>,
     pub str_set_index: crate::pts::FxHashMap<Box<[Atom]>, StrSet>,

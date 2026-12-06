@@ -64,3 +64,31 @@ fn symbol_text_key_may_name_its_descriptive_string() {
     let (p, dump) = a_proven(&src);
     assert!(!p, "String(Symbol) may spell Symbol(x)\n{dump}");
 }
+
+/// HANG3, rule STRING-BOOL (7.1.17: ToString of a Boolean is "true" or
+/// "false"): `o[String(b)]` for a boolean `b` reads the two keys `true` and
+/// `false` only, never `other`, so `n` stays the program's.
+#[test]
+fn boolean_text_key_reads_its_two_names() {
+    let src = format!(
+        "class N {{ v = 1; }}
+        const o: any = {{ true: (n: N) => n.v, false: (n: N) => n.v + 1, other: {ESCAPE} }};
+        function g(n: N, b: boolean): number {{ o[String(b)](n); return /*A*/ n.v; }}
+        console.log(g(new N(), Math.random() > 0.5));"
+    );
+    let (p, dump) = a_proven(&src);
+    assert!(p, "String(Boolean) names only true/false\n{dump}");
+}
+
+/// Soundness twin: the key `true` holds the escaping function: it is read.
+#[test]
+fn boolean_text_key_reads_true() {
+    let src = format!(
+        "class N {{ v = 1; }}
+        const o: any = {{ true: {ESCAPE}, false: (n: N) => n.v + 1, other: (n: N) => n.v }};
+        function g(n: N, b: boolean): number {{ o[String(b)](n); return /*A*/ n.v; }}
+        console.log(g(new N(), Math.random() > 0.5));"
+    );
+    let (p, dump) = a_proven(&src);
+    assert!(!p, "String(Boolean) may spell true\n{dump}");
+}
