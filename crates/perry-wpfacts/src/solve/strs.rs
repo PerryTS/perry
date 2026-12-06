@@ -367,13 +367,27 @@ impl Model {
         true
     }
 
-    /// Rule SYM-ID: the Symbol identities of key node `n` when it may hold a
-    /// Symbol and each is known (`Node::syms` an atom set); `None` for no
-    /// Symbol or one of unknown identity.
-    pub(crate) fn known_syms(&self, n: NodeId) -> Option<Vec<Atom>> {
+    /// Rule SYM-ID: the property keys the Symbols of key node `n` name when
+    /// it may hold a Symbol and each is known (`Node::syms` an atom set);
+    /// `None` for no Symbol or one of unknown identity. Each Symbol names its
+    /// property under every spelling the model gives that property: the
+    /// `[util.inspect.custom]` hook's Symbol
+    /// (`Symbol.for("nodejs.util.inspect.custom")`, `INSPECT_CUSTOM_SF`) is
+    /// also the key HIR gives a class's `[inspect.custom]()` method and the
+    /// formatter's hook reads (`INSPECT_CUSTOM_METHOD`, perry-runtime
+    /// formatting.rs `inspect_custom_hook`: the own entry under that Symbol,
+    /// else the class method), as `key_may_name_str` matches the two for a
+    /// key shape.
+    pub(crate) fn known_syms(&mut self, n: NodeId) -> Option<Vec<Atom>> {
         let node = &self.nodes[n as usize];
-        (node.prim & prim::SYMBOL != 0 && node.syms >= STRS_SET0)
-            .then(|| self.str_atoms(node.syms).to_vec())
+        if node.prim & prim::SYMBOL == 0 || node.syms < STRS_SET0 {
+            return None;
+        }
+        let mut atoms = self.str_atoms(node.syms).to_vec();
+        if atoms.iter().any(|&a| self.atoms[a as usize] == INSPECT_CUSTOM_SF) {
+            atoms.push(self.atom(INSPECT_CUSTOM_METHOD));
+        }
+        Some(atoms)
     }
 
     /// Rule M3: the entry for "a string that starts with `p`" (a solver
