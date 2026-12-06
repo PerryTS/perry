@@ -16,7 +16,7 @@ use crate::array::{
 };
 use crate::object::{
     js_object_alloc, js_object_alloc_with_shape, js_object_get_field, js_object_set_field,
-    layout_desc::StaticAtom, ObjectHeader,
+    shaped_symbols::define_internal_slot, ObjectHeader,
 };
 use crate::value::{
     js_nanbox_get_pointer, JSValue, BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK,
@@ -64,10 +64,6 @@ pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_002B;
 const WEAKREF_TARGET_FIELD: usize = 0;
 const FINREG_CALLBACK_FIELD: usize = 0;
 const FINREG_ENTRIES_FIELD: usize = 1;
-
-/// The entry of an internal slot: runtime-only and non-enumerable.
-const INTERNAL_SLOT_ENTRY: u8 =
-    crate::object::shaped_symbols::PRIVATE_ENTRY | crate::object::key_attrs::ENTRY_NON_ENUMERABLE;
 
 const FINREG_RECORD_TARGET_FIELD: usize = 0;
 const FINREG_RECORD_TOKEN_FIELD: usize = 1;
@@ -480,20 +476,6 @@ fn link_realm_prototype(obj: &crate::gc::RuntimeHandle<'_>, proto: &crate::gc::R
             proto.get_nanbox_u64(),
         )
     });
-}
-
-/// Define the internal slot `atom` on the newborn `obj` with the value `bits`.
-/// `obj` is rooted by the caller; the define roots its operands while it
-/// publishes the layout.
-///
-/// # Safety
-/// `obj` is a live ordinary object; `atom` is a runtime symbol atom.
-unsafe fn define_internal_slot(obj: *mut ObjectHeader, atom: &'static StaticAtom, bits: u64) {
-    let symbol = crate::object::runtime_layouts::runtime_symbol_of_atom(atom)
-        .expect("an internal slot key is a runtime symbol") as usize;
-    let defined =
-        crate::object::shaped_symbols::define(obj as usize, symbol, bits, INTERNAL_SLOT_ENTRY);
-    assert!(defined, "a newborn weak holder takes its internal slot");
 }
 
 /// Allocate a `WeakRef` wrapper object. The target is the internal slot
