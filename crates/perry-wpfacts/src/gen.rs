@@ -603,6 +603,9 @@ pub struct Gen<'a> {
     /// Outlined key loops: module, loop variable, key parameter and, for
     /// for-in, the local holding the object evaluated at the loop head.
     pub(crate) for_in_key: Vec<(u32, u32, NodeId, Option<u32>)>,
+    /// The locals each body of `for_in_key` writes, closures in it included
+    /// (`Gen::same_key_copy`).
+    pub(crate) for_in_body_writes: Vec<crate::pts::FxHashSet<u32>>,
     /// ENUM1: the for-in loops being walked, outlined or not, whose key and
     /// iterated binding are never written: (module, loop variable, the
     /// local `__forin_obj` copies) (`Gen::enum_read`).
@@ -1000,6 +1003,7 @@ impl<'a> Gen<'a> {
             sf_pair_generic: FxHashMap::default(),
             last_ns_generic: None,
             for_in_key: Vec::new(),
+            for_in_body_writes: Vec::new(),
             for_in_reads: Vec::new(),
             local_copies: FxHashMap::default(),
             for_in_paths: FxHashMap::default(),

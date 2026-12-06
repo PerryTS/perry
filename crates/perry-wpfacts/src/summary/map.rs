@@ -521,18 +521,27 @@ pub fn map_cons(
             site,
             subj,
             region,
+            copy,
         } => StoreKeyed {
             region: n(region),
             o: n(o),
             src: n(src),
             site,
             subj: if subj == NO_NODE { NO_NODE } else { n(subj) },
+            copy,
         },
-        EnumKeyStore { o, src, site, from } => EnumKeyStore {
+        EnumKeyStore {
+            o,
+            src,
+            site,
+            from,
+            copy,
+        } => EnumKeyStore {
             o: n(o),
             src: n(src),
             site,
             from,
+            copy: copy.map(|c| SameCopy { idx: n(c.idx), ..c }),
         },
         EnumKeyAny { o, src, site } => EnumKeyAny {
             o: n(o),

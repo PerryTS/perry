@@ -176,6 +176,7 @@ impl<'a> Gen<'a> {
                     site,
                     subj: NO_NODE,
                     region: self.region(),
+                    copy: None,
                 },
             );
         }

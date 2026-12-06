@@ -661,6 +661,7 @@ impl Model {
                     src,
                     site,
                     from: Some(t),
+                    copy: None,
                 },
             );
         }
@@ -815,6 +816,11 @@ impl Model {
     /// enumerated keys decide store under it too.
     pub(super) fn enum_key_gained(&mut self, t: Tok, a: Atom) {
         self.enum_lost_gained(t, a);
+        if let Some(v) = self.forin_copies.get(&t).cloned() {
+            for (o, site, c) in v {
+                self.forin_copy_named(t, o, site, c, a);
+            }
+        }
         if let Some(v) = self.enum_key_stores.get(&t).cloned() {
             for (o, src, site) in v {
                 self.enum_key_named(o, src, site, a);

@@ -2805,10 +2805,19 @@ impl Model {
             // getOwnPropertyDescriptor / getPrototypeOf traps and the walk on,
             // `proxy_own_keys`); the keys it yields are the ownKeys trap's
             // Strings: the store under any String key (`enum_key_any`).
-            Cons::EnumKeyStore { o, src, site, .. } => {
+            Cons::EnumKeyStore { o, src, site, copy, .. } => {
                 let r = self.reason("for-in: the enumerated object is a Proxy");
                 self.proxy_own_keys(p, r);
-                self.enum_key_any(o, src, site);
+                match copy {
+                    // FORIN-SAMEKEY: what `S[k]` reads off this Proxy (its
+                    // get trap), not the read's every value.
+                    Some(c) => {
+                        let v = self.node_l("forin-copy-proxy-get");
+                        self.proxy_get_into(p, Key::Any(c.key.shape), c.idx, v);
+                        self.enum_key_any(o, v, site);
+                    }
+                    None => self.enum_key_any(o, src, site),
+                }
             }
             // StoreKeyed / AccessorKeyed: the Proxy as the key of a for-in
             // body store or definition. ToPropertyKey( p ) (7.1.19) is

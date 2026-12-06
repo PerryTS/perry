@@ -108,6 +108,25 @@ pub enum MetaOp {
     OwnKeys,
 }
 
+/// FORIN-SAMEKEY: `D[k] = S[k]` in `for (k in S)` (`k` and `S` never
+/// written): the read `S[k]`'s key shape and whether it is the enumerable
+/// read (ENUM1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SameKey {
+    pub shape: KeyShapeId,
+    pub enumerable: bool,
+}
+
+/// FORIN-SAMEKEY on a subject token or a link of its chain: the for-in
+/// key node (`idx`, the read's key), the read (`key`) and the subject token
+/// whose chain the link is (`origin`; `None` on the subject itself).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SameCopy {
+    pub idx: NodeId,
+    pub key: SameKey,
+    pub origin: Option<Tok>,
+}
+
 /// Complex constraints, attached to the node whose new tokens trigger them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cons {
@@ -1005,6 +1024,9 @@ pub enum Cons {
         subj: NodeId,
         /// The throw region of the store (`Cons::Store::region`).
         region: NodeId,
+        /// FORIN-SAMEKEY: the store is `D[k] = S[k]` with `S` the loop's
+        /// subject (`Gen::same_key_copy`): the read `S[k]`'s shape and kind.
+        copy: Option<SameKey>,
     },
     /// ENUM3: on the subject `s` of `for (k in s)` (`from: None`) or on the
     /// prototype node of its chain link `from`: `o[k] = src` stores under
@@ -1018,6 +1040,8 @@ pub enum Cons {
         src: NodeId,
         site: SiteId,
         from: Option<Tok>,
+        /// FORIN-SAMEKEY: a same-key copy (`Model::forin_copy_store`).
+        copy: Option<SameCopy>,
     },
     /// ENUM3: on a link's any-key field (or what a store into ⊤ wrote on a
     /// built-in link): once it holds a value, a key no name lists may be

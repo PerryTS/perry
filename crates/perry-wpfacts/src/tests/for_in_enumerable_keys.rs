@@ -143,11 +143,15 @@ fn other_reads_keep_the_full_lookup() {
         eprintln!("d {name} {k:?}");
         assert!(has(&k), "{name}: {k:?}");
     }
-    // For-in over a program object reads its fields and inherited fields.
-    let prog = format!("{R}function f() {{ return 1; }}\nfunction g() {{ return 2; }}\nfunction copy(): any {{ const t: any = {{}}; const s: any = Object.create({{ inh: f }}); s.own = g; for (const p in s) {{ t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
-    let k = v(&prog);
-    eprintln!("d prog {k:?}");
-    assert!(k.funcs >= 2, "prog {k:?}");
+    // For-in over a program object reads its fields and inherited fields,
+    // each under its own key (FORIN-SAMEKEY: `t[p] = s[p]` stores s.p
+    // under p).
+    for key in ["inh", "own"] {
+        let prog = format!("{R}function f() {{ return 1; }}\nfunction g() {{ return 2; }}\nfunction copy(): any {{ const t: any = {{}}; const s: any = Object.create({{ inh: f }}); s.own = g; for (const p in s) {{ t[p] = s[p]; }} return t; }}\nconst r = new R(copy().{key});\nconsole.log(r.v);\n");
+        let k = v(&prog);
+        eprintln!("d prog {key} {k:?}");
+        assert!(k.funcs >= 1, "prog {key} {k:?}");
+    }
 }
 
 /// (e) loops that stay loops, and a copy through composed helpers.

@@ -183,3 +183,59 @@ fn for_in_key_store_skips_names_read_through_a_builtin_chain() {
     eprintln!("controls {e1:?}");
     assert!(e1.is_some());
 }
+
+/// FORIN-SAMEKEY: `D[k] = S[k]` under the loop's own key stores, per
+/// iteration, S.[[Get]](K) under that same K (ECMA-262 14.7.5.9/10, 7.1.19,
+/// 13.15.2). With several subjects and keys no name lists (react's
+/// `for (propName in props) "ref" !== propName && (newProps[propName] =
+/// props[propName])`), a named read on the copy reads that key of the
+/// subjects and their unknown-key values: never another subject's other
+/// fields, nor a value of a subject whose keys are unknown under a name.
+#[test]
+fn for_in_same_key_copy_keeps_each_key() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         function copy(props: any): any {
+           const d: any = {};
+           for (const k in props) \"ref\" !== k && (d[k] = props[k]);
+           return d;
+         }
+         const a: any = { label: new K(), ref: 1 };
+         a[process.argv[2]] = 5;
+         const b: any = { other: new Function(process.argv[3])() };
+         const r1 = copy(a);
+         copy(b);
+         copy([1, 2]);
+         const r = new R(r1.label);
+         console.log(r.v, r1.other);",
+    );
+    let k = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(!k.top, "a named read on the copy took another key's value: {k:?}");
+    assert!(k.objs.iter().any(|o| o.ends_with(":K")), "r1.label {k:?}");
+}
+
+/// FORIN-SAMEKEY: the copy keeps what the subject holds under keys no name
+/// lists (its any-key field) and every value of a subject whose keys are
+/// unknown (unknown code's object): those stay under any key.
+#[test]
+fn for_in_same_key_copy_keeps_unknown_keys() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         function copy(props: any): any {
+           const d: any = {};
+           for (const k in props) d[k] = props[k];
+           return d;
+         }
+         const a: any = { label: 1 };
+         a[process.argv[2]] = new K();
+         const r1 = copy(a);
+         const r = new R(r1.label);
+         const u = copy(new Function(process.argv[3])());
+         console.log(r.v, new R(u.label).v);",
+    );
+    let k = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(k.objs.iter().any(|o| o.ends_with(":K")), "unknown-key value lost: {k:?}");
+    assert!(k.top, "unknown code's object under a name: {k:?}");
+}

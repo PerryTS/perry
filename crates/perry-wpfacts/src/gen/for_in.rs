@@ -437,7 +437,15 @@ impl<'a> Gen<'a> {
         self.walked.insert(g);
         let subject = (f.list == KeyList::ForIn).then_some(f.obj);
         self.for_in_key.push((mi, f.key, key, subject));
+        let mut bw = crate::pts::FxHashSet::default();
+        for_each_stmts_expr(f.body, &mut |e| {
+            if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = e {
+                bw.insert(*id);
+            }
+        });
+        self.for_in_body_writes.push(bw);
         self.stmts(&bfx, f.body);
+        self.for_in_body_writes.pop();
         self.for_in_key.pop();
         #[cfg(test)]
         {
@@ -864,6 +872,72 @@ impl<'a> Gen<'a> {
             return Some(dst);
         }
         Some(self.load(s, Key::Named(a)))
+    }
+
+    /// Rule FORIN-SAMEKEY: `D[k] = S[k]` with `k` the innermost for-in's
+    /// key and `S` the local its subject copies (ENUM1 `EnumSubject::Local`:
+    /// `k`, `S` and the subject never written). Each iteration binds `k`
+    /// to one String key K (ECMA-262 14.7.5.9, 14.7.5.10); ToPropertyKey
+    /// of a String is that String (7.1.19), and 13.15.2 evaluates `D`, `k`,
+    /// then `S[k]` ([[Get]] under K), then PutValue under the same K: the
+    /// store is D.K := S.K, never the value of one key under another. The
+    /// read's key shape and kind go with the store (`Model::forin_copy_store`).
+    /// `PERRY_FACTS_FORIN_SAMEKEY=0` keeps the store of the read's value
+    /// under every key.
+    pub(crate) fn same_key_copy(&mut self, fx: &Fx, key: &Expr, value: &Expr) -> Option<SameKey> {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| {
+            std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY").is_none_or(|v| v != "0")
+        }) {
+            return None;
+        }
+        let Expr::LocalGet(k) = key else { return None };
+        self.for_in_key_of(fx.module, key)?;
+        let (Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }) = value
+        else {
+            return None;
+        };
+        let (Expr::LocalGet(s), Expr::LocalGet(k2)) = (object.as_ref(), index.as_ref()) else {
+            return None;
+        };
+        if k2 != k || !self.same_key_subject(fx, *k, *s) {
+            return None;
+        }
+        Some(SameKey {
+            shape: self.key_shape(fx.module, index),
+            enumerable: self.enum_read(fx.module, object, index),
+        })
+    }
+
+    /// FORIN-SAMEKEY: does local `s`, read in the body of the innermost
+    /// for-in (key `k`), hold the object the loop iterates? Yes when `s` is
+    /// the local the subject copies and none of the ENUM1 scope's locals is
+    /// ever written (`EnumSubject::Local`); or when the subject
+    /// `__forin_obj = s` (ForIn/OfHeadEvaluation, 14.7.5.6) and the key are
+    /// never written, the body writes no `s` (closures in it included), and
+    /// no closure writes `s` (a narrowed local, `scope_locals`): between the
+    /// head and the body's read only the body and the enumeration run, and
+    /// the enumeration runs program code only as closures (Proxy traps).
+    fn same_key_subject(&mut self, fx: &Fx, k: u32, s: u32) -> bool {
+        let mi = fx.module;
+        let key = Expr::LocalGet(k);
+        if matches!(self.enum_subjects(mi, &key).last(), Some(EnumSubject::Local(l)) if *l == s) {
+            return true;
+        }
+        let Some(&(m, kk, _, Some(h))) = self.for_in_key.last() else {
+            return false;
+        };
+        if m != mi || kk != k || self.local_copies.get(&(mi, h)) != Some(&s) {
+            return false;
+        }
+        let w = self.written_locals(mi);
+        if w.contains(&h) || w.contains(&k) {
+            return false;
+        }
+        if self.for_in_body_writes.last().is_none_or(|bw| bw.contains(&s)) {
+            return false;
+        }
+        self.narrowed_read(mi, s).is_some()
     }
 
     /// Locals written anywhere this solve walks (`=`, `++`).
