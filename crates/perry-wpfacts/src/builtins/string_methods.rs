@@ -554,10 +554,12 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             ret_tok(m, call, a);
             return true;
         }
-        // 22.1.3.13 / .14: match: GetMethod(regexp, @@match) called with
-        // (O), else RegExpCreate(regexp): ToString(regexp). matchAll first
-        // tests IsRegExp and reads `flags`, then calls @@matchAll.
-        "match" | "matchAll" => {
+        // 22.1.3.13 / .14 / .22: GetMethod(regexp, @@match / @@matchAll /
+        // @@search) called with (O), else RegExpCreate(regexp):
+        // ToString(regexp) (`regexp_create`). matchAll first tests IsRegExp
+        // and reads `flags`. The result is what one of the two calls
+        // returns, and nothing else.
+        "match" | "matchAll" | "search" => {
             if let Some(p) = arg0 {
                 to_prim(m, p, "RegExpCreate pattern ToString");
                 if name == "matchAll" {
@@ -567,14 +569,12 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                 let r = sym_call(m, call, p, name, vec![s]);
                 m.edge(r, c.ret);
             }
-        }
-        // 22.1.3.22: @@search called with (O), else RegExpCreate.
-        "search" => {
-            if let Some(p) = arg0 {
-                to_prim(m, p, "RegExpCreate pattern ToString");
-                let r = sym_call(m, call, p, "search", vec![s]);
-                m.edge(r, c.ret);
+            if str_regexp_create_on() {
+                regexp_create(m, call, arg0, name, s, c.ret);
+            } else {
+                generic_result(m, call);
             }
+            return true;
         }
         // 22.1.3.7 / .24 / .8 step 2: IsRegExp(searchString) reads @@match;
         // then ToString.
@@ -628,8 +628,75 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
         }
         _ => return false,
     }
-    generic_result(m, call);
-    true
+}
+
+/// Rule STR-REGEXP-CREATE (ECMA-262 22.1.3.13 steps 3-5, 22.1.3.14 steps
+/// 3-6, 22.1.3.22 steps 3-5; perry-runtime regex/perex_match_search.rs
+/// `string`): where `GetMethod(regexp, @@sym)` is undefined or null, or
+/// `regexp` is (or is not given), the method creates a RegExp
+/// (RegExpCreate: an intrinsic RegExp born at `call`, its pattern
+/// ToString(regexp), flags "" or "g") and returns `Invoke(rx, @@sym, «S»)`.
+/// The new RegExp reaches that call where `regexp` may be a primitive, or
+/// behind the nullish test of the same lookup the call on `regexp` makes,
+/// as `split`'s conversion does.
+fn regexp_create(
+    m: &mut Model,
+    call: CallId,
+    p: Option<NodeId>,
+    name: &str,
+    s: NodeId,
+    ret: NodeId,
+) {
+    let rx = site_tmpl(m, call, "RegExp");
+    let born = m.node_l("RegExpCreate");
+    m.add_tok(born, rx);
+    let recv = match p {
+        None => born,
+        Some(p) => {
+            let wk = m.atom(&format!("{WK}{name}"));
+            let g = m.node_l("RegExpCreate GetMethod");
+            m.cons(
+                p,
+                Cons::Load {
+                    key: Key::Named(wk),
+                    dst: g,
+                },
+            );
+            // The runtime looks the method up on an object only
+            // (`semantic_object`): every primitive `regexp`, nullish or
+            // not, creates the RegExp; an object does where its lookup
+            // gives undefined or null.
+            use crate::model::guard::{BOXED_BOOL, BOXED_NUM, BOXED_OTHER, BOXED_STR, NULLISH};
+            let recv = m.node_l("RegExpCreate receiver");
+            let tests = [
+                (g, NULLISH),
+                (p, NULLISH),
+                (p, BOXED_STR),
+                (p, BOXED_NUM),
+                (p, BOXED_BOOL),
+                (p, BOXED_OTHER),
+            ];
+            for (test_on, test) in tests {
+                m.cons(
+                    test_on,
+                    Cons::Guard {
+                        test,
+                        from: born,
+                        dst: recv,
+                    },
+                );
+            }
+            recv
+        }
+    };
+    let r = sym_call(m, call, recv, name, vec![s]);
+    m.edge(r, ret);
+}
+
+/// `PERRY_FACTS_STRRX=0`: rule STR-REGEXP-CREATE off (`string_method`).
+fn str_regexp_create_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_STRRX").as_deref() != Ok("0"))
 }
 
 /// The methods of a RegExp object this module describes.
