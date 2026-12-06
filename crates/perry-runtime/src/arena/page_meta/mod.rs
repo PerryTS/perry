@@ -460,6 +460,9 @@ pub(crate) fn register_block_with_kind(
         }
         return;
     }
+    // SAFETY: `object_starts` is null or the published pointer of the
+    // block's live metadata; this is the block's space publication.
+    unsafe { super::remembered_slots::sync_remembered_bitmap(object_starts as usize, space) };
     let end = base + size;
     let range = PageGenerationRange {
         base,
@@ -569,6 +572,13 @@ fn retag_block_space_inner(
                     if range.base == base && range.end == end {
                         range.generation = generation;
                         range.space = space;
+                        // SAFETY: as in `register_block_with_kind`.
+                        unsafe {
+                            super::remembered_slots::sync_remembered_bitmap(
+                                range.object_starts as usize,
+                                space,
+                            )
+                        };
                     }
                 }
                 PageGenerationSlot::Multiple(ranges) => {
@@ -576,6 +586,13 @@ fn retag_block_space_inner(
                         if range.base == base && range.end == end {
                             range.generation = generation;
                             range.space = space;
+                            // SAFETY: as in `register_block_with_kind`.
+                            unsafe {
+                                super::remembered_slots::sync_remembered_bitmap(
+                                    range.object_starts as usize,
+                                    space,
+                                )
+                            };
                         }
                     }
                 }

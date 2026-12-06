@@ -19,8 +19,8 @@ struct Descriptor {
     starts: AtomicUsize,
     payload_cells: AtomicUsize,
     /// The remembered bitmap of an old block (`arena::remembered_slots`):
-    /// `starts + W` words when the published space is Old or PromotedYoung and
-    /// the block has metadata, else 0. With `remembered_words` (W) it puts the
+    /// mapped when the published space is Old or PromotedYoung and the block
+    /// has metadata, else 0. With `remembered_words` (W) it puts the
     /// slot bits at a fixed offset from the descriptor, so the barrier reaches
     /// a bit by address arithmetic. Written with `starts` and the space, in the
     /// 64 bytes this 128-aligned descriptor had unused.
@@ -574,11 +574,14 @@ pub(crate) fn set_space_with_kind(
             }
         });
         let starts = d.starts.load(SeqCst);
-        if matches!(space, HeapSpace::Old | HeapSpace::PromotedYoung) && starts != 0 {
-            // `[W | starts (W) | remembered (W) | summary]`: W precedes `starts`.
-            let words = unsafe { *(starts as *const u64).sub(1) } as usize;
+        // The block owns a remembered bitmap exactly while it is old; it is
+        // mapped (or unmapped) here, before the space is published.
+        // `[W | rs | starts (W)]`: W and rs precede `starts`.
+        let rs = unsafe { super::super::remembered_slots::sync_remembered_bitmap(starts, space) };
+        if !rs.is_null() {
+            let words = unsafe { *(starts as *const u64).sub(2) } as usize;
             d.remembered_words.store(words, SeqCst);
-            d.remembered.store(starts + words * std::mem::size_of::<u64>(), SeqCst);
+            d.remembered.store(rs as usize, SeqCst);
         }
         d.publication.store(
             serial() | MAPPED | kind_bits(kind) | space_bits(space),

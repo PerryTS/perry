@@ -368,7 +368,7 @@ pub(super) fn release_idle_eden_blocks(arena: &mut Arena) -> ArenaResetStats {
         stats.record_block_release(size, release);
         block.data = std::ptr::null_mut();
         block.size = 0;
-        block.object_starts = Box::new([]);
+        block.object_starts = super::BlockMeta::default();
         block.offset = 0;
         block.dead_cycles = 0;
     }
@@ -571,7 +571,7 @@ pub fn arena_reset_empty_blocks(block_has_live: &[bool]) -> ArenaResetStats {
                 ARENA_TOTAL_BYTES.with(|t| t.set(t.get().saturating_sub(block.size)));
                 block.data = std::ptr::null_mut();
                 block.size = 0;
-                block.object_starts = Box::new([]);
+                block.object_starts = super::BlockMeta::default();
                 block.offset = 0;
                 block.dead_cycles = 0;
             }
@@ -897,7 +897,7 @@ impl ArenaResetEmptyBlocksState {
             ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
             block.data = std::ptr::null_mut();
             block.size = 0;
-            block.object_starts = Box::new([]);
+            block.object_starts = super::BlockMeta::default();
             block.offset = 0;
             block.dead_cycles = 0;
             self.changed = true;
@@ -1108,7 +1108,7 @@ impl SurvivorArenaReclaimState {
             ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
             block.data = std::ptr::null_mut();
             block.size = 0;
-            block.object_starts = Box::new([]);
+            block.object_starts = super::BlockMeta::default();
             block.offset = 0;
             block.dead_cycles = 0;
             self.stats.record_block_release(size, release);
@@ -1428,7 +1428,7 @@ impl OldArenaReclaimDeadBlocksState {
             ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
             block.data = std::ptr::null_mut();
             block.size = 0;
-            block.object_starts = Box::new([]);
+            block.object_starts = super::BlockMeta::default();
             block.offset = 0;
             block.dead_cycles = 0;
             stats.record_block_release(size, release);
@@ -1519,7 +1519,7 @@ pub(crate) fn old_arena_reclaim_dead_blocks(block_has_live: &[bool]) -> ArenaRes
             ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
             block.data = std::ptr::null_mut();
             block.size = 0;
-            block.object_starts = Box::new([]);
+            block.object_starts = super::BlockMeta::default();
             block.offset = 0;
             block.dead_cycles = 0;
             stats.record_block_release(size, release);
@@ -1619,7 +1619,7 @@ pub(crate) fn old_arena_reclaim_selected_dead_blocks(
             ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
             block.data = std::ptr::null_mut();
             block.size = 0;
-            block.object_starts = Box::new([]);
+            block.object_starts = super::BlockMeta::default();
             block.offset = 0;
             block.dead_cycles = 0;
             stats.record_block_release(size, release);
@@ -1715,7 +1715,7 @@ fn reclaim_dead_survivor_arena_blocks(
             ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
             block.data = std::ptr::null_mut();
             block.size = 0;
-            block.object_starts = Box::new([]);
+            block.object_starts = super::BlockMeta::default();
             block.offset = 0;
             block.dead_cycles = 0;
             stats.record_block_release(size, release);

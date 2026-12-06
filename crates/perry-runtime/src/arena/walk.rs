@@ -1117,7 +1117,7 @@ pub(crate) fn arena_space_census() -> [ArenaSpaceCensus; 5] {
                 slot.capacity_bytes += b.size;
                 slot.used_bytes += b.offset;
             }
-            slot.object_starts_bytes += b.object_starts.len() * 8;
+            slot.object_starts_bytes += b.object_starts.bytes();
         }
         base += arena.blocks.len();
         slot.block_index_end = base;

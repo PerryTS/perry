@@ -425,14 +425,14 @@ fn try_alloc_block(
 pub(crate) const OBJECT_START_SHIFT: usize = 3;
 const OBJECT_START_BYTES_PER_WORD: usize = 64 << OBJECT_START_SHIFT;
 
-/// The block metadata allocation: the exact object-start bitmap followed by
-/// the slot remembered set and its summary (`arena::remembered_slots`).
-pub(crate) fn new_object_start_bitmap(size: usize) -> Box<[u64]> {
+/// The block metadata: the exact object-start bitmap. The slot remembered set
+/// is mapped only when the block becomes old (`arena::remembered_slots`).
+pub(crate) fn new_object_start_bitmap(size: usize) -> super::BlockMeta {
     debug_assert_eq!(
         super::remembered_slots::bitmap_words(size),
         size.div_ceil(OBJECT_START_BYTES_PER_WORD)
     );
-    super::remembered_slots::new_block_meta(size)
+    super::BlockMeta::new(size)
 }
 
 /// Reserve a block, running one emergency full collection if the OS refuses
@@ -490,10 +490,10 @@ pub(crate) struct ArenaBlock {
     pub(crate) size: usize,
     pub(crate) offset: usize,
     /// Block metadata: exact GC-object header starts, one bit per 8-byte
-    /// slot, followed by the slot remembered set and its summary
+    /// slot, and the slot remembered set while the block is old
     /// (`arena::remembered_slots`). The boxed allocation stays stable when
     /// this struct moves in a `Vec`; page metadata caches its raw pointer.
-    pub(crate) object_starts: Box<[u64]>,
+    pub(crate) object_starts: super::BlockMeta,
     /// Issue #73: number of consecutive GC cycles this block has been
     /// observed with zero live objects. Reset requires TWO consecutive
     /// dead observations so a block can't be reclaimed on the same
@@ -532,13 +532,13 @@ impl ArenaBlock {
 
     #[inline]
     pub(crate) fn object_starts_ptr(&self) -> *mut u64 {
-        super::remembered_slots::meta_starts_ptr(&self.object_starts)
+        self.object_starts.starts_ptr()
     }
 
     /// The exact object-start words (without the remembered set).
     #[inline]
     pub(crate) fn object_start_words(&self) -> &[u64] {
-        super::remembered_slots::meta_starts(&self.object_starts)
+        self.object_starts.starts()
     }
 
     /// May the bump allocator use this block? Never a tombstone, and never a
@@ -575,12 +575,12 @@ impl ArenaBlock {
         if starts.is_null() {
             return;
         }
-        unsafe {
-            super::remembered_slots::RememberedBits::from_starts(self.data as usize, starts)
-                .clear_all();
+        if let Some(bits) =
+            unsafe { super::remembered_slots::RememberedBits::from_starts(self.data as usize, starts) }
+        {
+            unsafe { bits.clear_all() };
         }
-        let words = self.object_start_words().len();
-        self.object_starts[1..1 + words].fill(0);
+        self.object_starts.starts_mut().fill(0);
     }
 
     /// Try to allocate within this block, respecting alignment
@@ -829,7 +829,7 @@ impl ArenaCell {
                 data: std::ptr::null_mut(),
                 size: 0,
                 offset: 0,
-                object_starts: Box::new([]),
+                object_starts: super::BlockMeta::default(),
                 dead_cycles: 0,
                 old_free_holes: false,
                 pinned_summary: false,

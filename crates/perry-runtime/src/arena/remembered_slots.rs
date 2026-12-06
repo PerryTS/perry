@@ -1,17 +1,22 @@
 //! The slot-precise remembered set: one bit per 8-byte word of an old block,
 //! plus one summary bit per bitmap word.
 //!
-//! Both bitmaps live in the block's metadata allocation, next to the exact
-//! object-start bitmap the region descriptor already publishes:
+//! The block's metadata holds the exact object-start bitmap the region
+//! descriptor publishes, behind two header words:
 //!
 //! ```text
-//! meta = [ W | object starts (W words) | remembered (W words) | summary (ceil(W/64) words) ]
-//!              ^ published `starts` pointer
+//! meta = [ W | rs | object starts (W words) ]
+//!                   ^ published `starts` pointer
+//! rs   = [ remembered (W words) | summary (ceil(W/64) words) ]   (own mapping)
 //! ```
 //!
-//! `W` is stored in the word before the published pointer, so every bitmap is
-//! reached by address arithmetic from `(base, starts)` alone, on every target,
-//! with no lookup beyond the classification the caller already holds.
+//! `rs` exists only while the block's published space is old (`Old` or
+//! `PromotedYoung`): the space publication funnel maps it when a block becomes
+//! old ([`sync_remembered_bitmap`]) and [`BlockMeta`] unmaps it. It is an
+//! anonymous page mapping, demand-zero: pages no bit was ever set in are not
+//! resident, and nothing memsets it. Nursery blocks own none. Both header
+//! words sit before the published pointer, so the bitmaps are reached by
+//! address arithmetic from `(base, starts)` alone, on every target.
 //!
 //! A set bit says: "this in-body word of an old parent may hold a child a minor
 //! must keep" (a nursery object or a tracked malloc object). The barrier sets
@@ -37,31 +42,121 @@ const fn summary_words(words: usize) -> usize {
     words.div_ceil(64)
 }
 
-/// The block metadata allocation: `[W | starts | remembered | summary]`.
-pub(crate) fn new_block_meta(size: usize) -> Box<[u64]> {
-    let words = bitmap_words(size);
-    let mut meta = vec![0u64; 1 + 2 * words + summary_words(words)].into_boxed_slice();
-    meta[0] = words as u64;
-    meta
+/// Header words before the published `starts` pointer: `W`, then `rs`.
+const META_HEADER: usize = 2;
+
+/// Bytes of the remembered mapping of a `words`-word block: the bitmap and
+/// its summary, rounded to whole pages.
+#[inline]
+const fn remembered_map_bytes(words: usize) -> usize {
+    ((words + summary_words(words)) * std::mem::size_of::<u64>()).next_multiple_of(4096)
 }
 
-/// The published `starts` pointer of a metadata allocation (null when empty).
-#[inline]
-pub(crate) fn meta_starts_ptr(meta: &[u64]) -> *mut u64 {
-    if meta.is_empty() {
-        std::ptr::null_mut()
-    } else {
-        unsafe { (meta.as_ptr() as *mut u64).add(1) }
+/// A block's metadata: `[W | rs | object starts (W words)]`. It owns the
+/// remembered mapping `rs` points at, when the block has one.
+#[derive(Default)]
+pub(crate) struct BlockMeta(Box<[u64]>);
+
+impl BlockMeta {
+    /// Metadata of a block of `size` bytes: object starts, no remembered bitmap.
+    pub(crate) fn new(size: usize) -> Self {
+        let words = bitmap_words(size);
+        let mut meta = vec![0u64; META_HEADER + words].into_boxed_slice();
+        meta[0] = words as u64;
+        Self(meta)
+    }
+
+    /// The published `starts` pointer (null when empty).
+    #[inline]
+    pub(crate) fn starts_ptr(&self) -> *mut u64 {
+        if self.0.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            unsafe { (self.0.as_ptr() as *mut u64).add(META_HEADER) }
+        }
+    }
+
+    /// The object-start words.
+    #[inline]
+    pub(crate) fn starts(&self) -> &[u64] {
+        self.0.get(META_HEADER..).unwrap_or(&[])
+    }
+
+    #[inline]
+    pub(crate) fn starts_mut(&mut self) -> &mut [u64] {
+        self.0.get_mut(META_HEADER..).unwrap_or(&mut [])
+    }
+
+    /// Does the block own a remembered bitmap? (It does exactly while old.)
+    #[inline]
+    pub(crate) fn has_remembered(&self) -> bool {
+        self.0.get(1).is_some_and(|&rs| rs != 0)
+    }
+
+    /// Bytes allocated: the metadata plus the remembered mapping (address
+    /// space; only its touched pages are resident).
+    pub(crate) fn bytes(&self) -> usize {
+        let rs = if self.has_remembered() {
+            remembered_map_bytes(self.0[0] as usize)
+        } else {
+            0
+        };
+        self.0.len() * std::mem::size_of::<u64>() + rs
     }
 }
 
-/// The object-start words of a metadata allocation.
-#[inline]
-pub(crate) fn meta_starts(meta: &[u64]) -> &[u64] {
-    if meta.is_empty() {
-        return meta;
+impl Drop for BlockMeta {
+    fn drop(&mut self) {
+        let starts = self.starts_ptr();
+        if !starts.is_null() {
+            unsafe { release_remembered(starts) };
+        }
     }
-    &meta[1..1 + meta[0] as usize]
+}
+
+/// Unmap the remembered bitmap of the metadata whose `starts` pointer is
+/// `starts`, if it has one.
+unsafe fn release_remembered(starts: *mut u64) {
+    let slot = starts.sub(1);
+    let rs = *slot as *mut u8;
+    if rs.is_null() {
+        return;
+    }
+    *slot = 0;
+    crate::zeroed_cache::unmap_zero_pages(rs, remembered_map_bytes(*starts.sub(2) as usize));
+}
+
+/// The space publication funnel's half of the rule "a block owns a
+/// remembered bitmap exactly while it is old": map it, demand-zero, when the
+/// block at published `starts` becomes `Old` or `PromotedYoung`; unmap it when
+/// the block is published as anything else. Only the rollback of a
+/// speculative in-place promotion takes an old block back to the nursery, and
+/// that attempt sets no bit (`skip_remembering`). Returns the bitmap (null
+/// when the space is not old or `starts` is null).
+///
+/// # Safety
+/// `starts` is 0 or the published pointer of a live [`BlockMeta`], and the
+/// caller is the block's space publication (no reader holds its bits).
+pub(crate) unsafe fn sync_remembered_bitmap(starts: usize, space: HeapSpace) -> *mut u64 {
+    let starts = starts as *mut u64;
+    if starts.is_null() {
+        return std::ptr::null_mut();
+    }
+    let slot = starts.sub(1);
+    if !matches!(space, HeapSpace::Old | HeapSpace::PromotedYoung) {
+        #[cfg(debug_assertions)]
+        if let Some(bits) = RememberedBits::from_starts(0, starts) {
+            debug_assert_eq!(bits.count(), 0, "a block left the old generation with recorded slots");
+        }
+        release_remembered(starts);
+        return std::ptr::null_mut();
+    }
+    if *slot == 0 {
+        let rs = crate::zeroed_cache::map_zero_pages(remembered_map_bytes(*starts.sub(2) as usize));
+        assert!(!rs.is_null(), "remembered bitmap mapping failed");
+        *slot = rs as u64;
+    }
+    *slot as *mut u64
 }
 
 /// One block's remembered bitmaps.
@@ -73,17 +168,20 @@ pub(crate) struct RememberedBits {
 }
 
 impl RememberedBits {
+    /// The bitmaps of a block's metadata; `None` when the block owns none
+    /// (it is not old).
+    ///
     /// # Safety
-    /// `starts` is the published pointer of a live metadata allocation for
-    /// the block beginning at `base`.
+    /// `starts` is the published pointer of a live [`BlockMeta`] for the
+    /// block beginning at `base`.
     #[inline(always)]
-    pub(crate) unsafe fn from_starts(base: usize, starts: *mut u64) -> Self {
-        let words = *starts.sub(1) as usize;
-        Self {
+    pub(crate) unsafe fn from_starts(base: usize, starts: *mut u64) -> Option<Self> {
+        let rs = *starts.sub(1) as *mut u64;
+        (!rs.is_null()).then(|| Self {
             base,
-            words,
-            rs: starts.add(words),
-        }
+            words: *starts.sub(2) as usize,
+            rs,
+        })
     }
 
     /// # Safety
@@ -317,7 +415,7 @@ fn remembered_bits_for_old_classified(addr: usize) -> Option<RememberedBits> {
     if !matches!(space, HeapSpace::Old | HeapSpace::PromotedYoung) || starts.is_null() {
         return None;
     }
-    Some(unsafe { RememberedBits::from_starts(base, starts) })
+    unsafe { RememberedBits::from_starts(base, starts) }
 }
 
 /// Record one old in-body slot. `false` when `slot` is not in an owned old
@@ -483,8 +581,10 @@ pub(crate) fn old_block_bits() -> Vec<RememberedBits> {
             .filter(|block| !block.data.is_null() && block.size != 0)
             .filter_map(|block| {
                 let starts = block.object_starts_ptr();
-                (!starts.is_null())
-                    .then(|| unsafe { RememberedBits::from_starts(block.data as usize, starts) })
+                if starts.is_null() {
+                    return None;
+                }
+                unsafe { RememberedBits::from_starts(block.data as usize, starts) }
             })
             .collect()
     })

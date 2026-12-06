@@ -642,7 +642,7 @@ unsafe fn detach_used_blocks(arena: &mut Arena) -> Vec<(*mut u8, usize, usize)> 
         detached.push((block.data, size, used));
         block.data = std::ptr::null_mut();
         block.size = 0;
-        block.object_starts = Box::new([]);
+        block.object_starts = super::BlockMeta::default();
         block.offset = 0;
         block.dead_cycles = 0;
     }
@@ -1146,7 +1146,7 @@ mod tombstone_tests {
             data: std::ptr::null_mut(),
             size: 0,
             offset: 0,
-            object_starts: Box::new([]),
+            object_starts: super::BlockMeta::default(),
             dead_cycles: 0,
             old_free_holes: false,
             pinned_summary: false,
