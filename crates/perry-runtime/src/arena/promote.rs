@@ -408,7 +408,7 @@ fn take_block(block: PromotedBlock) -> Option<ArenaBlock> {
                 data: std::ptr::null_mut(),
                 size: 0,
                 offset: 0,
-                object_starts: Box::new([]),
+                object_starts: super::BlockMeta::default(),
                 dead_cycles: 0,
                 old_free_holes: false,
                 pinned_summary: false,
