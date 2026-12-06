@@ -381,11 +381,12 @@ const HAS_OWN_CALL: &str = "js_object_prototype_has_own_property_call";
 /// `f.call(a0, a1, ..)` where the value read, V, is `Function.prototype.call`'s
 /// own body: the call is that body's semantics with the arguments in place.
 /// The target is the receiver `f`, `this` is `a0`, the arguments `a1..`; `f` is
-/// called through its own function-value call. Dispatch on the value: any
-/// other V, a target that is not a direct-call body, or an `a0` the callee could
-/// box (a primitive, a Symbol) continues at the ordinary call of V, which is
-/// that body run in full. wasm32 keeps the ordinary call (code there is a
-/// table index).
+/// called through its own function-value call. Dispatch on the value, then
+/// on the target: the realm's `hasOwnProperty` is its entry with `this = a0`;
+/// any other V, a target that is not a direct-call body, or an `a0` a direct
+/// callee could box (a primitive, a Symbol) continues at the ordinary call of
+/// V, which is that body run in full. wasm32 keeps the ordinary call (code
+/// there is a table index).
 fn emit_call_lane(
     ctx: &mut FnCtx<'_>,
     value_bits: &str,
@@ -407,18 +408,10 @@ fn emit_call_lane(
     let info_offset = crate::target_layout::closure_info_offset_bytes(ctx.target_triple) as i64;
     let vkind_idx = ctx.new_block("msite.call_lane.kind");
     let vcode_idx = ctx.new_block("msite.call_lane.code");
-    let null_idx = ctx.new_block("msite.call_lane.this_null");
-    let heap_idx = ctx.new_block("msite.call_lane.this_heap");
-    let tkind_idx = ctx.new_block("msite.call_lane.this_kind");
-    let tclos_idx = ctx.new_block("msite.call_lane.this_closure");
     let target_idx = ctx.new_block("msite.call_lane.target");
     let ord_idx = ctx.new_block("msite.call_lane.ordinary");
     let vkind_l = ctx.block_label(vkind_idx);
     let vcode_l = ctx.block_label(vcode_idx);
-    let null_l = ctx.block_label(null_idx);
-    let heap_l = ctx.block_label(heap_idx);
-    let tkind_l = ctx.block_label(tkind_idx);
-    let tclos_l = ctx.block_label(tclos_idx);
     let target_l = ctx.block_label(target_idx);
     let ord_l = ctx.block_label(ord_idx);
     let u = {
@@ -437,6 +430,8 @@ fn emit_call_lane(
         let is_closure = blk.icmp_eq(I16, &kind, &closure_kind);
         blk.cond_br(&is_closure, &vcode_l, &ord_l);
     }
+    // V is the call body: the call is decided by the target `f` first; only
+    // a direct-call target asks what `a0` is.
     ctx.current_block = vcode_idx;
     ctx.pending_declares
         .push((CALL_BODY.to_string(), DOUBLE, vec![PTR, I64, PTR, I64]));
@@ -445,26 +440,6 @@ fn emit_call_lane(
         .first()
         .cloned()
         .unwrap_or_else(|| undefined.clone());
-    let this_bits = {
-        let blk = ctx.block();
-        let ip = emit_field_ptr(blk, &u, info_offset);
-        let info = blk.load(PTR, &ip);
-        let code = blk.load(I64, &info);
-        let call_body = blk.ptrtoint(&format!("@{CALL_BODY}"), I64);
-        let same = blk.icmp_eq(I64, &code, &call_body);
-        let this_bits = blk.bitcast_double_to_i64(&this_box);
-        let undef = blk.icmp_eq(
-            I64,
-            &this_bits,
-            &(crate::nanbox::TAG_UNDEFINED as i64).to_string(),
-        );
-        let lane = blk.and(I1, &same, &undef);
-        let not_undef_l = null_l.clone();
-        blk.cond_br(&lane, &target_l, &not_undef_l);
-        this_bits
-    };
-    // Not undefined: V must still be the body, and `a0` null or a heap object.
-    ctx.current_block = null_idx;
     {
         let blk = ctx.block();
         let ip = emit_field_ptr(blk, &u, info_offset);
@@ -472,41 +447,7 @@ fn emit_call_lane(
         let code = blk.load(I64, &info);
         let call_body = blk.ptrtoint(&format!("@{CALL_BODY}"), I64);
         let same = blk.icmp_eq(I64, &code, &call_body);
-        blk.cond_br(&same, &heap_l, &ord_l);
-    }
-    ctx.current_block = heap_idx;
-    let tu = {
-        let blk = ctx.block();
-        let null = blk.icmp_eq(
-            I64,
-            &this_bits,
-            &(crate::nanbox::TAG_NULL as i64).to_string(),
-        );
-        let tu = blk.sub(I64, &this_bits, &bias);
-        blk.cond_br(&null, &target_l, &tkind_l);
-        tu
-    };
-    ctx.current_block = tkind_idx;
-    {
-        let blk = ctx.block();
-        let heap = blk.icmp_ult(I64, &tu, &span);
-        let check_l = tclos_l.clone();
-        // Out of the heap range: a primitive, the ordinary call.
-        let kind_check_idx_l = check_l;
-        blk.cond_br(&heap, &kind_check_idx_l, &ord_l);
-    }
-    ctx.current_block = tclos_idx;
-    {
-        let blk = ctx.block();
-        let kp = emit_field_ptr(blk, &tu, kind_offset);
-        let kind = blk.load(I16, &kp);
-        let kind = blk.and(I16, &kind, &kind_mask);
-        let is_object = blk.icmp_eq(I16, &kind, &object_kind);
-        let is_closure = blk.icmp_eq(I16, &kind, &closure_kind);
-        let a = blk.icmp_eq(I1, &is_object, "0");
-        let b = blk.icmp_eq(I1, &is_closure, "0");
-        let neither = blk.and(I1, &a, &b);
-        blk.cond_br(&neither, &ord_l, &target_l);
+        blk.cond_br(&same, &target_l, &ord_l);
     }
     // The target `f` enters directly only when its own record names a
     // direct-call body, the body's own test (runtime
@@ -552,11 +493,15 @@ fn emit_call_lane(
     };
     // The target's body is the realm's `Object.prototype.hasOwnProperty`
     // (code identity, as V's is the call body's): the call is that body with
-    // `this = a0`, an object, a function or nullish here.
+    // `this = a0`, whatever `a0` is. hasOwnProperty is
+    // HasOwnProperty(ToObject(this), ToPropertyKey(key)): a nullish `a0`
+    // takes the entry's ToPropertyKey-then-TypeError path, and for any
+    // other `a0` ToObject runs no code and cannot fail, so whether the call
+    // body would have boxed a primitive is unobservable.
     let fown_idx = ctx.new_block("msite.call_lane.target_has_own");
-    let fdirect_idx = ctx.new_block("msite.call_lane.target_direct");
+    let this_idx = ctx.new_block("msite.call_lane.this_undefined");
     let fown_l = ctx.block_label(fown_idx);
-    let fdirect_l = ctx.block_label(fdirect_idx);
+    let this_l = ctx.block_label(this_idx);
     ctx.current_block = fbody_idx;
     ctx.pending_declares
         .push((HAS_OWN_BODY.to_string(), DOUBLE, vec![PTR, I64, DOUBLE]));
@@ -567,7 +512,7 @@ fn emit_call_lane(
         let code = blk.load(I64, &finfo);
         let has_own = blk.ptrtoint(&format!("@{HAS_OWN_BODY}"), I64);
         let is_has_own = blk.icmp_eq(I64, &code, &has_own);
-        blk.cond_br(&is_has_own, &fown_l, &fdirect_l);
+        blk.cond_br(&is_has_own, &fown_l, &this_l);
     }
     ctx.current_block = fown_idx;
     {
@@ -580,6 +525,61 @@ fn emit_call_lane(
         let end = blk.label.clone();
         blk.br(merge_l);
         results.push((r, end));
+    }
+    // A direct-call target: `a0` must be undefined, null or a heap object
+    // or function (one the callee could box, a primitive or a Symbol, runs
+    // the call body in full).
+    let null_idx = ctx.new_block("msite.call_lane.this_null");
+    let tkind_idx = ctx.new_block("msite.call_lane.this_kind");
+    let tclos_idx = ctx.new_block("msite.call_lane.this_closure");
+    let fdirect_idx = ctx.new_block("msite.call_lane.target_direct");
+    let null_l = ctx.block_label(null_idx);
+    let tkind_l = ctx.block_label(tkind_idx);
+    let tclos_l = ctx.block_label(tclos_idx);
+    let fdirect_l = ctx.block_label(fdirect_idx);
+    ctx.current_block = this_idx;
+    let this_bits = {
+        let blk = ctx.block();
+        let this_bits = blk.bitcast_double_to_i64(&this_box);
+        let undef = blk.icmp_eq(
+            I64,
+            &this_bits,
+            &(crate::nanbox::TAG_UNDEFINED as i64).to_string(),
+        );
+        blk.cond_br(&undef, &fdirect_l, &null_l);
+        this_bits
+    };
+    ctx.current_block = null_idx;
+    let tu = {
+        let blk = ctx.block();
+        let null = blk.icmp_eq(
+            I64,
+            &this_bits,
+            &(crate::nanbox::TAG_NULL as i64).to_string(),
+        );
+        let tu = blk.sub(I64, &this_bits, &bias);
+        blk.cond_br(&null, &fdirect_l, &tkind_l);
+        tu
+    };
+    ctx.current_block = tkind_idx;
+    {
+        let blk = ctx.block();
+        let heap = blk.icmp_ult(I64, &tu, &span);
+        // Out of the heap range: a primitive, the ordinary call.
+        blk.cond_br(&heap, &tclos_l, &ord_l);
+    }
+    ctx.current_block = tclos_idx;
+    {
+        let blk = ctx.block();
+        let kp = emit_field_ptr(blk, &tu, kind_offset);
+        let kind = blk.load(I16, &kp);
+        let kind = blk.and(I16, &kind, &kind_mask);
+        let is_object = blk.icmp_eq(I16, &kind, &object_kind);
+        let is_closure = blk.icmp_eq(I16, &kind, &closure_kind);
+        let a = blk.icmp_eq(I1, &is_object, "0");
+        let b = blk.icmp_eq(I1, &is_closure, "0");
+        let neither = blk.and(I1, &a, &b);
+        blk.cond_br(&neither, &ord_l, &fdirect_l);
     }
     ctx.current_block = fdirect_idx;
     ctx.pending_declares
@@ -1104,6 +1104,13 @@ pub(crate) fn emit_method_site_lookup(
         _ => None,
     };
     let value = if let Some((colour, slot)) = member {
+        // The lookup is a leaf: it reads the realm's `Function.prototype`
+        // from this slot, never from a thread-local of its own.
+        let proto = crate::expr::agent_ptr::emit_intrinsic_proto_object(
+            ctx,
+            crate::runtime_abi::BuiltinProto::Function as usize,
+        );
+        let packed = ((u64::from(colour) << 32) | u64::from(slot)) as i64;
         ctx.block().call(
             DOUBLE,
             "js_function_member_lookup",
@@ -1113,8 +1120,8 @@ pub(crate) fn emit_method_site_lookup(
                 (I64, &key_bits),
                 (I64, &hash),
                 (I64, method_id),
-                (I32, &colour.to_string()),
-                (I32, &slot.to_string()),
+                (I64, &packed.to_string()),
+                (PTR, &proto),
             ],
         )
     } else if families != 0 {

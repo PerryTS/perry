@@ -73,8 +73,8 @@ pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
 /// realm's `Function.prototype.call` body and whose target's info names the
 /// realm's `Object.prototype.hasOwnProperty` body (codegen `emit_call_lane`
 /// compares both code identities on every call): that body with `this = o`.
-/// `o` is an object, a function, null or undefined; a primitive `o` takes the
-/// call body in full.
+/// `o` is any value: a nullish `o` throws after ToPropertyKey, and for any
+/// other `o` ToObject runs no code, so a primitive needs no boxing first.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_prototype_has_own_property_call(this: f64, key: f64) -> f64 {
     object_prototype_has_own_property(this, key)

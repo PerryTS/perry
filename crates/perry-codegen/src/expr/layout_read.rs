@@ -26,7 +26,7 @@
 //! the object's own data and immutable layout facts.
 
 use crate::nanbox::TAG_HOLE_I64;
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I16, I32, I64, I8, PTR};
 use perry_hir::Expr;
 
 use super::FnCtx;
@@ -607,6 +607,58 @@ fn emit_record(ctx: &mut FnCtx<'_>, biased: &str, miss_label: &str) -> String {
     blk.gep(I8, &base, &[(I64, &offset)])
 }
 
+/// The object whose layout holds the named own keys of the receiver whose
+/// biased payload is `biased`, as a biased payload: a function's own store
+/// (its bag, `ClosureHeader::props`), else the receiver itself. A function
+/// answers a key its bag holds from the bag, before its intrinsic keys and
+/// its chain (the probe's `bag_first_get`), so the bag's colour bit and slot
+/// are the function's own data property. A forwarded cell (the kind word's
+/// flag) is no function here and reads its own record, which names no row; a
+/// function without a bag misses. Leaves the current block at the join.
+fn emit_own_store(ctx: &mut FnCtx<'_>, biased: &str, miss_label: &str) -> String {
+    use crate::expr::receiver_range::emit_field_ptr;
+    let fn_idx = ctx.new_block("l2c.fn");
+    let bag_idx = ctx.new_block("l2c.bag");
+    let join_idx = ctx.new_block("l2c.store");
+    let fn_label = ctx.block_label(fn_idx);
+    let bag_label = ctx.block_label(bag_idx);
+    let join_label = ctx.block_label(join_idx);
+    let kind_mask = (0xFFu16 | (u16::from(crate::runtime_abi::GC_FLAG_FORWARDED) << 8)).to_string();
+    let blk = ctx.block();
+    let kind_ptr = emit_field_ptr(blk, biased, -(crate::runtime_abi::GC_HEADER_SIZE as i64));
+    let kind = blk.load(I16, &kind_ptr);
+    let kind = blk.and(I16, &kind, &kind_mask);
+    let is_fn = blk.icmp_eq(I16, &kind, &crate::runtime_abi::GC_TYPE_CLOSURE.to_string());
+    let own_label = ctx.block_label(ctx.current_block);
+    ctx.block().cond_br(&is_fn, &fn_label, &join_label);
+
+    ctx.current_block = fn_idx;
+    let props = crate::target_layout::closure_props_offset_bytes(ctx.target_triple) as i64;
+    let blk = ctx.block();
+    let props_ptr = emit_field_ptr(blk, biased, props);
+    let bag = blk.load(I64, &props_ptr);
+    let has_bag = blk.icmp_ne(I64, &bag, "0");
+    blk.cond_br(&has_bag, &bag_label, miss_label);
+
+    ctx.current_block = bag_idx;
+    let blk = ctx.block();
+    let bag_biased = blk.sub(
+        I64,
+        &bag,
+        &crate::runtime_abi::RECEIVER_HANDLE_FLOOR.to_string(),
+    );
+    blk.br(&join_label);
+
+    ctx.current_block = join_idx;
+    ctx.block().phi(
+        I64,
+        &[
+            (biased, own_label.as_str()),
+            (bag_biased.as_str(), bag_label.as_str()),
+        ],
+    )
+}
+
 /// Emit the 2c arm for `receiver_bits.property` if the key is coloured.
 /// On `Some`, the caller lowers its ordinary site in the current block (the
 /// miss path) and passes its value to [`finish`]. A read of `receiver`'s run
@@ -618,6 +670,10 @@ pub(crate) fn begin(
     receiver: Option<RunReceiver>,
 ) -> Option<LayoutRead> {
     let (bit, slot) = admitted(ctx, property)?;
+    // A key the builtin constructors' bags declare (`prototype`) is read on a
+    // function through its bag; the bag is no run receiver.
+    let bag_key = perry_abi::realm_constructor_member_slot(property) == Some(slot);
+    let receiver = receiver.filter(|_| !bag_key);
     let header =
         crate::target_layout::object_slot_base_bytes(ctx.target_triple, ctx.program_layouts.form());
     let follow = receiver.and_then(|r| live_run(ctx, r));
@@ -664,13 +720,18 @@ pub(crate) fn begin(
                 .cond_br(&recv.is_object_pointer, &word_label, &miss_label);
             ctx.current_block = word_idx;
             let word_offset = mask_word_offset(crate::runtime_abi::SHAPE_RECORD_COLOUR_MASK, bit);
-            let rec = emit_record(ctx, &recv.biased, &miss_label);
+            let biased = if bag_key {
+                emit_own_store(ctx, &recv.biased, &miss_label)
+            } else {
+                recv.biased
+            };
+            let rec = emit_record(ctx, &biased, &miss_label);
             let (holds, proof) = emit_proof(ctx, &rec, word_offset, 1u64 << (bit % 64));
             ctx.block().cond_br(&holds, &load_label, &miss_label);
             let out = receiver.map(|receiver| RunOut {
                 receiver,
                 rec,
-                biased: recv.biased.clone(),
+                biased: biased.clone(),
                 test: MaskTest {
                     word_offset,
                     proofs: vec![proof],
@@ -678,7 +739,7 @@ pub(crate) fn begin(
                 head: true,
                 meta_ok: false,
             });
-            (recv.biased, out)
+            (biased, out)
         }
     };
 

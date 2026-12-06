@@ -472,6 +472,21 @@ pub const FUNCTION_PROTO_APPLY_SLOT: u32 = 5;
 pub const FUNCTION_PROTO_BIND_SLOT: u32 = 6;
 pub const FUNCTION_PROTO_CALL_SLOT: u32 = 7;
 
+/// The inline slot of `prototype` in every builtin constructor's own-property
+/// bag: `length`, `name`, then `prototype` (ECMA-262 lists them in that
+/// order, and so does every engine's `Object.getOwnPropertyNames(C)`), then
+/// the constructor's statics.
+pub const CONSTRUCTOR_BAG_PROTOTYPE_SLOT: u32 = 2;
+
+/// The declared slot of `key` in the realm's builtin constructors' own
+/// bags: the bag-side counterpart of [`realm_own_member_slot`].
+pub fn realm_constructor_member_slot(key: &str) -> Option<u32> {
+    match key {
+        "prototype" => Some(CONSTRUCTOR_BAG_PROTOTYPE_SLOT),
+        _ => None,
+    }
+}
+
 pub fn realm_own_member_slot(key: &str) -> Option<u32> {
     match key {
         "hasOwnProperty" => Some(OBJECT_PROTO_HAS_OWN_SLOT),

@@ -432,7 +432,7 @@ const NUMBER_STATIC_DATA: [(&str, f64); 8] = [
 pub(crate) fn install_builtin_constructor_statics(
     name: &str,
     ctor: *mut crate::closure::ClosureHeader,
-    mut prototype: Option<f64>,
+    prototype: Option<f64>,
 ) {
     if ctor.is_null() {
         return;
@@ -453,16 +453,23 @@ pub(crate) fn install_builtin_constructor_statics(
         crate::value::js_nanbox_string(name_ptr as i64),
         super::super::PropertyAttrs::new(false, false, true),
     );
+    // `prototype` at its declared slot (`perry_abi::CONSTRUCTOR_BAG_PROTOTYPE_SLOT`,
+    // the order every engine lists): a compiled `C.prototype` read takes it
+    // from the bag's colour slot.
+    debug_assert_eq!(
+        statics.entries.len(),
+        perry_abi::CONSTRUCTOR_BAG_PROTOTYPE_SLOT as usize
+    );
+    if let Some(prototype) = prototype {
+        statics.data(
+            "prototype",
+            prototype,
+            super::super::PropertyAttrs::new(false, false, false),
+        );
+    }
     let s = &mut statics;
     match name {
         "Error" => {
-            if let Some(prototype) = prototype.take() {
-                s.data(
-                    "prototype",
-                    prototype,
-                    super::super::PropertyAttrs::new(false, false, false),
-                );
-            }
             s.method(
                 "captureStackTrace",
                 crate::fn_info!(#[realm(Error.captureStackTrace)] export crate::object::global_this::builtin_thunks::global_this_error_capture_stack_trace_thunk, 2; with_declared(2), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
@@ -835,15 +842,6 @@ pub(crate) fn install_builtin_constructor_statics(
             );
         }
         _ => {}
-    }
-    // Keep the existing insertion order: prototype is last. The generic
-    // small-key lookup scans backwards, so it remains a one-key probe.
-    if let Some(prototype) = prototype {
-        statics.data(
-            "prototype",
-            prototype,
-            super::super::PropertyAttrs::new(false, false, false),
-        );
     }
     statics.finish();
 }
