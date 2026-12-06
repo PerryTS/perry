@@ -370,6 +370,10 @@ impl RememberedBits {
         let summary = self.summary();
         for s in 0..summary_words(self.words) {
             let mut bits = *summary.add(s);
+            if bits == 0 {
+                // Demand-zero: an untouched summary page stays untouched.
+                continue;
+            }
             *summary.add(s) = 0;
             while bits != 0 {
                 let b = bits.trailing_zeros() as usize;

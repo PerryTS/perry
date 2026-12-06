@@ -145,16 +145,17 @@ fn active_metadata_retags_and_retires_without_a_range_map() {
     };
     unsafe {
         let data = super::super::map(Kind::NurseryBlock, ALIGN);
-        let mut starts = [1u64];
+        let meta = crate::arena::BlockMeta::new(ALIGN);
+        let starts = meta.starts_ptr();
         assert!(set_space(
             data as usize,
             ALIGN,
             HeapSpace::NurseryEden,
-            Some(starts.as_mut_ptr() as usize)
+            Some(starts as usize)
         ));
         let first = classify(data as usize).unwrap();
         assert_eq!(first.generation(), HeapGeneration::Nursery);
-        assert_eq!(first.starts, starts.as_ptr() as usize);
+        assert_eq!(first.starts, starts as usize);
         note_payload_cell(data as usize);
         assert!(classify(data as usize).unwrap().payload_cells);
         assert!(set_space(
@@ -200,7 +201,8 @@ fn owner_classifiers_project_without_remote_snapshots() {
         let data = super::super::map(Kind::LargeObject, 2 * ALIGN);
         assert!(!data.is_null(), "LIVE SUBJECT: two-slot extent");
         let base = data as usize;
-        let mut starts = [1u64];
+        let meta = crate::arena::BlockMeta::new(2 * ALIGN);
+        let starts = meta.starts_ptr();
         for (space, generation) in [
             (HeapSpace::NurseryEden, HeapGeneration::Nursery),
             (HeapSpace::Survivor0, HeapGeneration::Nursery),
@@ -213,7 +215,7 @@ fn owner_classifiers_project_without_remote_snapshots() {
                 base,
                 2 * ALIGN,
                 space,
-                Some(starts.as_mut_ptr() as usize)
+                Some(starts as usize)
             ));
             SNAPSHOT_READS.store(0, SeqCst);
             for addr in [base, base + ALIGN + 8, base + 2 * ALIGN - 1] {
@@ -223,7 +225,7 @@ fn owner_classifiers_project_without_remote_snapshots() {
                 );
                 assert_eq!(
                     crate::arena::page_meta::classify_heap_space_in_range(addr),
-                    Some((space, base, starts.as_mut_ptr()))
+                    Some((space, base, starts))
                 );
             }
             assert_eq!(
@@ -280,12 +282,13 @@ fn registering_thread_owns_a_block_mapped_by_another_thread() {
             .unwrap();
     assert!(data != 0, "LIVE SUBJECT: block mapped by another thread");
     assert_eq!(owned_generation(data), None);
-    let mut starts = [1u64];
+    let meta = crate::arena::BlockMeta::new(ALIGN);
+    let starts = meta.starts_ptr();
     assert!(set_space(
         data,
         ALIGN,
         HeapSpace::NurseryEden,
-        Some(starts.as_mut_ptr() as usize)
+        Some(starts as usize)
     ));
     assert_eq!(
         crate::arena::page_meta::classify_heap_generation(data + 8),
@@ -293,7 +296,7 @@ fn registering_thread_owns_a_block_mapped_by_another_thread() {
     );
     assert_eq!(
         crate::arena::page_meta::classify_heap_space_in_range(data + 8),
-        Some((HeapSpace::NurseryEden, data, starts.as_mut_ptr()))
+        Some((HeapSpace::NurseryEden, data, starts))
     );
     let snapshot = classify(data).unwrap();
     assert!(snapshot.is_current_thread());
