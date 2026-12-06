@@ -847,6 +847,17 @@ impl Model {
         if let Some(c) = self.atom_infix(a) {
             return self.infix_shape(c);
         }
+        // Rule EMPTY-PFX (EXCL-KEY): a PREFIX-AND-FREE entry `p X s` with
+        // `p` empty (rule CONST-AND-PARTS on `"" + x`, a template
+        // substitution, `String(x)`) is the exclusion entry `X s`: it names
+        // the keys rule EXCL-KEY names, not glob `*` (any key).
+        // `PERRY_FACTS_EMPTY_PFX=0` (sabotage): glob `*`.
+        if let Some(("", e, s)) = self.atom_pfx_excl(a).filter(|_| empty_pfx_exact()) {
+            if e != 0 || !s.is_empty() {
+                let s = s.to_string();
+                return self.free_shape(e, &s);
+            }
+        }
         // A known prefix names its glob `p*`, and the elements and numeric
         // keys only when `p` may begin ToString of a Number
         // (`glob_may_be_numeric`): never any key.
@@ -2185,3 +2196,9 @@ fn str_to_integer(s: &str) -> i64 {
 #[cfg(test)]
 #[path = "strs_tests.rs"]
 mod tests;
+
+/// Rule EMPTY-PFX on (`PERRY_FACTS_EMPTY_PFX=0` turns it off: sabotage).
+fn empty_pfx_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EMPTY_PFX").as_deref() != Ok("0"))
+}
