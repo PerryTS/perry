@@ -257,12 +257,12 @@ impl<'a> Gen<'a> {
         let (t, n) = self.bobj(mi, "Error");
         for k in ["message", "stack", "name"] {
             let a = self.m.atom(k);
-            let f = self.m.field(t, a);
+            let f = self.m.error_birth_field(t, a);
             self.m.add_prim(f, prim::STR);
         }
         if let Some(c) = cause {
             let a = self.m.atom("cause");
-            let f = self.m.field(t, a);
+            let f = self.m.error_birth_field(t, a);
             self.m.edge(c, f);
         }
         n
