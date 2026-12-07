@@ -1,0 +1,1 @@
+- fix(runtime): trim, string split and regex match/exec/split results carry the string encoding proof, so charCodeAt over a large one no longer rescans the whole string on every call (150k-character walk: ~280 ms to 0 ms).
