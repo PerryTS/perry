@@ -2069,3 +2069,4 @@ mod require_resolve_decl;
 mod fs_sync_fd_decl;
 mod atomics_wait_decl;
 mod path_posix_decl;
+mod fresh_root;
