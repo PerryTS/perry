@@ -99,6 +99,15 @@ impl Model {
         if self.hands_no_one(reason) {
             return;
         }
+        // Rule R-FAM: what holds a family summary holds the member it is,
+        // any of them (once, when the summary first escapes).
+        if matches!(self.toks[t as usize], TokKind::BuiltinFn(Native::Family(_)))
+            && !self.is_escaped(t)
+        {
+            for f in builtins::family_member_toks(self, t) {
+                self.escape(f, reason);
+            }
+        }
         if self.ledger.is_none() {
             return self.escape_at(t, reason);
         }

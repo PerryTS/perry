@@ -56,6 +56,19 @@ impl Model {
     }
 
     pub fn call_tok(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) {
+        // Rule R-FAM: a call of a family summary is the call of each member
+        // it denotes, on the same receiver and arguments (ECMA-262 7.3.14:
+        // the [[Call]] of the one member the key named), each through its
+        // own model: the union of their effects and results. The summary
+        // itself is no unknown callee.
+        if let TokKind::BuiltinFn(Native::Family(_)) = self.toks[t as usize] {
+            if self.bind_done.insert((call, t, this_tok.unwrap_or(u32::MAX))) {
+                for f in crate::builtins::family_member_toks(self, t) {
+                    self.call_tok(call, f, this_tok);
+                }
+            }
+            return;
+        }
         // MATHB1B: the generic-arm call of a namespace pair does not bind
         // the original member: the pair's intrinsic arm is that call
         // (`Gen::namespace_pair`).
@@ -1132,6 +1145,12 @@ impl Model {
             }
         }
         match self.toks[t as usize].clone() {
+            // Rule R-FAM: `new` of a family summary is `new` of each member.
+            TokKind::BuiltinFn(Native::Family(_)) => {
+                for f in crate::builtins::family_member_toks(self, t) {
+                    self.construct(call, f);
+                }
+            }
             TokKind::ClassObj(tm) => {
                 let ctx = self.birth_ctx(call);
                 let inst = self.site_tok(tm, ctx);

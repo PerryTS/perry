@@ -38,6 +38,12 @@ fn reads_resolve_on_the_concrete_collection_chain() {
     assert_eq!(m.nodes[set_size].prim, prim::NUM);
     for (n, identity) in [(set_any, "Set.prototype.has"), (map_get, "Map.prototype.get"), (value_of, "Object.prototype.valueOf")] {
         let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
-        assert!(m.nodes[n].pts.contains_tok(f), "{identity}");
+        // Rule R-FAM: under an unknown key the member is the family
+        // summary that denotes it.
+        let summarized = m.nodes[n].pts.to_sorted().into_iter().any(|t| {
+            crate::builtins::summary_natives(&m, t)
+                .contains(&Native::Member { identity, holder: None })
+        });
+        assert!(m.nodes[n].pts.contains_tok(f) || summarized, "{identity}");
     }
 }

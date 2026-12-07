@@ -163,6 +163,7 @@ mod escaped_fn_own_return;
 mod escaped_method_this;
 mod export_star;
 mod family_reach;
+pub(crate) mod family_summary;
 mod fetch_headers;
 mod fetchbody;
 mod fetchstop;
