@@ -1417,6 +1417,9 @@ impl Run {
             true => site_tmpl_result(m, self.call, what, self.need),
             false => site_tmpl(m, self.call, what),
         };
+        if let Some(tm) = m.tmpl_of(out) {
+            m.realm_fresh.insert(tm);
+        }
         if !elems.is_empty() {
             let ofa = m.field_any(out);
             for e in elems {

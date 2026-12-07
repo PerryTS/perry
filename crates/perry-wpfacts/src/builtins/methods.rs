@@ -481,6 +481,24 @@ pub(super) fn realm_born_method(
                     {
                         effects::run_native(m, e, t, call)
                     }
+                    // Rule EE-BORN: a method of the runtime's
+                    // `EventEmitter.prototype` (node_stream_event_emitter.rs)
+                    // runs the C5 contract on a realm-born emitter (an HTTP
+                    // server), as on every other emitter (`native_method`):
+                    // `emit` calls the kept listeners, `removeListener`
+                    // returns the emitter (the once wrapper's removal step).
+                    Some(_)
+                        if holder.name == EE_PROTO
+                            && ee_born_on()
+                            && native_protocol::event_emitter_method(
+                                m,
+                                t,
+                                ThisArg::Tok(t),
+                                native_protocol::emit_event_may_be_error(m, call),
+                                true,
+                                name,
+                                call,
+                            ) => {}
                     _ => unknown_method(m, call, why),
                 },
                 RealmOwnValue::Accessor { .. } | RealmOwnValue::Other => {
@@ -492,6 +510,17 @@ pub(super) fn realm_born_method(
             }
         }
     }
+}
+
+/// The realm's `EventEmitter.prototype` (rule EE-BORN).
+const EE_PROTO: &str = "node:events.EventEmitter.prototype";
+
+/// Rule EE-BORN's switch: `PERRY_FACTS_EEBORN=0` leaves a realm-born
+/// emitter's `EventEmitter.prototype` methods without declared effects
+/// unknown.
+fn ee_born_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EEBORN").as_deref() != Ok("0"))
 }
 
 /// The wrapper kind a `new Number(x)` / `new String(x)` / `new Boolean(x)`

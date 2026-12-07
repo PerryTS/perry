@@ -2584,17 +2584,7 @@ pub(super) fn native_method(
     if native_skips(m, np, Key::Named(a), NativeMiss::Call(origin, call)) {
         return;
     }
-    // `emit(e, ..)` throws an argument only for the event `"error"`: a
-    // string literal event name (a `STRLIT` source, which never holds
-    // another value) other than `"error"` throws none.
-    let event_may_be_error = match m.calls[call as usize].args.first() {
-        Some(&n) if m.labels[n as usize] == "STRLIT" => m
-            .str_literals
-            .iter()
-            .find(|(_, v)| **v == n)
-            .is_none_or(|(a, _)| m.atoms[*a as usize] == "error"),
-        _ => true,
-    };
+    let event_may_be_error = emit_event_may_be_error(m, call);
     if native == "EventEmitter"
         && event_emitter_method(m, origin, ThisArg::Tok(origin), event_may_be_error, true, name, call)
     {
@@ -2843,6 +2833,20 @@ fn event_listeners(m: &mut Model, origin: Tok, call: CallId, register: bool) -> 
             unknown
         }
         None => all,
+    }
+}
+
+/// `emit(e, ..)` throws an argument only for the event `"error"`: a
+/// string literal event name (a `STRLIT` source, which never holds another
+/// value) other than `"error"` throws none.
+pub(crate) fn emit_event_may_be_error(m: &Model, call: CallId) -> bool {
+    match m.calls[call as usize].args.first() {
+        Some(&n) if m.labels[n as usize] == "STRLIT" => m
+            .str_literals
+            .iter()
+            .find(|(_, v)| **v == n)
+            .is_none_or(|(a, _)| m.atoms[*a as usize] == "error"),
+        _ => true,
     }
 }
 
