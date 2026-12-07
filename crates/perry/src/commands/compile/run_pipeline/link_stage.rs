@@ -206,6 +206,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &target,
         verbose,
         &wasm_host_lib_resolved,
+        args.native_worker_image,
     )?;
 
     // Keep the native object order unchanged; WASI appended this same seed
