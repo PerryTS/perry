@@ -114,7 +114,11 @@ fn gc_start_budgeted_full_cycle(
     super::roots::ensure_stack_maps_built();
     // GCCONC slice 3: the cycle opens on a minor. The copy empties Eden, so
     // the snapshot taken next (roots, TAMS, SATB arm: one pause) starts with
-    // every survivor already out of the nursery.
+    // every survivor already out of the nursery. Opening without it is sound
+    // (R-YOUNG-ROOT's region scan walks Eden too) but measured dearer: the
+    // snapshot then seeds every Eden object's young referents, and the cycle
+    // marks the populated Eden the copy would have emptied (gcs800 +1%
+    // instructions and a longer pause, agent 11).
     if super::super::gen_gc_enabled() {
         let minor_started = std::time::Instant::now();
         let _ = super::super::gc_collect_minor_with_trigger_inner(
@@ -725,7 +729,11 @@ fn gc_budgeted_start_or_step(
                 work_units.saturating_mul(2).min(GC_AUTOMATIC_WORK_UNITS_CEILING);
         }
         let step_us = step_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
-        super::instruments::note_budgeted_step_duration(step_us);
+        super::instruments::note_budgeted_step_duration(
+            step_us,
+            phase_code,
+            work_units == usize::MAX,
+        );
         if phase_code == GcCyclePhase::BuildValidPointerSet.ffi_code() {
             super::instruments::note_snapshot_duration(step_us);
         }

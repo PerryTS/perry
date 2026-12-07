@@ -1688,7 +1688,12 @@ fn emit_gc_time_share_diag() {
 /// units, so a budget is only as good as the largest single unit. These are the
 /// measured maxima plus the liveness counters for the sliced weak path:
 ///
-/// * `step_max_us` — longest single budgeted step.
+/// * `step_max_us` / `step_max_phase` — longest single sliced budgeted step
+///   and the phase it began in (`GcCyclePhase::ffi_code`).
+/// * `drain_step_max_us` / `drain_step_max_phase` — longest unbounded step: a
+///   phase finished in one go because a synchronous collection (the next
+///   minor included) drains the open cycle first.
+/// * `start_minor_max_us` — longest minor that opened a budgeted full.
 /// * `final_remark_max_us` / `final_remarks` — the deliberately ATOMIC phase,
 ///   reported separately so a heap-sized pause cannot hide inside the general
 ///   maximum.
@@ -1706,11 +1711,15 @@ fn emit_gc_time_share_diag() {
 ///   one registry exhausted its restart budget.
 fn emit_step_bounds_diag() {
     eprintln!(
-        "[gc-step-bounds] step_max_us={} start_minor_max_us={} snapshot_max_us={} \
+        "[gc-step-bounds] step_max_us={} step_max_phase={} drain_step_max_us={} \
+         drain_step_max_phase={} start_minor_max_us={} snapshot_max_us={} \
          final_remark_max_us={} final_remarks={} \
          weak_records={} weak_max_records_per_step={} weak_steps_sliced={} \
          weak_registry_restarts={} weak_registry_atomic_finishes={}",
         instruments::step_max_us(),
+        instruments::step_max_phase(),
+        instruments::drain_step_max_us(),
+        instruments::drain_step_max_phase(),
         instruments::start_minor_max_us(),
         instruments::snapshot_max_us(),
         instruments::final_remark_max_us(),
