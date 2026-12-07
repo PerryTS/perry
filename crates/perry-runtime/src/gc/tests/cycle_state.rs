@@ -1032,6 +1032,68 @@ fn full_cycle_object_create_after_root_scan_preserves_prototype_via_owner() {
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
 }
 
+/// Restores the census reading when a sabotaged witness unwinds.
+struct ReceiverCensusSabotage;
+
+impl ReceiverCensusSabotage {
+    fn arm() -> Self {
+        crate::gc::cycle::RECEIVER_CENSUS_SABOTAGED.with(|s| s.set(true));
+        Self
+    }
+}
+
+impl Drop for ReceiverCensusSabotage {
+    fn drop(&mut self) {
+        crate::gc::cycle::RECEIVER_CENSUS_SABOTAGED.with(|s| s.set(false));
+    }
+}
+
+/// The lost-object witness of the receiver census: an owner born after the
+/// snapshot is never traced (births above TAMS are live untraced), so a full
+/// whose snapshot stayed open across mutator steps must not read its trace
+/// as a census of every live receiver. Its shape record, minted during the
+/// cycle, is then never retired as uncarried, and the owner keeps the
+/// prototype and fields that record names. The twin below reads the trace as
+/// a census anyway and REQUIRES the loss.
+fn object_born_after_snapshot_keeps_its_shape(sabotaged: bool) -> bool {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _sabotage = sabotaged.then(ReceiverCensusSabotage::arm);
+
+    let proto = alloc_tracked_test_object();
+    js_shadow_slot_set(1, ptr_bits(proto as usize));
+    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
+    run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
+    assert!(incremental_mark_barrier_active(), "the cycle still marks after the snapshot");
+    let proto = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::object::ObjectHeader;
+    let created = crate::object::js_object_create(f64::from_bits(ptr_bits(proto as usize)));
+    js_shadow_slot_set(0, created.to_bits());
+    run_cycle_in_single_unit_steps(&mut state);
+
+    let owner = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::object::ObjectHeader;
+    let stamp = unsafe { crate::object::shapes::object_shape_stamp(owner) };
+    let kept = !crate::object::shapes::shape_is_retired(stamp);
+    js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
+    kept
+}
+
+#[test]
+fn full_cycle_object_born_after_snapshot_keeps_its_shape_record() {
+    assert!(
+        object_born_after_snapshot_keeps_its_shape(false),
+        "a receiver born after the snapshot is untraced: its shape must not be pruned as uncarried"
+    );
+}
+
+#[test]
+fn full_cycle_object_born_after_snapshot_loses_its_shape_when_trace_read_as_census() {
+    assert!(
+        !object_born_after_snapshot_keeps_its_shape(true),
+        "sabotage twin: reading an open-window trace as a receiver census must retire the newborn's shape"
+    );
+}
+
 #[test]
 fn full_cycle_parent_closure_store_after_root_scan_preserves_new_value() {
     let _guard = CopyingNurseryTestGuard::new(4);

@@ -1383,6 +1383,11 @@ impl IncrementalSweepState {
     pub(super) fn stats(&self) -> SweepTraceStats {
         self.stats
     }
+
+    /// See [`SweepBirthWindow`]. Read once the sweep is done.
+    pub(super) fn birth_window(&self) -> SweepBirthWindow {
+        self.arena.birth_window()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1401,6 +1406,7 @@ mod sweep_objects;
 use super::heap_generation::{HeapChange, HeapChangeKind};
 use sweep_cleanup::*;
 use sweep_objects::ArenaSweepObjectsState;
+pub(in crate::gc) use sweep_objects::SweepBirthWindow;
 
 fn add_reset_stats(
     lhs: crate::arena::ArenaResetStats,

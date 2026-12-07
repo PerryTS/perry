@@ -389,6 +389,71 @@ pub(crate) fn clear_cycle_tams() {
     let _ = OLD_ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
 }
 
+/// The arena extents allocated after `snapshots` were taken (a sweep's block
+/// snapshot), read once the sweep has released its dead blocks: every block
+/// the snapshot does not hold, a large extent whose snapshotted block the
+/// sweep found dead (`live[i]` false: released, then reused from the block
+/// pool by a later birth), and the bump growth of a live old-generation
+/// block. Calls `visit` with each walkable header in them. A sweep whose
+/// slices interleave with the mutator never reaches these headers through
+/// its snapshotted cursor; they are all born after it.
+///
+/// Holes are not handed out while a sweep walks (`old_free_forget_until_rebuild`),
+/// so a live old block grows only past its snapshotted bump offset. Eden and
+/// survivor blocks may be reset and refilled by a copying minor, so only their
+/// wholly new blocks are read.
+pub(crate) fn for_each_header_born_after(
+    snapshots: &[ArenaBlockSnapshot],
+    live: &[bool],
+    mut visit: impl FnMut(*mut crate::gc::GcHeader),
+) {
+    sync_inline_arena_state();
+    let snapshotted: std::collections::HashMap<usize, (usize, bool)> = snapshots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.data != 0)
+        .map(|(i, s)| (s.data, (s.offset, live.get(i).copied().unwrap_or(true))))
+        .collect();
+    let mut walk = |arena: &Arena, old_generation: bool| {
+        for block in &arena.blocks {
+            let data = block.data as usize;
+            if data == 0 {
+                continue;
+            }
+            let from = match snapshotted.get(&data) {
+                None => 0,
+                Some(&(_, false)) if block.extent_kind == super::region::Kind::LargeObject => 0,
+                Some(&(offset, true)) if old_generation && block.offset > offset => offset,
+                Some(_) => continue,
+            };
+            let mut cursor = from;
+            while cursor < block.offset {
+                let aligned = (cursor + 7) & !7;
+                if aligned >= block.offset {
+                    break;
+                }
+                let header = (data + aligned) as *mut crate::gc::GcHeader;
+                // SAFETY: `aligned` is a header boundary of this live block:
+                // its start, a snapshotted bump offset, or the end of the
+                // previous header.
+                let total_size = unsafe { (*header).size as usize };
+                if total_size == 0 || total_size > block.size {
+                    break;
+                }
+                cursor = aligned + total_size;
+                if crate::gc::gc_type_is_arena_walkable(unsafe { (*header).obj_type }) {
+                    visit(header);
+                }
+            }
+        }
+    };
+    ARENA.with(|arena| unsafe { walk(&*arena.get(), false) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { walk(&*arena.get(), false) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { walk(&*arena.get(), false) });
+    LONGLIVED_ARENA.with(|arena| unsafe { walk(&*arena.get(), true) });
+    OLD_ARENA.with(|arena| unsafe { walk(&*arena.get(), true) });
+}
+
 pub(crate) fn arena_block_snapshots() -> Vec<ArenaBlockSnapshot> {
     sync_inline_arena_state();
 

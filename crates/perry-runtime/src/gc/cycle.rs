@@ -649,6 +649,22 @@ pub(super) struct GcCycleState {
     sweep: Option<SweepTraceStats>,
     freed_bytes: u64,
     outcome: Option<GcCollectOutcome>,
+    /// GCCONC slice 3: a step returned to its caller while the snapshot was
+    /// open, so the mutator may have allocated receivers the trace never
+    /// visits (births above TAMS are live without being traced). The trace
+    /// is then no census of every live receiver, and nothing that reads it as
+    /// one (the uncarried-shape prune) may run, whatever the progress kind.
+    mutator_window_after_snapshot: bool,
+    /// The finished sweep's snapshot, for the births its walk did not reach
+    /// (`SweepBirthWindow`), walked when the cycle publishes its census.
+    sweep_birth_window: Option<super::oldgen::SweepBirthWindow>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the census witnesses: read the trace as a complete
+    /// receiver census even after a mutator window (the pre-fix rule).
+    pub(super) static RECEIVER_CENSUS_SABOTAGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl GcCycleState {
@@ -719,6 +735,8 @@ impl GcCycleState {
             sweep: None,
             freed_bytes: 0,
             outcome: None,
+            mutator_window_after_snapshot: false,
+            sweep_birth_window: None,
         }
     }
 
@@ -782,6 +800,8 @@ impl GcCycleState {
             sweep: None,
             freed_bytes: 0,
             outcome: None,
+            mutator_window_after_snapshot: false,
+            sweep_birth_window: None,
         }
     }
 
@@ -840,7 +860,21 @@ impl GcCycleState {
     }
 
     pub(super) fn step(&mut self, budget: GcWorkBudget) -> GcCycleStepResult {
-        (self.step_impl)(self, budget)
+        let result = (self.step_impl)(self, budget);
+        if self.phase != GcCyclePhase::Complete && super::barrier::satb_marking() {
+            self.mutator_window_after_snapshot = true;
+        }
+        result
+    }
+
+    /// The trace visited every live receiver: a full trace whose snapshot
+    /// never stayed open across a return to the mutator.
+    fn trace_is_receiver_census(&self, full_trace: bool) -> bool {
+        #[cfg(test)]
+        if RECEIVER_CENSUS_SABOTAGED.with(std::cell::Cell::get) {
+            return full_trace && !self.progress_kind.is_budgeted();
+        }
+        full_trace && !self.progress_kind.is_budgeted() && !self.mutator_window_after_snapshot
     }
 
     /// GCCONC slice 3: no mutator window before the snapshot is complete. A
@@ -962,8 +996,9 @@ impl GcCycleState {
     }
 
     pub(super) fn run_to_completion(mut self) -> GcCollectOutcome {
+        // One call: the mutator never runs between these steps.
         while self.phase != GcCyclePhase::Complete {
-            self.step(GcWorkBudget::unbounded());
+            (self.step_impl)(&mut self, GcWorkBudget::unbounded());
         }
         self.outcome
             .take()
@@ -1128,7 +1163,7 @@ impl GcCycleState {
             self.phase = GcCyclePhase::BlockPersistence;
             // `PERRY_GC_CENSUS` pass 1: reachability is complete for a
             // synchronous full cycle (block persistence has not run yet).
-            if self.minor.is_none() && !self.progress_kind.is_budgeted() {
+            if self.minor.is_none() && self.trace_is_receiver_census(true) {
                 super::census::census_pass1_if_armed();
                 #[cfg(perry_gc_instruments)]
                 super::diagnostic_hooks::life_full_marked();
@@ -1296,7 +1331,7 @@ impl GcCycleState {
             if full_trace {
                 finish_full_trace();
             }
-            if full_trace && !self.progress_kind.is_budgeted() {
+            if self.trace_is_receiver_census(full_trace) {
                 // `PERRY_GC_CENSUS` pass 2: marks are final and nothing is
                 // swept yet; only synchronous full cycles are exact.
                 super::census::census_take_if_armed_at_full_sweep_start();
@@ -1348,7 +1383,7 @@ impl GcCycleState {
                 // untenured nursery headers.
                 .with_dead_collection_finalize(
                     full_trace,
-                    full_trace && !self.progress_kind.is_budgeted(),
+                    self.trace_is_receiver_census(full_trace),
                 ),
             );
         }
@@ -1364,7 +1399,9 @@ impl GcCycleState {
             return;
         }
 
-        let sweep = self.sweep_state.take().expect("sweep state exists").stats();
+        let sweep_state = self.sweep_state.take().expect("sweep state exists");
+        self.sweep_birth_window = Some(sweep_state.birth_window());
+        let sweep = sweep_state.stats();
         self.freed_bytes = sweep.freed_bytes;
 
         if let Some(minor) = self.minor.as_mut() {
@@ -1687,11 +1724,14 @@ impl GcCycleState {
         // #7901: a non-moving sweep leaves dead holes beside survivors, so it
         // must publish the LIVE from-space share alongside the total; a
         // following copied minor subtracts that instead of the high-water.
+        // Births since the sweep's snapshot are live at completion too.
+        let (born_live, born_large) =
+            self.sweep_birth_window.take().map_or((0, 0), |window| window.walk_births());
         let (arena_live_bytes, from_space_live, arena_large_live) = match self.sweep {
             Some(sweep) => (
-                sweep.arena_live_bytes as usize,
+                sweep.arena_live_bytes.saturating_add(born_live) as usize,
                 Some(sweep.arena_live_from_space_bytes as usize),
-                Some(sweep.arena_large_live_bytes as usize),
+                Some(sweep.arena_large_live_bytes.saturating_add(born_large) as usize),
             ),
             None => (crate::arena::arena_live_allocated_bytes(), None, None),
         };
