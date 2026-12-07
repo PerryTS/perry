@@ -1031,7 +1031,7 @@ pub struct SettledWin {
 /// text) carries its shape (`KeyShapeId`, `Model::key_shapes`): it names
 /// only members whose name matches (`Model::key_may_name`). Shape 0 is no
 /// shape: any key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Key {
     Named(Atom),
     Any(KeyShapeId),
@@ -1897,7 +1897,9 @@ pub struct StoreSite {
 #[derive(Default, Clone, Debug)]
 pub struct FieldWriters {
     pub ctor: Vec<SiteId>,
-    pub post: Vec<SiteId>,
+    /// Post-birth store sites: a set (one probe per store), walked in
+    /// site order (BOUND1 R-WORK).
+    pub post: std::collections::BTreeSet<SiteId>,
 }
 
 /// The computed-key writers of a template (`Model::any_writers`): birth
@@ -1905,7 +1907,9 @@ pub struct FieldWriters {
 #[derive(Clone, Debug, Default)]
 pub struct AnyWriters {
     pub ctor: Vec<SiteId>,
-    pub post: Vec<(SiteId, Key)>,
+    /// Post-birth (site, key) stores: a set (one probe per store), walked
+    /// in (site, key) order (BOUND1 R-WORK).
+    pub post: std::collections::BTreeSet<(SiteId, Key)>,
 }
 
 /// Where the solve work went (PERRY_FACTS_PROFILE only): by the popped node

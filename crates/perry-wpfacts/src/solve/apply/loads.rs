@@ -88,6 +88,13 @@ impl Model {
                 // receiver's read keeps the receiver's own root cause instead of being
                 // booked to the String/Number/Boolean.prototype chain it also reads.
                 for &t in toks {
+                    // BOUND1 R-WORK: one receiver's load charges its own
+                    // steps (field and chain nodes, edges, visits) past the
+                    // replay's one per token, so the bound is checked per
+                    // receiver (WBOUND).
+                    if self.past_work_bound() {
+                        return;
+                    }
                     self.prov_tok(pv, t);
                     self.load_from(t, t, key, dst);
                 }
@@ -217,6 +224,10 @@ impl Model {
                 self.store_at = Some(n);
                 self.store_region = Some(region);
                 for &t in toks {
+                    // BOUND1 R-WORK: the bound per receiver (WBOUND).
+                    if self.past_work_bound() {
+                        break;
+                    }
                     self.prov_tok(pv, t);
                     self.store_into(t, key, src, site);
                 }

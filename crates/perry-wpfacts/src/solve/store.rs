@@ -1484,15 +1484,20 @@ impl Model {
                         _ => self.writers.entry((tm, a)),
                     }
                     .or_default();
-                    if !self.work_sabotage {
-                        self.work.set(self.work.get() + 1 + w.ctor.len() as u64 + w.post.len() as u64);
-                    }
                     if ctor {
+                        // The birth sites stay a short list: its scan is work.
+                        if !self.work_sabotage {
+                            self.work.set(self.work.get() + 1 + w.ctor.len() as u64);
+                        }
                         if !w.ctor.contains(&site) {
                             w.ctor.push(site);
                         }
-                    } else if !w.post.contains(&site) {
-                        w.post.push(site);
+                    } else {
+                        // One set probe.
+                        if !self.work_sabotage {
+                            self.work.set(self.work.get() + 1);
+                        }
+                        w.post.insert(site);
                     }
                     // A store effect's key exists in the defining unit's layout.
                     // A rule 3 store (`gen::proto_first`) makes its key on the
@@ -1547,12 +1552,11 @@ impl Model {
                     if birth {
                         w.ctor.push(site);
                     } else {
+                        // One set probe.
                         if !self.work_sabotage {
-                            self.work.set(self.work.get() + 1 + w.post.len() as u64);
+                            self.work.set(self.work.get() + 1);
                         }
-                        if !w.post.contains(&(site, key)) {
-                            w.post.push((site, key));
-                        }
+                        w.post.insert((site, key));
                         // A store effect (DECISIONS 188): its defining unit
                         // opens the key set, performing it.
                         if !effect {
