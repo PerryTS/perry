@@ -360,6 +360,10 @@ if (v1 === 1) pick = { get(k: any) { return k; } };
 const v2 = pick.get("b");
 const v3 = owned.get("c");
 const r = (v1 === 1 ? m : m).get("d");
+const h1 = m.has("e");
+const d1 = m.delete("f");
+const h2 = pick.has("g");
+const h3 = owned.has("h");
 "#;
 
     fn solve(sabotage: Option<&str>) -> crate::ProgramFacts {
@@ -395,6 +399,8 @@ const r = (v1 === 1 ? m : m).get("d");
             ("m.set(\"a\", 1)", "set"),
             ("m.get(\"a\")", "get"),
             ("m : m).get(\"d\")", "get"),
+            ("m.has(\"e\")", "has"),
+            ("m.delete(\"f\")", "delete"),
         ] {
             let f = flags(&pf, text, key);
             assert_eq!(
@@ -408,7 +414,11 @@ const r = (v1 === 1 ? m : m).get("d");
     #[test]
     fn another_receiver_or_an_own_member_is_no_direct_site() {
         let pf = solve(None);
-        for (text, key) in [("pick.get(\"b\")", "get"), ("owned.get(\"c\")", "get")] {
+        for (text, key) in [
+            ("pick.get(\"b\")", "get"),
+            ("owned.get(\"c\")", "get"),
+            ("pick.has(\"g\")", "has"),
+        ] {
             let f = flags(&pf, text, key);
             assert_eq!(f & SITE_DIRECT_MAP, 0, "{text}: {f}");
         }

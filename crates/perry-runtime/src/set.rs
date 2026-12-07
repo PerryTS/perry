@@ -848,12 +848,17 @@ pub(crate) unsafe fn compact_if_holey_set(set: *mut SetHeader) {
 /// number against the elements by bit identity. `elements[0..used)` is exactly
 /// the membership (`delete` compacts, `add` normalises `-0`), and no tagged
 /// value equals a number, so a bit match is a hit and a full scan is a miss.
-/// Larger sets probe the existing index directly for an admitted Number.
-/// Tagged / zero / NaN values and every string keep the general cold path.
+/// Larger sets probe the existing index directly for an admitted Number, and
+/// for a value whose own tag names a string ([`index::lookup_tagged_string`]).
+/// Other tagged / zero / NaN values keep the general cold path.
 #[inline(always)]
 unsafe fn find_value_index_hot(set: *const SetHeader, value: f64) -> Option<i32> {
     let bits = value.to_bits();
     if !crate::map::is_plain_nonzero_number_bits(bits) {
+        let tag = bits >> 48;
+        if tag == crate::value::SHORT_STRING_TAG >> 48 || tag == crate::value::STRING_TAG >> 48 {
+            return index::lookup_tagged_string(set, bits);
+        }
         return None;
     }
     let used = (*set).used;
