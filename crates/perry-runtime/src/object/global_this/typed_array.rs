@@ -837,6 +837,15 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
         crate::fn_info!(#[realm("%TypedArray%.of")] export crate::object::global_this::bigint_promise::typed_array_of_thunk, 1; with_rest(0)),
         0,
     );
+    // Its own keys (`from`, `of`, `@@species`) are in: sealed, so a program
+    // write to `%TypedArray%[@@species]` marks it
+    // (`typedarray::species::uint8_default_certain`).
+    // SAFETY: the live, just-built constructor.
+    unsafe {
+        crate::object::builtin_proto::seal_runtime_object(crate::closure::props::bag_of(
+            ctor as usize,
+        ))
+    };
     crate::object::TYPED_ARRAY_INTRINSIC_PTR.store(ctor as i64, Ordering::Release);
     crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.store(proto as i64, Ordering::Release);
     // Built after the realm's `Array` (phase B of a two-phase realm, or a
