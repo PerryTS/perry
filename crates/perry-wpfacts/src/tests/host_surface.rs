@@ -827,6 +827,31 @@ fn registration_checks_the_selected_lists_length_only_for_a_positive_limit() {
     }
 }
 
+/// Rule EE-DECLARED: the declared `_addListener` is the registration's only
+/// model on a program receiver. Node reads `warned` only when the list
+/// outgrew the limit (`existing.length > m`); here `length` 1 is not above
+/// 2, so `warned` stays unread. EE-ADD, run beside the declared effect,
+/// would read it (its leak check has no `length > m` test).
+#[test]
+fn the_declared_registration_is_the_only_model_of_the_call() {
+    let src = r#"
+        import { EventEmitter } from "node:events";
+        const marks = { didPush: 0, didReadLength: 0, didReadWarned: 0 };
+        const list = {
+            push(cb: any) { marks.didPush; },
+            get length() { marks.didReadLength; return 1; },
+            get warned() { marks.didReadWarned; return false; }
+        };
+        const receiver = { _events: { socket: list }, _maxListeners: 2 };
+        EventEmitter.prototype.on.call(receiver, "socket", () => {});
+    "#;
+    let facts = facts(src);
+    let reached = ["didPush", "didReadLength", "didReadWarned"].map(|key|
+        facts.sites.iter().any(|site| site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead)
+    );
+    assert_eq!(reached, [true, true, false]);
+}
+
 #[test]
 fn active_registration_clones_the_list_before_the_event_map_setter() {
     for active in [0, 1] {
