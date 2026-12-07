@@ -622,6 +622,7 @@ fn generate<'a>(
     }
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
+    g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
@@ -1501,7 +1502,7 @@ fn compute_act<'a>(
         solver_calls: g.m.solver_made,
         contexts: g.m.sum.ctx_nodes.len() as u64,
         num_runs: g.m.sum.insts.iter().filter(|i| g.m.num_run_of(i.f, i.val).is_some()).count() as u64,
-        work: g.m.work.get(),
+        work: g.m.work_total(),
         aborted: g.m.aborted,
         widened: g.m.widened,
         widened_stop: g.m.widened_stop,

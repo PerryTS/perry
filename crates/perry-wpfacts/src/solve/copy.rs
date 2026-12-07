@@ -56,6 +56,8 @@ impl Model {
 
     #[track_caller]
     fn edge_impl(&mut self, a: NodeId, b: NodeId, log: bool) {
+        // R-WORK: the probe is the work, a duplicate edge included.
+        self.charge_step(1);
         if a == b {
             return;
         }

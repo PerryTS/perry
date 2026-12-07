@@ -648,7 +648,7 @@ impl Model {
             self.prov_mode,
             self.prov_rule,
             self.prov_call,
-            self.work.get(),
+            self.work_total(),
         );
         let Some(p) = self.prov.as_mut() else {
             return;
@@ -812,7 +812,7 @@ impl Model {
             self.why_fn(n),
             self.labels.get(n as usize).copied().unwrap_or("?"),
             self.why_val(v),
-            self.work.get()
+            self.work_total()
         );
         self.why_emit(header, n, vec![v], true);
     }
@@ -1376,7 +1376,7 @@ impl Model {
         reason: u32,
     ) {
         let start = self.prov_rule.map(|(n, _)| n).unwrap_or(self.cur_src);
-        let (rule0, work) = (self.prov_rule, self.work.get());
+        let (rule0, work) = (self.prov_rule, self.work_total());
         if self
             .prov
             .as_ref()
@@ -1494,7 +1494,7 @@ impl Model {
     /// node) and exit 86.
     pub(crate) fn why_realm(&mut self, flip: &'static str) {
         let here = self.prov_rule.map(|(n, _)| n).unwrap_or(self.cur_src);
-        let (rule0, work) = (self.prov_rule, self.work.get());
+        let (rule0, work) = (self.prov_rule, self.work_total());
         let Some(w) = self.prov.as_mut().and_then(|p| p.why.as_mut()) else {
             return;
         };

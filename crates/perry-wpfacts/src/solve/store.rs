@@ -1484,6 +1484,9 @@ impl Model {
                         _ => self.writers.entry((tm, a)),
                     }
                     .or_default();
+                    if !self.work_sabotage {
+                        self.work.set(self.work.get() + 1 + w.ctor.len() as u64 + w.post.len() as u64);
+                    }
                     if ctor {
                         if !w.ctor.contains(&site) {
                             w.ctor.push(site);
@@ -1544,6 +1547,9 @@ impl Model {
                     if birth {
                         w.ctor.push(site);
                     } else {
+                        if !self.work_sabotage {
+                            self.work.set(self.work.get() + 1 + w.post.len() as u64);
+                        }
                         if !w.post.contains(&(site, key)) {
                             w.post.push((site, key));
                         }

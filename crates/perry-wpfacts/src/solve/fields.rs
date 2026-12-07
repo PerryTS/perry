@@ -382,6 +382,7 @@ impl Model {
         // may be `"__proto__"` runs the setter (B.2.2.1.2) on `d`
         // (`Cons::ProtoKeySet`). A spread / rest copy defines (13.2.5.5).
         if s != TOP && d != TOP && self.stores.get(site as usize).is_some_and(|x| x.assign) {
+            self.charge_step(1);
             if self.assign_into.entry(s).or_default().insert((d, site)) {
                 let mut keys: Vec<(NodeId, NodeId)> = match self.assign_pairs_sabotage {
                     true => Vec::new(),
@@ -392,6 +393,7 @@ impl Model {
                         .unwrap_or_default(),
                 };
                 keys.sort_unstable();
+                self.charge_step(keys.len() as u64);
                 for (k, v) in keys {
                     self.cons(
                         k,
@@ -527,7 +529,9 @@ impl Model {
     /// (`spread_into`; `fa_d`: `d`'s any-key field), now and later.
     fn spread_fields(&mut self, s: Tok, d: Tok, site: SiteId, fa_d: NodeId, px: bool, opaque: bool) {
         self.spread_to.entry(s).or_default().push((d, site));
-        for a in self.field_keys.get(&s).cloned().unwrap_or_default() {
+        let keys = self.field_keys.get(&s).cloned().unwrap_or_default();
+        self.charge_step(keys.len() as u64 + 1);
+        for a in keys {
             if self.is_private_atom(a) || self.is_internal_atom(a) {
                 continue;
             }
@@ -543,7 +547,9 @@ impl Model {
         // is stored apart from its any-key field (`key_store_node`): the copy
         // stores it under that shape on the target, meeting the setters it
         // can name. Later ones replay from `key_store_node`.
-        for (sh, n, store) in self.shaped_of.get(&s).cloned().unwrap_or_default() {
+        let shaped = self.shaped_of.get(&s).cloned().unwrap_or_default();
+        self.charge_step(shaped.len() as u64);
+        for (sh, n, store) in shaped {
             if store {
                 self.store_into(d, Key::Any(sh), n, site);
             }

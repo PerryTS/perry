@@ -99,6 +99,7 @@ impl Model {
                     if t == TOP {
                         continue;
                     }
+                    self.charge_step(1);
                     if !self.own_computed.entry(t).or_default().insert((key, val)) {
                         continue;
                     }
@@ -108,6 +109,7 @@ impl Model {
                         .map(|e| e.iter().copied().collect())
                         .unwrap_or_default();
                     copies.sort_unstable();
+                    self.charge_step(copies.len() as u64);
                     for (d, site) in copies {
                         self.cons(
                             key,

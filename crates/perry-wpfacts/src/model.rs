@@ -2676,7 +2676,7 @@ pub struct Model {
     pub wl: std::collections::VecDeque<NodeId>,
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
-    pub bind_done: crate::pts::FxHashSet<(CallId, Tok, Tok)>,
+    pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
     pub chain_done: crate::pts::FxHashSet<(NodeId, Tok, Key, ChainAct)>,
     /// (value node, `ProtoNode`) pairs a `ProtoGiven` watches.
     pub given_proto: crate::pts::FxHashSet<(NodeId, NodeId)>,
@@ -2873,7 +2873,7 @@ pub struct Model {
     /// ENUM2: a chain link token -> what it holds under its enumerable
     /// String keys (`Model::enum_key_fields`), for an enumerable-key read.
     pub enum_key_fields: FxHashMap<Tok, NodeId>,
-    pub spread_done: crate::pts::FxHashSet<(Tok, Tok)>,
+    pub spread_done: crate::pts::ProbeSet<(Tok, Tok)>,
     /// Object literals with spreads (`{ a, ...s }`): which keys they surely
     /// hold (`LitSpread`), by template, and their spread sites.
     pub lit_spread: FxHashMap<TmplId, LitSpread>,
@@ -3559,7 +3559,7 @@ pub struct Model {
     pub index_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, u8)>,
     /// (value, store site) a typed array element store has run its value's
     /// ToNumber / ToBigInt for (`typed_array_element_store`).
-    pub ta_store_done: crate::pts::FxHashSet<(NodeId, SiteId)>,
+    pub ta_store_done: crate::pts::ProbeSet<(NodeId, SiteId)>,
     /// (key node, receiver node, value node, store site, atom) a
     /// `StoreIndexed` named store has been added for, by a string constant
     /// of the key (`Node::strs`).
@@ -3858,6 +3858,9 @@ pub struct Model {
     /// `Object.assign` copy (target, site) does not replay the computed own
     /// keys its source already holds (U8 misses them).
     pub assign_pairs_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `work`): the old work
+    /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
+    pub work_sabotage: bool,
     pub proto_key_set: crate::pts::FxHashSet<(NodeId, Tok, SiteId)>,
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
@@ -4536,6 +4539,35 @@ impl Model {
 
     pub(crate) fn charge_work(&self, amount: u64) {
         self.work.set(self.work.get() + amount);
+    }
+
+    /// BOUND1 R-WORK (I4): a step the solver takes besides a pop or a
+    /// delivery (an edge probe, a node birth, a rule's dedup probe or scan) is
+    /// work too. `PERRY_FACTS_SABOTAGE=work` leaves these uncharged (the
+    /// old accounting).
+    #[inline]
+    pub(crate) fn charge_step(&self, amount: u64) {
+        if !self.work_sabotage {
+            self.charge_work(amount);
+        }
+    }
+
+    /// The solve's work: the counted work, and the probes of the rules'
+    /// "done" sets (`ProbeSet`). The bound, the profile and the stats read
+    /// this.
+    #[inline]
+    pub(crate) fn work_total(&self) -> u64 {
+        let w = self.work.get();
+        if self.work_sabotage {
+            return w;
+        }
+        w + self.bind_done.probes() + self.spread_done.probes() + self.ta_store_done.probes()
+    }
+
+    /// `visits.insert` of one chain-walk registration (one probe of work).
+    pub(crate) fn visit_insert(&mut self, t: Tok, v: (Tok, Key, ChainAct)) -> bool {
+        self.charge_step(1);
+        self.visits.entry(t).or_default().insert(v)
     }
 
     /// The program observes the identity of what `n` holds.

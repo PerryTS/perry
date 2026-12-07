@@ -33,6 +33,7 @@ mod array_reps;
 mod array_search;
 mod assign_inherited_setter;
 mod assign_pairs;
+mod work_charge;
 mod assign_to_object;
 mod at_rest;
 mod audit1;

@@ -163,7 +163,7 @@ impl Model {
     /// points-to entries. Each selects the finite fallback (the owner of the
     /// graph regenerates it), instead of a program without facts.
     pub(crate) fn work_exceeded(&self) -> bool {
-        (self.max_work != 0 && self.work.get() > self.max_work)
+        (self.max_work != 0 && self.work_total() > self.max_work)
             || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
             || (self.max_pts != 0 && self.pts_entries > self.max_pts)
     }
@@ -173,8 +173,8 @@ impl Model {
     /// when it switches to the finite fallback.
     pub(crate) fn bound_reason(&self) -> String {
         let mut r = Vec::new();
-        if self.max_work != 0 && self.work.get() > self.max_work {
-            r.push(format!("max_work (work {} > {})", self.work.get(), self.max_work));
+        if self.max_work != 0 && self.work_total() > self.max_work {
+            r.push(format!("max_work (work {} > {})", self.work_total(), self.max_work));
         }
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
             r.push(format!("max_nodes (nodes {} > {})", self.nodes.len(), self.max_nodes));
@@ -185,7 +185,7 @@ impl Model {
         format!(
             "{}; work {} nodes {} pts {}",
             r.join(", "),
-            self.work.get(),
+            self.work_total(),
             self.nodes.len(),
             self.pts_entries
         )
@@ -817,6 +817,7 @@ impl Model {
             _ => None,
         };
         let len0 = self.nodes[n as usize].cons.len();
+        self.charge_step(1);
         self.cons_untagged(n, c);
         if let Some(m) = tag {
             for i in len0..self.nodes[n as usize].cons.len() {
@@ -1412,13 +1413,14 @@ impl Model {
         }
         if self.profile.is_some() {
             let started = std::time::Instant::now();
-            let w0 = self.work.get();
+            let w0 = self.work_total();
             self.apply_inner(n, c, toks, prim);
             let name = c.kind_name();
+            let wt = self.work_total();
             if let Some(p) = self.prof.as_mut() {
                 let e = p.kind.entry(name).or_default();
                 e.0 += 1;
-                e.1 += self.work.get() - w0;
+                e.1 += wt - w0;
             }
             let e = self.profile.as_mut().unwrap().entry(name).or_default();
             e.0 += 1;

@@ -470,7 +470,7 @@ impl Model {
                 // `tok_load` no longer counts it as an unmodeled write
                 // (`global_value_stored`).
                 let act = ChainAct::Load(dst, self.read_region());
-                self.visits.entry(t).or_default().insert((origin, key, act));
+                self.visit_insert(t, (origin, key, act));
                 self.accessor_hit(origin, t, key, act);
             }
             if builtins::namespace_owns(self, t, a) || realm {
@@ -593,10 +593,7 @@ impl Model {
                 self.accessor_walk(origin, t, nk, act);
             } else {
                 let num = self.atom(NUM_KEY);
-                self.visits
-                    .entry(t)
-                    .or_default()
-                    .insert((origin, Key::Named(num), act));
+                self.visit_insert(t, (origin, Key::Named(num), act));
             }
         }
     }
@@ -630,10 +627,7 @@ impl Model {
             self.accessor_walk(origin, t, nk, act);
         } else {
             let num = self.atom(NUM_KEY);
-            self.visits
-                .entry(t)
-                .or_default()
-                .insert((origin, Key::Named(num), act));
+            self.visit_insert(t, (origin, Key::Named(num), act));
         }
     }
 
@@ -686,7 +680,7 @@ impl Model {
             // An Annex B call may install this key later. Remember the
             // lookup in the existing visit relation, without creating a
             // walk or charging solver work before an install exists.
-            self.visits.entry(t).or_default().insert((origin, key, act));
+            self.visit_insert(t, (origin, key, act));
             return;
         }
         let Some(act) = self.shared_act(origin, t, key, act) else {

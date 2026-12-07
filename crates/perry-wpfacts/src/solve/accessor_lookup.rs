@@ -70,7 +70,7 @@ impl Model {
             return;
         }
         let act = ChainAct::Lookup { dst, setter };
-        if self.visits.entry(t).or_default().insert((t, key, act)) {
+        if self.visit_insert(t, (t, key, act)) {
             let any = self.any_key_node(t);
             let reason = self.reason("accessor descriptor of a changed holder");
             self.cons(any, Cons::TopIfTop { dst, reason });

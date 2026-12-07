@@ -201,14 +201,18 @@ impl Model {
             let numeric = self.numeric_field(t);
             self.edge(numeric, n);
         }
-        for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
+        let names = self.field_keys.get(&t).cloned().unwrap_or_default();
+        self.charge_step(names.len() as u64);
+        for a in names {
             if self.key_may_name(key, a) {
                 let f = self.field_r(t, a);
                 self.edge(f, n);
             }
         }
         // Another shaped store may write a name this shape admits.
-        for (s2, w, store) in self.shaped_of.get(&t).cloned().unwrap_or_default() {
+        let others = self.shaped_of.get(&t).cloned().unwrap_or_default();
+        self.charge_step(others.len() as u64);
+        for (s2, w, store) in others {
             if store && self.shapes_meet(s, s2) {
                 self.edge(w, n);
             }
@@ -241,7 +245,9 @@ impl Model {
         // `%Object.prototype%` setter and makes no own property (ECMA-262
         // B.2.2.1.2); where it may make one, the key is known to spell it
         // and `store_into` stores under the name (`realm_set_skip`).
-        for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
+        let names = self.field_keys.get(&t).cloned().unwrap_or_default();
+        self.charge_step(names.len() as u64);
+        for a in names {
             if self.key_may_name(key, a)
                 && !self.final_class_proto(t, a)
                 && !self.is_proto_key(Key::Named(a))
@@ -250,7 +256,9 @@ impl Model {
                 self.edge(n, f);
             }
         }
-        for (s2, r, store) in self.shaped_of.get(&t).cloned().unwrap_or_default() {
+        let others = self.shaped_of.get(&t).cloned().unwrap_or_default();
+        self.charge_step(others.len() as u64);
+        for (s2, r, store) in others {
             if !store && self.shapes_meet(s, s2) {
                 self.edge(n, r);
             }
@@ -265,7 +273,9 @@ impl Model {
             self.edge(n, w);
         }
         // Every copy of `t`'s own keys (`spread_into`) stores this one too.
-        for (d, site) in self.spread_to.get(&t).cloned().unwrap_or_default() {
+        let copies = self.spread_to.get(&t).cloned().unwrap_or_default();
+        self.charge_step(copies.len() as u64);
+        for (d, site) in copies {
             self.store_into(d, Key::Any(s), n, site);
         }
         // And every JSON-RT copy of `t` (`json_rt_shaped`).
@@ -281,6 +291,7 @@ impl Model {
         };
         // Rule PROTO-SET (`key_store_node`): no shaped store writes `__proto__`.
         let fixed = self.final_class_proto(t, a) || self.is_proto_key(Key::Named(a));
+        self.charge_step(v.len() as u64);
         for (s, w, store) in v {
             if self.key_may_name(Key::Any(s), a) {
                 match store {
