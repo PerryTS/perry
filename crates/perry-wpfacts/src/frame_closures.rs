@@ -7,6 +7,8 @@
 //! `fn_key(module, id)`), with the call targets this solve proved:
 //!
 //! - `f(..)` of a function declaration of the module: that body;
+//! - `f(..)` of a named import of another program module's exported function
+//!   declaration (`imported_functions`): that body;
 //! - `o.k(..)`: every record of the site is `T0Mono` / `T0Set` over bodies
 //!   with a HIR identity, no ⊤ receiver, no primitive receiver but
 //!   `undefined` / `null` (whose call throws before any argument is used);
@@ -33,9 +35,10 @@
 //! suspends. A self-referencing named function expression is lowered as an
 //! IIFE wrapper, so it is no literal argument here.
 //!
-//! Codegen reads the verdicts (`ElisionFacts::frame_closures`): S1 births a
-//! `frame` literal whose captures hold no pointer in the creating frame
-//! (`perry-codegen` `expr::closure::frame_s1`); the check builds birth it on
+//! Codegen reads the verdicts (`ElisionFacts::frame_closures`) and births a
+//! `frame` literal in the creating frame (`perry-codegen`
+//! `expr::closure::frame_birth`): a plain slot when its captures hold no
+//! pointer (S1), else the function's root record (S2); the check builds birth it on
 //! the heap and claim its death after the call; `PERRY_LIFE_CENSUS` reports
 //! it.
 
@@ -266,10 +269,13 @@ struct WpProof<'a> {
     array_member: FxHashSet<(u32, Site, &'a str)>,
     /// Declared realm built-ins by name.
     natives: FxHashMap<&'static str, FnKey>,
+    /// (module, local name) of a named import whose binding is a function
+    /// declaration another module of the program exports under that name.
+    imported: FxHashMap<(u32, &'a str), FnKey>,
 }
 
 impl<'a> WpProof<'a> {
-    fn new(pf: &'a ProgramFacts) -> Self {
+    fn new(pf: &'a ProgramFacts, units: &[(u32, &'a Module)]) -> Self {
         let mut member: FxHashMap<(u32, u32, &str), Option<Vec<FnKey>>> = FxHashMap::default();
         for s in pf.sites.iter().filter(|s| s.is_call) {
             let proved = matches!(s.verdict, Verdict::T0Mono | Verdict::T0Set)
@@ -313,6 +319,7 @@ impl<'a> WpProof<'a> {
             member,
             array_member,
             natives,
+            imported: imported_functions(pf, units),
         }
     }
 
@@ -338,6 +345,10 @@ impl FateProof for WpProof<'_> {
         let unit = key_unit(func);
         match callee {
             Expr::FuncRef(id) => Some((vec![fn_key(unit, *id)], Proof::Proven)),
+            Expr::ExternFuncRef { name, .. } => self
+                .imported
+                .get(&(unit, name.as_str()))
+                .map(|&k| (vec![k], Proof::Proven)),
             Expr::PropertyGet {
                 byte_offset,
                 property,
@@ -360,11 +371,69 @@ impl FateProof for WpProof<'_> {
     }
 }
 
+/// `f(..)` where `f` is a named import (`import { f } from "./m"`): codegen
+/// calls the exporting module's declaration directly
+/// (`perry_fn_<prefix>__<name>`, `lower_call::extern_func`), so its target is
+/// that body when the source module is a program module that declares exactly
+/// one function `f` and exports it under the imported name
+/// (`export function f` / `export { f }`). A re-export, a default or
+/// namespace import, a renamed import, a type-only, dynamic, deferred or
+/// native import resolves nothing here (no target: the argument keeps).
+fn imported_functions<'a>(
+    pf: &ProgramFacts,
+    units: &[(u32, &'a Module)],
+) -> FxHashMap<(u32, &'a str), FnKey> {
+    let by_unit: FxHashMap<u32, &Module> = units.iter().copied().collect();
+    let mut out = FxHashMap::default();
+    for &(unit, m) in units {
+        for imp in &m.imports {
+            if imp.type_only
+                || imp.runtime_erased
+                || imp.is_dynamic
+                || imp.is_deferred
+                || imp.has_native_value_bindings()
+            {
+                continue;
+            }
+            let Some(source) = imp
+                .resolved_path
+                .as_deref()
+                .and_then(|p| pf.module_paths.iter().position(|q| q == p))
+                .and_then(|at| by_unit.get(&(at as u32)).map(|m| (at as u32, *m)))
+            else {
+                continue;
+            };
+            for spec in &imp.specifiers {
+                let perry_hir::ImportSpecifier::Named { imported, local } = spec else {
+                    continue;
+                };
+                if imported != local {
+                    continue;
+                }
+                if let Some(k) = exported_function(source, imported) {
+                    out.insert((unit, local.as_str()), k);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The function declaration module `m` (unit `at`) exports as `name`.
+fn exported_function((at, m): (u32, &Module), name: &str) -> Option<FnKey> {
+    let local = m.exports.iter().find_map(|e| match e {
+        perry_hir::Export::Named { local, exported } if exported == name => Some(local),
+        _ => None,
+    })?;
+    let mut declared = m.functions.iter().filter(|f| &f.name == local);
+    let f = declared.next()?;
+    (declared.next().is_none() && !f.is_async && !f.is_generator).then(|| fn_key(at, f.id))
+}
+
 /// Solve the fates of the whole program and judge every closure literal
 /// passed as an argument. `modules` as `compute_with` takes them.
 pub fn solve(pf: &ProgramFacts, modules: &[(String, &Module)]) -> FrameClosures {
     let started = std::time::Instant::now();
-    let proof = WpProof::new(pf);
     let units: Vec<(u32, &Module)> = modules
         .iter()
         .filter_map(|(p, m)| {
@@ -372,6 +441,7 @@ pub fn solve(pf: &ProgramFacts, modules: &[(String, &Module)]) -> FrameClosures 
             Some((at as u32, *m))
         })
         .collect();
+    let proof = WpProof::new(pf, &units);
     let solve_units: Vec<Unit<'_>> = units
         .iter()
         .map(|&(unit, m)| Unit {

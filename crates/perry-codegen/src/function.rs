@@ -701,6 +701,12 @@ impl LlFunction {
         r
     }
 
+    /// FRAMECL S2: this function can hold a compiler-owned root record
+    /// published as native statepoint homes (`alloca_entry_root_record`).
+    pub(crate) fn root_records_admitted(&self) -> bool {
+        self.shadow_frame_requested && crate::codegen::helpers::native_stack_roots_enabled()
+    }
+
     /// A compiler-owned stack record is a range of ordinary GC words.
     /// Native emission publishes the range through the existing home map;
     /// the shadow backend binds its fields to the existing frame instead.
