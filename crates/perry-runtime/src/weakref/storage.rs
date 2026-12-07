@@ -207,6 +207,8 @@ impl WeakStorage {
         match self.insertion_probe(key) {
             Probe::Vacant(bucket) => self.insert_at(key, value, bucket),
             Probe::Hit(_, entry) => {
+                // GCCONC slice 3 (SATB): the replaced value leaves the entry.
+                crate::gc::satb_log_range(&(*entry).value as *const u64, 1);
                 (*entry).value = value;
                 self.remember(entry);
             }
@@ -245,6 +247,8 @@ impl WeakStorage {
         let bucket = *self.entry_buckets().add(slot as usize) as usize;
         debug_assert_eq!(*self.buckets().add(bucket), slot);
         *self.buckets().add(bucket) = DELETED;
+        // GCCONC slice 3 (SATB): the deleted entry's value leaves the table.
+        crate::gc::satb_log_range(&(*entry).value as *const u64, 1);
         (*entry).key = TAG_UNDEFINED;
         // Empty entries have no JS edges. Their value word is a free offset.
         (*entry).value = u64::from(self.free);

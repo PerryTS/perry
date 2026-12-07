@@ -1,0 +1,198 @@
+//! GCCONC slice 3, phase 2: every runtime path that drops a heap reference
+//! logs it first while a cycle marks. One lost-object fixture per dropper
+//! family, each with a sabotage twin (the log dropped): a white `x` is moved
+//! from an unscanned holder into an already-scanned object by a raw store (no
+//! barrier), then the holder's runtime path cuts its own reference. Only the
+//! dropper's log can keep `x`.
+use super::super::barrier::satb::SATB_LOG_SABOTAGED;
+use super::super::*;
+use super::support::*;
+
+const NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0
+const KEY: f64 = 7.0;
+
+fn trace_snapshot() -> GcTriggerSnapshot {
+    GcTriggerSnapshot {
+        kind: GcTriggerKind::Manual,
+        steps_before: Some(GcStepSnapshot::current()),
+    }
+}
+
+fn is_marked(user: usize) -> bool {
+    unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(user as *const u8)) }
+}
+
+/// A dropper family: `make` builds an old holder that references `x` (its
+/// address returned), `cut` runs the runtime path that drops that reference.
+struct Dropper {
+    name: &'static str,
+    make: unsafe fn(u64) -> usize,
+    cut: unsafe fn(usize, u64),
+}
+
+unsafe fn array_with_x_at(x: u64, at: usize) -> usize {
+    let (arr, elements) = alloc_old_test_array(3);
+    for i in 0..3 {
+        elements.add(i).write(if i == at { x } else { NUMBER });
+    }
+    arr as usize
+}
+unsafe fn make_array_last(x: u64) -> usize {
+    array_with_x_at(x, 2)
+}
+unsafe fn make_array_first(x: u64) -> usize {
+    array_with_x_at(x, 0)
+}
+unsafe fn make_array_middle(x: u64) -> usize {
+    array_with_x_at(x, 1)
+}
+unsafe fn cut_pop(h: usize, _x: u64) {
+    let _ = crate::array::js_array_pop_f64(h as *mut crate::array::ArrayHeader);
+}
+unsafe fn cut_length(h: usize, _x: u64) {
+    crate::array::js_array_set_length(h as *mut crate::array::ArrayHeader, 1.0);
+}
+unsafe fn cut_length_zero(h: usize, _x: u64) {
+    crate::array::js_array_set_length(h as *mut crate::array::ArrayHeader, 0.0);
+}
+unsafe fn cut_shift(h: usize, _x: u64) {
+    let _ = crate::array::js_array_shift_f64(h as *mut crate::array::ArrayHeader);
+}
+unsafe fn cut_copy_within(h: usize, _x: u64) {
+    // [N, x, N].copyWithin(1, 2): x is overwritten by the last element.
+    let _ = crate::array::js_array_copy_within(
+        h as *mut crate::array::ArrayHeader,
+        1.0,
+        2.0,
+        0,
+        0.0,
+    );
+}
+unsafe fn make_map(x: u64) -> usize {
+    let (map, _, _) = alloc_old_test_map(8);
+    let map = crate::map::js_map_set(map, KEY, f64::from_bits(x));
+    map as usize
+}
+unsafe fn cut_map_delete(h: usize, _x: u64) {
+    assert_eq!(crate::map::js_map_delete(h as *mut crate::map::MapHeader, KEY), 1);
+}
+unsafe fn cut_map_clear(h: usize, _x: u64) {
+    crate::map::js_map_clear(h as *mut crate::map::MapHeader);
+}
+unsafe fn make_set(x: u64) -> usize {
+    let (set, _, _) = alloc_old_test_set(8);
+    let set = crate::set::js_set_add(set, f64::from_bits(x));
+    set as usize
+}
+unsafe fn cut_set_delete(h: usize, x: u64) {
+    assert_eq!(crate::set::js_set_delete(h as *mut crate::set::SetHeader, f64::from_bits(x)), 1);
+}
+unsafe fn cut_set_clear(h: usize, _x: u64) {
+    crate::set::js_set_clear(h as *mut crate::set::SetHeader);
+}
+
+const DROPPERS: &[Dropper] = &[
+    Dropper { name: "array pop", make: make_array_last, cut: cut_pop },
+    Dropper { name: "array length = 1", make: make_array_last, cut: cut_length },
+    Dropper { name: "array length = 0", make: make_array_middle, cut: cut_length_zero },
+    Dropper { name: "array shift", make: make_array_first, cut: cut_shift },
+    Dropper { name: "array copyWithin", make: make_array_middle, cut: cut_copy_within },
+    Dropper { name: "Map delete", make: make_map, cut: cut_map_delete },
+    Dropper { name: "Map clear", make: make_map, cut: cut_map_clear },
+    Dropper { name: "Set delete", make: make_set, cut: cut_set_delete },
+    Dropper { name: "Set clear", make: make_set, cut: cut_set_clear },
+];
+
+/// (x kept, verifier missing edges) for one dropper.
+fn drop_during_mark(dropper: &'static Dropper, sabotaged: bool) -> (bool, usize) {
+    std::thread::spawn(move || unsafe {
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        const CHAIN: usize = 64;
+        let (x, _) = alloc_old_test_object(0);
+        let (y, _) = alloc_old_test_object(0);
+        let holder = (dropper.make)(ptr_bits(x as usize));
+        let mut next = ptr_bits(holder);
+        for _ in 0..CHAIN {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let chain_root = Box::into_raw(Box::new(next));
+        let (a, a_fields) = alloc_old_test_object(2);
+        a_fields.write(ptr_bits(y as usize));
+        a_fields.add(1).write(NUMBER);
+        let a_root = Box::into_raw(Box::new(ptr_bits(a as usize)));
+        js_gc_register_global_root(chain_root as i64);
+        js_gc_register_global_root(a_root as i64);
+
+        let mut state = GcCycleState::new_full(trace_snapshot());
+        state.set_progress_kind(GcProgressKind::NormalIncremental);
+        let mut window = false;
+        for _ in 0..100_000 {
+            if is_marked(y as usize) && !is_marked(holder) {
+                window = true;
+                break;
+            }
+            if !matches!(
+                state.phase(),
+                GcCyclePhase::RootScan
+                    | GcCyclePhase::MarkPropagation
+                    | GcCyclePhase::BuildValidPointerSet
+            ) {
+                break;
+            }
+            state.step(GcWorkBudget::bounded(1));
+        }
+        let name = dropper.name;
+        assert!(window, "{name}: premise: `a` is traced while the holder is still white");
+        assert!(!is_marked(x as usize), "{name}: premise: `x` is white");
+        assert!(satb_marking());
+
+        SATB_LOG_SABOTAGED.with(|s| s.set(sabotaged));
+        a_fields.add(1).write(ptr_bits(x as usize));
+        (dropper.cut)(holder, ptr_bits(x as usize));
+        SATB_LOG_SABOTAGED.with(|s| s.set(false));
+
+        for _ in 0..100_000 {
+            if state.phase() == GcCyclePhase::Sweep {
+                break;
+            }
+            state.step(GcWorkBudget::bounded(1));
+        }
+        assert_eq!(state.phase(), GcCyclePhase::Sweep, "{name}");
+        let kept = is_marked(x as usize);
+        let mut stats = crate::gc::verify::MarkInvariantVerifyStats::default();
+        crate::gc::verify::verify_marked_object_child_marks(
+            &mut stats,
+            header_from_user_ptr(a as *const u8),
+        );
+        a_fields.add(1).write(NUMBER);
+        let _ = state.run_to_completion();
+        drop(Box::from_raw(chain_root));
+        drop(Box::from_raw(a_root));
+        (kept, stats.missing_edges)
+    })
+    .join()
+    .unwrap_or_else(|_| panic!("{}: fixture thread must not panic", dropper.name))
+}
+
+#[test]
+fn every_dropper_logs_the_reference_it_drops() {
+    for dropper in DROPPERS {
+        let (kept, missing) = drop_during_mark(dropper, false);
+        assert!(kept, "{}: the SATB log must keep the moved object", dropper.name);
+        assert_eq!(missing, 0, "{}", dropper.name);
+    }
+}
+
+#[test]
+fn every_dropper_with_the_log_sabotaged_loses_the_object() {
+    for dropper in DROPPERS {
+        let (kept, missing) = drop_during_mark(dropper, true);
+        assert!(!kept, "{}: with the log dropped nothing else keeps x", dropper.name);
+        assert!(missing > 0, "{}: the mark verifier must report the edge", dropper.name);
+    }
+}

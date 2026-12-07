@@ -2715,6 +2715,8 @@ pub extern "C" fn js_map_clear(map: *mut MapHeader) {
             // cursor must restart at 0 to see what is appended next (spec:
             // the [[MapData]] list is emptied in place, later adds are
             // visited), so record it as a squeeze of the whole extent.
+            // GCCONC slice 3 (SATB): the whole extent leaves the map.
+            crate::gc::satb_log_range(entries_ptr_mut(map) as *const u64, used as usize * 2);
             (*map).used = 0;
             (*(*map).store).used = (*map).used as usize;
             note_map_compaction(map, RemovedSlots::Prefix(used));

@@ -1634,6 +1634,8 @@ fn try_truncate_plain_array_to_zero(arr: *mut ArrayHeader) -> bool {
             return true;
         }
         let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+        // GCCONC slice 3 (SATB): every element leaves the object.
+        crate::gc::satb_log_range(elements, cur as usize);
         for i in 0..cur {
             // GC_STORE_AUDIT(BARRIERED): the suffix becomes unreachable when
             // length is published below; rebuild_array_layout then rebuilds
@@ -1806,6 +1808,8 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
                 // branch every time.
                 let elements =
                     crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+                // GCCONC slice 3 (SATB): the suffix leaves the object.
+                crate::gc::satb_log_range(elements.add(n as usize), (cur - n) as usize);
                 for i in n..cur {
                     // GC_STORE_AUDIT(BARRIERED): the suffix becomes unreachable
                     // when length is published below; rebuild_array_layout then

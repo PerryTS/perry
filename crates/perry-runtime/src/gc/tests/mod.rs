@@ -142,6 +142,7 @@ mod sweep_page_tally;
 mod sweep_whole_block;
 mod dead_block_reclaim;
 mod satb_log;
+mod satb_droppers;
 mod sweep_window_births;
 mod symbol_owner_accessors;
 mod symbol_owner_attrs;
