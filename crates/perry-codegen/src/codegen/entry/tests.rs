@@ -910,6 +910,8 @@ fn native_worker_image_is_a_browser_script_with_agent_local_state() {
         "literal preparation must be agent-local:\n{ir}"
     );
     assert!(!ir.contains("call void @js_worker_threads_register_entry"));
+    // The application image owns the link's one feature-installs anchor.
+    assert!(!ir.contains(crate::stubs::FEATURE_INSTALLS_LINK_ANCHOR), "{ir}");
 
     let mut module_goal = empty_module();
     module_goal.browser_code_type = Some(perry_hir::BrowserCodeType::Module);

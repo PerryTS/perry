@@ -195,8 +195,11 @@ pub(super) fn compile_module_entry(
     // executable. The variable name stays for diff hygiene with the
     // historical dylib-only branches downstream.
     let is_dylib = output_type == "dylib" || output_type == "staticlib";
+    // A worker image is force-loaded into its host link next to the
+    // application image, which owns the one anchor; nothing pulls its members
+    // in by name, and its installer object defines no anchor (WIMG4).
     let has_native_staticlib_anchor =
-        staticlib_asset_anchor_enabled(output_type, &llmod.target_triple);
+        staticlib_asset_anchor_enabled(output_type, &llmod.target_triple) && !native_worker_image;
 
     // A worker evaluates the program entry as a module on its own thread.
     // Share the ordinary initializer (including its per-thread guard and
