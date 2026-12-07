@@ -631,6 +631,7 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_RFAM").is_ok_and(|v| v == "0");
     g.m.forin_arr_sabotage = cfg.sabotage.as_deref() == Some("forinarr");
     g.m.freshroot_off = matches!(cfg.sabotage.as_deref(), Some("freshroot" | "births"));
+    g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");

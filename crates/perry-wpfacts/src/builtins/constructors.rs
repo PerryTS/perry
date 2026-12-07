@@ -135,7 +135,13 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                     },
                 );
             }
-            let e = error_tok(m, call);
+            // The Error keeps `options.cause` (operand 1, AggregateError's 2)
+            // and AggregateError's iterated operand 0, nothing else.
+            let need = match ns == BuiltinNs::AggregateError {
+                true => 1 << 1 | 1 << 3,
+                false => 1 << 2,
+            };
+            let e = error_tok(m, call, need);
             let options = if ns == BuiltinNs::AggregateError {
                 if let Some(src) = arg(m, call, 0) {
                     let vals = iterate(m, call, src);

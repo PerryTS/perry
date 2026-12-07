@@ -2473,6 +2473,9 @@ pub struct Model {
     /// both birth rules): rule R-FRESH-ROOT off, a call the solver makes
     /// for a receiver token is its own birth site again.
     pub freshroot_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
+    /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
+    pub runimage_off: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=mixedkey`): a computed key
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
