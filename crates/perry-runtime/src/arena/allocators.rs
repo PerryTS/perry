@@ -298,9 +298,13 @@ pub fn arena_alloc_gc_old(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     if let Some(payload) = crate::gc::host_allocate(size, align, obj_type) {
         return payload;
     }
-    let user = arena_alloc_gc_old_registered(size, align, obj_type, |header, total| {
-        defer_old_object_page_registration(header, total)
-    });
+    let user = arena_alloc_gc_old_registered(
+        size,
+        align,
+        obj_type,
+        |total| crate::gc::old_free_take(total, None),
+        |header, total| defer_old_object_page_registration(header, total),
+    );
     #[cfg(perry_gc_instruments)]
     life_old_birth(user, gc_padded_total_size(size, align), obj_type);
     user
@@ -322,9 +326,15 @@ pub(crate) fn arena_alloc_gc_promoted(
         !crate::gc::host_active(),
         "standalone arena operation under external GC"
     );
-    arena_alloc_gc_old_registered(size, align, obj_type, |header, total| {
-        defer_promoted_old_object_page_registration(header, total, pinned)
-    })
+    // MINORPAUSE1 R3: a promotion bumps through the minor's promotion extent
+    // (whole listed holes) instead of taking a hole per object.
+    arena_alloc_gc_old_registered(
+        size,
+        align,
+        obj_type,
+        crate::gc::old_free_take_promoted,
+        |header, total| defer_promoted_old_object_page_registration(header, total, pinned),
+    )
 }
 
 #[inline(always)]
@@ -332,6 +342,7 @@ fn arena_alloc_gc_old_registered(
     size: usize,
     align: usize,
     obj_type: u8,
+    take_hole: impl FnOnce(usize) -> Option<usize>,
     register: impl FnOnce(usize, usize),
 ) -> *mut u8 {
     use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE};
@@ -343,7 +354,7 @@ fn arena_alloc_gc_old_registered(
     // block with any live object never yields its dead bytes back and old
     // capacity only ever grows. Exact fit keeps `GcHeader::size` equal to
     // what per-object promotion accounting records for this allocation.
-    if let Some(user_ptr) = crate::gc::old_free_take(total, None) {
+    if let Some(user_ptr) = take_hole(total) {
         OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
         let raw = (user_ptr - GC_HEADER_SIZE) as *mut u8;
         unsafe {

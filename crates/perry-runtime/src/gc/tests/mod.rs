@@ -103,6 +103,7 @@ mod promise_owner_listener;
 mod promise_owner_overflow;
 mod promote_in_place;
 mod promoted_cohort;
+mod promotion_extent;
 mod proxy_registry;
 mod record_array;
 mod residual_prototype_relocation;

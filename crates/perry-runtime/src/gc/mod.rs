@@ -228,7 +228,7 @@ pub(crate) use dead_owner::{
 mod old_free;
 use old_free::*;
 pub(crate) use old_free::{
-    old_free_bytes, old_free_filter_range, old_free_take,
+    old_free_bytes, old_free_filter_range, old_free_take, old_free_take_promoted,
     old_free_take_collecting_holder,
 };
 mod tenuring;
