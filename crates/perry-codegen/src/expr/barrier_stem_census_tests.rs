@@ -305,27 +305,11 @@ fn live_branch_condition(branch: &str) -> Result<String, String> {
     Ok(cond.to_string())
 }
 
-/// Def-chain walk: `cond` must be the OR of the `GC_FLAG_TENURED` header test
-/// and the incremental-count test, with every link DEFINED in `body` — not
-/// merely present somewhere near the branch.
+/// Def-chain walk: `cond` must be the `GC_FLAG_TENURED | GC_FLAG_ARENA` header
+/// test alone (R-YOUNG-ROOT, GCCONC slice 3: no cycle count), with every link
+/// DEFINED in `body` — not merely present somewhere near the branch.
 fn check_generation_predicate(body: &str, cond: &str) -> Result<(), String> {
-    let def = def_of(body, cond)
-        .ok_or_else(|| format!("branch condition {cond} is not defined in its block"))?;
-    if !def.starts_with("or i1") {
-        return Err(format!(
-            "generation gate must be `or i1 <tenured>, <incremental>`, got `{def}`"
-        ));
-    }
-    let a = operand(def, 0).ok_or("or has no first operand")?;
-    let b = operand(def, 1).ok_or("or has no second operand")?;
-    let (tenured, incremental) = {
-        let a_def = def_of(body, &a).unwrap_or_default();
-        if a_def.starts_with("icmp ne i8") {
-            (a, b)
-        } else {
-            (b, a)
-        }
-    };
+    let tenured = cond.to_string();
     let tenured_def = def_of(body, &tenured)
         .ok_or_else(|| format!("tenured clause {tenured} is not defined in its block"))?;
     if !(tenured_def.starts_with("icmp ne i8") && tenured_def.ends_with(", 2")) {
@@ -350,20 +334,8 @@ fn check_generation_predicate(body: &str, cond: &str) -> Result<(), String> {
             "tenured clause must read the parent's header byte, got `{flags_def}`"
         ));
     }
-    let incremental_def = def_of(body, &incremental)
-        .ok_or_else(|| format!("incremental clause {incremental} is not defined in its block"))?;
-    if !incremental_def.starts_with("icmp ne i32") {
-        return Err(format!(
-            "incremental clause must be `icmp ne i32`, got `{incremental_def}`"
-        ));
-    }
-    let count = operand(incremental_def, 0).ok_or("incremental icmp names no register")?;
-    let count_def = def_of(body, &count)
-        .ok_or_else(|| format!("incremental count {count} is not defined in its block"))?;
-    if !count_def.contains(INCREMENTAL_GLOBAL) {
-        return Err(format!(
-            "incremental clause must load {INCREMENTAL_GLOBAL}, got `{count_def}`"
-        ));
+    if body.contains(INCREMENTAL_GLOBAL) {
+        return Err(format!("the gate still reads {INCREMENTAL_GLOBAL}"));
     }
     Ok(())
 }

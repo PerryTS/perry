@@ -490,6 +490,55 @@ pub(super) fn incremental_mark_barrier_disable() {
     set_birth_extra_flags(0);
 }
 
+/// R-YOUNG-ROOT (GCCONC slice 3, phase 4): the young space is a root region of
+/// the snapshot. Called in the snapshot pause of a budgeted full cycle, right
+/// after the barrier and the SATB log are armed and before any mutator store
+/// (a synchronous full has no mutator window, so no store to cover).
+///
+/// The inline store gate skips every untenured arena parent, also while a
+/// cycle marks, so a store into such a parent logs nothing. That is sound only
+/// because their snapshot contents are covered here, once: every untenured
+/// object of the young space and of the longlived arena has its slots traced
+/// one level with the mark's own visitor (heap words shaded and pushed as mark
+/// seeds, handle words offered, weak storage discovered, weak slots left
+/// weak). The objects themselves are not marked: each stays live only if the
+/// mark reaches it, so a full keeps reclaiming young garbage and weak-only
+/// young targets. Any object reachable at the snapshot has its last edge in a
+/// root (root scan), an old parent (the SATB log) or an untenured parent
+/// (shaded here), so nothing a young-parent store drops is owed to the cycle.
+pub(super) fn shade_young_root_region(valid_ptrs: &ValidPointerSet) {
+    #[cfg(test)]
+    if YOUNG_ROOT_REGION_SABOTAGED.with(std::cell::Cell::get) {
+        return;
+    }
+    let mut seeds: Vec<*mut GcHeader> = Vec::new();
+    crate::arena::for_each_young_region_header(|header, _| unsafe {
+        let flags = (*header).gc_flags;
+        if super::barrier_store::parent_flags_may_need_remembering(flags) {
+            return;
+        }
+        if flags & GC_FLAG_FORWARDED != 0 {
+            let target = forwarding_address(header) as u64;
+            incremental_mark_barrier_value_with_valid_ptrs(
+                crate::value::POINTER_TAG | target,
+                valid_ptrs,
+            );
+            return;
+        }
+        super::mark::trace_heap_rewrite_slots::<false>(header, valid_ptrs, &mut seeds);
+    });
+    for seed in seeds {
+        push_mark_seed(seed);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage switch for the R-YOUNG-ROOT fixture: the region is not scanned.
+    pub(in crate::gc) static YOUNG_ROOT_REGION_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// True when no thread anywhere has an incremental mark barrier installed.
 ///
 /// The same authority `PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT` already

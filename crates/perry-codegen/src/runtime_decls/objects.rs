@@ -61,10 +61,6 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.add_external_global("PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED", I8);
     // #7760: set when `Array.prototype[Symbol.iterator]` is replaced.
 
-    // Process-wide count of threads with an active incremental marking
-    // barrier. Persistent shadow-slot updates use zero as an authoritative
-    // fast skip before calling the TLS-backed root barrier.
-    module.add_external_global("PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT", I32);
     // GCCONC slice 3: non-zero while a cycle marks (the SATB pre-store gate).
     module.add_external_global("PERRY_GC_SATB_MARKING", I8);
     // Object model step 3: the accessor of a builtin family's intrinsic

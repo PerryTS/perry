@@ -155,7 +155,7 @@ pub use walk::{
 pub(crate) use walk::{
     arena_block_snapshots, clear_cycle_tams, for_each_header_born_after, arena_telemetry_snapshot, general_block_in_recent_window,
     general_block_sizes, nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes,
-    young_allocation_census,
+    for_each_young_region_header, young_allocation_census,
     ArenaBlockSnapshot, ArenaObjectCursor, ArenaObjectCursorBuilder, ArenaTelemetrySnapshot,
     ArenaWalkOrder,
 };

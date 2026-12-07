@@ -265,9 +265,9 @@ const GC_FLAG_ARENA_I8: &str = "2"; // 0x02
 /// `non_pointer_child_skips == 0`, because the pushed value genuinely *is* a
 /// heap pointer. The waste is entirely parent-side.
 ///
-/// ## The two clauses
+/// ## The clause
 ///
-/// The call is skipped only when BOTH are false.
+/// The call is skipped when the header test is false.
 ///
 /// 1. **`gc_flags & (GC_FLAG_TENURED | GC_FLAG_ARENA) != GC_FLAG_ARENA`** — the
 ///    remembered set keeps valid every word a minor can neither reclaim nor is
@@ -296,20 +296,13 @@ const GC_FLAG_ARENA_I8: &str = "2"; // 0x02
 ///      * `json_tape.rs` allocates through `arena_alloc_gc_old_born_tenured`.
 ///    The three sites that write the bit all OR it in; none masks it out.
 ///
-/// 2. **`PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT != 0`** — skipping the
-///    call also skips `barrier_child_prologue`'s
-///    `incremental_mark_barrier_value`, the insertion/SATB shading, which is
-///    NOT a generational question and must never be dropped while a cycle is
-///    live. A zero count *proves* this thread's
-///    `INCREMENTAL_MARK_BARRIER_VALID_PTRS` is null, because
-///    `incremental_mark_barrier_enable` increments the count BEFORE installing
-///    the thread-local, while disable clears the thread-local BEFORE
-///    decrementing the count. Birth color instead reads the per-thread live
-///    birth flags (including barrier-disabled build windows). Generated root
-///    stores themselves need no shade (#11929). This is an LLVM `monotonic`
-///    load (Rust `Relaxed`):
-///    the counter is authoritative state, not a publication fence for other
-///    memory.
+/// 2. **No cycle clause** (GCCONC slice 3, R-YOUNG-ROOT). While a cycle marks,
+///    a store into an untenured arena parent owes no SATB log: the snapshot
+///    pause covered the young space's contents
+///    (`perry-runtime gc::barrier::shade_young_root_region`), and a value
+///    stored into a young parent later was born after the snapshot or read
+///    from the snapshot graph, whose cuts the old parents log. No insertion
+///    shading exists any more, so the call would do nothing for such a parent.
 ///
 /// ## Why a live test and not a static claim
 ///
@@ -331,10 +324,7 @@ pub(crate) fn emit_parent_may_need_remembering_check(
     let gc_flags_ptr = blk.inttoptr(I64, &gc_flags_addr);
     let gc_flags = blk.load(I8, &gc_flags_ptr);
     let gate_bits = blk.and(I8, &gc_flags, GC_FLAG_TENURED_OR_ARENA_I8);
-    let is_tenured = blk.icmp_ne(I8, &gate_bits, GC_FLAG_ARENA_I8);
-    let active = blk.load_atomic_monotonic(I32, "@PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT", 4);
-    let incremental_active = blk.icmp_ne(I32, &active, "0");
-    blk.or(I1, &is_tenured, &incremental_active)
+    blk.icmp_ne(I8, &gate_bits, GC_FLAG_ARENA_I8)
 }
 
 /// GCCONC slice 3: "is some cycle marking?" — a plain load of the runtime's

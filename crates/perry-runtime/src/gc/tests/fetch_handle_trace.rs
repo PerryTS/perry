@@ -37,34 +37,43 @@ extern "C" fn counting_observe(
     observe(bits, mark, ctx)
 }
 
-/// SUSPECTED in #11165's review: a handle stored mid-mark from an unscanned
-/// slot into an already-scanned object must still reach the provider. The
-/// store barrier's child prologue decodes any POINTER_TAG payload, so a
-/// fetch-band handle is shaded like a heap pointer, not filtered as small.
+/// #11165's case, SATB-shaped (GCCONC slice 3): a handle a slot held at the
+/// snapshot reaches the provider when that slot is overwritten mid-mark. The
+/// pre-store barrier logs the handle word and the drain offers it; storing the
+/// handle somewhere else offers nothing (one path).
 #[test]
-fn a_handle_stored_during_incremental_marking_reaches_the_provider() {
+fn a_handle_dropped_during_incremental_marking_reaches_the_provider() {
     let _guard = GcTestIsolationGuard::new();
     clear_marks();
     clear_mark_seeds();
-    let parent = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
+    let (parent, fields) = unsafe { alloc_old_test_object(2) };
     let edge = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
+    let handle = handle_bits(crate::value::addr_class::FETCH_HANDLE_BAND_START);
+    unsafe { fields.write(handle) };
     let valid = build_valid_pointer_set();
     EDGE.with(|slot| slot.set(ptr_bits(edge as usize)));
     OBSERVED.with(|seen| seen.set(false));
     perry_ffi_gc_register_fetch_trace(phase, observe);
     begin_full_trace();
     let active = IncrementalMarkBarrierTestGuard::new(&valid);
-    crate::gc::js_write_barrier(
-        ptr_bits(parent as usize),
-        handle_bits(crate::value::addr_class::FETCH_HANDLE_BAND_START),
-    );
+    unsafe {
+        js_write_barrier_slot(ptr_bits(parent as usize), fields.add(1) as u64, handle);
+        fields.add(1).write(handle);
+    }
+    assert!(!OBSERVED.with(Cell::get), "storing a handle offers nothing");
+    unsafe {
+        js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, 0x4045_0000_0000_0000);
+        fields.write(0x4045_0000_0000_0000);
+    }
+    assert!(!OBSERVED.with(Cell::get), "the dropped handle waits in the log");
+    super::super::barrier::satb::satb_drain();
     assert!(
         OBSERVED.with(Cell::get),
-        "the store barrier must offer a stored handle to the provider"
+        "the drain must offer the dropped handle to the provider"
     );
     assert_marked_user_ptr(
         edge as usize,
-        "the stored handle's heap edge must be shaded",
+        "the dropped handle's heap edge must be shaded",
     );
     drop(active);
     abort_full_trace();

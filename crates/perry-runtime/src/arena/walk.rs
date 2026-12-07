@@ -822,6 +822,34 @@ pub(crate) fn young_allocation_census() -> (usize, usize) {
     (bytes, objects)
 }
 
+/// Every header of the snapshot's root region (GCCONC slice 3, R-YOUNG-ROOT):
+/// the young space (the main arena's blocks and the active survivor space)
+/// and the longlived arena, parsed as the allocator laid them out. The flag
+/// says the header is in the longlived arena. The callback must not allocate
+/// from these arenas (it runs while their block lists are borrowed).
+pub(crate) fn for_each_young_region_header(mut callback: impl FnMut(*mut crate::gc::GcHeader, bool)) {
+    sync_inline_arena_state();
+    let callback = &mut callback;
+    ARENA.with(|arena| {
+        let arena = unsafe { &*arena.get() };
+        for block in &arena.blocks {
+            for_each_block_header(block, |header| callback(header, false));
+        }
+    });
+    let active = ACTIVE_SURVIVOR.with(|active| active.get());
+    with_survivor_arena(active, |arena| {
+        for block in &arena.blocks {
+            for_each_block_header(block, |header| callback(header, false));
+        }
+    });
+    LONGLIVED_ARENA.with(|arena| {
+        let arena = unsafe { &*arena.get() };
+        for block in &arena.blocks {
+            for_each_block_header(block, |header| callback(header, true));
+        }
+    });
+}
+
 /// Bytes of objects flagged `GC_FLAG_TENURED` (and not forwarded) that still
 /// sit in nursery blocks: the evacuation policy's stage-1 input for a
 /// synchronous minor that may move (`evacuation_policy_initial_decision`).

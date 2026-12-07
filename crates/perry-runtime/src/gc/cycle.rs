@@ -1051,6 +1051,13 @@ impl GcCycleState {
         {
             let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
             incremental_mark_barrier_enable(valid_ptrs, self.minor.is_some());
+            // R-YOUNG-ROOT: in the same pause, the young space's snapshot
+            // contents are covered, so young parents owe no SATB log. Only a
+            // budgeted cycle opens mutator windows; a synchronous full sees no
+            // store and keeps reclaiming young garbage.
+            if self.minor.is_none() && self.progress_kind.is_budgeted() {
+                super::barrier::shade_young_root_region(valid_ptrs);
+            }
         }
 
         let active_elapsed_us = self.active_elapsed_us();

@@ -5,7 +5,7 @@
 //! `use` lines.
 
 use super::barrier::{
-    bump_write_barrier_trace_counter, decode_heap_addr, incremental_mark_barrier_value,
+    bump_write_barrier_trace_counter, decode_heap_addr,
     malloc_gc_parent_addr, write_barrier_decoded_parent, write_barrier_slot_decoded,
     write_barriers_enabled,
 };
@@ -495,11 +495,10 @@ pub(super) fn barrier_child_prologue(child: u64) -> Option<usize> {
     let child_addr = decode_heap_addr(child);
     bump_write_barrier_trace_counter(BarrierTraceCounter::Calls);
     if child_addr == 0 {
-        // A native id names no heap object but owns traced provider edges: an
-        // in-progress incremental cycle must still see it stored.
-        if child & crate::value::TAG_MASK == crate::value::HANDLE_TAG {
-            incremental_mark_barrier_value(child);
-        }
+        // A native id names no heap object. Its store needs no offer either
+        // (GCCONC slice 3): an id a slot held at the snapshot is logged when
+        // that slot is overwritten (`satb_log_value` keeps HANDLE_TAG words)
+        // and offered when the log drains.
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerChildSkips);
         return None;
     }
@@ -580,12 +579,11 @@ pub(super) fn barrier_remembering_active() -> bool {
 ///     proof (#7501) — a header that a collection promoted between its
 ///     allocation and this store reads TENURED here and takes the full
 ///     barrier.
-///   * **`PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT == 0`** ⇒ no thread has
-///     an incremental mark barrier installed, which is what makes it legal to
-///     skip the SATB/insertion shading as well
-///     ([`incremental_mark_barrier_globally_idle`]). Shading is not a
-///     generational question and must never be dropped while a cycle is live,
-///     so a non-zero count sends the store down the ordinary path.
+///   * **While a cycle marks, too** (GCCONC slice 3, R-YOUNG-ROOT): such a
+///     parent owes no SATB log, because the snapshot pause covered the young
+///     space's contents (`barrier::shade_young_root_region`) and whatever is
+///     stored into it later was born after the snapshot or read from the
+///     snapshot graph. No insertion shading exists any more.
 ///
 /// # Safety
 ///
@@ -595,9 +593,6 @@ pub(super) fn barrier_remembering_active() -> bool {
 /// places on its caller.
 #[inline]
 pub(crate) unsafe fn newborn_parent_needs_barrier(parent_addr: usize) -> bool {
-    if !super::barrier::incremental_mark_barrier_globally_idle() {
-        return true;
-    }
     parent_flags_may_need_remembering(
         (*super::layout::header_from_user_ptr(parent_addr as *const u8)).gc_flags,
     )

@@ -100,10 +100,15 @@ unsafe fn satb_log_slot(slot: *const u64) {
 }
 
 /// Log one dropped word. Words that carry no heap reference (numbers, inline
-/// tags) are not logged.
+/// tags) are not logged. A native id (`HANDLE_TAG`) is logged: it owns traced
+/// provider edges, and the drain offers it to its provider (one path: no
+/// store-time offer).
 #[inline]
 pub(crate) fn satb_log_value(bits: u64) {
-    if bits == 0 || super::super::barrier_store::barrier_scalar_child_skips(bits) {
+    if bits == 0
+        || (super::super::barrier_store::barrier_scalar_child_skips(bits)
+            && bits & crate::value::TAG_MASK != crate::value::HANDLE_TAG)
+    {
         return;
     }
     #[cfg(test)]
