@@ -141,6 +141,7 @@ impl Held {
             | RealmOperand::Namespace(_)
             | RealmOperand::Global
             | RealmOperand::Never
+            | RealmOperand::RuntimeError
             | RealmOperand::Clone(RealmCloneOf::Any(_)) => {}
             RealmOperand::Slot(s) | RealmOperand::Spread(s) => self.slot(s),
             RealmOperand::Clone(RealmCloneOf::Slot(s)) => self.slot(s),

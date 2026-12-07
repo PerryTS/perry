@@ -71,12 +71,12 @@ pub(crate) fn worker_filename<S: WorkerSite>(s: &mut S, filename: NodeId, region
 pub(crate) fn worker_options<S: WorkerSite>(s: &mut S, o: NodeId, region: NodeId) {
     let opt = s.node("load");
     let m = s.model();
-    m.cons(o, Cons::Load { key: Key::any(), dst: opt });
+    m.cons(o, Cons::Load { key: Key::any(), dst: opt, region });
     let rc = m.reason("Worker option cloned");
     m.cons(opt, Cons::Implicit { reason: rc, proto: Protocol::Clone, region });
     let item = s.node("load");
     let m = s.model();
-    m.cons(opt, Cons::Load { key: Key::any(), dst: item });
+    m.cons(opt, Cons::Load { key: Key::any(), dst: item, region });
     let rs = m.reason("Worker argv/env value");
     m.cons(item, Cons::Implicit { reason: rs, proto: Protocol::ToPrimitive, region });
     let rb = m.reason("B3 transfer list");
@@ -243,7 +243,7 @@ pub(crate) fn worker_construct(m: &mut Model, call: CallId) {
     let mut options: Vec<NodeId> = c.args.get(1).copied().into_iter().collect();
     for &sp in &c.spread {
         let e = s.node("worker-spread-arg");
-        s.m.cons(sp, Cons::Load { key: Key::any(), dst: e });
+        s.m.cons(sp, Cons::Load { key: Key::any(), dst: e, region: c.region });
         filenames.push(e);
         options.push(e);
     }

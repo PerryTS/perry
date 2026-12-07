@@ -653,6 +653,7 @@ fn regexp_create(
                 Cons::Load {
                     key: Key::Named(wk),
                     dst: g,
+                    region: m.thrown,
                 },
             );
             // The runtime looks the method up on an object only
@@ -971,6 +972,7 @@ fn match_all(m: &mut Model, call: CallId, recv: NodeId) {
         Cons::Load {
             key: Key::Named(k),
             dst: cn,
+            region: m.thrown,
         },
     );
     // SpeciesConstructor: `constructor` undefined or a species of
@@ -984,6 +986,7 @@ fn match_all(m: &mut Model, call: CallId, recv: NodeId) {
         Cons::Load {
             key: Key::Named(sp),
             dst: sc,
+            region: m.thrown,
         },
     );
     read_prim(m, recv, "flags", "@@matchAll flags ToString");

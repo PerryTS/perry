@@ -2710,7 +2710,6 @@ pub(super) fn native_method(
     {
         return;
     }
-    let c = m.calls[call as usize].clone();
     match (native, name) {
         // `Array.prototype` taken as a value (`Object.create(Array.prototype)`,
         // a prototype given to an array): the runtime refuses to replace its
