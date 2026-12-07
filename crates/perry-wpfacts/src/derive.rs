@@ -22,8 +22,8 @@ pub(crate) use absence::chain_absent;
 use absence::{
     absent_key, array_absent, beside_prims, builtin_protos_unwritten, class_absent,
     instance_absent, json_chain_array, json_own_or_absent, json_relink_closed, key_unwritten,
-    native_arm, native_own_free, not_unit_why, object_proto_unwritten, own_data_or_absent,
-    own_data_or_absent_tok, prim_absent,
+    native_arm, native_own_free, not_unit_why, object_proto_member, object_proto_unwritten,
+    own_data_or_absent, own_data_or_absent_tok, prim_absent,
 };
 pub(crate) use callee::namespace_callee;
 use callee::{

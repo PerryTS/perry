@@ -819,6 +819,8 @@ fn elision_for(
             perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on());
         // HASOWN6: the `.call` sites proven to call `hasOwnProperty`.
         out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module);
+        // OHOP: the `o.hasOwnProperty(k)` sites proven to call the intrinsic.
+        out.has_own_methods = perry_wpfacts::has_own_methods_of(pf, module);
         debug_assert!(
             pf.sites
                 .iter()

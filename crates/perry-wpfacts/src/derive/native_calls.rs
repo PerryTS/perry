@@ -58,6 +58,41 @@ pub fn native_member_calls_of(
     out
 }
 
+/// OHOP: the `hasOwnProperty` member calls of `module` (the callee read's
+/// source offset) proven to run the realm's
+/// `Object.prototype.hasOwnProperty` with the receiver as `this`. At every
+/// copy of the site the member read is the intrinsic (`Verdict::NativeMember`:
+/// a builtin family's chain or a program object's chain ending at
+/// `%Object.prototype%`, no receiver holding the key, no write onto a
+/// builtin prototype under it), a read, no ⊤, and every receiver an object
+/// or nullish (`receiver_prims` within `NULL | UNDEF`: GetValue's
+/// RequireObjectCoercible throws for a nullish one before the arguments,
+/// 13.3.2.1 / 7.1.18; codegen keeps that test). Such a call is
+/// HasOwnProperty(ToObject(o), ToPropertyKey(k)) after the arguments. Any
+/// copy that fails removes the offset.
+pub fn has_own_methods_of(pf: &crate::ProgramFacts, module: usize) -> BTreeSet<u32> {
+    use crate::model::prim::{NULL, UNDEF};
+    let mut out = BTreeSet::new();
+    let mut refused = BTreeSet::new();
+    for s in pf
+        .sites
+        .iter()
+        .filter(|s| s.module as usize == module && s.is_call && s.key == "hasOwnProperty")
+    {
+        let proven = s.access == super::Access::Read
+            && !s.top
+            && matches!(s.verdict, crate::Verdict::NativeMember)
+            && s.receiver_prims & !(NULL | UNDEF) == 0;
+        if proven {
+            out.insert(s.byte_offset);
+        } else {
+            refused.insert(s.byte_offset);
+        }
+    }
+    out.retain(|o| !refused.contains(o));
+    out
+}
+
 /// HASOWN6: the `call` member calls of `module` (the callee read's source
 /// offset) proven to run the realm's `Object.prototype.hasOwnProperty`
 /// through the original `Function.prototype.call`. At every copy of the

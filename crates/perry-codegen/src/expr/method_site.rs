@@ -379,6 +379,97 @@ const HAS_OWN_BODY: &str = "object_prototype_has_own_property_thunk";
 /// `has_own::js_has_own_in`).
 const HAS_OWN_CALL: &str = "js_has_own_in";
 
+/// OHOP: `o.hasOwnProperty(a0, ..)` the facts prove reads the realm's
+/// `Object.prototype.hasOwnProperty` (`ElisionFacts::has_own_methods`):
+/// every receiver is an object whose chain gives that intrinsic, or nullish,
+/// at every copy of the site. `o` is evaluated first. Then the member read's
+/// own first step (13.3.2.1, GetValue 6.2.5.5, RequireObjectCoercible via
+/// ToObject 7.1.18): a nullish `o` takes the complete read of
+/// `hasOwnProperty`, which throws its TypeError before any argument runs
+/// (`wpfacts_access::emit_complete_read_throw`). That test is the
+/// operation's, not a guard: on an object the proof makes the member the
+/// fixed intrinsic, so the rest of the read is unobservable and gone. Then
+/// the arguments left to right, and hasOwnProperty with `this = o` and key
+/// `a0` (an absent one `undefined`, further arguments evaluated and
+/// ignored): `js_has_own_in`, which runs ToPropertyKey(a0) before
+/// ToObject(o) (20.1.3.2). No member lookup and no closure call.
+pub(crate) fn try_lower_proven_has_own_method(
+    ctx: &mut FnCtx<'_>,
+    callee: &perry_hir::Expr,
+    args: &[perry_hir::Expr],
+) -> anyhow::Result<Option<String>> {
+    let perry_hir::Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    if ctx.wpfacts_off
+        || property != "hasOwnProperty"
+        || !ctx.wpfacts.has_own_methods.contains(byte_offset)
+    {
+        return Ok(None);
+    }
+    crate::facts_consumed::used();
+    let mut roots = crate::rooting::open_rooted_group(1 + args.len());
+    let recv_collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
+    let recv_idx = roots.lower(ctx, object, recv_collects)?;
+    let recv_box = roots.reread(ctx, recv_idx)?;
+    emit_nullish_member_throw(ctx, &recv_box, property, *byte_offset);
+    let mut idxs = Vec::with_capacity(args.len());
+    for (i, a) in args.iter().enumerate() {
+        let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
+        idxs.push(roots.lower(ctx, a, collects)?);
+    }
+    let this_box = roots.reread(ctx, recv_idx)?;
+    let key = match idxs.first() {
+        Some(&idx) => roots.reread(ctx, idx)?,
+        None => crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    };
+    // The directory the site's probes read (`emit_site_key`).
+    let dir = crate::expr::agent_ptr::emit_agent_ptr_or(
+        ctx,
+        crate::runtime_abi::AGENT_PTR_SHAPE_DIR,
+        EMPTY_SHAPE_DIR,
+    );
+    ctx.pending_declares
+        .push((HAS_OWN_CALL.to_string(), DOUBLE, vec![PTR, DOUBLE, DOUBLE]));
+    let r = ctx.block().call(
+        DOUBLE,
+        HAS_OWN_CALL,
+        &[(PTR, &dir), (DOUBLE, &this_box), (DOUBLE, &key)],
+    );
+    roots.release(ctx);
+    Ok(Some(r))
+}
+
+/// OHOP: the member read's RequireObjectCoercible step on `recv_box`
+/// (`undefined` or `null` exactly: every other receiver of the site is a
+/// proven object): the nullish edge throws the complete read's TypeError
+/// and never returns; the current block is left on the other edge.
+fn emit_nullish_member_throw(ctx: &mut FnCtx<'_>, recv_box: &str, property: &str, offset: u32) {
+    crate::expr::calls::emit_call_location_at(ctx, offset);
+    let nullish_idx = ctx.new_block("ohop.nullish");
+    let obj_idx = ctx.new_block("ohop.obj");
+    let nullish_l = ctx.block_label(nullish_idx);
+    let obj_l = ctx.block_label(obj_idx);
+    let bits = {
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(recv_box);
+        let undef = blk.icmp_eq(I64, &bits, &crate::nanbox::TAG_UNDEFINED.to_string());
+        let null = blk.icmp_eq(I64, &bits, &crate::nanbox::TAG_NULL.to_string());
+        let nullish = blk.or(I1, &undef, &null);
+        blk.cond_br(&nullish, &nullish_l, &obj_l);
+        bits
+    };
+    ctx.current_block = nullish_idx;
+    crate::expr::wpfacts_access::emit_complete_read_throw(ctx, &bits, property);
+    ctx.current_block = obj_idx;
+}
+
 /// HASOWN6: `X.call(a0, a1, ..)` the facts prove calls the realm's
 /// `Object.prototype.hasOwnProperty` through the intrinsic
 /// `Function.prototype.call` (`ElisionFacts::has_own_calls`): X is exactly

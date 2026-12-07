@@ -25,6 +25,13 @@ pub(crate) fn object_proto_lacks(name: &str) -> bool {
     members::member(members::Family::Object, name).is_none()
 }
 
+/// OHOP: `%Object.prototype%`'s intrinsic description holds `name` as a
+/// method (`hasOwnProperty`, `toString`, ...; `constructor` and the
+/// `__proto__` accessor are none): `derive::object_proto_member`.
+pub(crate) fn object_proto_method(name: &str) -> bool {
+    members::object_proto_methods().any(|k| k == name)
+}
+
 /// `%Array.prototype%`'s intrinsic description lacks `name`, and so does
 /// `%Object.prototype%`'s, which follows it on an array's chain
 /// (`derive::array_absent`).

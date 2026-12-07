@@ -188,6 +188,9 @@ pub(in crate::derive) fn judge(
     // (`native_arm`), and call receivers whose chain lacks the key (the
     // TypeError arm of calling `undefined`).
     let (mut native_arms, mut throw_arms) = (0usize, 0usize);
+    // OHOP: call receivers that read `%Object.prototype%`'s intrinsic
+    // method (`object_proto_member`), counted in `native_arms` too.
+    let mut objproto_arms = 0usize;
     // PROXY3: receivers that are modeled Proxy objects (`Verdict::ProxyTrap`).
     let mut traps = 0usize;
     for &t in toks {
@@ -327,6 +330,14 @@ pub(in crate::derive) fn judge(
                         // appear (the `absent_key` walk: own field node, computed stores,
                         // accessors, the chain): GetValue gives `undefined`, Call
                         // throws (7.3.14): the receiver's TypeError arm.
+                        // OHOP: no program holder on the chain, which ends
+                        // at `%Object.prototype%` holding the key as its
+                        // intrinsic method (`object_proto_member`): GetValue
+                        // reads the realm's method (10.1.8.1).
+                        Err(_) if object_proto_member(m, tf, t, key, s.key) => {
+                            native_arms += 1;
+                            objproto_arms += 1;
+                        }
                         Err(_) if instance_absent(m, tf, t, key, s.key) => throw_arms += 1,
                         // R9READ11: a key the instance gains by a store that
                         // may not run (a conditional store in a method, a
@@ -739,6 +750,21 @@ pub(in crate::derive) fn judge(
     let mut targets = FxHashMap::default();
     let verdict = match verdict {
         Some(v) => v,
+        // OHOP: every object receiver is a program object whose [[Get]]
+        // reads `%Object.prototype%`'s intrinsic method, and nothing else
+        // flows (no throw arm, no other callee, no primitive but a nullish
+        // one, whose RequireObjectCoercible TypeError is the read's own
+        // first step, 13.3.2.1 / 7.1.18, as `nullish_arms` beside a
+        // family): the intrinsic member of the Object family.
+        None if s.is_call
+            && objproto_arms > 0
+            && objproto_arms == native_arms
+            && throw_arms == 0
+            && callee.is_empty()
+            && prim & !(crate::model::prim::NULL | crate::model::prim::UNDEF) == 0 =>
+        {
+            Verdict::NativeMember
+        }
         // R9READ6: a call where some receiver runs its family's intrinsic
         // or throws: the bodies the others reach must still be a closed
         // set; the site stays generic (no `method_calls` target).
