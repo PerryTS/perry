@@ -305,9 +305,11 @@ fn trim_impl(s: *const StringHeader, trim_start: bool, trim_end: bool) -> *mut S
     let removed_units =
         compute_utf16_len_wtf8(&bytes[..start]) + compute_utf16_len_wtf8(&bytes[end..]);
     let utf16_len = unsafe { (*s).utf16_len }.saturating_sub(removed_units);
-    // Preserve the WTF-8 flag: trimming only removes well-formed whitespace, so
-    // any lone surrogate in the source survives into the result.
-    let flags = unsafe { (*s).flags } & STRING_FLAG_HAS_LONE_SURROGATES;
+    // Trimming only removes whole whitespace code points, so the cuts are on
+    // code point boundaries: the retained run keeps the source's encoding
+    // proof, and any lone surrogate in the source survives into the result.
+    let flags =
+        unsafe { (*s).flags } & (STRING_FLAG_WTF8_VALIDATED | STRING_FLAG_HAS_LONE_SURROGATES);
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_string_ptr(s);
     // string_copy_range re-reads its rooted source AFTER allocating. Never

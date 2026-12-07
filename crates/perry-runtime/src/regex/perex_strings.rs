@@ -5,7 +5,7 @@ use super::perex_memory::StorageError;
 use super::perex_owner::{GcProgram, HeapSubject, OwnerError};
 use super::perex_runtime::EngineError;
 use crate::gc::RuntimeHandleScope;
-use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES};
+use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED};
 use perex::binding::{BoundProgram, BoundSubject};
 use perex::executor::ExecError;
 use perex::input::Position;
@@ -202,10 +202,10 @@ fn copy_ascii_span(
     let scope = RuntimeHandleScope::new();
     let capacity = units as u32;
     let (output, _) = crate::string::string_storage_alloc(capacity);
-    // The header publishes an empty prefix until the copy below completes. No
-    // GC occurs before the root.
+    // The header publishes an empty (proven) prefix until the copy below
+    // completes. No GC occurs before the root.
     unsafe {
-        crate::string::init_string_header(output, 0, 0, capacity, 0, 0);
+        crate::string::init_string_header(output, 0, 0, capacity, 0, STRING_FLAG_WTF8_VALIDATED);
     }
     let output = scope.root_string_ptr(output);
     output.with_mut_ptr::<StringHeader, _>(|header| {
@@ -227,8 +227,16 @@ fn copy_ascii_span(
                     // GC_STORE_AUDIT(POINTER_FREE): ASCII payload bytes of a string under construction.
                     slot.write(byte);
                 }
+                // Every byte of an ASCII subject is ASCII: the proof is free.
                 unsafe {
-                    crate::string::init_string_header(header, capacity, capacity, capacity, 0, 0);
+                    crate::string::init_string_header(
+                        header,
+                        capacity,
+                        capacity,
+                        capacity,
+                        0,
+                        STRING_FLAG_WTF8_VALIDATED,
+                    );
                 }
                 Ok::<(), EngineError>(())
             })
@@ -471,9 +479,10 @@ pub(super) fn copy_units(
     let capacity = measured.bytes as u32;
     let (output, _) = crate::string::string_storage_alloc(capacity);
     // Unwritten capacity remains uninitialized. The header publishes an empty
-    // prefix until complete points have been written. No GC occurs before root.
+    // (proven) prefix until complete points have been written. No GC occurs
+    // before root.
     unsafe {
-        crate::string::init_string_header(output, 0, 0, capacity, 0, 0);
+        crate::string::init_string_header(output, 0, 0, capacity, 0, STRING_FLAG_WTF8_VALIDATED);
     }
     let output = scope.root_string_ptr(output);
     let mut encoded = Encoder::default();
@@ -507,6 +516,9 @@ pub(super) fn copy_units(
                     .map(|()| ReadProgress::Complete),
                 other => other,
             };
+            // The encoder writes canonical WTF-8 (a high surrogate followed by
+            // a low one is always joined), so the written prefix carries the
+            // encoding proof; `flags` adds only the lone-surrogate bit.
             unsafe {
                 crate::string::init_string_header(
                     header,
@@ -514,7 +526,7 @@ pub(super) fn copy_units(
                     encoded.bytes as u32,
                     capacity,
                     0,
-                    encoded.flags,
+                    STRING_FLAG_WTF8_VALIDATED | encoded.flags,
                 );
             }
             progress

@@ -16,7 +16,8 @@ fn subject<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> BoundSubject<Heap
 // Independent standard-library UTF-16 decoder for expected result strings.
 fn expected_wtf8(units: &[u16]) -> (Vec<u8>, u32) {
     let mut bytes = Vec::new();
-    let mut flags = 0;
+    // The encoder writes canonical WTF-8: every capture carries the proof.
+    let mut flags = crate::string::STRING_FLAG_WTF8_VALIDATED;
     for point in char::decode_utf16(units.iter().copied()) {
         match point {
             Ok(ch) => bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()),
@@ -122,7 +123,8 @@ fn live_output(capacity: usize) -> Option<usize> {
         );
         let input = perex::input::Input::wtf8(bytes).unwrap();
         assert_eq!(input.len_utf16(), (*string).utf16_len as usize);
-        assert_eq!((*string).flags, 0);
+        // A published prefix is canonical WTF-8 and carries the proof.
+        assert_eq!((*string).flags, crate::string::STRING_FLAG_WTF8_VALIDATED);
         found = Some(address);
     });
     found
