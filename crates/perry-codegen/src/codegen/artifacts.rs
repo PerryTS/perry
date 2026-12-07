@@ -491,6 +491,12 @@ pub(super) fn emit_module_artifacts(
         opts.is_entry_module,
         hir.has_top_level_await,
         cross_module.program_has_tla,
+        super::entry::is_native_worker_image(
+            llmod,
+            hir,
+            opts.is_entry_module,
+            opts.non_entry_module_prefixes.is_empty(),
+        ),
         &cross_module.module_deferred_readiness,
     );
     let mut namespace_key_globals: Vec<(String, usize)> = Vec::new();
