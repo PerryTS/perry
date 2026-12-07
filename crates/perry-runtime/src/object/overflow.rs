@@ -1254,10 +1254,26 @@ pub(crate) mod home;
 /// skipped here, like keyless prefix slots. Answers the
 /// number of inline slots the table's slot references reach (at least the
 /// fixed prefix): the clone must copy that many inline slots.
+///
+/// A summary with neither `TABLE_KEY_HIDDEN` nor a per-key attribute bit
+/// answers without the scan (DYNKEYS R1): every key was written by the plain
+/// append, whose admission refuses non-strings and every hidden name (each
+/// other key writer, the general insert, a table born from a non-empty
+/// layout and `spread::table_born`, ORs `TABLE_KEY_HIDDEN`); every attribute
+/// write ORs its entry's summary, so each entry's attributes have a zero
+/// summary (a plain data entry, cloned as it is); and a keyed slot reference
+/// is written only after the general insert, so the slot references are the
+/// keyless prefix and reach `fixed_prefix`.
 #[inline(always)]
 pub(crate) unsafe fn plain_enumerable_strings(t: *const Table) -> Option<u32> {
     if (*t).index_capacity != (*t).capacity * 2 {
         return None;
+    }
+    if (*t).summary
+        & (super::key_attrs::TABLE_KEY_HIDDEN | u32::from(super::key_attrs::SUMMARY_KEY_BITS))
+        == 0
+    {
+        return Some((*t).fixed_prefix);
     }
     let mut reach = (*t).fixed_prefix;
     for i in 0..(*t).length {
