@@ -1497,6 +1497,7 @@ pub extern "C" fn js_closure_set_capture_bits(
     }
     unsafe {
         let captures_ptr = closure_capture_slots_mut(closure);
+        crate::gc::satb_pre_store(captures_ptr.add(index as usize) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): closure bits capture write is immediately recorded via note_closure_capture_slot.
         *captures_ptr.add(index as usize) = value_bits;
         note_closure_capture_slot(closure, index as usize, value_bits);

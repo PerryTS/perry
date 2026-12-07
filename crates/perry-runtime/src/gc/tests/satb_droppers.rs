@@ -91,6 +91,63 @@ unsafe fn cut_set_clear(h: usize, _x: u64) {
     crate::set::js_set_clear(h as *mut crate::set::SetHeader);
 }
 
+unsafe fn delete_key(name: &str) -> *const crate::StringHeader {
+    crate::string::intern_ascii_literal(name.as_bytes()) as *const _
+}
+/// A real shaped old object `{ sdel_a: x, sdel_b: 42 }`.
+unsafe fn make_shaped(x: u64) -> usize {
+    let _no_move = GcSuppressScope::new();
+    let header_size = std::mem::size_of::<crate::object::ObjectHeader>();
+    let obj = crate::arena::arena_alloc_gc_old(header_size + 2 * 8, 8, GC_TYPE_OBJECT)
+        as *mut crate::object::ObjectHeader;
+    (*obj).class_id = 0;
+    (*obj).parent_class_id = 0;
+    (*obj).meta = std::ptr::null_mut();
+    let fields = (obj as *mut u8).add(header_size) as *mut u64;
+    for i in 0..2 {
+        // GC_STORE_AUDIT(INIT): fresh unpublished storage, pointer-free.
+        std::ptr::write(fields.add(i), crate::value::TAG_UNDEFINED);
+    }
+    crate::gc::layout_init_pointer_free(obj as *mut u8);
+    crate::object::shapes::birth_publish_object_shape(obj, 2);
+    crate::object::js_object_set_field_by_name(obj, delete_key("sdel_a") as *mut _, f64::from_bits(x));
+    crate::object::js_object_set_field_by_name(obj, delete_key("sdel_b") as *mut _, f64::from_bits(NUMBER));
+    assert!(!crate::arena::pointer_in_nursery(obj as usize), "premise: old");
+    obj as usize
+}
+unsafe fn cut_property_delete(h: usize, _x: u64) {
+    assert_eq!(
+        crate::object::js_object_delete_field(h as *mut _, delete_key("sdel_a")),
+        1
+    );
+}
+thread_local! {
+    /// The live WeakMap key of the current fixture (rooted for its run).
+    static WEAK_KEY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+unsafe fn make_weakmap(x: u64) -> usize {
+    let (k, _) = alloc_old_test_object(0);
+    let k = ptr_bits(k as usize);
+    js_gc_register_global_root(Box::into_raw(Box::new(k)) as i64);
+    WEAK_KEY.with(|c| c.set(k));
+    let map = crate::weakref::js_weakmap_new();
+    let map_bits = ptr_bits(map as usize);
+    let _ = crate::weakref::js_weakmap_set(f64::from_bits(map_bits), f64::from_bits(k), f64::from_bits(x));
+    map as usize
+}
+unsafe fn cut_weakmap_delete(h: usize, _x: u64) {
+    let k = WEAK_KEY.with(std::cell::Cell::get);
+    let _ = crate::weakref::js_weakmap_delete(f64::from_bits(ptr_bits(h)), f64::from_bits(k));
+}
+unsafe fn cut_weakmap_replace(h: usize, _x: u64) {
+    let k = WEAK_KEY.with(std::cell::Cell::get);
+    let _ = crate::weakref::js_weakmap_set(
+        f64::from_bits(ptr_bits(h)),
+        f64::from_bits(k),
+        f64::from_bits(NUMBER),
+    );
+}
+
 const DROPPERS: &[Dropper] = &[
     Dropper { name: "array pop", make: make_array_last, cut: cut_pop },
     Dropper { name: "array length = 1", make: make_array_last, cut: cut_length },
@@ -101,6 +158,9 @@ const DROPPERS: &[Dropper] = &[
     Dropper { name: "Map clear", make: make_map, cut: cut_map_clear },
     Dropper { name: "Set delete", make: make_set, cut: cut_set_delete },
     Dropper { name: "Set clear", make: make_set, cut: cut_set_clear },
+    Dropper { name: "property delete", make: make_shaped, cut: cut_property_delete },
+    Dropper { name: "WeakMap delete", make: make_weakmap, cut: cut_weakmap_delete },
+    Dropper { name: "WeakMap value replace", make: make_weakmap, cut: cut_weakmap_replace },
 ];
 
 /// (x kept, verifier missing edges) for one dropper.

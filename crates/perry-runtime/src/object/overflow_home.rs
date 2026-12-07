@@ -411,6 +411,7 @@ pub(crate) unsafe fn install_in<const META: bool>(
     meta: *mut ObjectMeta,
     t: *mut Table,
 ) {
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).overflow) as *const u64);
     (*meta).overflow = t as usize as u64;
     // The slot owner is the live metadata record, whose generation can
     // differ from the receiver's after a collection. Its header decides
@@ -562,6 +563,7 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
             attrs,
         );
     } else {
+        crate::gc::satb_pre_store(value_at(t, slot) as *const u64);
         *value_at(t, slot) = val.get_nanbox_f64().to_bits();
         *attrs_at(t, slot) = attrs as u64;
     }
@@ -690,6 +692,7 @@ pub(crate) unsafe fn set_entry_attrs_in<const META: bool>(
     if *word & SLOT_REF != 0 && attrs & crate::object::key_attrs::ENTRY_ACCESSOR != 0 {
         let value = Home::<META>::take_fixed(owner, *value_at(t, i) as u32);
         *word &= !SLOT_REF;
+        crate::gc::satb_pre_store(value_at(t, i) as *const u64);
         *value_at(t, i) = value;
         crate::gc::runtime_write_barrier_slot(t as usize, value_at(t, i) as usize, value);
     }
@@ -793,6 +796,7 @@ pub(crate) unsafe fn store_index_in<const META: bool>(owner: usize, slot: u32, v
     if *attrs_at(t, slot) & SLOT_REF != 0 {
         Home::<META>::write_fixed(owner, *value_at(t, slot) as u32, value);
     } else {
+        crate::gc::satb_pre_store(value_at(t, slot) as *const u64);
         *value_at(t, slot) = value;
         crate::gc::runtime_write_barrier_slot(t as usize, value_at(t, slot) as usize, value);
     }

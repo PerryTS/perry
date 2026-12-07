@@ -512,6 +512,7 @@ fn install_state_view(stream: f64, kind: usize, property: crate::runtime_state_k
     let owner = stream.get_nanbox_u64();
     // The existing MetaOnly visitor traces every pointer-tagged native_state.
     unsafe {
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
         (*meta).native_state = owner;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

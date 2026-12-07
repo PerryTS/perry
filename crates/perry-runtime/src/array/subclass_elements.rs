@@ -121,6 +121,7 @@ pub(crate) unsafe fn set_elements_head(obj: *mut ObjectHeader, elements: *mut Ar
     // A1_UNPROVEN: record-first: layout word of the Array-subclass instance (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     debug_assert!(!meta.is_null());
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).elements) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): meta-record child edge, stored exactly as
     // `reserve_object_spill` stores `spill`.
     (*meta).elements = elements as u64;

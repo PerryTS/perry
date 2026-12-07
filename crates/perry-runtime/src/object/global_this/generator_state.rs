@@ -929,6 +929,7 @@ pub unsafe extern "C" fn js_generator_set_slot(
         );
     }
     let slot = state.add(1).cast::<u64>().add(index as usize);
+    crate::gc::satb_pre_store(slot as *const u64);
     // GC_STORE_AUDIT(BARRIERED): exact fixed-frame destination below.
     slot.write(bits);
     crate::gc::runtime_write_barrier_slot(state as usize, slot as usize, bits);

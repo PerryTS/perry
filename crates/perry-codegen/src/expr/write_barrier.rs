@@ -1180,7 +1180,8 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
         && crate::codegen::write_barriers_enabled()
         && !(static_child() && super::literal_strings::enabled());
     if !string_addref_needed && !write_barrier_emitted {
-        // GC_STORE_AUDIT(BARRIERED): no barrier is emitted for this store at all.
+        // GC_STORE_AUDIT(POINTER_FREE): the value carries no heap pointer (its numeric
+        // arm, if owed, ran before), or barriers are compiled out; no barrier here.
         ctx.block().store(DOUBLE, value_double, slot_ptr);
         return None;
     }

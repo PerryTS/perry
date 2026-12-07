@@ -106,6 +106,7 @@ fn register_boxed_primitive_payload(obj: *mut crate::object::ObjectHeader, paylo
             crate::meta_obj_runtime_born!(obj),
             crate::object::MetaReason::BoxedPrimitive,
         );
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).boxed_primitive) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): private metadata child slot + exact barrier.
         (*meta).boxed_primitive = payload.to_bits();
         crate::gc::runtime_write_barrier_slot(

@@ -1119,20 +1119,19 @@ pub(crate) fn begin_store(
     blk.cond_br(&hole, &miss_label, &hit_label);
 
     ctx.current_block = hit_idx;
-    // GC_STORE_AUDIT(BARRIERED): the bookkeeping below classifies the stored
-    // bits exactly as the store site's hit does.
+    let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &biased);
+    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+        ctx,
+        &handle,
+        &slot_ptr,
+        value_double,
+        value_bits,
+        "l2s",
+        value_is_scalar,
+    );
+    // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
+    // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);
-    if !value_is_scalar {
-        let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &biased);
-        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-            ctx,
-            &handle,
-            &slot_ptr,
-            value_double,
-            value_bits,
-            "l2s",
-        );
-    }
     let hit_end = ctx.block_label(ctx.current_block);
     ctx.block().br(&merge_label);
     ctx.current_block = miss_idx;
@@ -1665,20 +1664,19 @@ pub(crate) fn begin_family_init_store(
     blk.br(&hit_label);
 
     ctx.current_block = hit_idx;
-    // GC_STORE_AUDIT(BARRIERED): the bookkeeping below classifies the stored
-    // bits exactly as the store site's hit does.
+    let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
+    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+        ctx,
+        &handle,
+        &slot_ptr,
+        value_double,
+        value_bits,
+        "l2i",
+        value_is_scalar,
+    );
+    // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
+    // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);
-    if !value_is_scalar {
-        let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
-        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-            ctx,
-            &handle,
-            &slot_ptr,
-            value_double,
-            value_bits,
-            "l2i",
-        );
-    }
     let hit_end = ctx.block_label(ctx.current_block);
     let merge_label = ctx.block_label(merge_idx);
     ctx.block().br(&merge_label);

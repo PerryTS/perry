@@ -140,6 +140,7 @@ pub(crate) unsafe fn bag_ensure(addr: usize) -> *mut ObjectHeader {
 
 unsafe fn attach_bag(cell: *mut BufferHeader, obj: *mut ObjectHeader) -> *mut ObjectHeader {
     let addr = cell as usize;
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).link) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): the sole raw-pointer child edge of a byte cell.
     (*cell).link = obj as usize;
     crate::gc::runtime_write_barrier_slot(

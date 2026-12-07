@@ -237,6 +237,7 @@ pub(crate) unsafe fn mark_exotic_read_receiver(obj: usize) {
                 crate::object::shapes::object_shape_stamp(object),
             );
             if word != 0 {
+                crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
                 (*meta).prototype = word;
                 // GC_STORE_AUDIT(BARRIERED): meta-record prototype slot store
                 // (parent = the meta record), as in the prototype funnel.
@@ -426,6 +427,7 @@ unsafe fn keep_prototype_in_record(
     // to keep. A property holder's record slot is its owner's [[Prototype]]
     // (`prototype_chain::object_static_prototype`), never the bag's own null.
     if word != 0 && word != crate::value::TAG_NULL {
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
         (*meta).prototype = word;
         // GC_STORE_AUDIT(BARRIERED): meta-record prototype slot store (parent
         // = the meta record), as in the prototype funnel.

@@ -1921,6 +1921,7 @@ unsafe fn probe_set_table_barrier(
     address: *mut u64,
     bits: u64,
 ) -> i32 {
+    crate::gc::satb_pre_store(address as *const u64);
     // GC_STORE_AUDIT(BARRIERED): the table owns this value word.
     *address = bits;
     crate::gc::runtime_write_barrier_slot(t as usize, address as usize, bits);

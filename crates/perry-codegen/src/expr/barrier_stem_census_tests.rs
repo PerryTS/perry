@@ -87,11 +87,13 @@ pub(super) enum StemKind {
     /// value-gated bookkeeping (`<stem>.gc_bookkeeping`) containing the
     /// generation-gated barrier.
     PointerTestedStore,
-    /// `put_value_store_ic::emit_static_store_ic_bookkeeping`: unconditional
-    /// store, then value-gated (`<stem>.gc_bookkeeping`) ONE call of
+    /// `put_value_store_ic::emit_static_store_ic_bookkeeping`: value-gated
+    /// (`<stem>.gc_bookkeeping`, plus the `satb_numeric`/`satb_scalar` marking
+    /// arm) ONE call of
     /// `js_slot_store_obligations`, whose runtime body owns the string alias
     /// demotion, the parent-generation gate and the barrier (the runtime's
-    /// `slot_store_obligations` tests pin that body).
+    /// `slot_store_obligations` tests pin that body), then the unconditional
+    /// store (GCCONC slice 3: the call logs the word the store drops).
     ObligationsCall,
 }
 
@@ -260,33 +262,6 @@ fn predecessors(ir: &str, label: &str) -> Vec<String> {
         }
     }
     preds
-}
-
-/// Is the slot store UNCONDITIONAL with respect to the value gate into
-/// `gate_label`? The store must sit in the gate's own block (`pred_body`) or
-/// in a block every path to it runs first: its chain of UNIQUE predecessors.
-/// A store that some path into the gate block can bypass is a dropped write.
-fn store_dominates_gate(ir: &str, gate_label: &str, pred_body: &str) -> bool {
-    let has_store = |body: &str| body.lines().any(|l| l.trim().starts_with("store double"));
-    if has_store(pred_body) {
-        return true;
-    }
-    let preds = predecessors(ir, gate_label);
-    let [gate_block] = preds.as_slice() else {
-        return false;
-    };
-    let mut block = gate_block.clone();
-    for _ in 0..3 {
-        let up = predecessors(ir, &block);
-        let [only] = up.as_slice() else {
-            return false;
-        };
-        if block_body_exact(ir, only).is_some_and(|b| has_store(&b)) {
-            return true;
-        }
-        block = only.clone();
-    }
-    false
 }
 
 /// Body of the block whose label is exactly `label`.
@@ -549,6 +524,133 @@ fn verify_numeric_arms(
     }    Ok(())
 }
 
+/// GCCONC slice 3: an ObligationsCall stem makes its one obligations call
+/// BEFORE the slot store (the runtime entry logs the word the slot holds).
+/// Every `<stem>.gc_bookkeeping.<n>` makes the call, and every edge into it is
+/// one of:
+/// - the live value test, whose false edge goes to `<stem>.satb_numeric.<m>`;
+/// - a marking arm, `<stem>.satb_numeric.<m>` (the value test's non-pointer
+///   edge) or `<stem>.satb_scalar.<m>` (a value proven scalar: the arm
+///   alone), branching on `@PERRY_GC_SATB_MARKING != 0`.
+/// A bookkeeping block entered from a `satb_numeric` arm must also be entered
+/// by the value test (a bypassed value test leaves the arm alone). The slot
+/// store sits in the block the call returns to, which every path reaches, and
+/// in no block that branches into the bookkeeping.
+fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
+    let book = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping."));
+    if book.is_empty() {
+        return Err(format!(
+            "no `{stem}.gc_bookkeeping.<n>` block anywhere in the emitted IR — the \
+             obligations call was deleted, or the probe no longer reaches the tier"
+        ));
+    }
+    // Every marking arm tests the byte and enters a bookkeeping block: an arm
+    // bypassed straight to the store drops the log for every number.
+    for prefix in ["satb_numeric.", "satb_scalar."] {
+        for arm in all_numbered_labels(ir, &format!("{stem}.{prefix}")) {
+            let term = terminator_of(ir, &arm).unwrap_or_default();
+            let into = operand(&term, 1).unwrap_or_default();
+            if !term.starts_with("br i1 ")
+                || !label_matches(into.trim_start_matches('%'), &format!("{stem}.gc_bookkeeping."))
+            {
+                return Err(format!(
+                    "{stem}: the marking arm %{arm} must branch into the obligations, got `{term}`"
+                ));
+            }
+            let cond = live_branch_condition(&term)?;
+            let body = block_body_exact(ir, &arm).unwrap_or_default();
+            check_marking_predicate(&body, &cond)
+                .map_err(|e| format!("{stem} marking arm %{arm}: {e}"))?;
+        }
+    }
+    for label in &book {
+        let body =
+            block_body_exact(ir, label).ok_or_else(|| format!("{stem}: block %{label} has no body"))?;
+        let Some(call) = body.lines().map(str::trim).find(|l| l.contains(OBLIGATIONS_CALL)) else {
+            return Err(format!(
+                "{stem}: block %{label} no longer makes `{OBLIGATIONS_CALL}…)` — the \
+                 obligations were deleted or moved out of their gated block:\n{body}"
+            ));
+        };
+        let slot = operand(call, 1)
+            .and_then(|addr| def_of(&body, &addr).and_then(|d| operand(d, 0)))
+            .ok_or_else(|| format!("{stem}: cannot read the slot pointer of `{call}`"))?;
+        let stores_slot = |b: &str| {
+            b.lines().map(str::trim).any(|l| {
+                l.starts_with("store double")
+                    && l.rsplit("ptr ").next().map(str::trim) == Some(slot.as_str())
+            })
+        };
+        let term = terminator_of(ir, label).unwrap_or_default();
+        let done = operand(&term, 0).unwrap_or_default();
+        let done = done.trim_start_matches('%');
+        if !term.starts_with("br label ")
+            || !block_body_exact(ir, done).is_some_and(|b| stores_slot(&b))
+        {
+            return Err(format!(
+                "{stem}: the slot store must follow the obligations, unconditionally, \
+                 in the block %{label} returns to (`{term}`)"
+            ));
+        }
+        let preds = predecessors(ir, label);
+        let mut value_gate = false;
+        let mut numeric_arm = false;
+        for pred in &preds {
+            let pred_body = block_body_exact(ir, pred).unwrap_or_default();
+            if stores_slot(&pred_body) {
+                return Err(format!(
+                    "{stem}: %{pred} writes the slot before the obligations gate: \
+                     the SATB log would read the new word"
+                ));
+            }
+            let branch = terminator_of(ir, pred).unwrap_or_default();
+            let cond = live_branch_condition(&branch)
+                .map_err(|e| format!("{stem} gate into {label}: {e}"))?;
+            if label_matches(pred, &format!("{stem}.satb_numeric."))
+                || label_matches(pred, &format!("{stem}.satb_scalar."))
+            {
+                check_marking_predicate(&pred_body, &cond)
+                    .map_err(|e| format!("{stem} marking arm %{pred}: {e}"))?;
+                numeric_arm |= label_matches(pred, &format!("{stem}.satb_numeric."));
+                continue;
+            }
+            check_value_predicate(&pred_body, &cond)
+                .map_err(|e| format!("{stem} gate into {label}: {e}"))?;
+            let skip = operand(&branch, 2).unwrap_or_default();
+            if !label_matches(skip.trim_start_matches('%'), &format!("{stem}.satb_numeric.")) {
+                return Err(format!(
+                    "{stem}: the value gate into %{label} must send a non-pointer to \
+                     the marking arm, not past it: `{branch}`"
+                ));
+            }
+            value_gate = true;
+        }
+        if preds.is_empty() {
+            return Err(format!("{stem}: nothing branches into %{label} — dead IR"));
+        }
+        if numeric_arm && !value_gate {
+            return Err(format!(
+                "{stem}: %{label} is entered from a `satb_numeric` arm but by no value \
+                 test — the value gate was bypassed"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `cond` is `icmp ne i8 %flag, 0` over a load of `@PERRY_GC_SATB_MARKING`.
+fn check_marking_predicate(body: &str, cond: &str) -> Result<(), String> {
+    let def = def_of(body, cond).unwrap_or_default();
+    let flag = operand(def, 0).unwrap_or_default();
+    if def.starts_with("icmp ne i8")
+        && def_of(body, &flag).is_some_and(|d| d.contains("@PERRY_GC_SATB_MARKING"))
+    {
+        Ok(())
+    } else {
+        Err(format!("must branch on `@PERRY_GC_SATB_MARKING != 0`, got `{def}`"))
+    }
+}
+
 /// GCCONC slice 3: stems whose store fills a slot that held nothing the
 /// snapshot reaches (a fresh object's field, the slot at the array's length).
 /// Every other value-and-generation stem is an overwrite: numeric arm
@@ -590,27 +692,7 @@ fn function_bodies(ir: &str) -> impl Iterator<Item = &str> {
 
 fn verify_stem_function(ir: &str, stem: &str, kind: StemKind) -> Result<(), String> {
     if kind == StemKind::ObligationsCall {
-        let book = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping."));
-        if book.is_empty() {
-            return Err(format!(
-                "no `{stem}.gc_bookkeeping.<n>` block anywhere in the emitted IR — the              obligations call was deleted, or the probe no longer reaches the tier"
-            ));
-        }
-        for label in &book {
-            let pred_body = verify_gate_instance(
-                ir,
-                stem,
-                label,
-                check_value_predicate,
-                Some(OBLIGATIONS_CALL),
-            )?;
-            if !store_dominates_gate(ir, label, &pred_body) {
-                return Err(format!(
-                    "{stem}: the slot store must stay UNCONDITIONAL, in the block                      that branches into %{label} — a guard that also skips the                      store is a dropped write:\n{pred_body}"
-                ));
-            }
-        }
-        return Ok(());
+        return verify_obligations_function(ir, stem);
     }
     let barrier_labels = all_numbered_labels(ir, &format!("{stem}.barrier."));
     if barrier_labels.is_empty() {
@@ -1811,6 +1893,44 @@ fn sabotage_storing_before_the_barrier_goes_red_for_every_overwrite_stem() {
         }
     }
     assert!(checked >= 5, "only {checked} overwrite gates sabotaged");
+    // The ObligationsCall stems: the store moved from the bookkeeping's
+    // continuation into the block holding the value test.
+    let mut obligations = 0;
+    for &(stem, kind) in VERIFIED_BARRIER_STEMS {
+        if kind != StemKind::ObligationsCall {
+            continue;
+        }
+        let ir = probe_ir(stem);
+        verify_stem_ir(&ir, stem, kind).expect("pristine IR must verify first");
+        for function in function_bodies(&ir) {
+            for label in all_numbered_labels(function, &format!("{stem}.gc_bookkeeping.")) {
+                let Some((branch, _)) = branch_into_exact(function, &label) else {
+                    continue;
+                };
+                let term = terminator_of(function, &label).unwrap();
+                let done = operand(&term, 0).unwrap();
+                let Some(store) = block_body_exact(function, done.trim_start_matches('%'))
+                    .unwrap()
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| l.starts_with("store double"))
+                    .map(str::to_string)
+                else {
+                    continue;
+                };
+                let without = function.replacen(&format!("  {store}\n"), "", 1);
+                let moved = without.replacen(&branch, &format!("{store}\n  {branch}"), 1);
+                let doctored = ir.replacen(function, &moved, 1);
+                let doctored = assert_changed(&ir, &doctored, "store before obligations");
+                assert!(
+                    verify_stem_ir(&doctored, stem, kind).is_err(),
+                    "stem {stem:?}: a store moved ahead of the obligations must be caught"
+                );
+                obligations += 1;
+            }
+        }
+    }
+    assert!(obligations >= 3, "only {obligations} obligations gates sabotaged");
 }
 
 /// Repeated block labels AND SSA registers across function copies must never

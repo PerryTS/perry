@@ -29,7 +29,7 @@
 
 use crate::types::{DOUBLE, I32, I64, PTR};
 
-use super::write_barrier::emit_may_carry_heap_pointer_check;
+use super::write_barrier::{emit_may_carry_heap_pointer_check, emit_satb_marking_check};
 use super::FnCtx;
 
 /// Emit the static-key store. `obj_box` is the receiver RE-READ after the
@@ -125,13 +125,22 @@ fn emit_static_store_ic_site(
     )
 }
 
-/// The GC obligations after an object slot store. Plain doubles and scalar
-/// tags need no bookkeeping; a value that may carry a heap pointer (the
-/// `emit_may_carry_heap_pointer_check` superset of the runtime's own test)
-/// takes ONE out-of-line call, `js_slot_store_obligations` (string alias
-/// demotion, then the write barrier behind its parent gate, a GC leaf).
-/// Object layout is a ShapeId fact, so no address-keyed layout note is
-/// emitted.
+/// The GC obligations of an object slot store, emitted BEFORE the store
+/// (GCCONC slice 3: the runtime entry logs the word the slot still holds, the
+/// SATB half of the barrier). On return `ctx.current_block` is
+/// `<stem>.gc_bookkeeping.done`, which every path reaches: the caller stores
+/// there, unconditionally.
+///
+/// A value that may carry a heap pointer (the `emit_may_carry_heap_pointer_check`
+/// superset of the runtime's own test) takes ONE out-of-line call,
+/// `js_slot_store_obligations` (string alias demotion, then the write barrier
+/// behind its parent gate, a GC leaf). Any other value can still drop a
+/// pointer the snapshot holds, so its arm tests the marking byte
+/// (`<stem>.satb_numeric`, the owner-approved +2 instructions while no cycle
+/// marks) into the same call. A value proven scalar at compile time
+/// (`value_is_scalar`, or an LLVM constant) has only that arm, labelled
+/// `<stem>.satb_scalar`. Object layout is a ShapeId fact, so no address-keyed
+/// layout note is emitted.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_static_store_ic_bookkeeping(
     ctx: &mut FnCtx<'_>,
@@ -140,32 +149,45 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
     value_double: &str,
     value_bits_hint: &str,
     stem: &str,
+    value_is_scalar: bool,
 ) {
-    // Callers may already skip proven scalar expressions. Here the stored
-    // value is an LLVM constant, so its bits are known exactly in the
-    // emitted SSA: a plain double or a constant tag (undefined / true /
-    // null) can never carry a pointer. Every other value is classified at
-    // run time, from its bits.
-    if constant_double_bits(value_double)
-        .or_else(|| constant_i64_bits(value_bits_hint))
-        .is_some()
-    {
+    let scalar = value_is_scalar
+        || constant_double_bits(value_double)
+            .or_else(|| constant_i64_bits(value_bits_hint))
+            .is_some();
+    let barriers = crate::codegen::write_barriers_enabled();
+    if scalar && !barriers {
         return;
     }
     let book_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping"));
     let done_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping.done"));
+    let arm_idx = barriers.then(|| {
+        let arm = if scalar { "satb_scalar" } else { "satb_numeric" };
+        ctx.new_block(&format!("{stem}.{arm}"))
+    });
     let book_label = ctx.block_label(book_idx);
     let done_label = ctx.block_label(done_idx);
+    let not_pointer_label = arm_idx.map_or(done_label.clone(), |idx| ctx.block_label(idx));
     let value_bits = ctx.block().bitcast_double_to_i64(value_double);
     {
         let blk = ctx.block();
-        let may_carry_pointer = emit_may_carry_heap_pointer_check(blk, &value_bits);
-        blk.cond_br(&may_carry_pointer, &book_label, &done_label);
+        if scalar {
+            blk.br(&not_pointer_label);
+        } else {
+            let may_carry_pointer = emit_may_carry_heap_pointer_check(blk, &value_bits);
+            blk.cond_br(&may_carry_pointer, &book_label, &not_pointer_label);
+        }
+    }
+    if let Some(arm_idx) = arm_idx {
+        ctx.current_block = arm_idx;
+        let blk = ctx.block();
+        let marking = emit_satb_marking_check(blk);
+        blk.cond_br(&marking, &book_label, &done_label);
     }
     ctx.current_block = book_idx;
     {
         let blk = ctx.block();
-        if crate::codegen::write_barriers_enabled() {
+        if barriers {
             let slot_addr = blk.ptrtoint(slot_ptr, I64);
             // The caller's layout test proved `handle` a live, non-forwarded
             // GC_TYPE_OBJECT, the helper's validated-parent contract.
