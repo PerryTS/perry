@@ -966,6 +966,7 @@ fn lower_new_impl_inner<'a>(
                         &field_addr,
                         &child_bits,
                         "ctor_prologue",
+                        crate::expr::SlotStore::Init,
                     );
                 }
             }

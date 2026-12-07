@@ -518,8 +518,11 @@ fn the_guarded_property_receiver_store_guards_on_one_word_and_follows_a_stub_col
 #[test]
 fn the_fast_arm_layout_note_is_gated_on_the_pointer_classification_and_shape_bit() {
     let ir = ir();
-    // The fast arm continues in `kind.done` once the element kind is settled.
-    let fast = block_body(&ir, "idxset.recv_prop.kind.done.").expect("kind.done block");
+    // The fast arm continues after the pre-store barrier (GCCONC slice 3:
+    // the barrier runs before the store) once the element kind is settled.
+    let fast = block_body(&ir, "idxset.recv_prop.barrier.done.")
+        .or_else(|| block_body(&ir, "idxset.recv_prop.num.barrier.done."))
+        .expect("barrier.done block");
     let reserved = fast
         .lines()
         .map(str::trim)

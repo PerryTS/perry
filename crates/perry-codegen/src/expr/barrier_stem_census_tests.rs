@@ -205,6 +205,34 @@ fn branch_into_exact(ir: &str, label: &str) -> Option<(String, String)> {
     None
 }
 
+/// EVERY `br i1` whose TRUE target is exactly `%<label>`, each with the body of
+/// its block. GCCONC slice 3 gives a barrier block two gated entries (the
+/// pointer arm and the numeric arm while a cycle marks); checking only the
+/// first lets a bypassed arm hide behind the other.
+fn branches_into_exact(ir: &str, label: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = ir;
+    while let Some((branch, body)) = branch_into_exact(rest, label) {
+        out.push((branch.clone(), body));
+        let at = rest.find(&branch).expect("branch text is in the IR") + branch.len();
+        rest = &rest[at..];
+        // Re-enter on a block boundary so `body` stays the block's own text.
+        match rest.find("\n") {
+            Some(nl) => rest = &rest[nl..],
+            None => break,
+        }
+    }
+    out
+}
+
+/// The terminator line of the block labelled exactly `label`.
+fn terminator_of(ir: &str, label: &str) -> Option<String> {
+    block_body_exact(ir, label)?
+        .lines()
+        .last()
+        .map(|l| l.trim().to_string())
+}
+
 /// Labels of every block whose terminator names `%<label>` as a successor.
 fn predecessors(ir: &str, label: &str) -> Vec<String> {
     let needle = format!("label %{label}");
@@ -402,7 +430,12 @@ fn verify_gate_instance(
     check: fn(&str, &str) -> Result<(), String>,
     require_call: Option<&str>,
 ) -> Result<String, String> {
-    let (branch, pred_body) = branch_into_exact(ir, label).ok_or_else(|| {
+    let entries = branches_into_exact(ir, label);
+    for (branch, pred_body) in entries.iter().skip(1) {
+        let cond = live_branch_condition(branch)?;
+        check(pred_body, &cond).map_err(|e| format!("{stem} gate into {label}: {e}"))?;
+    }
+    let (branch, pred_body) = entries.into_iter().next().ok_or_else(|| {
         format!(
             "{stem}: no `br i1 … label %{label}` — this gate instance is dead IR or              bypassed (an emitted block is not a reached block)"
         )
@@ -441,6 +474,110 @@ pub(super) fn verify_stem_ir(ir: &str, stem: &str, kind: StemKind) -> Result<(),
             .map_err(|e| format!("{}: {e}", function.lines().next().unwrap_or("function")))?;
     }
     Ok(())
+}
+
+/// GCCONC slice 3: every `<stem>.satb_numeric.<n>` arm tests the live marking
+/// byte into `<stem>.satb_numeric.gate.<m>`, which ends in the live generation
+/// gate into a barrier block; and when the numeric arms exist, every value
+/// gate (`value_gates`: the blocks the value test enters on a pointer) sends a
+/// non-pointer to the numeric arm, not past it. `required`: the stem is an
+/// overwrite, so each value gate must have its numeric arm.
+fn verify_numeric_arms(
+    ir: &str,
+    stem: &str,
+    barrier_labels: &[String],
+    value_gates: &[String],
+    required: bool,
+) -> Result<(), String> {
+    let is_barrier = |t: &str| barrier_labels.iter().any(|b| t == format!("%{b}"));
+    let numeric = all_numbered_labels(ir, &format!("{stem}.satb_numeric."));
+    for label in &numeric {
+        let term = terminator_of(ir, label).unwrap_or_default();
+        let gate = operand(&term, 1).unwrap_or_default();
+        if !term.starts_with("br i1 ")
+            || !label_matches(gate.trim_start_matches('%'), &format!("{stem}.satb_numeric.gate."))
+        {
+            return Err(format!(
+                "{stem}: the numeric arm %{label} must test the marking byte \
+                 into its gate, got `{term}`"
+            ));
+        }
+        let cond = live_branch_condition(&term)?;
+        let body = block_body_exact(ir, label).unwrap_or_default();
+        let def = def_of(&body, &cond).unwrap_or_default();
+        let flag = operand(def, 0).unwrap_or_default();
+        if !(def.starts_with("icmp ne i8")
+            && def_of(&body, &flag).is_some_and(|d| d.contains("@PERRY_GC_SATB_MARKING")))
+        {
+            return Err(format!(
+                "{stem}: the numeric arm %{label} must branch on \
+                 `@PERRY_GC_SATB_MARKING != 0`, got `{def}`"
+            ));
+        }
+        let gate = gate.trim_start_matches('%');
+        let gate_term = terminator_of(ir, gate).unwrap_or_default();
+        if !gate_term.starts_with("br i1 ") || !is_barrier(&operand(&gate_term, 1).unwrap_or_default()) {
+            return Err(format!(
+                "{stem}: the numeric gate %{gate} must branch into the barrier, \
+                 got `{gate_term}`"
+            ));
+        }
+        let gate_cond = live_branch_condition(&gate_term)?;
+        let gate_body = block_body_exact(ir, gate).unwrap_or_default();
+        check_generation_predicate(&gate_body, &gate_cond)
+            .map_err(|e| format!("{stem} numeric gate %{gate}: {e}"))?;
+    }
+    if required && numeric.len() != value_gates.len() {
+        return Err(format!(
+            "{stem}: {} value gate(s) but {} numeric arm(s): an overwrite must log \
+             the dropped word for a number too",
+            value_gates.len(),
+            numeric.len()
+        ));
+    }
+    if !numeric.is_empty() {
+        for label in value_gates {
+            let (branch, _) = branch_into_exact(ir, label).unwrap_or_default();
+            let skip = operand(&branch, 2).unwrap_or_default();
+            if !label_matches(skip.trim_start_matches('%'), &format!("{stem}.satb_numeric.")) {
+                return Err(format!(
+                    "{stem}: the value gate into %{label} must send a non-pointer \
+                     to the numeric arm, not past it: `{branch}`"
+                ));
+            }
+        }
+    }    Ok(())
+}
+
+/// GCCONC slice 3: stems whose store fills a slot that held nothing the
+/// snapshot reaches (a fresh object's field, the slot at the array's length).
+/// Every other value-and-generation stem is an overwrite: numeric arm
+/// required, and no store to the slot ahead of the value gate.
+fn stem_is_init_store(stem: &str) -> bool {
+    matches!(stem, "append" | "ctor_prologue")
+}
+
+/// The slot address the barrier call in block `barrier` passes (its second
+/// argument), and every `store` in `body` whose pointer is `inttoptr` of it.
+fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<String> {
+    let Some(call) = block_body_exact(function, barrier)
+        .and_then(|b| b.lines().find(|l| l.contains("call void @js_write_barrier_slot")).map(str::to_string))
+    else {
+        return Vec::new();
+    };
+    let Some(slot) = operand(&call, 1) else {
+        return Vec::new();
+    };
+    body.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("store "))
+        .filter(|l| {
+            l.rsplit("ptr ").next().map(str::trim).is_some_and(|p| {
+                def_of(function, p).is_some_and(|d| d.starts_with("inttoptr i64 ") && operand(d, 0).as_deref() == Some(slot.as_str()))
+            })
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// Function bodies include the header and stop at the closing brace. No
@@ -504,6 +641,44 @@ fn verify_stem_function(ir: &str, stem: &str, kind: StemKind) -> Result<(), Stri
             for label in &maybe {
                 verify_gate_instance(ir, stem, label, check_value_predicate, None)?;
             }
+            // GCCONC slice 3: the pointer arm by structure (a numeric arm's
+            // second entry into the barrier must not hide a bypassed one):
+            // every `barrier.maybe.<n>` ends in the live generation gate whose
+            // TRUE edge is a barrier block.
+            for label in &maybe {
+                let term = terminator_of(ir, label).unwrap_or_default();
+                let into = operand(&term, 1).unwrap_or_default();
+                if !term.starts_with("br i1 ")
+                    || !barrier_labels.iter().any(|b| into == format!("%{b}"))
+                {
+                    return Err(format!(
+                        "{stem}: the pointer arm %{label} must end in the gate into \
+                         the barrier, got `{term}`"
+                    ));
+                }
+                let cond = live_branch_condition(&term)?;
+                let body = block_body_exact(ir, label).unwrap_or_default();
+                check_generation_predicate(&body, &cond)
+                    .map_err(|e| format!("{stem} pointer arm %{label}: {e}"))?;
+            }
+            verify_numeric_arms(ir, stem, &barrier_labels, &maybe, !stem_is_init_store(stem))?;
+            if !stem_is_init_store(stem) {
+                // The barrier runs BEFORE the store (the SATB log reads the
+                // word the store drops): no store to the slot in the block
+                // that holds the value gate.
+                for label in &maybe {
+                    let (branch, pred_body) = branch_into_exact(ir, label).unwrap_or_default();
+                    let barrier = operand(&terminator_of(ir, label).unwrap_or_default(), 1)
+                        .unwrap_or_default();
+                    let early = stores_to_barrier_slot(ir, barrier.trim_start_matches('%'), &pred_body);
+                    if let Some(store) = early.first() {
+                        return Err(format!(
+                            "{stem}: `{store}` writes the slot before the barrier gate \
+                             `{branch}`: the SATB log would read the new word"
+                        ));
+                    }
+                }
+            }
         }
         StemKind::PointerTestedStore => {
             let book = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping."));
@@ -515,10 +690,50 @@ fn verify_stem_function(ir: &str, stem: &str, kind: StemKind) -> Result<(), Stri
                 ));
             }
             for label in &book {
-                let pred_body = verify_gate_instance(ir, stem, label, check_value_predicate, None)?;
-                if !store_dominates_gate(ir, label, &pred_body) {
+                verify_gate_instance(ir, stem, label, check_value_predicate, None)?;
+            }
+            // GCCONC slice 3: the barrier block has up to two gated entries,
+            // and BOTH arms are checked by structure, not by "some edge in":
+            // - the pointer arm: every `gc_bookkeeping.<n>` block ends in the
+            //   live generation gate whose TRUE edge is a barrier block;
+            // - the numeric arm: every `satb_numeric.<n>` block ends in the live
+            //   marking test into `satb_numeric.gate.<m>`, which ends in the
+            //   generation gate into a barrier block. A value gate whose false
+            //   edge skips an existing numeric arm is a dropped log.
+            let is_barrier = |t: &str| barrier_labels.iter().any(|b| t == format!("%{b}"));
+            for label in &book {
+                let term = terminator_of(ir, label).unwrap_or_default();
+                let into = operand(&term, 1).unwrap_or_default();
+                if !term.starts_with("br i1 ") || !is_barrier(&into) {
                     return Err(format!(
-                        "{stem}: the slot store must stay UNCONDITIONAL, in the block                          that branches into %{label} — a guard that also skips the                          store is a dropped write:\n{pred_body}"
+                        "{stem}: the pointer arm %{label} must end in the gate into \
+                         the barrier, got `{term}`"
+                    ));
+                }
+                let cond = live_branch_condition(&term)?;
+                let body = block_body_exact(ir, label).unwrap_or_default();
+                check_generation_predicate(&body, &cond)
+                    .map_err(|e| format!("{stem} pointer arm %{label}: {e}"))?;
+            }
+            verify_numeric_arms(ir, stem, &barrier_labels, &book, false)?;
+            // GCCONC slice 3: the barrier runs BEFORE the store (the SATB log
+            // reads the word the store drops), so the store sits in the join
+            // block every path reaches: `<stem>.gc_bookkeeping.done.<n>`. A
+            // store anywhere else is either conditional (a dropped write) or
+            // ahead of the barrier (a lost log).
+            let joins = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping.done."));
+            if joins.len() != book.len() {
+                return Err(format!(
+                    "{stem}: {} bookkeeping gate(s) but {} join block(s)",
+                    book.len(),
+                    joins.len()
+                ));
+            }
+            for join in &joins {
+                let body = block_body_exact(ir, join).unwrap_or_default();
+                if !body.lines().any(|l| l.trim().starts_with("store double")) {
+                    return Err(format!(
+                        "{stem}: the slot store must stay UNCONDITIONAL and AFTER the                          barrier, in %{join} that every path reaches:\n{body}"
                     ));
                 }
             }
@@ -1542,7 +1757,9 @@ fn sabotage_bypassing_the_gate_goes_red_for_every_stem() {
         verify_stem_ir(&ir, stem, kind).expect("pristine IR must verify first");
         for function in function_bodies(&ir) {
             for label in all_numbered_labels(function, &format!("{stem}.{}", gated_prefix(kind))) {
-                let (branch, _) = branch_into_exact(function, &label).expect("gated branch exists");
+              let entries = branches_into_exact(function, &label);
+              assert!(!entries.is_empty(), "gated branch exists");
+              for (branch, _) in entries {
                 let false_target = operand(&branch, 2).expect("branch has a false target");
                 let bypass = format!("br label {false_target}");
                 let changed_function = function.replacen(&branch, &bypass, 1);
@@ -1550,12 +1767,50 @@ fn sabotage_bypassing_the_gate_goes_red_for_every_stem() {
                 let doctored = assert_changed(&ir, &doctored, "bypass gate");
                 assert!(
                     verify_stem_ir(&doctored, stem, kind).is_err(),
-                    "stem {stem:?} in {}: bypassed gate must be caught",
+                    "stem {stem:?} in {} ({branch}): bypassed gate must be caught",
                     function.lines().next().unwrap()
                 );
+              }
             }
         }
     }
+}
+
+/// GCCONC slice 3 — the store moved back AHEAD of the barrier: the SATB log
+/// then reads the new word and the dropped one is lost. For every overwrite
+/// stem, moving the slot store into the value gate's block must be caught.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn sabotage_storing_before_the_barrier_goes_red_for_every_overwrite_stem() {
+    assert_default_barrier_env_not_disabled();
+    let mut checked = 0;
+    for &(stem, kind) in VERIFIED_BARRIER_STEMS {
+        if kind != StemKind::ValueAndGenerationTested || stem_is_init_store(stem) {
+            continue;
+        }
+        let ir = probe_ir(stem);
+        verify_stem_ir(&ir, stem, kind).expect("pristine IR must verify first");
+        for function in function_bodies(&ir) {
+            for label in all_numbered_labels(function, &format!("{stem}.barrier.maybe.")) {
+                let (branch, _) = branch_into_exact(function, &label).expect("value gate exists");
+                let barrier = operand(&terminator_of(function, &label).unwrap(), 1).unwrap();
+                let store = stores_to_barrier_slot(function, barrier.trim_start_matches('%'), function)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("{stem}: the slot store exists"));
+                let without = function.replacen(&format!("  {store}\n"), "", 1);
+                let moved = without.replacen(&branch, &format!("{store}\n  {branch}"), 1);
+                let doctored = ir.replacen(function, &moved, 1);
+                let doctored = assert_changed(&ir, &doctored, "store before barrier");
+                assert!(
+                    verify_stem_ir(&doctored, stem, kind).is_err(),
+                    "stem {stem:?}: a store moved ahead of the barrier must be caught"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 5, "only {checked} overwrite gates sabotaged");
 }
 
 /// Repeated block labels AND SSA registers across function copies must never

@@ -457,9 +457,16 @@ pub(super) fn incremental_mark_barrier_enable(valid_ptrs: &ValidPointerSet, mino
         PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT.fetch_add(1, Ordering::SeqCst);
     }
     INCREMENTAL_MARK_BARRIER_VALID_PTRS.with(|cell| cell.set(valid_ptrs as *const ValidPointerSet));
+    // A full cycle's mark owes the SATB log; a minor's trace stops at the
+    // old generation and owes none. Armed after the shading pointer, so a
+    // logged word always finds a shade to drain into.
+    if !minor_only {
+        satb::satb_arm();
+    }
 }
 
 pub(super) fn incremental_mark_barrier_disable() {
+    satb::satb_disarm();
     let was_active = INCREMENTAL_MARK_BARRIER_VALID_PTRS.with(|cell| {
         let was_active = !cell.get().is_null();
         cell.set(std::ptr::null());
@@ -1889,6 +1896,9 @@ mod runtime_stores;
 pub(crate) use runtime_stores::*;
 
 mod leaf;
+// GCCONC slice 3: the SATB log (flag, per-thread chunk, drain).
+pub(crate) mod satb;
+pub(crate) use satb::{satb_log_range, satb_log_value, satb_marking, satb_pre_store};
 /// Gen-GC Phase C: read the current remembered set size — used
 /// by tests and `PERRY_GC_DIAG=1` output to confirm barrier
 /// activity. Returns 0 in Phase C1 since no codegen-emitted

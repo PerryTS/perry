@@ -90,6 +90,7 @@ pub(crate) fn runtime_store_jsvalue_slot_layout_deferred(
     value_bits: u64,
 ) -> bool {
     unsafe {
+        super::barrier::satb_pre_store(slot_addr as *const u64);
         std::ptr::write(slot_addr as *mut u64, value_bits);
     }
     if value_bits & TAG_MASK == STRING_TAG {
@@ -128,6 +129,7 @@ pub(crate) fn runtime_store_jsvalue_slot(
     value_bits: u64,
 ) {
     unsafe {
+        super::barrier::satb_pre_store(slot_addr as *const u64);
         std::ptr::write(slot_addr as *mut u64, value_bits);
     }
     // A heap string stored into an object field / array element is now aliased
@@ -266,6 +268,11 @@ pub(crate) unsafe fn runtime_write_barrier_newborn_slots(
 /// scanning every arena block.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_slot(parent: u64, slot_addr: u64, child: u64) {
+    // SATB: called before the store, so the slot still holds the word the
+    // store drops. A zero slot names no single word (page-fallback form).
+    if slot_addr != 0 {
+        unsafe { super::barrier::satb_pre_store(slot_addr as *const u64) };
+    }
     write_barrier_slot_inner(parent, slot_addr as usize, child, false);
 }
 
@@ -275,6 +282,9 @@ pub extern "C" fn js_write_barrier_slot(parent: u64, slot_addr: u64, child: u64)
 macro_rules! validated_parent_hit_test {
     ($parent_user:ident, $slot_addr:ident, $child:ident, $miss:path) => {{
         let (parent_user, slot_addr, child) = ($parent_user, $slot_addr, $child);
+        // SATB pre-store half: one byte load while no cycle marks; the log
+        // itself is out of line (`satb::satb_log_slot`).
+        unsafe { super::barrier::satb_pre_store(slot_addr as *const u64) };
         let tag = child & TAG_MASK;
         if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
             // `decode_heap_addr`'s non-heap arms: a double that cannot be an

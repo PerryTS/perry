@@ -529,6 +529,35 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // first (`emit_array_store_kind_value`).
     let stored_value = emit_array_store_kind_value(ctx, &live_handle, val_double, block_prefix);
     let val_double = stored_value.as_str();
+    // GCCONC slice 3: the barrier runs BEFORE the store so the SATB log reads
+    // the word the store drops. `live_handle` is the live head `deref.live`
+    // just proved through its own `obj_type == GC_TYPE_ARRAY` /
+    // `!GC_FLAG_FORWARDED` header reads, so it is a live, non-forwarded GC
+    // array user pointer, the precondition for reading its header byte. A
+    // value with non-pointer bits by construction still drops the old word:
+    // the numeric-only arm.
+    {
+        let bits = ctx.block().bitcast_double_to_i64(val_double);
+        if write_barrier_needed {
+            emit_write_barrier_slot_value_and_generation_tested(
+                ctx,
+                &live_handle,
+                &live_handle,
+                &element_addr,
+                &bits,
+                block_prefix,
+                super::write_barrier::SlotStore::Overwrite,
+            );
+        } else {
+            super::write_barrier::emit_satb_numeric_overwrite_barrier(
+                ctx,
+                &live_handle,
+                &element_addr,
+                &bits,
+                &format!("{block_prefix}.num"),
+            );
+        }
+    }
     let (arr_handle, element_addr, value_bits, layout_note) = {
         let reserved = emit_array_reserved(ctx.block(), &live_handle);
         let blk = ctx.block();
@@ -622,21 +651,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         ctx.block().br(&note_done_label);
         ctx.current_block = note_done_idx;
     }
-    if write_barrier_needed {
-        // `arr_handle` is the live head `deref.live` just proved through its
-        // own `obj_type == GC_TYPE_ARRAY` / `!GC_FLAG_FORWARDED` header reads,
-        // so it is a live, non-forwarded GC array user pointer — the
-        // precondition for reading its header byte. (LLVM CSEs that byte load with the
-        // guard's, so the gate costs the test and the branch, not a reload.)
-        emit_write_barrier_slot_value_and_generation_tested(
-            ctx,
-            &arr_handle,
-            &arr_handle,
-            &element_addr,
-            &value_bits,
-            block_prefix,
-        );
-    }
+    let _ = (&arr_handle, &element_addr, &value_bits);
     ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;

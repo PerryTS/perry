@@ -228,6 +228,7 @@ pub(super) fn try_lower(
                         &slot_addr,
                         &value_bits,
                         "append",
+                        crate::expr::SlotStore::Init,
                     );
                 }
                 let blk = ctx.block();

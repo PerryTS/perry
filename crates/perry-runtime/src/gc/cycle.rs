@@ -123,6 +123,7 @@ impl TraceWorklistCycleState {
     }
 
     fn absorb_mark_seeds(&mut self) {
+        super::barrier::satb::satb_drain();
         let mut seeds = take_mark_seeds();
         if !seeds.is_empty() {
             self.worklist.append(&mut seeds);
