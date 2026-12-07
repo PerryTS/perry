@@ -234,8 +234,15 @@ fn ee_init_on() -> bool {
 /// The `_events` object `super()` into EventEmitter gives `inst` (rule
 /// EE-INIT): a null-prototype record born at the `super` call whose values
 /// under any event key are `inst`'s kept listeners and an Array of them.
+/// Rule EE-CELL: the record is no program map (`Model::ee_init_maps`), so
+/// node's steps (`program_events`) do not run on it: the registrations,
+/// `emit` and the queries use the kept listeners by event key (the C5
+/// contract's cell, `event_listeners`); the record only mirrors them.
 fn emitter_events_record(m: &mut Model, call: CallId, inst: Tok) -> Tok {
     let ev = site_tmpl(m, call, "nullrecord");
+    if let Some(tm) = m.tmpl_of(ev) {
+        m.ee_init_maps.insert(tm);
+    }
     let all = effects::internal_atom(m, "EventListeners");
     let all = m.field_r(inst, all);
     let fa = m.field_any(ev);
