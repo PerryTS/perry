@@ -231,8 +231,10 @@ pub(crate) fn summary_has(m: &Model, t: Tok, identity: &str) -> bool {
 /// construct, an escape or a property read of the summary runs each
 /// member's model. They join no value set.
 pub(crate) fn family_member_toks(m: &mut Model, t: Tok) -> Vec<Tok> {
-    summary_natives(m, t)
-        .to_vec()
+    // BOUND1 R-WORK: one unit per member the caller then runs a model for.
+    let natives = summary_natives(m, t).to_vec();
+    m.charge_step(natives.len() as u64);
+    natives
         .into_iter()
         .map(|n| m.tok(TokKind::BuiltinFn(n)))
         .collect()
