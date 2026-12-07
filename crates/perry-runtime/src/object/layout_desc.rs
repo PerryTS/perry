@@ -790,19 +790,6 @@ pub(crate) unsafe fn alloc_arguments_layout(
     )
 }
 
-/// Does `obj` still carry the exact birth layout of `desc`, with no overflow
-/// (no key added, deleted or redefined since birth)?
-///
-/// # Safety
-/// `obj` is a live object.
-pub(crate) unsafe fn is_unchanged_birth_layout(
-    obj: *const ObjectHeader,
-    desc: *const PerryLayoutDesc,
-) -> bool {
-    layout_word_for_birth(desc).is_some_and(|id| (*obj).shape_word() == id)
-        && !super::overflow::has_overflow(obj)
-}
-
 /// Function births alone retain the ordinary inline floor. Keep their
 /// sizing and diagnostic work out of the shared class/literal allocator.
 /// `desc` is the registered layout admitted by function_family_birth.
