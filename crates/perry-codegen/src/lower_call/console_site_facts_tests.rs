@@ -355,4 +355,15 @@ fn native_dispatch_certificate_selects_direct_entries() {
         build_body(&ir)
     );
     assert!(!build_body(&ir).contains("ownoverride.own"));
+    // A receiver of any shape (here a binding read, not a field): the
+    // certificate is the receiver's values, so the kind-typed entry.
+    let ir = compile_with_site(
+        member_call(Expr::GlobalGet(0), "get", vec![Expr::Number(1.0)]),
+        &[SITE],
+        "get",
+        SITE_MAP | SITE_DIRECT_MAP,
+    );
+    let body = build_body(&ir);
+    assert!(calls(body, "js_map_get__Map"), "{body}");
+    assert!(!calls(body, "js_bm_get1"), "{body}");
 }
