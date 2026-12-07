@@ -155,6 +155,32 @@ pub(crate) unsafe fn tombstone(t: *mut Table, i: u32) {
     (*t).deleted += 1;
 }
 
+/// The largest capacity of a table whose key column a for-in loop may take in
+/// place (FORINSNAP, `ordinary_keys::keys_in_place_table`), so the column
+/// starts within the 255 words a loop's key offset reaches.
+pub(crate) const IN_PLACE_KEYS_CAPACITY: u32 = 64;
+
+/// FORINSNAP, P2 for tables: true when a for-in loop may take `t`'s key
+/// column in place: no tombstone since its birth (`deleted == 0`) and a
+/// capacity a loop takes in place. Every write of the key column below
+/// `length` is a tombstone or the compaction of `reserve_in` (`deleted > 8`);
+/// the loop marks the table lent ([`keys_lent`]) and the first tombstone of a
+/// lent table lands on a copy (`home::copy_before_first_tombstone`), so a
+/// lent table keeps `deleted == 0` and its key prefix `[0, length)` is never
+/// rewritten. Capacity is fixed at birth (growth makes a new table).
+#[inline(always)]
+pub(crate) unsafe fn key_prefix_kept(t: *const Table) -> bool {
+    (*t).deleted == 0 && (*t).capacity <= IN_PLACE_KEYS_CAPACITY
+}
+
+/// FORINSNAP: a for-in loop took `t`'s key column in place
+/// ([`super::key_attrs::TABLE_KEYS_LENT`]), so its first tombstone lands on
+/// a copy.
+#[inline(always)]
+pub(crate) unsafe fn keys_lent(t: *const Table) -> bool {
+    (*t).summary & super::key_attrs::TABLE_KEYS_LENT != 0
+}
+
 unsafe fn allocate(capacity: u32) -> *mut Table {
     // Every table is indexed, its index twice its capacity (capacity is a
     // power of two, at least 4): a lookup derives the mask and the keys
@@ -1310,7 +1336,7 @@ pub(crate) unsafe fn clone_plain_into(obj: *mut ObjectHeader, src: *const Table)
     (*t).length = (*src).length;
     (*t).fixed_prefix = (*src).fixed_prefix;
     (*t).deleted = (*src).deleted;
-    (*t).summary = (*src).summary;
+    (*t).summary = (*src).summary & !super::key_attrs::TABLE_KEYS_LENT;
     // A young table owes no remembered-set entry: one header test for the
     // whole run (`newborn_parent_needs_barrier`, as bulk births do), then
     // the per-slot barrier only for an old birth or an active mark.

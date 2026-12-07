@@ -19,9 +19,17 @@ use super::*;
 pub extern "C" fn js_for_in_key_live(obj: f64, keys: f64, idx: f64, fact: i64) -> f64 {
     let pos = idx as u32;
     let arr = (keys.to_bits() & crate::value::POINTER_MASK) as *const ArrayHeader;
-    let in_range = pos as f64 == idx && !arr.is_null() && unsafe { pos < (*arr).length };
+    // FORINSNAP: in-place keys of a table receiver
+    // (`ordinary_keys::keys_in_place_table`): key `idx` is its entry
+    // `base + idx`, the base being the table fact's low word.
+    let at = if fact != 0 && !arr.is_null() && unsafe { crate::object::overflow::is_table(arr) } {
+        pos.wrapping_add(fact as u32)
+    } else {
+        pos
+    };
+    let in_range = pos as f64 == idx && !arr.is_null() && unsafe { at < (*arr).length };
     let key = if in_range {
-        unsafe { f64::from_bits(*crate::array::array_elements_ptr(arr).add(pos as usize)) }
+        unsafe { f64::from_bits(*crate::array::array_elements_ptr(arr).add(at as usize)) }
     } else {
         f64::from_bits(crate::value::TAG_UNDEFINED)
     };
