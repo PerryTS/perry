@@ -76,15 +76,15 @@ fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
         let ptr = crate::arena::arena_cell_alloc(arena_ptr, size, align);
         // Initialize/resync the existing state even for runtime-only callers.
         {
-            let (data, offset, block_size) = {
+            let (data, offset, bump_end) = {
                 let arena = &*arena_ptr;
                 let block = &arena.blocks[arena.current];
-                (block.data, block.offset, block.size)
+                (block.data, block.offset, block.bump_end)
             };
             let inline = &mut *inline_ptr;
             inline.data = data;
             inline.offset = offset;
-            inline.size = super::inline::allocation_limit(offset, block_size);
+            inline.size = super::inline::allocation_limit(offset, bump_end);
         }
         ptr
     }
@@ -186,15 +186,15 @@ fn arena_alloc_no_collect_slow(size: usize, align: usize) -> *mut u8 {
             return std::ptr::null_mut();
         };
         {
-            let (data, offset, block_size) = {
+            let (data, offset, bump_end) = {
                 let arena = &*arena_ptr;
                 let block = &arena.blocks[arena.current];
-                (block.data, block.offset, block.size)
+                (block.data, block.offset, block.bump_end)
             };
             let inline = &mut *inline_ptr;
             inline.data = data;
             inline.offset = offset;
-            inline.size = super::inline::allocation_limit(offset, block_size);
+            inline.size = super::inline::allocation_limit(offset, bump_end);
         }
         ptr
     }
@@ -284,7 +284,7 @@ pub(crate) fn arena_alloc_old_excluding_pages(
 /// a copying minor makes, ~113 MB per json_pipeline run — and eager
 /// registration costs two `RefCell` borrows, two `Vec` allocations, and a
 /// linear dedup scan that grows as the page fills. Allocation policy is
-/// deliberately UNCHANGED: the `old_free_take_exact` hole probe below stays,
+/// deliberately UNCHANGED: the `old_free_take` hole probe below stays,
 /// so this is a bookkeeping change only. See the flush discipline in
 /// `arena/page_meta/`.
 ///
@@ -343,7 +343,7 @@ fn arena_alloc_gc_old_registered(
     // block with any live object never yields its dead bytes back and old
     // capacity only ever grows. Exact fit keeps `GcHeader::size` equal to
     // what per-object promotion accounting records for this allocation.
-    if let Some(user_ptr) = crate::gc::old_free_take_exact(total, None) {
+    if let Some(user_ptr) = crate::gc::old_free_take(total, None) {
         OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
         let raw = (user_ptr - GC_HEADER_SIZE) as *mut u8;
         unsafe {
@@ -385,7 +385,7 @@ pub(crate) fn arena_alloc_gc_collecting_holder(size: usize, align: usize, obj_ty
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     let pad = align.max(8);
     let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
-    let user = if let Some(user) = crate::gc::old_free_take_exact_collecting_holder(total) {
+    let user = if let Some(user) = crate::gc::old_free_take_collecting_holder(total) {
         OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
         user as *mut u8
     } else {
@@ -452,7 +452,7 @@ pub(crate) fn arena_alloc_gc_old_excluding_pages(
     let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
     // #7437: same hole reuse as `arena_alloc_gc_old`, but never into a page
     // this defrag pass is evacuating.
-    if let Some(user_ptr) = crate::gc::old_free_take_exact(total, Some(excluded_pages)) {
+    if let Some(user_ptr) = crate::gc::old_free_take(total, Some(excluded_pages)) {
         OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
         let raw = (user_ptr - GC_HEADER_SIZE) as *mut u8;
         unsafe {
@@ -766,7 +766,7 @@ fn arena_alloc_gc_slow(size: usize, align: usize, obj_type: u8, total: usize) ->
             // invariant `plausible_gc_header` relies on. Exact match
             // makes both correct: `size == total`, and the walker steps
             // to the next real object. Mirrors `arena_alloc_gc_old`'s
-            // `old_free_take_exact`.
+            // `old_free_take`.
             let mut found_idx = None;
             for (idx, &(_, slot_size)) in fl.iter().enumerate() {
                 if slot_size == total {

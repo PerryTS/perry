@@ -30,9 +30,6 @@ pub(crate) use reservation::contains;
 #[cfg(not(target_os = "linux"))]
 struct BackingExtent {
     end: usize,
-    // Physical allocation layout survives pooling and generation/class retags.
-    #[cfg(not(any(target_vendor = "apple", windows)))]
-    alignment: usize,
     /// Windows: the pages are decommitted ([`release`]) and fault on any
     /// access until [`reuse`] commits them again. Such an extent holds no
     /// live object, so [`contains`] does not admit it.
@@ -43,23 +40,22 @@ struct BackingExtent {
 #[cfg(not(target_os = "linux"))]
 static REGIONS: RwLock<BTreeMap<usize, BackingExtent>> = RwLock::new(BTreeMap::new());
 
+/// The OS extent behind a block of `len` usable bytes: the in-band metadata
+/// ([`META`]) and the payload, rounded to whole alignment units.
 #[cfg(not(target_os = "linux"))]
 fn extent_len(len: usize) -> usize {
-    #[cfg(target_os = "linux")]
-    {
-        mapped_len(len).expect("invalid region extent")
-    }
+    let with_meta = len.checked_add(META).expect("invalid region extent");
     #[cfg(target_vendor = "apple")]
     {
-        apple::extent(len).expect("invalid region extent")
+        apple::extent(with_meta).expect("invalid region extent")
     }
     #[cfg(windows)]
     {
-        windows::extent(len).expect("invalid region extent")
+        windows::extent(with_meta).expect("invalid region extent")
     }
-    #[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
+    #[cfg(not(any(target_vendor = "apple", windows)))]
     {
-        len
+        with_meta.div_ceil(ALIGN) * ALIGN
     }
 }
 
@@ -86,8 +82,26 @@ fn extent_accessible(_extent: &BackingExtent) -> bool {
     true
 }
 
+/// Every extent starts on a multiple of `ALIGN`, on every target: the block's
+/// in-band metadata is found from any header address in its first unit by
+/// masking (`arena::MarkBits`).
 #[cfg(target_os = "linux")]
-pub(super) const ALIGN: usize = 2 * 1024 * 1024;
+pub(crate) const ALIGN: usize = 2 * 1024 * 1024;
+#[cfg(target_vendor = "apple")]
+pub(crate) const ALIGN: usize = apple::ALIGN;
+#[cfg(windows)]
+pub(crate) const ALIGN: usize = windows::ALIGN;
+#[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
+pub(crate) const ALIGN: usize = 1024 * 1024;
+
+/// In-band block metadata: the first `META` bytes of every extent hold the
+/// block's mark bitmap (one bit per 8-byte granule of the extent's first
+/// `ALIGN` bytes), whose first words describe this area itself and so carry
+/// the mark-start offset instead. The block's usable bytes start at
+/// `base + META`, page-aligned. Every function of this module takes and
+/// returns the usable start and length; the extent is theirs alone.
+pub(crate) const META: usize = ALIGN / 64;
+const _: () = assert!(META % 4096 == 0 && ALIGN.is_power_of_two());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
@@ -119,7 +133,7 @@ fn mapped_len(len: usize) -> Option<usize> {
     if len == 0 || len % 4096 != 0 {
         return None;
     }
-    len.checked_add(ALIGN - 1).map(|n| n & !(ALIGN - 1))
+    len.checked_add(META + ALIGN - 1).map(|n| n & !(ALIGN - 1))
 }
 
 /// Charge the pool for the owned OS extent, including rounded tails. Other
@@ -143,13 +157,15 @@ pub(super) unsafe fn advise(data: *mut u8, len: usize, kind: Kind) {
     {
         let mapped = mapped_len(len).expect("invalid region extent");
         let _ = kind;
-        let dense = len / ALIGN * ALIGN;
+        // Units are counted from the extent base, metadata included.
+        let base = data.sub(META);
+        let dense = (len + META) / ALIGN * ALIGN;
         if dense != 0 {
-            advise_thp(data.cast(), dense, libc::MADV_HUGEPAGE);
+            advise_thp(base.cast(), dense, libc::MADV_HUGEPAGE);
         }
         if dense < mapped {
             advise_thp(
-                data.add(dense).cast(),
+                base.add(dense).cast(),
                 mapped - dense,
                 libc::MADV_NOHUGEPAGE,
             );
@@ -201,6 +217,7 @@ unsafe fn map_extent(kind: Kind, len: usize) -> *mut u8 {
         let Some(mapped) = mapped_len(len) else {
             return std::ptr::null_mut();
         };
+        // The reservation publishes and returns the usable start.
         let data = reservation::map(kind, mapped);
         if !data.is_null() {
             advise(data, len, kind);
@@ -209,47 +226,27 @@ unsafe fn map_extent(kind: Kind, len: usize) -> *mut u8 {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        // Allocator backing (wasm) is page-aligned for every kind; callers
-        // ask for whole pages (block sizes and large extents), so the end is
-        // aligned too. See [`map`].
-        #[cfg(not(any(target_vendor = "apple", windows)))]
-        let alignment = {
-            let _ = kind;
-            super::GENERATION_PAGE_SIZE
-        };
-        #[cfg(target_vendor = "apple")]
-        let alignment = {
-            let _ = kind;
-            apple::ALIGN
-        };
-        // A reservation starts on the allocation granularity (64 KiB), which
-        // covers every metadata page alignment.
-        #[cfg(windows)]
-        let alignment = {
-            let _ = kind;
-            super::GENERATION_PAGE_SIZE
-        };
-        #[cfg(target_vendor = "apple")]
-        let data = match apple::extent(len) {
-            Some(extent) => {
-                crate::gc::purge_allocator_on_region_growth();
-                apple::map(extent)
-            }
-            None => std::ptr::null_mut(),
-        };
-        #[cfg(windows)]
-        let data = match windows::extent(len) {
-            Some(extent) => {
-                crate::gc::purge_allocator_on_region_growth();
-                windows::map(extent)
-            }
-            None => std::ptr::null_mut(),
-        };
-        #[cfg(not(any(target_vendor = "apple", windows)))]
-        let data = std::alloc::alloc(std::alloc::Layout::from_size_align(len, alignment).unwrap());
-        if !data.is_null() {
-            register(data, len, alignment);
+        // Every backend returns an `ALIGN`-aligned extent: the in-band
+        // metadata sits at its start and the usable bytes follow ([`META`]).
+        let _ = kind;
+        if len == 0 || len > isize::MAX as usize - META - ALIGN {
+            return std::ptr::null_mut();
         }
+        let extent = extent_len(len);
+        #[cfg(any(target_vendor = "apple", windows))]
+        crate::gc::purge_allocator_on_region_growth();
+        #[cfg(target_vendor = "apple")]
+        let base = apple::map(extent);
+        #[cfg(windows)]
+        let base = windows::map(extent);
+        #[cfg(not(any(target_vendor = "apple", windows)))]
+        let base = std::alloc::alloc(std::alloc::Layout::from_size_align(extent, ALIGN).unwrap());
+        if base.is_null() {
+            return base;
+        }
+        debug_assert_eq!(base as usize % ALIGN, 0);
+        let data = base.add(META);
+        register(data, len);
         data
     }
 }
@@ -260,8 +257,9 @@ unsafe fn map_extent(kind: Kind, len: usize) -> *mut u8 {
 /// pages fault).
 #[cfg(target_vendor = "apple")]
 pub(super) unsafe fn release(data: *mut u8, len: usize) -> usize {
-    if apple::release(data, len) {
-        len
+    // The in-band metadata goes too: whoever reuses the block clears it.
+    if apple::release(data.sub(META), len + META) {
+        len + META
     } else {
         0
     }
@@ -275,11 +273,12 @@ pub(super) unsafe fn release(data: *mut u8, len: usize) -> usize {
     let extent = regions
         .get(&(data as usize))
         .expect("releasing an unowned arena backing");
-    let owned = extent.end - data as usize;
+    let base = data.sub(META);
+    let owned = extent.end - base as usize;
     debug_assert_eq!(owned, extent_len(len));
     // Mark first: `contains` stops admitting the range before its pages fault.
     extent.released.store(true, Ordering::SeqCst);
-    if windows::release(data, owned) {
+    if windows::release(base, owned) {
         owned
     } else {
         // Still committed; the next `reuse` commits a committed range, a no-op.
@@ -291,7 +290,7 @@ pub(super) unsafe fn release(data: *mut u8, len: usize) -> usize {
 #[inline]
 pub(super) unsafe fn reuse(data: *mut u8, len: usize) {
     #[cfg(target_vendor = "apple")]
-    apple::reuse(data, len);
+    apple::reuse(data.sub(META), len + META);
     #[cfg(windows)]
     {
         use std::sync::atomic::Ordering;
@@ -301,7 +300,8 @@ pub(super) unsafe fn reuse(data: *mut u8, len: usize) {
             .get(&(data as usize))
             .expect("reusing an unowned arena backing");
         if extent.released.load(Ordering::SeqCst) {
-            windows::reuse(data, extent.end - data as usize);
+            let base = data.sub(META);
+            windows::reuse(base, extent.end - base as usize);
             extent.released.store(false, Ordering::SeqCst);
         }
     }
@@ -310,16 +310,13 @@ pub(super) unsafe fn reuse(data: *mut u8, len: usize) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn register(data: *mut u8, len: usize, alignment: usize) {
-    #[cfg(any(target_vendor = "apple", windows))]
-    let _ = alignment;
+fn register(data: *mut u8, len: usize) {
+    // Keyed by the usable start; the metadata before it is not GC memory.
     let start = data as usize;
     REGIONS.write().unwrap_or_else(|e| e.into_inner()).insert(
         start,
         BackingExtent {
-            end: start + extent_len(len),
-            #[cfg(not(any(target_vendor = "apple", windows)))]
-            alignment,
+            end: start - META + extent_len(len),
             #[cfg(windows)]
             released: std::sync::atomic::AtomicBool::new(false),
         },
@@ -336,18 +333,20 @@ pub(super) unsafe fn unmap(data: *mut u8, len: usize) {
         .remove(&(data as usize))
         .expect("retiring an unowned arena backing");
     #[cfg(not(target_os = "linux"))]
-    debug_assert_eq!(extent.end - data as usize, extent_len(len));
+    let base = data.sub(META);
+    #[cfg(not(target_os = "linux"))]
+    debug_assert_eq!(extent.end - base as usize, extent_len(len));
     #[cfg(target_os = "linux")]
     reservation::unmap(data, mapped_len(len).expect("invalid extent"));
     #[cfg(target_vendor = "apple")]
-    apple::unmap(data, extent.end - data as usize);
+    apple::unmap(base, extent.end - base as usize);
     // Releasing the reservation frees committed and decommitted pages alike.
     #[cfg(windows)]
-    windows::unmap(data);
+    windows::unmap(base);
     #[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
     std::alloc::dealloc(
-        data,
-        std::alloc::Layout::from_size_align(extent.end - data as usize, extent.alignment).unwrap(),
+        base,
+        std::alloc::Layout::from_size_align(extent.end - base as usize, ALIGN).unwrap(),
     );
 }
 
@@ -357,7 +356,7 @@ pub(crate) unsafe fn new_test_block_backing(size: usize) -> *mut u8 {
     map(Kind::NurseryBlock, size)
 }
 
-#[cfg(all(test, any(target_vendor = "apple", windows)))]
+#[cfg(test)]
 pub(crate) unsafe fn release_test_block_backing(data: *mut u8, size: usize) {
     unmap(data, size)
 }
@@ -432,9 +431,11 @@ mod tests {
         };
         unsafe {
             for kind in [Kind::NurseryBlock, Kind::OldBlock, Kind::LargeObject] {
-                let data = map(kind, 2 * ALIGN);
-                assert!(!data.is_null());
-                assert_eq!(data as usize & (ALIGN - 1), 0);
+                // Two whole units, the in-band metadata included.
+                let usable = map(kind, 2 * ALIGN - META);
+                assert!(!usable.is_null());
+                assert_eq!(usable as usize & (ALIGN - 1), META);
+                let data = usable.sub(META);
                 let flags = flags_for(data);
                 let expected = "hg";
                 assert!(flags.split_whitespace().any(|v| v == expected), "{flags}");
@@ -456,8 +457,8 @@ mod tests {
                 assert!(resident.iter().all(|v| v & 1 == 0));
                 *data = 42;
                 assert_eq!(*data, 42);
-                unmap(data, 2 * ALIGN);
-                assert!(!contains(data as usize, 4096));
+                unmap(usable, 2 * ALIGN - META);
+                assert!(!contains(usable as usize, 4096));
                 assert_eq!(libc::mincore(data.cast(), 4096, resident.as_mut_ptr()), 0);
                 assert_eq!(resident[0] & 1, 0);
             }
@@ -525,10 +526,18 @@ mod tests {
     #[test]
     fn nursery_whole_units_are_huge_but_small_extents_and_tails_are_not() {
         unsafe {
-            for len in [4096, ALIGN - 4096, ALIGN, ALIGN + 4096, 2 * ALIGN + 4096] {
-                let data = map(Kind::NurseryBlock, len);
-                assert!(!data.is_null(), "LIVE SUBJECT: mapped nursery backing");
-                let dense = len / ALIGN * ALIGN;
+            for len in [
+                4096,
+                ALIGN - META - 4096,
+                ALIGN - META,
+                ALIGN - META + 4096,
+                2 * ALIGN - META + 4096,
+            ] {
+                let usable = map(Kind::NurseryBlock, len);
+                assert!(!usable.is_null(), "LIVE SUBJECT: mapped nursery backing");
+                // Units and offsets count from the extent base.
+                let data = usable.sub(META);
+                let dense = (len + META) / ALIGN * ALIGN;
                 for offset in (0..backing_len(len)).step_by(4096) {
                     // The kernel's VMA advice is the subject, independently of
                     // whether THP allocation succeeds on this machine.
@@ -539,7 +548,7 @@ mod tests {
                         "len={len} offset={offset} expected={expected}: {flags}"
                     );
                 }
-                unmap(data, len);
+                unmap(usable, len);
             }
         }
     }

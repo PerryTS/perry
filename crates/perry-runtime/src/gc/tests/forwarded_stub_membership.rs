@@ -138,11 +138,11 @@ fn a_synchronous_full_cycle_keeps_the_same_array_without_needing_recovery() {
 
     let recoveries_before = crate::gc::forwarded_stub_membership_recoveries();
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
-    assert_eq!(
-        crate::gc::forwarded_stub_membership_recoveries(),
-        recoveries_before,
-        "the synchronous census admits stubs directly; the classifier recovery \
-         path must not run on this path"
+    // Every cycle's membership is the classifier now; it admits the stub
+    // through its forwarded-stub arm.
+    assert!(
+        crate::gc::forwarded_stub_membership_recoveries() > recoveries_before,
+        "the classifier must admit the stub the array slot names"
     );
 
     let holder_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;

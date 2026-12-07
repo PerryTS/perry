@@ -206,6 +206,7 @@ pub unsafe fn pin_object(header: *mut GcHeader) {
         YOUNG_PIN_EVER.store(true, Ordering::Release);
     }
     (*header).gc_flags |= GC_FLAG_PINNED;
+    note_pinned_block(header);
     note_pin_root(header);
 }
 
@@ -251,6 +252,7 @@ pub unsafe fn pin_object_non_young(header: *mut GcHeader) {
          latch stays disarmed and the copying minor will relocate it"
     );
     (*header).gc_flags |= GC_FLAG_PINNED;
+    note_pinned_block(header);
     note_non_young_pin_root(header);
 }
 
@@ -539,8 +541,9 @@ pub(super) fn pinned_young_move_report(
             },
         ));
     }
-    let valid = super::mark::build_valid_pointer_set();
-    match valid.enclosing_object(target_user) {
+    let mut enclosing = [0usize];
+    super::mark::enclosing_arena_objects(&[target_user], &mut enclosing);
+    match (enclosing[0] != 0).then_some(enclosing[0]) {
         Some(enclosing) if enclosing != target_user => {
             let eh = (enclosing - super::types::GC_HEADER_SIZE) as *const super::types::GcHeader;
             out.push_str(&format!(
@@ -557,7 +560,7 @@ pub(super) fn pinned_young_move_report(
              hypothesis rejected for this abort)\n",
         ),
         None => out.push_str(
-            "  enclosing-object check: target is inside no censused live object \
+            "  enclosing-object check: target is inside no arena object \
              (dead/recycled memory — consistent with a genuinely stale slot)\n",
         ),
     }
@@ -787,6 +790,18 @@ crate::perry_thread_local! {
 unsafe fn pin_needs_root_note(header: *mut GcHeader) -> bool {
     super::types::gc_type_rewrite_descriptor_kind((*header).obj_type)
         != super::types::GcRewriteDescriptorKind::Leaf
+}
+
+/// A pinned object is kept by the sweep whether or not it was marked, so its
+/// block can no longer be reclaimed whole from its marks alone.
+///
+/// # Safety
+/// As [`pin_object`].
+#[inline]
+unsafe fn note_pinned_block(header: *mut GcHeader) {
+    if (*header).gc_flags & GC_FLAG_ARENA != 0 {
+        crate::arena::MarkBits::of(header as usize).note_per_object_sweep();
+    }
 }
 
 /// Note `header` (just pinned) in the summary of the space that holds it.

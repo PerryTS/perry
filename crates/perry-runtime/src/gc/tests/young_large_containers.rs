@@ -100,7 +100,7 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
         let header = header_from_user_ptr(p as *const u8);
         assert_ne!((*header).gc_flags & GC_FLAG_TENURED, 0);
         assert_eq!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "promotion clears its mark"
         );

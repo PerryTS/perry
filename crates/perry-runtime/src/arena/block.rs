@@ -1,12 +1,24 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// One usable block per aligned Linux region. Other backends keep their
-/// existing geometry until their OS reservation implementation is validated.
-#[cfg(target_os = "linux")]
-pub(crate) const BLOCK_SIZE: usize = super::region::ALIGN;
-#[cfg(not(target_os = "linux"))]
-pub(crate) const BLOCK_SIZE: usize = 1024 * 1024;
+/// Usable bytes of one block: one aligned region (2 MiB Linux, 1 MiB
+/// elsewhere) less its in-band metadata (`region::META`).
+pub(crate) const BLOCK_SIZE: usize = super::region::ALIGN - super::region::META;
+
+/// The bump bound of a block of `size` usable bytes: the block itself, or
+/// for an oversized extent its first region. Every header must lie in the
+/// first region of its extent, where its in-band mark bitmap is
+/// (`MarkBits::of`); a bump that ends by this bound starts nothing past it.
+/// The one cell an oversized extent exists for is placed whole at offset 0
+/// (`ArenaBlock::alloc`'s refusal branch), so it needs no larger bound.
+#[inline]
+pub(crate) const fn bump_end_for(size: usize) -> usize {
+    if size < BLOCK_SIZE {
+        size
+    } else {
+        BLOCK_SIZE
+    }
+}
 pub(crate) const FRESH_GENERAL_BLOCK_MIN_USED_BYTES: usize = 256 * 1024;
 
 /// Create a block of at least the given size (for oversized allocations)
@@ -15,8 +27,9 @@ fn block_size_for(min_size: usize) -> usize {
     if min_size <= BLOCK_SIZE {
         BLOCK_SIZE
     } else {
-        // Round up to next multiple of BLOCK_SIZE
-        min_size.div_ceil(BLOCK_SIZE) * BLOCK_SIZE
+        // Whole regions, the in-band metadata included.
+        use super::region::{ALIGN, META};
+        (min_size + META).div_ceil(ALIGN) * ALIGN - META
     }
 }
 
@@ -77,9 +90,10 @@ unsafe fn release_block_pages(data: *mut u8, size: usize) -> usize {
     {
         super::region::release(data, size)
     }
+    // The in-band metadata goes too: whoever reuses the block clears it.
     #[cfg(not(any(target_vendor = "apple", windows)))]
     {
-        decommit::release(data, size)
+        decommit::release(data.sub(super::region::META), size + super::region::META)
     }
 }
 
@@ -264,6 +278,8 @@ pub(super) fn block_pool_take(size: usize) -> Option<*mut u8> {
         // A pooled block may have been released by its reuse window or as an
         // idle Eden block before it was pooled; reactivate on every handoff.
         unsafe { super::region::reuse(block.data, block.size) };
+        // Its in-band marks are stale or, after a release, undefined.
+        unsafe { super::MarkBits::of(block.data as usize).clear_block() };
         Some(block.data)
     })?;
     let charge = super::region::backing_len(size);
@@ -395,6 +411,7 @@ fn try_alloc_block(
             extent_kind: kind,
             data,
             size,
+            bump_end: crate::arena::bump_end_for(size),
             offset: 0,
             object_starts: new_object_start_bitmap(size),
             dead_cycles: 0,
@@ -411,6 +428,7 @@ fn try_alloc_block(
         extent_kind: kind,
         data,
         size,
+        bump_end: crate::arena::bump_end_for(size),
         offset: 0,
         object_starts: new_object_start_bitmap(size),
         dead_cycles: 0,
@@ -489,6 +507,8 @@ pub(crate) struct ArenaBlock {
     pub(crate) data: *mut u8,
     pub(crate) size: usize,
     pub(crate) offset: usize,
+    /// Where bumping stops: `bump_end_for(size)`. Fixed for the block's life.
+    pub(crate) bump_end: usize,
     /// Block metadata: exact GC-object header starts, one bit per 8-byte
     /// slot, and the slot remembered set while the block is old
     /// (`arena::remembered_slots`). The boxed allocation stays stable when
@@ -581,6 +601,8 @@ impl ArenaBlock {
             unsafe { bits.clear_all() };
         }
         self.object_starts.starts_mut().fill(0);
+        // Its marks and its mark-start offset go with them too.
+        unsafe { super::MarkBits::of(self.data as usize).clear_block() };
     }
 
     /// Try to allocate within this block, respecting alignment
@@ -609,15 +631,43 @@ impl ArenaBlock {
         // out-of-bounds region.
         let aligned_offset = self.offset.checked_add(pad - 1)? & !(pad - 1);
         let bumped = aligned_offset.checked_add(size)?;
-        if bumped > self.size {
-            return None;
+        if bumped > self.bump_end {
+            return self.alloc_whole_extent(size);
         }
+        // `bump_end <= BLOCK_SIZE`: no bumped header leaves the first region.
+        debug_assert!(aligned_offset < BLOCK_SIZE);
 
         let ptr = unsafe { self.data.add(aligned_offset) };
         let next = bumped.checked_add(pad - 1)? & !(pad - 1);
         self.offset = next;
         crate::snap_census::birth(ptr, size);
         Some(ptr)
+    }
+
+    /// Turn this block into a tombstone: no extent, and a bump bound that
+    /// fits nothing, so an allocation that reaches it refuses as before.
+    #[inline]
+    pub(crate) fn retire_extent(&mut self) {
+        self.data = std::ptr::null_mut();
+        self.size = 0;
+        self.bump_end = 0;
+    }
+
+    /// The refusal branch of [`Self::alloc`]: a request past the bump bound
+    /// fits only as the one cell of an empty extent large enough for it (an
+    /// oversized block, or a dedicated large extent), placed at offset 0 —
+    /// region-aligned, so every alignment the bump honours. Its header is the
+    /// extent's first; what follows it starts nothing, since the offset is
+    /// then past `bump_end`.
+    #[cold]
+    #[inline(never)]
+    fn alloc_whole_extent(&mut self, size: usize) -> Option<*mut u8> {
+        if self.offset != 0 || size > self.size {
+            return None;
+        }
+        self.offset = size.checked_add(7)? & !7;
+        crate::snap_census::birth(self.data, size);
+        Some(self.data)
     }
 
     #[inline]
@@ -628,7 +678,8 @@ impl ArenaBlock {
         let pad = align.max(8);
         let aligned_offset = (self.offset + pad - 1) & !(pad - 1);
         let bumped = aligned_offset.checked_add(size)?;
-        if bumped > self.size {
+        // As in `alloc`: a bump up to `bump_end`, or the whole-extent cell.
+        if bumped > self.bump_end && (self.offset != 0 || size > self.size) {
             return None;
         }
         (self.data as usize).checked_add(aligned_offset)
@@ -828,6 +879,7 @@ impl ArenaCell {
                 extent_kind: super::region::Kind::NurseryBlock,
                 data: std::ptr::null_mut(),
                 size: 0,
+                bump_end: 0,
                 offset: 0,
                 object_starts: super::BlockMeta::default(),
                 dead_cycles: 0,
@@ -902,7 +954,7 @@ impl Arena {
                 && !b.data.is_null()
                 && ((b.offset + align - 1) & !(align - 1))
                     .checked_add(size)
-                    .is_some_and(|n| n <= b.size)
+                    .is_some_and(|n| n <= b.bump_end)
         })?;
         let before = self.blocks[idx].offset;
         let ptr = self.blocks[idx].alloc(size, align)?;
@@ -960,7 +1012,7 @@ impl Arena {
                 let block = &self.blocks[self.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.offset, block.size);
+                inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
             }
         });
     }

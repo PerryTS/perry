@@ -579,10 +579,13 @@ pub(crate) fn copying_quarantine_from_spaces_and_flip() -> ArenaResetStats {
         let arena = &mut *arena.get();
         for block in recycled {
             reusable_bytes = reusable_bytes.saturating_add(block.used);
+            // Fresh metadata, in-band marks included.
+            super::MarkBits::of(block.data as usize).clear_block();
             arena.install_reserved_block(ArenaBlock {
                 extent_kind: super::region::Kind::NurseryBlock,
                 data: block.data,
                 size: block.size,
+                bump_end: crate::arena::bump_end_for(block.size),
                 offset: 0,
                 object_starts: new_object_start_bitmap(block.size),
                 dead_cycles: 0,
@@ -600,7 +603,7 @@ pub(crate) fn copying_quarantine_from_spaces_and_flip() -> ArenaResetStats {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.offset, block.size);
+                inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
             }
         });
     });
@@ -640,8 +643,7 @@ unsafe fn detach_used_blocks(arena: &mut Arena) -> Vec<(*mut u8, usize, usize)> 
         unregister_block_generation(base, size);
         ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
         detached.push((block.data, size, used));
-        block.data = std::ptr::null_mut();
-        block.size = 0;
+        block.retire_extent();
         block.object_starts = super::BlockMeta::default();
         block.offset = 0;
         block.dead_cycles = 0;
@@ -1145,6 +1147,7 @@ mod tombstone_tests {
             extent_kind: super::region::Kind::NurseryBlock,
             data: std::ptr::null_mut(),
             size: 0,
+            bump_end: 0,
             offset: 0,
             object_starts: super::BlockMeta::default(),
             dead_cycles: 0,
@@ -1184,6 +1187,7 @@ mod tombstone_tests {
                 extent_kind: super::region::Kind::NurseryBlock,
                 data: backing,
                 size: SIZE,
+                bump_end: crate::arena::bump_end_for(SIZE),
                 offset: 0,
                 object_starts: new_object_start_bitmap(SIZE),
                 dead_cycles: 0,

@@ -875,7 +875,7 @@ fn old_page_relocation_expands_a_described_run_before_it_moves_anything() {
 
     for &(header, _) in &headers {
         unsafe {
-            (*header).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header);
         }
     }
 

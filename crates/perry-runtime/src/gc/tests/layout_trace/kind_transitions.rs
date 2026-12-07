@@ -35,7 +35,7 @@ fn numbers_to_tagged_during_incremental_mark() {
     unsafe {
         let owner_header = header_from_user_ptr(array.cast());
         assert_ne!(
-            (*owner_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(owner_header)),
             0,
             "NUMBERS parent must already have been marked"
         );
@@ -45,7 +45,7 @@ fn numbers_to_tagged_during_incremental_mark() {
             "its earlier slice skipped the payload"
         );
         // Keep the subject white even if recent-block persistence marked its block.
-        (*header_from_user_ptr(child as *const u8)).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header_from_user_ptr(child as *const u8) as *mut GcHeader);
     }
     runtime_store_jsvalue_slot(
         array as usize,
@@ -55,7 +55,7 @@ fn numbers_to_tagged_during_incremental_mark() {
     );
     unsafe {
         assert_ne!(
-            (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
             0,
             "the child shade must cover a newly installed edge"
         );

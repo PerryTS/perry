@@ -229,7 +229,7 @@ fn young_payload(tag: &str) -> u64 {
 
 fn names_live_object(bits: u64) -> bool {
     let addr = (bits & POINTER_MASK) as usize;
-    build_valid_pointer_set().contains(&addr)
+    heap_objects().contains(&addr)
 }
 
 unsafe fn assert_string_slot(bits: u64, expected: &str) {
@@ -784,7 +784,7 @@ fn evacuating_the_image_forwards_every_pointer_into_the_copy() {
         .expect("the function cell was copied");
     assert!(!crate::value::addr_class::realm::is_image_object(copy));
     assert!(
-        build_valid_pointer_set().contains(&copy),
+        heap_objects().contains(&copy),
         "the copy is an ordinary heap cell"
     );
     let scope = RuntimeHandleScope::new();

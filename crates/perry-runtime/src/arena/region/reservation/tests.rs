@@ -111,13 +111,16 @@ fn concurrent_classifier_declines_snapshot_crossing_retirement() {
     }
 }
 
+/// Usable bytes of a block whose extent is exactly two units.
+const TWO_UNITS: usize = 2 * ALIGN - super::super::META;
+
 #[test]
 fn arbitrary_words_unused_slots_and_extent_boundaries_are_safe() {
     let Some(_isolated) = crate::test_support::isolated_process_guard() else {
         return;
     };
     unsafe {
-        let data = super::super::map(Kind::LargeObject, 2 * ALIGN);
+        let data = super::super::map(Kind::LargeObject, TWO_UNITS);
         assert!(!data.is_null());
         for address in [
             0,
@@ -131,10 +134,10 @@ fn arbitrary_words_unused_slots_and_extent_boundaries_are_safe() {
         note_payload_cell(data as usize + ALIGN);
         assert!(classify(data as usize).unwrap().payload_cells);
         assert!(classify(data as usize + ALIGN).unwrap().payload_cells);
-        assert!(contains(data as usize + ALIGN, ALIGN));
-        assert!(!contains(data as usize + ALIGN, ALIGN + 1));
+        assert!(contains(data as usize + ALIGN, ALIGN - META));
+        assert!(!contains(data as usize + ALIGN, ALIGN - META + 1));
         assert!(!contains(usize::MAX, 1));
-        super::super::unmap(data, 2 * ALIGN);
+        super::super::unmap(data, TWO_UNITS);
     }
 }
 
@@ -198,7 +201,7 @@ fn owner_classifiers_project_without_remote_snapshots() {
         return;
     };
     unsafe {
-        let data = super::super::map(Kind::LargeObject, 2 * ALIGN);
+        let data = super::super::map(Kind::LargeObject, TWO_UNITS);
         assert!(!data.is_null(), "LIVE SUBJECT: two-slot extent");
         let base = data as usize;
         let meta = crate::arena::BlockMeta::new(2 * ALIGN);
@@ -213,12 +216,12 @@ fn owner_classifiers_project_without_remote_snapshots() {
         ] {
             assert!(set_space(
                 base,
-                2 * ALIGN,
+                TWO_UNITS,
                 space,
                 Some(starts as usize)
             ));
             SNAPSHOT_READS.store(0, SeqCst);
-            for addr in [base, base + ALIGN + 8, base + 2 * ALIGN - 1] {
+            for addr in [base, base + ALIGN + 8, base + TWO_UNITS - 1] {
                 assert_eq!(
                     crate::arena::page_meta::classify_heap_generation(addr),
                     generation
@@ -229,7 +232,7 @@ fn owner_classifiers_project_without_remote_snapshots() {
                 );
             }
             assert_eq!(
-                crate::arena::page_meta::uniform_heap_generation(base + 8, base + 2 * ALIGN),
+                crate::arena::page_meta::uniform_heap_generation(base + 8, base + TWO_UNITS),
                 Some(generation)
             );
             assert_eq!(
@@ -259,11 +262,11 @@ fn owner_classifiers_project_without_remote_snapshots() {
             remote.join().unwrap();
         }
         assert_eq!(owned_uniform_generation(base, base), None);
-        assert_eq!(owned_uniform_generation(base, base + 2 * ALIGN + 1), None);
-        assert!(set_space(base, 2 * ALIGN, HeapSpace::Unknown, Some(0)));
+        assert_eq!(owned_uniform_generation(base, base + TWO_UNITS + 1), None);
+        assert!(set_space(base, TWO_UNITS, HeapSpace::Unknown, Some(0)));
         assert_eq!(owned_generation(base), Some(HeapGeneration::Unknown));
         assert_eq!(owned_space(base), None);
-        super::super::unmap(data, 2 * ALIGN);
+        super::super::unmap(data, TWO_UNITS);
         assert_eq!(owned_generation(base), None);
         assert_eq!(owned_space(base), None);
     }

@@ -13,7 +13,7 @@
 
 use super::super::*;
 use super::support::*;
-use crate::gc::mark::block_skip::sabotage;
+use crate::gc::oldgen::dead_blocks::sabotage;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Result {

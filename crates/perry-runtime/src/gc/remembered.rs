@@ -125,7 +125,7 @@ pub(super) unsafe fn remember_evacuated_old_copy_young_slots<const DIAGNOSTICS: 
     if header.is_null() {
         return;
     }
-    let flags = (*header).gc_flags;
+    let flags = crate::gc::mark_state::flags(header);
     if flags & GC_FLAG_FORWARDED != 0 || flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
         return;
     }
@@ -417,7 +417,7 @@ unsafe fn remember_retained_old_to_young_slots<const DIAGNOSTICS: bool>(
     if header.is_null() || (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
         return;
     }
-    if require_marked && (*header).gc_flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
+    if require_marked && !crate::gc::mark_state::is_marked_or_pinned(header) {
         return;
     }
     let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);

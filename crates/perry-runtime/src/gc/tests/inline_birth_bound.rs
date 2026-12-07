@@ -13,7 +13,7 @@ fn color_transitions_close_the_bound_and_refills_do_not_reopen_it() {
         assert_eq!((*state).size, 0, "no emitted idle-color birth may fit");
         let array = crate::array::js_array_alloc(0);
         assert_ne!(
-            (*crate::gc::header_from_user_ptr(array.cast())).gc_flags & crate::gc::GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(crate::gc::header_from_user_ptr(array.cast())) & crate::gc::GC_FLAG_MARKED,
             0,
             "the refused birth must take the runtime coloring path"
         );

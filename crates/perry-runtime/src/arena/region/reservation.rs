@@ -1,6 +1,6 @@
 //! One reservation; descriptors remain readable after payload retirement.
 //! Classification copies facts, never pins payload or remote bitmap storage.
-use super::{Kind, ALIGN};
+use super::{Kind, ALIGN, META};
 use crate::arena::{HeapGeneration, HeapSpace, RegionOwnership};
 use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
@@ -442,11 +442,14 @@ pub(super) unsafe fn map(kind: Kind, mapped: usize) -> *mut u8 {
             );
             return std::ptr::null_mut();
         }
+        // The descriptor names the usable start: the in-band metadata
+        // (`META` bytes at `base`) belongs to the block, not to its space.
+        let data = (base + META) as *mut u8;
         let incarnation = serial();
         for index in first..first + count {
             let d = r.descriptor(index);
             d.publication.store(UPDATING, SeqCst);
-            d.base.store(base, SeqCst);
+            d.base.store(data as usize, SeqCst);
             d.end.store(base + mapped, SeqCst);
             d.owner.store(crate::agent::current_agent(), SeqCst);
             d.thread.store(crate::tls_hot::thread_identity(), SeqCst);
@@ -463,7 +466,7 @@ pub(super) unsafe fn map(kind: Kind, mapped: usize) -> *mut u8 {
         }
         #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
         crate::snap_census::region_mapped(base, mapped);
-        return data.cast();
+        return data;
     }
     std::ptr::null_mut()
 }
@@ -511,15 +514,16 @@ pub(super) unsafe fn unmap(data: *mut u8, mapped: usize) {
         d.remembered.store(0, SeqCst);
         d.publication.store(serial(), SeqCst);
     }
+    let base = data.sub(META);
     let replacement = libc::mmap(
-        data.cast(),
+        base.cast(),
         mapped,
         libc::PROT_NONE,
         libc::MAP_FIXED | libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
         -1,
         0,
     );
-    assert_eq!(replacement, data.cast(), "region retirement failed");
+    assert_eq!(replacement, base.cast(), "region retirement failed");
 }
 /// Existing register/retag/remove funnel owns active presence. Pool backing
 /// remains mapped while active space/bitmap facts disappear. A live space
@@ -543,7 +547,8 @@ pub(crate) fn set_space_with_kind(
     let Some(first) = r.slot(base) else {
         return false;
     };
-    let count = len.div_ceil(ALIGN);
+    // Slots of the whole extent: the usable start is META past its base.
+    let count = (len + META).div_ceil(ALIGN);
     assert!(
         count <= r.len / ALIGN - first,
         "region metadata outside reservation"
@@ -602,7 +607,7 @@ pub(crate) fn note_payload_cell(addr: usize) {
         let first = r
             .slot(d.base.load(SeqCst))
             .expect("owned extent outside reservation");
-        for slot in first..first + (d.end.load(SeqCst) - d.base.load(SeqCst)) / ALIGN {
+        for slot in first..first + (d.end.load(SeqCst) - d.base.load(SeqCst)).div_ceil(ALIGN) {
             r.descriptor(slot).payload_cells.store(1, SeqCst);
         }
     }

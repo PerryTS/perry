@@ -217,7 +217,7 @@ fn sabotaged_guard_strands_a_young_child_the_shipped_guard_keeps() {
     let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
-    unsafe { (*old_header).gc_flags |= GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::set_marked(old_header as *mut GcHeader) };
     let child_bits = ptr_bits(young);
     assert!(
         unsafe { guarded_field_store(old_obj, fields, child_bits, codegen_may_carry_heap_pointer) },
@@ -229,7 +229,7 @@ fn sabotaged_guard_strands_a_young_child_the_shipped_guard_keeps() {
     let valid_ptrs = build_valid_pointer_set();
     let scan = mark_remembered_set_roots(&valid_ptrs);
     assert_eq!(scan.newly_marked, 1, "the child must survive the minor");
-    unsafe { (*old_header).gc_flags &= !GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::clear_marked(old_header as *mut GcHeader) };
     clear_marks();
     remembered_set_clear();
 
@@ -242,7 +242,7 @@ fn sabotaged_guard_strands_a_young_child_the_shipped_guard_keeps() {
     let (old_obj2, fields2) = unsafe { alloc_old_test_object(1) };
     let young2 = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let old_header2 = unsafe { header_from_user_ptr(old_obj2 as *const u8) };
-    unsafe { (*old_header2).gc_flags |= GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::set_marked(old_header2 as *mut GcHeader) };
     assert!(
         !unsafe {
             guarded_field_store(old_obj2, fields2, ptr_bits(young2), never_needs_bookkeeping)
@@ -255,7 +255,7 @@ fn sabotaged_guard_strands_a_young_child_the_shipped_guard_keeps() {
         "a skipped barrier on a heap-pointer child must leave the old->young edge \
          unrecorded — this is the stranded child the shipped guard must never produce"
     );
-    unsafe { (*old_header2).gc_flags &= !GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::clear_marked(old_header2 as *mut GcHeader) };
     clear_marks();
     remembered_set_clear();
 
@@ -264,7 +264,7 @@ fn sabotaged_guard_strands_a_young_child_the_shipped_guard_keeps() {
     clear_marks();
     let (old_obj3, fields3) = unsafe { alloc_old_test_object(1) };
     let old_header3 = unsafe { header_from_user_ptr(old_obj3 as *const u8) };
-    unsafe { (*old_header3).gc_flags |= GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::set_marked(old_header3 as *mut GcHeader) };
     assert!(
         !unsafe {
             guarded_field_store(
@@ -281,7 +281,7 @@ fn sabotaged_guard_strands_a_young_child_the_shipped_guard_keeps() {
         numeric_stats.missing_edges, 0,
         "a numeric store publishes no old->young edge, so skipping its barrier strands nothing"
     );
-    unsafe { (*old_header3).gc_flags &= !GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::clear_marked(old_header3 as *mut GcHeader) };
     clear_marks();
     remembered_set_clear();
 }

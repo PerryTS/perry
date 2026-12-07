@@ -277,7 +277,7 @@ fn provider_edges_obey_the_precise_jsvalue_contract() {
         mark_precise_root(PreciseRoot::JSValue(handle), &valid);
         assert!(OBSERVED.with(Cell::get), "the provider control must run");
         assert_eq!(
-            unsafe { (*header_from_user_ptr(target)).gc_flags & GC_FLAG_MARKED != 0 },
+            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(target)) & GC_FLAG_MARKED != 0 },
             should_mark,
             "provider JSValue edges must decode their tag, not classify numeric bits"
         );

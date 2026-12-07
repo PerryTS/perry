@@ -713,7 +713,7 @@ fn budgeted_cycle_allocations_are_born_marked_for_the_whole_cycle() {
     let mid_cycle = young_leaf();
     let header = unsafe { header_from_user_ptr(mid_cycle as *const u8) };
     assert!(
-        unsafe { (*header).gc_flags } & GC_FLAG_MARKED != 0,
+        unsafe { crate::gc::mark_state::flags(header) } & GC_FLAG_MARKED != 0,
         "allocation during an active budgeted cycle must be born marked \
          (raw-installed runtime buffers would otherwise be swept live)"
     );
@@ -723,7 +723,7 @@ fn budgeted_cycle_allocations_are_born_marked_for_the_whole_cycle() {
     let post_cycle = young_leaf();
     let post_header = unsafe { header_from_user_ptr(post_cycle as *const u8) };
     assert_eq!(
-        unsafe { (*post_header).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(post_header) } & GC_FLAG_MARKED,
         0,
         "birth flags must reset once the cycle completes"
     );
@@ -939,7 +939,7 @@ fn minor_sweep_retains_window_expired_growth_stub() {
     // slot on a non-dirty page.
     let target = unsafe { forwarding_address(stub_header) as usize };
     unsafe {
-        (*header_from_user_ptr(target as *const u8)).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header_from_user_ptr(target as *const u8) as *mut GcHeader);
     }
     js_shadow_slot_set(0, ptr_bits(target));
 

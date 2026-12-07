@@ -22,7 +22,7 @@ pub(crate) fn for_each_live_object_at_sweep_start(
 ) {
     crate::arena::arena_walk_objects(|header_ptr| unsafe {
         let header = &*(header_ptr as *const GcHeader);
-        let flags = header.gc_flags;
+        let flags = crate::gc::mark_state::flags(header);
         if crate::gc_type_is_not_object!(header.obj_type)
             || flags & GC_FLAG_FORWARDED != 0
             || flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0
@@ -230,7 +230,7 @@ pub(super) unsafe fn old_young_parent_should_be_checked(
     if header.is_null() || (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
         return false;
     }
-    if (*header).gc_flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) != 0 {
+    if crate::gc::mark_state::is_marked_or_pinned(header) {
         return true;
     }
     old_parent_has_remembered_metadata(snapshot, header)
@@ -256,7 +256,7 @@ pub(super) unsafe fn verify_old_young_slot_covered(
         // gh #6206: record parent/child GC types so the panic below can
         // print per-type histograms of the dropped edges.
         let parent_obj_type = (*parent_header).obj_type;
-        let parent_marked = (*parent_header).gc_flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) != 0;
+        let parent_marked = crate::gc::mark_state::is_marked_or_pinned(parent_header);
         let parent_user = (parent_header as *mut u8).add(GC_HEADER_SIZE) as usize;
         let parent_is_old_arena = matches!(
             crate::arena::classify_heap_generation(parent_user),
@@ -583,7 +583,7 @@ pub(super) unsafe fn verify_marked_object_child_marks(
     if header.is_null() {
         return;
     }
-    let flags = (*header).gc_flags;
+    let flags = crate::gc::mark_state::flags(header);
     if flags & GC_FLAG_FORWARDED != 0 || flags & GC_FLAG_MARKED == 0 {
         return;
     }
@@ -601,7 +601,7 @@ pub(super) unsafe fn verify_marked_object_child_marks(
             return;
         };
         stats.checked_edges = stats.checked_edges.saturating_add(1);
-        if (*child_header).gc_flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
+        if !crate::gc::mark_state::is_marked_or_pinned(child_header) {
             stats.record_missing(parent, slot.slot as usize, child);
         }
     });
@@ -718,7 +718,7 @@ pub(super) unsafe fn verify_array_pointer_slots_enumerated_for(
 /// final, and the per-object form is also asked about a specific array by
 /// tests, where nothing has marked anything.
 unsafe fn array_is_sweep_eligible(header: *mut GcHeader) -> bool {
-    let flags = (*header).gc_flags;
+    let flags = crate::gc::mark_state::flags(header);
     flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0
         && crate::arena::pointer_in_nursery((header as *mut u8).add(GC_HEADER_SIZE) as usize)
 }
@@ -870,7 +870,7 @@ unsafe fn verify_image_cell_child_marks(
             return;
         }
         stats.checked_edges = stats.checked_edges.saturating_add(1);
-        let flags = (*header_from_user_ptr(child as *const u8)).gc_flags;
+        let flags = crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8));
         if flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
             stats.record_missing(header as usize, slot.slot as usize, child);
         }
@@ -982,7 +982,7 @@ pub(super) fn verify_minor_unmarked_young_children_report(phase: &str) {
             }
             checked_edges += 1;
             let ch = (child_addr as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            if (*ch).gc_flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
+            if !crate::gc::mark_state::is_marked_or_pinned(ch) {
                 missing += 1;
                 *hist
                     .entry(((*header).obj_type, (*ch).obj_type))
@@ -1158,7 +1158,7 @@ pub(super) fn verify_remembered_dirty_ranges(verifier: EvacuationVerifier<'_>) {
 pub(super) fn verify_heap_objects(verifier: EvacuationVerifier<'_>) -> EvacuationVerifyStats {
     let mut stats = EvacuationVerifyStats::default();
     let mut verify_one = |header: *mut GcHeader| unsafe {
-        let flags = (*header).gc_flags;
+        let flags = crate::gc::mark_state::flags(header);
         if flags & GC_FLAG_FORWARDED != 0 {
             return;
         }

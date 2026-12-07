@@ -319,7 +319,7 @@ unsafe fn object_value_to_array(
 
 #[inline]
 unsafe fn header_is_live(header: *mut crate::gc::GcHeader) -> bool {
-    (*header).gc_flags & (crate::gc::GC_FLAG_MARKED | crate::gc::GC_FLAG_PINNED) != 0
+    crate::gc::mark_state::is_marked_or_pinned(header)
 }
 
 pub(crate) fn weak_target_should_clear(

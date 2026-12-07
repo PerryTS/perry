@@ -303,9 +303,10 @@ impl CopyingNurseryCollector {
             | CopyingPointerKind::Longlived
             | CopyingPointerKind::Malloc => {
                 unsafe {
-                    let flags = (*ptr.header).gc_flags;
+                    let bits = crate::gc::mark_state::bits_of(ptr.header);
+                    let flags = crate::gc::mark_state::flags_in(bits, ptr.header);
                     if flags & GC_FLAG_MARKED == 0 && !super::pin::pinned_counts_as_marked(flags) {
-                        (*ptr.header).gc_flags = flags | GC_FLAG_MARKED;
+                        crate::gc::mark_state::set_marked_in(bits, ptr.header);
                         self.queue_child_scan::<DIAGNOSTICS>(ptr.header);
                         self.marked_headers.push(ptr.header);
                     }
@@ -343,7 +344,8 @@ impl CopyingNurseryCollector {
     ) -> usize {
         let header = ptr.header;
         let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
-        let flags = (*header).gc_flags;
+        let bits = crate::gc::mark_state::bits_of(header);
+        let flags = crate::gc::mark_state::flags_in(bits, header);
         if flags & GC_FLAG_FORWARDED != 0 {
             // Array growth leaves a forwarding stub at the pre-grow address;
             // follow it exactly as `move_young` does.
@@ -353,7 +355,7 @@ impl CopyingNurseryCollector {
                 .unwrap_or(forwarded);
         }
         if flags & GC_FLAG_MARKED == 0 {
-            (*header).gc_flags = flags | GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked_in(bits, header);
             let total = (*header).size as usize;
             self.queue_child_scan::<DIAGNOSTICS>(header);
             #[cfg(perry_gc_instruments)]
@@ -484,16 +486,16 @@ impl CopyingNurseryCollector {
         layout_transfer(old_user, new_user);
         let preserved = flags & (GC_FLAG_SHAPE_SHARED | GC_FLAG_INTERNED | GC_FLAG_PINNED);
         (*new_header).gc_flags = GC_FLAG_ARENA
-            | GC_FLAG_MARKED
             | preserved
             | if promote {
                 GC_FLAG_TENURED
             } else {
                 GC_FLAG_HAS_SURVIVED
             };
+        crate::gc::mark_state::set_marked(new_header);
 
         set_forwarding_address(header, new_user);
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
         gc_type_after_payload_move((*header).obj_type, old_user as usize, new_user as usize);
 
         // #10362: an object that provably yields no child slot is marked and
@@ -657,7 +659,7 @@ unsafe fn clear_marks_in(headers: &[*mut GcHeader]) {
         if let Some(&ahead) = headers.get(i + super::prefetch::PREFETCH_DISTANCE) {
             super::prefetch::prefetch_read(ahead as usize);
         }
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
     }
 }
 

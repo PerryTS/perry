@@ -423,7 +423,7 @@ fn test_dirty_page_scan_marks_young_child() {
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         let child_header = header_from_user_ptr(young as *const u8);
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
     clear_marks();
     remembered_set_clear();
@@ -439,7 +439,7 @@ fn test_old_young_edge_verifier_rejects_unbarriered_old_object_field() {
     let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
     unsafe {
         *fields = ptr_bits(young);
-        (*old_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(old_header);
     }
 
     let result = crate::test_support::child_unwind(verify_old_to_young_edges_covered);
@@ -449,7 +449,7 @@ fn test_old_young_edge_verifier_rejects_unbarriered_old_object_field() {
         "unbarriered live old-to-young field must fail the verifier"
     );
     unsafe {
-        (*old_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(old_header);
     }
     clear_marks();
     remembered_set_clear();
@@ -465,7 +465,7 @@ fn test_old_young_edge_verifier_accepts_barriered_old_object_field() {
     let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
     unsafe {
         *fields = ptr_bits(young);
-        (*old_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(old_header);
     }
     js_write_barrier_slot(ptr_bits(old_obj as usize), fields as u64, ptr_bits(young));
 
@@ -474,7 +474,7 @@ fn test_old_young_edge_verifier_accepts_barriered_old_object_field() {
     assert_eq!(stats.checked_old_to_young_edges, 1);
     assert_eq!(stats.missing_edges, 0);
     unsafe {
-        (*old_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(old_header);
     }
     clear_marks();
     remembered_set_clear();
@@ -490,7 +490,7 @@ fn test_old_young_edge_verifier_accepts_dirty_old_page_metadata() {
     let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
     unsafe {
         *fields = ptr_bits(young);
-        (*old_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(old_header);
     }
     crate::arena::remembered_slot_record(fields as usize);
 
@@ -499,7 +499,7 @@ fn test_old_young_edge_verifier_accepts_dirty_old_page_metadata() {
     assert_eq!(stats.checked_old_to_young_edges, 1);
     assert_eq!(stats.missing_edges, 0);
     unsafe {
-        (*old_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(old_header);
     }
     clear_marks();
     remembered_set_clear();
@@ -515,7 +515,7 @@ fn test_old_young_edge_verifier_rejects_object_fallback_only() {
     let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
     unsafe {
         *fields = ptr_bits(young);
-        (*old_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(old_header);
     }
     REMEMBERED_SET.with(|s| {
         s.borrow_mut().insert(old_header as usize);
@@ -528,7 +528,7 @@ fn test_old_young_edge_verifier_rejects_object_fallback_only() {
         "test-only object fallback must not count as dirty-page coverage"
     );
     unsafe {
-        (*old_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(old_header);
     }
     clear_marks();
     remembered_set_clear();
@@ -544,7 +544,7 @@ fn test_old_young_edge_verifier_accepts_barriered_array_element() {
     let old_header = unsafe { header_from_user_ptr(old_arr as *const u8) };
     unsafe {
         *elements = ptr_bits(young);
-        (*old_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(old_header);
     }
     js_write_barrier_slot(ptr_bits(old_arr as usize), elements as u64, ptr_bits(young));
 
@@ -553,7 +553,7 @@ fn test_old_young_edge_verifier_accepts_barriered_array_element() {
     assert_eq!(stats.checked_old_to_young_edges, 1);
     assert_eq!(stats.missing_edges, 0);
     unsafe {
-        (*old_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(old_header);
     }
     clear_marks();
     remembered_set_clear();
@@ -571,9 +571,8 @@ fn test_old_young_edge_verifier_accepts_map_external_slot() {
         (*map).size = 1;
         (*map).used = 1;
         *entries = ptr_bits(young);
-        (*map_header).gc_flags |= GC_FLAG_MARKED;
-        (*header_from_user_ptr(crate::map::test_map_store_word(map) as *const u8)).gc_flags |=
-            GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(map_header);
+        crate::gc::mark_state::set_marked(header_from_user_ptr(crate::map::test_map_store_word(map) as *const u8) as *mut GcHeader);
     }
     write_barrier_slot_inner(
         ptr_bits(unsafe { crate::map::test_map_store_word(map) }),
@@ -587,7 +586,7 @@ fn test_old_young_edge_verifier_accepts_map_external_slot() {
     assert_eq!(stats.checked_old_to_young_edges, 1);
     assert_eq!(stats.missing_edges, 0);
     unsafe {
-        (*map_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(map_header);
         retire_old_test_map(map, entries, layout);
     }
     clear_marks();
@@ -607,7 +606,7 @@ fn test_old_young_edge_verifier_accepts_set_external_slot() {
     unsafe {
         (*set).size = 1;
         (*set).used = 1;
-        (*set_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(set_header);
     }
     runtime_store_gc_jsvalue_slot(
         unsafe { crate::set::test_set_store_word(set) },
@@ -620,7 +619,7 @@ fn test_old_young_edge_verifier_accepts_set_external_slot() {
     assert_eq!(stats.checked_old_to_young_edges, 1);
     assert_eq!(stats.missing_edges, 0);
     unsafe {
-        (*set_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(set_header);
         retire_old_test_set(set, elements, layout);
     }
     clear_marks();
@@ -637,7 +636,7 @@ fn test_old_young_edge_verifier_accepts_promise_slot() {
     let promise = unsafe { alloc_old_test_promise() };
     let promise_header = unsafe { header_from_user_ptr(promise as *const u8) };
     unsafe {
-        (*promise_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(promise_header);
     }
     crate::promise::js_promise_resolve(promise, f64::from_bits(ptr_bits(young)));
 
@@ -646,7 +645,7 @@ fn test_old_young_edge_verifier_accepts_promise_slot() {
     assert_eq!(stats.checked_old_to_young_edges, 1);
     assert_eq!(stats.missing_edges, 0);
     unsafe {
-        (*promise_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(promise_header);
     }
     clear_marks();
     remembered_set_clear();
@@ -761,8 +760,8 @@ fn test_dirty_page_array_scan_is_slot_range_bounded() {
     unsafe {
         let dirty_header = header_from_user_ptr(dirty_child as *const u8);
         let clean_header = header_from_user_ptr(clean_child as *const u8);
-        assert_ne!((*dirty_header).gc_flags & GC_FLAG_MARKED, 0);
-        assert_eq!((*clean_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(dirty_header)), 0);
+        assert_eq!(u8::from(crate::gc::mark_state::is_marked(clean_header)), 0);
     }
     clear_marks();
     remembered_set_clear();
@@ -809,9 +808,9 @@ fn test_dirty_page_scan_ignores_clean_old_pages() {
     unsafe {
         let dirty_header = header_from_user_ptr(dirty_child as *const u8);
         let clean_header = header_from_user_ptr(clean_child as *const u8);
-        assert_ne!((*dirty_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(dirty_header)), 0);
         assert_eq!(
-            (*clean_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(clean_header)),
             0,
             "young child stored only on a clean old page should not be marked"
         );
@@ -864,8 +863,8 @@ fn test_dirty_page_scan_dedupes_object_spanning_dirty_pages() {
     unsafe {
         let header_a = header_from_user_ptr(young_a as *const u8);
         let header_b = header_from_user_ptr(young_b as *const u8);
-        assert_ne!((*header_a).gc_flags & GC_FLAG_MARKED, 0);
-        assert_ne!((*header_b).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header_a)), 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header_b)), 0);
     }
     clear_marks();
     remembered_set_clear();
@@ -962,8 +961,8 @@ fn test_dirty_page_map_entry_scan_is_external_range_bounded() {
     unsafe {
         let dirty_header = header_from_user_ptr(dirty_child as *const u8);
         let clean_header = header_from_user_ptr(clean_child as *const u8);
-        assert_ne!((*dirty_header).gc_flags & GC_FLAG_MARKED, 0);
-        assert_eq!((*clean_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(dirty_header)), 0);
+        assert_eq!(u8::from(crate::gc::mark_state::is_marked(clean_header)), 0);
         retire_old_test_map(map, entries, layout);
     }
     clear_marks();
@@ -1022,7 +1021,7 @@ fn test_dirty_lazy_array_element_slot_scan_marks_cached_child() {
     );
     unsafe {
         let cached_header = header_from_user_ptr(cached_child as *const u8);
-        assert_ne!((*cached_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(cached_header)), 0);
     }
 
     clear_marks();
@@ -1086,7 +1085,7 @@ fn test_dirty_page_map_growth_span_marks_new_entries_pages() {
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         assert_ne!(
-            (*header_from_user_ptr(young as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(young as *const u8)) & GC_FLAG_MARKED,
             0
         );
     }
@@ -1123,7 +1122,7 @@ fn test_dirty_page_set_external_slot_marks_child() {
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         let header = header_from_user_ptr(young as *const u8);
-        assert_ne!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
     }
 
     unsafe {
@@ -1207,7 +1206,7 @@ fn test_dirty_page_promise_value_slot_marks_child() {
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         let header = header_from_user_ptr(young as *const u8);
-        assert_ne!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
     }
 
     clear_marks();
@@ -1219,7 +1218,7 @@ pub(super) fn assert_heap_child_marked(ptr: *const u8, label: &str) {
     unsafe {
         let header = header_from_user_ptr(ptr);
         assert_ne!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "{label} should be marked through the Promise remembered-set edge"
         );
@@ -1318,7 +1317,7 @@ fn test_dirty_page_error_cause_slot_marks_child() {
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         let header = header_from_user_ptr(young as *const u8);
-        assert_ne!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
     }
 
     clear_marks();
@@ -1349,7 +1348,7 @@ fn test_rewrite_remembered_dirty_range_updates_unmarked_old_parent_slot() {
         );
         let old_header = header_from_user_ptr(old_obj as *const u8);
         assert_eq!(
-            (*old_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(old_header)),
             0,
             "test must prove dirty rewrite does not depend on marked parent walk"
         );
@@ -1466,7 +1465,7 @@ fn test_object_hashset_fallback_still_scans() {
     assert_eq!(stats.newly_marked, 1);
     unsafe {
         let header = header_from_user_ptr(old_obj as *const u8);
-        assert_ne!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
     }
     clear_marks();
     remembered_set_clear();

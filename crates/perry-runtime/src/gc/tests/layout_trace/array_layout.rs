@@ -46,7 +46,7 @@ fn test_layout_mask_overflow_fields_and_array_grow_transfer() {
         }
     }
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
 
     // Use the first mask-bearing payload size. Smaller arrays deliberately
@@ -117,7 +117,7 @@ fn test_trace_array_uses_pointer_layout_mask() {
     trace_marked_objects::<{ cfg!(test) }>(&valid_ptrs);
     assert_eq!(test_trace_slot_reads(), 4);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
 
     clear_marks();
@@ -208,7 +208,7 @@ fn test_array_mixed_bulk_producers_preserve_pointer_layout() {
     assert_eq!(test_layout_pointer_slot_count(cloned as usize, 4), None);
     assert_array_root_trace_reads(cloned, 4);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
     clear_marks();
     clear_mark_seeds();
@@ -222,7 +222,7 @@ fn test_array_mixed_bulk_producers_preserve_pointer_layout() {
     );
     assert_array_root_trace_reads(concatenated, 4);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
     clear_marks();
     clear_mark_seeds();
@@ -233,7 +233,7 @@ fn test_array_mixed_bulk_producers_preserve_pointer_layout() {
     assert_eq!(test_layout_pointer_slot_count(small as usize, 4), None);
     assert_array_root_trace_reads(small, 4);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
     clear_marks();
     clear_mark_seeds();
@@ -254,7 +254,7 @@ fn test_array_mixed_bulk_producers_preserve_pointer_layout() {
     assert_eq!(test_heap_child_slot_count(set_arr.cast()), 2);
     trace_array_root(set_arr);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
     clear_marks();
     clear_mark_seeds();
@@ -274,7 +274,7 @@ fn test_array_mixed_bulk_producers_preserve_pointer_layout() {
     assert_eq!(test_heap_child_slot_count(pair.cast()), 2);
     trace_array_root(entries);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
     clear_marks();
     clear_mark_seeds();
@@ -394,7 +394,7 @@ fn test_numeric_array_push_heap_value_transitions_and_traces() {
     trace_marked_objects::<{ cfg!(test) }>(&valid_ptrs);
     assert_eq!(test_trace_slot_reads(), 4);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
 
     clear_marks();
@@ -433,7 +433,7 @@ fn test_numeric_array_layout_metadata_matches_gc_scan_state() {
     trace_marked_objects::<{ cfg!(test) }>(&valid_ptrs);
     assert_eq!(test_trace_slot_reads(), 4);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
 
     clear_marks();

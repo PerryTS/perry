@@ -46,11 +46,11 @@ fn rooted_old_parent() -> (usize, *mut u64) {
 fn verify_live_parent(parent: usize) -> OldYoungEdgeVerifyStats {
     let header = unsafe { header_from_user_ptr(parent as *const u8) };
     unsafe {
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header);
     }
     let stats = verify_old_to_young_edges_collect();
     unsafe {
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
     }
     stats
 }
@@ -226,8 +226,8 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
         *slots.add(1) = crate::value::TAG_UNDEFINED;
         layout_note_slot(malloc_parent as usize, 0, string_bits(child));
         if require_marked {
-            (*header_from_user_ptr(parent as *const u8)).gc_flags |= GC_FLAG_MARKED;
-            (*header_from_user_ptr(malloc_parent)).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header_from_user_ptr(parent as *const u8) as *mut GcHeader);
+            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
         }
     }
     assert!(malloc_user_ptr_tracked(malloc_parent));
@@ -337,11 +337,12 @@ fn a_born_black_old_parent_contributes_its_unbarriered_young_edge() {
             GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
         state.set_progress_kind(GcProgressKind::NormalIncremental);
         state.step(GcWorkBudget::bounded(1));
-        assert_eq!(state.phase(), GcCyclePhase::BuildValidPointerSet);
+        // The setup step has no census to build: one step reaches the root scan.
+        assert_eq!(state.phase(), GcCyclePhase::RootScan);
 
         let (parent, _fields, _child) = plant_unbarriered_young_edge();
         assert_ne!(
-            unsafe { (*header_from_user_ptr(parent as *const u8)).gc_flags } & GC_FLAG_MARKED,
+            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(parent as *const u8)) } & GC_FLAG_MARKED,
             0,
             "premise: this old parent is born marked during the build window"
         );
@@ -404,8 +405,8 @@ fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
             *slots = string_bits(child);
             *slots.add(1) = crate::value::TAG_UNDEFINED;
             layout_note_slot(malloc_parent as usize, 0, string_bits(child));
-            (*header_from_user_ptr(parent as *const u8)).gc_flags |= GC_FLAG_MARKED;
-            (*header_from_user_ptr(malloc_parent)).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header_from_user_ptr(parent as *const u8) as *mut GcHeader);
+            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
         }
         let valid = build_valid_pointer_set();
         let mut worklist = vec![
@@ -452,7 +453,7 @@ fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
         unsafe {
             (*(parent as *mut crate::object::ObjectHeader)).class_id =
                 crate::weakref::CLASS_ID_WEAKREF;
-            (*header).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header);
             assert!(crate::weakref::is_weak_holder_header(header));
             assert!(crate::weakref::is_weak_target_trace_slot(header, fields));
         }
@@ -471,7 +472,7 @@ fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
         assert!(sticky.old_slots == 0);
         assert!(sticky.external_pages.is_empty());
         assert_eq!(
-            unsafe { (*header_from_user_ptr(child as *const u8)).gc_flags } & GC_FLAG_MARKED,
+            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) } & GC_FLAG_MARKED,
             0
         );
         clear_marks();

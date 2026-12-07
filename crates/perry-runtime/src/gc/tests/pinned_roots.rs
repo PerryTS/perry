@@ -222,8 +222,8 @@ fn full_mark_marks_parent_and_child(parent: *mut ObjectHeader) -> bool {
     let valid_ptrs = build_valid_pointer_set();
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
-    let parent_marked = unsafe { (*header_of(parent as *mut u8)).gc_flags } & GC_FLAG_MARKED != 0;
-    let child_marked = unsafe { (*header_of(child as *mut u8)).gc_flags } & GC_FLAG_MARKED != 0;
+    let parent_marked = unsafe { crate::gc::mark_state::flags(header_of(parent as *mut u8)) } & GC_FLAG_MARKED != 0;
+    let child_marked = unsafe { crate::gc::mark_state::flags(header_of(child as *mut u8)) } & GC_FLAG_MARKED != 0;
     clear_marks();
     clear_mark_seeds();
     unsafe { crate::gc::unpin_object(header_of(parent as *mut u8)) };
