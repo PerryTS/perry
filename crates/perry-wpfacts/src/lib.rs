@@ -627,6 +627,7 @@ fn generate<'a>(
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
     g.m.rfam_off = cfg.sabotage.as_deref() == Some("fam")
         || std::env::var("PERRY_FACTS_RFAM").is_ok_and(|v| v == "0");
     g.m.forin_arr_sabotage = cfg.sabotage.as_deref() == Some("forinarr");
