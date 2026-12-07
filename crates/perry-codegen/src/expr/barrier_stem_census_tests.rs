@@ -157,6 +157,30 @@ fn label_matches(label: &str, prefix: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The blocks control reaches from `label` once it leaves the stack check
+/// `stack_guard::move_check_to_call_sites` puts in front of a calling block
+/// (`stack_guard.*`, which rejoins that block or throws). A label outside
+/// the check is its own exit.
+fn through_stack_guard(ir: &str, label: &str, depth: usize) -> Vec<String> {
+    if !label.starts_with("stack_guard.") || depth == 0 {
+        return vec![label.to_string()];
+    }
+    let term = terminator_of(ir, label).unwrap_or_default();
+    let mut exits = Vec::new();
+    for (pos, _) in term.match_indices("label %") {
+        let next = term[pos + "label %".len()..]
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .next()
+            .unwrap_or_default();
+        for exit in through_stack_guard(ir, next, depth - 1) {
+            if !exits.contains(&exit) {
+                exits.push(exit);
+            }
+        }
+    }
+    exits
+}
+
 /// The label a line defines, if it defines one (trailing `; preds` stripped).
 fn label_of(line: &str) -> Option<&str> {
     if line.starts_with(char::is_whitespace) {
@@ -530,9 +554,11 @@ fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
             let term = terminator_of(ir, &arm).unwrap_or_default();
             let into = operand(&term, 1).unwrap_or_default();
             let into = into.trim_start_matches('%');
+            let site = format!("{stem}.miss.");
+            let exits = through_stack_guard(ir, into, 8);
             if !term.starts_with("br i1 ")
                 || !(label_matches(into, &format!("{stem}.gc_bookkeeping."))
-                    || label_matches(into, &format!("{stem}.miss.")))
+                    || (!exits.is_empty() && exits.iter().all(|l| label_matches(l, &site))))
             {
                 return Err(format!(
                     "{stem}: the marking arm %{arm} must branch into the obligations or the \
