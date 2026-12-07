@@ -2465,6 +2465,10 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinarr`): a loop over a
     /// primitive or an Array runs with every key (rule FORIN-KEYS off).
     pub forin_arr_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=freshroot`, or `births` for
+    /// both birth rules): rule R-FRESH-ROOT off, a call the solver makes
+    /// for a receiver token is its own birth site again.
+    pub freshroot_off: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=mixedkey`): a computed key
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).

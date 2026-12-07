@@ -420,6 +420,53 @@ impl Model {
         }
     }
 
+    /// Rule R-FRESH-ROOT (DESIGN BIRTH1 section 4, owner 2026-12-07): the
+    /// site of call `id` (about to be pushed) that the solver makes for
+    /// token `t` with no maker call behind it: a member call of a receiver
+    /// (`collections::member_call`, one per (token, key)), a global symbol
+    /// accessor's call (one per (token, access)). The call descends from
+    /// the program call that birthed `t` (`tok_birth_call`): its site is
+    /// the made site of (that call's program root, `made_site_root`; the
+    /// solver's code position, `track_caller`), FRESHSITE R1's key. What a
+    /// native births at the call (`site_tmpl`) is then one template per
+    /// (program root, code position, kind), finite by the program text,
+    /// not one per receiver token (workbench: the 32 Event objects an
+    /// `on*` setter passes its handler, born at each of 209,018 setter
+    /// calls of element tokens). A token no call birthed keys
+    /// `CallId::MAX`. Sound as FRESHSITE R1: it only merges the objects one
+    /// code position allocates under one root. Before the summaries the
+    /// call keeps its own id, as in `solver_call_raw`.
+    #[track_caller]
+    pub(crate) fn tok_call_site(&mut self, id: CallId, t: Tok) -> CallId {
+        if self.freshroot_off || !self.sum.ready {
+            return id;
+        }
+        let loc = std::panic::Location::caller();
+        let prog = match self.tok_birth_call(t) {
+            Some(b) => {
+                let r = self.made_root.get(&b).copied().unwrap_or(b);
+                self.made_site_root(r)
+            }
+            None => CallId::MAX,
+        };
+        *self.made_sites.entry((prog, loc)).or_insert(id)
+    }
+
+    /// The call that birthed token `t`: a builtin object's birth site, else
+    /// the call its birth context names (the call itself, or a maker
+    /// context's birth site). `None` for a token no call birthed.
+    fn tok_birth_call(&self, t: Tok) -> Option<CallId> {
+        let TokKind::Obj(tm, c) = self.toks[t as usize] else {
+            return None;
+        };
+        let n = self.calls.len();
+        let call = |x: CallId| ((x as usize) < n).then_some(x);
+        if let TmplKind::BObj { site, .. } = self.tmpls[tm as usize].kind {
+            return call(site);
+        }
+        call(c).or_else(|| self.made_entry(c).and_then(|(s, _)| call(s)))
+    }
+
     /// The call maker `key` (`MK_*`, with its finite aux: a bound value,
     /// a token, a step) makes for `by`, one per (root of `by`, key, arity):
     /// every solver-made call descends from a program call through

@@ -226,6 +226,8 @@ fn member_call(
     let args = (0..nargs).map(|_| mk(m, "recv-call-arg")).collect();
     let ret = mk(m, "recv-call-ret");
     let call = m.calls.len() as CallId;
+    // Rule R-FRESH-ROOT: the receiver's birth call is the call's program site.
+    let site = m.tok_call_site(call, t);
     m.calls.push(CallSite {
         ordered_spreads: Vec::new(),
         first_arg_fixed: false,
@@ -234,7 +236,7 @@ fn member_call(
         args,
         spread: vec![],
         ret,
-        site: call,
+        site,
         region: m.thrown,
         fwd_of: None,
     });
