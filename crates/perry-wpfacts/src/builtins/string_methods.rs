@@ -222,22 +222,28 @@ pub(super) fn str_node(m: &mut Model) -> NodeId {
 
 /// What the callback of `replace` is given (22.2.6.11 step 14, 22.1.3.19.1):
 /// the match, the captures (strings or undefined), the offset, the string,
-/// and the named-groups object when the pattern has groups.
-fn replacer_arg(m: &mut Model, by: CallId) -> NodeId {
+/// and, after a regexp match, namedCaptures when it is not undefined (step
+/// 14.k): `groups`, what the match record holds under "groups" (rule
+/// GROUPS-ARG; a String search passes no groups, 22.1.3.19 step 6.b).
+fn replacer_arg(m: &mut Model, by: CallId, groups: Option<NodeId>) -> NodeId {
     let n = m.node_l("replacer-arg");
     m.add_prim(n, prim::STR | prim::NUM | prim::UNDEF);
-    let g = site_tmpl(m, by, "groups");
-    let fa = m.field_any(g);
-    m.add_prim(fa, prim::STR | prim::UNDEF);
-    m.add_tok(n, g);
+    if m.groups_arg_sabotage {
+        let g = site_tmpl(m, by, "groups");
+        let fa = m.field_any(g);
+        m.add_prim(fa, prim::STR | prim::UNDEF);
+        m.add_tok(n, g);
+    } else if let Some(g) = groups {
+        m.edge(g, n);
+    }
     n
 }
 
 /// `replaceValue`: called (undefined this) when callable, with its result
 /// ToString'd; otherwise ToString'd itself.
-fn replace_value(m: &mut Model, by: CallId, rv: NodeId) {
+fn replace_value(m: &mut Model, by: CallId, rv: NodeId, groups: Option<NodeId>) {
     to_prim(m, rv, "replaceValue ToString");
-    let a = replacer_arg(m, by);
+    let a = replacer_arg(m, by, groups);
     let r = cb_call(m, by, rv, ThisArg::Undef, vec![a; 5]);
     to_prim(m, r, "replace callback result ToString");
 }
@@ -248,7 +254,7 @@ fn replace_value(m: &mut Model, by: CallId, rv: NodeId) {
 /// the properties of the groups object under the template's group names,
 /// each ToString'd or ToNumber'd. No other key of the record and no
 /// property of a capture or of `index` is read.
-fn read_match(m: &mut Model, rec: NodeId) {
+fn read_match(m: &mut Model, rec: NodeId) -> NodeId {
     read_prim(m, rec, "length", "match record length ToLength");
     read_prim(m, rec, "index", "match record index ToIntegerOrInfinity");
     let cap = m.node_l("match-capture");
@@ -286,6 +292,7 @@ fn read_match(m: &mut Model, rec: NodeId) {
         },
     );
     to_prim(m, g, "match record group ToString");
+    groups
 }
 
 /// A string method of a primitive receiver, by its algorithm. `false`: no
@@ -484,7 +491,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                 read_only(m, p, &format!("{WK}match"));
                 read_prim(m, p, "flags", "replaceAll flags ToString");
             }
-            replace_value(m, call, rv);
+            replace_value(m, call, rv, None);
             let r = sym_call(m, call, p, "replace", vec![s, rv]);
             m.edge(r, c.ret);
             // Rule M6: a String result, one constant when the three
@@ -709,17 +716,18 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
             return;
         }
         _ => {
+            let mut groups = None;
             if let Some(s) = c.arg(0).copied() {
                 read_prim(m, recv, "flags", "RegExp flags ToString");
                 let r = method_call(m, call, recv, "exec", vec![s]);
-                read_match(m, r);
+                groups = Some(read_match(m, r));
                 if name == "@@__perry_wk_match" {
                     m.edge(r, c.ret);
                 }
             }
             if name == "@@__perry_wk_replace" {
                 if let Some(&rv) = c.arg(1) {
-                    replace_value(m, call, rv);
+                    replace_value(m, call, rv, groups);
                     // Rule M9 (`Model::class_replace_strs`): every value the
                     // result depends on runs it again.
                     let k = Cons::ClassReplace {
@@ -767,12 +775,16 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
                 let f = m.field(rec, a);
                 m.add_prim(f, p);
             }
-            let g = site_tmpl(m, call, "groups");
-            let gf = m.field_any(g);
-            m.add_prim(gf, prim::STR | prim::UNDEF);
-            let a = m.atom("groups");
-            let f = m.field(rec, a);
-            m.add_tok(f, g);
+            // Rule GROUPS-ARG: a groups object only when the pattern may
+            // declare a group name (22.2.7.2 steps 33-34); else undefined.
+            if m.regexp_may_name_groups(t) {
+                let g = site_tmpl(m, call, "groups");
+                let gf = m.field_any(g);
+                m.add_prim(gf, prim::STR | prim::UNDEF);
+                let a = m.atom("groups");
+                let f = m.field(rec, a);
+                m.add_tok(f, g);
+            }
             exec_captures(m, t, rec, c.arg(0).copied());
             ret_tok(m, call, rec);
             ret_prim(m, call, prim::NULL);

@@ -2443,6 +2443,10 @@ pub struct Model {
     /// on a builtin function under a computed key installs an any-key
     /// accessor (rule ACC-KEY-BFN off).
     pub acc_bfn_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=groupsarg`): every `replace`
+    /// callback is given a groups object, and every `exec` record of a
+    /// literal without group names has one (rule GROUPS-ARG off).
+    pub groups_arg_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,
