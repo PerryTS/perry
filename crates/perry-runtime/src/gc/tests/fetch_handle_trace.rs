@@ -197,29 +197,53 @@ fn a_pool_provider_with_nothing_parked_costs_no_observation() {
     perry_ffi_gc_register_pool_handle_trace(pool_phase_unregistered, pool_observe);
 }
 
-/// A parked id stored into an already-scanned object during incremental
-/// marking must still reach the provider, or the id would be released while
-/// the heap holds it.
-#[test]
-fn a_pool_id_stored_during_incremental_marking_reaches_the_provider() {
+/// GCCONC slice 3: a parked id a heap slot held at the snapshot, dropped from
+/// that slot while the cycle marks (moved to an already-scanned object, say),
+/// is logged by the pre-store barrier and offered to the provider when the
+/// log drains, or the id would be released while the heap holds it. The store
+/// that publishes the id elsewhere makes no offer of its own.
+fn pool_id_dropped_during_marking(sabotaged: bool) -> usize {
+    use super::super::barrier::satb::{satb_drain, SATB_LOG_SABOTAGED};
     let _guard = GcTestIsolationGuard::new();
     clear_marks();
     clear_mark_seeds();
-    let parent = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
+    let (parent, fields) = unsafe { alloc_old_test_object(1) };
+    unsafe { fields.write(ptr_bits(7)) };
     let valid = build_valid_pointer_set();
     POOL_ARM.with(|arm| arm.set(true));
     perry_ffi_gc_register_pool_handle_trace(pool_phase, pool_observe);
     begin_full_trace();
     let active = IncrementalMarkBarrierTestGuard::new(&valid);
     POOL_CALLS.with(|calls| calls.set(0));
-    crate::gc::js_write_barrier(ptr_bits(parent as usize), ptr_bits(7));
-    assert!(
-        POOL_CALLS.with(Cell::get) >= 1,
-        "the store barrier must offer a stored pool id to the provider"
-    );
+    SATB_LOG_SABOTAGED.with(|s| s.set(sabotaged));
+    let other = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
+    // Publishing the id in another object: no offer at the store.
+    crate::gc::js_write_barrier(ptr_bits(other as usize), ptr_bits(7));
+    let at_store = POOL_CALLS.with(Cell::get);
+    // Dropping it from the slot the snapshot saw: logged, offered at the drain.
+    crate::gc::js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, 0x4045_0000_0000_0000);
+    unsafe { fields.write(0x4045_0000_0000_0000) };
+    satb_drain();
+    SATB_LOG_SABOTAGED.with(|s| s.set(false));
+    let calls = POOL_CALLS.with(Cell::get);
     drop(active);
     abort_full_trace();
     perry_ffi_gc_register_pool_handle_trace(pool_phase_unregistered, pool_observe);
+    assert_eq!(at_store, 0, "a store publishing a pool id makes no offer");
+    calls
+}
+
+#[test]
+fn a_pool_id_dropped_during_incremental_marking_reaches_the_provider() {
+    assert!(
+        pool_id_dropped_during_marking(false) >= 1,
+        "the drained log must offer the dropped pool id to the provider"
+    );
+}
+
+#[test]
+fn sabotaged_log_never_offers_the_dropped_pool_id() {
+    assert_eq!(pool_id_dropped_during_marking(true), 0);
 }
 
 #[test]

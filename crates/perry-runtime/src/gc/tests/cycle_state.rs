@@ -137,8 +137,9 @@ fn full_cycle_state_steps_through_resumable_phases() {
     let outcome = state.take_outcome().expect("cycle should complete");
     let trace = outcome.trace.expect("test requested GC trace capture");
 
+    // GCCONC slice 3: the snapshot (pointer set + root scan) is one atomic
+    // step, so no step leaves the cycle in BuildValidPointerSet or RootScan.
     for phase in [
-        GcCyclePhase::BuildValidPointerSet,
         GcCyclePhase::MarkPropagation,
         GcCyclePhase::BlockPersistence,
         GcCyclePhase::AtomicFinalize,
@@ -984,6 +985,13 @@ fn full_cycle_object_create_after_root_scan_preserves_prototype_via_owner() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let child = alloc_tracked_test_object();
+    // The cycle may move the child (more than once): it is identified at the
+    // end by this marker in its first field, not by an address taken here.
+    const MARKER: f64 = 4242.5;
+    let header_size = std::mem::size_of::<crate::object::ObjectHeader>();
+    unsafe {
+        *((child as *mut u8).add(header_size) as *mut u64) = MARKER.to_bits();
+    }
     // GCCONC slice 3: whatever the mutator stores after the snapshot was
     // reachable at it; here the subject is a stack root until the store.
     js_shadow_slot_set(1, ptr_bits(child as usize));
@@ -1007,14 +1015,19 @@ fn full_cycle_object_create_after_root_scan_preserves_prototype_via_owner() {
     js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
-    assert!(
-        malloc_user_ptr_tracked(child as *mut u8),
+    // The cycle's moves leave `child` stale: follow the owner to wherever the
+    // prototype lives now and check it is the same object (its marker).
+    let created = f64::from_bits(js_shadow_slot_get(0));
+    let proto = crate::object::js_object_get_prototype_of(created).to_bits();
+    let proto_addr = (proto & POINTER_MASK) as usize;
+    assert_ne!(
+        proto_addr, 0,
         "an Object.create prototype linked after root scan must survive the cycle"
     );
-    let created = f64::from_bits(js_shadow_slot_get(0));
     assert_eq!(
-        crate::object::js_object_get_prototype_of(created).to_bits(),
-        ptr_bits(child as usize)
+        unsafe { *((proto_addr + header_size) as *const u64) },
+        MARKER.to_bits(),
+        "the prototype the owner reaches is the child it was created with"
     );
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
 }

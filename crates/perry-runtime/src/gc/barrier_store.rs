@@ -503,11 +503,12 @@ pub(super) fn barrier_child_prologue(child: u64) -> Option<usize> {
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerChildSkips);
         return None;
     }
-    // Pool and fetch ids are pointer-tagged words in the handle band: native
-    // ids too, so a store publishing one is offered to its provider as well.
-    if crate::value::addr_class::is_handle_band(child_addr) {
-        incremental_mark_barrier_value(child);
-    }
+    // Pool and fetch ids are pointer-tagged words in the handle band. Their
+    // store needs no offer (GCCONC slice 3): an id a slot held at the snapshot
+    // is logged when that slot is overwritten (`satb_log_value` keeps
+    // pointer-tagged words) and offered to its provider when the log drains;
+    // an id born after the snapshot is never decided by the running trace
+    // (both providers' young-id rule).
     Some(child_addr)
 }
 
