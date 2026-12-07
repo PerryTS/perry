@@ -102,7 +102,7 @@ pub(crate) use intrinsic::family::{declared_box, declared_family, native_describ
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
     locked_chain_read, native_chain, native_locked, url_attribute, object_chain_locked, object_final_read,
-    object_proto_lacks, proto_read_final,
+    object_proto_lacks, object_proto_method, proto_read_final,
 };
 pub(crate) use intrinsic::member_native::{anyfall, canonical_native, native_model};
 use intrinsic::member_native::{

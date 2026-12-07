@@ -83,7 +83,9 @@ pub use bindings::{
     ArrRep, BindingFacts, BodyRef, ElemRep, ElementRead, Enc, ModuleBindings, RecRep, Rep,
 };
 pub use derive::dispatch::{elide_enabled, MethodCallCertificate};
-pub use derive::native_calls::{has_own_calls_of, native_member_calls_of, url_getter_reads_of};
+pub use derive::native_calls::{
+    has_own_calls_of, has_own_methods_of, native_member_calls_of, url_getter_reads_of,
+};
 pub use derive::{
     Access, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts, KindFact,
     ReceiverValue, SiteFacts, TemplateFacts, Verdict,
