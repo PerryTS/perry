@@ -1781,8 +1781,8 @@ pub struct Node {
     pub native_shared: bool,
     /// R-CONST-SRC: a constant source node (`Model::tok_src`,
     /// `Model::prim_src`). It holds its one value and takes no in-edge;
-    /// the checked builds assert that.
-    #[cfg(any(test, debug_assertions))]
+    /// the checked builds assert that. A call other callers join takes
+    /// its own node in its place (`Model::own_call_operands`).
     pub const_src: bool,
     /// ENUM3: a field node whose key a store or a definition made an
     /// enumerable property of its object (`Model::field`); one only a read
