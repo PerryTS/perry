@@ -926,7 +926,7 @@ mod method_body_tests {
         // The count stays.
         assert!(add_listener_fast(r, end, l2, false));
         assert!(!add_listener_fast(r, end, l3, true));
-        super::super::add_stream_listener_for_event_with_options(r, end, l3, false, true);
+        super::super::register_listener(r, end, l3, true);
         let list = get_key(events(r), end);
         assert!(is_array_value(list));
         let arr = crate::value::js_nanbox_get_pointer(list) as *const crate::array::ArrayHeader;
