@@ -1012,7 +1012,7 @@ impl Arena {
                 let block = &self.blocks[self.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
+                inline.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
             }
         });
     }
@@ -1520,8 +1520,6 @@ pub(crate) static PERRY_INLINE_ARENA_STATE: InlineStateCell =
         data: std::ptr::null_mut(),
         offset: 0,
         size: 0,
-        birth_flags: std::ptr::null(),
-        birth_seeds: std::ptr::null_mut(),
     }));
 
 pub(crate) use PERRY_INLINE_ARENA_STATE as INLINE_STATE;

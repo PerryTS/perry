@@ -109,6 +109,20 @@ fn gc_start_budgeted_full_cycle(
     // with an owed index and aborts.
     crate::arena::sync_inline_arena_state();
     super::roots::ensure_stack_maps_built();
+    // GCCONC slice 3: the cycle opens on a minor. The copy empties Eden, so
+    // the snapshot taken next (roots, TAMS, SATB arm: one pause) starts with
+    // every survivor already out of the nursery.
+    if super::super::gen_gc_enabled() {
+        let minor_started = std::time::Instant::now();
+        let _ = super::super::gc_collect_minor_with_trigger_inner(
+            GcTriggerSnapshot::capture(trigger_kind),
+            super::super::FullEscalation::Refused,
+            super::super::CopyingFastPath::Allowed,
+        );
+        super::instruments::note_start_minor_duration(
+            minor_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+        );
+    }
     super::diagnostic_hooks::before_collection();
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(trigger_kind));
     state.set_progress_kind(progress_kind);
@@ -707,6 +721,9 @@ fn gc_budgeted_start_or_step(
         }
         let step_us = step_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
         super::instruments::note_budgeted_step_duration(step_us);
+        if phase_code == GcCyclePhase::BuildValidPointerSet.ffi_code() {
+            super::instruments::note_snapshot_duration(step_us);
+        }
         super::diagnostic_hooks::site_budgeted_step_done(phase_code, step_us, work_units);
         super::instruments::note_incremental_step();
         if step.completed {

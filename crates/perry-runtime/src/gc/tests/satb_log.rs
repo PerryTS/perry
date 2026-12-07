@@ -166,3 +166,92 @@ fn sabotaged_log_loses_the_moved_object_and_the_mark_verifier_sees_it() {
     assert!(!kept, "with the log dropped nothing else keeps the moved object");
     assert!(missing > 0, "PERRY_GC_VERIFY_MARK's probe must report the edge");
 }
+
+/// Weak storage grown during a cycle: the fresh storage is born above TAMS
+/// (implicitly marked, never traced), so the ephemeron pass reaches it only
+/// through the store barrier's discovery. A dead key copied into it must be
+/// cleared by WeakProcessing; with the discovery sabotaged it stays behind.
+fn weak_grow_during_mark(sabotaged: bool) -> bool {
+    std::thread::spawn(move || unsafe {
+        use crate::gc::ephemeron::EPHEMERON_DISCOVER_SABOTAGED;
+        const TRUE_BITS: u64 = 0x7FFC_0000_0000_0004;
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        let map = crate::weakref::js_weakmap_new();
+        let map_f = f64::from_bits(ptr_bits(map as usize));
+        let map_root = Box::into_raw(Box::new(ptr_bits(map as usize)));
+        js_gc_register_global_root(map_root as i64);
+        let mut keys = Vec::new();
+        for _ in 0..64 {
+            let (k, _) = alloc_old_test_object(0);
+            let bits = ptr_bits(k as usize);
+            js_gc_register_global_root(Box::into_raw(Box::new(bits)) as i64);
+            keys.push(bits);
+        }
+        // The dead key and its value: unrooted, reachable only via the map.
+        let (dead, _) = alloc_old_test_object(0);
+        let (dead_value, _) = alloc_old_test_object(0);
+        let dead_f = f64::from_bits(ptr_bits(dead as usize));
+        let _ = crate::weakref::js_weakmap_set(
+            map_f,
+            dead_f,
+            f64::from_bits(ptr_bits(dead_value as usize)),
+        );
+        let _ = crate::weakref::js_weakmap_set(map_f, f64::from_bits(keys[0]), f64::from_bits(NUMBER));
+
+        let mut state = GcCycleState::new_full(trace_snapshot());
+        state.set_progress_kind(GcProgressKind::NormalIncremental);
+        state.step(GcWorkBudget::bounded(1));
+        assert!(satb_marking(), "premise: the first step takes the snapshot, the cycle marks");
+
+        let before = crate::weakref::storage::owned_storage(map);
+        EPHEMERON_DISCOVER_SABOTAGED.with(|s| s.set(sabotaged));
+        let mut grown = false;
+        for k in &keys[1..] {
+            let _ = crate::weakref::js_weakmap_set(map_f, f64::from_bits(*k), f64::from_bits(NUMBER));
+            if crate::weakref::storage::owned_storage(map) != before {
+                grown = true;
+                break;
+            }
+        }
+        EPHEMERON_DISCOVER_SABOTAGED.with(|s| s.set(false));
+        assert!(grown, "premise: the storage grows during the mark");
+        assert!(!is_marked(dead as usize), "premise: the dead key is white");
+
+        for _ in 0..100_000 {
+            if state.phase() == GcCyclePhase::Sweep {
+                break;
+            }
+            state.step(GcWorkBudget::bounded(1));
+        }
+        assert_eq!(state.phase(), GcCyclePhase::Sweep);
+        assert!(!is_marked(dead as usize), "nothing keeps the dead key");
+        let cleared = crate::weakref::js_weakmap_has(map_f, dead_f).to_bits() != TRUE_BITS;
+        assert_eq!(
+            crate::weakref::js_weakmap_has(map_f, f64::from_bits(keys[0])).to_bits(),
+            TRUE_BITS,
+            "live entries stay"
+        );
+        if !cleared {
+            // Do not leave a dangling pair for the sweep in the sabotaged twin.
+            let _ = crate::weakref::js_weakmap_delete(map_f, dead_f);
+        }
+        let _ = state.run_to_completion();
+        drop(Box::from_raw(map_root));
+        cleared
+    })
+    .join()
+    .expect("weak growth fixture thread must not panic")
+}
+
+#[test]
+fn weak_storage_grown_during_mark_reaches_the_ephemeron_pass() {
+    assert!(weak_grow_during_mark(false), "the dead key's pair must be cleared");
+}
+
+#[test]
+fn sabotaged_discovery_leaves_the_dead_pair_in_grown_storage() {
+    assert!(!weak_grow_during_mark(true), "without discovery the grown table is never processed");
+}

@@ -569,18 +569,20 @@ enum AtomicFinalizeSubphase {
     EphemeronClear,
     MinorPrelude,
     BarrierSeedDrain,
-    /// Budgeted cycles only: the final root re-scan (remark). A budgeted
-    /// cycle's RootScan runs ONCE, early; a pointer whose only reference
-    /// migrated into a stack local (its heap slot overwritten — the store
-    /// barrier shades the NEW value, never the old) is invisible to the
-    /// one-shot scan and would be swept live. Re-scan all roots with the
-    /// marks nearly final, then drain the resulting seeds, so WeakProcessing
-    /// and Sweep read a complete mark set. Bounded by root-set size (shadow
-    /// stack + globals + registered scanners), not heap size. This is the LAST
-    /// root observation of the cycle: everything after it (including
-    /// WeakProcessing on both paths) still
-    /// opens mutator windows, so every white-to-strong transition there must be
-    /// barrier-covered — stores, black births, and weak reads (#7900).
+    /// Budgeted cycles only: the final root re-scan (remark). The snapshot is
+    /// atomic (pointer set + RootScan in one pause) and every overwrite logs
+    /// its old value (SATB), so a pointer that migrated from a heap slot into
+    /// a stack local after the snapshot is already covered by the log drain.
+    /// The remark is therefore BOUNDED: roots can only reveal objects that
+    /// were in the snapshot (reachable, so traced through the log) or that
+    /// were born after it (above TAMS, implicitly marked) or in a hole below
+    /// TAMS (mark bit set at birth). It re-scans the roots (shadow stack +
+    /// globals + registered scanners; root-set size, not heap size) and drains
+    /// the SATB log first, so WeakProcessing and Sweep read a complete mark
+    /// set. It is the LAST root observation of the cycle; WeakProcessing on
+    /// both paths still opens mutator windows, so every white-to-strong
+    /// transition there must stay covered: overwrites (SATB log), births
+    /// (TAMS / birth bit) and weak reads (#7900).
     FinalRootRemark,
     RememberedSetReady,
     DisableBarrier,
@@ -841,7 +843,36 @@ impl GcCycleState {
         (self.step_impl)(self, budget)
     }
 
+    /// GCCONC slice 3: no mutator window before the snapshot is complete. A
+    /// full cycle's pointer-set build and root scan run in the starting pause
+    /// (the snapshot: roots shaded, TAMS recorded, SATB armed); a minor marks
+    /// in one pause. Later phases keep their budget.
+    fn phase_is_atomic(&self) -> bool {
+        match self.phase {
+            GcCyclePhase::BuildValidPointerSet | GcCyclePhase::RootScan => true,
+            GcCyclePhase::MarkPropagation
+            | GcCyclePhase::BlockPersistence
+            | GcCyclePhase::AtomicFinalize => self.minor.is_some(),
+            _ => false,
+        }
+    }
+
     pub(super) fn step_with_diagnostics<const DIAGNOSTICS: bool>(
+        &mut self,
+        budget: GcWorkBudget,
+    ) -> GcCycleStepResult {
+        if !self.phase_is_atomic() {
+            return self.step_slice::<DIAGNOSTICS>(budget);
+        }
+        loop {
+            let step = self.step_slice::<DIAGNOSTICS>(GcWorkBudget::unbounded());
+            if step.completed || !self.phase_is_atomic() {
+                return step;
+            }
+        }
+    }
+
+    fn step_slice<const DIAGNOSTICS: bool>(
         &mut self,
         budget: GcWorkBudget,
     ) -> GcCycleStepResult {
@@ -1685,6 +1716,7 @@ impl GcCycleState {
             .unwrap_or(true);
 
         super::barrier::set_birth_extra_flags(0);
+        crate::arena::clear_cycle_tams();
         self.outcome = Some(GcCollectOutcome {
             freed_bytes: self.freed_bytes,
             malloc_swept,
@@ -1703,6 +1735,7 @@ impl Drop for GcCycleState {
             }
             incremental_mark_barrier_disable();
             super::barrier::set_birth_extra_flags(0);
+            crate::arena::clear_cycle_tams();
             clear_mark_seeds();
         }
     }

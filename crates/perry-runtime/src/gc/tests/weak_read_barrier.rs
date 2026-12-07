@@ -228,48 +228,6 @@ fn weak_read_after_final_remark_survives_full_budgeted_cycle() {
     );
 }
 
-/// #7900, budgeted MINOR ordering (BarrierSeedDrain → FinalRootRemark →
-/// WeakProcessing → MinorPrelude → RememberedSetReady). The full path
-/// reaches RememberedSetReady before weak processing; this pins the minor
-/// ordering as well as the shared post-remark weak-read race.
-#[test]
-fn weak_read_after_final_remark_survives_budgeted_minor_cycle() {
-    const HOLDERS: u32 = 8;
-    let _guard = CopyingNurseryTestGuard::new(HOLDERS + 1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    crate::weakref::test_support::clear_weak_holders();
-    crate::weakref::test_support::reset_weak_read_barrier_shades();
-
-    seed_weak_refs(HOLDERS);
-    let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
-
-    let mut state = start_budgeted_minor_fallback_state(trace_snapshot(GcTriggerKind::ArenaBytes));
-    park_inside_weak_processing(&mut state, HOLDERS, witness, HOLDERS);
-
-    let (slot, bits, addr) = mutator_weak_read(HOLDERS);
-
-    assert!(
-        crate::weakref::test_support::weak_read_barrier_shades() >= 1,
-        "SUBJECT-LIVE CHECK: the weak read must have shaded an unmarked target"
-    );
-
-    run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
-    assert!(
-        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(addr as *const u8)) & GC_FLAG_MARKED != 0 },
-        "#7900 (minor ordering): a deref()'d target was swept while the mutator held it"
-    );
-
-    run_cycle_in_single_unit_steps(&mut state);
-    let _ = state.take_outcome().expect("cycle should complete");
-
-    let weak_ref = f64::from_bits(js_shadow_slot_get(slot));
-    assert_eq!(
-        crate::weakref::js_weakref_deref(weak_ref).to_bits(),
-        bits,
-        "#7900 (minor ordering): a deref()'d target was tombstoned by a later weak slice"
-    );
-}
 
 /// The same race reaching a `WeakMap`: the key the mutator presents to
 /// `get()` can only be white if it was itself acquired weakly in this window,

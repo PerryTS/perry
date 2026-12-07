@@ -337,12 +337,12 @@ fn a_born_black_old_parent_contributes_its_unbarriered_young_edge() {
             GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
         state.set_progress_kind(GcProgressKind::NormalIncremental);
         state.step(GcWorkBudget::bounded(1));
-        // The setup step has no census to build: one step reaches the root scan.
-        assert_eq!(state.phase(), GcCyclePhase::RootScan);
+        // The snapshot (pointer set + root scan) is the first step's one pause.
+        assert_eq!(state.phase(), GcCyclePhase::MarkPropagation);
 
         let (parent, _fields, _child) = plant_unbarriered_young_edge();
         assert_ne!(
-            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(parent as *const u8)) } & GC_FLAG_MARKED,
+            u8::from(unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(parent as *const u8)) }),
             0,
             "premise: this old parent is born marked during the build window"
         );

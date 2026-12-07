@@ -375,6 +375,10 @@ static STEP_MAX_US: Counter = Counter::new();
 /// graph, not by the step budget. Folding it into the general maximum would let
 /// a heap-sized pause hide behind "the collector's worst step".
 static REMARK_MAX_US: Counter = Counter::new();
+/// Longest minor that opened a budgeted full cycle (GCCONC slice 3).
+static START_MINOR_MAX_US: Counter = Counter::new();
+/// Longest snapshot step (pointer set + root scan in one pause).
+static SNAPSHOT_MAX_US: Counter = Counter::new();
 static REMARK_COUNT: Counter = Counter::new();
 /// FinalizationRegistry records scanned during weak processing.
 static WEAK_RECORDS: Counter = Counter::new();
@@ -398,6 +402,18 @@ fn bump_max(slot: &Counter, value: u64) {
 pub(crate) fn note_budgeted_step_duration(us: u64) {
     bump_max(&STEP_MAX_US, us);
     STEP_TOTAL_US.add(us);
+}
+
+/// Record the cycle-opening minor's wall duration.
+#[inline]
+pub(crate) fn note_start_minor_duration(us: u64) {
+    bump_max(&START_MINOR_MAX_US, us);
+}
+
+/// Record one snapshot step's wall duration.
+#[inline]
+pub(crate) fn note_snapshot_duration(us: u64) {
+    bump_max(&SNAPSHOT_MAX_US, us);
 }
 
 /// Record one atomic final-remark's wall duration.
@@ -489,6 +505,16 @@ pub(crate) fn note_weak_registry_atomic_finish() {
 /// Longest single budgeted step, microseconds.
 pub fn step_max_us() -> u64 {
     STEP_MAX_US.get()
+}
+
+/// Longest cycle-opening minor, microseconds.
+pub fn start_minor_max_us() -> u64 {
+    START_MINOR_MAX_US.get()
+}
+
+/// Longest snapshot step (pointer set + root scan), microseconds.
+pub fn snapshot_max_us() -> u64 {
+    SNAPSHOT_MAX_US.get()
 }
 
 /// Longest single atomic final remark, microseconds.

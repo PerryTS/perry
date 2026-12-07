@@ -540,68 +540,22 @@ pub(crate) fn gc_birth_flags_address() -> *const u8 {
     hot_birth_extra_flags().as_ptr()
 }
 
-/// A born-black object must also be TRACED: marking treats MARKED as
-/// "already visited", so without a seed the object's children are reachable
-/// through it only via the store-time shade — and the insertion barrier is
-/// not active during the budgeted BuildValidPointerSet phase's mutator
-/// windows. A child linked into a build-window birth before barrier-enable
-/// and reachable through nothing else was never marked and got swept live
-/// (the compiled-TUI lost-fiber-field bug: a React WIP fiber born in a
-/// build window, its `alternate` back-edge holding the only path to the
-/// old fiber tree). Seeding every black birth closes this for all phases;
-/// the trace drains absorb seeds continuously, so the cost is one worklist
-/// visit per mid-cycle runtime allocation.
-/// GC leaf: queues work, never runs a collector or user code. Generated
-/// callers initialize all slots before this call and before publication.
+/// A birth while a cycle marks (GCCONC slice 3). It is not traced: under the
+/// snapshot rule every value it can hold was reachable at the snapshot or born
+/// after it. An arena birth at or above its block's TAMS is live with no bit;
+/// one below (a hole, a block the inline bump never entered) takes its bit. A
+/// malloc birth keeps the header colour its allocator wrote. GC leaf.
 #[inline]
-pub(crate) fn gc_note_black_birth(header: *mut GcHeader) {
+pub(crate) fn gc_note_cycle_birth(header: *mut GcHeader) {
     if hot_birth_extra_flags().get() & GC_FLAG_MARKED == 0 {
         return;
     }
-    unsafe { birth_mark_to_block_bits(header) };
-    // Leaf types (strings, pointer-free payloads) carry no child edges — the
-    // birth mark alone protects them, and seeding them would turn a lazy
-    // init burst (e.g. the globalThis builtins table populating mid-cycle:
-    // thousands of interned strings) into pure drain traffic.
-    if unsafe { gc_type_is_pointer_free((*header).obj_type) } {
-        return;
-    }
-    note_black_birth_to_queue(header, mark_seed_queue_address());
-}
-
-/// Shared runtime/generated seed operation. The caller resolves this thread's
-/// queue BEFORE entering an unpublished birth's no-safepoint window. No TLS
-/// resolver, collector, or user callback is reachable from this leaf operation.
-/// Runtime callers retain their live-flags gate above; inline callers read the
-/// same live cell for the header and gate. The header is the birth's own color.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_gc_note_black_birth(header: *mut GcHeader, seeds: *mut std::ffi::c_void) {
     unsafe {
-        // The header holds the birth colour here: it has not moved to the
-        // block's mark bits yet.
-        if (*header).gc_flags & GC_FLAG_MARKED == 0 {
-            return;
+        let flags = (*header).gc_flags;
+        if flags & GC_FLAG_ARENA != 0 {
+            (*header).gc_flags = flags & !GC_FLAG_MARKED;
+            let _ = crate::arena::MarkBits::of(header as usize).set(header as usize);
         }
-        birth_mark_to_block_bits(header);
-        if !gc_type_is_pointer_free((*header).obj_type) {
-            note_black_birth_to_queue(header, seeds);
-        }
-    }
-}
-
-/// An allocate-black birth wrote the live birth colour (`GC_FLAG_MARKED`) into
-/// its header with its other flags, in one store. An arena object's mark is
-/// its block's mark bit (`gc::mark_state`): move it there. Malloc births keep
-/// the header bit.
-///
-/// # Safety
-/// `header` is a birth's initialized header, before publication.
-#[inline(always)]
-unsafe fn birth_mark_to_block_bits(header: *mut GcHeader) {
-    let flags = (*header).gc_flags;
-    if flags & GC_FLAG_ARENA != 0 {
-        crate::arena::MarkBits::of(header as usize).set(header as usize);
-        (*header).gc_flags = flags & !GC_FLAG_MARKED;
     }
 }
 
@@ -1254,14 +1208,6 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
     if slots.is_null() || count == 0 {
         return;
     }
-    // SATB / insertion shading is never skippable while a cycle is live: a
-    // page already dirty says nothing about whether an in-progress mark has
-    // seen this value. Only the "no cycle anywhere" proof lets it be hoisted.
-    if !incremental_mark_barrier_globally_idle() {
-        for i in 0..count {
-            incremental_mark_barrier_value(unsafe { *slots.add(i) });
-        }
-    }
     if !write_barriers_enabled() || !barrier_remembering_active() {
         return;
     }
@@ -1786,27 +1732,12 @@ pub(crate) fn runtime_write_barrier_root_nanbox(value_bits: u64) {
     precise_root_write_barrier(super::PreciseRoot::JSValue(value_bits));
 }
 
-#[inline]
-fn precise_root_write_barrier(root: super::PreciseRoot) {
-    if incremental_mark_barrier_globally_idle() {
-        return;
-    }
-    precise_root_write_barrier_active(root);
-}
-
-#[cold]
-#[optimize(size)]
-#[inline(never)]
-fn precise_root_write_barrier_active(root: super::PreciseRoot) {
-    let ptr = hot_incremental_mark_valid_ptrs().get();
-    if !ptr.is_null() {
-        super::mark_precise_root_in_scope(
-            root,
-            unsafe { &*ptr },
-            Some(hot_incremental_mark_minor_only().get()),
-        );
-    }
-}
+/// GCCONC slice 3: a root store owes nothing. The cycle shades every root in
+/// its starting pause (and again at the final remark), and under the snapshot
+/// rule a value that reaches a root later was reachable at the snapshot or was
+/// born after it.
+#[inline(always)]
+fn precise_root_write_barrier(_root: super::PreciseRoot) {}
 
 #[inline]
 pub(crate) fn runtime_write_barrier_root_raw_ptr<T>(ptr: *const T) {

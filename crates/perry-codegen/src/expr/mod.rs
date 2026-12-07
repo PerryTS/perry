@@ -2884,10 +2884,7 @@ pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
             let state = blk.load(PTR, &state_ptr);
             let data = blk.load(PTR, &state);
             let data_initialised = blk.icmp_ne(PTR, &data, "null");
-            let birth_field = blk.gep(I8, &state, &[(I64, inline_birth::BIRTH_FLAGS_OFFSET)]);
-            let birth_address = blk.load(PTR, &birth_field);
-            let birth_initialised = blk.icmp_ne(PTR, &birth_address, "null");
-            let initialised = blk.and(crate::types::I1, &data_initialised, &birth_initialised);
+            let initialised = data_initialised;
             blk.cond_br(&initialised, &ready_label, &slow_label);
             state
         };

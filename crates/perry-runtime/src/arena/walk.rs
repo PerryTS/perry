@@ -371,6 +371,24 @@ impl ArenaObjectCursor {
     }
 }
 
+/// GCCONC slice 3: drop every block's TAMS when a cycle ends. Only blocks the
+/// inline bump entered while the cycle marked hold one; the read of word 0 of
+/// every other block writes nothing.
+pub(crate) fn clear_cycle_tams() {
+    let clear = |arena: &Arena| {
+        for block in &arena.blocks {
+            if !block.data.is_null() {
+                unsafe { super::MarkBits::of(block.data as usize).clear_tams() };
+            }
+        }
+    };
+    let _ = ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
+    let _ = SURVIVOR_ARENA_0.try_with(|arena| unsafe { clear(&*arena.get()) });
+    let _ = SURVIVOR_ARENA_1.try_with(|arena| unsafe { clear(&*arena.get()) });
+    let _ = LONGLIVED_ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
+    let _ = OLD_ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
+}
+
 pub(crate) fn arena_block_snapshots() -> Vec<ArenaBlockSnapshot> {
     sync_inline_arena_state();
 

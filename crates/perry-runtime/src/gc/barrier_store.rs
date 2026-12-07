@@ -48,7 +48,6 @@ pub(crate) fn runtime_write_barrier_slot(parent_addr: usize, slot_addr: usize, c
         return;
     }
     if !write_barriers_enabled() {
-        incremental_mark_barrier_value(child_bits);
         return;
     }
     write_barrier_slot_decoded(parent_addr, slot_addr, child_bits, false);
@@ -162,7 +161,8 @@ pub(crate) fn runtime_shade_external_edge(value_bits: u64) {
     if barrier_scalar_child_skips(value_bits) {
         return;
     }
-    let _ = incremental_mark_barrier_value(value_bits);
+    // GCCONC slice 3: a record edge is written once, at the record's birth;
+    // the value was reachable at the snapshot or born after it. Nothing owed.
 }
 
 pub(crate) fn runtime_write_barrier_external_slot(
@@ -174,7 +174,6 @@ pub(crate) fn runtime_write_barrier_external_slot(
         return;
     }
     if !write_barriers_enabled() {
-        incremental_mark_barrier_value(child_bits);
         return;
     }
     write_barrier_slot_decoded(parent_addr, slot_addr, child_bits, true);
@@ -185,7 +184,6 @@ pub(crate) fn runtime_write_barrier_gc_slot(parent_addr: usize, slot_addr: usize
         return;
     }
     if !write_barriers_enabled() {
-        incremental_mark_barrier_value(child_bits);
         return;
     }
     let Some(child_addr) = barrier_child_prologue(child_bits) else {
@@ -234,9 +232,6 @@ pub(crate) unsafe fn runtime_write_barrier_newborn_slots(
     slot_count: usize,
 ) {
     if !write_barriers_enabled() {
-        for i in 0..slot_count {
-            incremental_mark_barrier_value(*slots.add(i));
-        }
         return;
     }
     let parent_is_malloc_gc = matches!(
@@ -508,7 +503,11 @@ pub(super) fn barrier_child_prologue(child: u64) -> Option<usize> {
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerChildSkips);
         return None;
     }
-    incremental_mark_barrier_value(child);
+    // Pool and fetch ids are pointer-tagged words in the handle band: native
+    // ids too, so a store publishing one is offered to its provider as well.
+    if crate::value::addr_class::is_handle_band(child_addr) {
+        incremental_mark_barrier_value(child);
+    }
     Some(child_addr)
 }
 

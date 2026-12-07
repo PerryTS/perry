@@ -1706,10 +1706,13 @@ fn emit_gc_time_share_diag() {
 ///   one registry exhausted its restart budget.
 fn emit_step_bounds_diag() {
     eprintln!(
-        "[gc-step-bounds] step_max_us={} final_remark_max_us={} final_remarks={} \
+        "[gc-step-bounds] step_max_us={} start_minor_max_us={} snapshot_max_us={} \
+         final_remark_max_us={} final_remarks={} \
          weak_records={} weak_max_records_per_step={} weak_steps_sliced={} \
          weak_registry_restarts={} weak_registry_atomic_finishes={}",
         instruments::step_max_us(),
+        instruments::start_minor_max_us(),
+        instruments::snapshot_max_us(),
         instruments::final_remark_max_us(),
         instruments::final_remark_count(),
         instruments::weak_records_scanned(),
