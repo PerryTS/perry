@@ -157,13 +157,9 @@ impl Model {
                             // layout `_events`), no program map; rule
                             // EE-STORE routes the program's writes into it.
                             // Rule EE-CELL: the record `super()` into
-                            // EventEmitter made mirrors the instance's
-                            // kept listeners; no program map.
-                            events_part::MAP => {
-                                !(self.ee_owned_map(t) && self.ee_map_rule_on(t))
-                                    && !(ee_cell_on()
-                                        && self.tmpl_of(t).is_some_and(|tm| self.ee_init_maps.contains(&tm)))
-                            }
+                            // EventEmitter made is the runtime's map of
+                            // the instance, no program map.
+                            events_part::MAP => !(self.ee_owned_map(t) && self.ee_map_rule_on(t)),
                             events_part::STORED_LIST if self.ee_mirror_list(t) => false,
                             p => {
                                 let callable = match self.toks[t as usize] {
@@ -356,9 +352,15 @@ impl Model {
         self.internal_atoms.get("[[EventsOwner]]").is_some_and(|&a| self.fields.contains_key(&(t, a)))
     }
 
-    /// The switch of the rule that made `t` no program map: EE-REALM.
-    fn ee_map_rule_on(&self, _t: Tok) -> bool {
-        ee_realm_on()
+    /// The switch of the rule that made `t` no program map: EE-CELL for
+    /// the EE-INIT record (`Model::ee_init_maps`), EE-REALM for a native
+    /// emitter's layout map.
+    fn ee_map_rule_on(&self, t: Tok) -> bool {
+        if self.tmpl_of(t).is_some_and(|tm| self.ee_init_maps.contains(&tm)) {
+            ee_cell_on()
+        } else {
+            ee_realm_on()
+        }
     }
 
     /// Rule EE-STORE: `t` is the mirror list of an emitter's runtime map

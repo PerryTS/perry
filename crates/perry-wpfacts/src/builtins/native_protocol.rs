@@ -243,14 +243,10 @@ fn emitter_events_record(m: &mut Model, call: CallId, inst: Tok) -> Tok {
     if let Some(tm) = m.tmpl_of(ev) {
         m.ee_init_maps.insert(tm);
     }
-    let all = effects::internal_atom(m, "EventListeners");
-    let all = m.field_r(inst, all);
-    let fa = m.field_any(ev);
-    m.edge(all, fa);
-    let arr = site_tmpl(m, call, "Array");
-    let ea = m.field_any(arr);
-    m.edge(all, ea);
-    m.add_tok(fa, arr);
+    // Rule EE-STORE: the record is `inst`'s runtime map: it mirrors the
+    // kept listeners by event key and routes the program's writes into
+    // them (`ee_events_birth`).
+    ee_events_birth(m, call, inst, ev);
     ev
 }
 
