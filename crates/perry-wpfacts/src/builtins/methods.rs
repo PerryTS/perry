@@ -1051,12 +1051,20 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     // holds finitely many, else under any key (`Cons::AccessorKeyed`,
     // DEF-KEY). The accessor rule installs only a callable getter
     // (step 2: IsCallable(getter), else a TypeError and no define).
+    // Rule ACC-KEY-BFN: a builtin function is such an object too (an
+    // ordinary object, 10.3; B.2.2.2 defines on it what it defines on any
+    // receiver): its computed-key define writes the names the key spells,
+    // not an any-key accessor on every builtin function the receiver may
+    // be (the CASCADE rule: no any-key write onto a builtin object the
+    // key does not reach).
+    let bfn = matches!(m.toks[origin as usize], TokKind::BuiltinFn(_)) && !m.acc_bfn_sabotage;
     let realm = own
         && c.spread.is_empty()
-        && matches!(
-            m.toks[origin as usize],
-            TokKind::Builtin(_) | TokKind::NativeProto(..)
-        );
+        && (bfn
+            || matches!(
+                m.toks[origin as usize],
+                TokKind::Builtin(_) | TokKind::NativeProto(..)
+            ));
     let lit = realm && m.call_lit.contains_key(&call);
     if modeled || own {
         let key = if own && !lit {

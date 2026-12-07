@@ -2435,6 +2435,14 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinarr`): a loop over a
     /// primitive or an Array runs with every key (rule FORIN-KEYS off).
     pub forin_arr_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=mixedkey`): a computed key
+    /// that may be a Number beside String constants reads under the site's
+    /// shape (rule MIXED-KEY off).
+    pub mixed_key_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=accbfn`): `__defineGetter__`
+    /// on a builtin function under a computed key installs an any-key
+    /// accessor (rule ACC-KEY-BFN off).
+    pub acc_bfn_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,
