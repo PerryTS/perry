@@ -1,3 +1,4 @@
+use super::arguments::{arguments_birth_from_bundle, arguments_object_alloc_general};
 use super::*;
 
 fn key(name: &str) -> *const crate::StringHeader {
@@ -186,4 +187,84 @@ fn an_added_key_leaves_the_birth_word() {
         );
         assert_eq!(arguments_object_get_index(args, 1), Some(4.0));
     }
+}
+
+/// The words a birth fixes: the GcHeader (type, reserved facts, size), the
+/// ObjectHeader and every slot. The birth colour bits are the arena's.
+unsafe fn birth_image(obj: *const ObjectHeader, len: u32) -> Vec<u64> {
+    let gc = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    let mut words = vec![
+        u64::from((*gc).obj_type),
+        u64::from((*gc)._reserved),
+        u64::from((*gc).size),
+        u64::from((*obj).class_id),
+        u64::from((*obj).parent_class_id),
+        (*obj).meta as u64,
+    ];
+    let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj.cast_mut()));
+    words.extend((0..3 + len as usize).map(|i| *fields.add(i)));
+    words
+}
+
+/// R-ARGS-BIRTH: a birth from the call's plain dense bundle on the young bump
+/// arm is word for word the general birth of the same bundle, for both kinds;
+/// a holey bundle is no plain bundle and takes the general birth.
+#[test]
+fn the_young_birth_is_the_general_birth() {
+    let _guard = crate::gc::global_side_table_test_lock();
+    crate::object::js_get_global_this();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let values = [1.5, 2.5, 3.5];
+    let bundle = scope.root_raw_mut_ptr(crate::array::js_array_from_f64(values.as_ptr(), 3));
+    let callee = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+        crate::fn_info!(young_birth_callee, 0),
+        0,
+    ) as i64);
+    let callee = scope.root_nanbox_f64(callee);
+    for strict in [false, true] {
+        // The general birth installs the kind's layout and builds the strict pair.
+        let raw =
+            || crate::value::js_nanbox_pointer(bundle.get_raw_mut_ptr::<ArrayHeader>() as i64);
+        let general = arguments_object_alloc_general(raw(), callee.get_nanbox_f64(), strict, 0);
+        let general = scope.root_raw_mut_ptr(general);
+        let young = unsafe { arguments_birth_from_bundle(raw(), callee.get_nanbox_f64(), strict) }
+            .expect("a plain dense bundle is born on the young arm");
+        unsafe {
+            assert!(!crate::arena::pointer_in_old_gen(young as usize));
+            // `length` and `callee` are not plain data keys: the birth facts say so.
+            let young_gc = crate::gc::header_from_trusted_user_ptr(young.cast());
+            assert_ne!(
+                (*young_gc)._reserved & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS,
+                0,
+                "strict={strict}"
+            );
+            assert_eq!(
+                birth_image(young, 3),
+                birth_image(general.get_raw_mut_ptr::<ObjectHeader>(), 3),
+                "strict={strict}"
+            );
+        }
+    }
+    let holey = crate::array::js_array_alloc(2);
+    let holey = crate::array::js_array_push_f64(holey, 1.0);
+    let holey = crate::array::js_array_push_f64(holey, 2.0);
+    unsafe {
+        *(crate::array::array_elements_ptr(holey) as *mut u64) = crate::value::TAG_HOLE;
+        assert!(
+            arguments_birth_from_bundle(
+                crate::value::js_nanbox_pointer(holey as i64),
+                callee.get_nanbox_f64(),
+                false
+            )
+            .is_none(),
+            "a hole is read through [[Get]] by the general birth"
+        );
+    }
+}
+
+extern "C" fn young_birth_callee(
+    _c: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
