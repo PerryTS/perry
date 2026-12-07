@@ -22,7 +22,12 @@ unsafe fn check_accepted(bytes: &[u8]) -> bool {
         (*result).utf16_len,
         crate::string::compute_utf16_len(expected.as_ptr(), expected.len() as u32)
     );
-    assert_eq!((*result).flags, 0);
+    // The output carries exactly the encoding proof its bytes would earn at
+    // the raw-byte boundary.
+    assert_eq!(
+        (*result).flags,
+        crate::string::raw_string_metadata(expected.as_ptr(), expected.len() as u32).1
+    );
     assert_eq!((*result).capacity, (*result).byte_len);
     true
 }
