@@ -1,0 +1,1 @@
+- perf: an escaped `arguments` object's `length` and element reads prove its birth layout with one compare of its header word against its kind's constant birth word, instead of a shape-record lookup, a birth-word registry lookup and an overflow probe (args_escape 1125.8 -> 929.8 Ir/iter, -17.4%; an indexed loop over an escaped `arguments` -28%).

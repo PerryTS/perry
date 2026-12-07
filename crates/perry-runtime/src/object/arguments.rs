@@ -236,21 +236,53 @@ unsafe fn arguments_state(obj: *const ObjectHeader) -> Option<ArgumentsState> {
 }
 
 /// [`arguments_state`] for an object whose caller already read a live,
-/// unforwarded object header carrying `OBJ_FLAG_ARGUMENTS`.
+/// unforwarded object header carrying `OBJ_FLAG_ARGUMENTS`. Its birth word
+/// names the kind; only an object that left it asks its shape record.
 #[inline]
 unsafe fn arguments_state_of_flagged(obj: *const ObjectHeader) -> Option<ArgumentsState> {
-    let record = crate::object::shapes::shape_record_for_word(LayoutWord((*obj).shape_word()))?;
-    let strict = if record.kind_is(crate::object::shapes::ShapeObjectKind::Arguments) {
-        false
-    } else if record.kind_is(crate::object::shapes::ShapeObjectKind::ArgumentsStrict) {
-        true
-    } else {
-        return None;
+    let strict = match birth_word_strict((*obj).parent_class_id) {
+        Some(strict) => strict,
+        None => arguments_kind_of_record(obj)?,
     };
     Some(ArgumentsState {
         obj: obj as *mut ObjectHeader,
         strict,
     })
+}
+
+/// The kind (`Some(strict)`) a RAW header word names when it is one of the
+/// two arguments birth words, `None` for every other word.
+///
+/// The birth stamps exactly its kind's constant word (`alloc_arguments_layout`).
+/// An added key installs an overflow, which sets the shadow bit
+/// (`overflow::shadowed`), and a delete, a redefinition or a prototype edit
+/// restamps another word. So the raw word equal to a birth word is the whole
+/// proof of the exact birth layout with no overflow: `length`, `callee` and
+/// @@iterator own data in slots 0..2, the inline elements after them.
+#[inline(always)]
+fn birth_word_strict(word: u32) -> Option<bool> {
+    if word == crate::object::runtime_layouts::ARGUMENTS::WORD {
+        Some(false)
+    } else if word == crate::object::runtime_layouts::ARGUMENTS_STRICT::WORD {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// The kind of a flagged object off its birth word (a key deleted or
+/// redefined, an overflow installed, a prototype edited): its shape record's.
+#[cold]
+#[inline(never)]
+unsafe fn arguments_kind_of_record(obj: *const ObjectHeader) -> Option<bool> {
+    let record = crate::object::shapes::shape_record_for_word(LayoutWord((*obj).shape_word()))?;
+    if record.kind_is(crate::object::shapes::ShapeObjectKind::Arguments) {
+        Some(false)
+    } else if record.kind_is(crate::object::shapes::ShapeObjectKind::ArgumentsStrict) {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 /// The descriptor an arguments object of this kind is born on.
@@ -587,6 +619,11 @@ fn arguments_object_birth(
             }
         }
         crate::object::rebuild_object_field_layout(obj, slots);
+        debug_assert_eq!(
+            birth_word_strict((*obj).parent_class_id),
+            Some(restricted_callee),
+            "an arguments object is born on its kind's birth word"
+        );
     }
     obj
 }
@@ -731,15 +768,26 @@ pub(crate) unsafe fn test_arguments_birth_word(obj: *const ObjectHeader) -> Opti
     Some((state.element_count(), (*obj).shape_word()))
 }
 
-/// Exact birth shape proves all indexed properties remain own data slots.
-/// Value stores do not weaken it; deletes, descriptors and prototype edits do.
+/// The inline element count of an arguments object on its exact birth
+/// layout ([`birth_word_strict`]), `None` otherwise. The birth word proves
+/// all indexed properties remain own data slots. Value stores do not weaken
+/// it; added keys, deletes, descriptors and prototype edits do.
+///
+/// # Safety
+/// As [`arguments_state`].
 unsafe fn born_arguments_len(obj: *const ObjectHeader) -> Option<u32> {
-    let state = arguments_state(obj)?;
-    crate::object::layout_desc::is_unchanged_birth_layout(obj, arguments_desc(state.strict))
-        .then(|| state.element_count())
+    let header = crate::value::addr_class::try_read_gc_header(obj as usize)?;
+    if crate::gc_type_is_not_object!(header.obj_type)
+        || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+        || header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS == 0
+    {
+        return None;
+    }
+    birth_word_strict((*obj).parent_class_id)?;
+    Some(arguments_element_count(header.size))
 }
 
-/// `obj[index]` read by the element path from the object kind alone: the
+/// `obj[index]` read by the element path from the object's word alone: the
 /// caller holds a live, unforwarded object header with `OBJ_FLAG_ARGUMENTS`.
 /// Answers an element the exact birth layout still proves own data (mapped
 /// indices read their cell); every other index is the caller's general path.
@@ -754,14 +802,18 @@ pub(crate) unsafe fn arguments_object_index_of_flagged(
 
 /// `arguments.length` from its fixed slot while the object keeps its exact
 /// birth layout (own data `length` in named slot 0); `None` otherwise.
-#[cold]
-#[inline(never)]
+///
+/// # Safety
+/// `obj` is a live, unforwarded ordinary object whose shape record has an
+/// arguments kind (the `length` probe's receiver).
+#[inline]
 pub(crate) unsafe fn arguments_born_length(obj: *const ObjectHeader) -> Option<f64> {
-    let len = born_arguments_len(obj)?;
-    Some(born_arguments_length_value(obj, len))
+    birth_word_strict((*obj).parent_class_id)?;
+    Some(born_arguments_length_value(obj))
 }
 
-unsafe fn born_arguments_length_value(obj: *const ObjectHeader, _len: u32) -> f64 {
+/// Named slot 0 (`length`) of an arguments object on its birth layout.
+unsafe fn born_arguments_length_value(obj: *const ObjectHeader) -> f64 {
     *(crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut ObjectHeader)).cast::<f64>())
 }
 
@@ -773,7 +825,7 @@ pub(crate) unsafe fn arguments_object_born_slice<'a>(
     obj: *const ObjectHeader,
 ) -> Option<&'a [f64]> {
     let born_len = born_arguments_len(obj)?;
-    let length = born_arguments_length_value(obj, born_len);
+    let length = born_arguments_length_value(obj);
     if !length.is_finite() || length < 0.0 || length > born_len as f64 {
         return None;
     }
@@ -1052,7 +1104,7 @@ pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option
         return None;
     }
     if let Some(born_len) = born_arguments_len(obj) {
-        let value = born_arguments_length_value(obj, born_len);
+        let value = born_arguments_length_value(obj);
         // Slot VALUE still matters: writing a string length need not change
         // the shape. Non-numbers keep ToLength's full coercion semantics.
         if JSValue::from_bits(value.to_bits()).is_number() {
@@ -1255,12 +1307,10 @@ pub unsafe extern "C-unwind" fn js_arguments_bundle_call_spread(
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_arguments_length_value(args: f64) -> f64 {
     let obj = crate::value::js_nanbox_get_pointer(args) as *const ObjectHeader;
-    if is_arguments_object(obj) {
-        if let Some(len) = unsafe { born_arguments_len(obj) } {
-            let value = unsafe { born_arguments_length_value(obj, len) };
-            if value.to_bits() != crate::value::TAG_HOLE {
-                return value;
-            }
+    if unsafe { born_arguments_len(obj) }.is_some() {
+        let value = unsafe { born_arguments_length_value(obj) };
+        if value.to_bits() != crate::value::TAG_HOLE {
+            return value;
         }
     }
     let scope = crate::gc::RuntimeHandleScope::new();
