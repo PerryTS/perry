@@ -48,7 +48,6 @@ fn intrinsic_calls(ir: &str) -> Vec<&str> {
                 "@js_clear_timeout",
                 "@js_clear_interval",
                 "@js_timer_",
-                "@js_nm_install_console",
                 "@js_install_global_value_surfaces",
             ]
             .iter()
@@ -92,6 +91,25 @@ fn native_host_console_and_timers_are_global_reads() {
         assert!(reads_global_object(&text), "{label}: no global read");
         let calls = intrinsic_calls(&text);
         assert!(calls.is_empty(), "{label}: {calls:?}");
+    }
+}
+
+/// A world the host has not given its own `console` (an Electron preload's
+/// worker image) reads the runtime's console namespace from the global: the
+/// dispatch bucket its member call needs is installed at the read, and the
+/// call is still the global's member, not a console intrinsic.
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_host_console_read_installs_the_runtime_console_bucket() {
+    let installs = |text: &str| {
+        text.lines()
+            .any(|l| l.contains("call ") && l.contains("@js_nm_install_console"))
+    };
+    for (label, source) in [PROGRAMS[0]] {
+        assert!(installs(&ir(source)), "{label}: no console bucket install");
+    }
+    for (label, source) in [PROGRAMS[1], PROGRAMS[2]] {
+        assert!(!installs(&ir(source)), "{label}: timers install the console bucket");
     }
 }
 
