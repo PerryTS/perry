@@ -813,11 +813,30 @@ impl Model {
         {
             self.packet_scope = scope;
         }
-        #[cfg(any(test, debug_assertions))]
-        {
-            self.nodes[n as usize].const_src = true;
-        }
+        self.nodes[n as usize].const_src = true;
         n
+    }
+
+    /// R-CONST-SRC: the operands of a call that later callers join (their
+    /// `this`, arguments and spreads flow into this call's): a constant
+    /// source node among them is replaced by a node of the call's own that
+    /// it feeds, so a joining caller's values never reach the source every
+    /// other reader of that value shares.
+    pub(crate) fn own_call_operands(&mut self, mut cs: CallSite) -> CallSite {
+        let own = |m: &mut Self, n: &mut NodeId| {
+            if m.nodes[*n as usize].const_src {
+                let r = m.node_l("call-operand");
+                m.edge(*n, r);
+                *n = r;
+            }
+        };
+        if let crate::model::ThisArg::Node(n) = &mut cs.this {
+            own(self, n);
+        }
+        for n in cs.args.iter_mut().chain(cs.spread.iter_mut()) {
+            own(self, n);
+        }
+        cs
     }
 
     /// A key as one whitespace-free relation token.
