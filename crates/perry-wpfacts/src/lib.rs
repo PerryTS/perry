@@ -603,6 +603,7 @@ fn generate<'a>(
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
+    g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
@@ -972,6 +973,11 @@ fn activation_pass<'a>(
         }
     }
     if g.m.work_exceeded() {
+        eprintln!(
+            "perry: wpfacts activation pass past its bound: {} ({:.0} ms); regenerating in the finite fallback",
+            g.m.bound_reason(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
         drop(g);
         *finite_fallback = true;
         return activation_pass(sorted, cfg, t0, finite_fallback);
@@ -1057,6 +1063,17 @@ fn compute_act<'a>(
         let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
         if !g.m.work_exceeded() {
             break (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms);
+        }
+        eprintln!(
+            "perry: wpfacts precise solve past its bound: {} ({:.0} ms); regenerating in the finite fallback",
+            g.m.bound_reason(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        if cfg.profile {
+            // What the stopped pass spent its work on (the profile of a
+            // finished solve prints after it; this pass does not finish).
+            g.m.prof_mark(crate::model::NO_NODE, "past the bound");
+            g.m.prof_report();
         }
         // Regenerate every slot and every pending notification. Activation
         // is recomputed from roots, even if an earlier pass fixed its set.

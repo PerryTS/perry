@@ -382,10 +382,17 @@ impl Model {
         // may be `"__proto__"` runs the setter (B.2.2.1.2) on `d`
         // (`Cons::ProtoKeySet`). A spread / rest copy defines (13.2.5.5).
         if s != TOP && d != TOP && self.stores.get(site as usize).is_some_and(|x| x.assign) {
-            let e = self.assign_into.entry(s).or_default();
-            if !e.contains(&(d, site)) {
-                e.push((d, site));
-                for (k, v) in self.own_computed.get(&s).cloned().unwrap_or_default() {
+            if self.assign_into.entry(s).or_default().insert((d, site)) {
+                let mut keys: Vec<(NodeId, NodeId)> = match self.assign_pairs_sabotage {
+                    true => Vec::new(),
+                    false => self
+                        .own_computed
+                        .get(&s)
+                        .map(|e| e.iter().copied().collect())
+                        .unwrap_or_default(),
+                };
+                keys.sort_unstable();
+                for (k, v) in keys {
                     self.cons(
                         k,
                         Cons::ProtoKeySet {

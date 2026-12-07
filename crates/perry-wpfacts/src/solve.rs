@@ -132,6 +132,29 @@ impl Model {
             || (self.max_pts != 0 && self.pts_entries > self.max_pts)
     }
 
+    /// Which of the precise solve's bounds `work_exceeded` found passed,
+    /// with each count against its bound, for the line the driver prints
+    /// when it switches to the finite fallback.
+    pub(crate) fn bound_reason(&self) -> String {
+        let mut r = Vec::new();
+        if self.max_work != 0 && self.work.get() > self.max_work {
+            r.push(format!("max_work (work {} > {})", self.work.get(), self.max_work));
+        }
+        if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
+            r.push(format!("max_nodes (nodes {} > {})", self.nodes.len(), self.max_nodes));
+        }
+        if self.max_pts != 0 && self.pts_entries > self.max_pts {
+            r.push(format!("max_pts (pts {} > {})", self.pts_entries, self.max_pts));
+        }
+        format!(
+            "{}; work {} nodes {} pts {}",
+            r.join(", "),
+            self.work.get(),
+            self.nodes.len(),
+            self.pts_entries
+        )
+    }
+
     /// Stop the precise graph. Its owner regenerates from the semantic
     /// inputs after dropping the graph, including pending notifications.
     pub(crate) fn past_work_bound(&mut self) -> bool {

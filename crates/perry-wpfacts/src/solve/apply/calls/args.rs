@@ -99,12 +99,16 @@ impl Model {
                     if t == TOP {
                         continue;
                     }
-                    let e = self.own_computed.entry(t).or_default();
-                    if e.contains(&(key, val)) {
+                    if !self.own_computed.entry(t).or_default().insert((key, val)) {
                         continue;
                     }
-                    e.push((key, val));
-                    for (d, site) in self.assign_into.get(&t).cloned().unwrap_or_default() {
+                    let mut copies: Vec<(Tok, SiteId)> = self
+                        .assign_into
+                        .get(&t)
+                        .map(|e| e.iter().copied().collect())
+                        .unwrap_or_default();
+                    copies.sort_unstable();
+                    for (d, site) in copies {
                         self.cons(
                             key,
                             Cons::ProtoKeySet {
