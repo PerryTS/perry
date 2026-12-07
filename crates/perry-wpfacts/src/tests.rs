@@ -1841,6 +1841,7 @@ mod host_performance_intl;
 mod host_stream_effects;
 mod http_layout_birth;
 mod ee_store;
+mod ee_store_init;
 mod http_server_object;
 mod event_listener_keys;
 mod native_fs_effects;
