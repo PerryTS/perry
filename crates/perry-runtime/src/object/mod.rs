@@ -244,7 +244,7 @@ mod nm_namespace_hooks;
 pub(crate) use native_module::class_ref_id;
 #[cfg(feature = "native-host-objects")]
 pub use native_module::host_method::{
-    existing_class_method_body_code_v2, runtime_function_body_code_v1,
+    bound_method_authored_code_v1, existing_class_method_body_code_v2, runtime_function_body_code_v1,
 };
 pub(crate) use native_module::install_native_module_vtable;
 pub(crate) use native_module::{class_instance_has_method, class_method_value_target};
