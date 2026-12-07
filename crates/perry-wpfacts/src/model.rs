@@ -468,6 +468,14 @@ pub enum Native {
         identity: &'static str,
         holder: Option<Tok>,
     },
+    /// Rule R-FAM (BOUND1 §2, owner 2026-12-07): a function member of a
+    /// builtin chain read under a computed key with no finite name set
+    /// (`family_any`): one of the natives `Model::family_sets[i]` lists
+    /// (the members the key's shape admits on that chain). One value per
+    /// member set, never one per member, and no singleton: its identity is
+    /// "maybe" each of them. A call runs each member's own model
+    /// (`call_tok`); a property read joins the members' (`native_holders`).
+    Family(u32),
 }
 
 /// An object every unit shares (decision 151): the runtime's own objects
@@ -2432,6 +2440,14 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
     /// one longer than its source (rule COPY-LEN).
     pub copy_len_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=fam`, `PERRY_FACTS_RFAM=0`):
+    /// a computed read of a builtin chain under a non-finite key mints
+    /// every member's token again (rule R-FAM off).
+    pub rfam_off: bool,
+    /// Rule R-FAM: the member sets `Native::Family(i)` denotes (sorted by
+    /// identity, interned: one summary value per distinct set).
+    pub family_sets: Vec<Vec<Native>>,
+    pub family_set_ids: FxHashMap<Vec<Native>, u32>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinarr`): a loop over a
     /// primitive or an Array runs with every key (rule FORIN-KEYS off).
     pub forin_arr_sabotage: bool,

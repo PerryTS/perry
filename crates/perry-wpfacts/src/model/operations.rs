@@ -799,6 +799,16 @@ impl Model {
                 None => format!("builtin-fn:{identity}"),
                 Some(h) => format!("builtin-fn:{identity}@{h}"),
             },
+            TokKind::BuiltinFn(crate::model::Native::Family(i)) => {
+                let set = &self.family_sets[*i as usize];
+                let owner = match set.first() {
+                    Some(crate::model::Native::Member { identity, .. }) => {
+                        identity.rsplit_once('.').map_or(*identity, |(o, _)| o)
+                    }
+                    _ => "-",
+                };
+                format!("builtin-fn-family:{owner}/{}#{i}", set.len())
+            }
             TokKind::BuiltinFn(_) => "builtin-fn".into(),
             TokKind::ModNs(m) => format!("ns:{m}"),
             TokKind::NativeProto(n, ..) => format!("native:{n}"),

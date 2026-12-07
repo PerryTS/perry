@@ -192,6 +192,7 @@ pub(crate) use proto_chain::enumeration::{
 use proto_chain::family_any::any_written;
 pub(crate) use proto_chain::family_any::chain_written_only;
 pub(super) use proto_chain::family_any::family_any;
+pub(crate) use proto_chain::family_any::{family_member_toks, summary_has, summary_natives};
 use proto_chain::links::intrinsic_proto_seed;
 pub(crate) use proto_chain::links::{
     born_links_above, bound_root, builtin_proto_tok, chain_link, chain_ns,

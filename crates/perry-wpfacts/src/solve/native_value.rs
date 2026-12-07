@@ -16,7 +16,7 @@ impl Model {
     pub(super) fn per_receiver_callee(&self, t: Tok) -> bool {
         matches!(
             self.toks[t as usize],
-            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_) | Native::OnceWrapper(_))
+            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_) | Native::OnceWrapper(_) | Native::Family(_))
         )
     }
 
@@ -502,6 +502,13 @@ impl Model {
     /// method (generic `ToObject(this)`) the primitive is an unknown
     /// callee's call.
     pub(super) fn native_this(&mut self, call: CallId, f: Tok, toks: Tokens<'_>, prim: u16) {
+        // Rule R-FAM: each member of a family summary on these receivers.
+        if let TokKind::BuiltinFn(Native::Family(_)) = self.toks[f as usize] {
+            for m in builtins::family_member_toks(self, f) {
+                self.native_this(call, m, toks, prim);
+            }
+            return;
+        }
         if prim != 0 && matches!(self.toks[f as usize], TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))) {
             self.call_tok(call, f, None);
         }

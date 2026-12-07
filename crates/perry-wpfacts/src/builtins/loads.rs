@@ -551,9 +551,24 @@ fn realm_chain_any(
     dst: NodeId,
 ) {
     let wrapper = members::wrapper_protos(fam, Some(what)).is_some();
+    // Rule R-FAM: under a key with no finite name set the realm methods of
+    // the chain are one summary value (`family_any`'s); each name's own
+    // write check stays (a written name reads what was stored).
+    let summary = !m.rfam_off && !wrapper && m.finite_key_names(key).is_none();
+    let mut summarized: Vec<Native> = Vec::new();
     for s in starts {
         for n in members::realm_chain_keys(s) {
             if Model::proto_link(&n) || !m.key_may_name_str(key, &n) {
+                continue;
+            }
+            if let Some(native) = summary.then(|| realm_chain_method(m, s, &n)).flatten() {
+                let a = m.atom(&n);
+                if super::opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                    opaque_member(m, dst);
+                }
+                if !summarized.contains(&native) {
+                    summarized.push(native);
+                }
                 continue;
             }
             if wrapper {
@@ -572,9 +587,46 @@ fn realm_chain_any(
             }
         }
     }
+    if !summarized.is_empty() {
+        if m.explain {
+            *m.bf_mints.entry("family summary (R-FAM)").or_insert(0) += 1;
+        }
+        let f = super::proto_chain::family_any::family_summary(m, summarized);
+        m.add_tok(dst, f);
+    }
     let star = m.atom(crate::STAR_KEY);
     if !super::locked_chain_read(m, t, star) {
         super::any_written(m, dst);
+    }
+}
+
+/// Rule R-FAM: the realm method a named read of `name` finds first on the
+/// declared chain from `start`: a data property whose value is a realm
+/// function or method (not an accessor, not data), whose value token is
+/// that native itself (`canonical_native`).
+fn realm_chain_method(
+    m: &Model,
+    start: &'static perry_hir::realm_manifest::RealmEntry,
+    name: &str,
+) -> Option<Native> {
+    use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
+    let members::RealmFind::Own(p, _) = members::realm_chain_find(start, name) else {
+        return None;
+    };
+    let V::Reference(r) = p.value else {
+        return None;
+    };
+    let e = members::realm_entry(r)?;
+    if !matches!(e.kind, K::Function | K::Method) {
+        return None;
+    }
+    let n = Native::Member {
+        identity: e.name,
+        holder: None,
+    };
+    match canonical_native(TokKind::BuiltinFn(n), !m.unit_mode) {
+        TokKind::BuiltinFn(Native::Member { .. }) => Some(n),
+        _ => None,
     }
 }
 

@@ -30,6 +30,9 @@ impl Model {
         if !self.visits.entry(t).or_default().insert((t, key, act)) {
             return;
         }
+        // Rule R-FAM: a read of a family summary is the join of its
+        // members' reads: each member a value, so it is one of the holders.
+        crate::builtins::family_member_toks(self, t);
         let holders = self.native_holders(t);
         for h in holders {
             self.native_field_at(t, h, key, act);
@@ -55,6 +58,7 @@ impl Model {
             return;
         }
         e.push(dst);
+        crate::builtins::family_member_toks(self, t);
         for h in self.native_holders(t) {
             self.native_own_copy_at(t, h, dst);
         }
@@ -143,6 +147,7 @@ impl Model {
                 return;
             }
             uses.push((key, fields));
+            crate::builtins::family_member_toks(self, t);
             for h in self.native_holders(t) {
                 if h != t && self.shared_field_holder(h) {
                     self.descriptor_shared(h, key, fields);
@@ -271,6 +276,14 @@ impl Model {
             TokKind::Builtin(BuiltinNs::ObjectProtoMethod),
         ] {
             if let Some(&h) = self.tok_index.get(&kind) {
+                candidates.push(h);
+            }
+        }
+        // Rule R-FAM: the family summaries (≤ families × shapes) and, for a
+        // summary, the members it denotes that exist as values.
+        candidates.extend_from_slice(self.tok_index.family_values());
+        for n in builtins::summary_natives(self, t) {
+            if let Some(&h) = self.tok_index.get(&TokKind::BuiltinFn(*n)) {
                 candidates.push(h);
             }
         }

@@ -837,6 +837,15 @@ impl Model {
             TokKind::BuiltinFn(Native::Member { identity, .. }) => {
                 builtins::realm_function_own_props_unenumerable(identity)
             }
+            // Rule R-FAM: the summary's own properties are each member's.
+            TokKind::BuiltinFn(Native::Family(_)) => builtins::summary_natives(self, t)
+                .iter()
+                .all(|n| match n {
+                    Native::Member { identity, .. } => {
+                        builtins::realm_function_own_props_unenumerable(identity)
+                    }
+                    _ => false,
+                }),
             TokKind::Top | TokKind::BuiltinFn(_) | TokKind::NativeProto(..) => false,
             TokKind::Obj(tm, _) => match self.tmpls[*tm as usize].kind {
                 TmplKind::BObj { what, site, .. } => {

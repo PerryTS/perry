@@ -622,6 +622,8 @@ fn generate<'a>(
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.rfam_off = cfg.sabotage.as_deref() == Some("fam")
+        || std::env::var("PERRY_FACTS_RFAM").is_ok_and(|v| v == "0");
     g.m.forin_arr_sabotage = cfg.sabotage.as_deref() == Some("forinarr");
     g.m.copy_holes_sabotage = cfg.sabotage.as_deref() == Some("copyholes");
     g.m.number_call_sabotage = cfg.sabotage.as_deref() == Some("numbercall");
@@ -1220,6 +1222,8 @@ fn compute_act<'a>(
     tests::box_computed_read::record(&g.m);
     #[cfg(test)]
     tests::described_holder_computed_read::record(&g.m);
+    #[cfg(test)]
+    tests::family_summary::record(&g.m);
     if g.m.explain && !g.m.bf_mints.is_empty() {
         let mut v: Vec<(&str, u32)> = g.m.bf_mints.iter().map(|(k, n)| (*k, *n)).collect();
         v.sort_unstable_by(|a, b| b.1.cmp(&a.1));
