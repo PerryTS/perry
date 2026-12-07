@@ -97,11 +97,13 @@ pub(crate) fn lower_for_in_live_test(
     let word_b = ctx.new_block("forin.live.word");
     let masked_b = ctx.new_block("forin.live.masked");
     let mbit_b = ctx.new_block("forin.live.mbit");
+    let tbl_b = ctx.new_block("forin.live.table");
     let call_b = ctx.new_block("forin.live.call");
     let join_b = ctx.new_block("forin.live.join");
     let word_l = ctx.block_label(word_b);
     let masked_l = ctx.block_label(masked_b);
     let mbit_l = ctx.block_label(mbit_b);
+    let tbl_l = ctx.block_label(tbl_b);
     let call_l = ctx.block_label(call_b);
     let join_l = ctx.block_label(join_b);
     ctx.block().cond_br(&layout_hit, &word_l, &masked_l);
@@ -120,11 +122,11 @@ pub(crate) fn lower_for_in_live_test(
     // bit `i` of the loop's mask is set. A clear bit is a key the
     // begin did not see as own enumerable (an absent optional key or
     // a non-enumerable one): not visited, as the snapshot would not
-    // hold it. A table fact calls.
+    // hold it. Every other fact asks the table arm.
     ctx.current_block = masked_b;
     let mflag = ctx.block().and(I64, &fact, &(1u64 << 61).to_string());
     let is_masked = ctx.block().icmp_ne(I64, &mflag, "0");
-    ctx.block().cond_br(&is_masked, &mbit_l, &call_l);
+    ctx.block().cond_br(&is_masked, &mbit_l, &tbl_l);
     // The counter is below the loop's bound, which for a masked fact is its
     // `n <= 56` (the begin's in-place keys): bit `i` of the mask is key `i`'s.
     ctx.current_block = mbit_b;
@@ -140,6 +142,40 @@ pub(crate) fn lower_for_in_live_test(
     };
     let skip_end = ctx.block().label.clone();
     ctx.block().cond_br(&visit, &word_l, &join_l);
+    // ENUMDYN, a table fact covering the counter: the snapshot's key `i` is
+    // still the receiver's current table entry `base + i`, with no hole in
+    // the table (`key_live_by_fact`'s table arm, in compiled code). Every
+    // other answer calls.
+    ctx.current_block = tbl_b;
+    let covers = super::for_in_slot::emit_table_fact_covers(ctx, &hi, &i);
+    let tkey_b = ctx.new_block("forin.live.tkey");
+    let tkey_l = ctx.block_label(tkey_b);
+    ctx.block().cond_br(&covers, &tkey_l, &call_l);
+    ctx.current_block = tkey_b;
+    // The snapshot's key `i` (plus the loop's key offset, as the body's key
+    // read takes it).
+    let ki = match ctx.for_in.offs.get(o).cloned() {
+        Some(off_slot) => {
+            let off = ctx.block().load(I64, &off_slot);
+            ctx.block().add(I64, &i, &off)
+        }
+        None => i.clone(),
+    };
+    let arr = crate::expr::helpers::unbox_to_i64(ctx.block(), &keys_v);
+    let arr_p = ctx.block().inttoptr(I64, &arr);
+    let elems = ctx.block().gep(
+        crate::types::I8,
+        &arr_p,
+        &[(
+            I64,
+            &crate::target_layout::ARRAY_HEADER_SIZE_BYTES.to_string(),
+        )],
+    );
+    let key_p = ctx.block().gep(I64, &elems, &[(I64, &ki)]);
+    let key = ctx.block().load(I64, &key_p);
+    super::for_in_slot::emit_table_entry(ctx, &obj_v, &fact, &i, &key, &call_l);
+    let tbl_end = ctx.block().label.clone();
+    ctx.block().br(&join_l);
     ctx.current_block = call_b;
     let called = ctx.block().call(
         DOUBLE,
@@ -163,6 +199,7 @@ pub(crate) fn lower_for_in_live_test(
         &[
             ("true", word_end.as_str()),
             ("false", skip_end.as_str()),
+            ("true", tbl_end.as_str()),
             (called_bit.as_str(), call_end.as_str()),
         ],
     ))

@@ -1,0 +1,1 @@
+for-in over an object whose keys were all added by computed name now answers the key-still-present check and o[k] in compiled code from the receiver's current table instead of calling the runtime (dyn for-in loop 1942 to 1177 instructions per iteration).

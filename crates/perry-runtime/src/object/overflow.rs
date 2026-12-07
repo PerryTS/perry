@@ -39,6 +39,15 @@ const _: () = assert!(
     std::mem::offset_of!(super::ObjectMeta, flags) == crate::codegen_abi::OBJECT_META_FLAGS_OFFSET
 );
 const _: () = assert!(
+    std::mem::offset_of!(Table, length) == crate::codegen_abi::OVERFLOW_TABLE_LENGTH_OFFSET
+        && std::mem::offset_of!(Table, capacity)
+            == crate::codegen_abi::OVERFLOW_TABLE_CAPACITY_OFFSET
+        && std::mem::size_of::<Table>() == crate::codegen_abi::OVERFLOW_TABLE_COLUMNS_OFFSET
+        && super::key_attrs::SUMMARY_HOLES as u32 == crate::codegen_abi::OVERFLOW_SUMMARY_HOLES
+        && (SLOT_REF | super::key_attrs::ENTRY_ACCESSOR_MASK as u64)
+            == crate::codegen_abi::OVERFLOW_ENTRY_NOT_OWN_DATA
+);
+const _: () = assert!(
     (super::key_attrs::SUMMARY_BLOCKS_STORE | super::key_attrs::SUMMARY_PRIVATE) as u32
         == crate::codegen_abi::OVERFLOW_SUMMARY_BLOCKS_PLAIN_STORE
 );
