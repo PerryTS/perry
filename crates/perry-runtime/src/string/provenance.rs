@@ -1,9 +1,18 @@
 //! Encoding proof at the raw-byte boundary, carried in the existing header.
 use super::*;
 
+/// The header proves its payload is well-formed UTF-8: canonical WTF-8 with
+/// no lone surrogate. A verbatim copy of such a payload between ASCII bytes
+/// (JSON quotes and punctuation) carries the same proof.
+#[inline]
+pub(crate) unsafe fn header_proves_utf8(s: *const StringHeader) -> bool {
+    (*s).flags & (STRING_FLAG_WTF8_VALIDATED | STRING_FLAG_HAS_LONE_SURROGATES)
+        == STRING_FLAG_WTF8_VALIDATED
+}
+
 /// Metadata for arbitrary incoming bytes. Invalid input keeps the legacy
 /// bounded decoder's count, but cannot grant any unchecked Unicode borrow.
-pub(super) fn raw_string_metadata(data: *const u8, len: u32) -> (u32, u32) {
+pub(crate) fn raw_string_metadata(data: *const u8, len: u32) -> (u32, u32) {
     if len == 0 {
         return (0, STRING_FLAG_WTF8_VALIDATED);
     }
