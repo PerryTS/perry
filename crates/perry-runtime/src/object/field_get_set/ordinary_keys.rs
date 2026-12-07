@@ -502,6 +502,17 @@ pub(super) const FACT_MASKED: u64 = 1 << 61;
 /// key is an accessor ([`slots_fact`]): compiled code reads `o[k]` of the
 /// loop's own key from that slot. Set only by the begin's in-place paths.
 pub(super) const FACT_SLOTS: u64 = 1 << 60;
+/// A table fact: key `i < n` is entry `base + i` of the receiver's table.
+/// Compiled code answers both the key's deletion check and `o[k]` of the
+/// loop's own key from the receiver's CURRENT table (re-read per key: growth
+/// and compaction replace it) where a layout fact's answer misses: the entry
+/// at `base + i` still holds the key and the table has no hole, as
+/// [`key_live_by_fact`] tests; the read takes the entry's value word when its
+/// attributes say it holds its own data value (no fixed-slot reference, no
+/// accessor: `overflow::found_data_word`). Every other answer is the call, or
+/// the generic keyed read. No other bit: a table fact's low word is `base`,
+/// never compared with a layout word.
+const FACT_TABLE: u64 = FACT_SET | FACT_SLOW;
 /// The bound of a fact's `n` (bits 32..59).
 const FACT_N_LIMIT: u64 = 1 << 28;
 /// The most keys a masked fact covers: the mask word's low 56 bits; its top
@@ -587,7 +598,7 @@ pub(super) unsafe fn for_in_loop_fact(obj_bits: u64, snap: *const ArrayHeader) -
         while m < limit && *src.add(base + m) == *sk.add(m) {
             m += 1;
         }
-        (m, base as u64, FACT_SET | FACT_SLOW)
+        (m, base as u64, FACT_TABLE)
     };
     if n == 0 || n as u64 >= FACT_N_LIMIT || low >> 32 != 0 {
         return 0;
@@ -1004,7 +1015,7 @@ unsafe fn copy_table_keys_verbatim(
     if n == 0 || n >= FACT_N_LIMIT {
         0
     } else {
-        FACT_SET | FACT_SLOW | (n << 32) | lead as u64
+        FACT_TABLE | (n << 32) | lead as u64
     }
 }
 
@@ -1142,7 +1153,7 @@ unsafe fn copy_own_keys(
         let fact = if n == 0 || n >= FACT_N_LIMIT {
             0
         } else if table {
-            FACT_SET | FACT_SLOW | (n << 32) | base
+            FACT_TABLE | (n << 32) | base
         } else {
             let word = (*obj).parent_class_id;
             if crate::object::shapes::is_layout_word(word) {
