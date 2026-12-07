@@ -765,6 +765,33 @@ pub(in crate::builtins) fn ns_method_inner(
                 ret_tok(m, call, pb);
             }
         }
+        // Rule SYMFOR-CALL (ECMA-262 20.4.2.2, the GlobalSymbolRegistry):
+        // `Symbol.for(key)` is ToString(key), then the one registry Symbol
+        // for that String: a Symbol, never a String or `undefined`. A
+        // constant key (`Model::call_lit`, ToString of a primitive constant)
+        // names it (rule SYM-ID, `@@__perry_sf_<key>`, the identity the
+        // HIR's `Expr::SymbolFor` gets in `Gen::symbol_kids`): the same key
+        // gives the same Symbol, another key another one. A computed key
+        // gives a Symbol of unknown identity.
+        (BuiltinNs::Symbol, "for") if !m.symfor_sabotage => {
+            implicit_args(m, call, "ToString", Protocol::ToPrimitive);
+            let ret = m.calls[call as usize].ret;
+            match m.call_lit.get(&call).copied() {
+                Some(a) => {
+                    let name = format!("{}{}", crate::model::SF_PREFIX, &m.atoms[a as usize]);
+                    let sy = m.atom(&name);
+                    let syms = m.str_set(&[sy]);
+                    m.add_sy(ret, &[], prim::SYMBOL, STRS_NONE, syms);
+                }
+                None => m.add_prim(ret, prim::SYMBOL),
+            }
+        }
+        // `Symbol.keyFor(sym)` (20.4.2.6): the registry key of a registered
+        // Symbol, else `undefined`; a non-Symbol argument throws a TypeError
+        // with no conversion. It returns no Symbol.
+        (BuiltinNs::Symbol, "keyFor") if !m.symfor_sabotage => {
+            ret_prim(m, call, prim::STR | prim::UNDEF);
+        }
         (BuiltinNs::Symbol, _) => {
             implicit_args(m, call, "ToString", Protocol::ToPrimitive);
             ret_prim(m, call, prim::SYMBOL | prim::STR | prim::UNDEF);

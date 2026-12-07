@@ -1878,6 +1878,7 @@ mod computed_realm_proto;
 mod key_sym_read;
 mod key_sym_ns;
 mod sym_id;
+mod symfor_call;
 mod wrap_getter;
 mod case_typeof;
 mod forin_narrow;
