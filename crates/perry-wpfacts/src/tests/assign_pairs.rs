@@ -27,10 +27,11 @@ fn mono(v: &[String]) -> usize {
         .count()
 }
 
-/// One source with a computed `__proto__` key copied into three classes at three sites: each
+/// One source with a computed key that may be `__proto__` (a constant key is a named own key now, which
+/// the named copy relinks without the pair bookkeeping) copied into three classes at three sites: each
 /// copy is Set(B_i, "__proto__", C) (20.1.2.1 step 4.b.iii.2.b, B.2.2.1.2), so each subclass
 /// constructs through C and `b.x` is undefined: no site of `x` is proven to the A field.
-const THREE: &str = "class A { x: any = { zz: 1 }; }\nclass C {}\nclass B1 extends A {}\nclass B2 extends A {}\nclass B3 extends A {}\nclass D1 extends B1 {}\nclass D2 extends B2 {}\nclass D3 extends B3 {}\nconst src: any = { [\"__proto__\"]: C };\nObject.assign(B1, src);\nObject.assign(B2, src);\nObject.assign(B3, src);\nconst go = () => { const a: any = new D1(); a.x; const b: any = new D2(); b.x; const c: any = new D3(); c.x; };\ngo();\n";
+const THREE: &str = "class A { x: any = { zz: 1 }; }\nclass C {}\nclass B1 extends A {}\nclass B2 extends A {}\nclass B3 extends A {}\nclass D1 extends B1 {}\nclass D2 extends B2 {}\nclass D3 extends B3 {}\nconst k: any = process.argv[2] ?? \"__proto__\";\nconst src: any = { [k]: C };\nObject.assign(B1, src);\nObject.assign(B2, src);\nObject.assign(B3, src);\nconst go = () => { const a: any = new D1(); a.x; const b: any = new D2(); b.x; const c: any = new D3(); c.x; };\ngo();\n";
 
 #[test]
 fn assign_pairs_every_copy_relinks() {
@@ -55,7 +56,7 @@ fn assign_pairs_sabotage_is_caught() {
 /// the other classes untouched: B2 is never a target, so its subclass still reads A's field.
 #[test]
 fn assign_pairs_repeat_copy_keeps_others() {
-    let src = "class A { x: any = { zz: 1 }; }\nclass C {}\nclass B1 extends A {}\nclass B2 extends A {}\nclass D1 extends B1 {}\nclass D2 extends B2 {}\nconst src: any = { [\"__proto__\"]: C };\nconst cp = (t: any) => Object.assign(t, src);\ncp(B1); cp(B1); cp(B1);\nconst go = () => { const a: any = new D1(); a.x; const b: any = new D2(); b.x; };\ngo();\n";
+    let src = "class A { x: any = { zz: 1 }; }\nclass C {}\nclass B1 extends A {}\nclass B2 extends A {}\nclass D1 extends B1 {}\nclass D2 extends B2 {}\nconst k: any = process.argv[2] ?? \"__proto__\";\nconst src: any = { [k]: C };\nconst cp = (t: any) => Object.assign(t, src);\ncp(B1); cp(B1); cp(B1);\nconst go = () => { const a: any = new D1(); a.x; const b: any = new D2(); b.x; };\ngo();\n";
     let v = verdicts(src, "x", None);
     assert_eq!(v.len(), 2, "{v:?}");
     assert_eq!(mono(&v[..1]), 0, "D1 constructs through C: {v:?}");
