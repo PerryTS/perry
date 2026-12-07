@@ -504,13 +504,20 @@ fn verify_numeric_arms(
 /// - a marking arm, `<stem>.satb_numeric.<m>` (the value test's non-pointer
 ///   edge) or `<stem>.satb_scalar.<m>` (a value proven scalar: the arm
 ///   alone), branching on `@PERRY_GC_SATB_MARKING != 0`.
+/// A layout store's marking arm (`l2s`, `l2i`) enters its site instead
+/// (`<stem>.miss.<m>`, the complete store, whose runtime slot store logs the
+/// word it drops), so a stem whose every store is scalar has no bookkeeping
+/// block at all.
 /// A bookkeeping block entered from a `satb_numeric` arm must also be entered
 /// by the value test (a bypassed value test leaves the arm alone). The slot
 /// store sits in the block the call returns to, which every path reaches, and
 /// in no block that branches into the bookkeeping.
 fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
     let book = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping."));
-    if book.is_empty() {
+    let has_arms = ["satb_numeric.", "satb_scalar."]
+        .iter()
+        .any(|prefix| !all_numbered_labels(ir, &format!("{stem}.{prefix}")).is_empty());
+    if book.is_empty() && !has_arms {
         return Err(format!(
             "no `{stem}.gc_bookkeeping.<n>` block anywhere in the emitted IR — the \
              obligations call was deleted, or the probe no longer reaches the tier"
@@ -522,11 +529,14 @@ fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
         for arm in all_numbered_labels(ir, &format!("{stem}.{prefix}")) {
             let term = terminator_of(ir, &arm).unwrap_or_default();
             let into = operand(&term, 1).unwrap_or_default();
+            let into = into.trim_start_matches('%');
             if !term.starts_with("br i1 ")
-                || !label_matches(into.trim_start_matches('%'), &format!("{stem}.gc_bookkeeping."))
+                || !(label_matches(into, &format!("{stem}.gc_bookkeeping."))
+                    || label_matches(into, &format!("{stem}.miss.")))
             {
                 return Err(format!(
-                    "{stem}: the marking arm %{arm} must branch into the obligations, got `{term}`"
+                    "{stem}: the marking arm %{arm} must branch into the obligations or the \
+                     site, got `{term}`"
                 ));
             }
             let cond = live_branch_condition(&term)?;

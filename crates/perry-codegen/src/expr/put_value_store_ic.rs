@@ -137,10 +137,16 @@ fn emit_static_store_ic_site(
 /// behind its parent gate, a GC leaf). Any other value can still drop a
 /// pointer the snapshot holds, so its arm tests the marking byte
 /// (`<stem>.satb_numeric`, the owner-approved +2 instructions while no cycle
-/// marks) into the same call. A value proven scalar at compile time
-/// (`value_is_scalar`, or an LLVM constant) has only that arm, labelled
-/// `<stem>.satb_scalar`. Object layout is a ShapeId fact, so no address-keyed
-/// layout note is emitted.
+/// marks). A value proven scalar at compile time (`value_is_scalar`, or an
+/// LLVM constant) has only that arm, labelled `<stem>.satb_scalar`. Object
+/// layout is a ShapeId fact, so no address-keyed layout note is emitted.
+///
+/// While a cycle marks, the arm leaves for `site` when the caller has one (a
+/// layout store's miss: the complete store, whose runtime slot store logs the
+/// word it drops), else for the out-of-line call. With a site, a value that
+/// carries no pointer reaches no call on the hit path at all, so the hit
+/// keeps the registers and addressing of a store with no SATB arm and pays
+/// the compare and the branch only (GCCONC slice 3, phase 4 (viii)).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_static_store_ic_bookkeeping(
     ctx: &mut FnCtx<'_>,
@@ -150,6 +156,7 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
     value_bits_hint: &str,
     stem: &str,
     value_is_scalar: bool,
+    site: Option<&str>,
 ) {
     let scalar = value_is_scalar
         || constant_double_bits(value_double)
@@ -159,13 +166,15 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
     if scalar && !barriers {
         return;
     }
-    let book_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping"));
+    // A scalar with a site never reaches the out-of-line call.
+    let book_idx = (!(scalar && site.is_some()))
+        .then(|| ctx.new_block(&format!("{stem}.gc_bookkeeping")));
     let done_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping.done"));
     let arm_idx = barriers.then(|| {
         let arm = if scalar { "satb_scalar" } else { "satb_numeric" };
         ctx.new_block(&format!("{stem}.{arm}"))
     });
-    let book_label = ctx.block_label(book_idx);
+    let book_label = book_idx.map(|idx| ctx.block_label(idx));
     let done_label = ctx.block_label(done_idx);
     let not_pointer_label = arm_idx.map_or(done_label.clone(), |idx| ctx.block_label(idx));
     let value_bits = ctx.block().bitcast_double_to_i64(value_double);
@@ -175,15 +184,23 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
             blk.br(&not_pointer_label);
         } else {
             let may_carry_pointer = emit_may_carry_heap_pointer_check(blk, &value_bits);
-            blk.cond_br(&may_carry_pointer, &book_label, &not_pointer_label);
+            let book_label = book_label.as_deref().expect("a non-scalar store has the call");
+            blk.cond_br(&may_carry_pointer, book_label, &not_pointer_label);
         }
     }
     if let Some(arm_idx) = arm_idx {
         ctx.current_block = arm_idx;
         let blk = ctx.block();
         let marking = emit_satb_marking_check(blk);
-        blk.cond_br(&marking, &book_label, &done_label);
+        let marking_exit = site
+            .or(book_label.as_deref())
+            .expect("the marking arm has a site or the call");
+        blk.cond_br(&marking, marking_exit, &done_label);
     }
+    let Some(book_idx) = book_idx else {
+        ctx.current_block = done_idx;
+        return;
+    };
     ctx.current_block = book_idx;
     {
         let blk = ctx.block();

@@ -1128,6 +1128,7 @@ pub(crate) fn begin_store(
         value_bits,
         "l2s",
         value_is_scalar,
+        Some(&miss_label),
     );
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
     // bits exactly as the store site's hit does, before the store.
@@ -1673,6 +1674,7 @@ pub(crate) fn begin_family_init_store(
         value_bits,
         "l2i",
         value_is_scalar,
+        Some(&miss_label),
     );
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
     // bits exactly as the store site's hit does, before the store.

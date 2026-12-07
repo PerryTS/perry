@@ -121,6 +121,24 @@ unsafe fn cut_property_delete(h: usize, _x: u64) {
         1
     );
 }
+/// The static-key store site's complete store (`perry_store_or_put`, the
+/// site an l2s/l2i store leaves for while a cycle marks): a Number into the
+/// `Any` slot that holds `x` (the probe's own-slot hit stores it directly).
+unsafe fn cut_numeric_store_site(h: usize, _x: u64) {
+    let name = "sdel_a";
+    let key = crate::JSValue::string_ptr(delete_key(name) as *mut _).bits();
+    let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
+    let dir = crate::object::shapes::ordinary_dir_addr();
+    let stored = crate::object::layout_probe::perry_store_or_put(
+        dir,
+        ptr_bits(h),
+        key,
+        hash,
+        f64::from_bits(NUMBER),
+        1,
+    );
+    assert_eq!(stored.to_bits(), NUMBER);
+}
 thread_local! {
     /// The live WeakMap key of the current fixture (rooted for its run).
     static WEAK_KEY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -159,6 +177,7 @@ const DROPPERS: &[Dropper] = &[
     Dropper { name: "Set delete", make: make_set, cut: cut_set_delete },
     Dropper { name: "Set clear", make: make_set, cut: cut_set_clear },
     Dropper { name: "property delete", make: make_shaped, cut: cut_property_delete },
+    Dropper { name: "numeric store site", make: make_shaped, cut: cut_numeric_store_site },
     Dropper { name: "WeakMap delete", make: make_weakmap, cut: cut_weakmap_delete },
     Dropper { name: "WeakMap value replace", make: make_weakmap, cut: cut_weakmap_replace },
 ];

@@ -2042,6 +2042,9 @@ pub(crate) unsafe fn own_set(
                 && crate::gc::barrier_scalar_child_skips(bits)
             {
                 if let Some(address) = crate::object::overflow::own_writable_value(t, i) {
+                    // GCCONC slice 3: the value word may hold a pointer the
+                    // snapshot reaches, which the scalar drops.
+                    crate::gc::satb_pre_store(address);
                     // GC_STORE_AUDIT(POINTER_FREE): a scalar word the barrier skips; the table owns this value word.
                     *address = bits;
                     return OwnSet::Stored;
@@ -2106,6 +2109,11 @@ unsafe fn own_slot_hit(
     if bits & 0x7ff0_0000_0000_0000 != 0x7ff0_0000_0000_0000
         && rep != crate::object::field_rep::REP_SPECIAL
     {
+        // GCCONC slice 3: an `Any` slot may hold a pointer the snapshot
+        // reaches, which the number drops (an `F64` lane holds a raw double).
+        if rep == crate::object::field_rep::REP_ANY {
+            crate::gc::satb_pre_store(address);
+        }
         // GC_STORE_AUDIT(POINTER_FREE): a canonical finite Number.
         address.write(bits);
         return OwnSet::Stored;
