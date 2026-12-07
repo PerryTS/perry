@@ -33,9 +33,11 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // SNAP census frame: `expr` is the current node for the extent of its
     // own lowering, restored on every return (`expr/snap_env_site.rs`).
     let snap_frame = super::snap_env_site::enter(ctx, expr);
+    // FRAMECL check mode: frame-fated closure arguments die after the call.
+    let frame_watch = crate::verify_facts::life::watch_frame_args(ctx, expr);
     let value = lower_expr_inner(ctx, expr);
     ctx.snap_lowering = snap_frame;
-    let value = value?;
+    let value = crate::verify_facts::life::end_call(ctx, frame_watch, value?)?;
     crate::verify_facts::life::birth_lowered(ctx, expr, &value);
     crate::verify_facts::life_measure::birth(ctx, expr, &value);
     crate::expr::layout_read::run_exit(ctx, &run);

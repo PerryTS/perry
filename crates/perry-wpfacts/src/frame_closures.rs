@@ -33,8 +33,11 @@
 //! suspends. A self-referencing named function expression is lowered as an
 //! IIFE wrapper, so it is no literal argument here.
 //!
-//! Census only (S0): codegen reads the verdicts for `PERRY_LIFE_CENSUS`
-//! and for nothing else.
+//! Codegen reads the verdicts (`ElisionFacts::frame_closures`): S1 births a
+//! `frame` literal whose captures hold no pointer in the creating frame
+//! (`perry-codegen` `expr::closure::frame_s1`); the check builds birth it on
+//! the heap and claim its death after the call; `PERRY_LIFE_CENSUS` reports
+//! it.
 
 use crate::model::prim;
 use crate::pts::{FxHashMap, FxHashSet};
@@ -161,7 +164,10 @@ impl Held {
                 slots.iter().for_each(|f| self.operand(&f.value));
             }
             RealmOperand::Promise { value, reject } => {
-                value.iter().chain(reject.iter()).for_each(|v| self.operand(v));
+                value
+                    .iter()
+                    .chain(reject.iter())
+                    .for_each(|v| self.operand(v));
             }
             RealmOperand::Species {
                 of, args, elems, ..
@@ -237,7 +243,13 @@ impl Held {
 fn declared_fates(effects: &[RealmEffect]) -> FnFates {
     let mut held = Held::none();
     effects.iter().for_each(|e| held.effect(e));
-    let fate = |h: bool| if h { ParamFate::KEPT } else { ParamFate::DROPPED };
+    let fate = |h: bool| {
+        if h {
+            ParamFate::KEPT
+        } else {
+            ParamFate::DROPPED
+        }
+    };
     FnFates::declared(
         held.0[..POSITIONS].iter().map(|h| fate(*h)).collect(),
         ParamFate::KEPT,
@@ -308,7 +320,9 @@ impl<'a> WpProof<'a> {
         if !self.array_member.contains(&(unit, site, method)) {
             return None;
         }
-        let k = *self.natives.get(format!("Array.prototype.{method}").as_str())?;
+        let k = *self
+            .natives
+            .get(format!("Array.prototype.{method}").as_str())?;
         Some((vec![k], Proof::Proven))
     }
 }
@@ -374,6 +388,25 @@ pub fn solve(pf: &ProgramFacts, modules: &[(String, &Module)]) -> FrameClosures 
         .collect();
     let fates = Fates::compute_units(&solve_units, &proof, seeds);
     let names: FxHashMap<FnKey, &str> = proof.natives.iter().map(|(n, k)| (*k, *n)).collect();
+    // The negative control names a program callee by its own name.
+    let mut fn_names: FxHashMap<FnKey, &str> = FxHashMap::default();
+    if sabotage().is_some() {
+        for &(unit, m) in &units {
+            for f in &m.functions {
+                fn_names.insert(fn_key(unit, f.id), f.name.as_str());
+            }
+            for c in &m.classes {
+                for f in c
+                    .constructor
+                    .iter()
+                    .chain(&c.methods)
+                    .chain(&c.static_methods)
+                {
+                    fn_names.insert(fn_key(unit, f.id), f.name.as_str());
+                }
+            }
+        }
+    }
     let mut sites = Vec::new();
     for &(unit, m) in &units {
         let mut j = Judge {
@@ -381,6 +414,7 @@ pub fn solve(pf: &ProgramFacts, modules: &[(String, &Module)]) -> FrameClosures 
             proof: &proof,
             fates: &fates,
             names: &names,
+            fn_names: &fn_names,
             out: &mut sites,
         };
         j.stmts(&m.init, false);
@@ -388,7 +422,12 @@ pub fn solve(pf: &ProgramFacts, modules: &[(String, &Module)]) -> FrameClosures 
             j.stmts(&f.body, f.is_async || f.is_generator);
         }
         for c in &m.classes {
-            for f in c.constructor.iter().chain(&c.methods).chain(&c.static_methods) {
+            for f in c
+                .constructor
+                .iter()
+                .chain(&c.methods)
+                .chain(&c.static_methods)
+            {
                 j.stmts(&f.body, f.is_async || f.is_generator);
             }
             for (_, f) in c.getters.iter().chain(&c.setters) {
@@ -409,6 +448,7 @@ struct Judge<'a, 'o> {
     proof: &'a WpProof<'a>,
     fates: &'a Fates,
     names: &'a FxHashMap<FnKey, &'static str>,
+    fn_names: &'a FxHashMap<FnKey, &'a str>,
     out: &'o mut Vec<FrameClosure>,
 }
 
@@ -485,9 +525,25 @@ impl Judge<'_, '_> {
         // Every target this proof names is proven (`Proof::Proven`).
         let verdict = self.literal(a, suspends).unwrap_or_else(|| match t {
             None => "heap:callee-unresolved".to_string(),
+            Some((ts, _)) if self.sabotaged(ts, i) => "frame".to_string(),
             Some((ts, _)) => verdict_of(self.fates.call_arg(ts, i)),
         });
         self.push(*func_id, verdict, targets);
+    }
+
+    /// The negative control `PERRY_FACTS_SABOTAGE=fate:<callee>#<i>`:
+    /// argument `i` of a call some target of which is named `<callee>` (a
+    /// program function or method, or a realm built-in's path) reads as
+    /// dropped. The check build must then trap at the site (FRAMECL §5).
+    fn sabotaged(&self, targets: &[FnKey], i: usize) -> bool {
+        let Some((name, at)) = sabotage() else {
+            return false;
+        };
+        *at == i
+            && targets.iter().any(|k| {
+                self.fn_names.get(k).is_some_and(|n| n == name)
+                    || self.names.get(k).is_some_and(|n| n == name)
+            })
     }
 
     /// The literal's own exclusions (§1.1), `None` when it has none.
@@ -529,6 +585,18 @@ impl Judge<'_, '_> {
             targets,
         });
     }
+}
+
+/// `PERRY_FACTS_SABOTAGE=fate:<callee>#<i>` (the census's negative control,
+/// `life_claims`): (callee name, argument index).
+fn sabotage() -> Option<&'static (String, usize)> {
+    static S: std::sync::OnceLock<Option<(String, usize)>> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        let s = std::env::var("PERRY_FACTS_SABOTAGE").ok()?;
+        let (name, i) = s.strip_prefix("fate:")?.rsplit_once('#')?;
+        Some((name.to_string(), i.parse().ok()?))
+    })
+    .as_ref()
 }
 
 fn verdict_of(f: ParamFate) -> String {
@@ -603,9 +671,13 @@ mod tests {
 
     #[test]
     fn positions_by_shape() {
-        let h = held(&[RealmEffect::Returns(RealmOperand::Slot(slot(RealmSlotRoot::Arg(1))))]);
+        let h = held(&[RealmEffect::Returns(RealmOperand::Slot(slot(
+            RealmSlotRoot::Arg(1),
+        )))]);
         assert!(h.0[1] && !h.0[0] && !h.0[POSITIONS]);
-        let h = held(&[RealmEffect::Reads(vec![slot(RealmSlotRoot::Rest(1))].into())]);
+        let h = held(&[RealmEffect::Reads(
+            vec![slot(RealmSlotRoot::Rest(1))].into(),
+        )]);
         assert!(!h.0[0] && h.0[3] && h.0[POSITIONS]);
         // The plain callee is only called; a host callee is kept.
         let h = held(&[call(RealmSlotRoot::Arg(0), vec![], false)]);
@@ -619,7 +691,11 @@ mod tests {
             false,
         )]);
         assert!(h.0.iter().all(|x| *x));
-        for o in [RealmOperand::Bound, RealmOperand::Unknown, RealmOperand::Native("f".into())] {
+        for o in [
+            RealmOperand::Bound,
+            RealmOperand::Unknown,
+            RealmOperand::Native("f".into()),
+        ] {
             assert!(held(&[RealmEffect::Returns(o)]).0.iter().all(|x| *x));
         }
     }

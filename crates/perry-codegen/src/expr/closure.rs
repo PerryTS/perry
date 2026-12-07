@@ -526,74 +526,87 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     crate::fn_info::own_slots_for_flags(ctx.block().fn_info_flags(&func_name))
                         as usize
                 };
-                super::inline_birth::closure(
-                    ctx,
-                    &info_ref,
-                    &birth_header,
-                    &words,
-                    own_slots,
-                    |ctx| {
-                        if small_fresh_birth {
-                            let words: Vec<&str> = (0..3)
-                                .map(|i| {
-                                    captured_value_bits.get(i).map(String::as_str).unwrap_or(
-                                        if i < total_caps {
-                                            crate::nanbox::TAG_UNDEFINED_I64
-                                        } else {
-                                            "0"
-                                        },
-                                    )
-                                })
-                                .collect();
-                            ctx.block().call(
-                                I64,
-                                "js_closure_alloc_small",
-                                &[
-                                    (PTR, &info_ref),
-                                    (I64, &birth_header),
-                                    (I64, words[0]),
-                                    (I64, words[1]),
-                                    (I64, words[2]),
-                                ],
-                            )
-                        } else if bulk_fresh_init {
-                            // Fresh (identity-carrying) closure with bulk captures:
-                            // ONE runtime call does allocation + slots + layout instead of
-                            // `js_closure_alloc` plus a `js_closure_set_capture_bits` per
-                            // capture (each re-resolving the header, forwarding, kind
-                            // dispatch and the barrier's page classification). The reserved
-                            // `this` / `new.target` slots are pre-filled with the pointer-free
-                            // sentinel the per-slot path relied on `js_closure_alloc` writing;
-                            // the post-create patch below fills them exactly as before.
-                            let buf = ctx.func.alloca_entry_array(I64, total_caps);
-                            {
-                                let blk = ctx.block();
-                                for i in 0..total_caps {
-                                    let slot = blk.gep(I64, &buf, &[(I64, &format!("{}", i))]);
-                                    match captured_value_bits.get(i) {
-                                        Some(v_bits) => blk.store(I64, v_bits, &slot),
-                                        None => {
-                                            blk.store(I64, crate::nanbox::TAG_UNDEFINED_I64, &slot)
+                if own_slots == 0
+                    && frame_s1(
+                        ctx,
+                        *func_id,
+                        &auto_captures,
+                        *captures_this || *captures_new_target,
+                    )
+                {
+                    super::inline_birth::closure_frame(ctx, &info_ref, &birth_header, &words)
+                } else {
+                    super::inline_birth::closure(
+                        ctx,
+                        &info_ref,
+                        &birth_header,
+                        &words,
+                        own_slots,
+                        |ctx| {
+                            if small_fresh_birth {
+                                let words: Vec<&str> = (0..3)
+                                    .map(|i| {
+                                        captured_value_bits.get(i).map(String::as_str).unwrap_or(
+                                            if i < total_caps {
+                                                crate::nanbox::TAG_UNDEFINED_I64
+                                            } else {
+                                                "0"
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                ctx.block().call(
+                                    I64,
+                                    "js_closure_alloc_small",
+                                    &[
+                                        (PTR, &info_ref),
+                                        (I64, &birth_header),
+                                        (I64, words[0]),
+                                        (I64, words[1]),
+                                        (I64, words[2]),
+                                    ],
+                                )
+                            } else if bulk_fresh_init {
+                                // Fresh (identity-carrying) closure with bulk captures:
+                                // ONE runtime call does allocation + slots + layout instead of
+                                // `js_closure_alloc` plus a `js_closure_set_capture_bits` per
+                                // capture (each re-resolving the header, forwarding, kind
+                                // dispatch and the barrier's page classification). The reserved
+                                // `this` / `new.target` slots are pre-filled with the pointer-free
+                                // sentinel the per-slot path relied on `js_closure_alloc` writing;
+                                // the post-create patch below fills them exactly as before.
+                                let buf = ctx.func.alloca_entry_array(I64, total_caps);
+                                {
+                                    let blk = ctx.block();
+                                    for i in 0..total_caps {
+                                        let slot = blk.gep(I64, &buf, &[(I64, &format!("{}", i))]);
+                                        match captured_value_bits.get(i) {
+                                            Some(v_bits) => blk.store(I64, v_bits, &slot),
+                                            None => blk.store(
+                                                I64,
+                                                crate::nanbox::TAG_UNDEFINED_I64,
+                                                &slot,
+                                            ),
                                         }
                                     }
                                 }
+                                let blk = ctx.block();
+                                blk.call(
+                                    I64,
+                                    "js_closure_alloc_fixed",
+                                    &[(PTR, &info_ref), (I64, &birth_header), (PTR, &buf)],
+                                )
+                            } else {
+                                let blk = ctx.block();
+                                blk.call(
+                                    I64,
+                                    "js_closure_alloc_empty",
+                                    &[(PTR, &info_ref), (I32, &shape)],
+                                )
                             }
-                            let blk = ctx.block();
-                            blk.call(
-                                I64,
-                                "js_closure_alloc_fixed",
-                                &[(PTR, &info_ref), (I64, &birth_header), (PTR, &buf)],
-                            )
-                        } else {
-                            let blk = ctx.block();
-                            blk.call(
-                                I64,
-                                "js_closure_alloc_empty",
-                                &[(PTR, &info_ref), (I32, &shape)],
-                            )
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             };
 
             // The captured-singleton helper writes captures internally. Boxed
@@ -697,6 +710,41 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // assignments.
         _ => unreachable!("expr/mod.rs dispatched a variant not handled by this submodule"),
     }
+}
+
+/// FRAMECL S1 (gcaudit/DESIGN_frame_closures.md §1, §5): the closure literal
+/// `func_id` is born in the creating frame. The whole-program fate proves
+/// that every target of the call it is an argument of drops it
+/// (`ElisionFacts::frame_closures`, wpfacts `frame_closures`: no async,
+/// generator or `arguments` literal, no box capture, a creator that does not
+/// suspend), and no capture word may hold a pointer: no `this` /
+/// `new.target`, every captured binding unboxed and holding only Numbers or
+/// booleans (`undefined` / `null` with them). The check builds
+/// (`PERRY_VERIFY_FACTS=1` with its runtime, `PERRY_LIFE_MEASURE`) birth it
+/// on the heap and claim its death after the call instead
+/// (`verify_facts::life::watch_frame_args`). Never on a shadow-stack target
+/// (`inline_birth::frame_eligible`) or in a guarded proof's generic arm.
+fn frame_s1(ctx: &FnCtx<'_>, func_id: u32, captures: &[u32], captures_receiver: bool) -> bool {
+    if captures_receiver
+        || ctx.wpfacts_off
+        || crate::verify_facts::life_claims_on()
+        || crate::verify_facts::life_measure_on()
+        || !super::inline_birth::frame_eligible(ctx.target_triple)
+    {
+        return false;
+    }
+    let facts = &ctx.wpfacts;
+    facts
+        .frame_closures
+        .get(&func_id)
+        .is_some_and(|(verdict, _)| verdict == "frame")
+        && captures.iter().all(|c| {
+            !ctx.boxed_vars.contains(c)
+                && (facts.number_inputs.contains(c)
+                    || facts.undef_number_inputs.contains(c)
+                    || facts.boolean_locals.contains(c)
+                    || facts.nullish_boolean_locals.contains(c))
+        })
 }
 
 /// The `this` a plain async activation's step closure (the compiler-private
