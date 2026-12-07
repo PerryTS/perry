@@ -3812,9 +3812,15 @@ pub struct Model {
     /// U8: the computed own keys (key node, value node) of each object
     /// (`Cons::OwnComputedKey`), and the `Object.assign` copies (target,
     /// site) each object is a source of; a key node's relinks done
-    /// (`Cons::ProtoKeySet`).
-    pub own_computed: FxHashMap<Tok, Vec<(NodeId, NodeId)>>,
-    pub assign_into: FxHashMap<Tok, Vec<(Tok, SiteId)>>,
+    /// (`Cons::ProtoKeySet`). Sets: each half tests a new pair on every
+    /// arrival (a spread is applied once per arriving target token), so the
+    /// test is O(1); the cross-product walks iterate them sorted.
+    pub own_computed: FxHashMap<Tok, crate::pts::FxHashSet<(NodeId, NodeId)>>,
+    pub assign_into: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, SiteId)>>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assignpairs`): a new
+    /// `Object.assign` copy (target, site) does not replay the computed own
+    /// keys its source already holds (U8 misses them).
+    pub assign_pairs_sabotage: bool,
     pub proto_key_set: crate::pts::FxHashSet<(NodeId, Tok, SiteId)>,
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
