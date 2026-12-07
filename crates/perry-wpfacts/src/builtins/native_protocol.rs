@@ -2815,17 +2815,32 @@ fn event_listeners(m: &mut Model, origin: Tok, call: CallId, register: bool) -> 
     // A spread view keeps the source event when its first argument is fixed.
     // Other solver-made calls may join arguments from multiple callers.
     let event = event_literal(m, call);
+    listener_cell(m, origin, event, register)
+}
+
+/// `event_listeners` for event `event` (`None`: a computed one): the cell
+/// of `origin`'s listeners. A cell made here is wired to `origin`'s own
+/// runtime maps (rule EE-STORE, `ee_wire`).
+fn listener_cell(m: &mut Model, origin: Tok, event: Option<Atom>, register: bool) -> NodeId {
     let all = effects::internal_atom(m, "EventListeners");
     let all = m.field_r(origin, all);
     let unknown = effects::internal_atom(m, "EventListenersComputed");
+    let made = !m.fields.contains_key(&(origin, unknown));
     let unknown = m.field_r(origin, unknown);
+    if made {
+        ee_wire(m, origin, None, unknown);
+    }
     match event {
         Some(a) => {
             let name = format!("EventListeners:{}", m.atoms[a as usize]);
             let key = effects::internal_atom(m, &name);
+            let made = !m.fields.contains_key(&(origin, key));
             let named = m.field_r(origin, key);
             m.edge(unknown, named);
             m.edge(named, all);
+            if made {
+                ee_wire(m, origin, Some(a), named);
+            }
             named
         }
         None if register => {
@@ -2833,6 +2848,190 @@ fn event_listeners(m: &mut Model, origin: Tok, call: CallId, register: bool) -> 
             unknown
         }
         None => all,
+    }
+}
+
+/// Rule EE-STORE's switch: `PERRY_FACTS_EESTORE=0` leaves a program's
+/// writes into an emitter's runtime map out of its listener cells.
+pub(crate) fn ee_store_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EESTORE").as_deref() != Ok("0"))
+}
+
+/// The tokens internal field `[[name]]` of `t` holds (none: no such field).
+fn internal_toks(m: &Model, t: Tok, name: &str) -> Vec<Tok> {
+    let mut v = Vec::new();
+    if let Some(&a) = m.internal_atoms.get(&format!("[[{name}]]")) {
+        if let Some(&n) = m.fields.get(&(t, a)) {
+            m.nodes[n as usize].pts.sorted_into(&mut v);
+        }
+    }
+    v
+}
+
+/// Rule EE-STORE, at the birth of emitter `owner` whose `_events` is the
+/// runtime map `map` (a native emitter's layout `_events: fresh(..)`):
+/// `map.[[EventsOwner]]` = `owner`, `owner.[[EventsMap]]` = `map`, and the
+/// map's one mirror list (`[[EventsList]]`, `[[EventsListOwner]]` =
+/// `owner`): what node keeps under an event with more than one listener.
+/// The listener cells (`listener_cell`) are the truth; the map mirrors them
+/// by key and routes the program's writes into them (`ee_wire_map`,
+/// `ee_store`). A pair made after cells or stores exist wires them too.
+pub(crate) fn ee_events_birth(m: &mut Model, call: CallId, owner: Tok, map: Tok) {
+    let owners = internal_toks(m, map, "EventsOwner");
+    if owners.contains(&owner) {
+        return;
+    }
+    let a = effects::internal_atom(m, "EventsOwner");
+    let n = m.field_r(map, a);
+    m.add_tok(n, owner);
+    let a = effects::internal_atom(m, "EventsMap");
+    let n = m.field_r(owner, a);
+    m.add_tok(n, map);
+    let arr = match internal_toks(m, map, "EventsList").first() {
+        Some(&arr) => arr,
+        None => {
+            let arr = site_tmpl_born(m, call, "EventListenerList", true, false);
+            let a = effects::internal_atom(m, "EventsList");
+            let n = m.field_r(map, a);
+            m.add_tok(n, arr);
+            arr
+        }
+    };
+    let a = effects::internal_atom(m, "EventsListOwner");
+    let n = m.field_r(arr, a);
+    m.add_tok(n, owner);
+    if !ee_store_on() {
+        return;
+    }
+    // The owner's cells made before this pair.
+    let all = effects::internal_atom(m, "EventListeners");
+    if m.fields.contains_key(&(owner, all)) {
+        let cells: Vec<(Option<String>, NodeId)> = m
+            .fields
+            .iter()
+            .filter(|((t, _), _)| *t == owner)
+            .filter_map(|(&(_, a), &n)| {
+                let s = m.atoms[a as usize].as_str();
+                if s == "[[EventListenersComputed]]" {
+                    Some((None, n))
+                } else {
+                    let k = s.strip_prefix("[[EventListeners:")?.strip_suffix("]]")?;
+                    Some((Some(k.to_string()), n))
+                }
+            })
+            .collect();
+        for (key, cell) in cells {
+            let key = key.map(|k| m.atom(&k));
+            ee_wire_map(m, owner, map, key, cell);
+        }
+    }
+    // The keys a program stored into the map under an earlier owner.
+    if !owners.is_empty() {
+        let keys: Vec<Atom> = m
+            .fields
+            .keys()
+            .filter(|(t, a)| *t == map && !m.is_internal_atom(*a))
+            .map(|&(_, a)| a)
+            .collect();
+        for a in keys {
+            listener_cell(m, owner, Some(a), false);
+        }
+        listener_cell(m, owner, None, true);
+    }
+}
+
+/// Rule EE-STORE: wire `owner`'s new cell for `key` (`None`: the computed
+/// cell) to each of its runtime maps.
+fn ee_wire(m: &mut Model, owner: Tok, key: Option<Atom>, cell: NodeId) {
+    if !ee_store_on() {
+        return;
+    }
+    for map in internal_toks(m, owner, "EventsMap") {
+        ee_wire_map(m, owner, map, key, cell);
+    }
+}
+
+/// Rule EE-STORE on runtime map `map` of `owner` and its cell for `key`:
+/// - mirror: `map[key]` holds the kept listeners and the mirror list
+///   (node keeps a function, or an Array past one listener), whose
+///   elements are the kept listeners;
+/// - routing: what the program stores as `map[key]` is kept under `key`:
+///   a function itself, a list (`STORED_LIST`) by its elements (node's
+///   `emit` runs `arrayClone(handler)`). A computed key's store
+///   (`map[any]`) is the computed cell's, which every named cell joins.
+///   The mirror list is no program list (its elements are every key's).
+fn ee_wire_map(m: &mut Model, owner: Tok, map: Tok, key: Option<Atom>, cell: NodeId) {
+    let _ = owner;
+    let f = match key {
+        Some(a) => m.field(map, a),
+        None => m.field_any(map),
+    };
+    m.edge(cell, f);
+    for arr in internal_toks(m, map, "EventsList") {
+        m.add_tok(f, arr);
+        let ea = m.field_any(arr);
+        m.edge(cell, ea);
+    }
+    m.cons(f, Cons::EventsPart { part: events_part::FN, dst: cell });
+    let list = m.node_l("ee-stored-list");
+    m.cons(f, Cons::EventsPart { part: events_part::STORED_LIST, dst: list });
+    let ek = m.elem_key();
+    m.cons(list, Cons::Load { key: ek, dst: cell, region: m.thrown });
+}
+
+/// Rule EE-STORE, a program [[Set]] of `src` under `key` on `t`:
+/// - `t` a runtime map (`[[EventsOwner]]`): the owner's cell for `key` is
+///   made, so the map's field routes into it (`ee_wire_map`); a mirror list
+///   stored there brings every listener it holds (the computed cell);
+/// - `t` a mirror list, under an index: the element is kept under any key
+///   (the computed cell);
+/// - `key` `_events`, by program code (a store site of a module or a
+///   function; the runtime's own [[Set]]s, such as the EE-INIT birth, are
+///   anonymous): a runtime map stored as an object's `_events` escapes
+///   (only its owner's cells read it).
+pub(crate) fn ee_store(m: &mut Model, t: Tok, key: Key, src: NodeId, site: SiteId) {
+    if !ee_store_on() || t == TOP || m.is_marker(t) {
+        return;
+    }
+    let program = m.stores.get(site as usize).is_some_and(|s| s.module != u32::MAX || s.func != u32::MAX);
+    if let Key::Named(a) = key {
+        if program && m.atoms[a as usize] == "_events" {
+            let n = m.node_l("ee-rehomed-map");
+            m.cons(src, Cons::EventsPart { part: events_part::OWNED_MAP, dst: n });
+            let reason = m.reason("EE-STORE: an emitter's runtime map stored as an `_events`");
+            m.cons(n, Cons::TopSink { reason });
+        }
+    }
+    let owners = internal_toks(m, t, "EventsOwner");
+    if !owners.is_empty() {
+        let event = match key {
+            Key::Named(a) => Some(a),
+            Key::Any(_) => None,
+        };
+        for o in owners {
+            listener_cell(m, o, event, event.is_none());
+            let c = listener_cell(m, o, None, true);
+            let ml = m.node_l("ee-stored-mirror");
+            m.cons(src, Cons::EventsPart { part: events_part::MIRROR_LIST, dst: ml });
+            let ek = m.elem_key();
+            m.cons(ml, Cons::Load { key: ek, dst: c, region: m.thrown });
+        }
+        return;
+    }
+    let owners = internal_toks(m, t, "EventsListOwner");
+    if owners.is_empty() {
+        return;
+    }
+    let index = match key {
+        Key::Any(_) => true,
+        Key::Named(a) => Key::Named(a) == m.elem_key() || m.atoms[a as usize].parse::<u32>().is_ok(),
+    };
+    if index {
+        for o in owners {
+            let c = listener_cell(m, o, None, true);
+            m.edge(src, c);
+        }
     }
 }
 

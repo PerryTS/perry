@@ -1417,9 +1417,6 @@ impl Run {
             true => site_tmpl_result(m, self.call, what, self.need),
             false => site_tmpl(m, self.call, what),
         };
-        if let Some(tm) = m.tmpl_of(out) {
-            m.realm_fresh.insert(tm);
-        }
         if !elems.is_empty() {
             let ofa = m.field_any(out);
             for e in elems {
@@ -1461,6 +1458,10 @@ impl Run {
         for field in fields {
             let key = fresh_field_atom(m, field);
             match field {
+                RealmFreshField::Data(f) if m.atoms[key as usize] == "_events" => {
+                    let at = m.field(out, key);
+                    self.events_field(m, out, at, &f.value);
+                }
                 RealmFreshField::Data(f) => {
                     let at = m.field(out, key);
                     let v = self.held(m, &f.value, out);
@@ -1479,6 +1480,30 @@ impl Run {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// The `_events` field of fresh emitter `out` (a native emitter's
+    /// layout, `node:http.Server`): each map its `fresh(P)` makes is the
+    /// emitter's own runtime map (rule EE-STORE,
+    /// `native_protocol::ee_events_birth`); any other value as `held`.
+    fn events_field(&mut self, m: &mut Model, out: Tok, at: NodeId, o: &RealmOperand) {
+        match o {
+            RealmOperand::Union(us) => {
+                for u in us.iter() {
+                    self.events_field(m, out, at, u);
+                }
+            }
+            RealmOperand::Fresh { proto, elems, fields, slots, optional } => {
+                let map = self.fresh(m, proto, elems, fields, optional, false);
+                self.slots(m, map, slots);
+                native_protocol::ee_events_birth(m, self.call, out, map);
+                m.add_tok(at, map);
+            }
+            _ => {
+                let v = self.held(m, o, out);
+                m.edge(v, at);
             }
         }
     }
