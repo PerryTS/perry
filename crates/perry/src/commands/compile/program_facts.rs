@@ -169,6 +169,45 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
     out
 }
 
+/// The precise solve's bounds (work, points-to entries). Every precise
+/// solve of the compile has them: the facts' and the activation pass's.
+/// Points-to entries bound memory: 256M entries (32M nodes) is what fits a
+/// 40 GB build host; past either bound the finite fallback takes over
+/// (WIDEN24).
+fn precise_bounds() -> (u64, u64) {
+    (
+        env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_MAX_WORK),
+        env_count("PERRY_FACTS_MAX_PTS").unwrap_or(perry_wpfacts::DEFAULT_MAX_PTS),
+    )
+}
+
+/// The activation pass's bounds: the precise solve's (`precise_bounds`).
+/// It is a precise solve of the same program on the same host, and past
+/// them it finishes in the finite fallback like the facts do, its live
+/// `import()` sites included. With R-WORK charging every solver step, the
+/// old 100x work bound and 1e9 entries outran the host's memory first
+/// (Skelpo: 4.2e9 work, 75M nodes, out of memory at 35 GB inside this pass,
+/// which then dropped no module). `PERRY_DYNAMIC_REACH_MAX_WORK` still sets
+/// its work bound alone. `PERRY_ACTIVATION_BOUND_SABOTAGE=1` restores the
+/// old bounds (negative control).
+fn activation_bounds() -> (u64, u64) {
+    if std::env::var("PERRY_ACTIVATION_BOUND_SABOTAGE").as_deref() == Ok("1") {
+        return (DEFAULT_MAX_WORK * 100, 1_000_000_000);
+    }
+    let (work, pts) = precise_bounds();
+    (env_count("PERRY_DYNAMIC_REACH_MAX_WORK").unwrap_or(work), pts)
+}
+
+#[cfg(test)]
+mod activation_bound_tests {
+    /// The activation pass switches to the finite fallback at the precise
+    /// solve's bounds, not past them (`activation_bounds`).
+    #[test]
+    fn activation_pass_stops_at_the_precise_bounds() {
+        assert_eq!(super::activation_bounds(), super::precise_bounds());
+    }
+}
+
 /// The count a bound variable sets (`PERRY_FACTS_MAX_WORK` ...): `None`
 /// when unset or empty. A value that is no count stops the compile with an
 /// error: a bound that silently falls back to its default measures
@@ -332,12 +371,9 @@ pub(crate) fn run(
             .filter(|s| !s.is_empty()),
         // Past the wall budget the program gets no facts (sound).
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        max_work: Some(env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_MAX_WORK)),
+        max_work: Some(precise_bounds().0),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
-        // Points-to entries bound (memory) of the precise solve.
-        // 256M entries (32M nodes): past it the precise solve does not fit a
-        // 40 GB build host; the finite fallback takes over (WIDEN24).
-        max_pts: Some(env_count("PERRY_FACTS_MAX_PTS").unwrap_or(perry_wpfacts::DEFAULT_MAX_PTS)),
+        max_pts: Some(precise_bounds().1),
         export_sources,
         explain: std::env::var("PERRY_FACTS_EXPLAIN").is_ok_and(|v| v == "1")
             || perry_codegen::fallback_diag::enabled(),
@@ -1761,22 +1797,8 @@ pub(crate) fn activation(
             .filter(|s| !s.is_empty()),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        // The activation pass alone, over the whole program: a larger bound
-        // than the per-unit facts' (the Supabase CLI needs ~20x the default).
-        max_work: Some(
-            std::env::var("PERRY_DYNAMIC_REACH_MAX_WORK")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(DEFAULT_MAX_WORK * 100),
-        ),
-        // Its points-to bound too: with every re-export source walked, the
-        // Supabase CLI converges at ~790M entries.
-        max_pts: Some(
-            std::env::var("PERRY_FACTS_MAX_PTS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1_000_000_000),
-        ),
+        max_work: Some(activation_bounds().0),
+        max_pts: Some(activation_bounds().1),
         export_sources,
         dynamic_code_reach: dynamic_code_reach.clone(),
         data_url_import,
