@@ -136,7 +136,11 @@ impl Model {
                         true
                     } else {
                         match part {
-                            events_part::MAP => true,
+                            // Rule EE-REALM: a map a realm declaration
+                            // made is the runtime's (a native emitter's
+                            // layout `_events`), no program map.
+                            events_part::MAP => !(ee_realm_on()
+                                && self.tmpl_of(t).is_some_and(|tm| self.realm_fresh.contains(&tm))),
                             p => {
                                 let callable = match self.toks[t as usize] {
                                     TokKind::Proxy(x) => self.proxies[x as usize].callable,
@@ -319,4 +323,11 @@ impl Model {
             _ => unreachable!(),
         }
     }
+}
+
+/// Rule EE-REALM's switch: `PERRY_FACTS_EEREALM=0` lets a realm-made map
+/// pass `events_part::MAP` (the steps run on a native emitter's map).
+fn ee_realm_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EEREALM").as_deref() != Ok("0"))
 }

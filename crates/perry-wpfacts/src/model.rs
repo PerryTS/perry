@@ -2856,6 +2856,12 @@ pub struct Model {
     /// fields = {..})`): their `definite` keys are the own data fields every
     /// declared birth of the template defines (the intersection).
     pub realm_born: crate::pts::FxHashSet<TmplId>,
+    /// Templates of the objects a realm declaration's `fresh(P)` makes
+    /// (`effects::Run::fresh`), any `P`: the runtime's own objects, such as
+    /// the `_events` map (`fresh(null)`) of a native emitter's layout
+    /// (`node:http.Server`). Rule EE-REALM: no program `_events` map
+    /// (`events_part::MAP`).
+    pub realm_fresh: crate::pts::FxHashSet<TmplId>,
     /// DECISIONS 234: keys a `delete`, a `defineProperty` or an accessor
     /// through ⊤ or on a builtin prototype may have removed or redefined
     /// (`reshaped_any`: every key). A builtin prototype redefined under a
