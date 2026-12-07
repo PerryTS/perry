@@ -2462,6 +2462,10 @@ pub struct Model {
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
     pub symfor_sabotage: bool,
+    /// Negative control of rule SPREAD-KEY (`PERRY_FACTS_SABOTAGE=spreadkey`):
+    /// a computed member of an object literal with a spread stores under the
+    /// Any key whatever its key names.
+    pub spread_key_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=fam`, `PERRY_FACTS_RFAM=0`):
     /// a computed read of a builtin chain under a non-finite key mints
     /// every member's token again (rule R-FAM off).
