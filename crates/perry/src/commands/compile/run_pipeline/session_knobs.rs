@@ -46,6 +46,7 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
     // downstream code reads `args.target`) so the rest of the pipeline only
     // ever sees the concrete `linux-musl` triple family.
     super::super::native_class_ids::request(args)?;
+    super::super::layout_bands::request(args)?;
     if args.native_browser_code_type.is_some() {
         anyhow::ensure!(
             cfg!(feature = "native-frontend-host"),
