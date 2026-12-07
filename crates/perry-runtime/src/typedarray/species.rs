@@ -25,6 +25,66 @@ pub(crate) enum SpeciesChoice {
     Custom(f64),
 }
 
+/// `SpeciesConstructor(u8, %Uint8Array%)` for the Uint8Array byte cell at
+/// `addr` is the default, decided from shapes alone (no read, no call, no
+/// allocation): the cell owns neither `constructor` nor a recorded
+/// [[Prototype]] (both live in its bag), so `Get(O, "constructor")` reads
+/// `%Uint8Array.prototype%`; that prototype and the own keys of `%Uint8Array%`
+/// and `%TypedArray%` (where `Get(C, @@species)` resolves) are still the
+/// runtime's: sealed, and no program write marked them
+/// (`builtin_proto::runtime_object_unwritten`). `false` only means "run the
+/// specification steps" ([`species_constructor`]).
+///
+/// # Safety
+/// `addr` is a live Uint8Array byte cell.
+#[inline]
+pub(crate) unsafe fn uint8_default_certain(addr: usize) -> bool {
+    uint8_cell_plain(addr) && uint8_realm_default()
+}
+
+/// The cell's half of [`uint8_default_certain`]: its bag (if any) holds
+/// neither `constructor` nor a recorded [[Prototype]].
+///
+/// # Safety
+/// `addr` is a live Uint8Array byte cell.
+#[inline]
+pub(crate) unsafe fn uint8_cell_plain(addr: usize) -> bool {
+    let bag = crate::buffer::store::bag(addr);
+    bag.is_null() || {
+        let [ctor, proto] = crate::buffer::store::bag_holds_each(
+            bag,
+            [
+                b"constructor",
+                crate::buffer::store::PROTOTYPE_KEY.as_bytes(),
+            ],
+        );
+        !ctor && !proto
+    }
+}
+
+/// The realm's half of [`uint8_default_certain`]: `%Uint8Array.prototype%`,
+/// `%Uint8Array%` and `%TypedArray%` are still the runtime's.
+#[inline]
+pub(crate) unsafe fn uint8_realm_default() -> bool {
+    use crate::object::builtin_proto::runtime_object_unwritten;
+    let identity = crate::object::BuiltinConstructorIdentity::Uint8Array;
+    let (ctor, proto) = crate::array::intrinsic_pair_addr_if_bound(identity);
+    if ctor == 0 && proto == 0 {
+        // The family is unborn: no program code has reached any of its
+        // objects, so none can have been written. Answering from here also
+        // keeps the first call from building the realm (a startup and
+        // `OWN_NAMED_PROP_EVER` cost the byte-cell paths never paid).
+        return true;
+    }
+    let typed_array = crate::object::TYPED_ARRAY_INTRINSIC_PTR
+        .load(std::sync::atomic::Ordering::Acquire) as usize;
+    ctor != 0
+        && typed_array != 0
+        && runtime_object_unwritten(proto as *const _)
+        && runtime_object_unwritten(crate::closure::props::bag_of(ctor))
+        && runtime_object_unwritten(crate::closure::props::bag_of(typed_array))
+}
+
 /// `SpeciesConstructor(O, defaultCtor)` for a typed array `owner` of element
 /// `kind`. Returns `Default` when the constructor is `undefined` or the
 /// `@@species` is `undefined`/`null`; `Custom(S)` when a usable constructor is
@@ -162,7 +222,9 @@ fn is_constructor(value: f64) -> bool {
 
 /// `TypedArrayCreate(constructor, argumentList)` (23.2.4.2): `Construct` then
 /// `ValidateTypedArray`. When `single_len` is `Some(n)` (the single-Number
-/// argument form), additionally assert `result.[[ArrayLength]] >= n`.
+/// argument form), additionally assert `result.[[ArrayLength]] >= n`. The
+/// result's content type (BigInt or Number) is not compared with the source's:
+/// V8, the oracle, does not compare it on either form.
 unsafe fn typed_array_create(ctor: f64, args: &[f64], single_len: Option<usize>) -> f64 {
     let result = crate::object::js_new_function_construct(ctor, args.as_ptr(), args.len());
     let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(result) else {

@@ -491,18 +491,20 @@ pub enum Cons {
     CallableValues { dst: NodeId },
     /// Values accepted by the runtime stack formatter closure check.
     StackOverride { dst: NodeId },
-    /// Rule NOT-ERROR: `x instanceof Error` false of the intrinsic binding:
-    /// the values but the ones whose prototype chain surely reaches
-    /// `%Error.prototype%` (a native Error, an instance of a program class
-    /// whose `extends` chain ends at the built-in `Error` or a NativeError;
-    /// `Model::not_error_drops`) flow into `dst`; ⊤, a Proxy, a marker and
-    /// every primitive pass. The compiled program answers the bare name by
-    /// the native Error brand and by the class chain (perry-runtime
-    /// `instanceof/static_dispatch.rs`), OrdinaryHasInstance (ECMA-262
-    /// 7.3.22). `hook` holds what `Error[@@hasInstance]` may find: a value
-    /// there lets every value through. The binding's other values pass all
-    /// (a `Guard`, `guard::NOT_ERROR_CTOR`, on the read of the global).
-    NotError { hook: NodeId, dst: NodeId },
+    /// Rules NOT-ERROR, NOT-INSTANCE: `x instanceof C` false of the
+    /// intrinsic binding of `C` (`ns`: `Error`, `Array` or `Date`): the
+    /// values but the ones whose prototype chain surely reaches
+    /// `%C.prototype%` (a native object of the family, an instance of a
+    /// program class whose `extends` chain ends at the built-in `C` (for
+    /// `Error` also a NativeError); `Model::not_instance_drops`) flow into
+    /// `dst`; ⊤, a Proxy, a marker and every primitive pass. The compiled
+    /// program answers the bare name by the native brand and by the class
+    /// chain (perry-runtime `object/instanceof.rs`), OrdinaryHasInstance
+    /// (ECMA-262 7.3.22). `hook` holds what `C[@@hasInstance]` may find: a
+    /// value there lets every value through. The binding's other values
+    /// pass all (a `Guard`, `guard::NOT_ERROR_CTOR` / `NOT_ARRAY_CTOR` /
+    /// `NOT_DATE_CTOR`, on the read of the global).
+    NotInstance { ns: BuiltinNs, hook: NodeId, dst: NodeId },
     /// The pattern operand of the RegExp constructor as ECMA-262 22.2.4.1
     /// steps 4-6 convert it: an object with a [[RegExpMatcher]] slot gives
     /// its [[OriginalSource]] and [[OriginalFlags]] (no `source`/`flags`
@@ -523,6 +525,16 @@ pub enum Cons {
     /// kind (`guard::BOXED_NUM` .. `BOXED_OTHER`, `builtins::to_object_into`). A rule of the program text, like
     /// `NotNullish`.
     Objects { dst: NodeId },
+    /// Rule TYPEOF-CALL: the objects `typeof x === "object"` (`function`
+    /// false) or `"function"` (`function` true) leaves `x` (ECMA-262 13.5.3
+    /// typeof table: an Object without [[Call]] is "object", one with
+    /// [[Call]] "function"). "object" drops every token that is surely
+    /// callable (`Model::typeof_function_tok`), "function" every token that
+    /// is never callable (`builtins::never_callable`); ⊤, markers and a
+    /// token of unknown kind flow into `dst`. No primitive does (the
+    /// caller's `TypeIs` adds `null` under "object"). A rule of the program
+    /// text, like `Objects`.
+    TypeofObject { function: bool, dst: NodeId },
     /// HOSTSURF `is(slot, I)` and `stores(.., interface: I)`: the WebIDL
     /// conversion to interface type I (a platform object implementing I,
     /// else a TypeError). Only the host-born objects whose declared chain
@@ -997,6 +1009,16 @@ pub enum Cons {
     /// lists (`Cons::DeleteEnumWhen`) makes it the E7 delete under any key.
     /// Any other object: E7 under any key, as `Cons::Hard`.
     DeleteEnum { reason: u32 },
+    /// DEL-SYM-WALK: on `o` of `delete o[k]` whose key `k` holds Symbols
+    /// only (`Model::delete_keyed`). ToPropertyKey of a Symbol is that
+    /// Symbol (ECMA-262 7.1.19), and OrdinaryDelete (10.1.10) removes only
+    /// the own property it names: a Symbol-keyed one. A for-in walk
+    /// (14.7.5.9 EnumerateObjectProperties) and `Object.keys` (20.1.2.18,
+    /// 7.3.23 EnumerableOwnProperties) yield String keys only, so the
+    /// delete takes no key such a walk gives: each object of `o` is E7
+    /// HARD under any Symbol key, as `Cons::Hard`, but keeps its enumerable
+    /// reads (`Model::enum_kept`).
+    DeleteSym { reason: u32 },
     /// ENUM-DEL: on a node of global object `t` whose value means the
     /// program wrote a key there: once it holds a value, the for-in delete
     /// of `t` deletes that key. `key: Some(a)`: the field of `a` (a store or
@@ -1357,7 +1379,7 @@ impl Cons {
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
-                | Cons::NotError { .. }
+                | Cons::NotInstance { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1370,6 +1392,13 @@ impl Cons {
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
         )
+    }
+
+    /// Rule SYM-ID: the rule reads its host's Symbol identities
+    /// (`Node::syms`): a computed key's rules and the narrowing copies that
+    /// pass them on. It re-runs when only they grow.
+    pub fn carries_syms(&self) -> bool {
+        self.carries_strs() || matches!(self, Cons::IdxKeyCall { .. })
     }
 
     /// The rule delivers Numbers of its host with the host's interval
@@ -1394,7 +1423,7 @@ impl Cons {
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
-                | Cons::NotError { .. }
+                | Cons::NotInstance { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1476,10 +1505,11 @@ impl Cons {
             Cons::CallableValues { .. } => "callablevalues",
             Cons::StackOverride { .. } => "stackoverride",
             Cons::NotObjectProto { .. } => "notobjectproto",
-            Cons::NotError { .. } => "noterror",
+            Cons::NotInstance { .. } => "notinstance",
             Cons::NotRegExp { .. } => "notregexp",
             Cons::ProtoObjects { .. } => "protoobjects",
             Cons::Objects { .. } => "objects",
+            Cons::TypeofObject { .. } => "typeofobject",
             Cons::Brand { .. } => "brand",
             Cons::Hard { .. } => "hard",
             Cons::Miss { .. } => "miss",
@@ -1556,6 +1586,7 @@ impl Cons {
             Cons::DefineKeyed { .. } => "definekeyed",
             Cons::DeleteKeyed { .. } => "deletekeyed",
             Cons::DeleteEnum { .. } => "deleteenum",
+            Cons::DeleteSym { .. } => "deletesym",
             Cons::DeleteEnumWhen { .. } => "deleteenumwhen",
             Cons::DefineAnyKey { .. } => "defineanykey",
             Cons::StoreKeyed { .. } => "storekeyed",
@@ -1618,6 +1649,7 @@ impl Cons {
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
+            | Cons::TypeofObject { .. }
             | Cons::Brand { .. }
             | Cons::FieldTruthy { .. }
             | Cons::Range { .. }
@@ -1640,7 +1672,7 @@ impl Cons {
             | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
-            | Cons::NotError { .. }
+            | Cons::NotInstance { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }
@@ -1780,6 +1812,7 @@ impl Cons {
             | Cons::IdxMCall { .. }
             | Cons::ForInKeys { .. }
             | Cons::DeleteEnum { .. }
+            | Cons::DeleteSym { .. }
             | Cons::ThisTo { .. }
             | Cons::CallArgs { .. }
             | Cons::Spread { .. }

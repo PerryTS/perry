@@ -705,28 +705,6 @@ fn string_content_hash(value_bits: u64) -> Option<u64> {
     Some(unsafe { string_key::map_content_hash(ptr, len) })
 }
 
-/// The content hash of a string key: FNV-1a over its bytes, the function
-/// `key_bytes_hash` computes and every property atom stores after its payload
-/// at birth. A property-atom key (a literal, a property name, a minted key)
-/// answers with that stored hash, its own fact, instead of hashing its text
-/// again on every `set` / `get` / `has`; any other string hashes its bytes.
-///
-/// # Safety
-/// `data[..len]` is readable; when `heap` is true it is the payload of a live
-/// heap `StringHeader` (`string_data(header)`).
-#[inline(always)]
-pub(crate) unsafe fn string_key_hash(data: *const u8, len: u32, heap: bool) -> u64 {
-    if heap {
-        let header = data.sub(std::mem::size_of::<StringHeader>()) as *const StringHeader;
-        if crate::string::is_property_atom(header) {
-            let hash = crate::string::property_atom_hash(header);
-            debug_assert_eq!(hash, crate::object::key_bytes_hash(data, len as usize));
-            return hash;
-        }
-    }
-    crate::object::key_bytes_hash(data, len as usize)
-}
-
 #[inline]
 fn boxed_heap_string_key(key: *const StringHeader) -> f64 {
     f64::from_bits(crate::value::STRING_TAG | ((key as u64) & crate::value::POINTER_MASK))
@@ -737,7 +715,7 @@ fn boxed_heap_string_key(key: *const StringHeader) -> f64 {
 /// raw-pointer encodings; the pointee's GC header must identify a real
 /// BigInt allocation before we ever read limbs through it.
 #[inline]
-fn bigint_ptr_from_bits(bits: u64) -> *const crate::bigint::BigIntHeader {
+pub(crate) fn bigint_ptr_from_bits(bits: u64) -> *const crate::bigint::BigIntHeader {
     let upper = bits >> 48;
     let addr = if upper == (crate::value::BIGINT_TAG >> 48) || upper == 0x7FFD {
         (bits & crate::value::POINTER_MASK) as usize
@@ -2216,6 +2194,32 @@ unsafe fn map_read_entry_value(map: *const MapHeader, index: i32) -> f64 {
 crate::entry_contracts::kind_entry! {
     js_map_get_entry__Map, Map, fn(map: *const MapHeader, key: f64, slot_out: *mut u64) -> f64 {
         entry::get_with_slot_resolved(map, key, slot_out)
+    }
+}
+
+crate::entry_contracts::kind_entry! {
+    js_map_set__Map, Map, fn(map: *mut MapHeader, key: f64, value: f64) -> *mut MapHeader {
+        entry::set_resolved(map, key, value)
+    }
+}
+
+crate::entry_contracts::kind_entry! {
+    js_map_has__Map, Map, fn(map: *const MapHeader, key: f64) -> i32 {
+        // SAFETY: the kind contract: `map` is a live `GC_TYPE_MAP` cell.
+        i32::from(unsafe { entry::js_map_has_proven(map, key) })
+    }
+}
+
+crate::entry_contracts::kind_entry! {
+    js_map_delete__Map, Map, fn(map: *mut MapHeader, key: f64) -> i32 {
+        // SAFETY: as `js_map_has__Map`; `js_map_delete`'s plain-receiver arm.
+        unsafe {
+            let index = match entry::identical_entry(map, key) {
+                Some(index) => index,
+                None => entry::find_entry_after_identity_miss(map, key),
+            };
+            delete_entry_at_index(map, index)
+        }
     }
 }
 

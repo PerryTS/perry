@@ -104,6 +104,19 @@ pub(crate) fn path_arg_str(args: &[f64], n: usize) -> *const StringHeader {
     throw_invalid_path_arg_type()
 }
 
+crate::realm_decl! { "node:path/posix.join", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.posix.join(...segments)`: string segments (else a TypeError, no
+/// program code runs), a string.
+pub(crate) fn path_posix_join_args(args: &[f64]) -> *mut StringHeader {
+    path_join_args(args, false)
+}
+
+crate::realm_decl! { "node:path/win32.join", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.win32.join(...segments)`: as `path_posix_join_args`, win32 rules.
+pub(crate) fn path_win32_join_args(args: &[f64]) -> *mut StringHeader {
+    path_join_args(args, true)
+}
+
 crate::realm_decl! { "node:path.join", effects = { stores(fresh); returns(prim(str)) } }
 /// `path.join(...segments)` of the posix or win32 family.
 pub(crate) fn path_join_args(args: &[f64], win32: bool) -> *mut StringHeader {
@@ -540,6 +553,9 @@ pub extern "C" fn js_path_is_absolute(path_ptr: *const StringHeader) -> i32 {
     js_path_posix_is_absolute(path_ptr)
 }
 
+// `node:path`'s own `isAbsolute` on a POSIX host (path === path.posix): a
+// string argument (else a TypeError, no program code runs), a boolean.
+crate::realm_decl! { "node:path/posix.isAbsolute", effects = { stores(fresh); returns(prim(bool)) } }
 /// Pinned `path.posix.isAbsolute(path)` — lexical `/` prefix check.
 /// (`Path::is_absolute()` is byte-identical on Unix hosts but would apply
 /// win32 rules when the runtime is built for Windows.)
@@ -1360,6 +1376,9 @@ pub extern "C" fn js_path_win32_extname(path_ptr: *const StringHeader) -> *mut S
     }
 }
 
+// `path.win32.isAbsolute`: a string argument (the dispatch arm's
+// `require_path_str_ptr`: else a TypeError, no program code runs), a boolean.
+crate::realm_decl! { "node:path/win32.isAbsolute", effects = { stores(fresh); returns(prim(bool)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_is_absolute(path_ptr: *const StringHeader) -> i32 {
     unsafe {

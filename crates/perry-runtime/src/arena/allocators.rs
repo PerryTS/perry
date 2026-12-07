@@ -672,6 +672,37 @@ pub(crate) unsafe fn arena_alloc_gc_object_word_offering(
     }
 }
 
+/// The bump arm of [`arena_alloc_gc_object_word_offering`] alone: a young
+/// `GC_TYPE_OBJECT` cell born on the idle header image `image` (its size word
+/// is the padded total), or null where that arm refuses (a host collector, a
+/// large size, pending free-list reuse, no open nursery block or no room in
+/// it, sampling, black births). It never collects, so a caller may hold raw
+/// pointers across it and take its own complete path on null.
+///
+/// # Safety
+/// `image` is a `GC_TYPE_OBJECT` header image whose size word is
+/// `gc_padded_total_size` of the cell the caller fills completely before its
+/// next collection point.
+#[inline(always)]
+pub(crate) unsafe fn try_bump_young_object(image: u64) -> *mut u8 {
+    use crate::gc::GC_TYPE_OBJECT;
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return std::ptr::null_mut();
+    }
+    let total = (image >> 32) as usize;
+    if crate::gc::is_large_object_total_size_for_type(total, GC_TYPE_OBJECT)
+        || crate::gc::hot_arena_free_list_nonempty().get()
+    {
+        return std::ptr::null_mut();
+    }
+    let raw = try_inline_bump(total, 8);
+    if raw.is_null() {
+        return raw;
+    }
+    init_young_header_word(raw, image, GC_TYPE_OBJECT)
+}
+
 #[cold]
 #[inline(never)]
 unsafe fn arena_alloc_gc_slow_offering(

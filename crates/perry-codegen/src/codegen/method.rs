@@ -798,7 +798,7 @@ pub(super) fn compile_method(
         contents_stable_bindings: &cross_module.contents_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
-        string_length_read_of: None,
+        non_escaping_read_of: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),

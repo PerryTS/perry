@@ -251,8 +251,39 @@ impl Model {
                     true => (2, self.any_string_shape()),
                     false => (0, shape),
                 };
-                if sym_part {
+                // Rule SYM-ID (DECISIONS 243 (6)): Symbols of known identity
+                // (`Model::known_syms`) write the properties those keys name
+                // (10.1.9 OrdinarySet: property P only), one named store
+                // each; one of unknown identity, the any-Symbol shape.
+                let sym_ids = match sym_part {
+                    true => self.known_syms(n),
+                    false => None,
+                };
+                if let Some(atoms) = sym_ids {
+                    for a in atoms {
+                        if self.str_store_done.insert((n, o, src, site, a)) {
+                            self.cons(
+                                o,
+                                Cons::Store {
+                                    key: Key::Named(a),
+                                    src,
+                                    site,
+                                    region,
+                                },
+                            );
+                        }
+                    }
+                } else if sym_part {
                     if self.index_store_done.insert((n, o, src, site, 6)) {
+                        if self.prov.is_some() && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some() {
+                            eprintln!(
+                                "WHY SYMSTORE n{n} [{}|{}] obj=t{o} src=n{src} syms={} work={}",
+                                self.labels.get(n as usize).copied().unwrap_or("?"),
+                                self.why_fn(n),
+                                self.nodes[n as usize].syms,
+                                self.work.get()
+                            );
+                        }
                         let key = Key::Any(self.any_symbol_shape());
                         self.cons(
                             o,

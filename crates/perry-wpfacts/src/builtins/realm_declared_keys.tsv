@@ -7,6 +7,7 @@ accessor	%Global%	crypto	crypto.<get>
 accessor	%Global%	localStorage	localStorage.<get>	localStorage.<set>
 accessor	%Global%	navigator	navigator.<get>
 accessor	%Global%	sessionStorage	sessionStorage.<get>	sessionStorage.<set>
+accessor	%IteratorPrototype%	constructor	%IteratorPrototype%.constructor.<get>	%IteratorPrototype%.constructor.<set>
 accessor	%ReadableStatePrototype%	autoDestroy	%ReadableStatePrototype%.autoDestroy.<get>	%ReadableStatePrototype%.autoDestroy.<set>
 accessor	%ReadableStatePrototype%	closeEmitted	%ReadableStatePrototype%.closeEmitted.<get>	%ReadableStatePrototype%.closeEmitted.<set>
 accessor	%ReadableStatePrototype%	closed	%ReadableStatePrototype%.closed.<get>	%ReadableStatePrototype%.closed.<set>
@@ -1309,7 +1310,21 @@ native	%Global%	toLocaleString	Object.prototype.toLocaleString
 native	%Global%	toString	Object.prototype.toString
 native	%Global%	unescape	unescape
 native	%Global%	valueOf	Object.prototype.valueOf
+native	%IteratorPrototype%	@@dispose	%IteratorPrototype%["@@dispose"]
 native	%IteratorPrototype%	@@iterator	%IteratorPrototype%["@@iterator"]
+native	%IteratorPrototype%	drop	%IteratorPrototype%.drop
+native	%IteratorPrototype%	every	%IteratorPrototype%.every
+native	%IteratorPrototype%	filter	%IteratorPrototype%.filter
+native	%IteratorPrototype%	find	%IteratorPrototype%.find
+native	%IteratorPrototype%	flatMap	%IteratorPrototype%.flatMap
+native	%IteratorPrototype%	forEach	%IteratorPrototype%.forEach
+native	%IteratorPrototype%	includes	%IteratorPrototype%.includes
+native	%IteratorPrototype%	join	%IteratorPrototype%.join
+native	%IteratorPrototype%	map	%IteratorPrototype%.map
+native	%IteratorPrototype%	reduce	%IteratorPrototype%.reduce
+native	%IteratorPrototype%	some	%IteratorPrototype%.some
+native	%IteratorPrototype%	take	%IteratorPrototype%.take
+native	%IteratorPrototype%	toArray	%IteratorPrototype%.toArray
 native	%MapIteratorPrototype%	next	%MapIteratorPrototype%.next
 native	%NodeEventTarget.prototype%	addListener	%NodeEventTarget.prototype%.addListener
 native	%NodeEventTarget.prototype%	emit	%NodeEventTarget.prototype%.emit
@@ -1322,6 +1337,7 @@ native	%NodeEventTarget.prototype%	once	%NodeEventTarget.prototype%.once
 native	%NodeEventTarget.prototype%	removeAllListeners	%NodeEventTarget.prototype%.removeAllListeners
 native	%NodeEventTarget.prototype%	removeListener	%NodeEventTarget.prototype%.removeListener
 native	%NodeEventTarget.prototype%	setMaxListeners	%NodeEventTarget.prototype%.setMaxListeners
+native	%RegExpStringIteratorPrototype%	next	%RegExpStringIteratorPrototype%.next
 native	%SetIteratorPrototype%	next	%SetIteratorPrototype%.next
 native	%StringIteratorPrototype%	next	%StringIteratorPrototype%.next
 native	%TypedArray%	@@hasInstance	Function.prototype["@@hasInstance"]

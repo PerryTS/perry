@@ -362,6 +362,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
             RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Unknown
             | RealmOperand::Never
             | RealmOperand::Clone(RealmCloneOf::Any(_)) => false,
@@ -786,6 +787,8 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmOperand::Array { items, .. } => items.iter().all(operand),
             RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().all(|u| operand_in(u, field)),
             RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Clone(RealmCloneOf::Any(_)) => true,
+            // The one runtime Error token: an object of its own template.
+            RealmOperand::RuntimeError => true,
             // No value at all: a whole result only (the manifest's check).
             RealmOperand::Never => true,
             // Host-surface forms (HOSTSURF §1.4, `host::effects`); a spread
@@ -1447,6 +1450,15 @@ impl Run {
                     n
                 }
             },
+            // The Error a failed runtime operation makes (an fs error: errno,
+            // code, syscall, path, dest are own primitives): the model's one
+            // runtime Error token.
+            RealmOperand::RuntimeError => {
+                let n = m.node_l("native-rterr");
+                let t = m.runtime_error();
+                m.add_tok(n, t);
+                n
+            }
             // What JSON.parse makes (`builtins::json_value`).
             RealmOperand::Json => {
                 let n = m.node_l("native-json");
@@ -1511,6 +1523,17 @@ impl Run {
             // is the one `new URLSearchParams()` makes (constructors.rs),
             // with its modelled members (WHATWG URL 6.2).
             Cow::Borrowed("URLSearchParams.prototype") => "URLSearchParams",
+            // A URL object the realm makes (`url.pathToFileURL`:
+            // url/node_compat.rs `href::new_url_object`) is the one
+            // `new URL(href)` makes (constructors.rs), with its modelled
+            // members (WHATWG URL 6.1). `PERRY_FACTS_URLFRESH=0`: off.
+            Cow::Borrowed("URL.prototype") if url_fresh_on() => "URL",
+            // The WeakRef `new WeakRef(t)` makes by name (gen_rest
+            // builtin_objects.rs `WeakRefNew`) is the one the realm's
+            // constructor declares (`fresh(WeakRef.prototype, slots =
+            // {target: arg(0)})`, ECMA-262 26.1.1.1): one kind, its target in
+            // `[[target]]`, which `WeakRef.prototype.deref` reads.
+            Cow::Borrowed("WeakRef.prototype") => "WeakRef",
             Cow::Borrowed(p) => {
                 own = true;
                 p
@@ -1832,6 +1855,7 @@ impl Run {
             | RealmOperand::Namespace(_)
             | RealmOperand::Interned { .. }
             | RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Clone(_)
             | RealmOperand::Or(_)
             | RealmOperand::Unknown => {
@@ -2766,4 +2790,10 @@ fn slot_text(s: &RealmSlot) -> String {
         };
     }
     out
+}
+
+/// Switch of the URL mapping in `fresh`: `PERRY_FACTS_URLFRESH=0` off.
+fn url_fresh_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_URLFRESH").as_deref() != Ok("0"))
 }

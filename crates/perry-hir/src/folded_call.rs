@@ -95,11 +95,15 @@ pub fn direct_string_call(callee: &Expr, arity: usize) -> bool {
             ("charAt" | "charCodeAt" | "indexOf", 1) | ("trim" | "toUpperCase" | "toLowerCase", 0)))
 }
 
+/// A named Map call the facts may certify direct (`SITE_DIRECT_MAP`). The
+/// receiver may be any expression: the proof is the receiver's values
+/// (`SITE_MAP`) and the member (`NativeMember`), and both lowerings
+/// evaluate the receiver once, before the arguments.
 pub fn direct_map_call(callee: &Expr, arity: usize) -> bool {
-    matches!(callee, Expr::PropertyGet { object, property, byte_offset, byte_end, .. }
+    matches!(callee, Expr::PropertyGet { property, byte_offset, byte_end, .. }
         if *byte_offset != 0 && byte_end > byte_offset
-            && matches!(object.as_ref(), Expr::PropertyGet { .. })
-            && matches!((property.as_str(), arity), ("clear", 0) | ("get", 1) | ("set", 2)))
+            && matches!((property.as_str(), arity),
+                ("clear", 0) | ("get" | "has" | "delete", 1) | ("set", 2)))
 }
 
 /// The fill operand when this call can realize the published allocation length.

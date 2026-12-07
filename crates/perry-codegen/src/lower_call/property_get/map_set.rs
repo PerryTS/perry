@@ -34,7 +34,7 @@ use crate::rooting;
 use crate::type_analysis::{
     is_declared_map_expr, is_map_expr, is_readonly_set_expr, is_set_expr, is_url_search_params_expr,
 };
-use crate::types::{DOUBLE, I64};
+use crate::types::{DOUBLE, I32, I64};
 
 pub(crate) fn try_lower_certified_map(
     ctx: &mut FnCtx<'_>,
@@ -73,16 +73,39 @@ pub(crate) fn try_lower_certified_map(
                 blk.call_void("js_map_clear", &[(I64, &map)]);
                 double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
             }
-            "get" => blk.call(DOUBLE, "js_map_get", &[(I64, &map), (DOUBLE, &vals[1])]),
+            // `SITE_MAP`: every receiver value is a realm-born Map, so the
+            // kind-typed entries take the payload unchecked.
+            "get" => blk.call(
+                DOUBLE,
+                "js_map_get__Map",
+                &[(I64, &map), (DOUBLE, &vals[1])],
+            ),
             "set" => {
                 let receiver = blk.call(
                     I64,
-                    "js_map_set",
+                    "js_map_set__Map",
                     &[(I64, &map), (DOUBLE, &vals[1]), (DOUBLE, &vals[2])],
                 );
                 nanbox_pointer_inline(blk, &receiver)
             }
-            _ => unreachable!("direct_map_call admits only clear/get/set"),
+            "has" | "delete" => {
+                let entry = if property == "has" {
+                    "js_map_has__Map"
+                } else {
+                    "js_map_delete__Map"
+                };
+                let found = blk.call(I32, entry, &[(I64, &map), (DOUBLE, &vals[1])]);
+                let bit = blk.icmp_ne(I32, &found, "0");
+                let tagged = blk.select(
+                    crate::types::I1,
+                    &bit,
+                    I64,
+                    crate::nanbox::TAG_TRUE_I64,
+                    crate::nanbox::TAG_FALSE_I64,
+                );
+                blk.bitcast_i64_to_double(&tagged)
+            }
+            _ => unreachable!("direct_map_call admits only clear/get/has/delete/set"),
         }))
     })
 }
@@ -100,15 +123,7 @@ pub(crate) fn try_lower_certified_map(
 pub(crate) fn is_direct_collection_builtin_name(property: &str) -> bool {
     matches!(
         property,
-        "get"
-            | "set"
-            | "has"
-            | "delete"
-            | "add"
-            | "clear"
-            | "entries"
-            | "keys"
-            | "values"
+        "get" | "set" | "has" | "delete" | "add" | "clear" | "entries" | "keys" | "values"
     )
 }
 

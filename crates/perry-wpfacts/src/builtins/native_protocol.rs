@@ -189,16 +189,33 @@ pub fn native_parent_ctor_named(m: &mut Model, name: &str, parent: Option<Tok>, 
     for k in native_parent_keys(name) {
         let a = m.atom(k);
         let v = m.node_l("native-key");
-        if *k == "_events" {
-            // node's `EventEmitter.init` (runtime `init_event_emitter_state`)
-            // always gives the instance its own map, a runtime object.
-            m.add_top(v, |_| "EventEmitter bookkeeping field".into());
-        } else if k.starts_with('_') {
-            // EventEmitter bookkeeping: runtime numbers.
-            m.add_prim(v, prim::NUM | prim::UNDEF);
-            m.add_top(v, |_| "EventEmitter bookkeeping field".into());
-        } else {
-            m.add_prim(v, prim::STR | prim::UNDEF);
+        match *k {
+            // Rule EE-INIT: node's `EventEmitter.init` (lib/events.js;
+            // perry-runtime `init_event_emitter_state_with_presence`,
+            // `reset_events`, `adjust_events_count`, `write_max_listeners`).
+            // `_events` is a fresh null-prototype object (`{ __proto__:
+            // null }`) whose values, keyed by event name, are the kept
+            // listeners: one listener or an Array of them (the C5 contract,
+            // `event_listeners`: the same storage `rawListeners` reads), or
+            // the value a store already left there (no write then).
+            "_events" if ee_init_on() => {
+                let ev = emitter_events_record(m, call, inst);
+                m.add_tok(v, ev);
+            }
+            // A count: 0 at init, then the runtime's +1 / -1.
+            "_eventsCount" if ee_init_on() => m.add_prim(v, prim::NUM),
+            // `this._maxListeners || undefined`: a truthy value the program
+            // stored stays (its own store), else `undefined`;
+            // `setMaxListeners(n)` writes a Number.
+            "_maxListeners" if ee_init_on() => m.add_prim(v, prim::NUM | prim::UNDEF),
+            // EE-INIT off: the map is a runtime object, as before.
+            "_events" => m.add_top(v, |_| "EventEmitter bookkeeping field".into()),
+            _ if k.starts_with('_') => {
+                // EventEmitter bookkeeping: runtime objects/numbers.
+                m.add_prim(v, prim::NUM | prim::UNDEF);
+                m.add_top(v, |_| "EventEmitter bookkeeping field".into());
+            }
+            _ => m.add_prim(v, prim::STR | prim::UNDEF),
         }
         let n = m.node_l("inst");
         m.add_tok(n, inst);
@@ -212,6 +229,32 @@ pub fn native_parent_ctor_named(m: &mut Model, name: &str, parent: Option<Tok>, 
             },
         );
     }
+}
+
+/// Rule EE-INIT's switch: `PERRY_FACTS_EEINIT=0` keeps the bookkeeping
+/// fields unknown.
+fn ee_init_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EEINIT").as_deref() != Ok("0"))
+}
+
+/// The `_events` object `super()` into EventEmitter gives `inst` (rule
+/// EE-INIT): a null-prototype record born at the `super` call whose values
+/// under any event key are `inst`'s kept listeners and an Array of them.
+/// Rule EE-CELL: the record is no program map (`Model::ee_init_maps`), so
+/// node's steps (`program_events`) do not run on it: the registrations,
+/// `emit` and the queries use the kept listeners by event key (the C5
+/// contract's cell, `event_listeners`); the record only mirrors them.
+fn emitter_events_record(m: &mut Model, call: CallId, inst: Tok) -> Tok {
+    let ev = site_tmpl(m, call, "nullrecord");
+    if let Some(tm) = m.tmpl_of(ev) {
+        m.ee_init_maps.insert(tm);
+    }
+    // Rule EE-STORE: the record is `inst`'s runtime map: it mirrors the
+    // kept listeners by event key and routes the program's writes into
+    // them (`ee_events_birth`).
+    ee_events_birth(m, call, inst, ev);
+    ev
 }
 
 /// Is the summarized native parent named by the argument the realm's Error family: the global object's
@@ -996,12 +1039,41 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
         return false;
     };
     let name = m.atoms[a as usize].as_str();
-    if !native_parent_summarized(native)
+    let iter = iterproto_on() && iterator_proto_name(native);
+    let prim = prim_proto_entry(native);
+    if !(native_parent_summarized(native) || iter || prim.is_some())
         || name.starts_with(WK_PREFIX)
         || name == crate::STAR_KEY
         || native_proto_keys(native).contains(&name)
     {
         return false;
+    }
+    // Rule ITERPROTO-ABSENT: a builtin iterator prototype owns exactly the
+    // keys its realm declaration lists (the runtime installs no other and
+    // `seal_iterator_prototypes` seals it), so a key the declaration does
+    // not list is not on this link: [[Get]] goes on to its [[Prototype]]
+    // (10.1.8.1 OrdinaryGet; `%StringIteratorPrototype%` ->
+    // `%IteratorPrototype%` -> `Object.prototype`), which the chain walk
+    // reads as its own link.
+    // Rule WRAP-PROTO: a primitive's prototype (`String.prototype`, ...; a
+    // wrapper's [[Prototype]], `members::wrapper_protos`) owns exactly the
+    // keys the realm declares for it: any other key goes on up its chain
+    // (10.1.8.1) to `Object.prototype`.
+    if let Some(entry) = prim {
+        if matches!(members::realm_chain_find(entry, name),
+            members::RealmFind::Own(_, at) if std::ptr::eq(at, entry))
+        {
+            return false;
+        }
+    }
+    if iter {
+        let (native, name) = (native.clone(), name.to_string());
+        let Some(holder) = m.declarations.named(&native, m) else {
+            return false;
+        };
+        if m.declarations.property(holder, &name, m).is_some() {
+            return false;
+        }
     }
     if native_written(m, np, a) {
         return answer_stored(m, np, a, miss);
@@ -2579,6 +2651,54 @@ pub fn global_field(m: &mut Model, g: Tok, a: Atom) -> NodeId {
     n
 }
 
+/// `PERRY_FACTS_FNPROTO=0`: rule FNPROTO-ABSENT off (`native_method`).
+fn fnproto_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_FNPROTO").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_ITERPROTO=0`: rule ITERPROTO-ABSENT off (`native_method`).
+fn iterproto_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_ITERPROTO").as_deref() != Ok("0"))
+}
+
+/// A builtin sync iterator prototype: `%IteratorPrototype%` (ECMA-262
+/// 27.1.4) and the concrete ones whose [[Prototype]] it is (23.1.5.2,
+/// 24.1.5.2, 24.2.6.2, 22.1.5.1, 22.2.9.2), built and sealed together by
+/// perry-runtime `build_iterator_prototypes`.
+fn iterator_proto_name(n: &str) -> bool {
+    matches!(
+        n,
+        "%IteratorPrototype%"
+            | "%ArrayIteratorPrototype%"
+            | "%MapIteratorPrototype%"
+            | "%SetIteratorPrototype%"
+            | "%StringIteratorPrototype%"
+            | "%RegExpStringIteratorPrototype%"
+    )
+}
+
+/// The realm declaration of primitive prototype `native` (`String`,
+/// `Number`, `Boolean`, `Symbol`, `BigInt`: its constructor's name) under
+/// rule WRAP-PROTO (`PERRY_FACTS_WRAPPROTO=0`: off).
+fn prim_proto_entry(native: &str) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("PERRY_FACTS_WRAPPROTO").as_deref() != Ok("0")) {
+        return None;
+    }
+    if !matches!(native, "String" | "Number" | "Boolean" | "Symbol" | "BigInt") {
+        return None;
+    }
+    members::realm_entry(&format!("{native}.prototype"))
+}
+
+/// `PERRY_FACTS_PSYM=0`: rule PSYM-ABSENT off (`native_method`).
+fn psym_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_PSYM").as_deref() != Ok("0"))
+}
+
 pub(super) fn native_method(
     m: &mut Model,
     np: Tok,
@@ -2623,7 +2743,6 @@ pub(super) fn native_method(
     {
         return;
     }
-    let c = m.calls[call as usize].clone();
     match (native, name) {
         // `Array.prototype` taken as a value (`Object.create(Array.prototype)`,
         // a prototype given to an array): the runtime refuses to replace its
@@ -2643,7 +2762,22 @@ pub(super) fn native_method(
         // methods); a key absent on both is no callee (the call throws).
         // Parked: a later write of the key onto `Array.prototype` (or one that
         // may reach it) replays the call as the opaque written member.
-        ("Array", n) if members::own(Family::Array, n).is_none() && !native_written(m, np, a) => {
+        //
+        // Rule FNPROTO-ABSENT: likewise past `Function.prototype`, whose own
+        // members ECMA-262 20.2.3 lists (`members::own(Family::Function)`:
+        // apply, bind, call, constructor, length, name, toString,
+        // @@hasInstance, arguments, caller): a key it does not own (pino's
+        // `this.emit(...)` on a redact clone whose prototype may be a
+        // function's) is `Object.prototype`'s or absent.
+        (f @ ("Array" | "Function"), n)
+            if (f == "Array" || fnproto_on())
+                && members::own(
+                    if f == "Array" { Family::Array } else { Family::Function },
+                    n,
+                )
+                .is_none()
+                && !native_written(m, np, a) =>
+        {
             m.native_missing
                 .push((np, a, NativeMiss::Call(origin, call)));
             match members::member(Family::Object, n) {
@@ -2654,6 +2788,22 @@ pub(super) fn native_method(
                 None => {}
                 Some(_) => unknown_method(m, call, &format!("argument of native {native}.{name}")),
             }
+        }
+        // Rule PSYM-ABSENT: a key made by a `Symbol(desc)` expression of the
+        // program (rule SYM-ID, `@@__perry_sy_`) is a new Symbol (ECMA-262
+        // 20.4.1.1 step 4), made after the realm's intrinsics (9.3.2), whose
+        // builtins own only their declared and well-known Symbol keys: no
+        // intrinsic prototype owns it, and only a write may add it (DEC 250
+        // refuses one; the write is still checked). Unwritten, the lookup
+        // passes every intrinsic link to `Object.prototype`, which lacks it
+        // too: no callee (the call throws, 7.3.14), nothing handed (pino:
+        // `this[setLevelSym](lvl)` on a redact clone whose prototype may be a
+        // builtin's). Parked as for `Array`: a later write replays the call.
+        // A `Symbol.for` key is not one: Node's intrinsics own registered
+        // Symbols (`nodejs.util.inspect.custom`).
+        (_, n) if psym_on() && n.starts_with(crate::model::SY_PREFIX) && !native_written(m, np, a) => {
+            m.native_missing
+                .push((np, a, NativeMiss::Call(origin, call)));
         }
         // A typed array's prototypes, under a key neither `%TypedArray%.prototype`
         // nor the kind's own prototype declares (ECMA-262 23.2.3, 23.2.7: the

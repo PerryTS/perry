@@ -77,7 +77,7 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
     if name == "any" {
         // Every item rejected: an AggregateError whose `errors` are
         // the reasons (rejections are what `thrown` holds).
-        let e = error_tok(m, call);
+        let e = error_tok(m, call, u32::MAX);
         let errs = site_tmpl(m, call, "Array");
         let efa = m.field_any(errs);
         let thrown = m.thrown;

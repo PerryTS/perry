@@ -1,0 +1,1 @@
+- perf: `m.get(k)` / `m.set(k, v)` on a binding the whole-program facts prove holds only realm-born Maps (e.g. a module-level `const m = new Map()`) now calls the kind-typed Map entry directly, no longer the generic builtin-method lookup and dispatch. Before, only a field receiver qualified (map_rw 672.4 -> 393.4 Ir/iter, -41.5%).

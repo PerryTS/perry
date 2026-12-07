@@ -210,6 +210,8 @@ impl Model {
                     }
                     guard::NOT_OBJECT_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Object))),
                     guard::NOT_ERROR_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Error))),
+                    guard::NOT_ARRAY_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Array))),
+                    guard::NOT_DATE_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Date))),
                     _ => None,
                 };
                 // A marker beside its values is no value (DECISIONS 74):
@@ -253,7 +255,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -274,7 +276,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -343,6 +345,9 @@ impl Model {
                             // made is the runtime's (a native emitter's
                             // layout `_events`), no program map; rule
                             // EE-STORE routes the program's writes into it.
+                            // Rule EE-CELL: the record `super()` into
+                            // EventEmitter made is the runtime's map of
+                            // the instance, no program map.
                             events_part::MAP => !(self.ee_owned_map(t) && self.ee_map_rule_on(t)),
                             events_part::STORED_LIST if self.ee_mirror_list(t) => false,
                             p => {
@@ -383,7 +388,7 @@ impl Model {
                     // host's interval, its strings the host's constants.
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim & !strip, strs);
+                    self.add_sy(dst, &[], prim & !strip, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -399,7 +404,7 @@ impl Model {
                 if prim & mask != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim & mask, strs);
+                    self.add_sy(dst, &[], prim & mask, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -452,7 +457,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -487,18 +492,18 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
-            // Rule NOT-ERROR (`solve/not_error.rs`): every value but the
-            // ones whose chain surely reaches `%Error.prototype%`; a dropped
-            // token is held for `settle_not_error`.
-            Cons::NotError { hook, dst } => {
+            // Rules NOT-ERROR, NOT-INSTANCE (`solve/not_error.rs`): every
+            // value but the ones whose chain surely reaches `%C.prototype%`;
+            // a dropped token is held for `settle_not_error`.
+            Cons::NotInstance { ns, hook, dst } => {
                 for &t in toks {
-                    if self.not_error_drops(t, hook) {
-                        if self.not_error_seen.insert((t, hook, dst)) {
-                            self.not_error_held.push((t, hook, dst));
+                    if self.not_instance_drops(t, ns, hook) {
+                        if self.not_instance_seen.insert((t, ns, hook, dst)) {
+                            self.not_instance_held.push((t, ns, hook, dst));
                         }
                     } else {
                         self.add_tok(dst, t);
@@ -507,7 +512,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -520,7 +525,7 @@ impl Model {
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
             }
@@ -536,9 +541,15 @@ impl Model {
         self.internal_atoms.get("[[EventsOwner]]").is_some_and(|&a| self.fields.contains_key(&(t, a)))
     }
 
-    /// The switch of the rule that made `t` no program map: EE-REALM.
-    fn ee_map_rule_on(&self, _t: Tok) -> bool {
-        ee_realm_on()
+    /// The switch of the rule that made `t` no program map: EE-CELL for
+    /// the EE-INIT record (`Model::ee_init_maps`), EE-REALM for a native
+    /// emitter's layout map.
+    fn ee_map_rule_on(&self, t: Tok) -> bool {
+        if self.tmpl_of(t).is_some_and(|tm| self.ee_init_maps.contains(&tm)) {
+            ee_cell_on()
+        } else {
+            ee_realm_on()
+        }
     }
 
     /// Rule EE-STORE: `t` is the mirror list of an emitter's runtime map
@@ -553,4 +564,11 @@ impl Model {
 fn ee_realm_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_EEREALM").as_deref() != Ok("0"))
+}
+
+/// Rule EE-CELL's switch: `PERRY_FACTS_EECELL=0` lets the EE-INIT record
+/// pass `events_part::MAP` (node's steps run on a subclass instance's map).
+fn ee_cell_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EECELL").as_deref() != Ok("0"))
 }

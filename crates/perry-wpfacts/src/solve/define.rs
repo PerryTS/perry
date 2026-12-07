@@ -625,9 +625,11 @@ impl Model {
             }
         };
         let call = self.calls.len() as CallId;
+        // Rule R-FRESH-ROOT: the origin's birth call is the call's program site.
+        let site = self.tok_call_site(call, origin);
         self.calls.push(CallSite {
             first_arg_fixed: false, spread_pos: None, this: ThisArg::Tok(origin),
-            args, spread: vec![], ordered_spreads: Vec::new(), ret, site: call, region, fwd_of: None,
+            args, spread: vec![], ordered_spreads: Vec::new(), ret, site, region, fwd_of: None,
         });
         self.why_mint(call, Some(origin), u32::MAX);
         self.cons(callee, Cons::Call { call });

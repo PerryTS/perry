@@ -199,15 +199,20 @@ pub mod guard {
     /// Every primitive; no object or function token.
     pub const NOT_OBJECT: u8 = 23;
     /// Rule NOT-ERROR: the value of `Error` where a failed `x instanceof
-    /// Error` narrows (`Cons::NotError`): any value but the intrinsic
+    /// Error` narrows (`Cons::NotInstance`): any value but the intrinsic
     /// constructor (a program store, ⊤) lets every value of `x` through; a
     /// primitive throws and lets none.
     pub const NOT_ERROR_CTOR: u8 = 24;
+    /// Rule NOT-INSTANCE: the value of `Array` (`Date`) where a failed
+    /// `x instanceof Array` (`Date`) narrows (`Cons::NotInstance`), as
+    /// `NOT_ERROR_CTOR`.
+    pub const NOT_ARRAY_CTOR: u8 = 25;
+    pub const NOT_DATE_CTOR: u8 = 26;
     /// `typeof x === "symbol"` true (`IS_SYMBOL`) or false (`NOT_SYMBOL`):
     /// `typeof` gives "symbol" exactly for a Symbol (ECMA-262 13.5.3
     /// table). No object is one, so only `NOT_SYMBOL` admits one.
-    pub const IS_SYMBOL: u8 = 25;
-    pub const NOT_SYMBOL: u8 = 26;
+    pub const IS_SYMBOL: u8 = 27;
+    pub const NOT_SYMBOL: u8 = 28;
 
     /// The primitive kinds (`prim` bits) a test admits.
     pub fn prims(test: u8) -> u16 {
@@ -227,7 +232,8 @@ pub mod guard {
             NOT_CALLABLE => p::ALL,
             // A primitive right-hand side throws (InstanceofOperator step
             // 1): it selects no false side.
-            NOT_BUFFER_CTOR | NOT_SHARED_BUFFER_CTOR | NOT_ERROR_CTOR => 0,
+            NOT_BUFFER_CTOR | NOT_SHARED_BUFFER_CTOR | NOT_ERROR_CTOR | NOT_ARRAY_CTOR
+            | NOT_DATE_CTOR => 0,
             // ECMA-262 7.2.16 IsStrictlyEqual with a Boolean constant: only
             // that Boolean is (`IS_*`); every other value is not (`NOT_*`).
             IS_FALSE => p::FALSE,
@@ -1035,7 +1041,7 @@ pub struct SettledWin {
 /// text) carries its shape (`KeyShapeId`, `Model::key_shapes`): it names
 /// only members whose name matches (`Model::key_may_name`). Shape 0 is no
 /// shape: any key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Key {
     Named(Atom),
     Any(KeyShapeId),
@@ -1742,6 +1748,14 @@ pub struct Node {
     pub strs: StrSet,
     /// `strs` grew since the node was last popped.
     pub dstrs: bool,
+    /// Rule SYM-ID (DECISIONS 243 (6)): the identities of the Symbols the
+    /// node may hold (`StrSet` of symbol key atoms: `@@__perry_wk_<name>`,
+    /// `@@__perry_sf_<s>`, `@@__perry_sy_<site>`): `STRS_NONE` without a
+    /// Symbol, `STRS_TOP` for a Symbol of unknown identity. Nonzero exactly
+    /// when `prim` has `prim::SYMBOL`. It only grows.
+    pub syms: StrSet,
+    /// `syms` grew since the node was last popped.
+    pub dsyms: bool,
     pub succ: Vec<NodeId>,
     pub cons: NodeConstraints,
     pub in_wl: bool,
@@ -1902,7 +1916,9 @@ pub struct StoreSite {
 #[derive(Default, Clone, Debug)]
 pub struct FieldWriters {
     pub ctor: Vec<SiteId>,
-    pub post: Vec<SiteId>,
+    /// Post-birth store sites: a set (one probe per store), walked in
+    /// site order (BOUND1 R-WORK).
+    pub post: std::collections::BTreeSet<SiteId>,
 }
 
 /// The computed-key writers of a template (`Model::any_writers`): birth
@@ -1910,7 +1926,9 @@ pub struct FieldWriters {
 #[derive(Clone, Debug, Default)]
 pub struct AnyWriters {
     pub ctor: Vec<SiteId>,
-    pub post: Vec<(SiteId, Key)>,
+    /// Post-birth (site, key) stores: a set (one probe per store), walked
+    /// in (site, key) order (BOUND1 R-WORK).
+    pub post: std::collections::BTreeSet<(SiteId, Key)>,
 }
 
 /// Where the solve work went (PERRY_FACTS_PROFILE only): by the popped node
@@ -2459,6 +2477,10 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
     /// one longer than its source (rule COPY-LEN).
     pub copy_len_sabotage: bool,
+    /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):
+    /// a call of the native `Symbol.for` returns any String, `undefined` or a
+    /// Symbol of unknown identity, as every Symbol static did before.
+    pub symfor_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=fam`, `PERRY_FACTS_RFAM=0`):
     /// a computed read of a builtin chain under a non-finite key mints
     /// every member's token again (rule R-FAM off).
@@ -2470,6 +2492,13 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinarr`): a loop over a
     /// primitive or an Array runs with every key (rule FORIN-KEYS off).
     pub forin_arr_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=freshroot`, or `births` for
+    /// both birth rules): rule R-FRESH-ROOT off, a call the solver makes
+    /// for a receiver token is its own birth site again.
+    pub freshroot_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
+    /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
+    pub runimage_off: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=mixedkey`): a computed key
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
@@ -2681,7 +2710,7 @@ pub struct Model {
     pub wl: std::collections::VecDeque<NodeId>,
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
-    pub bind_done: crate::pts::FxHashSet<(CallId, Tok, Tok)>,
+    pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
     pub chain_done: crate::pts::FxHashSet<(NodeId, Tok, Key, ChainAct)>,
     /// (value node, `ProtoNode`) pairs a `ProtoGiven` watches.
     pub given_proto: crate::pts::FxHashSet<(NodeId, NodeId)>,
@@ -2878,7 +2907,7 @@ pub struct Model {
     /// ENUM2: a chain link token -> what it holds under its enumerable
     /// String keys (`Model::enum_key_fields`), for an enumerable-key read.
     pub enum_key_fields: FxHashMap<Tok, NodeId>,
-    pub spread_done: crate::pts::FxHashSet<(Tok, Tok)>,
+    pub spread_done: crate::pts::ProbeSet<(Tok, Tok)>,
     /// Object literals with spreads (`{ a, ...s }`): which keys they surely
     /// hold (`LitSpread`), by template, and their spread sites.
     pub lit_spread: FxHashMap<TmplId, LitSpread>,
@@ -2922,6 +2951,12 @@ pub struct Model {
     /// fields = {..})`): their `definite` keys are the own data fields every
     /// declared birth of the template defines (the intersection).
     pub realm_born: crate::pts::FxHashSet<TmplId>,
+    /// Templates of the `_events` records `super()` into EventEmitter gives
+    /// a subclass instance (rule EE-INIT, `native_parent_ctor_named`). Rule
+    /// EE-CELL: no program `_events` map (`events_part::MAP`); the
+    /// instance's listeners are the summary's internal cell, which the
+    /// record mirrors.
+    pub ee_init_maps: crate::pts::FxHashSet<TmplId>,
     /// DECISIONS 234: keys a `delete`, a `defineProperty` or an accessor
     /// through ⊤ or on a builtin prototype may have removed or redefined
     /// (`reshaped_any`: every key). A builtin prototype redefined under a
@@ -3023,11 +3058,12 @@ pub struct Model {
     /// token back (`record_entry_holds`), looked at again in
     /// `settle_record_entry`.
     pub record_entry_held: Vec<(Tok, NodeId)>,
-    /// Rule NOT-ERROR: (token, hook, dst) of each `Cons::NotError` that
-    /// dropped the token (`not_error_drops`), looked at again in
-    /// `settle_not_error`; the set keeps each triple once.
-    pub not_error_held: Vec<(Tok, NodeId, NodeId)>,
-    pub not_error_seen: crate::pts::FxHashSet<(Tok, NodeId, NodeId)>,
+    /// Rules NOT-ERROR, NOT-INSTANCE: (token, constructor, hook, dst) of
+    /// each `Cons::NotInstance` that dropped the token
+    /// (`not_instance_drops`), looked at again in `settle_not_error`; the
+    /// set keeps each one once.
+    pub not_instance_held: Vec<(Tok, BuiltinNs, NodeId, NodeId)>,
+    pub not_instance_seen: crate::pts::FxHashSet<(Tok, BuiltinNs, NodeId, NodeId)>,
     /// The ordinary dispatch behind a name-keyed fold
     /// (`Gen::name_fold_call`), with the builtin kind the fold's helper
     /// serves itself: `method_on` makes it on every other receiver.
@@ -3554,7 +3590,7 @@ pub struct Model {
     pub index_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, u8)>,
     /// (value, store site) a typed array element store has run its value's
     /// ToNumber / ToBigInt for (`typed_array_element_store`).
-    pub ta_store_done: crate::pts::FxHashSet<(NodeId, SiteId)>,
+    pub ta_store_done: crate::pts::ProbeSet<(NodeId, SiteId)>,
     /// (key node, receiver node, value node, store site, atom) a
     /// `StoreIndexed` named store has been added for, by a string constant
     /// of the key (`Node::strs`).
@@ -3853,6 +3889,9 @@ pub struct Model {
     /// `Object.assign` copy (target, site) does not replay the computed own
     /// keys its source already holds (U8 misses them).
     pub assign_pairs_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `work`): the old work
+    /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
+    pub work_sabotage: bool,
     pub proto_key_set: crate::pts::FxHashSet<(NodeId, Tok, SiteId)>,
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
@@ -4461,7 +4500,7 @@ mod key_shape;
 #[path = "model/operations.rs"]
 mod operations;
 pub use key_shape::KeyShape;
-pub(crate) use key_shape::SF_PREFIX;
+pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SY_PREFIX};
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the
@@ -4531,6 +4570,35 @@ impl Model {
 
     pub(crate) fn charge_work(&self, amount: u64) {
         self.work.set(self.work.get() + amount);
+    }
+
+    /// BOUND1 R-WORK (I4): a step the solver takes besides a pop or a
+    /// delivery (an edge probe, a node birth, a rule's dedup probe or scan) is
+    /// work too. `PERRY_FACTS_SABOTAGE=work` leaves these uncharged (the
+    /// old accounting).
+    #[inline]
+    pub(crate) fn charge_step(&self, amount: u64) {
+        if !self.work_sabotage {
+            self.charge_work(amount);
+        }
+    }
+
+    /// The solve's work: the counted work, and the probes of the rules'
+    /// "done" sets (`ProbeSet`). The bound, the profile and the stats read
+    /// this.
+    #[inline]
+    pub(crate) fn work_total(&self) -> u64 {
+        let w = self.work.get();
+        if self.work_sabotage {
+            return w;
+        }
+        w + self.bind_done.probes() + self.spread_done.probes() + self.ta_store_done.probes()
+    }
+
+    /// `visits.insert` of one chain-walk registration (one probe of work).
+    pub(crate) fn visit_insert(&mut self, t: Tok, v: (Tok, Key, ChainAct)) -> bool {
+        self.charge_step(1);
+        self.visits.entry(t).or_default().insert(v)
     }
 
     /// The program observes the identity of what `n` holds.

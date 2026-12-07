@@ -403,6 +403,22 @@ pub(crate) fn intrinsic_constructor_addr_if_bound(
     }
 }
 
+/// This realm's original constructor and prototype of `identity`, each 0
+/// while unbound: [`intrinsic_constructor_addr_if_bound`] and
+/// [`intrinsic_prototype_addr_if_bound`] from one entry read. Never builds
+/// the realm.
+#[inline]
+pub(crate) fn intrinsic_pair_addr_if_bound(
+    identity: crate::object::BuiltinConstructorIdentity,
+) -> (usize, usize) {
+    let entry = intrinsic_entry(identity);
+    let read = |cell: &Cell<usize>| match cell.get() {
+        0 => 0,
+        addr => heal_prototype_addr(cell, addr),
+    };
+    (read(&entry.constructor), read(&entry.prototype))
+}
+
 /// The one materialize point of the realm's intrinsics: builds the realm when
 /// this thread has none yet, then births a `lazy` family
 /// (`BuiltinConstructorDeclaration::lazy`) whose prototype is asked for

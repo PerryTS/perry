@@ -247,8 +247,14 @@ fn receiver_value(this: crate::closure::JsThis) -> f64 {
     f64::from_bits(this.bits())
 }
 
+/// ECMA-262 thisNumberValue / thisBooleanValue / thisSymbolValue /
+/// thisBigIntValue / thisStringValue failure: a TypeError, with Node's
+/// (V8's) text `<Type>.prototype.<method> requires that 'this' be a <Type>`
+/// (`Symbol.prototype [ @@toPrimitive ] ...` for the symbol-keyed method).
 fn throw_incompatible_receiver(proto: &str, method: &str) -> ! {
-    let msg = format!("{proto}.{method} called on incompatible receiver");
+    let ty = proto.strip_suffix(".prototype").unwrap_or(proto);
+    let sep = if method.starts_with('[') { " " } else { "." };
+    let msg = format!("{proto}{sep}{method} requires that 'this' be a {ty}");
     let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(s))
 }
@@ -483,7 +489,7 @@ pub(super) extern "C" fn symbol_proto_to_primitive_thunk(
     this: crate::closure::JsThis,
     _hint: f64,
 ) -> f64 {
-    symbol_receiver_or_throw(this, "[Symbol.toPrimitive]")
+    symbol_receiver_or_throw(this, "[ @@toPrimitive ]")
 }
 
 pub(super) extern "C" fn symbol_proto_description_getter_thunk(

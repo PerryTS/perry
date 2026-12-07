@@ -392,9 +392,38 @@ pub(in crate::builtins) fn ns_method_inner(
                 stream_write(m, ns, call)
             })
         }
-        (BuiltinNs::Stdout | BuiltinNs::Stderr | BuiltinNs::Stdin, n) => {
+        // STDOUT-CHAIN: `process.stdout` / `process.stderr` is one of two
+        // layouts (`members::stdio_layouts`). A key they do not hold alike
+        // calls each layout's value: none where the layout lacks the key or
+        // holds a primitive (TypeError, ECMA-262 7.3.13 Call), the declared
+        // effects of the realm function it holds, an unknown call where the
+        // realm declares none.
+        (BuiltinNs::Stdout | BuiltinNs::Stderr, n)
+            if !matches!(members::ns_member(ns, n), Some(Some(_)))
+                && members::stdio_layouts(ns, n).is_some() =>
+        {
+            let (_, layouts) = members::stdio_layouts(ns, n).expect("guarded");
             host_call(m, ns, n, n, call, |m| {
-                unknown_method_proto(m, call, &format!("argument of host {ns:?}.{n}"), None, true)
+                for has in layouts {
+                    stdio_layout_call(m, ns, n, has, call);
+                }
+            })
+        }
+        // A stream method whose effects the runtime declares at its body
+        // (`process.stdout.emit`: `process_stream_emit_stub` calls no listener,
+        // keeps no argument and returns true) runs that declaration.
+        (BuiltinNs::Stdout | BuiltinNs::Stderr | BuiltinNs::Stdin, n) => {
+            let stream = match ns {
+                BuiltinNs::Stdout => "stdout",
+                BuiltinNs::Stderr => "stderr",
+                _ => "stdin",
+            };
+            let declared = (!m.unit_mode)
+                .then(|| effects::declared_static(&format!("process.{stream}.{n}")))
+                .flatten();
+            host_call(m, ns, n, n, call, |m| match declared {
+                Some(e) => effects::run_function(m, e, call),
+                None => unknown_method_proto(m, call, &format!("argument of host {ns:?}.{n}"), None, true),
             })
         }
         (BuiltinNs::Other, "setTimeout" | "setInterval" | "setImmediate" | "queueMicrotask") => {
@@ -736,6 +765,33 @@ pub(in crate::builtins) fn ns_method_inner(
                 ret_tok(m, call, pb);
             }
         }
+        // Rule SYMFOR-CALL (ECMA-262 20.4.2.2, the GlobalSymbolRegistry):
+        // `Symbol.for(key)` is ToString(key), then the one registry Symbol
+        // for that String: a Symbol, never a String or `undefined`. A
+        // constant key (`Model::call_lit`, ToString of a primitive constant)
+        // names it (rule SYM-ID, `@@__perry_sf_<key>`, the identity the
+        // HIR's `Expr::SymbolFor` gets in `Gen::symbol_kids`): the same key
+        // gives the same Symbol, another key another one. A computed key
+        // gives a Symbol of unknown identity.
+        (BuiltinNs::Symbol, "for") if !m.symfor_sabotage => {
+            implicit_args(m, call, "ToString", Protocol::ToPrimitive);
+            let ret = m.calls[call as usize].ret;
+            match m.call_lit.get(&call).copied() {
+                Some(a) => {
+                    let name = format!("{}{}", crate::model::SF_PREFIX, &m.atoms[a as usize]);
+                    let sy = m.atom(&name);
+                    let syms = m.str_set(&[sy]);
+                    m.add_sy(ret, &[], prim::SYMBOL, STRS_NONE, syms);
+                }
+                None => m.add_prim(ret, prim::SYMBOL),
+            }
+        }
+        // `Symbol.keyFor(sym)` (20.4.2.6): the registry key of a registered
+        // Symbol, else `undefined`; a non-Symbol argument throws a TypeError
+        // with no conversion. It returns no Symbol.
+        (BuiltinNs::Symbol, "keyFor") if !m.symfor_sabotage => {
+            ret_prim(m, call, prim::STR | prim::UNDEF);
+        }
         (BuiltinNs::Symbol, _) => {
             implicit_args(m, call, "ToString", Protocol::ToPrimitive);
             ret_prim(m, call, prim::SYMBOL | prim::STR | prim::UNDEF);
@@ -907,4 +963,28 @@ fn statics_ignore_this(ns: BuiltinNs) -> bool {
         ns,
         BuiltinNs::Object | BuiltinNs::Reflect | BuiltinNs::Math | BuiltinNs::Json
     )
+}
+
+/// STDOUT-CHAIN: a call of what one layout of a stdio write stream holds
+/// under `n` (`members::stdio_layouts`).
+fn stdio_layout_call(m: &mut Model, ns: BuiltinNs, n: &str, has: members::StdioHas, call: CallId) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let why = format!("argument of host {ns:?}.{n}");
+    match has {
+        members::StdioHas::Absent | members::StdioHas::TtyOwn(members::Mem::Prim(_)) => {}
+        members::StdioHas::Realm(p, _) => match p.value {
+            V::Undefined | V::Null | V::Boolean | V::Number | V::String | V::Symbol => {}
+            // A method of the TTY chain (`node:stream.Readable.prototype.pause`)
+            // runs its prototype declaration where the runtime makes one.
+            V::Reference(r) => match (!m.unit_mode)
+                .then(|| effects::declared_static(r).or_else(|| effects::declared_proto_method(r)))
+                .flatten()
+            {
+                Some(e) => effects::run_function(m, e, call),
+                None => unknown_method_proto(m, call, &why, None, true),
+            },
+            _ => unknown_method_proto(m, call, &why, None, true),
+        },
+        _ => unknown_method_proto(m, call, &why, None, true),
+    }
 }

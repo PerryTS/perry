@@ -266,13 +266,14 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // Presence: no protocol, no identity.
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
         | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
-        | Cons::NotError { .. }
+        | Cons::NotInstance { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
@@ -333,6 +334,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::ImportSpec { .. }
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. }
+        | Cons::DeleteSym { .. }
         | Cons::Miss { .. }
         | Cons::BoundCall { .. }
         | Cons::ShareBuffer { .. }
@@ -441,13 +443,14 @@ fn array_use(c: &Cons, m: &Model) -> Use {
     match c {
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
         | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
-        | Cons::NotError { .. }
+        | Cons::NotInstance { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
@@ -494,7 +497,8 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::RequireSpec { .. }
         | Cons::ImportSpec { .. }
         | Cons::Hard { .. }
-        | Cons::DeleteEnum { .. } => Use::Reject(R6ArrayHolder(c.kind_name().into())),
+        | Cons::DeleteEnum { .. }
+        | Cons::DeleteSym { .. } => Use::Reject(R6ArrayHolder(c.kind_name().into())),
         _ => op(c.kind_name().into()),
     }
 }
@@ -1394,13 +1398,14 @@ impl<'a, 'g> Scan<'a, 'g> {
                                 k,
                                 Cons::Falsy { .. }
                                     | Cons::Objects { .. }
+                                    | Cons::TypeofObject { .. }
                                     | Cons::Brand { .. }
                                     | Cons::NotNullish { .. }
                                     | Cons::NotBuffer { .. }
                                     | Cons::CallableValues { .. }
                                     | Cons::StackOverride { .. }
                                     | Cons::NotObjectProto { .. }
-                                    | Cons::NotError { .. }
+                                    | Cons::NotInstance { .. }
                                     | Cons::NotRegExp { .. }
                                     | Cons::NotNull { .. }
                                     | Cons::RecordEntry { .. }
@@ -1972,13 +1977,14 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::Fulfil { .. }
                 | Cons::Falsy { .. }
                 | Cons::Objects { .. }
+                | Cons::TypeofObject { .. }
                 | Cons::Brand { .. }
                 | Cons::NotNullish { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
-                | Cons::NotError { .. }
+                | Cons::NotInstance { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }
@@ -2017,7 +2023,8 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::TopIfAny { .. }
                 | Cons::RuntimeStore { .. }
                 | Cons::Hard { .. }
-                | Cons::DeleteEnum { .. } => "retain",
+                | Cons::DeleteEnum { .. }
+                | Cons::DeleteSym { .. } => "retain",
                 _ => "call",
             };
             return reject(use_kind);

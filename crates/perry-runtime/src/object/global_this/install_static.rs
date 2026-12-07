@@ -1006,70 +1006,89 @@ pub(crate) fn install_proto_method_rest_with_captures(
 }
 
 pub(crate) fn install_atomics_namespace_members(ns_obj: *mut ObjectHeader) {
+    // atomics.rs (ECMA-262 25.4): the view is checked without program code
+    // (an integer TypedArray; for notify an Int32Array or BigInt64Array; else
+    // a TypeError); index, value, expected, replacement and count are
+    // converted to numbers (ToIndex, ToIntegerOrInfinity, ToBigInt: an object
+    // argument's valueOf / toString / @@toPrimitive run; a bad index is a
+    // RangeError). store, add, sub, and, or, xor, exchange and
+    // compareExchange write the element's bytes (no program value is kept);
+    // the result is a number or a BigInt, isLockFree's a boolean.
     for (name, info, arity) in [
         (
             "load",
-            crate::fn_info!(#[realm(Atomics.load)] export crate::atomics::js_atomics_load, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.load, effects = { coerce(arg(1), ToPrimitive); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_load, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
             2,
         ),
         (
             "isLockFree",
-            crate::fn_info!(#[realm(Atomics.isLockFree)] export crate::atomics::js_atomics_is_lock_free, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.isLockFree, effects = { coerce(arg(0), ToPrimitive); returns(prim(bool)) })] export crate::atomics::js_atomics_is_lock_free, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
             1,
         ),
         (
             "store",
-            crate::fn_info!(#[realm(Atomics.store)] export crate::atomics::js_atomics_store, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.store, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores_bytes(arg(0)); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_store, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
             3,
         ),
         (
             "add",
-            crate::fn_info!(#[realm(Atomics.add)] export crate::atomics::js_atomics_add, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.add, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores_bytes(arg(0)); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_add, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
             3,
         ),
         (
             "sub",
-            crate::fn_info!(#[realm(Atomics.sub)] export crate::atomics::js_atomics_sub, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.sub, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores_bytes(arg(0)); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_sub, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
             3,
         ),
         (
             "and",
-            crate::fn_info!(#[realm(Atomics.and)] export crate::atomics::js_atomics_and, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.and, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores_bytes(arg(0)); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_and, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
             3,
         ),
         (
             "or",
-            crate::fn_info!(#[realm(Atomics.or)] export crate::atomics::js_atomics_or, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.or, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores_bytes(arg(0)); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_or, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
             3,
         ),
         (
             "xor",
-            crate::fn_info!(#[realm(Atomics.xor)] export crate::atomics::js_atomics_xor, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.xor, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores_bytes(arg(0)); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_xor, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
             3,
         ),
         (
             "exchange",
-            crate::fn_info!(#[realm(Atomics.exchange)] export crate::atomics::js_atomics_exchange, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.exchange, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores_bytes(arg(0)); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_exchange, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
             3,
         ),
         (
             "compareExchange",
-            crate::fn_info!(#[realm(Atomics.compareExchange)] export crate::atomics::js_atomics_compare_exchange, 4; with_declared(4), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.compareExchange, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); coerce(arg(3), ToPrimitive); stores_bytes(arg(0)); returns(prim(num | bigint)) })] export crate::atomics::js_atomics_compare_exchange, 4; with_declared(4), with_flags(crate::closure::FN_BUILTIN)),
             4,
         ),
         (
             "notify",
-            crate::fn_info!(#[realm(Atomics.notify)] export crate::atomics::js_atomics_notify, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(Atomics.notify, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); returns(prim(num)) })] export crate::atomics::js_atomics_notify, 3; with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
             3,
         ),
         (
             "wait",
-            crate::fn_info!(#[realm(Atomics.wait)] export crate::atomics::js_atomics_wait, 4; with_declared(4), with_flags(crate::closure::FN_BUILTIN)),
+            // js_atomics_wait: the view is checked without program code (an
+            // Int32Array or BigInt64Array on a shared buffer, else a
+            // TypeError); index, expected and timeout are converted to
+            // numbers (ToIndex, ToNumber / ToBigInt: an object argument's
+            // valueOf / toString / @@toPrimitive run); the result is "ok",
+            // "not-equal" or "timed-out".
+            crate::fn_info!(#[realm(Atomics.wait, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); coerce(arg(3), ToPrimitive); stores(fresh); returns(prim(str)) })] export crate::atomics::js_atomics_wait, 4; with_declared(4), with_flags(crate::closure::FN_BUILTIN)),
             4,
         ),
         (
             "waitAsync",
-            crate::fn_info!(#[realm(Atomics.waitAsync)] export crate::atomics::js_atomics_wait_async, 4; with_declared(4), with_flags(crate::closure::FN_BUILTIN)),
+            // js_atomics_wait_async: view and conversions as wait (a view on
+            // no shared buffer is a TypeError); the result is a new ordinary
+            // object {async, value} (wait_async_result): value is "not-equal"
+            // or "timed-out" when async is false, else a promise the runtime
+            // fulfills with "ok" or "timed-out" (never rejected).
+            crate::fn_info!(#[realm(Atomics.waitAsync, effects = { coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); coerce(arg(3), ToPrimitive); stores(fresh); returns(fresh(Object.prototype, fields = {async: prim(bool), value: prim(str) | promise(prim(str))})) })] export crate::atomics::js_atomics_wait_async, 4; with_declared(4), with_flags(crate::closure::FN_BUILTIN)),
             4,
         ),
     ] {

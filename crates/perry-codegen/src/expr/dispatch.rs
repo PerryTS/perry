@@ -124,10 +124,17 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::LocalSet(..)
         | Expr::Update { .. }
         | Expr::DateNow
-        | Expr::ArrayIterationPatched => super::literals_vars::lower(ctx, expr),
+        | Expr::ArrayIterationPatched => super::literals_vars::lower(ctx, expr, value_discarded),
         Expr::Binary { .. } => super::binary::lower(ctx, expr),
         Expr::Unary { .. } => super::unary::lower(ctx, expr),
-        Expr::Compare { .. } => super::compare::lower(ctx, expr),
+        Expr::Compare { left, right, .. } => {
+            match super::literals_vars::compare_operand_read(ctx, left, right) {
+                Some(id) => super::literals_vars::with_non_escaping_read(ctx, id, |ctx| {
+                    super::compare::lower(ctx, expr)
+                }),
+                None => super::compare::lower(ctx, expr),
+            }
+        }
         Expr::Object(..) | Expr::Array(..) | Expr::ArraySpread(..) => {
             super::objects_arrays_lit::lower(ctx, expr)
         }
@@ -176,9 +183,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     let n = ctx.block().load(crate::types::I64, &len);
                     return Ok(ctx.block().sitofp(crate::types::I64, &n, DOUBLE));
                 }
-                let saved = ctx.string_length_read_of.replace(*id);
+                let saved = ctx.non_escaping_read_of.replace(*id);
                 let result = super::property_get::lower(ctx, expr);
-                ctx.string_length_read_of = saved;
+                ctx.non_escaping_read_of = saved;
                 result
             }
             _ => {

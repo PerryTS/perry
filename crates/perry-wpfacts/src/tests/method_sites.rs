@@ -340,3 +340,87 @@ sets(new Map<number, number>() as any);
         }
     }
 }
+
+/// The direct Map call (`SITE_DIRECT_MAP`) on a receiver of any shape: a
+/// binding that only ever holds a realm-born Map is certified like a field,
+/// and a binding that also holds an object, or a Map with an own `get`, is
+/// not.
+mod direct_map {
+    use crate::FactsConfig;
+    use perry_hir::folded_call::{Site, SITE_DIRECT_MAP, SITE_MAP};
+
+    const SRC: &str = r#"
+const m: any = new Map();
+let pick: any = new Map();
+const owned: any = new Map();
+owned.get = function (k: any) { return k; };
+m.set("a", 1);
+const v1 = m.get("a");
+if (v1 === 1) pick = { get(k: any) { return k; } };
+const v2 = pick.get("b");
+const v3 = owned.get("c");
+const r = (v1 === 1 ? m : m).get("d");
+const h1 = m.has("e");
+const d1 = m.delete("f");
+const h2 = pick.has("g");
+const h3 = owned.has("h");
+"#;
+
+    fn solve(sabotage: Option<&str>) -> crate::ProgramFacts {
+        let module = perry_parser::parse_typescript(SRC, "t.ts").expect("parses");
+        let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+        let cfg = FactsConfig {
+            diagnostics: true,
+            max_work: Some(50_000_000),
+            sabotage: sabotage.map(str::to_string),
+            ..FactsConfig::default()
+        };
+        crate::compute(&[("t.ts".to_string(), &hir)], &cfg)
+    }
+
+    /// The flags of the callee site of `text` (its last member token; SWC
+    /// offsets are 1-based), 0 when none is exported.
+    fn flags(pf: &crate::ProgramFacts, text: &str, key: &str) -> u8 {
+        assert_eq!(SRC.matches(text).count(), 1, "`{text}` names one site");
+        let start = SRC.find(text).expect("site in source");
+        let at = (start + text.rfind('.').expect("a member call") + 2) as u32;
+        pf.bindings_for("t.ts")
+            .expect("module bindings")
+            .method_sites
+            .iter()
+            .find(|(s, k, _)| *s == Site::Callee(at) && k == key)
+            .map_or(0, |(_, _, f)| *f)
+    }
+
+    #[test]
+    fn a_binding_of_realm_born_maps_is_a_direct_site() {
+        let pf = solve(None);
+        for (text, key) in [
+            ("m.set(\"a\", 1)", "set"),
+            ("m.get(\"a\")", "get"),
+            ("m : m).get(\"d\")", "get"),
+            ("m.has(\"e\")", "has"),
+            ("m.delete(\"f\")", "delete"),
+        ] {
+            let f = flags(&pf, text, key);
+            assert_eq!(
+                f & (SITE_MAP | SITE_DIRECT_MAP),
+                SITE_MAP | SITE_DIRECT_MAP,
+                "{text}: {f}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_receiver_or_an_own_member_is_no_direct_site() {
+        let pf = solve(None);
+        for (text, key) in [
+            ("pick.get(\"b\")", "get"),
+            ("owned.get(\"c\")", "get"),
+            ("pick.has(\"g\")", "has"),
+        ] {
+            let f = flags(&pf, text, key);
+            assert_eq!(f & SITE_DIRECT_MAP, 0, "{text}: {f}");
+        }
+    }
+}

@@ -133,8 +133,20 @@ impl<'a> Gen<'a> {
             if self.is_runtime_extern(fx.module, name) {
                 let lits: Vec<Option<String>> = args
                     .iter()
-                    .map(|x| match x {
+                    .enumerate()
+                    .map(|(i, x)| match x {
                         Expr::String(s) => Some(s.clone()),
+                        // Rule LIT-ACC-KEY: an object literal's accessor under
+                        // a computed key that names one property key (a
+                        // well-known symbol, a constant) is that key's
+                        // accessor, as a class's is (`accessor_key`).
+                        _ if i == 1
+                            && name == "js_object_define_accessor"
+                            && crate::r#gen::lit_acc_key_rule() =>
+                        {
+                            self.accessor_key(fx.module, x)
+                                .map(|a| self.m.atoms[a as usize].to_string())
+                        }
                         _ if matches!(
                             name.as_str(),
                             "js_object_define_getter" | "js_object_define_setter"
@@ -1127,15 +1139,49 @@ impl<'a> Gen<'a> {
                     self.m.tmpls[tm as usize].definite.clear();
                     self.m.tmpls[tm as usize].has_computed_members = true;
                 }
-                self.store(
-                    fx,
-                    o,
-                    key,
-                    v,
-                    name.to_string(),
-                    birth_tm,
-                    birth_tm.is_some(),
-                );
+                // A computed member's key values decide the property (as
+                // `o[k] = v`, `Cons::StoreIndexed`): a String constant or a
+                // Symbol of known identity (rule SYM-ID) defines the one
+                // property it names, any other key the Any key.
+                let key_node = match key {
+                    Key::Named(_) => None,
+                    Key::Any(_) => arg(1).map(|k| self.prop_key_of.get(&k).copied().unwrap_or(k)),
+                };
+                if let Some(k) = key_node {
+                    // The member is defined (CreateDataPropertyOrThrow,
+                    // DefineMethodProperty: ECMA-262 13.2.5.5, 15.4.4), never
+                    // a [[Set]]: under `"__proto__"` it is an own property and
+                    // runs no setter (B.3.1 is the non-computed form only),
+                    // `Model::own_define_site`.
+                    let site = self.store_site(
+                        fx.module,
+                        fx.f,
+                        format!("define {name}"),
+                        birth_tm,
+                        birth_tm.is_some(),
+                    );
+                    self.m.stores[site as usize].key_value = Some(k);
+                    self.m.cons(
+                        k,
+                        Cons::StoreIndexed {
+                            o,
+                            src: v,
+                            site,
+                            shape: 0,
+                            region: self.region(),
+                        },
+                    );
+                } else {
+                    self.store(
+                        fx,
+                        o,
+                        key,
+                        v,
+                        name.to_string(),
+                        birth_tm,
+                        birth_tm.is_some(),
+                    );
+                }
                 // U8: the literal's own key of computed name: an
                 // `Object.assign` copy of it may be a `__proto__` Set.
                 if name == "js_object_literal_set_computed" {

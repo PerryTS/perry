@@ -207,7 +207,7 @@ pub(super) fn family_member(
                     // A primitive's or a wrapper's chain is the realm's
                     // (`wrapper_member`).
                     if let Some(protos) = members::wrapper_protos(fam, what) {
-                        wrapper_member(m, protos, &name, dst);
+                        wrapper_member(m, t, protos, &name, dst);
                         return;
                     }
                     anyfall("described member", &(fam, what), &name);
@@ -265,6 +265,20 @@ pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>,
             Some(members::BoxChain::Null) => return m.add_prim(dst, prim::NULL),
             _ => {}
         },
+        // Rule WRAP-PROTO: `Object(value)` (20.1.1.1) is an ordinary object
+        // (of no value, `undefined` or `null`: OrdinaryObjectCreate of
+        // %Object.prototype%) or, by ToObject (7.1.18), a wrapper of the
+        // value's kind, whose [[Prototype]] is that kind's prototype
+        // (`members::wrapper_protos`): those prototypes, each its own token.
+        Family::Wrapper if wrap_proto_on() => {
+            if let Some(protos) = members::wrapper_protos(fam, what) {
+                for p in protos {
+                    let t = wrapper_proto_tok(m, p);
+                    m.add_tok(dst, t);
+                }
+                return;
+            }
+        }
         _ => {}
     }
     let p = match family_ns(fam, what).and_then(|ns| builtin_proto_tok(m, ns)) {
@@ -279,6 +293,23 @@ pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>,
         ),
     };
     m.add_tok(dst, p);
+}
+
+/// `PERRY_FACTS_WRAPPROTO=0`: rule WRAP-PROTO off (`family_proto_value`).
+fn wrap_proto_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_WRAPPROTO").as_deref() != Ok("0"))
+}
+
+/// The token of realm prototype `p` a primitive wrapper may have
+/// (`members::wrapper_protos`): `ObjectProto` for `Object.prototype`, a
+/// primitive's builtin prototype by its own token (`builtin_proto_tok`).
+fn wrapper_proto_tok(m: &mut Model, p: &str) -> Tok {
+    let ns = p.strip_suffix(".prototype").and_then(super::ns_by_name);
+    match ns.filter(|ns| *ns != BuiltinNs::Object).and_then(|ns| builtin_proto_tok(m, ns)) {
+        Some(t) => t,
+        None => m.tok(TokKind::ObjectProto),
+    }
 }
 
 /// Rule OPROTO (M1): the token of family `fam`'s intrinsic prototype
@@ -345,7 +376,15 @@ fn family_ns(fam: Family, what: Option<&str>) -> Option<BuiltinNs> {
 /// The runtime realm declares those prototypes' own keys exactly, the
 /// well-known symbol keys included: only `Symbol.prototype` holds
 /// `@@toPrimitive` (ECMA-262 20.4.3.5).
-fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
+///
+/// Rule WRAP-GETTER: an accessor of that chain (`Symbol.prototype.description`,
+/// ECMA-262 20.4.3.2) reads what its getter returns on receiver `t`
+/// (10.1.8.1 OrdinaryGet step 7: Call(getter, Receiver)), as its declaration
+/// says (`effects::getter_load`); an accessor with no getter reads
+/// `undefined` (step 6). Never a function value of the chain.
+/// `PERRY_FACTS_WRAP_GETTER=0`: rule off.
+fn wrapper_member(m: &mut Model, t: Option<Tok>, protos: &[&str], name: &str, dst: NodeId) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
     for p in protos {
         let found = members::realm_entry(p).map(|e| members::realm_chain_find(e, name));
         let identity = match found {
@@ -355,6 +394,28 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
             }
             Some(members::RealmFind::Own(o, _)) if realm_prim(o).is_some() => {
                 m.add_prim(dst, realm_prim(o).unwrap());
+                continue;
+            }
+            Some(members::RealmFind::Own(o, _))
+                if wrap_getter_on() && matches!(o.value, V::Accessor { .. }) =>
+            {
+                let V::Accessor { get, .. } = o.value else {
+                    unreachable!()
+                };
+                let Some(get) = get else {
+                    m.add_prim(dst, prim::UNDEF);
+                    continue;
+                };
+                let decl = get
+                    .strip_suffix(".<get>")
+                    .and_then(|owner| super::effects::declared_at(owner, "<get>"));
+                match (t, decl) {
+                    (Some(t), Some(e)) => {
+                        let a = m.atom(name);
+                        super::effects::getter_load(m, e, t, a, dst);
+                    }
+                    _ => undeclared_getter_result(m, dst),
+                }
                 continue;
             }
             Some(members::RealmFind::Own(_, at)) => m
@@ -378,10 +439,22 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
     }
 }
 
+/// Rule WRAP-GETTER (`wrapper_member`); `PERRY_FACTS_WRAP_GETTER=0`: off.
+fn wrap_getter_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_WRAP_GETTER").as_deref() != Ok("0"))
+}
+
 /// Is `name` absent from the intrinsic chain of a `DataView`, `ArrayBuffer`
 /// or `SharedArrayBuffer` (its own prototype, then `Object.prototype`)? The
 /// realm declares those prototypes' string keys exactly and none of them an
 /// `@@iterator`; another symbol key is left undescribed.
+/// `PERRY_FACTS_OWNLESS=0`: rule OWNLESS-CHAIN off (`inherited_member_absent`).
+fn ownless_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_OWNLESS").as_deref() != Ok("0"))
+}
+
 /// Whether the chain of a RegExp, URL or URLSearchParams object lacks key
 /// `name`: the object's prototype (`RegExp.prototype`, `URL.prototype`,
 /// `URLSearchParams.prototype`) does not own it (`regexp_inherited`,
@@ -398,11 +471,24 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
 /// property (21.4.5), so the same holds for a member `Date.prototype` does
 /// not own (`date_inherited`; workbench reads a URI's `scheme` off a
 /// receiver set that holds a Date).
+///
+/// Rule OWNLESS-CHAIN: likewise an object of a kind the realm's constructor
+/// makes with no own property at all, only internal slots
+/// (`realm_born_without_own_props`: a WeakRef, ECMA-262 26.1.1.1, 26.1.4,
+/// whose target is `[[target]]`; a FinalizationRegistry, 26.2.1.1, 26.2.4; a
+/// Date, 21.4.2.1): its chain starts at the constructor's prototype
+/// (`members::ownless_inherited`), so a key that prototype's realm chain
+/// lacks (on-exit-leak-free's `ref.fn` on a WeakRef) is the program's own
+/// field or `undefined`, never an opaque builtin function.
+/// `PERRY_FACTS_OWNLESS=0`: off.
 fn inherited_member_absent(what: Option<&str>, name: &str) -> bool {
     let inherited = match what {
         Some("RegExp") => members::regexp_inherited(name),
         Some(w @ ("URL" | "URLSearchParams")) => members::url_inherited(w, name),
         Some("Date") => members::date_inherited(name),
+        Some(w) if ownless_on() && realm_born_without_own_props(w) => {
+            members::ownless_inherited(w, name)
+        }
         _ => None,
     };
     inherited.is_some_and(|p| {
@@ -572,7 +658,7 @@ fn realm_chain_any(
                 continue;
             }
             if wrapper {
-                wrapper_member(m, &[s.name], &n, dst);
+                wrapper_member(m, Some(t), &[s.name], &n, dst);
             } else {
                 // 13.3.2.1, 7.3.2: `o[k]` is the [[Get]] `o.name` is: the
                 // member as its named read finds it (`tok_load`): an
@@ -1143,6 +1229,13 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
             return;
         }
     }
+    // STDOUT-CHAIN: a key the two layouts of `process.stdout` /
+    // `process.stderr` do not hold alike reads each layout's value.
+    if let Some((entry, layouts)) = members::stdio_layouts(ns, &name) {
+        if members::ns_member(ns, &name).is_none() {
+            return stdio_union_load(m, t, entry, layouts, a, &name, dst);
+        }
+    }
     if !m.unit_mode {
         if let Some(n) = namespace_native(m, t, ns, &name) {
             if opaque_written(m, t, a, NativeMiss::Load(dst)) {
@@ -1203,10 +1296,62 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
         None => m.add_prim(dst, prim::UNDEF),
     }
     // Absent on the namespace and on its chain: a key the program writes
-    // onto a builtin prototype is a member of the chain then.
-    if mem.is_none() && !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst))
+    // onto a builtin prototype is a member of the chain then. A stdio
+    // stream's chain is also its TTY layout's (`members::stdio_layouts`).
+    let holder = members::stdio_layouts(ns, &name).map(|_| members::TTY_WRITE_PROTO);
+    if mem.is_none()
+        && !locked_chain_read(m, t, a)
+        && !super::intrinsic_miss_on(m, holder, a, NativeMiss::Load(dst))
     {
         opaque_member(m, dst);
+    }
+}
+
+/// STDOUT-CHAIN: [[Get]] of key `a` on `process.stdout` / `process.stderr`
+/// where its two layouts (`members::stdio_layouts`) differ: each layout's
+/// value. A layout without the key gives `undefined` (ECMA-262 10.1.8.1);
+/// a key the realm declares on it or its chain reads that declaration
+/// (`hostval_member`); an own primitive of the TTY layout reads its kind.
+/// A write of the key onto the stream, or onto a prototype of the chain,
+/// makes the read opaque.
+fn stdio_union_load(
+    m: &mut Model,
+    t: Tok,
+    entry: &'static str,
+    layouts: [members::StdioHas; 2],
+    a: Atom,
+    name: &str,
+    dst: NodeId,
+) {
+    if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+        return opaque_member(m, dst);
+    }
+    for (start, has) in [entry, members::TTY_WRITE_PROTO].into_iter().zip(layouts) {
+        let holder = (start == members::TTY_WRITE_PROTO).then_some(start);
+        match has {
+            members::StdioHas::Absent => m.add_prim(dst, prim::UNDEF),
+            members::StdioHas::TtyOwn(Mem::Prim(p)) => m.add_prim(dst, p),
+            members::StdioHas::TtyOwn(_) => {
+                let f = builtin_fn(m, "TTY stdio stream own method");
+                m.add_tok(dst, f);
+            }
+            members::StdioHas::Realm(..) => {
+                let e = members::realm_entry(start).expect("declared layout");
+                if !hostval_member(m, t, e, a, name, false, dst) {
+                    anyfall("undeclared stdio stream member value", &start, &name);
+                    undescribed_member(m, dst);
+                }
+            }
+            members::StdioHas::Undescribed => {
+                anyfall("undeclared stdio stream prototype", &start, &name);
+                undescribed_member(m, dst);
+            }
+        }
+        if !matches!(has, members::StdioHas::TtyOwn(_))
+            && !super::intrinsic_miss_on(m, holder, a, NativeMiss::Load(dst))
+        {
+            opaque_member(m, dst);
+        }
     }
 }
 
@@ -1795,10 +1940,15 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 m.edge(u, dst);
                 m.add_prim(dst, prim::UNDEF | prim::NULL);
             }
-            // The loader's resolver, a function the realm does not declare.
+            // The loader's resolver: the closure `make_require` installs,
+            // declared at its body (`%RequireResolve%`, with its own
+            // `paths`). A call of it runs that declaration, whatever `this`.
             Some("resolve") => {
-                let bf = builtin_fn(m, "require.resolve");
-                m.add_tok(dst, bf);
+                let identity = super::effects::native_value("%RequireResolve%")
+                    .expect("perry-runtime declares require.resolve at its body")
+                    .name;
+                let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                m.add_tok(dst, f);
             }
             _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
             _ if require_coercion_member(m, t, key, dst) => {}

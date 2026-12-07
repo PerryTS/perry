@@ -554,10 +554,12 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             ret_tok(m, call, a);
             return true;
         }
-        // 22.1.3.13 / .14: match: GetMethod(regexp, @@match) called with
-        // (O), else RegExpCreate(regexp): ToString(regexp). matchAll first
-        // tests IsRegExp and reads `flags`, then calls @@matchAll.
-        "match" | "matchAll" => {
+        // 22.1.3.13 / .14 / .22: GetMethod(regexp, @@match / @@matchAll /
+        // @@search) called with (O), else RegExpCreate(regexp):
+        // ToString(regexp) (`regexp_create`). matchAll first tests IsRegExp
+        // and reads `flags`. The result is what one of the two calls
+        // returns, and nothing else.
+        "match" | "matchAll" | "search" => {
             if let Some(p) = arg0 {
                 to_prim(m, p, "RegExpCreate pattern ToString");
                 if name == "matchAll" {
@@ -567,14 +569,12 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                 let r = sym_call(m, call, p, name, vec![s]);
                 m.edge(r, c.ret);
             }
-        }
-        // 22.1.3.22: @@search called with (O), else RegExpCreate.
-        "search" => {
-            if let Some(p) = arg0 {
-                to_prim(m, p, "RegExpCreate pattern ToString");
-                let r = sym_call(m, call, p, "search", vec![s]);
-                m.edge(r, c.ret);
+            if str_regexp_create_on() {
+                regexp_create(m, call, arg0, name, s, c.ret);
+            } else {
+                generic_result(m, call);
             }
+            return true;
         }
         // 22.1.3.7 / .24 / .8 step 2: IsRegExp(searchString) reads @@match;
         // then ToString.
@@ -628,8 +628,76 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
         }
         _ => return false,
     }
-    generic_result(m, call);
-    true
+}
+
+/// Rule STR-REGEXP-CREATE (ECMA-262 22.1.3.13 steps 3-5, 22.1.3.14 steps
+/// 3-6, 22.1.3.22 steps 3-5; perry-runtime regex/perex_match_search.rs
+/// `string`): where `GetMethod(regexp, @@sym)` is undefined or null, or
+/// `regexp` is (or is not given), the method creates a RegExp
+/// (RegExpCreate: an intrinsic RegExp born at `call`, its pattern
+/// ToString(regexp), flags "" or "g") and returns `Invoke(rx, @@sym, «S»)`.
+/// The new RegExp reaches that call where `regexp` may be a primitive, or
+/// behind the nullish test of the same lookup the call on `regexp` makes,
+/// as `split`'s conversion does.
+fn regexp_create(
+    m: &mut Model,
+    call: CallId,
+    p: Option<NodeId>,
+    name: &str,
+    s: NodeId,
+    ret: NodeId,
+) {
+    let rx = site_tmpl(m, call, "RegExp");
+    let born = m.node_l("RegExpCreate");
+    m.add_tok(born, rx);
+    let recv = match p {
+        None => born,
+        Some(p) => {
+            let wk = m.atom(&format!("{WK}{name}"));
+            let g = m.node_l("RegExpCreate GetMethod");
+            m.cons(
+                p,
+                Cons::Load {
+                    key: Key::Named(wk),
+                    dst: g,
+                    region: m.thrown,
+                },
+            );
+            // The runtime looks the method up on an object only
+            // (`semantic_object`): every primitive `regexp`, nullish or
+            // not, creates the RegExp; an object does where its lookup
+            // gives undefined or null.
+            use crate::model::guard::{BOXED_BOOL, BOXED_NUM, BOXED_OTHER, BOXED_STR, NULLISH};
+            let recv = m.node_l("RegExpCreate receiver");
+            let tests = [
+                (g, NULLISH),
+                (p, NULLISH),
+                (p, BOXED_STR),
+                (p, BOXED_NUM),
+                (p, BOXED_BOOL),
+                (p, BOXED_OTHER),
+            ];
+            for (test_on, test) in tests {
+                m.cons(
+                    test_on,
+                    Cons::Guard {
+                        test,
+                        from: born,
+                        dst: recv,
+                    },
+                );
+            }
+            recv
+        }
+    };
+    let r = sym_call(m, call, recv, name, vec![s]);
+    m.edge(r, ret);
+}
+
+/// `PERRY_FACTS_STRRX=0`: rule STR-REGEXP-CREATE off (`string_method`).
+fn str_regexp_create_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_STRRX").as_deref() != Ok("0"))
 }
 
 /// The methods of a RegExp object this module describes.
@@ -642,7 +710,13 @@ pub(super) fn regexp_described(name: &str) -> bool {
             | "@@__perry_wk_match"
             | "@@__perry_wk_search"
             | "@@__perry_wk_split"
-    )
+    ) || (name == "@@__perry_wk_matchAll" && rx_match_all_on())
+}
+
+/// `PERRY_FACTS_RXMATCHALL=0`: rule RXMATCHALL off (`regexp_described`).
+fn rx_match_all_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_RXMATCHALL").as_deref() != Ok("0"))
 }
 
 /// Rule RT (`regex_tail`): the record `rec` of `exec` on receiver `t`
@@ -713,6 +787,10 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
         }
         "@@__perry_wk_split" => {
             split(m, call, recv);
+            return;
+        }
+        "@@__perry_wk_matchAll" => {
+            match_all(m, call, recv);
             return;
         }
         _ => {
@@ -884,6 +962,78 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
     m.add_prim(fa, prim::STR);
     m.edge(cap, fa);
     ret_tok(m, call, a);
+}
+
+/// Rule RXMATCHALL: 22.2.6.9 `RegExp.prototype[@@matchAll]` (perry-runtime
+/// regex/match_all.rs `regexp_owned`). The matcher is constructed by the
+/// species constructor (the receiver's `constructor` and its `@@species`,
+/// or `%RegExp%`) from the receiver and its ToString'd `flags`; the
+/// receiver's `lastIndex` is ToLength'd and Set on the matcher. The result
+/// is a RegExp String Iterator (`%RegExpStringIteratorPrototype%`, 22.2.9)
+/// whose `next` (22.2.9.2.1, `next_owned`) runs RegExpExec(matcher, S)
+/// through the property lookup, reads the match's `0` (ToString) and, on
+/// an empty match, the matcher's `lastIndex` and Sets it; it yields every
+/// match but `null`. RegExpExec gives an Object or null, a TypeError
+/// otherwise, so no yielded value is `undefined` either.
+fn match_all(m: &mut Model, call: CallId, recv: NodeId) {
+    let c = m.calls[call as usize].clone();
+    let k = m.atom("constructor");
+    let cn = m.node_l("species-constructor");
+    m.cons(
+        recv,
+        Cons::Load {
+            key: Key::Named(k),
+            dst: cn,
+            region: m.thrown,
+        },
+    );
+    // SpeciesConstructor: `constructor` undefined or a species of
+    // undefined/null is `%RegExp%`.
+    let sc = m.node_l("species");
+    let rx = m.tok(TokKind::Builtin(BuiltinNs::RegExp));
+    m.add_tok(sc, rx);
+    let sp = m.atom(&format!("{WK}species"));
+    m.cons(
+        cn,
+        Cons::Load {
+            key: Key::Named(sp),
+            dst: sc,
+            region: m.thrown,
+        },
+    );
+    read_prim(m, recv, "flags", "@@matchAll flags ToString");
+    let fl = str_node(m);
+    let matcher = construct(m, call, sc, vec![recv, fl]);
+    read_prim(m, recv, "lastIndex", "@@matchAll lastIndex ToLength");
+    let li = m.atom("lastIndex");
+    let vals = m.node_l("matchAll-match");
+    if let Some(&s) = c.arg(0) {
+        // Set(matcher, "lastIndex", ToLength(lastIndex)) here and, after an
+        // empty match, AdvanceStringIndex in `next`: a Number each time.
+        let q = m.node_l("matchAll-lastIndex");
+        m.add_prim(q, prim::NUM);
+        let site = m.anon_post_site("RegExp.prototype[@@matchAll] lastIndex");
+        m.cons(
+            matcher,
+            Cons::Store {
+                key: Key::Named(li),
+                src: q,
+                site,
+                region: m.thrown,
+            },
+        );
+        let r = method_call(m, call, matcher, "exec", vec![s]);
+        read_prim(m, r, "0", "RegExp String Iterator match ToString");
+        read_prim(
+            m,
+            matcher,
+            "lastIndex",
+            "RegExp String Iterator lastIndex ToLength",
+        );
+        m.cons(r, Cons::NotNullish { dst: vals });
+    }
+    let it = collections::iter_over(m, call, members::REGEXP_STRING_ITERATOR, vals);
+    ret_tok(m, call, it);
 }
 
 /// `Construct(ctor, args)` the builtin makes while it runs.

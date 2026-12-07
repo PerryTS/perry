@@ -526,6 +526,7 @@ impl RealmManifest {
                 | O::Interned { .. }
                 | O::Bound
                 | O::Json
+                | O::RuntimeError
                 | O::Never
                 | O::Is { .. }
                 | O::FreshByTag { .. }

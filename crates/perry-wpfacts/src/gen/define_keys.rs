@@ -402,7 +402,8 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Name the keys of the literal maps `defineProperties` is given and
+    /// Name the keys of the literal maps `defineProperties` (and
+    /// `Object.create`, rule CREATE-PROPS) is given and
     /// the keys `defineProperty` is given by a constant binding.
     pub(crate) fn note_define_keys(&mut self) {
         for mi in 0..self.modules.len() {
@@ -410,7 +411,10 @@ impl<'a> Gen<'a> {
             let mut lits: Vec<String> = Vec::new();
             let mut keys: Vec<Expr> = Vec::new();
             w.each_expr(&mut |e| match e {
-                Expr::ObjectDefineProperties(_, props) => {
+                Expr::ObjectDefineProperties(_, props) | Expr::ObjectCreate(_, Some(props))
+                    if !matches!(e, Expr::ObjectCreate(..))
+                        || crate::builtins::object_statics::create_props_rule() =>
+                {
                     let name = match props.as_ref() {
                         Expr::New { class_name, .. } => Some(class_name),
                         Expr::LocalGet(id) => self.bound_literal((mi as u32, false, *id)),

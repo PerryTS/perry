@@ -162,8 +162,12 @@ pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
     }
 }
 
-pub(in crate::builtins) fn error_tok(m: &mut Model, call: CallId) -> Tok {
-    let e = site_tmpl(m, call, "Error");
+/// `need`: the call operands the Error keeps (bit 1 + i argument i; the
+/// message is only converted, ToString, so never one): a `new Error(msg)` in
+/// a per-site run keeps none, and is born once per birth site (rule
+/// R-RUN-IMAGE, `Model::birth_ctx_image`).
+pub(in crate::builtins) fn error_tok(m: &mut Model, call: CallId, need: u32) -> Tok {
+    let e = site_tmpl_image(m, call, "Error", need);
     for k in ["message", "stack", "name"] {
         let a = m.atom(k);
         let f = m.error_birth_field(e, a);

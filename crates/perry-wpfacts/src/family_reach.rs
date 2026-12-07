@@ -655,7 +655,7 @@ pub(crate) const GENERIC_MINTS: &[&str] = &[
     "primitive computed key",
     "primitive member",
     "require.<x>",
-    "require.resolve",
+    "TTY stdio stream own method",
     "undescribed member",
 ];
 

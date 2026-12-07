@@ -81,6 +81,24 @@ fn index_has_numeric_key(prim: u16) -> bool {
     prim & (prim::NUM | prim::BIGINT) != 0
 }
 
+/// Rule KEY-SYM-CHAIN (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol; 6.1.7 a
+/// Symbol key is no String key; 10.1.8.1 OrdinaryGet looks that one key up
+/// on each link): a computed key's Number-key chain walk (`plain_key`, the
+/// number-named fields of every link) is owed only to a key that may hold
+/// a value other than a Symbol: a non-Symbol primitive, an object (its
+/// ToPrimitive runs program code) or ⊤. A key that holds only Symbols reads
+/// the chain under its Symbols alone (rules KEY-SYM-READ, SYM-ID). A key
+/// that grows past Symbols takes the walk then. `PERRY_FACTS_SYMCHAIN=0`:
+/// off (the walk at the read, whatever the key holds).
+pub(crate) fn key_may_be_non_symbol(toks: Tokens<'_>, prim: u16) -> bool {
+    !toks.is_empty() || prim & !prim::SYMBOL != 0
+}
+
+pub(crate) fn sym_chain_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_SYMCHAIN").as_deref() != Ok("0"))
+}
+
 mod fixpoint;
 mod implicit;
 pub(crate) use implicit::implsrc_on;
@@ -124,11 +142,28 @@ impl Model {
         }
         self.add_tokens_s(n, Tokens::Slice(toks), prim, strs);
     }
+
+    /// `add_s` with the Symbol identities `syms` for a Symbol in `prim`
+    /// (`Node::syms`, rule SYM-ID): a copy of another node's value, or a
+    /// Symbol expression's own identity.
+    #[track_caller]
+    #[inline(always)]
+    pub(crate) fn add_sy(&mut self, n: NodeId, toks: &[Tok], prim: u16, strs: StrSet, syms: StrSet) {
+        #[cfg(test)]
+        if self.packet_emit(crate::summary::packet::Emission::Seed(
+            n,
+            toks.to_vec(),
+            prim,
+        )) {
+            return;
+        }
+        self.add_tokens_v(n, Tokens::Slice(toks), prim, strs, syms);
+    }
     /// Past one of the precise solve's deterministic bounds: work, nodes or
     /// points-to entries. Each selects the finite fallback (the owner of the
     /// graph regenerates it), instead of a program without facts.
     pub(crate) fn work_exceeded(&self) -> bool {
-        (self.max_work != 0 && self.work.get() > self.max_work)
+        (self.max_work != 0 && self.work_total() > self.max_work)
             || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
             || (self.max_pts != 0 && self.pts_entries > self.max_pts)
     }
@@ -138,8 +173,8 @@ impl Model {
     /// when it switches to the finite fallback.
     pub(crate) fn bound_reason(&self) -> String {
         let mut r = Vec::new();
-        if self.max_work != 0 && self.work.get() > self.max_work {
-            r.push(format!("max_work (work {} > {})", self.work.get(), self.max_work));
+        if self.max_work != 0 && self.work_total() > self.max_work {
+            r.push(format!("max_work (work {} > {})", self.work_total(), self.max_work));
         }
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
             r.push(format!("max_nodes (nodes {} > {})", self.nodes.len(), self.max_nodes));
@@ -150,7 +185,7 @@ impl Model {
         format!(
             "{}; work {} nodes {} pts {}",
             r.join(", "),
-            self.work.get(),
+            self.work_total(),
             self.nodes.len(),
             self.pts_entries
         )
@@ -173,8 +208,22 @@ impl Model {
         self.add_tokens_s(n, toks, prim, STRS_TOP);
     }
 
+    /// A Symbol that is no copy of another node's has no known identity
+    /// (`Node::syms`).
     #[track_caller]
     fn add_tokens_s(&mut self, n: NodeId, toks: Tokens<'_>, prim: u16, strs: StrSet) {
+        self.add_tokens_v(n, toks, prim, strs, STRS_TOP);
+    }
+
+    #[track_caller]
+    pub(super) fn add_tokens_v(
+        &mut self,
+        n: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+        strs: StrSet,
+        syms: StrSet,
+    ) {
         if self.ft_check.is_some() {
             self.filter_check(n, toks);
         }
@@ -386,6 +435,11 @@ impl Model {
                 changed |= self.join_strs(n, strs);
             }
         }
+        // Rule SYM-ID: a Symbol brings its identities (none known: any).
+        if prim & prim::SYMBOL != 0 {
+            let syms = if syms == STRS_NONE { STRS_TOP } else { syms };
+            changed |= self.join_syms(n, syms);
+        }
         let node = &mut self.nodes[n as usize];
         if changed && !node.in_wl {
             node.in_wl = true;
@@ -411,7 +465,7 @@ impl Model {
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
-                | Cons::NotError { .. }
+                | Cons::NotInstance { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -423,6 +477,7 @@ impl Model {
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::Objects { .. }
+                | Cons::TypeofObject { .. }
                 | Cons::Brand { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::TopSink { .. }
@@ -776,6 +831,7 @@ impl Model {
             _ => None,
         };
         let len0 = self.nodes[n as usize].cons.len();
+        self.charge_step(1);
         self.cons_untagged(n, c, frame);
         if let Some(m) = tag {
             for i in len0..self.nodes[n as usize].cons.len() {
@@ -1089,6 +1145,15 @@ impl Model {
                     self.add_tok(fp, p);
                     self.edge(fp, n);
                 }
+                // Rule CREATE-EXACT: an `Object.create(p)` object is born by
+                // OrdinaryObjectCreate(p) (ECMA-262 20.1.2.2 step 2,
+                // 10.1.12): its [[Prototype]] is what `p` holds and nothing
+                // else (`object_statics::create_proto` edges `p` in; `null`
+                // ends the chain), never an `Object.prototype` seed.
+                // `PERRY_FACTS_CREATE_EXACT=0`: off (seeded as below).
+                TmplKind::ObjCreate { .. }
+                    if !self.virt_protos.contains_key(&t)
+                        && crate::builtins::object_statics::create_exact_rule() => {}
                 // Object.create / literal prototypes are added by gen. A
                 // receiver token or marker has its classes' (DECISIONS 59).
                 _ => match self.virt_protos.get(&t).cloned() {
@@ -1362,13 +1427,14 @@ impl Model {
         }
         if self.profile.is_some() {
             let started = std::time::Instant::now();
-            let w0 = self.work.get();
+            let w0 = self.work_total();
             self.apply_inner(n, c, toks, prim);
             let name = c.kind_name();
+            let wt = self.work_total();
             if let Some(p) = self.prof.as_mut() {
                 let e = p.kind.entry(name).or_default();
                 e.0 += 1;
-                e.1 += self.work.get() - w0;
+                e.1 += wt - w0;
             }
             let e = self.profile.as_mut().unwrap().entry(name).or_default();
             e.0 += 1;

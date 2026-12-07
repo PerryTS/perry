@@ -309,6 +309,23 @@ fn twin_a_late_store_into_an_unknown_holder_from_a_callback() {
     );
 }
 
+/// The read of `.n` on the line holding `marker` is proven and its
+/// receivers name the array literal `[1]` the given prototype holds (the
+/// one array literal reaching the read: `[lit#`), never that prototype
+/// object itself (`{lit#`). A prototype change is OrdinarySetPrototypeOf
+/// (ECMA-262 10.1.2): it writes no own property of the builtin function,
+/// so the read is that function's own fields, the given prototype's member
+/// (10.1.8.1 OrdinaryGet) and `Function.prototype`'s chain, exactly
+/// (SETPROTO-NOSEED; `PERRY_FACTS_E6NOSEED=0` seeds every field and leaves
+/// the read unproven).
+fn reads_the_given_member(pf: &ProgramFacts, src: &str, marker: &str) -> bool {
+    (at(pf, src, marker, "n").iter()).all(|s| {
+        !matches!(s.verdict, Verdict::No(_))
+            && s.receivers.iter().any(|r| r.contains("[lit#"))
+            && !s.receivers.iter().any(|r| r.contains("{lit#"))
+    })
+}
+
 /// The prototype of what may be `f` replaced: an inherited read of `f`
 /// yields the new prototype's member.
 #[test]
@@ -319,9 +336,26 @@ fn set_prototype_of_reaches_inherited_reads() {
     );
     let pf = facts(&src);
     assert!(
-        !proven_wrong(&pf, &src, "// SITE-G7", "n", "Array"),
+        reads_the_given_member(&pf, &src, "// SITE-G7"),
         "{}",
         verdicts(&pf, &src, "// SITE-G7", "n")
+    );
+}
+
+/// Control for the two tests around it: without the prototype change no
+/// array reaches `f.other`.
+#[test]
+fn without_a_prototype_change_no_member_is_inherited() {
+    let src = format!(
+        "{BOX}{NODES}const p: any = {{ other: [1] }};\n\
+         console.log(p.other, (f as any).other.n); // SITE-G7c\n"
+    );
+    let pf = facts(&src);
+    assert!(
+        (at(&pf, &src, "// SITE-G7c", "n").iter())
+            .all(|s| !s.receivers.iter().any(|r| r.contains("[lit#"))),
+        "{}",
+        verdicts(&pf, &src, "// SITE-G7c", "n")
     );
 }
 
@@ -335,7 +369,7 @@ fn delete_of_a_declared_member_falls_to_the_chain() {
     );
     let pf = facts(&src);
     assert!(
-        !proven_wrong(&pf, &src, "// SITE-G6", "n", "Array"),
+        reads_the_given_member(&pf, &src, "// SITE-G6"),
         "{}",
         verdicts(&pf, &src, "// SITE-G6", "n")
     );

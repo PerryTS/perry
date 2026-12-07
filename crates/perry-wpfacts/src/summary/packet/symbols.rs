@@ -192,11 +192,12 @@ impl Model {
             Cons::CallableValues { dst } => format!("CallableValues dst={dst:?}"),
             Cons::StackOverride { dst } => format!("StackOverride dst={dst:?}"),
             Cons::NotObjectProto { dst } => format!("NotObjectProto dst={:?}", dst),
-            Cons::NotError { hook, dst } => format!("NotError hook={:?} dst={:?}", hook, dst),
+            Cons::NotInstance { ns, hook, dst } => format!("NotInstance ns={ns:?} hook={:?} dst={:?}", hook, dst),
             Cons::NotBuffer { shared, dst } => {
                 format!("NotBuffer shared={shared} dst={:?}", dst)
             }
             Cons::Objects { dst } => format!("Objects dst={:?}", dst),
+            Cons::TypeofObject { function, dst } => format!("TypeofObject function={function} dst={:?}", dst),
             Cons::Brand { proto, dst } => format!("Brand proto={proto:?} dst={:?}", dst),
             Cons::Hard { kind, reason } => format!(
                 "Hard kind={:?} reason={:?}",
@@ -548,6 +549,9 @@ impl Model {
             ),
             Cons::DeleteEnum { reason } => {
                 format!("DeleteEnum reason={:?}", self.reasons.get(reason as usize))
+            }
+            Cons::DeleteSym { reason } => {
+                format!("DeleteSym reason={:?}", self.reasons.get(reason as usize))
             }
             Cons::DeleteEnumWhen { t, key, reason } => format!(
                 "DeleteEnumWhen t={t} key={key:?} reason={:?}",

@@ -27,7 +27,7 @@ impl Model {
         if !builtins::builtin_function(self, t) {
             return;
         }
-        if !self.visits.entry(t).or_default().insert((t, key, act)) {
+        if !self.visit_insert(t, (t, key, act)) {
             return;
         }
         // Rule R-FAM: a read of a family summary is the join of its
@@ -54,6 +54,7 @@ impl Model {
             return;
         }
         let e = self.own_copies.entry(t).or_default();
+        self.work.set(self.work.get() + if self.work_sabotage { 0 } else { e.len() as u64 + 1 });
         if e.contains(&dst) {
             return;
         }

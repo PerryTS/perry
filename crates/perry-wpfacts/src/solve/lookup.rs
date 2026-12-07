@@ -470,7 +470,7 @@ impl Model {
                 // `tok_load` no longer counts it as an unmodeled write
                 // (`global_value_stored`).
                 let act = ChainAct::Load(dst, self.read_region());
-                self.visits.entry(t).or_default().insert((origin, key, act));
+                self.visit_insert(t, (origin, key, act));
                 self.accessor_hit(origin, t, key, act);
             }
             if builtins::namespace_owns(self, t, a) || realm {
@@ -532,8 +532,9 @@ impl Model {
                 return;
             }
         }
-        if let Some(ns) = builtins::chain_ns(self, t) {
-            self.with_b(|m| builtins::builtin_proto_value(m, Some(ns), dst));
+        match builtins::chain_ns(self, t) {
+            Some(ns) => self.with_b(|m| builtins::builtin_proto_value(m, Some(ns), dst)),
+            None => self.with_b(|m| builtins::stand_in_proto_value(m, t, dst)),
         }
     }
 
@@ -592,10 +593,7 @@ impl Model {
                 self.accessor_walk(origin, t, nk, act);
             } else {
                 let num = self.atom(NUM_KEY);
-                self.visits
-                    .entry(t)
-                    .or_default()
-                    .insert((origin, Key::Named(num), act));
+                self.visit_insert(t, (origin, Key::Named(num), act));
             }
         }
     }
@@ -629,10 +627,7 @@ impl Model {
             self.accessor_walk(origin, t, nk, act);
         } else {
             let num = self.atom(NUM_KEY);
-            self.visits
-                .entry(t)
-                .or_default()
-                .insert((origin, Key::Named(num), act));
+            self.visit_insert(t, (origin, Key::Named(num), act));
         }
     }
 
@@ -685,7 +680,7 @@ impl Model {
             // An Annex B call may install this key later. Remember the
             // lookup in the existing visit relation, without creating a
             // walk or charging solver work before an install exists.
-            self.visits.entry(t).or_default().insert((origin, key, act));
+            self.visit_insert(t, (origin, key, act));
             return;
         }
         let Some(act) = self.shared_act(origin, t, key, act) else {
@@ -774,12 +769,16 @@ impl Model {
     /// `from` makes it such an intrinsic prototype
     /// (`builtins::enum_free_seed`), or a built-in instance whose own
     /// enumerable properties are its program-written fields and, for a
-    /// typed array, its elements (`builtins::enum_free_link_obj`).
+    /// typed array, its elements (`builtins::enum_free_link_obj`). GIVEN-OP:
+    /// `ObjectProto` on a chain whose prototypes are values
+    /// (`builtins::given_chain`) is %Object.prototype%.
     pub(crate) fn enum_link(&self, from: Tok, q: Tok) -> bool {
         self.enum_free(q)
             || self.enum_obj(q)
             || builtins::enum_free_link_obj(self, q)
             || self.collapsed_end(from, q) && builtins::enum_free_seed(self, from)
+            || matches!(self.toks[q as usize], TokKind::ObjectProto)
+                && builtins::given_chain(self, from)
     }
 
     /// A builtin prototype on a chain (`ObjectProto` stands for each of

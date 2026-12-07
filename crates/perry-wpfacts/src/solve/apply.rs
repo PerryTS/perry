@@ -93,10 +93,11 @@ impl Model {
             | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
-            | Cons::NotError { .. }
+            | Cons::NotInstance { .. }
             | Cons::NotRegExp { .. } => self.apply_narrow(n, c, toks, prim),
             Cons::FieldTruthy { .. }
             | Cons::Objects { .. }
+            | Cons::TypeofObject { .. }
             | Cons::Fulfil { .. }
             | Cons::Falsy { .. }
             | Cons::TopIfAny { .. }
@@ -162,6 +163,7 @@ impl Model {
             | Cons::DefineKeyed { .. }
             | Cons::DeleteKeyed { .. }
             | Cons::DeleteEnum { .. }
+            | Cons::DeleteSym { .. }
             | Cons::DeleteEnumWhen { .. }
             | Cons::StoreKeyed { .. }
             | Cons::EnumKeyStore { .. }

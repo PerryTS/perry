@@ -24,6 +24,16 @@ pub(crate) fn site_tmpl_result(m: &mut Model, call: CallId, what: &'static str, 
     site_tmpl_in(m, call, what, Some(need))
 }
 
+/// `site_tmpl` for an object whose contents come from the call operands
+/// `need` alone, not necessarily its result's only holder: born in
+/// `Model::birth_ctx_image`'s context (rule R-RUN-IMAGE).
+pub(crate) fn site_tmpl_image(m: &mut Model, call: CallId, what: &'static str, need: u32) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, what, false, false, None);
+    let ctx = m.birth_ctx_image(call, need);
+    m.site_tok(tm, ctx)
+}
+
 fn site_tmpl_in(m: &mut Model, call: CallId, what: &'static str, result: Option<u32>) -> Tok {
     let born = |m: &mut Model, what: &'static str| {
         let site = m.calls[call as usize].site;

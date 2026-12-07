@@ -196,7 +196,7 @@ impl Model {
     pub(super) fn chain_from(&mut self, origin: Tok, t: Tok, key: Key, act: ChainAct) {
         // Own accessors of `t` itself (object-literal getters/setters).
         if !matches!(self.toks[t as usize], TokKind::ObjectProto) {
-            self.visits.entry(t).or_default().insert((origin, key, act));
+            self.visit_insert(t, (origin, key, act));
         }
         self.accessor_hit(origin, t, key, act);
         let pn = self.proto_node(t);
@@ -357,10 +357,7 @@ impl Model {
             ChainAct::Store(_, _) => {}
         }
         if !self.needs_accessor_walk(key) {
-            self.visits
-                .entry(start)
-                .or_default()
-                .insert((origin, key, act));
+            self.visit_insert(start, (origin, key, act));
         }
         match key {
             Key::Named(_) if self.needs_accessor_walk(key) => {

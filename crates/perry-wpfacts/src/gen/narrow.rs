@@ -51,6 +51,20 @@
 //! type (ECMA-262 13.5.3 typeof table, 7.2.15 IsStrictlyEqual of Strings).
 //! The other `typeof` results have no exact test; the false side implies
 //! nothing.
+//! Rule CASE-TYPEOF: in a `switch (typeof x)` clause (x a local) that only
+//! `case` tests of one String "string", "number", "boolean" or "undefined"
+//! select (`Gen::case_narrow`), `x` holds only values of that type, as
+//! rule T6 narrows `typeof x === s` (ECMA-262 14.12.2
+//! CaseClauseIsSelected). `PERRY_FACTS_CASE_TYPEOF=0` turns it off.
+//! Rule TYPEOF-OBJECT: `typeof x === "object"` true leaves `x` its objects
+//! and `null`, "function" its objects (13.5.3 typeof table: every other
+//! primitive type has its own result), also as a CASE-TYPEOF clause.
+//! `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off.
+//! Rule TYPEOF-CALL: of the objects, "object" keeps those without [[Call]]
+//! and "function" those with it (13.5.3; `Cons::TypeofObject`). A value
+//! that passed `typeof x === "object"` is no function, so
+//! `Object.getPrototypeOf(x)` there is not `Function.prototype`.
+//! `PERRY_FACTS_TYPEOF_CALL=0` turns it off.
 //!
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
@@ -431,6 +445,32 @@ impl<'a> Gen<'a> {
         fs
     }
 
+    /// Rule FORIN-NARROW: whether the walked body `f` runs the statements
+    /// of the body whose narrowing scope is entered. An outlined for-in body
+    /// (`Gen::for_in_body`) is its own function but runs the enclosing
+    /// function's statements in place, once per key, as the loop does
+    /// (ECMA-262 14.7.5.7 ForIn/OfBodyEvaluation): a guard in it narrows the
+    /// enclosing body's locals as the same guard in a loop body does
+    /// (`write_fns`, as for its writes). `PERRY_FACTS_FORIN_NARROW=0` turns
+    /// it off: only the scope's own function narrows.
+    pub(crate) fn narrow_scope_covers(&self, f: crate::model::FnIdx) -> bool {
+        let Some((sf, _)) = self.narrow_scope.as_ref() else {
+            return false;
+        };
+        *sf == f || (forin_narrow_on() && self.write_fns(f).contains(sf))
+    }
+
+    /// The functions whose narrowings a nested loop walked in `f` may
+    /// write (`narrow_enter_loop`): `f`, and under FORIN-NARROW the bodies
+    /// an outlined for-in body runs the statements of (`write_fns`).
+    fn loop_fns(&self, f: crate::model::FnIdx) -> Vec<crate::model::FnIdx> {
+        if forin_narrow_on() {
+            self.write_fns(f)
+        } else {
+            vec![f]
+        }
+    }
+
     /// Before walking a branch of an `if`: each narrowing's `written`.
     pub(crate) fn narrow_snapshot(&self) -> Vec<bool> {
         if !self.leaving_writes {
@@ -478,10 +518,10 @@ impl<'a> Gen<'a> {
         if self.narrow.is_empty() {
             return;
         }
-        let f = self.m.cur_fn;
+        let fs = self.loop_fns(self.m.cur_fn);
         for i in 0..self.narrow.len() {
             let n = self.narrow[i];
-            if n.f == f && !n.written && stmt_has(s, &mut |e| writes(e, n.id)) {
+            if fs.contains(&n.f) && !n.written && stmt_has(s, &mut |e| writes(e, n.id)) {
                 self.narrow[i].written = true;
             }
         }
@@ -1057,6 +1097,11 @@ pub(crate) enum Presence {
     /// Rule T6 (`Cons::TypeIs`): only the primitives of the mask, the one
     /// type whose `typeof` the guard compared with.
     TypeIs(u16),
+    /// Rule TYPEOF-OBJECT (`Cons::TypeofObject`, `Cons::TypeIs`): the
+    /// objects without [[Call]] ("object") or with it ("function", rule
+    /// TYPEOF-CALL), and of the primitives only those of the mask: `null`
+    /// for `typeof x === "object"`, none for "function".
+    ObjectOr(u16),
     /// `local.key` decided by a test of the read (`Cons::FieldTruthy`):
     /// rule G2 `guard::TRUTHY` (truthy), rule G1 `guard::IS_FALSE`/
     /// `NOT_FALSE`/`IS_TRUE`/`NOT_TRUE` (`=== false`/`true` decided). Neither
@@ -1072,10 +1117,11 @@ pub(crate) enum Presence {
     /// holds the intrinsic constructor.
     NotObjectProto,
     /// Rule NOT-ERROR: `local instanceof Error` failed, the bare global
-    /// name (`Cons::NotError`): no value whose prototype chain surely
+    /// name (`Cons::NotInstance`): no value whose prototype chain surely
     /// reaches `%Error.prototype%`, while the global holds the intrinsic
-    /// constructor.
-    NotError,
+    /// constructor. Rule NOT-INSTANCE: the same for `Array` and `Date`
+    /// (`ns`).
+    NotInstance(crate::model::BuiltinNs),
     /// Rule RP2: `arrayRecordNeedsIterator(local)` true (`Cons::RecordEntry`):
     /// no Array the runtime takes the array arm for.
     RecordProtocol,
@@ -1105,7 +1151,10 @@ fn needs_iterator_of(e: &Expr) -> Option<&Expr> {
             object: None,
             args,
             ..
-        } if module == "__perry_runtime" && method == "arrayRecordNeedsIterator" && args.len() == 1 => {
+        } if module == "__perry_runtime"
+            && method == "arrayRecordNeedsIterator"
+            && args.len() == 1 =>
+        {
             args.first()
         }
         _ => None,
@@ -1276,14 +1325,16 @@ fn implied<'p>(
         } if !positive => {
             // Rule NOT-ERROR: `Error` the same way; the runtime answers a
             // native Error by its brand and any other object by its chain
-            // (`Cons::NotError`).
+            // (`Cons::NotInstance`).
             let presence = match rhs.as_ref() {
                 Expr::PropertyGet {
                     object, property, ..
                 } if matches!(object.as_ref(), Expr::GlobalGet(0)) => match property.as_str() {
                     "ArrayBuffer" => Some(Presence::NotBuffer(false)),
                     "SharedArrayBuffer" => Some(Presence::NotBuffer(true)),
-                    "Error" => Some(Presence::NotError),
+                    "Error" => Some(Presence::NotInstance(BuiltinNs::Error)),
+                    "Array" if not_instance_on() => Some(Presence::NotInstance(BuiltinNs::Array)),
+                    "Date" if not_instance_on() => Some(Presence::NotInstance(BuiltinNs::Date)),
                     _ => None,
                 },
                 _ => None,
@@ -1300,7 +1351,9 @@ fn implied<'p>(
         // only when it is that object (7.2.15 step 1, 7.2.16 step 2). The
         // global's other values let every value through
         // (`guard::NOT_OBJECT_CTOR`).
-        Expr::Compare { op, left, right, .. } if object_prototype(left) || object_prototype(right) => {
+        Expr::Compare {
+            op, left, right, ..
+        } if object_prototype(left) || object_prototype(right) => {
             let x = if object_prototype(right) { left } else { right };
             let holds = matches!(
                 (op, positive),
@@ -1445,11 +1498,11 @@ fn implied<'p>(
         } if (matches!(op, CompareOp::Eq) == positive)
             && typeof_local_mask(left, right).is_some() =>
         {
-            let Some((x, mask)) = typeof_local_mask(left, right) else {
+            let Some((x, presence)) = typeof_local_mask(left, right) else {
                 return;
             };
             if let Some(Bound::Local(id)) = bound_of(x, subst) {
-                out.push(Implied::Present(id, Presence::TypeIs(mask)));
+                out.push(Implied::Present(id, presence));
             }
         }
         // Rule T2: `host.key !== null` true (`=== null` false), `!==
@@ -1690,11 +1743,48 @@ fn holds_past(f: &Implied, right: &Expr) -> bool {
     }
 }
 
+/// `PERRY_FACTS_FORIN_NARROW=0`: rule FORIN-NARROW off (`Gen::narrow_scope_covers`).
+fn forin_narrow_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_FORIN_NARROW").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_TYPEOF_OBJECT=0`: rule TYPEOF-OBJECT off (`typeof_local_mask`).
+fn typeof_object_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_TYPEOF_OBJECT").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_NOT_INSTANCE=0`: rule NOT-INSTANCE off (a failed
+/// `instanceof Array` / `instanceof Date` narrows nothing).
+fn not_instance_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_NOT_INSTANCE").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_TYPEOF_CALL=0`: rule TYPEOF-CALL off (`Presence::ObjectOr`
+/// keeps every object, callable or not).
+fn typeof_call_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_TYPEOF_CALL").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_CASE_TYPEOF=0`: rule CASE-TYPEOF off (`Gen::case_narrow`).
+fn case_typeof_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_CASE_TYPEOF").as_deref() != Ok("0"))
+}
+
 /// Rule T6: `typeof x` (x a local read) compared with "string", "number",
-/// "boolean", "symbol" or "undefined" (either order): `x` and the
-/// primitive mask of that type (13.5.3). "object", "function", "bigint":
-/// `None`.
-fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, u16)> {
+/// "boolean", "symbol" or "undefined" (either order): `x` and the primitive mask of
+/// that type (13.5.3), `Presence::TypeIs`.
+/// Rule TYPEOF-OBJECT: "object" (`null`, or an Object without [[Call]]) and
+/// "function" (an Object with [[Call]]): `Presence::ObjectOr`, every object
+/// kept and of the primitives `null` ("object") or none ("function"); every
+/// other primitive type has its own result in the table.
+/// `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off. "symbol" (the mask of
+/// `prim::SYMBOL`) is `TypeIs`; "bigint": `None`.
+fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, Presence)> {
     use crate::model::prim;
     let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
         return None;
@@ -1702,15 +1792,17 @@ fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, u16)> {
     if !matches!(o.as_ref(), Expr::LocalGet(_)) {
         return None;
     }
-    let mask = match s.as_str() {
-        "string" => prim::STR,
-        "number" => prim::NUM,
-        "boolean" => prim::BOOL,
-        "undefined" => prim::UNDEF,
-        "symbol" => prim::SYMBOL,
+    let presence = match s.as_str() {
+        "string" => Presence::TypeIs(prim::STR),
+        "number" => Presence::TypeIs(prim::NUM),
+        "boolean" => Presence::TypeIs(prim::BOOL),
+        "undefined" => Presence::TypeIs(prim::UNDEF),
+        "symbol" => Presence::TypeIs(prim::SYMBOL),
+        "object" if typeof_object_on() => Presence::ObjectOr(prim::NULL),
+        "function" if typeof_object_on() => Presence::ObjectOr(0),
         _ => return None,
     };
-    Some((o.as_ref(), mask))
+    Some((o.as_ref(), presence))
 }
 
 /// A clause body that never completes normally into the next clause: its
@@ -2076,7 +2168,7 @@ impl<'a> Gen<'a> {
     fn narrow_facts_apply(&mut self, fx: &Fx, mut facts: Vec<Implied>, skip: Option<u32>) -> usize {
         // The body being walked (`stmts` runs outside `stmt`'s `cur_fn`).
         let f = fx.f;
-        let local_scope = self.narrow_scope.as_ref().is_some_and(|(sf, _)| *sf == f);
+        let local_scope = self.narrow_scope_covers(f);
         // Without guard ranges (`FactsConfig::no_guard_ranges`) no clip;
         // without guard presence (`FactsConfig::no_guard_presence`) no
         // presence.
@@ -2170,6 +2262,21 @@ impl<'a> Gen<'a> {
                 Implied::Present(_, Presence::TypeIs(mask)) => {
                     self.m.cons(src, Cons::TypeIs { mask, dst: start })
                 }
+                // Rule TYPEOF-OBJECT: the objects, and the primitives of
+                // the mask (`null` under "object").
+                // Rule TYPEOF-CALL: of the objects, those without [[Call]]
+                // ("object", `null` in the mask) or with it ("function").
+                Implied::Present(_, Presence::ObjectOr(mask)) => {
+                    if typeof_call_on() {
+                        let function = mask & crate::model::prim::NULL == 0;
+                        self.m.cons(src, Cons::TypeofObject { function, dst: start });
+                    } else {
+                        self.m.cons(src, Cons::Objects { dst: start });
+                    }
+                    if mask != 0 {
+                        self.m.cons(src, Cons::TypeIs { mask, dst: start });
+                    }
+                }
                 Implied::Present(_, Presence::NotBuffer(shared)) => {
                     self.m.cons(src, Cons::NotBuffer { shared, dst: start });
                     // The global's value (`globalThis.ArrayBuffer`, the
@@ -2214,25 +2321,30 @@ impl<'a> Gen<'a> {
                         },
                     );
                 }
-                Implied::Present(_, Presence::NotError) => {
+                Implied::Present(_, Presence::NotInstance(ns)) => {
                     // The global's value (`globalThis.Error`, the read the
                     // right-hand side makes): any value but the intrinsic
                     // constructor lets every value through. `hook`: what
                     // `GetMethod(Error, @@hasInstance)` may find (13.10.2
                     // step 2); a program-installed one lets every value
-                    // through as well (`Model::not_error_drops`).
+                    // through as well (`Model::not_instance_drops`).
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("instanceof-ctor");
-                    let key = Key::Named(self.m.atom("Error"));
+                    let key = Key::Named(self.m.atom(&format!("{ns:?}")));
                     self.m.cons(global, Cons::Load { key, dst: ctor, region: self.region() });
                     let hook = self.tmp("instanceof-hook");
                     let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
                     self.m.cons(ctor, Cons::Load { key: hk, dst: hook, region: self.region() });
-                    self.m.cons(src, Cons::NotError { hook, dst: start });
+                    self.m.cons(src, Cons::NotInstance { ns, hook, dst: start });
+                    let test = match ns {
+                        BuiltinNs::Array => crate::model::guard::NOT_ARRAY_CTOR,
+                        BuiltinNs::Date => crate::model::guard::NOT_DATE_CTOR,
+                        _ => crate::model::guard::NOT_ERROR_CTOR,
+                    };
                     self.m.cons(
                         ctor,
                         Cons::Guard {
-                            test: crate::model::guard::NOT_ERROR_CTOR,
+                            test,
                             from: src,
                             dst: start,
                         },
@@ -2282,6 +2394,10 @@ impl<'a> Gen<'a> {
     /// by their tests (`j` first, or clause `j - 1` leaves), all `case`
     /// literals of one type (no `default`: 14.12.4 enters it when no test
     /// is equal), narrow as `disc === test_i` true; any other clause none.
+    /// Rule CASE-TYPEOF: `disc` may be `typeof local`; the clauses `j..=i`
+    /// then test one same String, "string", "number", "boolean" or
+    /// "undefined", and narrow as rule T6 (`typeof local === s` true), or
+    /// "object" or "function" (rule TYPEOF-OBJECT).
     pub(crate) fn case_narrow(
         &mut self,
         fx: &Fx,
@@ -2290,7 +2406,10 @@ impl<'a> Gen<'a> {
         i: usize,
         byte_offset: u32,
     ) -> usize {
-        if !matches!(disc, Expr::PropertyGet { .. }) {
+        // Rule CASE-TYPEOF: `switch (typeof local)` (`case_typeof_on`).
+        let by_typeof = case_typeof_on()
+            && matches!(disc, Expr::TypeOf(o) if matches!(o.as_ref(), Expr::LocalGet(_)));
+        if !matches!(disc, Expr::PropertyGet { .. }) && !by_typeof {
             return 0;
         }
         let mut j = i;
@@ -2299,6 +2418,22 @@ impl<'a> Gen<'a> {
         }
         if j > 0 && !case_leaves(&cases[j - 1]) {
             return 0;
+        }
+        // Under CASE-TYPEOF every test of the run is the same String, one of
+        // the `typeof` results rule T6 (or TYPEOF-OBJECT) narrows by: the clause is entered
+        // exactly when `typeof local === s` (14.12.2 CaseClauseIsSelected,
+        // 7.2.15 IsStrictlyEqual of Strings, 13.5.3 typeof table).
+        if by_typeof {
+            let Some(Expr::String(s)) = cases[i].test.as_ref() else {
+                return 0;
+            };
+            let same =
+                |c: &perry_hir::SwitchCase| matches!(&c.test, Some(Expr::String(t)) if t == s);
+            if !cases[j..=i].iter().all(same)
+                || typeof_local_mask(disc, cases[i].test.as_ref().unwrap()).is_none()
+            {
+                return 0;
+            }
         }
         let mut test = None;
         for c in &cases[j..=i] {
@@ -2372,10 +2507,11 @@ impl<'a> Gen<'a> {
         let direct = target == Some(id);
         if !direct
             || mi != fx.module
+            || !self.narrow_scope_covers(fx.f)
             || !self
                 .narrow_scope
                 .as_ref()
-                .is_some_and(|(f, ls)| *f == fx.f && ls.contains(&id))
+                .is_some_and(|(_, ls)| ls.contains(&id))
         {
             return 0;
         }
@@ -2616,12 +2752,12 @@ impl<'a> Gen<'a> {
         if !matches!(s, Stmt::If { .. } | Stmt::Switch { .. }) {
             return 0;
         }
-        let Some((f, scope)) = self.narrow_scope.as_ref() else {
-            return 0;
-        };
-        if *f != fx.f {
+        if !self.narrow_scope_covers(fx.f) {
             return 0;
         }
+        let Some((_, scope)) = self.narrow_scope.as_ref() else {
+            return 0;
+        };
         let mut ids: Vec<u32> = Vec::new();
         stmt_has(s, &mut |e| {
             if let Expr::LocalSet(l, _) = e {

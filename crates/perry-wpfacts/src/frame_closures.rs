@@ -148,6 +148,7 @@ impl Held {
             | RealmOperand::Namespace(_)
             | RealmOperand::Global
             | RealmOperand::Never
+            | RealmOperand::RuntimeError
             | RealmOperand::Clone(RealmCloneOf::Any(_)) => {}
             RealmOperand::Slot(s) | RealmOperand::Spread(s) => self.slot(s),
             // An array literal of the declaration holds its items.

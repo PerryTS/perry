@@ -494,6 +494,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
             | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Unknown
             | RealmOperand::Never => {}
             RealmOperand::Slot(s) | RealmOperand::Clone(RealmCloneOf::Slot(s)) => slot(s, q),

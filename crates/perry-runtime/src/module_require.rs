@@ -870,7 +870,13 @@ extern "C" fn require_thunk(
     }
 }
 
-extern "C" fn resolve_thunk(
+// `require.resolve(request, options)` and `require.resolve.paths(request)`
+// (the closures `make_require` installs) declare what their bodies do
+// (`%RequireResolve%`, `%RequireResolve%.paths`): a string check on the
+// request (`value_to_string`: a non-string throws, no program code runs),
+// then a string, or `null` / a fresh array of strings; a request that
+// does not resolve throws the runtime Error. Neither reads `this`.
+pub(crate) extern "C" fn resolve_thunk(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     request: f64,
@@ -888,7 +894,7 @@ extern "C" fn resolve_thunk(
     }
 }
 
-extern "C" fn resolve_paths_thunk(
+pub(crate) extern "C" fn resolve_paths_thunk(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     request: f64,
@@ -924,7 +930,7 @@ fn make_require(base: f64, main_value: f64) -> f64 {
     let base_handle = scope.root_nanbox_f64(base);
     let main_handle = scope.root_nanbox_f64(main_value);
     let (_, paths_value) = named_closure(
-        crate::fn_info!(resolve_paths_thunk, 1; with_declared(1), with_length(1)),
+        crate::fn_info!(#[realm(realm_decl! { "%RequireResolve%.paths", provider = closure, effects = { stores(fresh); returns(prim(null) | fresh(Array.prototype, elems = [prim(str)])) } })] export crate::module_require::resolve_paths_thunk, 1; with_declared(1), with_length(1)),
         1,
         "paths",
     );
@@ -935,7 +941,7 @@ fn make_require(base: f64, main_value: f64) -> f64 {
         base_handle.get_nanbox_f64(),
     );
     let (_, resolve_value) = named_closure(
-        crate::fn_info!(resolve_thunk, 2; with_declared(2), with_length(2)),
+        crate::fn_info!(#[realm(realm_decl! { "%RequireResolve%", provider = closure, effects = { stores(fresh); returns(prim(str)) } })] export crate::module_require::resolve_thunk, 2; with_declared(2), with_length(2)),
         2,
         "resolve",
     );

@@ -167,7 +167,7 @@ impl Model {
         eprintln!(
             "KS progress pops={} work={} escaped={} nodes={}",
             self.pops,
-            self.work.get(),
+            self.work_total(),
             self.escaped.len(),
             self.nodes.len()
         );

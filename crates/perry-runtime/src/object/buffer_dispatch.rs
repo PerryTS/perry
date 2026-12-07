@@ -822,7 +822,18 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
     // write methods of a zero-length Buffer with a no-op to MEASURE a packet
     // before allocating it; dispatching the native method regardless would
     // write into the empty buffer and throw RangeError [ERR_OUT_OF_RANGE].
-    if crate::buffer::buffer_has_own_prop(addr, method_name) {
+    // The same walk of the bag answers whether the cell owns `constructor` or
+    // a [[Prototype]] link: the cell's half of the species proof that
+    // `slice` / `subarray` below take.
+    let [own_method, own_ctor, own_proto] = crate::buffer::store::bag_holds_each(
+        crate::buffer::store::bag(addr),
+        [
+            method_name.as_bytes(),
+            b"constructor",
+            crate::buffer::store::PROTOTYPE_KEY.as_bytes(),
+        ],
+    );
+    if own_method {
         let own_scope = crate::gc::RuntimeHandleScope::new();
         let own_receiver = own_scope.root_nanbox_f64(buf_f64);
         let own = crate::buffer::buffer_read_own_prop(addr, method_name)
@@ -942,6 +953,17 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
         }
         "inspect" => {
             crate::builtins::js_util_inspect(buf_f64, f64::from_bits(crate::value::TAG_UNDEFINED))
+        }
+        // A `Uint8Array` takes `%TypedArray%.prototype.slice` / `subarray`
+        // (ToIntegerOrInfinity, TypedArraySpeciesCreate); a Node `Buffer`
+        // keeps its own same-brand result below.
+        "slice" | "subarray" if crate::buffer::is_uint8array_buffer(addr) => {
+            super::typed_array_proto_thunks::uint8_slice_method(
+                addr,
+                method_name,
+                args,
+                !own_ctor && !own_proto,
+            )
         }
         "slice" | "subarray" => {
             let scope = crate::gc::RuntimeHandleScope::new();

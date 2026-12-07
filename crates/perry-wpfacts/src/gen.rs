@@ -561,6 +561,9 @@ pub struct Gen<'a> {
     pub cell_locals: crate::pts::FxHashSet<(u32, u32)>,
     /// Literal birth templates by expression (compiler data, `new_lit`).
     pub(crate) lit_births: FxHashMap<usize, (TmplId, Tok)>,
+    /// Rule SYM-ID: the key atom of each `Symbol(desc)` expression
+    /// (`Gen::site_symbol`), by the expression, as `lit_births`.
+    pub(crate) sym_sites: FxHashMap<usize, Atom>,
     /// A defaulted parameter's argument node by (module, local): what the
     /// calls pass, before the default replaces `undefined` (compiler data,
     /// `params_inner`).
@@ -621,6 +624,9 @@ pub struct Gen<'a> {
     pub(crate) local_copies: FxHashMap<(u32, u32), u32>,
     /// Per module: locals written anywhere (`=`, `++`).
     pub(crate) written: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
+    /// ENUM-HEAD: per module, the locals a closure captures (read or
+    /// written) (`Gen::enum_src_held`).
+    pub(crate) closure_captured: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
     /// SKINROOT11: `const v = S[k]` lowered so far: (module, v) -> (k, S,
     /// the function that holds the binding).
     pub(crate) same_key_reads: FxHashMap<(u32, u32), (u32, perry_hir::Expr, FnIdx)>,
@@ -1000,6 +1006,7 @@ impl<'a> Gen<'a> {
             chunk_objects: Vec::new(),
             cell_locals: Default::default(),
             lit_births: FxHashMap::default(),
+            sym_sites: FxHashMap::default(),
             default_args: FxHashMap::default(),
             entry_args: FxHashMap::default(),
             call_lit_arg: None,
@@ -1018,6 +1025,7 @@ impl<'a> Gen<'a> {
             local_copies: FxHashMap::default(),
             for_in_paths: FxHashMap::default(),
             written: FxHashMap::default(),
+            closure_captured: FxHashMap::default(),
             same_key_reads: FxHashMap::default(),
             const_inits: FxHashMap::default(),
             unstable: FxHashMap::default(),
@@ -2586,6 +2594,21 @@ pub fn short_path(p: &str) -> String {
     // name twice, and its readers saw one owner's contract and the other's
     // at the end of every round (opencode: 13 units solved in every round).
     p.to_string()
+}
+
+/// Rule LIT-ACC-KEY (ECMA-262 13.2.5.5 PropertyDefinitionEvaluation, 15.4.4
+/// MethodDefinitionEvaluation of `get [k]() {}` in an object literal:
+/// DefinePropertyOrThrow of the object under ToPropertyKey of `k`): a computed key that names one
+/// property key (a well-known symbol, a constant; `Gen::accessor_key`)
+/// installs the accessor under that key alone, as a class's
+/// `get [k]()` does, not under a key not known (`STAR_KEY`), which every
+/// named [[Get]] of the object and its heirs would run. pino's
+/// `get [Symbol.toStringTag]() { return 'Pino' }` gave
+/// `this[serializersSym]` the String 'Pino'. `PERRY_FACTS_LITACCKEY=0`:
+/// off (every computed literal accessor under `STAR_KEY`, as before).
+pub(crate) fn lit_acc_key_rule() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_LITACCKEY").as_deref() != Ok("0"))
 }
 
 pub(crate) fn push_unique(v: &mut Vec<Atom>, a: Atom) {

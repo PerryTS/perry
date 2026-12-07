@@ -63,14 +63,16 @@ pub use call_effects::dynamic_code::{
 };
 pub(crate) use effects::{internal_atom, DeclaredArm};
 pub(crate) use call_effects::host_events::{
-    host_report_readers, process_worker_event, worker_slot_atom,
+    host_report_readers, is_worker_constructor, process_worker_event, worker_construct,
+    worker_filename, worker_host, worker_options, worker_slot_atom, worker_value_on, WorkerSite,
 };
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
 pub(crate) use call_effects::site_births::json_value;
 pub(crate) use call_effects::site_births::{clone_kinds, clone_site};
 pub(crate) use call_effects::site_births::{
-    buffer_pool, native_new_instance, site_dense_arr_result, site_tmpl_result, slice_births_enabled,
+    buffer_pool, native_new_instance, site_dense_arr_result, site_tmpl_image, site_tmpl_result,
+    slice_births_enabled,
     to_object, to_object_into,
     site_tmpl_born, trap_args_array, trap_descriptor, viewed_buffer,
 };
@@ -186,7 +188,8 @@ pub(crate) use promise_settle::{
 use proto_chain::enumeration::is_site_builtin;
 pub(crate) use proto_chain::enumeration::{
     array_chain, builtin_proto_value, enum_error, enum_free_buffer, enum_free_fn, enum_free_instance,
-    enum_free_link_obj, enum_free_ns, enum_free_proto_ns, enum_free_seed, enum_top_written, enum_top_written_any,
+    enum_free_link_obj, enum_free_ns, enum_free_proto_ns, enum_free_seed, given_chain, enum_top_written,
+    enum_top_written_any,
     global_enumerable_keys, ordinary_box,
 };
 use proto_chain::family_any::any_written;
@@ -206,7 +209,7 @@ pub(crate) use proto_chain::own_props::{
 };
 use proto_chain::seeds::seed_family;
 pub(crate) use proto_chain::seeds::{
-    born_with_function_proto, declared_proto, intrinsic_proto_seeds,
+    born_with_function_proto, declared_proto, intrinsic_proto_seeds, stand_in_proto_value,
 };
 pub use undeclared::{
     builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,

@@ -2030,7 +2030,10 @@ impl Model {
             // ENUM-DEL: a for-in over a Proxy yields what its `ownKeys` and
             // `getOwnPropertyDescriptor` traps give (10.5.11, 10.5.5): any
             // key, the delete under any key above (PXDEL).
-            Cons::DeleteEnum { reason } => self.proxy_apply(
+            // DEL-SYM-WALK: a Symbol-keyed delete of a Proxy is its
+            // [[Delete]] trap (10.5.10, the `Cons::DeleteIdx` beside it):
+            // the forward is the target's delete under any key (PXDEL).
+            Cons::DeleteEnum { reason } | Cons::DeleteSym { reason } => self.proxy_apply(
                 n,
                 &Cons::Hard {
                     kind: Hard::E7Delete,
@@ -2261,6 +2264,7 @@ impl Model {
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
+            | Cons::TypeofObject { .. }
             | Cons::Brand { .. }
             // Rule G1/G2 (`x && x.key`, `x.key === b`): the test reads
             // `x.key` = p.[[Get]](key) (10.5.8, `proxy_get`: the get trap
@@ -2337,7 +2341,7 @@ impl Model {
             | Cons::CallableValues { .. }
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
-            | Cons::NotError { .. }
+            | Cons::NotInstance { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }

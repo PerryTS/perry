@@ -130,7 +130,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::CallableValues { dst }
         | Cons::StackOverride { dst }
         | Cons::NotObjectProto { dst }
-        | Cons::NotError { dst, .. }
+        | Cons::NotInstance { dst, .. }
         | Cons::NotRegExp { dst }
         | Cons::ProtoObjects { dst }
         | Cons::NotNull { dst }
@@ -142,6 +142,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
  | Cons::SpreadForeign { dst, .. }
         | Cons::TypeIs { dst, .. }
         | Cons::Objects { dst }
+        | Cons::TypeofObject { dst, .. }
         | Cons::Brand { dst, .. }
         | Cons::NotUndefined { dst } => Use::To(dst),
         Cons::RetInto { call, .. } | Cons::ArgInto { call, .. } => {
@@ -185,6 +186,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Meta { .. }
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. }
+        | Cons::DeleteSym { .. }
         | Cons::TopIfTop { .. }
         | Cons::OwnTest { .. }
         | Cons::OwnGate { .. }

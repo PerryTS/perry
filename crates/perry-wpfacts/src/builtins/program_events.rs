@@ -2,10 +2,11 @@
 //! (lib/events.js of Node v26.12.1, as perry-runtime runs them:
 //! node_stream_event_emitter.rs and its emit.rs). Every step reads the map
 //! through `Cons::EventsPart` (`events_part::MAP`): the program's own maps
-//! only, never ⊤, which is the runtime-born map an emitter's constructor
-//! sets (`native_parent_ctor_named`) or an escaped value. An EventEmitter
-//! subclass or a native emitter takes no step here: its listeners are the
-//! summary's internal cell (`event_listeners`).
+//! only: never ⊤ (an escaped value), and never the `_events` record
+//! `super()` into EventEmitter gives a subclass instance (rule EE-INIT,
+//! `native_parent_ctor_named`; rule EE-CELL, `Model::ee_init_maps`). An
+//! EventEmitter subclass or a native emitter takes no step here: its
+//! listeners are the summary's internal cell (`event_listeners`).
 //!
 //! Where perry-runtime and Node differ, the facts follow the runtime (each
 //! difference is named at its step).
