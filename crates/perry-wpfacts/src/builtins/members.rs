@@ -329,6 +329,13 @@ pub(super) fn object_proto_methods() -> impl Iterator<Item = &'static str> {
         .map(|(key, _)| *key)
 }
 
+/// `Object.prototype` holds `name` as one of its builtin methods: an own
+/// data property whose value is a builtin function (not `__proto__`'s
+/// accessor, not `constructor`).
+pub(crate) fn object_proto_method(name: &str) -> bool {
+    find(OBJECT, name) == Some(Mem::Fn)
+}
+
 /// `Object.prototype` holds `name` as an intrinsic member.
 pub(crate) fn object_proto_has(name: &str) -> bool {
     find(OBJECT, name).is_some()

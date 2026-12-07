@@ -76,13 +76,12 @@ pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
 /// `o` is any value: a nullish `o` throws after ToPropertyKey, and for any
 /// other `o` ToObject runs no code, so a primitive needs no boxing first.
 ///
-/// `dir` is the site's shape directory load. The probe's own-slot
-/// answer is a leaf (no thread-local, no frame): `this` a heap object, the
-/// key resolved by the atom index, an own slot holding it. That is
-/// `probe_has`'s first answer, and both conversions are inert for such a
-/// `this` and key. Anything else is one call: the presence walk with the
-/// key the leaf resolved, or the complete operation (a nullish `this`
-/// keeps its ToPropertyKey-then-TypeError order there). A host-object
+/// `dir` is the site's shape directory load. The key resolution is a leaf
+/// (no thread-local, no frame): `this` a heap object, the key resolved by
+/// the atom index. The resolved key goes on to [`has_own_keyed`] (the
+/// own-slot answer, then the presence walk), anything else to the complete
+/// operation (a nullish `this` keeps its ToPropertyKey-then-TypeError order
+/// there); both are tail calls, so no path keeps a frame here. A host-object
 /// build asks the host first, so it takes the complete operation at once.
 ///
 /// # Safety
@@ -90,17 +89,28 @@ pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_has_own_in(dir: *const u8, this: f64, key: f64) -> f64 {
     #[cfg(not(feature = "native-host-objects"))]
-    match crate::object::layout_probe::keyed_presence_leaf(dir, this.to_bits(), key.to_bits()) {
-        Ok(()) => return f64::from_bits(crate::value::TAG_TRUE),
-        Err((k, h)) if k != 0 => return has_own_resolved(dir, this, key, k, h),
-        Err(_) => {}
+    if let Some((k, h)) =
+        crate::object::layout_probe::keyed_presence_key(dir, this.to_bits(), key.to_bits())
+    {
+        return has_own_keyed(dir, this, key, k, h);
     }
-    object_prototype_has_own_property(this, key)
+    has_own_complete(this, key)
 }
 
-/// [`js_has_own_in`] past the own-slot answer for a key the leaf resolved
-/// (`k`, hash `h`) on a heap receiver: the own-only presence walk, then
-/// what [`js_object_has_own`] does when the probe cannot answer.
+/// [`js_has_own_in`] for a key the leaf resolved (`k`, hash `h`) on a heap
+/// receiver: an own slot holding it is `probe_has`'s first answer (both
+/// conversions are inert for such a `this` and key), a leaf; anything else
+/// is one tail call, [`has_own_resolved`].
+#[inline(never)]
+unsafe fn has_own_keyed(dir: *const u8, this: f64, key: f64, k: u64, h: u64) -> f64 {
+    if crate::object::layout_probe::keyed_own_slot(dir, this.to_bits(), k) {
+        return f64::from_bits(crate::value::TAG_TRUE);
+    }
+    has_own_resolved(dir, this, key, k, h)
+}
+
+/// [`has_own_keyed`] past the own-slot answer: the own-only presence walk,
+/// then what [`js_object_has_own`] does when the probe cannot answer.
 #[inline(never)]
 unsafe fn has_own_resolved(dir: *const u8, this: f64, key: f64, k: u64, h: u64) -> f64 {
     let payload = (this.to_bits() & crate::value::POINTER_MASK) as usize;
@@ -109,6 +119,13 @@ unsafe fn has_own_resolved(dir: *const u8, this: f64, key: f64, k: u64, h: u64) 
         0 => f64::from_bits(crate::value::TAG_FALSE),
         _ => has_own_unanswered(this, key),
     }
+}
+
+/// [`js_has_own_in`] when the leaf resolved nothing: the complete
+/// `Object.prototype.hasOwnProperty` with `this`.
+#[inline(never)]
+fn has_own_complete(this: f64, key: f64) -> f64 {
+    object_prototype_has_own_property(this, key)
 }
 
 /// `Object.prototype.hasOwnProperty(V)` with `this` (ECMA-262 20.1.3.2):

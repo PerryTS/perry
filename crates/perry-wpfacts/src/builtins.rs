@@ -144,7 +144,7 @@ pub(crate) use namespace_lookup::{
 };
 pub(crate) use namespace_members::natives::{
     declared_present, host_native, host_of, host_written, namespace_native, namespace_owns,
-    native_constructible, native_namespace_call, ns_native,
+    native_constructible, native_namespace_call, ns_native, ns_pure_member,
 };
 use namespace_members::own_loads::namespace_getter_load;
 pub(crate) use namespace_members::own_loads::{

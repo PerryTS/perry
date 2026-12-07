@@ -481,6 +481,9 @@ fn emit_nullish_member_throw(ctx: &mut FnCtx<'_>, recv_box: &str, property: &str
 /// the arguments left to right (13.3.6.1: the member is read before them;
 /// the proof makes it the fixed intrinsic, so the read is unobservable).
 /// No member lookup and no lane test: the proof replaces both.
+/// HASOWN7: X is not evaluated at all when it is a path of pure reads
+/// ([`pure_member_path`]): its value is proven and evaluating it is
+/// unobservable.
 pub(crate) fn try_lower_proven_has_own_call(
     ctx: &mut FnCtx<'_>,
     callee: &perry_hir::Expr,
@@ -499,7 +502,9 @@ pub(crate) fn try_lower_proven_has_own_call(
         return Ok(None);
     }
     crate::facts_consumed::used();
-    crate::expr::lower_expr(ctx, object)?;
+    if !pure_member_path(ctx, object) {
+        crate::expr::lower_expr(ctx, object)?;
+    }
     let mut roots = crate::rooting::open_rooted_group(args.len());
     let mut idxs = Vec::with_capacity(args.len());
     for (i, a) in args.iter().enumerate() {
@@ -530,6 +535,28 @@ pub(crate) fn try_lower_proven_has_own_call(
     );
     roots.release(ctx);
     Ok(Some(r))
+}
+
+/// HASOWN7: `e` is a chain of named reads over the global object
+/// (`GlobalGet(0)`: `Object.prototype.hasOwnProperty`), each a pure read
+/// (`ElisionFacts::pure_reads`: an own data property no store reaches, so
+/// no getter or Proxy trap runs and nothing throws). Evaluating it has no
+/// effect.
+fn pure_member_path(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
+    let perry_hir::Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = e
+    else {
+        return false;
+    };
+    ctx.wpfacts
+        .pure_reads
+        .contains(&(*byte_offset, property.clone()))
+        && (matches!(object.as_ref(), perry_hir::Expr::GlobalGet(0))
+            || pure_member_path(ctx, object))
 }
 
 /// `f.call(a0, a1, ..)` where the value read, V, is `Function.prototype.call`'s

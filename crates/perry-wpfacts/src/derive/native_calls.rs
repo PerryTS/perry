@@ -134,6 +134,25 @@ pub fn has_own_calls_of(pf: &crate::ProgramFacts, module: usize) -> BTreeSet<u32
     out
 }
 
+/// HASOWN7: the pure named reads of `module`, by (source offset, key):
+/// every record at the site is a read ([`crate::SiteFacts::pure_read`])
+/// whose evaluation runs no code and completes normally. Codegen may leave
+/// out a read whose value it does not use.
+pub fn pure_reads_of(pf: &crate::ProgramFacts, module: usize) -> BTreeSet<(u32, String)> {
+    let mut out = BTreeSet::new();
+    let mut refused = BTreeSet::new();
+    for s in pf.sites.iter().filter(|s| s.module as usize == module) {
+        let site = (s.byte_offset, s.key.clone());
+        if s.pure_read {
+            out.insert(site);
+        } else {
+            refused.insert(site);
+        }
+    }
+    out.retain(|site| !refused.contains(site));
+    out
+}
+
 /// The driver's proven URL attribute reads of `module`, by (source offset,
 /// key): named reads (not a call, not a compound's GetValue) whose verdict is
 /// `Verdict::NativeMember` over the declared family `URL.prototype`: every

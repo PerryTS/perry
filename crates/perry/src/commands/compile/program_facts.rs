@@ -821,6 +821,7 @@ fn elision_for(
         out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module);
         // OHOP: the `o.hasOwnProperty(k)` sites proven to call the intrinsic.
         out.has_own_methods = perry_wpfacts::has_own_methods_of(pf, module);
+        out.pure_reads = perry_wpfacts::pure_reads_of(pf, module);
         debug_assert!(
             pf.sites
                 .iter()

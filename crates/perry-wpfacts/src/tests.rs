@@ -347,6 +347,7 @@ mod proxy_get_key_instance;
 mod proxy_late_site;
 mod px1;
 mod pxtrap;
+mod pure_reads;
 mod quiet_sites;
 mod quiet_strings;
 mod r6defprop;
