@@ -716,18 +716,23 @@ unsafe fn keys_of_record(
 ) -> Option<(*mut ArrayHeader, u64)> {
     use crate::object::key_attrs as ka;
     use crate::object::shapes::shapes_store::{EF_KEYS, EF_PLAIN, EF_SLOTS};
+    // The receiver's table, read once (DYNKEYS R2): a table orders the
+    // receiver, so the layout-only copies below are skipped.
+    let t = table_of_object(obj);
     // DYNP2 R5: an `EF_PLAIN` record without a table: the result is
     // `K0[0..n]` verbatim, one young birth and one block copy; a positional
     // record that is not plain: `K0` filtered by the positional keep rule.
-    let facts = record.enum_facts();
-    if facts & EF_PLAIN == EF_PLAIN {
-        if let Some(done) = keys_of_plain_record(obj, record) {
+    if t.is_null() {
+        let facts = record.enum_facts();
+        if facts & EF_PLAIN == EF_PLAIN {
+            if let Some(done) = keys_of_plain_record(obj, record) {
+                return Some(done);
+            }
+        } else if facts & (EF_KEYS | EF_SLOTS) == EF_KEYS | EF_SLOTS
+            && let Some(done) = keys_of_positional_record(obj, record, facts)
+        {
             return Some(done);
         }
-    } else if facts & (EF_KEYS | EF_SLOTS) == EF_KEYS | EF_SLOTS
-        && let Some(done) = keys_of_positional_record(obj, record, facts)
-    {
-        return Some(done);
     }
     if !matches!(
         record.object_kind(),
@@ -736,7 +741,6 @@ unsafe fn keys_of_record(
     ) {
         return None;
     }
-    let t = table_of_object(obj);
     // A table's name facts are its keys' (tested while copying); a layout's
     // are its record's birth facts.
     let (summary, bits) = if t.is_null() {
@@ -767,22 +771,23 @@ unsafe fn keys_of_record(
     }
     let holes = crate::object::key_view::summary_may_have_holes(summary);
     let non_enumerable = summary & ka::SUMMARY_NON_ENUMERABLE != 0;
+    // A table whose key column is its own enumerable keys verbatim past its
+    // keyless prefix ([`copy_table_keys_verbatim`]): the result is born at
+    // the key count (DYNKEYS R2), not the table's length.
+    if !t.is_null()
+        && !holes
+        && !non_enumerable
+        && (*t).summary & ka::TABLE_KEY_HIDDEN == 0
+        && (*t).deleted == 0
+        && let Some(done) = copy_table_keys_verbatim(t)
+    {
+        return Some(done);
+    }
     // A young birth that cannot collect (`arena_alloc_gc_no_collect`): nothing
     // has moved, so the receiver, its key list and its table read above are
     // current, and the young result needs no barrier.
     let out = crate::array::js_array_try_alloc_tag_scanned_unfilled(count);
     if !out.is_null() {
-        // A table whose key column is its own enumerable keys verbatim past
-        // its keyless prefix ([`copy_table_keys_verbatim`]) is copied as one
-        // block, out of line: the layout copy below keeps its own shape.
-        if !t.is_null()
-            && !holes
-            && !non_enumerable
-            && (*t).summary & ka::TABLE_KEY_HIDDEN == 0
-            && (*t).deleted == 0
-        {
-            return Some((out, copy_table_keys_verbatim(t, out, count)));
-        }
         // A table's entry words are read only for attributed keys.
         let keys = if !t.is_null() {
             if holes || non_enumerable {
@@ -848,7 +853,8 @@ unsafe fn keys_of_plain_record(
     obj: *const ObjectHeader,
     record: crate::object::shapes::ShapeRecordRef,
 ) -> Option<(*mut ArrayHeader, u64)> {
-    if !table_of_object(obj).is_null() || class_refuses_keys(obj) {
+    debug_assert!(table_of_object(obj).is_null());
+    if class_refuses_keys(obj) {
         return None;
     }
     let n = record.logical_key_count();
@@ -894,10 +900,8 @@ unsafe fn keys_of_positional_record(
     facts: u8,
 ) -> Option<(*mut ArrayHeader, u64)> {
     use crate::object::shapes::shapes_store::EF_ALL_ENUM;
-    if !table_of_object(obj).is_null()
-        || ((*obj).class_id != 0 && facts & EF_ALL_ENUM == 0)
-        || class_refuses_keys(obj)
-    {
+    debug_assert!(table_of_object(obj).is_null());
+    if ((*obj).class_id != 0 && facts & EF_ALL_ENUM == 0) || class_refuses_keys(obj) {
         return None;
     }
     let n = record.logical_key_count();
@@ -978,45 +982,49 @@ unsafe fn copy_key_is_shared(key: u64) -> bool {
         || (*((key & crate::value::POINTER_MASK) as *const crate::StringHeader)).refcount != 1
 }
 
-/// The own enumerable keys of the table `t` into the young unfilled result
-/// `out` ([`crate::array::js_array_try_alloc_tag_scanned_unfilled`], capacity
-/// `count`) when its key column is them verbatim past the keyless prefix: no
-/// entry was written but by the plain append (no `TABLE_KEY_HIDDEN`: string
-/// atoms with plain names), none was tombstoned (`deleted == 0`) and no entry
-/// is attributed (the caller's `!holes && !non_enumerable`). The prefix
-/// `[0, fixed_prefix)` holds keyless holes and is the fact's base, as the
-/// per-key loop of [`copy_own_keys`] counts it; `keys[fixed_prefix..length)`
-/// is one block of shared key words (P1: table keys are property atoms).
-/// Out of line so the layout copy keeps its shape. Returns the loop fact.
+/// The own enumerable keys of the table `t` when its key column is them
+/// verbatim past the keyless prefix: no entry was written but by the plain
+/// append (no `TABLE_KEY_HIDDEN`: string atoms with plain names), none was
+/// tombstoned (`deleted == 0`) and no entry is attributed (the caller's
+/// `!holes && !non_enumerable`). The prefix `[0, fixed_prefix)` holds keyless
+/// holes and is the fact's base, as the per-key loop of [`copy_own_keys`]
+/// counts it; `keys[fixed_prefix..length)` is one block of shared key words
+/// (P1: table keys are property atoms), copied into a young birth of exactly
+/// that many keys that cannot collect (DYNKEYS R2). Returns the result and
+/// its loop fact; `None` when the birth is refused (the caller's collecting
+/// path re-reads the table).
 ///
 /// # Safety
-/// `t` is the current table of a live object; `out` is as above.
-#[inline(never)]
+/// `t` is the current table of a live object.
+#[inline(always)]
 unsafe fn copy_table_keys_verbatim(
     t: *mut crate::object::overflow::Table,
-    out: *mut ArrayHeader,
-    count: u32,
-) -> u64 {
-    let source = crate::object::overflow::keys_ptr(t) as *const u64;
-    let available = ((*t).length as usize).min(count as usize);
-    let lead = ((*t).fixed_prefix as usize).min(available);
-    debug_assert!((0..lead).all(|i| *source.add(i) == crate::value::TAG_HOLE));
-    debug_assert!((lead..available).all(|i| {
+) -> Option<(*mut ArrayHeader, u64)> {
+    let length = (*t).length;
+    let lead = (*t).fixed_prefix.min(length);
+    let n = length - lead;
+    let out = crate::array::js_array_try_alloc_tag_scanned_unfilled(n);
+    if out.is_null() {
+        return None;
+    }
+    let source = (crate::object::overflow::keys_ptr(t) as *const u64).add(lead as usize);
+    debug_assert!(
+        (0..lead as usize).all(|i| *source.sub(lead as usize).add(i) == crate::value::TAG_HOLE)
+    );
+    debug_assert!((0..n as usize).all(|i| {
         JSValue::from_bits(*source.add(i)).is_any_string() && copy_key_is_shared(*source.add(i))
     }));
-    let dest = crate::array::array_elements_ptr(out) as *mut u64;
-    let written = available - lead;
     // GC_STORE_AUDIT(INIT): the fresh young tag-scanned result before its
     // length is published; no barrier.
-    std::ptr::copy_nonoverlapping(source.add(lead), dest, written);
-    (*out).length = written as u32;
-    crate::array::fill_capacity_with_holes_from(out, written as u32);
-    let n = written as u64;
-    if n == 0 || n >= FACT_N_LIMIT {
+    std::ptr::copy_nonoverlapping(source, crate::array::array_elements_ptr(out), n as usize);
+    (*out).length = n;
+    crate::array::fill_capacity_with_holes_from(out, n);
+    let fact = if n == 0 || u64::from(n) >= FACT_N_LIMIT {
         0
     } else {
-        FACT_TABLE | (n << 32) | lead as u64
-    }
+        FACT_TABLE | (u64::from(n) << 32) | u64::from(lead)
+    };
+    Some((out, fact))
 }
 
 #[inline(always)]
