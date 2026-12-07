@@ -516,6 +516,7 @@ pub fn map_cons(
             enum_subject,
         },
         DeleteEnum { reason } => DeleteEnum { reason },
+        DeleteSym { reason } => DeleteSym { reason },
         DeleteEnumWhen { t, key, reason } => DeleteEnumWhen { t, key, reason },
         StoreKeyed {
             o,

@@ -184,6 +184,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Meta { .. }
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. }
+        | Cons::DeleteSym { .. }
         | Cons::TopIfTop { .. }
         | Cons::OwnTest { .. }
         | Cons::OwnGate { .. }

@@ -1983,7 +1983,10 @@ impl Model {
             // ENUM-DEL: a for-in over a Proxy yields what its `ownKeys` and
             // `getOwnPropertyDescriptor` traps give (10.5.11, 10.5.5): any
             // key, the delete under any key above (PXDEL).
-            Cons::DeleteEnum { reason } => self.proxy_apply(
+            // DEL-SYM-WALK: a Symbol-keyed delete of a Proxy is its
+            // [[Delete]] trap (10.5.10, the `Cons::DeleteIdx` beside it):
+            // the forward is the target's delete under any key (PXDEL).
+            Cons::DeleteEnum { reason } | Cons::DeleteSym { reason } => self.proxy_apply(
                 n,
                 &Cons::Hard {
                     kind: Hard::E7Delete,

@@ -990,6 +990,16 @@ pub enum Cons {
     /// lists (`Cons::DeleteEnumWhen`) makes it the E7 delete under any key.
     /// Any other object: E7 under any key, as `Cons::Hard`.
     DeleteEnum { reason: u32 },
+    /// DEL-SYM-WALK: on `o` of `delete o[k]` whose key `k` holds Symbols
+    /// only (`Model::delete_keyed`). ToPropertyKey of a Symbol is that
+    /// Symbol (ECMA-262 7.1.19), and OrdinaryDelete (10.1.10) removes only
+    /// the own property it names: a Symbol-keyed one. A for-in walk
+    /// (14.7.5.9 EnumerateObjectProperties) and `Object.keys` (20.1.2.18,
+    /// 7.3.23 EnumerableOwnProperties) yield String keys only, so the
+    /// delete takes no key such a walk gives: each object of `o` is E7
+    /// HARD under any Symbol key, as `Cons::Hard`, but keeps its enumerable
+    /// reads (`Model::enum_kept`).
+    DeleteSym { reason: u32 },
     /// ENUM-DEL: on a node of global object `t` whose value means the
     /// program wrote a key there: once it holds a value, the for-in delete
     /// of `t` deletes that key. `key: Some(a)`: the field of `a` (a store or
@@ -1550,6 +1560,7 @@ impl Cons {
             Cons::DefineKeyed { .. } => "definekeyed",
             Cons::DeleteKeyed { .. } => "deletekeyed",
             Cons::DeleteEnum { .. } => "deleteenum",
+            Cons::DeleteSym { .. } => "deletesym",
             Cons::DeleteEnumWhen { .. } => "deleteenumwhen",
             Cons::DefineAnyKey { .. } => "defineanykey",
             Cons::StoreKeyed { .. } => "storekeyed",
@@ -1772,6 +1783,7 @@ impl Cons {
             | Cons::IdxMCall { .. }
             | Cons::ForInKeys { .. }
             | Cons::DeleteEnum { .. }
+            | Cons::DeleteSym { .. }
             | Cons::ThisTo { .. }
             | Cons::CallArgs { .. }
             | Cons::Spread { .. }

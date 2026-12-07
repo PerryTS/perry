@@ -76,6 +76,11 @@ impl Model {
                     }
                 }
             }
+            Cons::DeleteSym { reason } => {
+                for &t in toks {
+                    self.mark_hard_walk(t, Hard::E7Delete, reason, true, false);
+                }
+            }
             Cons::DeleteEnumWhen { t, key, reason } => {
                 if !toks.is_empty() || prim != 0 {
                     match key {
