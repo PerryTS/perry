@@ -179,9 +179,10 @@ fn registration_makes_the_events_map() {
 }
 
 /// Control: an EventEmitter subclass and a native emitter keep their
-/// runtime-born `_events` (⊤): no step of this file runs there and no ⊤ is
-/// made past the constructor's bookkeeping seed (as on main); once,
-/// listeners, rawListeners, listenerCount, removeListener and emit all run.
+/// own `_events`: no step of this file runs there and no ⊤ is made (the
+/// declared `EventEmitter` initializer builds the instance, so there is no
+/// runtime-born bookkeeping seed); once, listeners, rawListeners,
+/// listenerCount, removeListener and emit all run.
 #[test]
 fn runtime_born_events_take_no_step() {
     let src = format!(
@@ -200,8 +201,5 @@ fn runtime_born_events_take_no_step() {
     let v = &field(tmpl(&pf, "R"), "v").kind;
     assert!(!v.top && v.prims == crate::model::prim::NUM, "{}", v.desc());
     let stops = stop_blocks(&src);
-    assert!(
-        stops.len() == 1 && stops[0].contains("rule:    EventEmitter bookkeeping field"),
-        "{stops:#?}"
-    );
+    assert!(stops.is_empty(), "{stops:#?}");
 }

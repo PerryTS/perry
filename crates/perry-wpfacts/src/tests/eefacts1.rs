@@ -132,10 +132,10 @@ fn absent_event_takes_the_listener() {
 }
 
 /// Control: an EventEmitter subclass and a native emitter keep their
-/// runtime-born `_events` (⊤): no step runs there and no ⊤ is made past
-/// the constructor's bookkeeping seed (the first ⊤, as on main); the
-/// listener still gets the emitted Number and a program Array beside them
-/// keeps its folded length.
+/// own `_events`: no step of this file runs there, and no ⊤ is made (the
+/// declared `EventEmitter` initializer builds the instance, so there is no
+/// runtime-born bookkeeping seed); the listener still gets the emitted
+/// Number and a program Array beside them keeps its folded length.
 #[test]
 fn runtime_born_events_take_no_step() {
     let src = format!(
@@ -153,8 +153,5 @@ fn runtime_born_events_take_no_step() {
     let v = &field(tmpl(&pf, "R"), "v").kind;
     assert!(!v.top && v.prims == crate::model::prim::NUM, "{}", v.desc());
     let stops = stop_blocks(&src);
-    assert!(
-        stops.len() == 1 && stops[0].contains("rule:    EventEmitter bookkeeping field"),
-        "{stops:#?}"
-    );
+    assert!(stops.is_empty(), "{stops:#?}");
 }
