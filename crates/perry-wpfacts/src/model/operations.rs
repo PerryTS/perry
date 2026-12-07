@@ -801,6 +801,19 @@ impl Model {
         n
     }
 
+    /// R-LAZY-DST: the program-wide constant source that holds nothing, the
+    /// node of a result no value can reach (a declared accessor whose
+    /// declaration neither returns nor names `result`): it takes no
+    /// in-edge, as every `const_src` node (the checked builds assert it).
+    pub fn no_value(&mut self) -> NodeId {
+        if let Some(n) = self.no_value {
+            return n;
+        }
+        let n = self.const_src("no-value", |_, _| {});
+        self.no_value = Some(n);
+        n
+    }
+
     /// A constant source node holding what `fill` adds: outside every
     /// native run's NATIVE-SITE sharing, and (as `STRLIT`) owned by no
     /// summary packet.

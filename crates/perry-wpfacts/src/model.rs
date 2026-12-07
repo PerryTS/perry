@@ -2493,6 +2493,16 @@ pub struct Model {
     /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
     /// model's constant operand is a new node at every run again.
     pub constsrc_off: bool,
+    /// Negative control (`PERRY_FACTS_LAZYDST=0`, or
+    /// `PERRY_FACTS_SABOTAGE=lazydst`): rule R-LAZY-DST off, a helper
+    /// destination node (a run's unpassed `returned(N)`, a walk's raise
+    /// relay, a holder set's stop node, a chain store's value and throw
+    /// nodes) is made up front again, whether or not a value ever reaches
+    /// it.
+    pub lazydst_off: bool,
+    /// R-LAZY-DST: the one program-wide constant source that holds no
+    /// value (`Model::no_value`), made at first use.
+    pub no_value: Option<NodeId>,
     /// R-CONST-SRC: one source node per primitive kind mask a builtin
     /// model's operand denotes (`Model::prim_src`), as `str_literals` is
     /// per string literal.
@@ -2762,10 +2772,11 @@ pub struct Model {
     /// (holder, receiver): `holder`'s closure has `Cons::ChainRecv { origin: receiver }`.
     pub chain_recv_done: crate::pts::FxHashSet<(Tok, Tok)>,
     /// Rule PXCHAIN: (receiver, object, key) of an ordinary [[Set]]: its value and
-    /// throw nodes (`Model::chain_set_rule`); the stores (source, region)
-    /// that wait for a Proxy on the chain, by value node.
+    /// throw nodes (`Model::chain_set_rule`; `NO_NODE` until a Proxy is met,
+    /// rule R-LAZY-DST); the stores (source, region) that wait for a Proxy
+    /// on the chain, by (receiver, object, key).
     pub chain_set_nodes: crate::pts::FxHashMap<(Tok, Tok, Key), (NodeId, NodeId)>,
-    pub chain_set_pending: crate::pts::FxHashMap<NodeId, Vec<(NodeId, NodeId)>>,
+    pub chain_set_pending: crate::pts::FxHashMap<(Tok, Tok, Key), Vec<(NodeId, NodeId)>>,
     /// `CallThis` split (see `Model::bind_via`): `ThisTo` per (method node,
     /// receiver), the callee relay per call, the edges into it, and the
     /// (call, receiver) pairs bound through each method node.

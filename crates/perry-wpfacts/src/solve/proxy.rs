@@ -1246,33 +1246,48 @@ impl Model {
         if t == TOP {
             return;
         }
-        let (v, throw) = match self.chain_set_nodes.get(&(origin, t, key)) {
-            Some(&x) => x,
-            None => {
-                let v = self.node_l("chain-set-value");
-                let throw = self.node_l("chain-set-throw");
-                self.chain_set_nodes.insert((origin, t, key), (v, throw));
-                self.chain_set_pending.insert(v, Vec::new());
-                let cp = self.cp(t);
-                self.cons(
-                    cp,
-                    Cons::ChainSet {
-                        origin,
-                        key,
-                        src: v,
-                        region: throw,
-                    },
-                );
-                (v, throw)
-            }
-        };
-        match self.chain_set_pending.get_mut(&v) {
+        let k = (origin, t, key);
+        if !self.chain_set_nodes.contains_key(&k) {
+            // Rule R-LAZY-DST: the value and throw nodes are made when the
+            // first Proxy is met (`chain_set_made`); until then nothing
+            // reaches them. `lazydst_off`: made now.
+            let made = match self.lazydst_off {
+                true => (self.node_l("chain-set-value"), self.node_l("chain-set-throw")),
+                false => (NO_NODE, NO_NODE),
+            };
+            self.chain_set_nodes.insert(k, made);
+            self.chain_set_pending.insert(k, Vec::new());
+            let cp = self.cp(t);
+            self.cons(cp, Cons::ChainSet { origin, key, of: t });
+        }
+        match self.chain_set_pending.get_mut(&k) {
             Some(w) => w.push((src, region)),
             None => {
+                let (v, throw) = self.chain_set_nodes[&k];
                 self.edge(src, v);
                 self.edge(throw, region);
             }
         }
+    }
+
+    /// Rule PXCHAIN: a Proxy is met on the chain of a store of `origin`
+    /// into `t` under `key`: its value and throw nodes, made now if they
+    /// were not (rule R-LAZY-DST), with the stores that waited flowing in.
+    fn chain_set_made(&mut self, origin: Tok, t: Tok, key: Key) -> (NodeId, NodeId) {
+        let k = (origin, t, key);
+        let (mut v, mut throw) = self.chain_set_nodes[&k];
+        if v == NO_NODE {
+            v = self.node_l("chain-set-value");
+            throw = self.node_l("chain-set-throw");
+            self.chain_set_nodes.insert(k, (v, throw));
+        }
+        if let Some(w) = self.chain_set_pending.remove(&k) {
+            for (s, r) in w {
+                self.edge(s, v);
+                self.edge(throw, r);
+            }
+        }
+        (v, throw)
     }
 
     /// Rule PXCHAIN: `t` is a receiver whose chain operations may reach a
@@ -2130,18 +2145,8 @@ impl Model {
             } => self.proxy_chain_get(p, key, dst, of, builtin),
             Cons::Chain { origin, key, act } => self.proxy_chain_walk(p, origin, key, act),
             Cons::PlainKey { origin, act } => self.proxy_chain_plain(p, origin, act),
-            Cons::ChainSet {
-                origin,
-                key,
-                src,
-                region,
-            } => {
-                if let Some(w) = self.chain_set_pending.remove(&src) {
-                    for (s, r) in w {
-                        self.edge(s, src);
-                        self.edge(region, r);
-                    }
-                }
+            Cons::ChainSet { origin, key, of } => {
+                let (src, region) = self.chain_set_made(origin, of, key);
                 self.proxy_chain_set(p, origin, key, src, region);
             }
             Cons::ChainRecv { origin } => {
