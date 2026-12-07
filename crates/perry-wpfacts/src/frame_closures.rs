@@ -559,22 +559,22 @@ impl Judge<'_, '_> {
         else {
             return Some("heap:not-a-literal".into());
         };
-        let why = if suspends {
-            "creator-suspends"
+        let verdict = if suspends {
+            "heap:creator-suspends"
         } else if *is_async {
-            "async-literal"
+            "heap:async-literal"
         } else if *is_generator {
-            "generator-literal"
+            "heap:generator-literal"
         } else if params.iter().any(|p| p.arguments_object.is_some()) {
-            "arguments"
+            "heap:arguments"
         } else if !mutable_captures.is_empty() {
-            "box-capture"
+            "heap:box-capture"
         } else if captures.len() > MAX_CAPTURES {
-            "captures>8"
+            "heap:captures>8"
         } else {
             return None;
         };
-        Some(format!("heap:{why}"))
+        Some(verdict.into())
     }
 
     fn push(&mut self, func_id: u32, verdict: String, targets: String) {

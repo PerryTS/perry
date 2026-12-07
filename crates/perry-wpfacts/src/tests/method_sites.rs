@@ -171,6 +171,13 @@ new H().run();
         l[0].clone()
     }
 
+    /// The `name=` field of a dump line (its value up to the next space).
+    fn field<'a>(l: &'a str, name: &str) -> &'a str {
+        let at = format!(" {name}=");
+        let start = l.find(&at).unwrap_or_else(|| panic!("no {name} in {l}")) + at.len();
+        l[start..].split(' ').next().unwrap_or("")
+    }
+
     /// An Array the program bore, with no own key of the name and no
     /// prototype write: the folded node by its local, the folded node by its
     /// receiver read, the unfolded call by its callee, `Expr::ArrayPop`.
@@ -184,7 +191,7 @@ new H().run();
             ("pop", "site=local:"),
         ] {
             let l = line(&pf, key);
-            assert!(l.contains(site) && l.ends_with(" array_member=1"), "{l}");
+            assert!(l.contains(site) && field(&l, "array_member") == "1", "{l}");
         }
     }
 
@@ -194,12 +201,12 @@ new H().run();
     fn an_unproven_receiver_is_no_member_site() {
         let pf = solve(None);
         for (key, why) in [
-            ("lastIndexOf", "array_member=0(member:own-or-undescribed)"),
-            ("includes", "array_member=0(receiver:not-array)"),
-            ("join", "array_member=0(receiver:primitive)"),
+            ("lastIndexOf", "0(member:own-or-undescribed)"),
+            ("includes", "0(receiver:not-array)"),
+            ("join", "0(receiver:primitive)"),
         ] {
             let l = line(&pf, key);
-            assert!(l.ends_with(why), "{l}");
+            assert_eq!(field(&l, "array_member"), why, "{l}");
         }
         let exported = &pf.bindings_for("t.ts").expect("bindings").method_sites;
         for key in ["lastIndexOf", "includes", "join"] {
@@ -217,7 +224,7 @@ new H().run();
         let pf = solve(Some("arraysite"));
         for key in ["lastIndexOf", "includes", "join"] {
             let l = line(&pf, key);
-            assert!(l.ends_with(" array_member=1"), "{l}");
+            assert_eq!(field(&l, "array_member"), "1", "{l}");
         }
     }
 }
