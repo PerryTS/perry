@@ -651,6 +651,7 @@ mod registration;
 use registration::binding_symbol_keys;
 use registration::declared_kind;
 pub(crate) use registration::layout_word_for_birth;
+pub(crate) use registration::layout_word_if_installed;
 
 /// Runtime layouts this agent installed (test builds).
 #[cfg(test)]
@@ -877,27 +878,34 @@ unsafe fn finish_layout_object(
 /// `obj` is a freshly allocated, unpublished `GC_TYPE_OBJECT` born on `d`.
 unsafe fn mark_layout_object_facts(obj: *mut ObjectHeader, d: &PerryLayoutDesc) {
     let gc = crate::gc::header_from_trusted_user_ptr(obj.cast()).cast_mut();
-    match declared_kind(d.kind) {
-        Some(super::shapes::ShapeObjectKind::OrdinaryUnmarked) => {}
-        Some(super::shapes::ShapeObjectKind::CallableOrdinary) => {
-            (*gc)._reserved |= crate::gc::GC_OBJECT_CALLABLE;
+    (*gc)._reserved |= layout_birth_facts(d);
+}
+
+/// The `GcHeader._reserved` facts a birth on `d` carries, a function of the
+/// descriptor alone: the plain-ordinary premark (or the callable bit) by
+/// kind, the descriptor bit when a declared key is not a default data
+/// property or the layout has integrity, and the integrity bits.
+///
+/// # Safety
+/// `d.keys` holds `d.key_count` keys.
+pub(crate) unsafe fn layout_birth_facts(d: &PerryLayoutDesc) -> u16 {
+    let mut facts = match declared_kind(d.kind) {
+        Some(super::shapes::ShapeObjectKind::OrdinaryUnmarked) => 0,
+        Some(super::shapes::ShapeObjectKind::CallableOrdinary) => crate::gc::GC_OBJECT_CALLABLE,
+        _ if d.kind == super::shapes::ShapeObjectKind::Class.code() as u8 => {
+            crate::gc::OBJ_FLAG_PLAIN_ORDINARY | crate::gc::GC_OBJECT_CALLABLE
         }
-        _ => {
-            super::shapes::store_kind::premark_plain_ordinary(obj);
-            if d.kind == super::shapes::ShapeObjectKind::Class.code() as u8 {
-                (*gc)._reserved |= crate::gc::GC_OBJECT_CALLABLE;
-            }
-        }
-    }
+        _ => crate::gc::OBJ_FLAG_PLAIN_ORDINARY,
+    };
     if d.integrity != 0
         || (d.key_count != 0
             && std::slice::from_raw_parts(d.keys, d.key_count as usize)
                 .iter()
                 .any(|key| key.attrs & LAYOUT_KEY_LATE == 0 && key.attrs != 0))
     {
-        (*gc)._reserved |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
+        facts |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
     }
-    (*gc)._reserved |= d.integrity as u16;
+    facts | d.integrity as u16
 }
 
 /// An object of `new F` born on instance layout `d`'s keys, every slot the

@@ -450,6 +450,124 @@ fn arguments_object_alloc(
     restricted_callee: bool,
     mapped_count: u32,
 ) -> *mut ObjectHeader {
+    // R-ARGS-BIRTH: the call's own plain dense bundle, born young, is stores only.
+    if let Some(obj) = unsafe { arguments_birth_from_bundle(raw_args, callee, restricted_callee) } {
+        return obj;
+    }
+    arguments_object_alloc_general(raw_args, callee, restricted_callee, mapped_count)
+}
+
+/// R-ARGS-BIRTH, the input half: `raw_args` is an honest pointer to a plain
+/// dense Array (its header read once, as every honest value read does), so
+/// its first `length` element words are the values and no read can run code.
+/// An arguments object passed in is no Array (`GC_TYPE_OBJECT`) and takes the
+/// general path, as does every other input. Never collects.
+///
+/// # Safety
+/// `raw_args` is the synthetic parameter's value at body entry.
+#[inline(always)]
+pub(super) unsafe fn arguments_birth_from_bundle(
+    raw_args: f64,
+    callee: f64,
+    restricted_callee: bool,
+) -> Option<*mut ObjectHeader> {
+    let header = crate::value::addr_class::pointer_value_header(raw_args.to_bits())?;
+    let arr = (raw_args.to_bits() & crate::value::POINTER_MASK) as *const ArrayHeader;
+    let len = plain_dense_elements_of(arr, header)?;
+    arguments_birth_young(
+        len,
+        callee,
+        restricted_callee,
+        crate::array::array_elements_ptr(arr) as *const u64,
+    )
+}
+
+/// R-ARGS-BIRTH: an arguments object of `len` elements on the young bump arm
+/// is fixed by its kind's descriptor (header image and `_reserved` facts, the
+/// constant birth word, the three named slots); only `length`, `callee` and
+/// the element words vary. Nothing collects between the bump and the last
+/// store, so no value needs a handle and the newborn is young (no old-gen
+/// carrier, no remembered-set rebuild). `None` where any precondition the
+/// general birth would establish is missing: the realm intrinsics a newborn
+/// names are not built, the kind's layout is not installed in this agent
+/// yet, or the bump arm refuses.
+///
+/// # Safety
+/// `elements` points at `len` plain value words that stay valid while
+/// nothing collects.
+#[inline(always)]
+unsafe fn arguments_birth_young(
+    len: u32,
+    callee: f64,
+    restricted_callee: bool,
+    elements: *const u64,
+) -> Option<*mut ObjectHeader> {
+    // Far below the bump arm's size cap: the image's size word cannot wrap.
+    if len > 1024 {
+        return None;
+    }
+    let values = crate::array::realm_array_values_addr();
+    let callee_bits = if restricted_callee {
+        crate::array::realm_restricted_callee_pair_addr() as u64
+    } else {
+        callee.to_bits()
+    };
+    if values == 0 || callee_bits == 0 {
+        return None;
+    }
+    let desc = arguments_desc(restricted_callee);
+    let word = crate::object::layout_desc::layout_word_if_installed(desc)?;
+    let slots = 3 + len;
+    let mut image = std::mem::transmute::<u64, crate::gc::GcHeader>(
+        crate::object::layout_desc::layout_gc_header_word(slots),
+    );
+    image._reserved =
+        crate::object::layout_desc::layout_birth_facts(&*desc) | crate::gc::OBJ_FLAG_ARGUMENTS;
+    let image = std::mem::transmute::<crate::gc::GcHeader, u64>(image);
+    let obj = crate::arena::try_bump_young_object(image).cast::<ObjectHeader>();
+    if obj.is_null() {
+        return None;
+    }
+    // GC_STORE_AUDIT(INIT): unpublished young newborn; every slot is written
+    // below and nothing can collect until the return.
+    std::ptr::write(
+        obj,
+        ObjectHeader {
+            class_id: (*desc).class_id,
+            parent_class_id: word,
+            meta: std::ptr::null_mut(),
+            #[cfg(target_pointer_width = "32")]
+            _slot_alignment_padding: 0,
+        },
+    );
+    let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
+    fields.write((len as f64).to_bits());
+    fields.add(1).write(if restricted_callee {
+        crate::value::js_nanbox_pointer(callee_bits as i64).to_bits()
+    } else {
+        callee_bits
+    });
+    fields
+        .add(2)
+        .write(crate::value::js_nanbox_pointer(values as i64).to_bits());
+    std::ptr::copy_nonoverlapping(elements, fields.add(3), len as usize);
+    debug_assert!(!crate::arena::pointer_in_old_gen(obj as usize));
+    debug_assert_eq!(
+        birth_word_strict((*obj).parent_class_id),
+        Some(restricted_callee),
+        "an arguments object is born on its kind's birth word"
+    );
+    Some(obj)
+}
+
+/// The complete birth: any input, any arena arm (can collect).
+#[inline(never)]
+pub(super) fn arguments_object_alloc_general(
+    raw_args: f64,
+    callee: f64,
+    restricted_callee: bool,
+    mapped_count: u32,
+) -> *mut ObjectHeader {
     let addr = crate::value::js_nanbox_get_pointer(raw_args) as *const ObjectHeader;
     if is_arguments_object(addr) {
         // The immutable body info selected exactly this birth ABI. Its object
@@ -535,6 +653,15 @@ enum ArgumentsSource<'a, 'h> {
 /// read can run code or allocate. Answers its length then.
 unsafe fn plain_dense_elements(arr: *const ArrayHeader) -> Option<u32> {
     let header = crate::value::addr_class::try_read_gc_header(arr as usize)?;
+    plain_dense_elements_of(arr, header)
+}
+
+/// [`plain_dense_elements`] with `arr`'s header already read.
+#[inline(always)]
+unsafe fn plain_dense_elements_of(
+    arr: *const ArrayHeader,
+    header: &crate::gc::GcHeader,
+) -> Option<u32> {
     let len = (*arr).length;
     if crate::gc_type_is_not_array!(header.obj_type)
         || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
