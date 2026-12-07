@@ -40,6 +40,11 @@
 //! the value or a class prototype of that chain, the intrinsic hook, the
 //! constructor intact. `PERRY_FACTS_NOT_INSTANCE=0` turns the `Array` and
 //! `Date` forms off (`gen::narrow`).
+//!
+//! Rule HARD-KEEPS-CHAIN: for a native birth (an Array, a Date, a native
+//! Error) only a [[Prototype]] write or outside code counts; a delete, a
+//! definition or a freeze on it leaves its chain (`not_instance_drops`).
+//! `PERRY_FACTS_HARD_KEEPS_CHAIN=0` turns it off.
 use crate::model::*;
 
 /// The constructors whose `prototype` has `%Error.prototype%` on its
@@ -60,6 +65,13 @@ const ERROR_CTORS: &[&str] = &[
 /// (perry-runtime `object/global_this/typed_array.rs`, its `#[realm]`
 /// export).
 const FUNCTION_HAS_INSTANCE: &str = "Function.prototype[\"@@hasInstance\"]";
+
+/// `PERRY_FACTS_HARD_KEEPS_CHAIN=0`: rule HARD-KEEPS-CHAIN off (a HARD
+/// mark of any kind keeps a native Array, Date or Error on the false side).
+fn hard_keeps_chain_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_HARD_KEEPS_CHAIN").as_deref() != Ok("0"))
+}
 
 impl Model {
     /// No outside code, hard operation or [[Prototype]] write reaches `t`.
@@ -98,7 +110,24 @@ impl Model {
     /// Does the false side of `instanceof ns` (`Error`, `Array`, `Date`)
     /// never see `t` now?
     pub(crate) fn not_instance_drops(&mut self, t: Tok, ns: BuiltinNs, hook: NodeId) -> bool {
-        if t == TOP || self.is_marker(t) || !self.not_error_intact(t) {
+        if t == TOP || self.is_marker(t) {
+            return false;
+        }
+        // Rule HARD-KEEPS-CHAIN: a native birth's chain is changed only by
+        // [[SetPrototypeOf]] (`super_relink`: `setPrototypeOf`, a
+        // `__proto__` store) or by code outside the program (`is_escaped`).
+        // No other HARD kind reaches it: a delete (OrdinaryDelete, 10.1.10),
+        // a definition (10.1.6) and an integrity level (7.3.15) touch own
+        // keys only, and E10, E11, E21 mark class and function instances,
+        // never an Array, Date or native Error birth. `hard` keeps one kind
+        // per token, so the test is "no [[SetPrototypeOf]]", not the kind.
+        let native = self.native_instance_tok(t, ns);
+        let intact = if native && hard_keeps_chain_on() {
+            !self.is_escaped(t) && !self.super_relink.contains(&t)
+        } else {
+            self.not_error_intact(t)
+        };
+        if !intact {
             return false;
         }
         if !self.nodes[hook as usize]
@@ -113,7 +142,7 @@ impl Model {
         if self.hard.contains_key(&ctor) || self.super_relink.contains(&ctor) {
             return false;
         }
-        if self.native_instance_tok(t, ns) {
+        if native {
             return true;
         }
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {

@@ -308,6 +308,7 @@ mod new_namespace_object;
 mod new_target_value;
 mod not_error;
 mod not_instance;
+mod hard_keeps_chain;
 mod null_proto_box_key;
 mod num_key;
 mod numeric_key_names;
