@@ -108,6 +108,7 @@ pub(super) fn assign<'a>(
     program_step: &impl Fn(&str, Option<Instant>),
     static_shape_started: Instant,
     dynamic_layouts: bool,
+    layout_bands: &super::super::layout_bands::Mode,
 ) -> Result<StaticShapes<'a>> {
     let descriptor_inputs = std::sync::Mutex::new(Vec::new());
     let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
@@ -164,7 +165,10 @@ pub(super) fn assign<'a>(
         )
     };
     let mut ordinal_inputs = descriptor_inputs.into_inner().unwrap();
-    if dynamic_layouts && !ordinal_inputs.is_empty() {
+    if dynamic_layouts
+        && !ordinal_inputs.is_empty()
+        && !matches!(layout_bands, super::super::layout_bands::Mode::InBands(_))
+    {
         let names: Vec<String> = ordinal_inputs
             .iter()
             .take(40)
@@ -187,12 +191,28 @@ pub(super) fn assign<'a>(
             .map(|(shape, id)| perry_codegen::layout_ordinals::identity_input(shape, *id)),
     );
     let program_layout_ordinals = std::sync::Arc::new({
-        let mut plan = perry_codegen::ProgramLayoutOrdinals::assign(
-            perry_codegen::layout_ordinals::native_inputs(),
-            ordinal_inputs,
-        )
-        .map_err(|error| anyhow!(error))?;
+        use super::super::layout_bands::Mode;
+        let native = perry_codegen::layout_ordinals::native_inputs();
+        let mut plan = match layout_bands {
+            Mode::InBands(bands) => perry_codegen::ProgramLayoutOrdinals::assign_in_bands(
+                native,
+                ordinal_inputs,
+                *bands,
+            ),
+            Mode::Reserve { reservation, .. } => {
+                perry_codegen::ProgramLayoutOrdinals::assign_reserved(
+                    native,
+                    ordinal_inputs,
+                    *reservation,
+                )
+            }
+            Mode::Ordinary => perry_codegen::ProgramLayoutOrdinals::assign(native, ordinal_inputs),
+        }
+        .map_err(|error| anyhow!("layout rows: {error}"))?;
         plan.dynamic_layouts = dynamic_layouts;
+        if let Mode::Reserve { receipt, .. } = layout_bands {
+            super::super::layout_bands::write(receipt, &plan.bands())?;
+        }
         plan
     });
     // Completed guard facts stay separate from class allocation suppliers.

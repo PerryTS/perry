@@ -228,6 +228,24 @@ pub struct CompileArgs {
     /// at most one of them (the application module) may own program rows.
     #[arg(long)]
     pub native_dynamic_layouts: bool,
+    /// Application image: reserve this many static layout rows in its own row
+    /// space for `--native-dynamic-layouts` images compiled later against it
+    /// (default 0: the image's header is the ordinary one). Needs
+    /// `--native-layout-bands`.
+    #[arg(long, default_value_t = 0)]
+    pub native_layout_worker_rows: u32,
+    /// Of `--native-layout-worker-rows`, how many end the application's class
+    /// family block (the rest end its row space); a worker's class layouts
+    /// need family rows.
+    #[arg(long, default_value_t = 0)]
+    pub native_layout_worker_families: u32,
+    /// The application image's row-space receipt. An image with
+    /// `--native-layout-worker-rows` writes it; a `--native-dynamic-layouts`
+    /// image reads it and takes its static layout rows from the reserved
+    /// worker bands (a band it overflows is a compile error). Recompile the
+    /// worker images after the application image.
+    #[arg(long)]
+    pub native_layout_bands: Option<PathBuf>,
     /// Native host libraries only: a precompiled Web Worker script. Every
     /// agent (thread) that evaluates this image gets its own module state
     /// (init guards, module globals, string pools), the lowering Perry uses

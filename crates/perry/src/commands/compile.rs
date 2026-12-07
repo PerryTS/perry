@@ -58,6 +58,7 @@ mod lock_scan;
 mod lowering_report;
 mod module_schedule;
 mod native_addon_sidecar;
+mod layout_bands;
 mod native_class_ids;
 mod object_cache;
 mod object_staging;
