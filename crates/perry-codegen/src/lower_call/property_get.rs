@@ -70,7 +70,7 @@ fn try_lower_tag_guarded_string_method(
         return Ok(None);
     }
 
-    let recv_box = lower_expr(ctx, object)?;
+    let recv_box = crate::lower_string_method::lower_string_receiver(ctx, object, property, args)?;
     let proof = crate::lower_string_method::string_proof_for(ctx, property, args);
     if proof != crate::lower_string_method::StringProof::Guard {
         return lower_tag_guarded_string_entry(
