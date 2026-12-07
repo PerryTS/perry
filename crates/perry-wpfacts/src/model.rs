@@ -127,6 +127,15 @@ pub mod events_part {
     /// and markers, whose `_events` the program may leave unset (rule EE-NEW);
     /// no ⊤, no realm-born object (the runtime always gave it a map).
     pub const OWNER: u8 = 4;
+    /// Rule EE-STORE: of a value a program stores into an emitter's own
+    /// runtime map (`[[EventsOwner]]`), the lists that are no mirror list
+    /// (`[[EventsListOwner]]`); ⊤ and markers.
+    pub const STORED_LIST: u8 = 5;
+    /// Rule EE-STORE: the mirror lists alone.
+    pub const MIRROR_LIST: u8 = 6;
+    /// Rule EE-STORE: the runtime maps an emitter's birth made
+    /// (`[[EventsOwner]]`) alone.
+    pub const OWNED_MAP: u8 = 7;
 }
 
 /// Primitive kind bits carried next to the object tokens of a node.
@@ -2866,12 +2875,6 @@ pub struct Model {
     /// fields = {..})`): their `definite` keys are the own data fields every
     /// declared birth of the template defines (the intersection).
     pub realm_born: crate::pts::FxHashSet<TmplId>,
-    /// Templates of the objects a realm declaration's `fresh(P)` makes
-    /// (`effects::Run::fresh`), any `P`: the runtime's own objects, such as
-    /// the `_events` map (`fresh(null)`) of a native emitter's layout
-    /// (`node:http.Server`). Rule EE-REALM: no program `_events` map
-    /// (`events_part::MAP`).
-    pub realm_fresh: crate::pts::FxHashSet<TmplId>,
     /// DECISIONS 234: keys a `delete`, a `defineProperty` or an accessor
     /// through ⊤ or on a builtin prototype may have removed or redefined
     /// (`reshaped_any`: every key). A builtin prototype redefined under a

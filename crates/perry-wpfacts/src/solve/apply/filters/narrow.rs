@@ -118,6 +118,22 @@ impl Model {
                     }
                     return;
                 }
+                // Rule EE-STORE: an emitter's runtime maps, or the mirror
+                // lists, alone (no ⊤, no marker).
+                if part == events_part::OWNED_MAP || part == events_part::MIRROR_LIST {
+                    for &t in toks {
+                        let pass = t != TOP
+                            && !self.is_marker(t)
+                            && match part {
+                                events_part::OWNED_MAP => self.ee_owned_map(t),
+                                _ => self.ee_mirror_list(t),
+                            };
+                        if pass {
+                            self.add_tok(dst, t);
+                        }
+                    }
+                    return;
+                }
                 if part == events_part::OWNER {
                     for &t in toks {
                         let program = t != TOP
@@ -136,11 +152,12 @@ impl Model {
                         true
                     } else {
                         match part {
-                            // Rule EE-REALM: a map a realm declaration
+                            // Rule EE-REALM: the map an emitter's birth
                             // made is the runtime's (a native emitter's
-                            // layout `_events`), no program map.
-                            events_part::MAP => !(ee_realm_on()
-                                && self.tmpl_of(t).is_some_and(|tm| self.realm_fresh.contains(&tm))),
+                            // layout `_events`), no program map; rule
+                            // EE-STORE routes the program's writes into it.
+                            events_part::MAP => !(self.ee_owned_map(t) && self.ee_map_rule_on(t)),
+                            events_part::STORED_LIST if self.ee_mirror_list(t) => false,
                             p => {
                                 let callable = match self.toks[t as usize] {
                                     TokKind::Proxy(x) => self.proxies[x as usize].callable,
@@ -322,6 +339,25 @@ impl Model {
             }
             _ => unreachable!(),
         }
+    }
+}
+
+impl Model {
+    /// Rule EE-STORE: `t` is the runtime map an emitter's birth made
+    /// (`[[EventsOwner]]`, `native_protocol::ee_events_birth`).
+    pub(crate) fn ee_owned_map(&self, t: Tok) -> bool {
+        self.internal_atoms.get("[[EventsOwner]]").is_some_and(|&a| self.fields.contains_key(&(t, a)))
+    }
+
+    /// The switch of the rule that made `t` no program map: EE-REALM.
+    fn ee_map_rule_on(&self, _t: Tok) -> bool {
+        ee_realm_on()
+    }
+
+    /// Rule EE-STORE: `t` is the mirror list of an emitter's runtime map
+    /// (`[[EventsListOwner]]`).
+    pub(crate) fn ee_mirror_list(&self, t: Tok) -> bool {
+        self.internal_atoms.get("[[EventsListOwner]]").is_some_and(|&a| self.fields.contains_key(&(t, a)))
     }
 }
 

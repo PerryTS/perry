@@ -641,6 +641,9 @@ impl Model {
             let region = self.thrown;
             return self.proxy_store(p, key, src, site, region);
         }
+        // Rule EE-STORE: a write into an emitter's runtime map reaches its
+        // listener cells.
+        builtins::ee_store(self, t, key, src, site);
         // A host object of strings (`process.env`): the runtime's [[Set]]
         // hook (`process_env_set_field` -> `js_setenv`) runs before any
         // other step and stores ToString(v), never `v` (a program

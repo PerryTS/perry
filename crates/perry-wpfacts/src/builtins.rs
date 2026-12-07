@@ -160,7 +160,7 @@ pub(crate) use namespace_members::realm_accessors::{
     realm_proto_setter_keys,
     realm_proto_value, realm_setter_store, RealmSetter,
 };
-pub(crate) use native_protocol::{anon_tmpl, unresolved_namespace};
+pub(crate) use native_protocol::{anon_tmpl, ee_store, unresolved_namespace};
 pub use native_protocol::sentinel_user_global;
 pub(crate) use native_protocol::{
     array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
