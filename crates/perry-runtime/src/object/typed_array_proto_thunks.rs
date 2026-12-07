@@ -369,13 +369,68 @@ unsafe fn uint8_alloc_like(source_addr: usize, len: usize) -> *mut crate::buffer
 /// intrinsic `Uint8Array` (a subclass or a species override). Node `Buffer`s keep
 /// their same-brand allocation.
 unsafe fn uint8_custom_species(addr: usize) -> Option<f64> {
-    if !crate::buffer::is_uint8array_buffer(addr) {
+    if !crate::buffer::is_uint8array_buffer(addr)
+        || crate::typedarray::species::uint8_default_certain(addr)
+    {
         return None;
     }
     match crate::typedarray::species::species_constructor(addr, crate::typedarray::KIND_UINT8) {
         crate::typedarray::species::SpeciesChoice::Custom(c) => Some(c),
         crate::typedarray::species::SpeciesChoice::Default => None,
     }
+}
+
+/// `slice` / `subarray` of a Uint8Array whose species constructor `c` is not
+/// the default: `A = TypedArraySpeciesCreate(O, « count »)` filled element by
+/// element (`Get(O, k)`, `Set(A, n)`: `c` may make any kind), or
+/// `TypedArraySpeciesCreate(O, « buffer, beginByteOffset[, newLength] »)`, the
+/// new view over the receiver's buffer (no length for a length-tracking
+/// receiver without an `end`).
+unsafe fn uint8_species_slice(
+    scope: &crate::gc::RuntimeHandleScope,
+    recv: &RootedUint8Buffer<'_>,
+    c: f64,
+    method: &str,
+    start: usize,
+    end: usize,
+    end_absent: bool,
+) -> f64 {
+    use crate::typedarray::species;
+    let count = end.saturating_sub(start);
+    let kind = crate::typedarray::KIND_UINT8;
+    if method == "slice" {
+        let made = species::species_create_length(&species::SpeciesChoice::Custom(c), kind, count);
+        let made = scope.root_nanbox_f64(made);
+        for n in 0..count {
+            // The constructor ran program code: re-read both cells each step.
+            let (addr, _) = recv.live();
+            let value = if start + n < uint8_len(addr) {
+                uint8_get(addr, start + n) as f64
+            } else {
+                undefined()
+            };
+            let out = crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
+                .unwrap_or(0);
+            crate::typedarray_props::species_result_store(out, n, value);
+        }
+        return made.get_nanbox_f64();
+    }
+    let (addr, _) = recv.live();
+    let buffer = crate::buffer::ensure_buffer_ab_alias(addr);
+    let offset = crate::buffer::buffer_byte_offset(addr) as usize + start;
+    let length = if end_absent && crate::buffer::view::is_length_tracking(addr) {
+        undefined()
+    } else {
+        count as f64
+    };
+    species::species_create_args(
+        c,
+        &[
+            crate::value::js_nanbox_pointer(buffer as i64),
+            offset as f64,
+            length,
+        ],
+    )
 }
 
 unsafe fn uint8_copy_to_new(source_addr: usize) -> *mut crate::buffer::BufferHeader {
@@ -761,6 +816,84 @@ rooted_callback!(RootedCallback2, DirectCall2, arg0, arg1);
 rooted_callback!(RootedCallback3, DirectCall3, arg0, arg1, arg2);
 rooted_callback!(RootedCallback4, DirectCall4, arg0, arg1, arg2, arg3);
 
+/// `slice` / `subarray` of a Uint8Array byte cell (23.2.3.27, 23.2.3.30):
+/// ToIntegerOrInfinity operands, then TypedArraySpeciesCreate. `cell_plain`:
+/// the caller's walk of the cell's own keys found neither `constructor` nor a
+/// [[Prototype]] link ([`crate::typedarray::species::uint8_cell_plain`]).
+///
+/// # Safety
+/// `addr` is a live byte cell of the Uint8Array brand (the caller read it).
+pub(crate) unsafe fn uint8_slice_method(
+    addr: usize,
+    method: &str,
+    args: &[f64],
+    cell_plain: bool,
+) -> f64 {
+    uint8_slice_body(addr, method, args, true, Some(cell_plain))
+}
+
+/// The cell's half of the species proof after the operand conversions: the
+/// caller's own-key answer while neither operand could have run program code
+/// (each is a number or undefined), else a fresh walk of the cell's keys.
+#[inline(always)]
+unsafe fn uint8_cell_plain_after(addr: usize, args: &[f64], cell_plain: Option<bool>) -> bool {
+    match cell_plain {
+        Some(plain)
+            if args.iter().take(2).all(|arg| {
+                let v = crate::value::JSValue::from_bits(arg.to_bits());
+                v.is_number() || v.is_undefined()
+            }) =>
+        {
+            plain
+        }
+        _ => crate::typedarray::species::uint8_cell_plain(addr),
+    }
+}
+
+/// The one `slice` / `subarray` body of a byte cell. `uint8_brand`: the cell
+/// is a `Uint8Array` (TypedArraySpeciesCreate); a Node `Buffer` keeps its
+/// same-brand result. `cell_plain`: the caller's own-key answer, if it has one
+/// ([`uint8_slice_method`]).
+#[inline(always)]
+unsafe fn uint8_slice_body(
+    addr: usize,
+    method: &str,
+    args: &[f64],
+    uint8_brand: bool,
+    cell_plain: Option<bool>,
+) -> f64 {
+    let len = uint8_len(addr);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv = RootedUint8Buffer::new(&scope, addr);
+    let start = uint8_relative_index_arg(args, 0, len, 0);
+    let end_absent = args.get(1).is_none_or(|end| is_undefined_arg(*end));
+    let end = uint8_relative_index_arg(args, 1, len, len);
+    if uint8_brand
+        && !(uint8_cell_plain_after(recv.live().0, args, cell_plain)
+            && crate::typedarray::species::uint8_realm_default())
+        && let crate::typedarray::species::SpeciesChoice::Custom(c) =
+            crate::typedarray::species::species_constructor(
+                recv.live().0,
+                crate::typedarray::KIND_UINT8,
+            )
+    {
+        return uint8_species_slice(&scope, &recv, c, method, start, end, end_absent);
+    }
+    let (addr, _) = recv.live();
+    let source = addr as *const crate::buffer::BufferHeader;
+    let result = if method == "slice" {
+        crate::buffer::buffer_slice_copy(source, start as i32, end as i32)
+    } else {
+        crate::buffer::js_buffer_slice(source, start as i32, end as i32)
+    };
+    // #10873 (ES2024): a subarray of a length-tracking view taken WITHOUT an
+    // `end` is itself length-tracking.
+    if method == "subarray" && end_absent && crate::buffer::view::is_length_tracking(addr) {
+        crate::buffer::view::mark_length_tracking(result as usize);
+    }
+    pointer_value(result as usize)
+}
+
 pub(crate) unsafe fn dispatch_uint8_buffer_method(
     addr: usize,
     method: &str,
@@ -793,16 +926,9 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
         },
         "entries" | "keys" | "values" => uint8_iterator(recv.live().0, method),
         "slice" | "subarray" => {
-            let start = uint8_relative_index_arg(args, 0, len, 0);
-            let end = uint8_relative_index_arg(args, 1, len, len);
             let (addr, _) = recv.live();
-            let source = addr as *const crate::buffer::BufferHeader;
-            let result = if method == "slice" {
-                crate::buffer::buffer_slice_copy(source, start as i32, end as i32)
-            } else {
-                crate::buffer::js_buffer_slice(source, start as i32, end as i32)
-            };
-            pointer_value(result as usize)
+            let uint8_brand = crate::buffer::is_uint8array_buffer(addr);
+            return Some(uint8_slice_body(addr, method, args, uint8_brand, None));
         }
         "copyWithin" => {
             let to = uint8_relative_index_arg(args, 0, len, 0);
