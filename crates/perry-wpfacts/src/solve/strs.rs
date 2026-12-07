@@ -812,9 +812,23 @@ impl Model {
     /// 7.1.19, 7.1.17): beside the Strings it may hold `undefined`, `null`
     /// and booleans, whose keys are the named "undefined", "null", "true"
     /// and "false" the `IdxKey` rule reads for them.
+    ///
+    /// Rule MIXED-KEY (ECMA-262 7.1.19 ToPropertyKey runs per value): a
+    /// Number or BigInt beside the Strings is ToString of one, a numeric
+    /// name, which the String entries never spell; the readers read that
+    /// part apart (`index_has_numeric_key`: the element and numeric-key
+    /// reads), as `Cons::StoreIndexed` writes it apart. So the String part
+    /// of a key that may also be a Number keeps its entries: `seen[k]` with
+    /// `k` a tuple element of Numbers and String constants reads those
+    /// names and the elements, never every member of the chain. A reader
+    /// that has no numeric part of its own (`define_shaped_key`) checks
+    /// the Number bits itself.
     pub(crate) fn key_entry_shapes(&mut self, n: NodeId) -> Option<Vec<(Atom, KeyShapeId)>> {
         let node = &self.nodes[n as usize];
-        let named = prim::STR | prim::BOOL | prim::NULL | prim::UNDEF;
+        let mut named = prim::STR | prim::BOOL | prim::NULL | prim::UNDEF;
+        if !self.mixed_key_sabotage {
+            named |= prim::NUM | prim::BIGINT;
+        }
         if node.prim & prim::STR == 0
             || node.prim & !named != 0
             || !node.pts.is_empty()

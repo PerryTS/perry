@@ -423,6 +423,11 @@ impl Model {
         {
             return false;
         }
+        // A Number or BigInt key defines a numeric name, which this rule
+        // does not write (`key_entry_shapes` leaves that part to its reader).
+        if self.nodes[d.key as usize].prim & (prim::NUM | prim::BIGINT) != 0 {
+            return false;
+        }
         let Some(entries) = self.key_entry_shapes(d.key) else {
             return false;
         };

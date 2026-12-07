@@ -2004,6 +2004,8 @@ mod w3k;
 mod nsprim;
 mod hostchain;
 mod wbound;
+mod mixed_key_read;
+mod acc_key_bfn;
 mod widened_births;
 mod native_site;
 mod widened_finite_keys;
