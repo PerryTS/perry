@@ -636,6 +636,8 @@ fn generate<'a>(
     g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
     g.m.constsrc_off = cfg.sabotage.as_deref() == Some("constsrc")
         || std::env::var("PERRY_FACTS_CONSTSRC").is_ok_and(|v| v == "0");
+    g.m.lazydst_off = cfg.sabotage.as_deref() == Some("lazydst")
+        || std::env::var("PERRY_FACTS_LAZYDST").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
