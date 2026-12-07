@@ -509,26 +509,34 @@ fn own_data_lookup(target: f64, name: &[u8]) -> Option<Option<f64>> {
     })
 }
 
+/// `target` when it is a live, unforwarded ordinary object.
+fn live_object(target: f64) -> Option<*const crate::object::ObjectHeader> {
+    let jsval = JSValue::from_bits(target.to_bits());
+    if !jsval.is_pointer() {
+        return None;
+    }
+    let addr = jsval.as_pointer::<u8>() as usize;
+    // SAFETY: the tracked-header read validates the address first.
+    let header = unsafe { crate::value::addr_class::try_read_tracked_gc_header(addr)?.as_ref() };
+    if crate::gc_type_is_not_object!(header.obj_type)
+        || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+    {
+        return None;
+    }
+    Some(addr as *const crate::object::ObjectHeader)
+}
+
 /// [`own_data_lookup`]'s slot: the object, the key's slot and the shape's
 /// live inline bound.
 fn own_data_slot(
     target: f64,
     name: &[u8],
 ) -> Option<Option<(*const crate::object::ObjectHeader, u32, u32)>> {
-    let jsval = JSValue::from_bits(target.to_bits());
-    if !jsval.is_pointer() {
-        return None;
-    }
-    let addr = jsval.as_pointer::<u8>() as usize;
+    let obj = live_object(target)?;
+    let addr = obj as usize;
 
     unsafe {
         let header = crate::value::addr_class::try_read_tracked_gc_header(addr)?.as_ref();
-        if crate::gc_type_is_not_object!(header.obj_type)
-            || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
-        {
-            return None;
-        }
-        let obj = addr as *const crate::object::ObjectHeader;
         // On a node instance layout (born on it, or on its keys under a
         // derived chain): its index names the key's slot, its keys are plain
         // data, and a slot holding the hole is an absent key.
@@ -1293,6 +1301,35 @@ fn is_plain_array_head(value: f64) -> bool {
 /// (a moved array head) at `new`, the same array.
 fn heal_moved_list(events: f64, event: f64, old: f64, new: f64) {
     let _ = with_string_bytes(event, |bytes| {
+        let Some(map) = live_object(events) else {
+            return;
+        };
+        // An overflow holds every present own key with its attributes
+        // (object model step 4), the null-prototype map's keys among them:
+        // its entry for `event` (a fixed-slot reference or a value the table
+        // holds itself) is the own data property, read and written through
+        // the table as every ordinary own data key of such an object is.
+        // SAFETY: `map` is the live object validated above; nothing allocates
+        // between the lookup and the store.
+        unsafe {
+            let table = crate::object::overflow::table(map);
+            if !table.is_null() {
+                let Some(entry) = crate::object::overflow::find_bytes(table, bytes) else {
+                    return;
+                };
+                let attrs = crate::object::overflow::entry_attrs(
+                    table as *const crate::array::ArrayHeader,
+                    entry,
+                );
+                if crate::object::key_attrs::entry_is_plain_writable_data(attrs)
+                    && crate::object::overflow::get_from(table, map, entry) == Some(old.to_bits())
+                {
+                    let _ =
+                        crate::object::overflow::store_index(map as *mut _, entry, new.to_bits());
+                }
+                return;
+            }
+        }
         let Some(Some((obj, slot, live))) = own_data_slot(events, bytes) else {
             return;
         };
