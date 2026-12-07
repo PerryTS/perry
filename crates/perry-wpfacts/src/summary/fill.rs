@@ -164,7 +164,8 @@ impl Model {
         // Rule SINKBIRTH: the copies whose result reaches only nodes every
         // run shares, with their shared operands; an outer slot is one only
         // without a closure context (it is then the template's own node).
-        for sc in self.sink_calls_of(f, &s).iter() {
+        let (sinks, free) = self.sink_calls_of(f, &s);
+        for sc in sinks.iter() {
             if !sc.via_outer || ctx == NO_CTX {
                 let ok = sc.abs | if ctx == NO_CTX { sc.outer } else { 0 };
                 self.sum.sink_calls.insert(kmap[sc.k as usize], ok);
@@ -187,8 +188,19 @@ impl Model {
         // of (the escaped, widened or unknown callers' run): that one is
         // the template token, which every run's arguments reach (the any
         // context, `rest_template_any`).
-        for &(slot, tm) in &s.births {
-            let ctx = self.made_ctx(BORN, lay, vc);
+        // Rule R-RUN-IMAGE: a literal of a per-site run whose contents at
+        // birth are run-free (`free_births`) is born in the run's site-free
+        // context: one object per birth site, as in a run no site keys.
+        let site_run = lay & !LAY_MASK == LAY_SITE && !self.runimage_off;
+        for (i, &(slot, tm)) in s.births.iter().enumerate() {
+            let image = site_run
+                && !self.rest_param_tmpls.contains(&tm)
+                && match free[i] {
+                    RUN_FREE => true,
+                    RUN_FREE_OUTER => ctx == NO_CTX,
+                    _ => false,
+                };
+            let ctx = self.made_ctx(BORN, if image { LAY_NONE } else { lay }, vc);
             let tt = self.tok_index.get(&TokKind::Obj(tm, NO_CTX)).copied();
             let t = match tt {
                 Some(tt) if ctx == BORN && self.rest_param_tmpls.contains(&tm) => tt,
