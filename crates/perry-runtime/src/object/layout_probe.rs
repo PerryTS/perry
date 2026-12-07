@@ -2473,7 +2473,9 @@ pub(crate) unsafe fn canonical_key_for_read(bits: u64) -> Option<(u64, u64)> {
 pub use computed::perry_probe_get_keyed;
 pub use computed::perry_probe_get_value;
 pub(crate) use computed::probe_set_keyed;
-pub(crate) use computed::{in_keyed_leaf, in_keyed_miss, keyed_presence_leaf};
+pub(crate) use computed::{
+    in_keyed_leaf, in_keyed_miss, keyed_own_slot, keyed_presence_key, keyed_presence_leaf,
+};
 pub(crate) use computed::{
     keyed_add_admitted, keyed_leaf, keyed_overflow_append, probe_store_atom, probe_store_keyed,
     probe_store_keyed_complete, store_key_mintable, table_add_admitted, table_append, KeyedStore,

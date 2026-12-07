@@ -15,6 +15,7 @@ mod lookup;
 mod member_ops;
 pub(crate) mod native_calls;
 mod native_member;
+mod pure_read;
 mod site;
 mod store;
 mod template;
@@ -39,6 +40,7 @@ pub(crate) use member_ops::member_op_facts;
 pub use native_calls::IntrinsicCallee;
 use native_member::host_member;
 pub(crate) use native_member::native_member;
+use pure_read::pure_read;
 use site::{
     accessor_one, accessor_verdict, indexed_length, may_own_data_key, nullish_arms, own_length,
     site_facts, AccOne,

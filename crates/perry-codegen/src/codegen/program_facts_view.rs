@@ -679,6 +679,12 @@ pub struct ElisionFacts {
     /// nullish (wpfacts `has_own_methods_of`): the call is hasOwnProperty
     /// with `this = o` (`expr::method_site::try_lower_proven_has_own_method`).
     pub has_own_methods: std::collections::BTreeSet<u32>,
+    /// HASOWN7: the named reads (source offset, key) whose evaluation runs
+    /// no code and completes normally (wpfacts `pure_reads_of`): an own data
+    /// property of the realm's global object, a builtin namespace or
+    /// `Object.prototype` no store reaches. A read whose value is unused may
+    /// be left out (`expr::method_site::pure_member_path`).
+    pub pure_reads: std::collections::BTreeSet<(u32, String)>,
     /// The named reads (source offset, key) proven to call a `URL.prototype`
     /// attribute getter (wpfacts `url_getter_reads_of`: every receiver a URL,
     /// no store reaches the getter). Codegen calls the getter's body
@@ -768,6 +774,7 @@ impl ElisionFacts {
             && self.native_member_calls.is_empty()
             && self.has_own_calls.is_empty()
             && self.has_own_methods.is_empty()
+            && self.pure_reads.is_empty()
             && self.url_getter_reads.is_empty()
             && self.accessors.is_empty()
             && self.method_calls.is_empty()

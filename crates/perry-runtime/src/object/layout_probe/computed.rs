@@ -930,20 +930,47 @@ pub(crate) unsafe fn keyed_presence_leaf(
     obj_bits: u64,
     key_bits: u64,
 ) -> Result<(), (u64, u64)> {
-    if obj_bits & TAG_MASK != POINTER_TAG {
-        return Err((0, 0));
-    }
-    let payload = (obj_bits & POINTER_MASK) as usize;
-    if payload < perry_abi::RECEIVER_HANDLE_FLOOR {
-        return Err((0, 0));
-    }
-    let Some((key, hash)) = key_leaf(dir, key_bits) else {
+    let Some((key, hash)) = keyed_presence_key(dir, obj_bits, key_bits) else {
         return Err((0, 0));
     };
-    if own_slot_holds(dir, payload as *const ObjectHeader, key) {
+    if keyed_own_slot(dir, obj_bits, key) {
         return Ok(());
     }
     Err((key, hash))
+}
+
+/// [`keyed_presence_leaf`]'s first half: `obj_bits` a pointer above the
+/// handle floor and the key resolved by [`key_leaf`], its key word and hash.
+/// `None`: only the complete operation answers.
+///
+/// # Safety
+/// Any value bits; `dir` is this agent's shape directory or the empty one.
+#[inline(always)]
+pub(crate) unsafe fn keyed_presence_key(
+    dir: *const u8,
+    obj_bits: u64,
+    key_bits: u64,
+) -> Option<(u64, u64)> {
+    if obj_bits & TAG_MASK != POINTER_TAG
+        || ((obj_bits & POINTER_MASK) as usize) < perry_abi::RECEIVER_HANDLE_FLOOR
+    {
+        return None;
+    }
+    key_leaf(dir, key_bits)
+}
+
+/// [`keyed_presence_leaf`]'s second half: the receiver of a resolved
+/// [`keyed_presence_key`] holds `key` in an own slot ([`own_slot_holds`]).
+///
+/// # Safety
+/// `obj_bits` and `key` as [`keyed_presence_key`] passed and returned them.
+#[inline(always)]
+pub(crate) unsafe fn keyed_own_slot(dir: *const u8, obj_bits: u64, key: u64) -> bool {
+    own_slot_holds(
+        dir,
+        (obj_bits & POINTER_MASK) as usize as *const ObjectHeader,
+        key,
+    )
 }
 
 /// The miss of [`in_keyed_leaf`]: the presence walk for the resolved key
