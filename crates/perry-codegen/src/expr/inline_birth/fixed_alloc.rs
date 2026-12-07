@@ -126,23 +126,89 @@ pub(crate) fn frame_eligible(target: &str) -> bool {
         && !crate::target_layout::wasm32_lowering(target)
 }
 
-/// FRAMECL S1: a closure whose call drops it (the whole-program fate) and
-/// whose capture words hold no pointer, born in the creating function's
-/// frame: one entry slot per birth site, rewritten at each birth (no
-/// reference survives the call). The image is the heap birth's, with the
-/// arena flag clear; no word of it is a GC root (the header words are inert
-/// by their encoding, the captures are Numbers or booleans), so the slot is
-/// a plain alloca. The value is `POINTER_TAG | address`, as for any closure.
+/// FRAMECL S1/S2: a closure whose call drops it (the whole-program fate),
+/// born in the creating function's frame: one entry slot per birth site,
+/// rewritten at each birth (no reference survives the call). The image is
+/// the heap birth's, with the arena flag clear. The value is
+/// `POINTER_TAG | address`, as for any closure.
+///
+/// - Not `rooted` (S1): the capture words hold no pointer, and the header
+///   words are inert by their encoding, so the slot is a plain alloca.
+/// - `rooted` (S2): the slot is the function's entry root record
+///   (`alloca_entry_root_record`, one native home range). Every statepoint
+///   of the function lists its words while the frame lives, the whole call
+///   that drops the closure included; a moving collection rewrites a capture
+///   word in place, and the callee and the body read the capture through the
+///   closure after their own safepoints. The header words sit in the range
+///   too: [`HEADER_WORDS_INERT`] proves no tag decoder takes one for a
+///   reference. Every word is written here, at birth, into the frame: no
+///   write barrier (the words are roots, visited at every minor).
 pub(crate) fn closure_frame(
     ctx: &mut FnCtx<'_>,
     info: &str,
     header: &str,
     words: &[String],
+    rooted: bool,
 ) -> String {
     let size = closure_size(ctx, words.len());
-    let slot = ctx.func.alloca_entry_bytes_aligned(size as u32, 8);
+    let slot = if rooted && !unrooted_sabotage() {
+        assert!(words.len() as u64 <= FRAME_CAPTURE_WORDS, "frame closure capture cap");
+        ctx.func.alloca_entry_root_record((size / 8) as usize).0
+    } else {
+        ctx.func.alloca_entry_bytes_aligned(size as u32, 8)
+    };
     closure_image(ctx, &slot, size, false, info, header, words, 0)
 }
+
+/// The negative control of the S2 fixtures (`PERRY_FACTS_SABOTAGE=frame-unrooted`,
+/// compile time only): a pointer-capturing frame closure takes the plain slot,
+/// so no statepoint lists its words. A fixture whose captured young object a
+/// moving minor relocates must then fail; that proves it sees the roots.
+fn unrooted_sabotage() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| {
+        std::env::var("PERRY_FACTS_SABOTAGE").is_ok_and(|v| v == "frame-unrooted")
+    })
+}
+
+/// The most capture words a frame closure holds: wpfacts `frame_closures`
+/// admits 8 captures, plus the receiver and `new.target`.
+const FRAME_CAPTURE_WORDS: u64 = 10;
+
+/// FRAMECL S2 (gcaudit/DESIGN_frame_closures.md §1.2): a native root word is
+/// decoded by its tag alone (`POINTER_TAG`, `STRING_TAG`, `BIGINT_TAG`;
+/// runtime `gc::root_words::decode_tagged_root_word`). The four header words
+/// of a frame closure in the root record never carry one:
+/// - the GcHeader word is `size << 32` over the type and flag bytes: its tag
+///   half is `size >> 16`, 0 for every frame closure;
+/// - the closure header word is `capture_count | shape << 32`: its tag half
+///   is the high half of a function-family layout word
+///   (`FUNCTION_LAYOUT_WORD + row`, the rows the birth picks from);
+/// - `props` is null at birth and stays null (an own-property write keeps
+///   the closure on the heap);
+/// - `info` is a static address of the image: a user-space address, its tag
+///   half is 0.
+///
+/// An encoding change that breaks one of these fails the build here instead
+/// of becoming a stale root.
+const HEADER_WORDS_INERT: bool = {
+    use crate::nanbox::{BIGINT_TAG, POINTER_TAG, STRING_TAG};
+    const fn inert(word_tag_half: u64) -> bool {
+        let tag = word_tag_half << 48;
+        tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG
+    }
+    let largest = 8 + 24 + FRAME_CAPTURE_WORDS * 8;
+    let gc_header = (largest << 32) >> 48;
+    let mut shape = crate::runtime_abi::FUNCTION_LAYOUT_WORD as u64;
+    let last = shape + crate::runtime_abi::FUNCTION_FAMILY_ROWS as u64;
+    let mut shapes_inert = true;
+    while shape < last {
+        shapes_inert &= inert(shape >> 16);
+        shape += 1;
+    }
+    inert(gc_header) && shapes_inert && inert(0)
+};
+const _: () = assert!(HEADER_WORDS_INERT, "a frame closure header word decodes as a root");
 
 /// Writes a closure cell's whole image at `raw` (its GcHeader word) and
 /// returns the user address as an `i64`: the heap birth's (`arena`: the

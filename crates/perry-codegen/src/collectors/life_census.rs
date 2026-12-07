@@ -1155,7 +1155,9 @@ impl Census<'_> {
     /// LIFE I1: the measurement's record of birth `e` (`kind`, `class`, at
     /// `offset`: a `new`'s byte offset, else its ordinal), keyed as the row.
     fn measured(&mut self, e: &Expr, kind: Kind, class: &str, offset: u32) {
-        if !super::life_claims::measured() {
+        let census = path().is_some();
+        let measured = super::life_claims::measured();
+        if !measured && !(census && matches!(e, Expr::Closure { .. })) {
             return;
         }
         let label = self.body.map_or("<init>", |b| b.label.as_str());
@@ -1176,9 +1178,12 @@ impl Census<'_> {
             ..
         } = e
         {
-            if path().is_some() {
+            if census {
                 self.frame_row(&key, *func_id, captures, *captures_this || *captures_new_target);
             }
+        }
+        if !measured {
+            return;
         }
         self.claims
             .births
