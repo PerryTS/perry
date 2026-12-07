@@ -160,6 +160,7 @@ impl Model {
             | Cons::DefineKeyed { .. }
             | Cons::DeleteKeyed { .. }
             | Cons::DeleteEnum { .. }
+            | Cons::DeleteSym { .. }
             | Cons::DeleteEnumWhen { .. }
             | Cons::StoreKeyed { .. }
             | Cons::EnumKeyStore { .. }

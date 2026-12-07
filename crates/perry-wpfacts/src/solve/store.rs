@@ -313,6 +313,16 @@ impl Model {
                     }
                 }
             }
+            // DEL-SYM-WALK: a key that holds Symbols only (no object, whose
+            // ToPrimitive may give a String, no other primitive) deletes a
+            // Symbol-keyed property alone (`Cons::DeleteSym`). A key that
+            // grows past Symbols takes the rules below as well (their own
+            // done-tags). `PERRY_FACTS_DELSYM=0`: off.
+            None if del_sym_walk_on() && kn.pts.is_empty() && kn.prim == prim::SYMBOL => {
+                if self.keyed_done.insert((n, o, 6)) {
+                    self.cons(o, Cons::DeleteSym { reason });
+                }
+            }
             None if enum_subject => {
                 if self.keyed_done.insert((n, o, 5)) {
                     self.cons(o, Cons::DeleteEnum { reason });
@@ -1683,4 +1693,10 @@ impl Model {
             .get(site as usize)
             .is_some_and(|s| s.desc.starts_with("defineProperty"))
     }
+}
+
+/// DEL-SYM-WALK (`Model::delete_keyed`): `PERRY_FACTS_DELSYM=0` turns it off.
+fn del_sym_walk_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_DELSYM").as_deref() != Ok("0"))
 }

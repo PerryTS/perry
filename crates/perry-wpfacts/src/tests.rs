@@ -2009,6 +2009,7 @@ mod skinfa1;
 mod skinfa3;
 mod skinfa8;
 mod skinforin1;
+mod delsym_walk;
 mod proto_set_own;
 mod skinroot10;
 mod skinroot11;

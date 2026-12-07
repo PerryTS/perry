@@ -542,6 +542,9 @@ impl Model {
             Cons::DeleteEnum { reason } => {
                 format!("DeleteEnum reason={:?}", self.reasons.get(reason as usize))
             }
+            Cons::DeleteSym { reason } => {
+                format!("DeleteSym reason={:?}", self.reasons.get(reason as usize))
+            }
             Cons::DeleteEnumWhen { t, key, reason } => format!(
                 "DeleteEnumWhen t={t} key={key:?} reason={:?}",
                 self.reasons.get(reason as usize)
