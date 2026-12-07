@@ -217,6 +217,7 @@ impl<'a> Gen<'a> {
                             target: t,
                             idx: k,
                             dst: out,
+                            region: self.region(),
                         },
                     ),
                     _ => self.m.cons(

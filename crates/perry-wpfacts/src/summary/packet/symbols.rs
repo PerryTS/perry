@@ -342,8 +342,8 @@ impl Model {
                 self.packet_key(key),
                 act
             ),
-            Cons::ReflectRecv { target, idx, dst } => {
-                format!("ReflectRecv target={target} idx={idx} dst={dst}")
+            Cons::ReflectRecv { target, idx, dst, region } => {
+                format!("ReflectRecv target={target} idx={idx} dst={dst} region={region}")
             }
             Cons::SuperFrom { recv, key, act } => format!(
                 "SuperFrom recv={:?} key={:?} act={:?}",

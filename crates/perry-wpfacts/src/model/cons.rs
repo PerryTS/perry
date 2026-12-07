@@ -723,7 +723,9 @@ pub enum Cons {
     /// target.[[Get]]( key, r ) (`Cons::FwdLoad` on `target` with key node
     /// `idx`). The key's values decide what it names, as at `o[k]`
     /// (DECISIONS 217), and a getter found runs with `this` = `r`.
-    ReflectRecv { target: NodeId, idx: NodeId, dst: NodeId },
+    /// `region`: the throw region of the access, which a getter the read
+    /// runs throws into (10.1.8.1 step 7; the `Cons::FwdLoad` it makes).
+    ReflectRecv { target: NodeId, idx: NodeId, dst: NodeId, region: NodeId },
     /// The node is `this` of a constructor of `class`: run the parent
     /// constructor chain for each instance (`super(...)`).
     SuperCtor { class: TmplId, call: CallId },
@@ -1317,6 +1319,7 @@ impl Cons {
             Cons::Load { region, .. }
             | Cons::OwnValues { region, .. }
             | Cons::FwdLoad { region, .. }
+            | Cons::ReflectRecv { region, .. }
             | Cons::IdxLoad { region, .. }
             | Cons::IdxKey { region, .. }
             | Cons::IdxOwnLoad { region, .. }

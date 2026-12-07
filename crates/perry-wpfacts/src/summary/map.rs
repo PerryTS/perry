@@ -320,10 +320,11 @@ pub fn map_cons(
             key,
             act: act_map(act, &mut n, &mut k),
         },
-        ReflectRecv { target, idx, dst } => ReflectRecv {
+        ReflectRecv { target, idx, dst, region } => ReflectRecv {
             target: n(target),
             idx: n(idx),
             dst: n(dst),
+            region: n(region),
         },
         SuperFrom { recv, key, act } => SuperFrom {
             recv: n(recv),

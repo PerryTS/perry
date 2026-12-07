@@ -216,7 +216,7 @@ impl Model {
             Cons::SuperFrom { recv, key, act } => {
                 format!("superfrom {n} {recv} {} {act:?}", self.key_name(*key))
             }
-            Cons::ReflectRecv { target, idx, dst } => format!("reflectrecv {n} {target} {idx} {dst}"),
+            Cons::ReflectRecv { target, idx, dst, .. } => format!("reflectrecv {n} {target} {idx} {dst}"),
             Cons::SuperCtor { class, call } => format!("superctor {n} {class} {call}"),
             Cons::SuperCtorParent {
                 class,
