@@ -1,0 +1,1 @@
+- native-host: a reified native-namespace method handle (console.log) is called by the runtime, not sent to the host invocation provider; only authored method handles enter it
