@@ -561,6 +561,7 @@ impl Model {
             return n;
         }
         let id = self.nodes.len() as NodeId;
+        self.charge_step(1);
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
             // Size bound of the precise solve: its owner switches to the
             // finite fallback (`work_exceeded`).

@@ -178,7 +178,7 @@ impl Model {
                         continue;
                     }
                     if !matches!(self.toks[h as usize], TokKind::ObjectProto) {
-                        self.visits.entry(h).or_default().insert((origin, key, act));
+                        self.visit_insert(h, (origin, key, act));
                     }
                     self.accessor_hit(origin, h, key, act);
                 }

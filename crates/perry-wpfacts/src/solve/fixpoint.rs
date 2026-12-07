@@ -146,7 +146,7 @@ impl Model {
     /// ⊤ and drops it on arrival (`add_tokens_s`).
     pub(super) fn prune_late_escaped(&mut self) {
         let late = std::mem::take(&mut self.late_esc);
-        self.late_esc_at = self.work.get();
+        self.late_esc_at = self.work_total();
         let mut members = Vec::new();
         for n in 0..self.nodes.len() {
             let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
@@ -208,7 +208,7 @@ impl Model {
             self.replay_marker_links();
             self.prof_mark(NO_NODE, "settle");
             if !self.late_esc.is_empty()
-                && self.work.get() >= self.late_esc_at.saturating_add(self.nodes.len() as u64)
+                && self.work_total() >= self.late_esc_at.saturating_add(self.nodes.len() as u64)
             {
                 self.prof_mark(NO_NODE, "late escapes");
                 self.prune_late_escaped();
@@ -254,9 +254,9 @@ impl Model {
             // check: a pop can cost millions of work units, and then 1024
             // pops outlast any budget.
             if self.pops & 0x3ff == 0
-                || self.work.get() >= self.budget_work_at.saturating_add(BUDGET_WORK_STEP)
+                || self.work_total() >= self.budget_work_at.saturating_add(BUDGET_WORK_STEP)
             {
-                self.budget_work_at = self.work.get();
+                self.budget_work_at = self.work_total();
                 let over_time = self
                     .budget
                     .is_some_and(|(start, limit)| start.elapsed() > limit);

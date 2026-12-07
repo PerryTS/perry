@@ -167,7 +167,7 @@ impl Model {
                 h = h.wrapping_mul(0x100000001b3).wrapping_add(x);
             }
         }
-        (self.nodes.len(), self.calls.len(), self.work.get(), h)
+        (self.nodes.len(), self.calls.len(), self.work_total(), h)
     }
 
     /// Every argument of `call` is sign-observing, and so is every element
