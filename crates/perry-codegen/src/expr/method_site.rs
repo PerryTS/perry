@@ -379,6 +379,68 @@ const HAS_OWN_BODY: &str = "object_prototype_has_own_property_thunk";
 /// `has_own::js_has_own_in`).
 const HAS_OWN_CALL: &str = "js_has_own_in";
 
+/// HASOWN6: `X.call(a0, a1, ..)` the facts prove calls the realm's
+/// `Object.prototype.hasOwnProperty` through the intrinsic
+/// `Function.prototype.call` (`ElisionFacts::has_own_calls`): X is exactly
+/// that function and `call` is the intrinsic member at every copy of the
+/// site. The call is hasOwnProperty with `this = a0` and key `a1` (an absent
+/// one `undefined`, further arguments evaluated and ignored), the entry
+/// [`emit_call_lane`] takes once it has compared both code identities. X is
+/// evaluated first (its value is proven, its effects are all it adds), then
+/// the arguments left to right (13.3.6.1: the member is read before them;
+/// the proof makes it the fixed intrinsic, so the read is unobservable).
+/// No member lookup and no lane test: the proof replaces both.
+pub(crate) fn try_lower_proven_has_own_call(
+    ctx: &mut FnCtx<'_>,
+    callee: &perry_hir::Expr,
+    args: &[perry_hir::Expr],
+) -> anyhow::Result<Option<String>> {
+    let perry_hir::Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    if ctx.wpfacts_off || property != "call" || !ctx.wpfacts.has_own_calls.contains(byte_offset) {
+        return Ok(None);
+    }
+    crate::facts_consumed::used();
+    crate::expr::lower_expr(ctx, object)?;
+    let mut roots = crate::rooting::open_rooted_group(args.len());
+    let mut idxs = Vec::with_capacity(args.len());
+    for (i, a) in args.iter().enumerate() {
+        let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
+        idxs.push(roots.lower(ctx, a, collects)?);
+    }
+    let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let operand = |ctx: &mut FnCtx<'_>, i: usize| -> anyhow::Result<String> {
+        match idxs.get(i) {
+            Some(&idx) => roots.reread(ctx, idx),
+            None => Ok(undefined.clone()),
+        }
+    };
+    let this_box = operand(ctx, 0)?;
+    let key = operand(ctx, 1)?;
+    // The directory the site's probes read (`emit_site_key`).
+    let dir = crate::expr::agent_ptr::emit_agent_ptr_or(
+        ctx,
+        crate::runtime_abi::AGENT_PTR_SHAPE_DIR,
+        EMPTY_SHAPE_DIR,
+    );
+    ctx.pending_declares
+        .push((HAS_OWN_CALL.to_string(), DOUBLE, vec![PTR, DOUBLE, DOUBLE]));
+    let r = ctx.block().call(
+        DOUBLE,
+        HAS_OWN_CALL,
+        &[(PTR, &dir), (DOUBLE, &this_box), (DOUBLE, &key)],
+    );
+    roots.release(ctx);
+    Ok(Some(r))
+}
+
 /// `f.call(a0, a1, ..)` where the value read, V, is `Function.prototype.call`'s
 /// own body: the call is that body's semantics with the arguments in place.
 /// The target is the receiver `f`, `this` is `a0`, the arguments `a1..`; `f` is
