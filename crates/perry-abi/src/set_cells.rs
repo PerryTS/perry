@@ -24,8 +24,57 @@ pub struct SetIndexData {
     pub occupied: usize,
 }
 
-pub const fn set_string_index_hash(atom_hash: u64) -> u32 {
-    (atom_hash ^ (atom_hash >> 32)) as u32
+/// The bucket hash of 64 key bits: every input bit reaches the low bits a
+/// bucket mask keeps (splitmix64 finalizer), then truncated to the bucket
+/// width. Numbers hash their IEEE bits through it; strings their digest.
+#[inline(always)]
+pub const fn set_index_mix(mut bits: u64) -> u32 {
+    bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (bits ^ (bits >> 31)) as u32
+}
+
+/// The Set index hash of a string: its [`string_content_hash`] mixed to the
+/// bucket width. The digest keeps whole words (two overlapping words for
+/// short strings), so a plain fold would cancel them; the mix does not.
+/// Runtime insertion and probe, the compilers image Sets and the build-time
+/// image check all hash a string through this one function.
+#[inline(always)]
+pub const fn set_string_index_hash(content_hash: u64) -> u32 {
+    set_index_mix(content_hash)
+}
+
+/// The content digest of a string key, shared by the Map and Set indexes.
+/// Reads only complete words inside the extent; short strings combine
+/// overlapping head/tail words. Every byte is covered, and the length
+/// separates padded prefixes. At a fixed length of at most one word the
+/// digest contains every byte injectively. Indexes still compare
+/// authoritative key bytes, including for complete hash collisions.
+#[inline(always)]
+pub fn string_content_hash(bytes: &[u8]) -> u64 {
+    const MIX: u64 = 0x9e37_79b9_7f4a_7c15;
+    let len = bytes.len();
+    let data = bytes.as_ptr();
+    let word = |at: usize| {
+        // SAFETY: every caller below keeps `at + 8 <= len`.
+        u64::from_le(unsafe { data.add(at).cast::<u64>().read_unaligned() })
+    };
+    let mut hash = (len as u64).wrapping_mul(MIX);
+    if len >= 8 {
+        let mut at = 0;
+        while at + 8 < len {
+            hash = (hash ^ word(at)).rotate_left(27).wrapping_mul(MIX);
+            at += 8;
+        }
+        hash ^= word(len - 8);
+    } else if len >= 4 {
+        // SAFETY: `4 <= len`, so both u32 loads stay inside the extent.
+        let half = |at: usize| u32::from_le(unsafe { data.add(at).cast::<u32>().read_unaligned() });
+        hash ^= half(0) as u64 | ((half(len - 4) as u64) << 32);
+    } else if len != 0 {
+        hash ^= bytes[0] as u64 | ((bytes[len / 2] as u64) << 8) | ((bytes[len - 1] as u64) << 16);
+    }
+    hash
 }
 
 const _: () = {

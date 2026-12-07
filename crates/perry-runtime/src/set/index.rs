@@ -94,12 +94,11 @@ fn is_plain_numeric_key(bits: u64) -> bool {
 /// Integer doubles have long zero mantissa tails: the pointer multiply/xor
 /// leaves low bucket bits clustered, forcing long probe walks even when
 /// the complete hashes differ. This avalanche belongs only to
-/// the numeric key domain; movable keys keep their relocation-stable identity.
+/// the numeric and string key domains (the string digest goes through the
+/// same mix); movable keys keep their relocation-stable identity.
 #[inline(always)]
-fn number_hash(mut bits: u64) -> u32 {
-    bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    (bits ^ (bits >> 31)) as u32
+fn number_hash(bits: u64) -> u32 {
+    crate::codegen_abi::set_index_mix(bits)
 }
 
 fn hash_value(value: f64, insert: bool) -> Option<u32> {
@@ -162,18 +161,37 @@ fn hash_value(value: f64, insert: bool) -> Option<u32> {
     Some(hasher.finish() as u32)
 }
 
-/// The index hash of a string value: the Map's string-key hash (a property
-/// atom answers with the hash it was born with instead of rehashing its
-/// bytes), folded by the index ABI. The one string hash of the index: an
-/// insertion ([`hash_value`]) and a probe ([`lookup_tagged_string`]) agree by
-/// construction. `None` when `bits` names no readable string view.
+/// The index hash of a string value: the content digest of its bytes
+/// ([`crate::codegen_abi::string_content_hash`], the Map's string-key digest),
+/// folded by the index ABI. The compiler hashes image Set entries through the
+/// same two functions, so an image index and a heap birth agree. The one
+/// string hash of the index: an insertion ([`hash_value`]) and a probe
+/// ([`lookup_tagged_string`]) agree by construction. An inline string is
+/// hashed from the bytes in its own bits. `None` when `bits` names no
+/// readable string view.
 #[inline(always)]
 fn string_hash(bits: u64) -> Option<u32> {
-    let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-    let (data, len) = string_view_from_bits(bits, &mut scratch)?;
-    // SAFETY: a view that is not `scratch` is a heap string's payload.
-    let hash = unsafe { crate::map::string_key_hash(data, len, data != scratch.as_ptr()) };
-    Some(crate::codegen_abi::set_string_index_hash(hash))
+    use crate::codegen_abi::{set_string_index_hash, string_content_hash};
+    let hash = if bits >> 48 == crate::value::SHORT_STRING_TAG >> 48 {
+        let len = ((bits & crate::value::SHORT_STRING_LEN_MASK)
+            >> crate::value::SHORT_STRING_LEN_SHIFT) as usize;
+        let bytes = (bits & crate::value::SHORT_STRING_DATA_MASK).to_le_bytes();
+        string_content_hash(&bytes[..len.min(crate::value::SHORT_STRING_MAX_LEN)])
+    } else {
+        let ptr = extract_string_ptr_from_value(bits);
+        if ptr.is_null() || (ptr as usize) < 0x1000 {
+            return None;
+        }
+        // SAFETY: a non-null string pointer names a live heap string whose
+        // payload holds `byte_len` bytes.
+        unsafe {
+            string_content_hash(std::slice::from_raw_parts(
+                crate::string::string_data(ptr),
+                (*ptr).byte_len as usize,
+            ))
+        }
+    };
+    Some(set_string_index_hash(hash))
 }
 
 /// Indexed probe for a value whose own tag names a string (`SHORT_STRING_TAG`
@@ -495,6 +513,44 @@ mod tests {
         assert_eq!(js_set_has(set, heap("k3_long_enough")), 0);
         assert_eq!(js_set_delete(set, heap("k3_long_enough")), 0);
         assert_eq!(js_set_has(set, 7.0), 1);
+    }
+
+    /// The index hash of a string is the ABI content hash of its bytes in
+    /// every representation (heap, inline short, property atom): the hash
+    /// the compiler gives the entries of an image Set.
+    #[test]
+    fn string_hash_is_the_image_hash_in_every_representation() {
+        use crate::codegen_abi::{set_string_index_hash, string_content_hash};
+        let mut texts: Vec<String> = ["", "a", "ab", "abc", "abcd", "abcde", "abcdef", "abcdefg"]
+            .iter()
+            .map(|t| t.to_string())
+            .collect();
+        texts.extend(
+            [
+                "abcdefgh",
+                "abcdefghi",
+                "a25_1023",
+                "--inspect",
+                "\u{e9}",
+                "\u{65e5}\u{672c}",
+            ]
+            .map(String::from),
+        );
+        texts.push("x".repeat(1000));
+        for t in &texts {
+            let image = set_string_index_hash(string_content_hash(t.as_bytes()));
+            let heap = boxed_heap_string_value(crate::string::js_string_from_bytes(
+                t.as_ptr(),
+                t.len() as u32,
+            ));
+            assert_eq!(string_hash(heap.to_bits()), Some(image), "{t:?}: heap");
+            if let Some(short) = crate::value::JSValue::try_short_string(t.as_bytes()) {
+                assert_eq!(string_hash(short.bits()), Some(image), "{t:?}: short");
+            }
+            let atom = unsafe { crate::string::property_atom_from_bytes(t.as_bytes()) };
+            let atom = boxed_heap_string_value(atom);
+            assert_eq!(string_hash(atom.to_bits()), Some(image), "{t:?}: atom");
+        }
     }
 
     /// Force every domain into one probe chain. Numeric admission must still
