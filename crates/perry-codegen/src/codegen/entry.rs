@@ -155,12 +155,12 @@ pub(super) fn compile_module_entry(
     // with per-agent module state: a browser Script entry with no dependency
     // modules, started by its host once per worker agent through the browser
     // entry, never Perry's worker entry ABI.
-    let native_worker_image = browser_eval
-        && llmod.program_has_worker
-        && hir.browser_code_type == Some(perry_hir::BrowserCodeType::Script)
-        && is_entry
-        && non_entry_module_prefixes.is_empty()
-        && crate::codegen::worker_entries().is_empty();
+    let native_worker_image = is_native_worker_image(
+        llmod,
+        hir,
+        is_entry,
+        non_entry_module_prefixes.is_empty(),
+    );
     if browser_eval {
         anyhow::ensure!(
             cfg!(feature = "native-frontend-host"),
@@ -1889,3 +1889,19 @@ fn staticlib_asset_anchor_enabled(output_type: &str, target_triple: &str) -> boo
 
 #[cfg(test)]
 mod tests;
+
+/// A native worker image (--native-worker-image): the one browser image with
+/// per-agent module state. It defines no module initializer, so its readiness
+/// guard is defined with the readiness probe.
+pub(super) fn is_native_worker_image(
+    llmod: &LlModule,
+    hir: &perry_hir::Module,
+    is_entry: bool,
+    no_dependency_modules: bool,
+) -> bool {
+    hir.browser_code_type == Some(perry_hir::BrowserCodeType::Script)
+        && llmod.program_has_worker
+        && is_entry
+        && no_dependency_modules
+        && crate::codegen::worker_entries().is_empty()
+}
