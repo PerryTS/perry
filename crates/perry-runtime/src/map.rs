@@ -2220,6 +2220,12 @@ crate::entry_contracts::kind_entry! {
 }
 
 crate::entry_contracts::kind_entry! {
+    js_map_set__Map, Map, fn(map: *mut MapHeader, key: f64, value: f64) -> *mut MapHeader {
+        entry::set_resolved(map, key, value)
+    }
+}
+
+crate::entry_contracts::kind_entry! {
     js_map_get__Map, Map, fn(map: *const MapHeader, key: f64) -> f64 {
         map_get_resolved(map, key)
     }

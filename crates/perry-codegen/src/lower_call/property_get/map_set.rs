@@ -73,11 +73,17 @@ pub(crate) fn try_lower_certified_map(
                 blk.call_void("js_map_clear", &[(I64, &map)]);
                 double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
             }
-            "get" => blk.call(DOUBLE, "js_map_get", &[(I64, &map), (DOUBLE, &vals[1])]),
+            // `SITE_MAP`: every receiver value is a realm-born Map, so the
+            // kind-typed entries take the payload unchecked.
+            "get" => blk.call(
+                DOUBLE,
+                "js_map_get__Map",
+                &[(I64, &map), (DOUBLE, &vals[1])],
+            ),
             "set" => {
                 let receiver = blk.call(
                     I64,
-                    "js_map_set",
+                    "js_map_set__Map",
                     &[(I64, &map), (DOUBLE, &vals[1]), (DOUBLE, &vals[2])],
                 );
                 nanbox_pointer_inline(blk, &receiver)
@@ -100,15 +106,7 @@ pub(crate) fn try_lower_certified_map(
 pub(crate) fn is_direct_collection_builtin_name(property: &str) -> bool {
     matches!(
         property,
-        "get"
-            | "set"
-            | "has"
-            | "delete"
-            | "add"
-            | "clear"
-            | "entries"
-            | "keys"
-            | "values"
+        "get" | "set" | "has" | "delete" | "add" | "clear" | "entries" | "keys" | "values"
     )
 }
 

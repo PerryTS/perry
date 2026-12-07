@@ -2087,6 +2087,7 @@ js_map_has_string_key	i32s	ptr,ptr
 js_map_keys	ptr	ptr
 js_map_keys_iter_obj	i64	ptr
 js_map_set	ptr	ptr,f64,f64
+js_map_set__Map	ptr	ptr,f64,f64
 js_map_set_number_key	ptr	ptr,f64,f64
 js_map_set_string_bool	ptr	ptr,ptr,i32s
 js_map_set_string_f32	ptr	ptr,ptr,f32
