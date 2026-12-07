@@ -61,6 +61,9 @@ pub(crate) fn gc_budgeted_cycle_active() -> bool {
     GC_BUDGETED_CYCLE_ACTIVE.with(TriggerInput::get)
 }
 
+/// GCCONC slice 3 P4: the most an automatic slice grows to (64 assist slices).
+const GC_AUTOMATIC_WORK_UNITS_CEILING: usize = GC_MUTATOR_ASSIST_WORK_UNITS << 6;
+
 fn gc_budgeted_start_blocked() -> bool {
     GC_FLAGS.with(|f| f.get()) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) != 0
         || gc_blocked_by_unsafe_zone()
@@ -712,12 +715,14 @@ fn gc_budgeted_start_or_step(
         }
         if automatic {
             // A fixed slice lets a large heap keep the mark barrier active for
-            // thousands of polls. Grow the existing slice until it pays the
-            // work: after at most usize::BITS successful automatic polls it is
-            // unbounded, then each remaining phase finishes in one poll. The
-            // allocation assist's debt-scaled request can advance it sooner.
-            // Explicit step APIs retain exactly the budget their caller asked.
-            cycle.automatic_work_units = work_units.saturating_mul(2);
+            // thousands of polls, so the slice grows, but only up to a fixed
+            // ceiling (GCCONC slice 3 P4): unbounded doubling made the last
+            // automatic step of a 1 GB idle cycle a 0.8 s pause. Completion
+            // under allocation is the assist's debt-scaled request (it can
+            // exceed the ceiling for its own call). Explicit step APIs retain
+            // exactly the budget their caller asked.
+            cycle.automatic_work_units =
+                work_units.saturating_mul(2).min(GC_AUTOMATIC_WORK_UNITS_CEILING);
         }
         let step_us = step_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
         super::instruments::note_budgeted_step_duration(step_us);
