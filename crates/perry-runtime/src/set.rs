@@ -578,6 +578,17 @@ fn jsvalue_eq(a: f64, b: f64) -> bool {
         }
     }
 
+    // BigInts compare by mathematical value (SameValueZero), as Map keys do:
+    // two distinct `1n` allocations are the same element. The index already
+    // hashes a BigInt by its limbs.
+    let a_big = crate::map::bigint_ptr_from_bits(a_bits);
+    let b_big = crate::map::bigint_ptr_from_bits(b_bits);
+    if !a_big.is_null() || !b_big.is_null() {
+        return !a_big.is_null()
+            && !b_big.is_null()
+            && crate::bigint_hooks::js_bigint_eq(a_big, b_big) != 0;
+    }
+
     // Installing owner-local state can reserve an array property slot and
     // grow its allocation. Such a forwarding alias still names the same JS
     // array, including when one operand has already been refreshed.

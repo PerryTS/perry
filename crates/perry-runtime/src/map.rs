@@ -705,28 +705,6 @@ fn string_content_hash(value_bits: u64) -> Option<u64> {
     Some(unsafe { string_key::map_content_hash(ptr, len) })
 }
 
-/// The content hash of a string key: FNV-1a over its bytes, the function
-/// `key_bytes_hash` computes and every property atom stores after its payload
-/// at birth. A property-atom key (a literal, a property name, a minted key)
-/// answers with that stored hash, its own fact, instead of hashing its text
-/// again on every `set` / `get` / `has`; any other string hashes its bytes.
-///
-/// # Safety
-/// `data[..len]` is readable; when `heap` is true it is the payload of a live
-/// heap `StringHeader` (`string_data(header)`).
-#[inline(always)]
-pub(crate) unsafe fn string_key_hash(data: *const u8, len: u32, heap: bool) -> u64 {
-    if heap {
-        let header = data.sub(std::mem::size_of::<StringHeader>()) as *const StringHeader;
-        if crate::string::is_property_atom(header) {
-            let hash = crate::string::property_atom_hash(header);
-            debug_assert_eq!(hash, crate::object::key_bytes_hash(data, len as usize));
-            return hash;
-        }
-    }
-    crate::object::key_bytes_hash(data, len as usize)
-}
-
 #[inline]
 fn boxed_heap_string_key(key: *const StringHeader) -> f64 {
     f64::from_bits(crate::value::STRING_TAG | ((key as u64) & crate::value::POINTER_MASK))
@@ -737,7 +715,7 @@ fn boxed_heap_string_key(key: *const StringHeader) -> f64 {
 /// raw-pointer encodings; the pointee's GC header must identify a real
 /// BigInt allocation before we ever read limbs through it.
 #[inline]
-fn bigint_ptr_from_bits(bits: u64) -> *const crate::bigint::BigIntHeader {
+pub(crate) fn bigint_ptr_from_bits(bits: u64) -> *const crate::bigint::BigIntHeader {
     let upper = bits >> 48;
     let addr = if upper == (crate::value::BIGINT_TAG >> 48) || upper == 0x7FFD {
         (bits & crate::value::POINTER_MASK) as usize
