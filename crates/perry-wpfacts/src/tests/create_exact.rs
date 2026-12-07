@@ -32,7 +32,7 @@ fn src(make: &str, body: &str) -> String {
         const s: any = {make};
         s.own = new Cell();
         const parent = new Parent();
-        const k: any = String(Math.random());
+        const k: any = String(process.argv[2]);
         const got: any = s[k];
         {body}
         console.log(parent.x);
