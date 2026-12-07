@@ -58,6 +58,47 @@ pub fn native_member_calls_of(
     out
 }
 
+/// HASOWN6: the `call` member calls of `module` (the callee read's source
+/// offset) proven to run the realm's `Object.prototype.hasOwnProperty`
+/// through the original `Function.prototype.call`. At every copy of the
+/// site:
+/// - the receiver is exactly the `hasOwnProperty` function
+///   (`IntrinsicCallee::Exact`, [`super::namespace_callee`]: the one token,
+///   no ⊤, no primitive, no source left a value out, no write reaches the
+///   function's own `call` or every key, nor ⊤'s; the whole program is
+///   solved);
+/// - the member read is the intrinsic `Function.prototype.call`
+///   (`Verdict::NativeMember`: no receiver holds `call` as its own and no
+///   write reaches the key on any builtin prototype), a read, no ⊤.
+///
+/// Such a call is HasOwnProperty(ToObject(a0), ToPropertyKey(a1)). Any copy
+/// that fails removes the offset.
+pub fn has_own_calls_of(pf: &crate::ProgramFacts, module: usize) -> BTreeSet<u32> {
+    let name = format!(
+        "{:?}.call",
+        crate::model::BuiltinNs::ObjectProtoOwn(crate::model::ProtoOwn::HasOwnProperty)
+    );
+    let mut out = BTreeSet::new();
+    let mut refused = BTreeSet::new();
+    for s in pf
+        .sites
+        .iter()
+        .filter(|s| s.module as usize == module && s.is_call && s.key == "call")
+    {
+        let proven = s.access == super::Access::Read
+            && !s.top
+            && matches!(s.verdict, crate::Verdict::NativeMember)
+            && matches!(&s.intrinsic_callee, Some(IntrinsicCallee::Exact(n)) if *n == name);
+        if proven {
+            out.insert(s.byte_offset);
+        } else {
+            refused.insert(s.byte_offset);
+        }
+    }
+    out.retain(|o| !refused.contains(o));
+    out
+}
+
 /// The driver's proven URL attribute reads of `module`, by (source offset,
 /// key): named reads (not a call, not a compound's GetValue) whose verdict is
 /// `Verdict::NativeMember` over the declared family `URL.prototype`: every

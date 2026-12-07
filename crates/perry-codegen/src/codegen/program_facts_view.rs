@@ -666,6 +666,13 @@ pub struct ElisionFacts {
     /// intrinsic. A host-object call (`console.log(...)`) binds to the
     /// intrinsic only here; every other one reads the property and calls it.
     pub native_member_calls: std::collections::BTreeSet<u32>,
+    /// HASOWN6: the source offsets (the `call` read's) of this module's
+    /// `X.call(a0, a1, ..)` calls whose receiver is proven to be exactly the
+    /// realm's `Object.prototype.hasOwnProperty` and whose `call` is the
+    /// intrinsic `Function.prototype.call` (wpfacts `has_own_calls_of`):
+    /// the call is hasOwnProperty with `this = a0`
+    /// (`expr::method_site::try_lower_proven_has_own_call`).
+    pub has_own_calls: std::collections::BTreeSet<u32>,
     /// The named reads (source offset, key) proven to call a `URL.prototype`
     /// attribute getter (wpfacts `url_getter_reads_of`: every receiver a URL,
     /// no store reaches the getter). Codegen calls the getter's body
@@ -746,6 +753,7 @@ impl ElisionFacts {
             && self.local_classes.is_empty()
             && self.class_statics.is_empty()
             && self.native_member_calls.is_empty()
+            && self.has_own_calls.is_empty()
             && self.url_getter_reads.is_empty()
             && self.accessors.is_empty()
             && self.method_calls.is_empty()
