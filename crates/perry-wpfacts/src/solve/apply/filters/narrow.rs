@@ -156,7 +156,14 @@ impl Model {
                             // made is the runtime's (a native emitter's
                             // layout `_events`), no program map; rule
                             // EE-STORE routes the program's writes into it.
-                            events_part::MAP => !(self.ee_owned_map(t) && self.ee_map_rule_on(t)),
+                            // Rule EE-CELL: the record `super()` into
+                            // EventEmitter made mirrors the instance's
+                            // kept listeners; no program map.
+                            events_part::MAP => {
+                                !(self.ee_owned_map(t) && self.ee_map_rule_on(t))
+                                    && !(ee_cell_on()
+                                        && self.tmpl_of(t).is_some_and(|tm| self.ee_init_maps.contains(&tm)))
+                            }
                             events_part::STORED_LIST if self.ee_mirror_list(t) => false,
                             p => {
                                 let callable = match self.toks[t as usize] {
@@ -366,4 +373,11 @@ impl Model {
 fn ee_realm_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_EEREALM").as_deref() != Ok("0"))
+}
+
+/// Rule EE-CELL's switch: `PERRY_FACTS_EECELL=0` lets the EE-INIT record
+/// pass `events_part::MAP` (node's steps run on a subclass instance's map).
+fn ee_cell_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EECELL").as_deref() != Ok("0"))
 }

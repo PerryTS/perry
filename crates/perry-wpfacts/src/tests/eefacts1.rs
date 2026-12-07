@@ -131,11 +131,13 @@ fn absent_event_takes_the_listener() {
     assert!(admits(n, 2), "{n:?}");
 }
 
-/// Control: an EventEmitter subclass and a native emitter keep their
-/// runtime-born `_events` (⊤): no step runs there and no ⊤ is made past
-/// the constructor's bookkeeping seed (the first ⊤, as on main); the
-/// listener still gets the emitted Number and a program Array beside them
-/// keeps its folded length.
+/// Control: an EventEmitter subclass (its `_events` is the EE-INIT record,
+/// rule EE-CELL) and a native emitter take no step: no ⊤ comes from them.
+/// The first ⊤ is the result of `new EventEmitter()` through the
+/// destructured `require` binding (an unknown constructor; before EE-INIT
+/// the subclass's bookkeeping seed came first). The listener still gets
+/// the emitted Number and a program Array beside them keeps its folded
+/// length.
 #[test]
 fn runtime_born_events_take_no_step() {
     let src = format!(
@@ -154,7 +156,8 @@ fn runtime_born_events_take_no_step() {
     assert!(!v.top && v.prims == crate::model::prim::NUM, "{}", v.desc());
     let stops = stop_blocks(&src);
     assert!(
-        stops.len() == 1 && stops[0].contains("rule:    EventEmitter bookkeeping field"),
+        stops.len() == 1
+            && stops[0].contains("rule:    result: argument of unknown constructor EventEmitter"),
         "{stops:#?}"
     );
 }

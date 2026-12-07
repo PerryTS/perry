@@ -2883,6 +2883,12 @@ pub struct Model {
     /// fields = {..})`): their `definite` keys are the own data fields every
     /// declared birth of the template defines (the intersection).
     pub realm_born: crate::pts::FxHashSet<TmplId>,
+    /// Templates of the `_events` records `super()` into EventEmitter gives
+    /// a subclass instance (rule EE-INIT, `native_parent_ctor_named`). Rule
+    /// EE-CELL: no program `_events` map (`events_part::MAP`); the
+    /// instance's listeners are the summary's internal cell, which the
+    /// record mirrors.
+    pub ee_init_maps: crate::pts::FxHashSet<TmplId>,
     /// DECISIONS 234: keys a `delete`, a `defineProperty` or an accessor
     /// through ⊤ or on a builtin prototype may have removed or redefined
     /// (`reshaped_any`: every key). A builtin prototype redefined under a
