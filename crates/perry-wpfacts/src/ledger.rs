@@ -224,6 +224,9 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.contains("unknown code")
             || starts("passed to foreign code")
             || starts("unknown holder of the box")
+            // Rule EE-STORE: a program store puts an owned runtime `_events`
+            // map into another object's `_events`, so the map escapes.
+            || starts("EE-STORE: an emitter's runtime map stored as an `_events`")
             || w.contains("hands its resource to async_hooks init")
             || starts("unregistered function id")
             || starts("bind with spread arguments")
