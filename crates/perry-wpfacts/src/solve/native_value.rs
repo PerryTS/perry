@@ -346,11 +346,15 @@ impl Model {
         if r == Some(TOP) {
             return false;
         }
+        // Rule EE-BORN: a realm-born emitter runs the C5 contract, not the
+        // declared steps on a program `_events` map (`builtins::ee_born_member`).
+        let born = r.and_then(|r| builtins::ee_born_member(self, identity, r));
         if self.bind_done.insert((call, t, r.unwrap_or(u32::MAX - 8))) {
             self.diagnostic_callee(call, t);
-            self.with_native(call, |m, call| match r {
-                Some(r) => builtins::run_native(m, e, r, call),
-                None => builtins::run_function(m, e, call),
+            self.with_native(call, |m, call| match (r, born) {
+                (Some(r), Some(name)) => builtins::ee_born_call(m, e, name, r, call),
+                (Some(r), None) => builtins::run_native(m, e, r, call),
+                (None, _) => builtins::run_function(m, e, call),
             });
         }
         true

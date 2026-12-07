@@ -2600,7 +2600,11 @@ pub(super) fn native_method(
             perry_hir::realm_manifest::RealmOwnValue::Reference(id) if !prop.symbol && prop.key == name => Some(id),
             _ => None,
         }) {
-            if super::effects::declared_receiver_method(identity).is_some() {
+            // A realm-born emitter (EE-BORN, `ee_born_member`) runs C5 below
+            // with its events steps, not the declaration.
+            if super::effects::declared_receiver_method(identity).is_some()
+                && super::ee_born_member(m, identity, origin).is_none()
+            {
                 let function = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
                 declared_ran = m.declared_proto_call(call, function, identity, Some(origin));
             }

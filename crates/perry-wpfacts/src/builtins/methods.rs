@@ -512,6 +512,49 @@ pub(super) fn realm_born_method(
     }
 }
 
+/// Rule EE-BORN on every dispatch path: member `identity` of the realm's
+/// `EventEmitter.prototype` called on receiver `r`, an object a realm
+/// declaration made (`fresh(P)`, an HTTP server) whose declared chain finds
+/// that member on `EventEmitter.prototype`. A realm-born emitter is
+/// realm-born whichever path calls into it (a method call, the member read
+/// as a value and called, a declaration's `calls(field(result, on))`): its
+/// `_events` is the runtime's map, none of the program's (EE-REALM), so the
+/// member's declared steps on a program map (`addListener`'s
+/// `_addListener`) are no model of it; the C5 contract is. `Some(name)`:
+/// the member's key.
+pub(crate) fn ee_born_member(m: &Model, identity: &str, r: Tok) -> Option<&'static str> {
+    let name = identity.strip_prefix(EE_PROTO)?.strip_prefix('.')?;
+    if !ee_born_on() {
+        return None;
+    }
+    let TokKind::Obj(tm, _) = m.toks[r as usize] else {
+        return None;
+    };
+    let TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind else {
+        return None;
+    };
+    let born = members::realm_born(what)?;
+    match members::realm_chain_find(born, name) {
+        members::RealmFind::Own(p, holder) if holder.name == EE_PROTO => Some(p.key),
+        _ => None,
+    }
+}
+
+/// EE-BORN's call (`ee_born_member`): the C5 contract on realm-born
+/// emitter `r`; a member C5 has no arm for runs its declaration `e`.
+pub(crate) fn ee_born_call(
+    m: &mut Model,
+    e: &'static perry_hir::realm_manifest::RealmEntry,
+    name: &str,
+    r: Tok,
+    call: CallId,
+) {
+    let may_be_error = native_protocol::emit_event_may_be_error(m, call);
+    if !native_protocol::event_emitter_method(m, r, ThisArg::Tok(r), may_be_error, true, name, call) {
+        effects::run_native(m, e, r, call);
+    }
+}
+
 /// The realm's `EventEmitter.prototype` (rule EE-BORN).
 const EE_PROTO: &str = "node:events.EventEmitter.prototype";
 
