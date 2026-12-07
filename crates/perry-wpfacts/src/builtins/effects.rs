@@ -518,6 +518,19 @@ pub(crate) fn declared_member_receiver(identity: &str) -> bool {
     index().2.contains_key(identity) && declared_receiver_method(identity).is_some()
 }
 
+/// A function of a module or constructor (not of a prototype) whose
+/// declaration names `this` (`node:events.init`, node's
+/// `EventEmitter.init`, which gives its receiver its own `_events`): its
+/// body uses the call's receiver, so it runs per receiver token
+/// (`Model::declared_proto_call`), as a bound module member's does
+/// (`declared_member_receiver`), never as a namespace member that ignores it.
+pub(crate) fn declared_static_receiver(identity: &str) -> bool {
+    identity
+        .rsplit_once('.')
+        .is_some_and(|(owner, key)| !owner.ends_with(".prototype") && !key.starts_with('<'))
+        && declared_receiver_method(identity).is_some()
+}
+
 /// A normal constructor body that initializes the receiver allocated by new.
 pub(crate) fn declared_initializer(identity: &str) -> Option<&'static RealmEntry> {
     let entry = declared_receiver_method(identity)?;
@@ -879,6 +892,33 @@ struct Run {
     /// with NewTarget's prototype (10.1.13). The declared result's `fresh`
     /// is this object, and `result` names it.
     new_target: Option<Tok>,
+    /// Birth order: the keys of `this` the declaration stores that this
+    /// path has not stored yet, on a receiver run (`run_receiver`) only.
+    /// Each is still the absent hole the layout reserves at birth
+    /// (perry-runtime `new_event_emitter`): a read of it here sees
+    /// `undefined` (ECMA-262 10.1.8.1 OrdinaryGet step 3), whatever a
+    /// definite key reads once construction is over.
+    unborn: Vec<&'static str>,
+}
+
+/// The keys `effects` store as an own field of `this` (`stores(.. ->
+/// field(this, k))`), at any depth.
+fn this_field_stores(effects: &'static [RealmEffect], out: &mut Vec<&'static str>) {
+    for e in effects {
+        match e {
+            RealmEffect::Choose(block) => this_field_stores(block, out),
+            RealmEffect::When { effects, .. } => this_field_stores(effects, out),
+            RealmEffect::Stores { dst, .. } if dst.root == RealmSlotRoot::This => {
+                if let [RealmSlotStep::Field(k)] = &dst.steps[..] {
+                    let k: &'static str = k;
+                    if !out.contains(&k) {
+                        out.push(k);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Run {
@@ -1977,6 +2017,16 @@ pub(crate) fn run_construct(m: &mut Model, entry: &'static RealmEntry, call: Cal
     run(m, entry, None, None, call, None)
 }
 
+/// `call` of a declared function whose declaration names `this`
+/// (`declared_static_receiver`) on receiver `t`: each declared effect, with
+/// `t` the receiver token, so what the body stores on `this` (node's
+/// `EventEmitter.init`: `this._events = { __proto__: null }`) is `t`'s.
+pub(crate) fn run_receiver(m: &mut Model, entry: &'static RealmEntry, t: Tok, call: CallId) {
+    let mut unborn = Vec::new();
+    this_field_stores(&entry.effects, &mut unborn);
+    run_in(m, entry, Some(t), None, None, call, None, &|_| true, unborn)
+}
+
 /// `call` of a declared global function (`declared_function`): each
 /// declared effect, with no receiver.
 pub(crate) fn run_function(m: &mut Model, entry: &'static RealmEntry, call: CallId) {
@@ -2035,6 +2085,21 @@ fn run_some(
     new_target: Option<Tok>,
     pick: &dyn Fn(&RealmEffect) -> bool,
 ) {
+    run_in(m, entry, t, recv, callee, call, new_target, pick, Vec::new())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_in(
+    m: &mut Model,
+    entry: &'static RealmEntry,
+    t: Option<Tok>,
+    recv: Option<NodeId>,
+    callee: Option<Tok>,
+    call: CallId,
+    new_target: Option<Tok>,
+    pick: &dyn Fn(&RealmEffect) -> bool,
+    unborn: Vec<&'static str>,
+) {
     crate::family_reach::run(m, entry.name);
     if let Some(p) = m.prof.as_mut() {
         let site = m.calls[call as usize].site;
@@ -2054,6 +2119,7 @@ fn run_some(
         yield_to: None,
         need: result_need(&entry.effects, new_target.is_some()),
         new_target,
+        unborn,
     };
     run_block(m, &mut run, entry.effects.iter().filter(|e| pick(e)));
 }
@@ -2079,6 +2145,14 @@ impl DeclaredArm {
 fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'static RealmEffect>) {
     let call = run.call;
     for e in effects {
+        // Birth order: past the declaration's own store of `this.k` on this
+        // path, `k` is no hole any more (`Run::unborn`).
+        if let RealmEffect::Stores { dst, .. } = e
+            && dst.root == RealmSlotRoot::This
+            && let [RealmSlotStep::Field(k)] = &dst.steps[..]
+        {
+            run.unborn.retain(|u| *u != &**k);
+        }
         match e {
             RealmEffect::Choose(block) => {
                 let output = m.node_l("native-choice");
@@ -2149,6 +2223,13 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
             }
             RealmEffect::GetOnce(s) => {
                 let value = run.node(m, s).unwrap_or_else(|| m.node_l("native-get"));
+                // Birth order (`Run::unborn`): before the declaration's own
+                // store, the receiver's key is the birth hole.
+                if s.root == RealmSlotRoot::This
+                    && matches!(&s.steps[..], [RealmSlotStep::Field(k)] if run.unborn.contains(&&**k))
+                {
+                    m.add_prim(value, prim::UNDEF);
+                }
                 run.locals.push(value);
             }
             RealmEffect::Reads(ss) => {
@@ -2398,6 +2479,22 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                         }
                         None => continue,
                     },
+                    // Rule EE-STORE: a map a declaration makes as the
+                    // receiver's own `_events` (node's `EventEmitter.init`:
+                    // `this._events = { __proto__: null }`) is that emitter's
+                    // map, paired with it as a native emitter's layout map is
+                    // (`events_field`, `native_protocol::ee_events_birth`).
+                    o @ RealmOperand::Fresh { .. }
+                        if dst.root == RealmSlotRoot::This
+                            && inner.is_empty()
+                            && matches!(st, RealmSlotStep::Field(k) if *k == "_events")
+                            && run.t.is_some() =>
+                    {
+                        let owner = run.t.expect("guarded");
+                        let at = m.node_l("native-events");
+                        run.events_field(m, owner, at, o);
+                        at
+                    }
                     other => run.operand(m, other),
                 };
                 // `interface`: only the platform objects of that interface
@@ -2457,8 +2554,11 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                     }
                     _ => (step_key(m, st), value),
                 };
+                // The runtime's own [[Set]] (no program store site: rule
+                // EE-STORE escapes a map only a program stores as an
+                // `_events`, `native_protocol::ee_store`).
                 for n in base {
-                    let site = m.anon_store_site();
+                    let site = m.anon_birth_site("declared store");
                     m.cons(
                         n,
                         Cons::Store {

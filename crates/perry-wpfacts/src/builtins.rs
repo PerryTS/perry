@@ -92,8 +92,8 @@ pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
     construct_layout, declared_construct, declared_member, declared_proto_getter,
     declared_proto_method,
-    declared_initializer, declared_member_receiver, run_initializer, declared_receiver_method, declared_static, declared_super_construct, run_construct,
-    run_function, run_member, run_native, run_super_construct,
+    declared_initializer, declared_member_receiver, declared_static_receiver, run_initializer, declared_receiver_method, declared_static, declared_super_construct, run_construct,
+    run_function, run_member, run_native, run_receiver, run_super_construct,
 };
 pub(crate) use effects::{declares_open, getter_load, interpretable, setter_run};
 pub(crate) use effects::{host_construct_birth, run_host_construct};

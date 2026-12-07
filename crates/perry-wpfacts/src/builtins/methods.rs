@@ -530,6 +530,14 @@ pub(crate) fn ee_born_member(m: &Model, identity: &str, r: Tok) -> Option<&'stat
     let TokKind::Obj(tm, _) = m.toks[r as usize] else {
         return None;
     };
+    // A program class whose chain ends in node's EventEmitter: its
+    // instance's `_events` is the map the declared initializer made for it
+    // (`EventEmitter.init` per receiver; rule EE-STORE pairs it), a runtime
+    // map as a realm-born emitter's is.
+    if ee_class_instance(m, tm) {
+        let ee = members::realm_entry(EE_PROTO)?;
+        return ee.own.iter().find(|p| p.key == name).map(|p| p.key);
+    }
     let TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind else {
         return None;
     };
@@ -538,6 +546,27 @@ pub(crate) fn ee_born_member(m: &Model, identity: &str, r: Tok) -> Option<&'stat
         members::RealmFind::Own(p, holder) if holder.name == EE_PROTO => Some(p.key),
         _ => None,
     }
+}
+
+/// Is `tm` a program class whose parent chain ends in the realm's
+/// EventEmitter (`native_parent`), with no accessor of the chain under
+/// `_events` to take init's [[Set]] of it?
+fn ee_class_instance(m: &Model, tm: TmplId) -> bool {
+    if !matches!(m.tmpls[tm as usize].kind, TmplKind::Class { .. }) {
+        return false;
+    }
+    let events = m.atom_index.get("_events");
+    if events.is_some_and(|a| m.tmpls[tm as usize].accessor_keys.contains(a)) {
+        return false;
+    }
+    let mut at = Some(tm);
+    while let Some(t) = at {
+        if let Some((_, np)) = &m.tmpls[t as usize].native_parent {
+            return np == "EventEmitter";
+        }
+        at = m.tmpls[t as usize].parent;
+    }
+    false
 }
 
 /// EE-BORN's call (`ee_born_member`): the C5 contract on realm-born

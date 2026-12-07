@@ -150,7 +150,9 @@ impl Model {
             }
             return true;
         }
-        if builtins::declared_member_receiver(identity) {
+        if builtins::declared_member_receiver(identity)
+            || builtins::declared_static_receiver(identity)
+        {
             return self.declared_proto_call(call, t, identity, this_tok);
         }
         if builtins::native_namespace_call(self, t, call, this_tok) {
@@ -353,6 +355,12 @@ impl Model {
             self.diagnostic_callee(call, t);
             self.with_native(call, |m, call| match (r, born) {
                 (Some(r), Some(name)) => builtins::ee_born_call(m, e, name, r, call),
+                // A module function that names `this` (`node:events.init`)
+                // runs per receiver: its stores on `this` are that
+                // receiver's (rule EE-STORE pairs the map it makes).
+                (Some(r), None) if builtins::declared_static_receiver(identity) => {
+                    builtins::run_receiver(m, e, r, call)
+                }
                 (Some(r), None) => builtins::run_native(m, e, r, call),
                 (None, _) => builtins::run_function(m, e, call),
             });
