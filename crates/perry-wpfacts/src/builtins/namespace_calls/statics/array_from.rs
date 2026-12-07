@@ -21,8 +21,7 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
     // A map function is called with each element.
     if let Some(f) = arg(m, call, 1) {
         let ret = m.node_l("from-map");
-        let num = m.node_l("num");
-        m.add_prim(num, prim::NUM);
+        let num = m.prim_src(prim::NUM, "num");
         let call2 = m.calls.len() as CallId;
         if m.solver_call_keyed(
             call,

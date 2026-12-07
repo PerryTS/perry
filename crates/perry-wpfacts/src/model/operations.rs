@@ -760,6 +760,66 @@ impl Model {
         self.node_named(label, || label.to_string())
     }
 
+    /// R-CONST-SRC: the one program-wide source node of token `t`, the
+    /// value a builtin model's operand denotes (a born token, a promise, a
+    /// realm namespace or native fn). It holds `t` and never another value
+    /// (it takes no in-edge), so every run that names `t` reads the same
+    /// node, as a string literal's `STRLIT` is: the node is stored on the
+    /// token, made at first use. It is of no run (frame 0) and NATIVE-SITE
+    /// never keys it. `constsrc_off`: a new node per use (the caller's
+    /// NATIVE-SITE key), as before the rule.
+    #[track_caller]
+    pub fn tok_src(&mut self, t: Tok, label: &'static str) -> NodeId {
+        if self.constsrc_off {
+            let n = self.node_l(label);
+            self.add_tok(n, t);
+            return n;
+        }
+        let n = self.toks.src(t);
+        if n != NO_NODE {
+            return n;
+        }
+        let n = self.const_src(label, |m, n| m.add_tok(n, t));
+        self.toks.set_src(t, n);
+        n
+    }
+
+    /// R-CONST-SRC: the one program-wide source node of the primitive kind
+    /// mask `p` a builtin model's operand denotes (`tok_src`).
+    #[track_caller]
+    pub fn prim_src(&mut self, p: u16, label: &'static str) -> NodeId {
+        if self.constsrc_off {
+            let n = self.node_l(label);
+            self.add_prim(n, p);
+            return n;
+        }
+        if let Some(&n) = self.prim_srcs.get(&p) {
+            return n;
+        }
+        let n = self.const_src(label, |m, n| m.add_prim(n, p));
+        self.prim_srcs.insert(p, n);
+        n
+    }
+
+    /// A constant source node holding what `fill` adds: outside every
+    /// native run's NATIVE-SITE sharing, and (as `STRLIT`) owned by no
+    /// summary packet.
+    fn const_src(&mut self, label: &'static str, fill: impl FnOnce(&mut Self, NodeId)) -> NodeId {
+        #[cfg(test)]
+        let scope = self.packet_scope.take();
+        let n = self.per_token_nodes(|m| m.node_l(label));
+        fill(self, n);
+        #[cfg(test)]
+        {
+            self.packet_scope = scope;
+        }
+        #[cfg(any(test, debug_assertions))]
+        {
+            self.nodes[n as usize].const_src = true;
+        }
+        n
+    }
+
     /// A key as one whitespace-free relation token.
     pub fn key_name(&self, k: Key) -> String {
         match k {

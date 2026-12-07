@@ -1204,11 +1204,8 @@ impl Run {
                 m.str_literals.insert(atom, n);
                 n
             }
-            RealmOperand::Prim(ps) => {
-                let n = m.node_l("num");
-                m.add_prim(n, prim_bits(ps));
-                n
-            }
+            // R-CONST-SRC: a constant operand is its value's one source node.
+            RealmOperand::Prim(ps) => m.prim_src(prim_bits(ps), "num"),
             RealmOperand::Slot(s) => match self.node(m, s) {
                 Some(n) => n,
                 None => {
@@ -1226,15 +1223,11 @@ impl Run {
             } => {
                 let out = self.fresh(m, proto, elems, fields, optional, false);
                 self.slots(m, out, slots);
-                let n = m.node_l("native-fresh");
-                m.add_tok(n, out);
-                n
+                m.tok_src(out, "native-fresh")
             }
             RealmOperand::Promise { value, reject } => {
                 let p = self.promise(m, value, reject);
-                let n = m.node_l("native-promise");
-                m.add_tok(n, p);
-                n
+                m.tok_src(p, "native-promise")
             }
             // The namespace object the realm declares there: the token every
             // other reference to it is (`Builtin(Module(name))`).
@@ -1243,9 +1236,7 @@ impl Run {
                     .expect("interpretable() takes a declared namespace only")
                     .name;
                 let t = m.tok(TokKind::Builtin(BuiltinNs::Module(name)));
-                let n = m.node_l("native-namespace");
-                m.add_tok(n, t);
-                n
+                m.tok_src(t, "native-namespace")
             }
             RealmOperand::Native(path) if crate::host::effects::is_birth(path) => {
                 crate::host::effects::birth_node(m, path)
@@ -1258,9 +1249,7 @@ impl Run {
                     identity,
                     holder: None,
                 }));
-                let n = m.node_l("native-fn");
-                m.add_tok(n, f);
-                n
+                m.tok_src(f, "native-fn")
             }
             RealmOperand::Union(us) => {
                 let out = m.node_l("native-union");
@@ -1546,9 +1535,7 @@ impl Run {
                     identity: e.name,
                     holder: Some(holder),
                 }));
-                let n = m.node_l("native-fn");
-                m.add_tok(n, f);
-                n
+                m.tok_src(f, "native-fn")
             }
             RealmOperand::Union(us) => {
                 let out = m.node_l("native-union");

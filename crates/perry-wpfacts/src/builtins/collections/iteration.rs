@@ -204,8 +204,7 @@ pub(in crate::builtins) fn iterator_method(
 ) {
     let c = m.calls[call as usize].clone();
     let elems = iter_elems(m, t);
-    let num = m.node_l("num");
-    m.add_prim(num, prim::NUM);
+    let num = m.prim_src(prim::NUM, "num");
     match name {
         None | Some(WK_ITERATOR) => ret_tok(m, call, t),
         Some("next") => {
