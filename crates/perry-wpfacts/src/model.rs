@@ -1779,6 +1779,11 @@ pub struct Node {
     /// bound, shared by every run of the model at its call
     /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
     pub native_shared: bool,
+    /// R-CONST-SRC: a constant source node (`Model::tok_src`,
+    /// `Model::prim_src`). It holds its one value and takes no in-edge;
+    /// the checked builds assert that.
+    #[cfg(any(test, debug_assertions))]
+    pub const_src: bool,
     /// ENUM3: a field node whose key a store or a definition made an
     /// enumerable property of its object (`Model::field`); one only a read
     /// made (`Model::field_r`) is none until a write comes (ECMA-262
@@ -2480,6 +2485,14 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
     /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
     pub runimage_off: bool,
+    /// Negative control (`PERRY_FACTS_CONSTSRC=0`, or
+    /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
+    /// model's constant operand is a new node at every run again.
+    pub constsrc_off: bool,
+    /// R-CONST-SRC: one source node per primitive kind mask a builtin
+    /// model's operand denotes (`Model::prim_src`), as `str_literals` is
+    /// per string literal.
+    pub prim_srcs: FxHashMap<u16, NodeId>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=mixedkey`): a computed key
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).

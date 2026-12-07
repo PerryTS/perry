@@ -61,6 +61,12 @@ impl Model {
         if a == b {
             return;
         }
+        #[cfg(any(test, debug_assertions))]
+        assert!(
+            !self.nodes[b as usize].const_src,
+            "R-CONST-SRC: an edge into constant source node {b} ({})",
+            self.labels[b as usize]
+        );
         debug_assert!(!self.nodes[a as usize].sink, "an edge out of a sink node");
         // An observation node feeds only observation nodes.
         if self.nodes[a as usize].obs && !self.nodes[b as usize].obs {

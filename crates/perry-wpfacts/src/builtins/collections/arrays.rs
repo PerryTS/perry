@@ -346,8 +346,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
     // [[Get]] and [[Set]] (ECMA-262 23.1.3), hand-modeled or declared: the
     // program's accessors under those keys run.
     m.native_index_access(t, elems);
-    let num = m.node_l("num");
-    m.add_prim(num, prim::NUM);
+    let num = m.prim_src(prim::NUM, "num");
     let recv = m.node_l("arr-recv");
     m.add_tok(recv, t);
     if crate::rest_elems::fused_fill(m, call) {

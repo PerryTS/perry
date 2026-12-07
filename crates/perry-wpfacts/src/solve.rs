@@ -224,6 +224,12 @@ impl Model {
         strs: StrSet,
         syms: StrSet,
     ) {
+        #[cfg(any(test, debug_assertions))]
+        assert!(
+            !self.nodes[n as usize].const_src,
+            "R-CONST-SRC: a value added into constant source node {n} ({})",
+            self.labels[n as usize]
+        );
         if self.ft_check.is_some() {
             self.filter_check(n, toks);
         }
