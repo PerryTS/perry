@@ -1327,7 +1327,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     pub scope_map: crate::scope_env::ScopeMap,
     /// Untyped string accumulators, module-wide
     /// (`collectors::string_accumulator_locals`).
-    pub string_accumulator_locals: std::collections::HashSet<u32>,
+    pub string_accumulator_locals: crate::collectors::StringAppendLocals,
     /// Bindings whose object no code writes for their whole life
     /// (`collectors::contents_stable_bindings`), module-wide.
     pub contents_stable_bindings: std::collections::HashSet<u32>,

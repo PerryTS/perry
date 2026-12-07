@@ -887,7 +887,7 @@ pub(crate) struct FnCtx<'a> {
     /// Module-wide untyped string accumulators
     /// (`collectors::string_accumulator_locals`): selected for the in-place
     /// self-append and demoted on ordinary reads, like a declared `string`.
-    pub string_accumulator_locals: &'a std::collections::HashSet<u32>,
+    pub string_accumulator_locals: &'a crate::collectors::StringAppendLocals,
     /// Module-wide contents-stable bindings
     /// (`collectors::contents_stable_bindings`): the only bindings that may
     /// keep a proof about their object's contents (`admits_contents_proof`).
@@ -900,9 +900,11 @@ pub(crate) struct FnCtx<'a> {
     /// the slots the birth reserves (0: the plain empty birth), from the
     /// facts (`ElisionFacts::list_capacities`) or the collector's sixteen.
     pub pushed_array_birth: u64,
-    /// Set while lowering `<id>.length`: that read of `id` cannot hand the
-    /// string anywhere, so it skips the unique-owner demote.
-    pub string_length_read_of: Option<u32>,
+    /// Set while lowering a read of `id` that cannot hand the string anywhere
+    /// (`<id>.length`, a comparison operand, a test, the receiver of a
+    /// receiver-free string method): it skips the sole-owner mark
+    /// (`literals_vars::demote_extracted_string_binding`).
+    pub non_escaping_read_of: Option<u32>,
     /// Closure rest param index: closure `FuncId` → index of the rest
     /// parameter. Built once in `compile_module` from the collected
     /// closures. Used by the closure call site in `lower_call` to
@@ -3489,7 +3491,10 @@ mod js_runtime;
 mod literals_vars;
 pub(crate) mod private_resume_frame;
 pub(crate) mod resume_locals;
-pub(crate) use literals_vars::{bind_local, bind_lowered_value_to_local, note_born_local_write};
+pub(crate) use literals_vars::{
+    bind_local, bind_lowered_value_to_local, note_born_local_write, operand_keeps_string,
+    receiver_free_string_method, string_read_marks_held, with_non_escaping_read,
+};
 pub(crate) mod logical_collections;
 mod math_simple;
 pub(crate) mod method_site;
@@ -4903,7 +4908,12 @@ pub(crate) fn lower_expr_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
         } => binary::lower_boolean_logical_value(ctx, expr),
         Expr::Compare {
             op, left, right, ..
-        } => lower_compare_value(ctx, *op, left, right),
+        } => match literals_vars::compare_operand_read(ctx, left, right) {
+            Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
+                lower_compare_value(ctx, *op, left, right)
+            }),
+            None => lower_compare_value(ctx, *op, left, right),
+        },
         Expr::Unary {
             op: UnaryOp::Not,
             operand,
