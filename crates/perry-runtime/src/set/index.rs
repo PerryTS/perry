@@ -113,13 +113,8 @@ fn hash_value(value: f64, insert: bool) -> Option<u32> {
         return Some(hasher.finish() as u32);
     }
     if is_string_like(bits) {
-        let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-        if let Some((data, len)) = string_view_from_bits(bits, &mut scratch) {
-            // The Map's string-key hash: a property atom answers with the
-            // hash it was born with instead of rehashing its bytes.
-            // SAFETY: a view that is not `scratch` is a heap string's payload.
-            let hash = unsafe { crate::map::string_key_hash(data, len, data != scratch.as_ptr()) };
-            return Some(crate::codegen_abi::set_string_index_hash(hash));
+        if let Some(hash) = string_hash(bits) {
+            return Some(hash);
         }
     }
     let tag = bits >> 48;
@@ -165,6 +160,44 @@ fn hash_value(value: f64, insert: bool) -> Option<u32> {
     }
     bits.hash(&mut hasher);
     Some(hasher.finish() as u32)
+}
+
+/// The index hash of a string value: the Map's string-key hash (a property
+/// atom answers with the hash it was born with instead of rehashing its
+/// bytes), folded by the index ABI. The one string hash of the index: an
+/// insertion ([`hash_value`]) and a probe ([`lookup_tagged_string`]) agree by
+/// construction. `None` when `bits` names no readable string view.
+#[inline(always)]
+fn string_hash(bits: u64) -> Option<u32> {
+    let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
+    let (data, len) = string_view_from_bits(bits, &mut scratch)?;
+    // SAFETY: a view that is not `scratch` is a heap string's payload.
+    let hash = unsafe { crate::map::string_key_hash(data, len, data != scratch.as_ptr()) };
+    Some(crate::codegen_abi::set_string_index_hash(hash))
+}
+
+/// Indexed probe for a value whose own tag names a string (`SHORT_STRING_TAG`
+/// or `STRING_TAG`; neither ever names a Symbol, so [`hash_value`]'s symbol
+/// arm cannot apply). A stored element with the same bits is the same string;
+/// any other candidate in the bucket chain is decided by SameValueZero, so a
+/// content-equal string of another representation still hits. `None` (no
+/// index, no readable view) leaves the decision to the cold path.
+#[inline(never)]
+pub(super) unsafe fn lookup_tagged_string(set: *const SetHeader, bits: u64) -> Option<i32> {
+    let index = index_ptr(set).as_ref()?;
+    let hash = string_hash(bits)?;
+    #[cfg(test)]
+    TEST_HASH_CALLS.with(|count| count.set(count.get() + 1));
+    let value = f64::from_bits(bits);
+    Some(
+        index
+            .find_by(set, hash, |candidate| {
+                let candidate_bits = candidate.to_bits();
+                candidate_bits == bits
+                    || (candidate_bits != SET_HOLE_VALUE_BITS && jsvalue_eq(candidate, value))
+            })
+            .map_or(-1, |pos| index.buckets()[pos].index as i32),
+    )
 }
 
 pub(crate) use crate::codegen_abi::OwnedSetIndex as SetIndex;
@@ -422,6 +455,47 @@ pub(crate) unsafe fn test_index_buckets(set: *const SetHeader) -> (Vec<(u32, u32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A string probe into an indexed Set hits a content-equal string of any
+    /// representation (another heap string, an inline short string), misses
+    /// absent text, and honors delete.
+    #[test]
+    fn tagged_string_probe_is_same_value_zero() {
+        let heap = |s: &str| {
+            boxed_heap_string_value(crate::string::js_string_from_bytes(
+                s.as_ptr(),
+                s.len() as u32,
+            ))
+        };
+        let set = js_set_alloc(4);
+        let texts: Vec<String> = (0..64).map(|i| format!("k{i}_long_enough")).collect();
+        for t in &texts {
+            js_set_add(set, heap(t));
+        }
+        js_set_add(set, heap("abc"));
+        js_set_add(set, 7.0);
+        unsafe {
+            assert!(!index_ptr(set).is_null(), "fixture must have an index");
+        }
+        for t in &texts {
+            assert_eq!(js_set_has(set, heap(t)), 1, "{t}: another heap copy");
+        }
+        let short = f64::from_bits(
+            crate::value::JSValue::try_short_string(b"abc")
+                .unwrap()
+                .bits(),
+        );
+        assert_eq!(js_set_has(set, short), 1, "inline short string, same text");
+        assert_eq!(js_set_has(set, heap("k64_long_enough")), 0);
+        assert_eq!(js_set_has(set, heap("ab")), 0);
+        let before = js_set_size(set);
+        js_set_add(set, short);
+        assert_eq!(js_set_size(set), before, "add of present text is a no-op");
+        assert_eq!(js_set_delete(set, heap("k3_long_enough")), 1);
+        assert_eq!(js_set_has(set, heap("k3_long_enough")), 0);
+        assert_eq!(js_set_delete(set, heap("k3_long_enough")), 0);
+        assert_eq!(js_set_has(set, 7.0), 1);
+    }
 
     /// Force every domain into one probe chain. Numeric admission must still
     /// distinguish non-numbers, honor tombstones, and agree with SameValueZero.

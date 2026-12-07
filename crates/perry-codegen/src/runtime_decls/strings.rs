@@ -353,6 +353,8 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // compiler constructed as a Map.
     module.declare_function("js_map_get__Map", DOUBLE, &[I64, DOUBLE]);
     module.declare_function("js_map_set__Map", I64, &[I64, DOUBLE, DOUBLE]);
+    module.declare_function("js_map_has__Map", I32, &[I64, DOUBLE]);
+    module.declare_function("js_map_delete__Map", I32, &[I64, DOUBLE]);
     module.declare_function("js_declared_map_get", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_map_get_string_key", DOUBLE, &[I64, I64]);
     module.declare_function("js_map_get_number_key", DOUBLE, &[I64, DOUBLE]);

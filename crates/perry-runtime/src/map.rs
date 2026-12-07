@@ -2226,6 +2226,26 @@ crate::entry_contracts::kind_entry! {
 }
 
 crate::entry_contracts::kind_entry! {
+    js_map_has__Map, Map, fn(map: *const MapHeader, key: f64) -> i32 {
+        // SAFETY: the kind contract: `map` is a live `GC_TYPE_MAP` cell.
+        i32::from(unsafe { entry::js_map_has_proven(map, key) })
+    }
+}
+
+crate::entry_contracts::kind_entry! {
+    js_map_delete__Map, Map, fn(map: *mut MapHeader, key: f64) -> i32 {
+        // SAFETY: as `js_map_has__Map`; `js_map_delete`'s plain-receiver arm.
+        unsafe {
+            let index = match entry::identical_entry(map, key) {
+                Some(index) => index,
+                None => entry::find_entry_after_identity_miss(map, key),
+            };
+            delete_entry_at_index(map, index)
+        }
+    }
+}
+
+crate::entry_contracts::kind_entry! {
     js_map_get__Map, Map, fn(map: *const MapHeader, key: f64) -> f64 {
         map_get_resolved(map, key)
     }

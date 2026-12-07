@@ -366,4 +366,15 @@ fn native_dispatch_certificate_selects_direct_entries() {
     let body = build_body(&ir);
     assert!(calls(body, "js_map_get__Map"), "{body}");
     assert!(!calls(body, "js_bm_get1"), "{body}");
+    for (key, entry) in [("has", "js_map_has__Map"), ("delete", "js_map_delete__Map")] {
+        let ir = compile_with_site(
+            member_call(Expr::GlobalGet(0), key, vec![Expr::Number(1.0)]),
+            &[SITE],
+            key,
+            SITE_MAP | SITE_DIRECT_MAP,
+        );
+        let body = build_body(&ir);
+        assert!(calls(body, entry), "{key}: {body}");
+        assert!(!calls(body, "js_bm_lookup"), "{key}: {body}");
+    }
 }

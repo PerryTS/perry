@@ -102,7 +102,8 @@ pub fn direct_string_call(callee: &Expr, arity: usize) -> bool {
 pub fn direct_map_call(callee: &Expr, arity: usize) -> bool {
     matches!(callee, Expr::PropertyGet { property, byte_offset, byte_end, .. }
         if *byte_offset != 0 && byte_end > byte_offset
-            && matches!((property.as_str(), arity), ("clear", 0) | ("get", 1) | ("set", 2)))
+            && matches!((property.as_str(), arity),
+                ("clear", 0) | ("get" | "has" | "delete", 1) | ("set", 2)))
 }
 
 /// The fill operand when this call can realize the published allocation length.
