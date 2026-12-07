@@ -105,8 +105,8 @@ fn test_copying_minor_preserves_old_page_accounting_for_defrag_policy() {
     reset.pinned_header = pinned_header;
 
     unsafe {
-        (*survivor_header).gc_flags |= GC_FLAG_MARKED;
-        (*live_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(survivor_header);
+        crate::gc::mark_state::set_marked(live_header);
         crate::gc::pin_object(pinned_header);
     }
 
@@ -1145,7 +1145,7 @@ fn nursery_regexp_that_dies_young_is_finalized_by_the_copied_minor() {
         crate::regex::test_regexp_program_address(live_new as *const _),
         live_program
     );
-    assert!(!build_valid_pointer_set().contains(&dead_program));
+    assert!(!heap_objects().contains(&dead_program));
     js_shadow_slot_set(0, 0);
 }
 

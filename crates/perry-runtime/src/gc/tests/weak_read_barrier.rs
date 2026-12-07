@@ -111,7 +111,7 @@ fn alloc_remark_witness() -> usize {
     let (witness, _) = unsafe { alloc_nursery_test_object(1) };
     unsafe {
         let header = header_from_user_ptr(witness as *const u8);
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
     }
     witness as usize
 }
@@ -139,7 +139,7 @@ fn park_inside_weak_processing(
         steps += 1;
         assert!(steps < 200_000, "weak processing was never reached");
     }
-    let witness_flags = unsafe { (*header_from_user_ptr(witness as *const u8)).gc_flags };
+    let witness_flags = unsafe { crate::gc::mark_state::flags(header_from_user_ptr(witness as *const u8)) };
     assert_ne!(
         witness_flags & GC_FLAG_MARKED,
         0,
@@ -211,7 +211,7 @@ fn weak_read_after_final_remark_survives_full_budgeted_cycle() {
 
     run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
     assert!(
-        unsafe { (*header_from_user_ptr(addr as *const u8)).gc_flags & GC_FLAG_MARKED != 0 },
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(addr as *const u8)) & GC_FLAG_MARKED != 0 },
         "#7900: a target handed to the mutator by WeakRef.deref() after the final \
          root remark was SWEPT while the mutator still held it"
     );
@@ -256,7 +256,7 @@ fn weak_read_after_final_remark_survives_budgeted_minor_cycle() {
 
     run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
     assert!(
-        unsafe { (*header_from_user_ptr(addr as *const u8)).gc_flags & GC_FLAG_MARKED != 0 },
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(addr as *const u8)) & GC_FLAG_MARKED != 0 },
         "#7900 (minor ordering): a deref()'d target was swept while the mutator held it"
     );
 
@@ -371,7 +371,7 @@ fn weak_map_read_after_remark(key_only: bool) {
         let value_header =
             unsafe { header_from_user_ptr((value_bits & POINTER_MASK) as usize as *const u8) };
         assert_eq!(
-            unsafe { (*value_header).gc_flags } & GC_FLAG_MARKED,
+            unsafe { crate::gc::mark_state::flags(value_header) } & GC_FLAG_MARKED,
             0,
             "the value must still be white: no value read barrier enabled it"
         );
@@ -379,7 +379,7 @@ fn weak_map_read_after_remark(key_only: bool) {
 
     run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
     assert!(
-        unsafe { (*header_from_user_ptr(key_addr as *const u8)).gc_flags & GC_FLAG_MARKED != 0 },
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(key_addr as *const u8)) & GC_FLAG_MARKED != 0 },
         "#7900: a WeakMap key the mutator strongly acquired in a post-remark \
          window was swept while it still held it"
     );
@@ -429,7 +429,7 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
         .into_iter()
         .map(|(key, _)| (key.to_bits() & POINTER_MASK) as usize)
         .find(|&key| unsafe {
-            (*header_from_user_ptr(key as *const u8)).gc_flags & GC_FLAG_MARKED == 0
+            crate::gc::mark_state::flags(header_from_user_ptr(key as *const u8)) & GC_FLAG_MARKED == 0
         })
         .expect("a copied weak-only key must actually be white");
     let key = crate::object::js_object_alloc(0, 0);
@@ -440,7 +440,7 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
         before
     );
     assert_eq!(
-        unsafe { (*header_from_user_ptr(white as *const u8)).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(white as *const u8)) } & GC_FLAG_MARKED,
         0,
         "internal growth must not turn a conditional backedge into a strong store"
     );
@@ -486,7 +486,7 @@ fn weak_read_barrier_is_inert_outside_a_cycle() {
     );
     let header = unsafe { header_from_user_ptr(((bits & POINTER_MASK) as usize) as *const u8) };
     assert_eq!(
-        unsafe { (*header).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header) } & GC_FLAG_MARKED,
         0,
         "weak read outside a cycle must leave the target unmarked"
     );
@@ -518,7 +518,7 @@ fn late_weakmap_key_read_revives_a_previously_skipped_weakref_holder() {
     state.set_weak_holder_order_for_tests(vec![value_addr, key_ref as usize]);
     park_inside_weak_processing(&mut state, 2, witness, 2);
     assert_eq!(
-        unsafe { (*header_from_user_ptr(value.cast())).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(value.cast())) } & GC_FLAG_MARKED,
         0,
         "the conditional WeakRef holder must be white when first considered"
     );
@@ -527,7 +527,7 @@ fn late_weakmap_key_read_revives_a_previously_skipped_weakref_holder() {
     let recovered = crate::weakref::js_weakmap_get(f64::from_bits(js_shadow_slot_get(0)), key);
     assert_eq!(recovered.to_bits(), ptr_bits(value_addr));
     assert_ne!(
-        unsafe { (*header_from_user_ptr(value.cast())).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(value.cast())) } & GC_FLAG_MARKED,
         0,
         "the late read must revive the previously white holder"
     );

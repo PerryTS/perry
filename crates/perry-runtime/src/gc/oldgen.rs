@@ -328,7 +328,7 @@ pub(super) fn evacuation_policy_snapshot_after_mark(
             {
                 return;
             }
-            let flags = (*header).gc_flags;
+            let flags = crate::gc::mark_state::flags(header);
             let total = (*header).size as usize;
             if flags & GC_FLAG_FORWARDED != 0 {
                 if block_idx < general_n {
@@ -577,7 +577,7 @@ unsafe fn registered_lazy_array_is_dead_post_trace(addr: usize, full_trace: bool
     if header.obj_type != GC_TYPE_LAZY_ARRAY {
         return false;
     }
-    let flags = header.gc_flags;
+    let flags = crate::gc::mark_state::flags(header);
     if flags & (GC_FLAG_MARKED | GC_FLAG_PINNED | GC_FLAG_FORWARDED) != 0 {
         return false;
     }
@@ -643,7 +643,7 @@ impl MallocSweepCycleState {
                 self.process_sweep_header(header);
             } else {
                 unsafe {
-                    (*header).gc_flags &= !GC_FLAG_MARKED;
+                    crate::gc::mark_state::clear_marked(header);
                 }
             }
         }
@@ -684,11 +684,11 @@ impl MallocSweepCycleState {
     fn process_sweep_header(&mut self, header: *mut GcHeader) {
         unsafe {
             if (*header).gc_flags & GC_FLAG_PINNED != 0 {
-                (*header).gc_flags &= !GC_FLAG_MARKED;
+                crate::gc::mark_state::clear_marked(header);
                 return;
             }
-            if (*header).gc_flags & GC_FLAG_MARKED != 0 {
-                (*header).gc_flags &= !GC_FLAG_MARKED;
+            if crate::gc::mark_state::is_marked(header) {
+                crate::gc::mark_state::clear_marked(header);
                 return;
             }
 
@@ -905,7 +905,7 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
             // unmarked-and-unpinned) and runs BEFORE the mark bit is
             // cleared so the MARKED check stays meaningful.
             let age_bump_this = do_age_bump && block_idx < resettable_general_n;
-            let flags = (*header).gc_flags;
+            let flags = crate::gc::mark_state::flags(header);
             // Fast path: `flags == 0` means the object is dead (MARKED=0)
             // AND has no special bits (PINNED/FORWARDED/HAS_SURVIVED/
             // TENURED). Fresh allocations from the current cycle that
@@ -955,12 +955,12 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
                         )
                     {
                         (*header).gc_flags =
-                            (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED;
+                            (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
                     } else {
-                        (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED;
+                        (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
                     }
                 } else {
-                    (*header).gc_flags = flags & !GC_FLAG_MARKED;
+                    (*header).gc_flags = flags & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
                 }
                 return;
             }
@@ -1000,7 +1000,7 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
                     if block_idx < block_has_live.len() {
                         block_has_live[block_idx] = true;
                     }
-                    (*header).gc_flags = flags & !GC_FLAG_MARKED;
+                    (*header).gc_flags = flags & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
                 } else {
                     let total_size = (*header).size as usize;
                     let dead_old = block_idx >= old_block_start;
@@ -1018,7 +1018,7 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
                     if reclaim_dead_old_blocks && dead_old {
                         invalidate_dead_old_arena_header(header, total_size);
                     } else {
-                        (*header).gc_flags = flags & !(GC_FLAG_FORWARDED | GC_FLAG_MARKED);
+                        (*header).gc_flags = flags & !(GC_FLAG_FORWARDED | GC_FLAG_MARKED); crate::gc::mark_state::clear_marked(header);
                     }
                 }
                 return;
@@ -1074,12 +1074,12 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
                         )
                     {
                         (*header).gc_flags =
-                            (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED;
+                            (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
                     } else {
-                        (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED;
+                        (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
                     }
                 } else {
-                    (*header).gc_flags = flags & !GC_FLAG_MARKED;
+                    (*header).gc_flags = flags & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
                 }
             }
         }
@@ -1269,6 +1269,7 @@ impl IncrementalSweepState {
             full_trace,
             synchronous_full_trace,
         );
+        self.arena.note_full_dead_owners_pruned(synchronous_full_trace);
         // #7539: lazy JSON arrays own their tape bytes outside the GC heap.
         // The copying minor has its own from-space pass; this covers the
         // non-copying cycles, including a dead owner sitting in the ACTIVE
@@ -1279,14 +1280,6 @@ impl IncrementalSweepState {
         if !self.dead_lazy_arrays.is_empty() {
             self.subphase = SweepCycleSubphase::CollectionSideBuffers;
         }
-        self
-    }
-
-    /// #10182: let the arena walk reclaim whole dead blocks without visiting
-    /// them, from the synchronous full cycle's census. See
-    /// `ArenaSweepObjectsState::apply_block_skip`.
-    pub(super) fn with_block_skip(mut self, census: &super::mark::BlockCensus) -> Self {
-        self.arena.apply_block_skip(census);
         self
     }
 
@@ -1400,6 +1393,7 @@ enum ArenaSweepCleanupSubphase {
     Done,
 }
 
+pub(in crate::gc) mod dead_blocks;
 mod sweep_batch;
 mod sweep_cleanup;
 mod sweep_objects;
@@ -1433,7 +1427,7 @@ pub(super) fn pin_currently_marked_as_conservative() -> ConservativePinTraceStat
         crate::arena::arena_walk_objects(|header_ptr| {
             let header = header_ptr as *mut GcHeader;
             unsafe {
-                if (*header).gc_flags & GC_FLAG_MARKED != 0 && pinned.insert(header as usize) {
+                if crate::gc::mark_state::is_marked(header) && pinned.insert(header as usize) {
                     stats.pinned_roots += 1;
                     stats.pinned_bytes += (*header).size as usize;
                 }
@@ -1443,7 +1437,7 @@ pub(super) fn pin_currently_marked_as_conservative() -> ConservativePinTraceStat
             let m = m.borrow();
             for &header in m.objects.iter() {
                 unsafe {
-                    if (*header).gc_flags & GC_FLAG_MARKED != 0 && pinned.insert(header as usize) {
+                    if crate::gc::mark_state::is_marked(header) && pinned.insert(header as usize) {
                         stats.pinned_roots += 1;
                         stats.pinned_bytes += (*header).size as usize;
                     }
@@ -1492,7 +1486,7 @@ pub(super) fn evacuate_tenured_nursery_objects_collecting(
             if !crate::arena::pointer_in_nursery(user_ptr as usize) {
                 return;
             }
-            let flags = (*header).gc_flags;
+            let flags = crate::gc::mark_state::flags(header);
             // Already evacuated (shouldn't happen — caller's filter
             // should prevent — but defend against duplicate calls).
             if flags & GC_FLAG_FORWARDED != 0 {
@@ -1544,14 +1538,14 @@ pub(super) fn evacuate_tenured_nursery_objects_collecting(
             // FORWARDED bit is released, sweep frees its (now-stale)
             // nursery slot. The block can reset once every object in it
             // is either a released evacuation original or unmarked dead.
-            (*header).gc_flags &= !GC_FLAG_MARKED;
+            crate::gc::mark_state::clear_marked(header);
             // Mark the new copy so (a) the rewrite walk visits
             // its fields and (b) sweep keeps it alive. The mark
             // bit is cleared inline by sweep on surviving objects.
             let new_header = (new_user as *mut u8).sub(GC_HEADER_SIZE) as *mut GcHeader;
             (*new_header)._reserved = (*header)._reserved;
             layout_transfer(user_ptr, new_user);
-            (*new_header).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(new_header);
             gc_type_after_payload_move((*header).obj_type, user_ptr as usize, new_user as usize);
             evacuated_original_headers.push(header);
             evacuated_new_headers.push(new_header);
@@ -1621,7 +1615,7 @@ pub(super) fn evacuate_selected_old_pages_collecting(
             return false;
         }
         let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-        let flags = (*header).gc_flags;
+        let flags = crate::gc::mark_state::flags(header);
         crate::arena::pointer_in_old_gen(user_ptr as usize)
             && flags != 0
             && flags & (GC_FLAG_FORWARDED | GC_FLAG_PINNED | GC_FLAG_SHAPE_SHARED) == 0
@@ -1643,7 +1637,7 @@ pub(super) fn evacuate_selected_old_pages_collecting(
 
     // Every hole on a page this pass is evacuating is unusable for the rest of
     // it, and the block is released at the end. Drop them once, so the
-    // per-allocation exclusion scan in `old_free_take_exact` has nothing to
+    // per-allocation exclusion scan in `old_free_take` has nothing to
     // walk (see `old_free_filter_pages` for the #9644 measurement).
     let dropped_holes = crate::gc::old_free_filter_pages(excluded_pages);
     if crate::gc::diagnostic_hooks::enabled() && dropped_holes > 0 {
@@ -1665,7 +1659,7 @@ pub(super) fn evacuate_selected_old_pages_collecting(
             );
             std::ptr::copy_nonoverlapping(user_ptr, new_user, payload);
             set_forwarding_address(header, new_user);
-            (*header).gc_flags &= !GC_FLAG_MARKED;
+            crate::gc::mark_state::clear_marked(header);
 
             let new_header = (new_user as *mut u8).sub(GC_HEADER_SIZE) as *mut GcHeader;
             debug_assert!(
@@ -1674,8 +1668,8 @@ pub(super) fn evacuate_selected_old_pages_collecting(
             );
             (*new_header)._reserved = (*header)._reserved;
             layout_transfer(user_ptr, new_user);
-            (*new_header).gc_flags |=
-                GC_FLAG_MARKED | (flags & (GC_FLAG_SHAPE_SHARED | GC_FLAG_INTERNED));
+            (*new_header).gc_flags |= flags & (GC_FLAG_SHAPE_SHARED | GC_FLAG_INTERNED);
+            crate::gc::mark_state::set_marked(new_header);
             gc_type_after_payload_move((*header).obj_type, user_ptr as usize, new_user as usize);
 
             evacuated_original_headers.push(header);

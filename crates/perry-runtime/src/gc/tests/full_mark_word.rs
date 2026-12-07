@@ -25,95 +25,10 @@ fn isolated(f: impl FnOnce() + Send + 'static) {
     .expect("full-mark word fixture must not panic");
 }
 
-fn valid_set(classifier: bool) -> ValidPointerSet {
-    if classifier {
-        let mut valid = ValidPointerSet::new();
-        valid.classifier_mode = true;
-        valid
-    } else {
-        build_valid_pointer_set()
-    }
+fn valid_set(_classifier: bool) -> ValidPointerSet {
+    build_valid_pointer_set()
 }
 
-#[cfg(perry_gc_instruments)]
-#[test]
-fn active_classifier_differential_accepts_fold_and_rejects_census_disagreement() {
-    // The verifier caches its environment switch process-wide. Use a fresh
-    // process when the ordinary suite runs with that switch off.
-    if !env_flag_enabled("PERRY_GC_VERIFY_CLASSIFIER") {
-        let output = crate::test_support::this_test_process()
-            .env("PERRY_GC_VERIFY_CLASSIFIER", "1")
-            .output()
-            .expect("launch classifier differential control");
-        assert!(
-            crate::test_support::passed(output.status),
-            "classifier control failed: {}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        assert!(
-            String::from_utf8_lossy(&output.stdout).contains(CLASSIFIER_CONTROL_DONE),
-            "the fresh process must execute the control",
-        );
-        return;
-    }
-
-    isolated(|| unsafe {
-        // Fixture reset wipes metadata and suppresses verification. These
-        // objects are allocated afterwards and have real, fresh metadata.
-        let child = young_leaf();
-        let (parent, _) = old_parent(string_bits(child));
-        let child_header = header_from_user_ptr(child as *const u8);
-        (*child_header).gc_flags |= GC_FLAG_MARKED;
-        assert!(mark::classifier_valid_object_start(child));
-        assert!(mark::classifier_valid_object_start(
-            parent as usize + GC_HEADER_SIZE
-        ));
-
-        struct RestoreSuppression(bool);
-        impl Drop for RestoreSuppression {
-            fn drop(&mut self) {
-                CLASSIFIER_VERIFY_SUPPRESSED.with(|flag| flag.set(self.0));
-            }
-        }
-        let _restore =
-            RestoreSuppression(CLASSIFIER_VERIFY_SUPPRESSED.with(|flag| flag.replace(false)));
-        assert!(mark::classifier_verify_enabled());
-        let valid = build_valid_pointer_set();
-        assert!(valid.built_by_census);
-        assert!(valid.contains(&child));
-        assert_coverage(&fold(parent, &valid), false);
-
-        // Keep exact census membership, but make its header unacceptable to
-        // both classifier header gates. This independent negative must reach
-        // the unchanged differential assertion, rather than a test oracle.
-        assert_eq!((*child_header).gc_flags & GC_FLAG_FORWARDED, 0);
-        let size = (*child_header).size;
-        (*child_header).size = 0;
-        let classifier_rejected = !mark::classifier_valid_object_start(child);
-        // The armed census owns a drop-restoration guard and therefore is
-        // not RefUnwindSafe. This query only reads it; the deliberately
-        // modified header is restored immediately after the caught panic.
-        let red = crate::test_support::child_unwind(std::panic::AssertUnwindSafe(|| {
-            valid.contains(&child)
-        }));
-        (*child_header).size = size;
-        assert!(classifier_rejected);
-        let error = red.expect_err("active differential gate must reject census disagreement");
-        let message = error
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| error.downcast_ref::<&str>().copied())
-            .unwrap_or("");
-        assert!(message.contains("classifier rejected censused object"));
-        assert!(mark::classifier_verify_enabled());
-        assert!(valid.contains(&child));
-    });
-    println!("{CLASSIFIER_CONTROL_DONE}");
-}
-
-#[cfg(perry_gc_instruments)]
-const CLASSIFIER_CONTROL_DONE: &str = "classifier differential control completed";
 
 unsafe fn old_parent(bits: u64) -> (*mut GcHeader, GcMutableSlot) {
     let (parent, fields) = alloc_old_test_object(1);
@@ -121,7 +36,7 @@ unsafe fn old_parent(bits: u64) -> (*mut GcHeader, GcMutableSlot) {
     layout_note_slot(parent as usize, 0, bits);
     js_shadow_slot_set(0, ptr_bits(parent as usize));
     let header = header_from_user_ptr(parent.cast());
-    (*header).gc_flags |= GC_FLAG_MARKED;
+    crate::gc::mark_state::set_marked(header);
     assert!(barrier_parent_needs_remembering(parent as usize));
     (header, GcMutableSlot::new(fields, None))
 }
@@ -143,7 +58,7 @@ unsafe fn malloc_parent(bits: u64) -> (*mut GcHeader, GcMutableSlot) {
     layout_note_slot(parent as usize, 0, bits);
     js_shadow_slot_set(0, ptr_bits(parent as usize));
     let header = header_from_user_ptr(parent.cast());
-    (*header).gc_flags |= GC_FLAG_MARKED;
+    crate::gc::mark_state::set_marked(header);
     assert!(matches!(
         crate::gc::barrier::barrier_remembering_parent(parent as usize),
         Some(crate::gc::barrier::RememberingParent::Malloc)
@@ -160,7 +75,7 @@ fn malloc_coverage(drop_entry: bool) {
             let _drop = drop_entry.then(mark::remembered_mark_sabotage::Guard::arm);
             let sticky = fold(parent, &valid);
             assert_ne!(
-                (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+                crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
                 0
             );
             assert!(
@@ -197,10 +112,10 @@ fn malloc_ephemeron_words_are_not_unconditional_remembered_edges() {
         (*(*storage).entries()).key = string_bits(child);
         (*(*storage).entries()).value = string_bits(child);
         let header = header_from_user_ptr(storage.cast());
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header);
         let sticky = fold(header, &valid_set(false));
         assert_eq!(
-            (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
             0
         );
         assert!(sticky.old_slots == 0 && sticky.external_pages.is_empty());
@@ -251,7 +166,7 @@ fn remembered_inline_ranges_still_mark_children_and_cover_later_pages() {
                     crate::array::note_array_slot(array, capacity as usize - 1, string_bits(last));
                     (*array).length = capacity;
                     let header = header_from_user_ptr(array.cast());
-                    (*header).gc_flags |= GC_FLAG_MARKED;
+                    crate::gc::mark_state::set_marked(header);
                     let slots = crate::array::array_elements_ptr(array) as *mut u64;
                     let first_page = crate::arena::generation_page_for_addr(slots as usize);
                     let last_page = crate::arena::generation_page_for_addr(
@@ -275,7 +190,7 @@ fn remembered_inline_ranges_still_mark_children_and_cover_later_pages() {
                     // child on its last page.
                     for child in [first, last] {
                         assert_ne!(
-                            (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+                            crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
                             0
                         );
                     }
@@ -302,7 +217,7 @@ fn already_marked_children_are_remembered_in_census_and_classifier_modes() {
                     };
                     let (parent, _) = old_parent(tag | child as u64);
                     let child_header = header_from_user_ptr(child as *const u8);
-                    (*child_header).gc_flags |= GC_FLAG_MARKED;
+                    crate::gc::mark_state::set_marked(child_header);
                     let valid = valid_set(classifier);
                     assert!(valid.contains(&child));
                     assert!(!mark::mark_field_into_worklist(
@@ -323,7 +238,7 @@ fn conditioning_remembering_on_new_marking_loses_already_marked_coverage() {
     isolated(|| unsafe {
         let child = young_leaf();
         let (parent, _) = old_parent(string_bits(child));
-        (*header_from_user_ptr(child as *const u8)).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header_from_user_ptr(child as *const u8) as *mut GcHeader);
         let valid = valid_set(false);
         assert!(valid.contains(&child));
         let _sabotage = full_mark_decode_sabotage::Guard::new(true, false);
@@ -339,7 +254,7 @@ fn a_pinned_child_keeps_coverage_with_and_without_an_existing_mark() {
             let header = header_from_user_ptr(child as *const u8);
             pin_object(header);
             if marked {
-                (*header).gc_flags |= GC_FLAG_MARKED;
+                crate::gc::mark_state::set_marked(header);
             }
             let (parent, _) = old_parent(string_bits(child));
             let valid = valid_set(false);
@@ -407,7 +322,7 @@ fn a_non_arena_malloc_word_marks_raw_but_is_remembered_only_when_tagged() {
             assert_eq!(decode_heap_addr(bits) != 0, !raw);
             let sticky = fold(parent, &valid);
             assert_ne!(
-                (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+                crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
                 0
             );
             assert_eq!(sticky.old_slots != 0, !raw);
@@ -426,7 +341,7 @@ fn a_folded_already_marked_edge_keeps_its_payload_across_two_copying_minors() {
         let child = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
         assert!(crate::arena::pointer_in_nursery(child));
         let (parent, slot) = old_parent(string_bits(child));
-        (*header_from_user_ptr(child as *const u8)).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header_from_user_ptr(child as *const u8) as *mut GcHeader);
         let sticky = fold(parent, &valid_set(false));
         assert_coverage(&sticky, false);
         clear_marks();
@@ -536,7 +451,7 @@ fn changing_observer_parent(sabotage: bool, malloc: bool) {
         );
         assert_eq!(slot.read(), string_bits(child));
         assert_ne!(
-            (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
             0
         );
         assert_coverage(&sticky, sabotage);
@@ -568,7 +483,7 @@ fn an_active_foreign_observer_cannot_observe_string_words() {
             crate::array::note_array_slot(array, 7, string_bits(last));
             (*array).length = 8;
             let header = header_from_user_ptr(array.cast());
-            (*header).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header);
             OBSERVER_HITS.with(|value| value.set(0));
             crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(
                 observer_phase,
@@ -586,7 +501,7 @@ fn an_active_foreign_observer_cannot_observe_string_words() {
             assert_eq!(OBSERVER_HITS.with(Cell::get), 0);
             for child in [first, last] {
                 assert_ne!(
-                    (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+                    crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
                     0
                 );
             }
@@ -678,7 +593,7 @@ fn shared_scalar_storage_skips_handle_words_but_ordinary_arrays_keep_observers()
                 Some(&mut sticky),
             );
             let header = header_from_user_ptr(array.cast());
-            assert_ne!((*header).gc_flags & GC_FLAG_MARKED, 0);
+            assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
             assert_eq!(worklist.contains(&header), !shared);
             if !shared {
                 mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
@@ -688,7 +603,7 @@ fn shared_scalar_storage_skips_handle_words_but_ordinary_arrays_keep_observers()
                     Some(&mut sticky),
                 );
                 assert_ne!(
-                    (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+                    crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
                     0
                 );
             }

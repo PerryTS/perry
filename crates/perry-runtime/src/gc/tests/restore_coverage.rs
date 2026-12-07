@@ -24,7 +24,7 @@ fn restore_coverage_keeps_an_untraced_malloc_parents_uncovered_page() {
         assert!(super::super::malloc::gc_malloc_header_is_local(
             header as *const GcHeader
         ));
-        assert_eq!((*(header as *const GcHeader)).gc_flags & GC_FLAG_MARKED, 0);
+        assert_eq!(crate::gc::mark_state::flags((header as *const GcHeader)) & GC_FLAG_MARKED, 0);
         // A scan can miss an owner's other pages. Repair must retain their
         // young edges even when the malloc parent was not marked this minor.
         let snapshot = RememberedDirtySnapshot {

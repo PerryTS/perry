@@ -191,7 +191,7 @@ fn test_array_named_property_store_into_old_array_records_the_old_to_young_edge(
     );
     let old_header = unsafe { header_from_user_ptr(old_arr as *const u8) };
     unsafe {
-        (*old_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(old_header);
     }
 
     let stats = verify_old_to_young_edges_covered();
@@ -205,7 +205,7 @@ fn test_array_named_property_store_into_old_array_records_the_old_to_young_edge(
         "`store_named object_pointer` must have barriered the reserved-slot store"
     );
     unsafe {
-        (*old_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(old_header);
     }
     clear_marks();
     remembered_set_clear();

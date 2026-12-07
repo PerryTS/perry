@@ -1307,6 +1307,35 @@ static GC_TYPE_KNOWN_BITS: [u8; 32] = {
     bits
 };
 
+/// One bit per type id whose dead objects owe the sweep per-object work: a
+/// finalize hook (native backing, side stores, tapes, byte stores, promise
+/// contexts), or no descriptor at all. Derived at compile time from the same
+/// descriptor table as [`GC_TYPE_KNOWN_BITS`]; an arena allocation of such a
+/// type marks its block at birth (`record_arena_object_start`), so a dead
+/// block without the mark is reclaimed whole.
+pub(crate) const GC_TYPE_PER_OBJECT_SWEEP_BITS: [u8; 32] = {
+    let infos = byte_type_infos();
+    let mut bits = [0u8; 32];
+    let mut kind = 0usize;
+    while kind < 256 {
+        let owes = kind >= infos.len()
+            || infos[kind].type_id == 0
+            || !matches!(infos[kind].finalize_hook_kind, GcFinalizeHookKind::None);
+        if owes {
+            bits[kind >> 3] |= 1 << (kind & 7);
+        }
+        kind += 1;
+    }
+    bits
+};
+
+/// Does a dead object of `obj_type` owe the sweep per-object work? (The
+/// reclaimed-block verifier; the allocator reads the table directly.)
+#[cfg(test)]
+pub(crate) fn gc_type_sweeps_per_object(obj_type: u8) -> bool {
+    GC_TYPE_PER_OBJECT_SWEEP_BITS[(obj_type >> 3) as usize] >> (obj_type & 7) & 1 != 0
+}
+
 /// Header admission uses the same metadata as tracing: a type id is known
 /// exactly when it has a descriptor.
 #[inline(always)]
@@ -1653,7 +1682,12 @@ pub unsafe fn forwarding_address(header: *const GcHeader) -> *mut u8 {
 pub unsafe fn set_forwarding_address(header: *mut GcHeader, new_user_addr: *mut u8) {
     let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE) as *mut *mut u8;
     *user_ptr = new_user_addr;
-    (*header).gc_flags |= GC_FLAG_FORWARDED;
+    let flags = (*header).gc_flags;
+    (*header).gc_flags = flags | GC_FLAG_FORWARDED;
+    // A dead stub owes the sweep its layout-record removal.
+    if flags & GC_FLAG_ARENA != 0 {
+        crate::arena::MarkBits::of(header as usize).note_per_object_sweep();
+    }
 }
 
 /// Per-instance builtin constructability. Kind-disjoint from byte-owner

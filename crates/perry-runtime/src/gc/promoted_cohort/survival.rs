@@ -146,7 +146,7 @@ crate::perry_thread_local! {
 /// A copying minor took its remembered-set snapshot. Kept only while the
 /// promotion census is recording for a cohort full at this safepoint.
 pub(in crate::gc) fn note_minor_remembered_parents(snapshot: &RememberedDirtySnapshot) {
-    if !super::super::mark::adopt_census::recording() {
+    if !super::super::mark::promotion_record::recording() {
         return;
     }
     // Parents named by header are not re-derivable from page keys: leave the
@@ -271,7 +271,7 @@ unsafe fn dead_parent_refers_into(
     dirty_pages: &crate::fast_hash::PtrHashSet<usize>,
     ranges: &[(usize, usize)],
 ) -> bool {
-    if !plausible_gc_header(header, true) || (*header).gc_flags & GC_FLAG_MARKED != 0 {
+    if !plausible_gc_header(header, true) || crate::gc::mark_state::is_marked(header) {
         return false;
     }
     let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;

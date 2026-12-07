@@ -10,7 +10,7 @@ fn assert_marked_user_ptr(ptr: usize, label: &str) {
     unsafe {
         let header = header_from_user_ptr(ptr as *const u8);
         assert_ne!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "{label} should be marked by the active incremental barrier"
         );
@@ -20,14 +20,14 @@ fn assert_marked_user_ptr(ptr: usize, label: &str) {
 fn mark_user_ptr(ptr: usize) {
     unsafe {
         let header = header_from_user_ptr(ptr as *const u8);
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header);
     }
 }
 
 fn clear_mark_user_ptr(ptr: usize) {
     unsafe {
         let header = header_from_user_ptr(ptr as *const u8);
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
     }
 }
 
@@ -348,7 +348,7 @@ fn test_store_outside_incremental_mark_keeps_generational_behavior_only() {
     unsafe {
         let child_header = header_from_user_ptr(child as *const u8);
         assert_eq!(
-            (*child_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child_header)),
             0,
             "inactive incremental barrier must not mark the stored child"
         );
@@ -426,7 +426,7 @@ fn birth_slots_barrier_shades_value_slots_of_a_born_black_birth() {
     unsafe {
         let header = header_from_user_ptr(raw as *const u8);
         assert_eq!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "a raw lane's bits are not a value and are not shaded"
         );

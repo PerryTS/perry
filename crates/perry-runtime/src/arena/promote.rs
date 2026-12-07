@@ -407,6 +407,7 @@ fn take_block(block: PromotedBlock) -> Option<ArenaBlock> {
                 extent_kind: super::region::Kind::NurseryBlock,
                 data: std::ptr::null_mut(),
                 size: 0,
+                bump_end: 0,
                 offset: 0,
                 object_starts: super::BlockMeta::default(),
                 dead_cycles: 0,
@@ -485,20 +486,10 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
     let mut run_count = 0usize;
     let mut run_bytes = 0usize;
     let mut run_headers: Vec<usize> = Vec::new();
-    // Both promotion modes parse every header after its final birth/tenuring
-    // writes. A same-safepoint full may adopt these exact start/type/size facts.
-    // Traced marks are cleared below; adoption refreshes header-dependent
-    // facts at recorded starts, verified independently in tests. Recording
-    // remains armed only for an imminent cohort full, after rollback can occur.
-    let mut census = crate::gc::AdoptableBlockBuilder::begin(
-        block.data as usize,
-        block.offset,
-        block.size,
-        liveness,
-    );
     let repair = describe && super::young_large::young_large_in_use_bytes() != 0;
-    let mut stopped_early = false;
 
+    // Every header of the walk is in this block: its mark bits once.
+    let marks = Some(super::MarkBits::of(block.data as usize));
     let mut offset = 0usize;
     while offset < block.offset {
         let aligned = (offset + 7) & !7;
@@ -511,11 +502,10 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
         if total < crate::gc::GC_HEADER_SIZE || total > block.size - aligned {
             // Same guard the arena walkers use: an implausible size means we
             // have run off the end of the initialised region.
-            stopped_early = true;
             break;
         }
         let obj_type = unsafe { (*header).obj_type };
-        let flags = unsafe { (*header).gc_flags };
+        let flags = unsafe { crate::gc::mark_state::flags_in(marks, header) };
         // `Old ⟹ TENURED` (#7511): the generated barrier's fast path skips the
         // whole remembering call when the parent header has no TENURED bit, so
         // every object on a block that is about to be old-gen must carry it —
@@ -523,7 +513,6 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
         // be looked at again.
         unsafe {
             crate::gc::stamp_header_promoted_in_place(header);
-            census.note(header, aligned);
             if repair {
                 crate::gc::repair_promoted_leaf_edges(header);
             }
@@ -590,7 +579,16 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
             run_bytes,
         );
     }
-    census.finish(!stopped_early);
+    // #10241: a cohort full at this safepoint measures what survives of the
+    // bytes promoted here (`promotion_record`); only a whole parse counts.
+    if offset == block.offset {
+        crate::gc::promotion_record::note_promoted_block(
+            block.data as usize,
+            block.offset,
+            live_bytes as u64,
+            liveness,
+        );
+    }
     debug_assert_eq!(
         offset, block.offset,
         "a promoted block did not parse to its own bump offset — its tail is \
@@ -647,7 +645,7 @@ fn reset_young_after_promotion() {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.offset, block.size);
+                inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
             }
         });
     });

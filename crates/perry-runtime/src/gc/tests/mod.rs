@@ -1,4 +1,3 @@
-mod adopt_census;
 mod alloc;
 mod allocation_pacing;
 mod arena_right_size;
@@ -12,7 +11,6 @@ mod barrier_decoded_parent;
 mod block_persist_precise_point;
 mod block_persist_scan_window;
 mod block_pool_pressure;
-mod block_skip;
 mod boxes;
 mod budgeted_step_api;
 mod buffer_bound_method_name;
@@ -23,8 +21,6 @@ mod burst_pacing;
 mod canonical_keys_holders;
 pub(super) mod canonical_keys_minor_prune;
 mod census;
-mod census_block_windows;
-mod census_whole_block;
 mod cjs_main_module;
 mod classifier_membership;
 mod concat_site;
@@ -77,6 +73,7 @@ mod lazy_intrinsic_towers;
 mod lazy_tape_side_alloc;
 mod leaf_escape;
 mod leaf_marks;
+mod mark_bits;
 mod malloc_parent_remembering;
 mod map_store;
 mod mark_slot_hoists;
@@ -129,7 +126,7 @@ mod shape_keys_descriptor_edge;
 mod shape_young_log_release;
 mod smoke;
 mod split_producer;
-mod start_bitmap;
+mod conservative_resolve;
 mod static_scan;
 mod static_seed_keys;
 mod step_bounds;
@@ -142,6 +139,7 @@ mod sweep_described_runs;
 mod sweep_hole_rebuild;
 mod sweep_page_tally;
 mod sweep_whole_block;
+mod dead_block_reclaim;
 mod sweep_window_births;
 mod symbol_owner_accessors;
 mod symbol_owner_attrs;
@@ -178,7 +176,6 @@ mod buffer_bytes;
 
 mod buffer_b4;
 
-mod census_two_mib;
 
 mod shared_slot_custody;
 

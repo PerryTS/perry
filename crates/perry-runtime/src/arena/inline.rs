@@ -76,7 +76,7 @@ pub extern "C" fn js_inline_arena_state() -> *mut InlineArenaState {
             let block = &arena.blocks[arena.current];
             state.data = block.data;
             state.offset = block.offset;
-            state.size = super::inline::allocation_limit(block.offset, block.size);
+            state.size = super::inline::allocation_limit(block.offset, block.bump_end);
         }
         state as *mut InlineArenaState
     }
@@ -180,15 +180,15 @@ fn js_inline_arena_slow_alloc_body(
         #[cfg(perry_gc_instruments)]
         super::alloc_sample::inline_slow_alloc(ptr, size);
         // Resync inline state to the (possibly new) current block.
-        let (data, block_offset, block_size) = {
+        let (data, block_offset, bump_end) = {
             let arena = &*arena_ptr;
             let block = &arena.blocks[arena.current];
-            (block.data, block.offset, block.size)
+            (block.data, block.offset, block.bump_end)
         };
         let state_ref = &mut *state;
         state_ref.data = data;
         state_ref.offset = block_offset;
-        state_ref.size = super::inline::allocation_limit(block_offset, block_size);
+        state_ref.size = super::inline::allocation_limit(block_offset, bump_end);
         ptr
     }
 }
@@ -250,7 +250,7 @@ pub fn arena_start_fresh_general_block() {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.offset, block.size);
+                inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
             }
         });
     });
@@ -261,11 +261,11 @@ pub fn arena_start_fresh_general_block() {
 /// fits during allocate-black. Runtime refills retain the physical ArenaBlock
 /// extent and the existing coloring/seeding path.
 #[inline(always)]
-pub(crate) fn allocation_limit(offset: usize, block_size: usize) -> usize {
+pub(crate) fn allocation_limit(offset: usize, bump_end: usize) -> usize {
     if crate::gc::gc_birth_extra_flags() != 0 || crate::snap_census::inline_bump_closed() {
         0
     } else {
-        super::alloc_sample::inline_limit(offset, block_size)
+        super::alloc_sample::inline_limit(offset, bump_end)
     }
 }
 
@@ -279,7 +279,7 @@ pub(crate) fn refresh_inline_allocation_limit() {
         if !state.data.is_null() {
             let _ = ARENA.try_with(|a| {
                 let arena = &*(*a).get();
-                state.size = allocation_limit(state.offset, arena.blocks[arena.current].size);
+                state.size = allocation_limit(state.offset, arena.blocks[arena.current].bump_end);
             });
         }
     });

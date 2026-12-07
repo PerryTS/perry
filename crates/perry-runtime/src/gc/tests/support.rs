@@ -54,7 +54,7 @@ pub(super) fn assert_marked_user_ptr(ptr: usize, label: &str) {
     unsafe {
         let header = header_from_user_ptr(ptr as *const u8);
         assert_ne!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "{label} should be marked"
         );

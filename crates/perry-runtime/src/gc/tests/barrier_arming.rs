@@ -83,7 +83,7 @@ fn full_root_counts_arm_cold_stores_without_marking_dead_owners_children() {
         );
         unsafe {
             assert_eq!(
-                (*header_from_user_ptr(young as *const u8)).gc_flags & GC_FLAG_MARKED,
+                crate::gc::mark_state::flags(header_from_user_ptr(young as *const u8)) & GC_FLAG_MARKED,
                 0
             );
         }
@@ -216,7 +216,7 @@ fn test_7187_without_the_reconstruct_the_unarmed_edge_is_uncovered() {
     unsafe {
         let child_header = header_from_user_ptr(young as *const u8);
         assert_eq!(
-            (*child_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child_header)),
             0,
             "the young child must be UNMARKED without the reconstruct — this \
              is the sweep-a-live-object bug the reconstruct prevents"

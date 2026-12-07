@@ -18,9 +18,9 @@ fn copied_leaves_are_not_queued_but_keep_their_survivor_and_clear_marks() {
         let header = header_from_user_ptr(moved as *const u8);
         assert_eq!(collector.moved_headers, vec![header]);
         assert!(collector.worklist.is_empty(), "a leaf owes no child scan");
-        assert_ne!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
         collector.clear_marks();
-        assert_eq!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_eq!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
         assert_eq!((*header).obj_type, GC_TYPE_STRING);
     })
     .join()
@@ -43,7 +43,7 @@ fn promoted_leaves_are_not_queued_but_keep_survival_accounting() {
         assert_eq!(collector.stats.in_place_promoted_objects, 1);
         assert!(collector.worklist.is_empty());
         collector.clear_marks();
-        assert_eq!((*ptr.header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_eq!(crate::gc::mark_state::flags(ptr.header) & GC_FLAG_MARKED, 0);
         crate::arena::undo_in_place_promotion_retag(&promotion);
     })
     .join()
@@ -64,7 +64,7 @@ fn nonmoving_leaves_are_marked_and_cleared_without_a_drain_entry() {
         assert_eq!(collector.marked_headers, vec![ptr.header]);
         assert!(collector.worklist.is_empty());
         collector.clear_marks();
-        assert_eq!((*ptr.header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_eq!(crate::gc::mark_state::flags(ptr.header) & GC_FLAG_MARKED, 0);
     })
     .join()
     .unwrap();

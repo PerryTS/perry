@@ -20,7 +20,7 @@ fn final_remark_visits_two_hundred_bound_shadow_frame_homes() {
     assert!(incremental_mark_barrier_active());
     for (home, child) in homes.iter_mut().zip(&children) {
         assert_eq!(
-            unsafe { (*header_from_user_ptr(*child)).gc_flags & GC_FLAG_MARKED },
+            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(*child)) & GC_FLAG_MARKED },
             0,
             "the initial root scan must not have discovered this child"
         );
@@ -94,7 +94,7 @@ fn post_remark_unshaded_root_stores_survive(window: &str) {
     destination_home = source_home;
     source_home = 0;
     let birth = alloc_tracked_test_closure();
-    let born_marked = unsafe { (*header_from_user_ptr(birth)).gc_flags & GC_FLAG_MARKED != 0 };
+    let born_marked = unsafe { crate::gc::mark_state::flags(header_from_user_ptr(birth)) & GC_FLAG_MARKED != 0 };
     global_root = ptr_bits(birth as usize);
     // Model both inline arms after their merge using the SAME live cell and
     // post-initialization seed protocol as the emitted allocation sequence.
@@ -125,6 +125,8 @@ fn post_remark_unshaded_root_stores_survive(window: &str) {
         fields.add(1).write(crate::value::TAG_UNDEFINED);
         object
     };
+    // Before js_gc_note_black_birth the birth colour is still the header's
+    // (the note moves an arena birth's mark to its block's mark bits).
     assert_eq!(
         unsafe { (*header_from_user_ptr(inline_birth as *mut u8)).gc_flags & GC_FLAG_MARKED },
         GC_FLAG_MARKED
@@ -134,7 +136,7 @@ fn post_remark_unshaded_root_stores_survive(window: &str) {
         unsafe { (*crate::arena::js_inline_arena_state()).birth_seeds },
     );
     let inline_born_marked =
-        unsafe { (*header_from_user_ptr(inline_birth as *mut u8)).gc_flags & GC_FLAG_MARKED != 0 };
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(inline_birth as *mut u8)) & GC_FLAG_MARKED != 0 };
     inline_root = ptr_bits(inline_birth as usize);
     // Inspect the birth mark before sweep without adding a root or barrier.
 
@@ -142,7 +144,7 @@ fn post_remark_unshaded_root_stores_survive(window: &str) {
     run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
     assert!(
         unsafe {
-            (*header_from_user_ptr(inline_birth as *const u8)).gc_flags & GC_FLAG_MARKED != 0
+            crate::gc::mark_state::flags(header_from_user_ptr(inline_birth as *const u8)) & GC_FLAG_MARKED != 0
         },
         "post-remark inline birth was lost in {window}"
     );

@@ -1046,28 +1046,27 @@ fn classify_heap_space_in_range_uncached(
 /// stores and context snapshot holders record theirs so a copying minor can
 /// find the young ones that died (`arena/owned_stores.rs`). Other types
 /// avoid this metadata write on their bump-allocation path.
+///
+/// The same per-type branch records the other birth fact: a type whose dead
+/// objects owe the sweep per-object work (`gc_type_sweeps_per_object`) marks
+/// its block (`MarkBits::note_per_object_sweep`). Both facts come from one
+/// constant table, so a constant `obj_type` folds the whole test away and a
+/// variable one pays the one load and branch it paid before.
 #[inline(always)]
 pub(crate) fn record_arena_object_start(header_addr: usize, obj_type: u8) {
+    let facts = ARENA_BIRTH_FACTS[obj_type as usize];
+    if facts == 0 {
+        return;
+    }
     #[cfg(target_os = "linux")]
     if obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE {
         super::region::reservation::note_payload_cell(header_addr);
     }
-
-    if !matches!(
-        obj_type,
-        crate::gc::GC_TYPE_MAP
-            | crate::gc::GC_TYPE_SET
-            | crate::gc::GC_TYPE_SYMBOL
-            | crate::gc::GC_TYPE_MAP_STORE
-            | crate::gc::GC_TYPE_SET_STORE
-            | crate::gc::GC_TYPE_ASYNC_SNAPSHOT
-            | crate::gc::GC_TYPE_PROXY
-            | crate::gc::GC_TYPE_ASYNC_RESOURCE_STATE
-            | crate::gc::GC_TYPE_BOX
-            | crate::gc::GC_TYPE_I32_BOX
-            | crate::gc::GC_TYPE_BOOL_BOX
-            | crate::gc::GC_TYPE_SCOPE
-    ) {
+    if facts & BIRTH_SWEEPS_PER_OBJECT != 0 {
+        // SAFETY: `header_addr` was just allocated in a live arena block.
+        unsafe { super::MarkBits::of(header_addr).note_per_object_sweep() };
+    }
+    if facts & BIRTH_RECORDS_START == 0 {
         return;
     }
     let Some((_space, range_base, bitmap)) = classify_heap_space_in_range(header_addr) else {
@@ -1086,6 +1085,79 @@ pub(crate) fn record_arena_object_start(header_addr: usize, obj_type: u8) {
     let bit = slot % u64::BITS as usize;
     unsafe {
         *bitmap.add(word) |= 1u64 << bit;
+    }
+}
+
+/// Birth fact: the header's start is recorded in the object-start bitmap.
+const BIRTH_RECORDS_START: u8 = 1;
+/// Birth fact: a dead object of the type owes the sweep per-object work.
+const BIRTH_SWEEPS_PER_OBJECT: u8 = 2;
+
+/// [`record_arena_object_start`]'s facts per type id.
+const ARENA_BIRTH_FACTS: [u8; 256] = {
+    let mut facts = [0u8; 256];
+    let mut kind = 0usize;
+    while kind < 256 {
+        if records_object_start(kind as u8) {
+            facts[kind] |= BIRTH_RECORDS_START;
+        }
+        if crate::gc::GC_TYPE_PER_OBJECT_SWEEP_BITS[kind >> 3] >> (kind & 7) & 1 != 0 {
+            facts[kind] |= BIRTH_SWEEPS_PER_OBJECT;
+        }
+        kind += 1;
+    }
+    facts
+};
+// The payload-cell note above sits behind the facts test.
+const _: () = assert!(ARENA_BIRTH_FACTS[crate::gc::GC_TYPE_NATIVE_HANDLE as usize] != 0);
+
+/// Types whose headers public pointer validators need as exact starts.
+const fn records_object_start(obj_type: u8) -> bool {
+    matches!(
+        obj_type,
+        crate::gc::GC_TYPE_MAP
+            | crate::gc::GC_TYPE_SET
+            | crate::gc::GC_TYPE_SYMBOL
+            | crate::gc::GC_TYPE_MAP_STORE
+            | crate::gc::GC_TYPE_SET_STORE
+            | crate::gc::GC_TYPE_ASYNC_SNAPSHOT
+            | crate::gc::GC_TYPE_PROXY
+            | crate::gc::GC_TYPE_ASYNC_RESOURCE_STATE
+            | crate::gc::GC_TYPE_BOX
+            | crate::gc::GC_TYPE_I32_BOX
+            | crate::gc::GC_TYPE_BOOL_BOX
+            | crate::gc::GC_TYPE_SCOPE
+    )
+}
+
+/// Forget every recorded object start in `[addr, addr + len)`: the old
+/// free-list rebuild merged the dead cells there into one hole. A bit left
+/// inside the hole would name an interior word of whatever is later placed
+/// across it as an allocation boundary.
+pub(crate) fn clear_arena_object_starts(addr: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let Some((_space, range_base, bitmap)) = classify_heap_space_in_range(addr) else {
+        return;
+    };
+    if bitmap.is_null() || addr < range_base {
+        return;
+    }
+    let mut slot = (addr - range_base) >> super::OBJECT_START_SHIFT;
+    let last = (addr + len - 1 - range_base) >> super::OBJECT_START_SHIFT;
+    while slot <= last {
+        let bit = slot % u64::BITS as usize;
+        let span = (u64::BITS as usize - bit).min(last - slot + 1);
+        let mask = if span == u64::BITS as usize {
+            u64::MAX
+        } else {
+            ((1u64 << span) - 1) << bit
+        };
+        unsafe {
+            *bitmap.add(slot / u64::BITS as usize) &= !mask;
+        }
+        slot += span;
     }
 }
 
@@ -1851,9 +1923,6 @@ pub(crate) use dirty::page_meta_census;
 
 #[cfg(test)]
 pub(crate) fn old_arena_page_index_clear_for_tests() {
-    // Wiping page metadata makes real old-arena objects unclassifiable —
-    // stand the #6179 differential verifier down for this thread's test.
-    crate::gc::CLASSIFIER_VERIFY_SUPPRESSED.with(|c| c.set(true));
     // #7624: DISCARD rather than flush — a caller asking for an empty index
     // would get a repopulated one if the pending burst were folded in first.
     DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow_mut().clear());

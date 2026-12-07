@@ -27,7 +27,8 @@ fn json_construction_during_incremental_marking_preserves_black_births() {
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     state.step(GcWorkBudget::bounded(1));
-    assert_eq!(state.phase(), GcCyclePhase::BuildValidPointerSet);
+    // The setup step has no census to build: one step reaches the root scan.
+    assert_eq!(state.phase(), GcCyclePhase::RootScan);
     unsafe {
         {
             let _suppressed = crate::gc::GcSuppressScope::new();
@@ -36,7 +37,7 @@ fn json_construction_during_incremental_marking_preserves_black_births() {
         let value = text.with_mut_ptr(|text| crate::json::test_json_parse_direct(text));
         let root = scope.root_nanbox_u64(value.bits());
         assert_ne!(
-            (*header_from_user_ptr(value.as_pointer::<u8>())).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(value.as_pointer::<u8>())) & GC_FLAG_MARKED,
             0
         );
         for _ in 0..100_000 {

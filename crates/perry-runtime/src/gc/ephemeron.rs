@@ -35,7 +35,7 @@ pub(super) unsafe fn value_slot_is_enabled(
     }
     if let Some((addr, key_header)) = barrier::current_heap_header_for_heap_word(key, None) {
         return (minor && !crate::arena::pointer_in_nursery(addr))
-            || (*key_header).gc_flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) != 0;
+            || crate::gc::mark_state::is_marked_or_pinned(key_header);
     }
     // Occupied entries have already passed CanBeHeldWeakly. Immediate class
     // references and runtime handles have no collectible heap header.

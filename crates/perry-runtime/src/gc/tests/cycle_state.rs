@@ -115,274 +115,6 @@ pub(super) fn alloc_tracked_test_object() -> *mut crate::object::ObjectHeader {
     child
 }
 
-const VALID_POINTER_TEST_OBJECT_FIELDS: u32 = 1000;
-
-fn alloc_large_nursery_objects(count: usize) -> Vec<usize> {
-    (0..count)
-        .map(|_| unsafe {
-            let (object, _fields) = alloc_nursery_test_object(VALID_POINTER_TEST_OBJECT_FIELDS);
-            object as usize
-        })
-        .collect()
-}
-
-#[test]
-fn build_valid_pointer_set_slices_large_multi_block_arena_with_tiny_budget() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let objects = alloc_large_nursery_objects(320);
-    assert!(crate::arena::arena_block_count() > 1);
-
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    let mut build_steps = 0usize;
-    while state.phase() == GcCyclePhase::BuildValidPointerSet {
-        let result = state.step(GcWorkBudget::bounded(1));
-        assert_eq!(result.phase, GcCyclePhase::BuildValidPointerSet);
-        build_steps += 1;
-        assert!(
-            build_steps < 100_000,
-            "valid pointer set build did not finish"
-        );
-    }
-
-    assert_eq!(state.phase(), GcCyclePhase::RootScan);
-    assert!(
-        build_steps > crate::arena::arena_block_count(),
-        "arena setup, object walk, and finalization should span multiple build steps"
-    );
-
-    drop(objects);
-    run_cycle_in_single_unit_steps(&mut state);
-    let _ = state.take_outcome().expect("cycle should complete");
-}
-
-#[test]
-fn build_valid_pointer_set_first_tiny_step_only_inspects_one_arena_block() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _objects = alloc_large_nursery_objects(260);
-    assert!(crate::arena::arena_block_count() > 1);
-
-    let mut builder = ValidPointerSetBuilder::new();
-    let initial = builder.snapshot_for_tests();
-    assert_eq!(initial.phase, ValidPointerSetBuildPhase::ArenaCursorSetup);
-    assert_eq!(initial.arena_setup_blocks, 0);
-
-    assert!(!builder.step(1));
-    let after = builder.snapshot_for_tests();
-    assert_eq!(after.phase, ValidPointerSetBuildPhase::ArenaCursorSetup);
-    assert_eq!(after.arena_setup_blocks, 1);
-    assert_eq!(after.lookup_count, 0);
-
-    let _ = builder.finish();
-}
-
-#[test]
-fn build_valid_pointer_set_tiny_setup_step_does_not_bulk_order_blocks() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _objects = alloc_large_nursery_objects(320);
-    let block_count = crate::arena::arena_block_count();
-    assert!(block_count > 2);
-
-    let mut builder = ValidPointerSetBuilder::new();
-    for expected_blocks in 1..block_count {
-        assert!(!builder.step(1));
-        let snapshot = builder.snapshot_for_tests();
-        assert_eq!(snapshot.phase, ValidPointerSetBuildPhase::ArenaCursorSetup);
-        assert_eq!(snapshot.arena_setup_blocks, expected_blocks);
-        assert_eq!(snapshot.lookup_count, 0);
-    }
-
-    let before_order_finish = builder.snapshot_for_tests();
-    assert_eq!(
-        before_order_finish.phase,
-        ValidPointerSetBuildPhase::ArenaCursorSetup
-    );
-    assert_eq!(before_order_finish.arena_setup_blocks, block_count - 1);
-
-    assert!(!builder.step(1));
-    let after_order_finish = builder.snapshot_for_tests();
-    assert_eq!(
-        after_order_finish.phase,
-        ValidPointerSetBuildPhase::ArenaWalk
-    );
-    assert_eq!(after_order_finish.lookup_count, 0);
-
-    let _ = builder.finish();
-}
-
-#[test]
-fn build_valid_pointer_set_tiny_arena_walk_step_adds_one_lookup_entry() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _objects = alloc_large_nursery_objects(64);
-
-    let mut builder = ValidPointerSetBuilder::new();
-    assert!(!builder.step(100_000));
-    let after_setup = builder.snapshot_for_tests();
-    assert_eq!(after_setup.phase, ValidPointerSetBuildPhase::ArenaWalk);
-    assert_eq!(after_setup.lookup_count, 0);
-
-    let mut previous_lookup_count = after_setup.lookup_count;
-    for _ in 0..16 {
-        assert!(!builder.step(1));
-        let snapshot = builder.snapshot_for_tests();
-        assert_eq!(snapshot.phase, ValidPointerSetBuildPhase::ArenaWalk);
-        assert_eq!(
-            snapshot.lookup_count,
-            previous_lookup_count + 1,
-            "one tiny arena-walk step must not rebuild or bulk-fill lookup entries"
-        );
-        previous_lookup_count = snapshot.lookup_count;
-    }
-
-    let _ = builder.finish();
-}
-
-#[test]
-fn build_valid_pointer_set_sliced_build_preserves_contains_and_enclosing_object() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let (arena_object, fields) = unsafe { alloc_nursery_test_object(4) };
-    let arena_object = arena_object as usize;
-    let interior = fields as usize;
-    let arena_strings = (0..1100).map(|_| young_leaf()).collect::<Vec<_>>();
-    let malloc_objects = (0..32)
-        .map(|_| alloc_tracked_test_closure() as usize)
-        .collect::<Vec<_>>();
-
-    let mut builder = ValidPointerSetBuilder::new();
-    let mut steps = 0usize;
-    while !builder.step(7) {
-        steps += 1;
-        assert!(steps < 100_000, "sliced valid pointer build did not finish");
-    }
-    let valid_ptrs = builder.finish();
-
-    assert!(valid_ptrs.contains(&arena_object));
-    assert_eq!(valid_ptrs.enclosing_object(interior), Some(arena_object));
-    for &ptr in arena_strings.iter().take(16) {
-        assert!(valid_ptrs.contains(&ptr));
-    }
-    for &ptr in &malloc_objects {
-        assert!(valid_ptrs.contains(&ptr));
-    }
-}
-
-/// #7646: arena membership answers from the census's own address-ordered
-/// structure rather than a shadow `BTreeSet`, which makes the structure's
-/// boundaries load-bearing. It was a list of 1024-start runs whose last, partial
-/// run only `finalize()` sealed; since #10182 it is one start bitmap per censused
-/// block, where a lost block entry or a stale fence would drop every start of
-/// that block. The sliced-build test above checks only the first 16 starts, so
-/// it passes unchanged if every later start is lost.
-///
-/// This checks every start, both directions.
-#[test]
-fn valid_pointer_membership_spans_every_census_run_including_the_partial_one_7646() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let arena_strings = (0..2600).map(|_| young_leaf()).collect::<Vec<_>>();
-    let (arena_object, fields) = unsafe { alloc_nursery_test_object(4) };
-    let arena_object = arena_object as usize;
-    let interior = fields as usize;
-
-    let valid_ptrs = ValidPointerSetBuilder::new().finish();
-
-    assert!(
-        !valid_ptrs.arena_blocks.is_empty(),
-        "premise: the census must have opened at least one block"
-    );
-    assert_eq!(
-        valid_ptrs.arena_block_bases.len(),
-        valid_ptrs.arena_blocks.len(),
-        "the fence mirror must stay index-aligned with the census blocks"
-    );
-    for (index, block) in valid_ptrs.arena_blocks.iter().enumerate() {
-        assert_eq!(
-            valid_ptrs.arena_block_bases[index], block.base,
-            "fence {index} must equal its block's base"
-        );
-        if index > 0 {
-            let previous = valid_ptrs.arena_blocks[index - 1];
-            assert!(
-                previous.base + previous.extent <= block.base,
-                "census blocks must be ascending and disjoint"
-            );
-        }
-    }
-
-    // Positive: EVERY censused start, not a prefix.
-    for (index, &ptr) in arena_strings.iter().enumerate() {
-        assert!(
-            valid_ptrs.contains(&ptr),
-            "arena start {index} of {} is censused but not reported as a member",
-            arena_strings.len()
-        );
-    }
-    assert!(valid_ptrs.contains(&arena_object));
-
-    // Negative: membership must not become a SUPERSET. A floor lookup returns
-    // the greatest censused start <= ptr, so an interior pointer floors to its
-    // object and must still be rejected as a START — otherwise the conservative
-    // scan would begin tracing from the middle of an object.
-    assert!(
-        !valid_ptrs.contains(&interior),
-        "an interior pointer must not report as an object start"
-    );
-    assert_eq!(valid_ptrs.enclosing_object(interior), Some(arena_object));
-    assert!(
-        !valid_ptrs.contains(&(arena_object + 1)),
-        "an unaligned address inside an object must not report as a start"
-    );
-}
-
-#[test]
-fn build_valid_pointer_set_finalize_is_separate_bounded_phase() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _objects = alloc_large_nursery_objects(16);
-    let _malloc_objects = (0..4)
-        .map(|_| alloc_tracked_test_closure())
-        .collect::<Vec<_>>();
-
-    let mut builder = ValidPointerSetBuilder::new();
-    assert!(!builder.step(10_000));
-    assert_eq!(
-        builder.snapshot_for_tests().phase,
-        ValidPointerSetBuildPhase::ArenaWalk
-    );
-
-    assert!(!builder.step(1));
-    let after_tiny_arena = builder.snapshot_for_tests();
-    assert_eq!(after_tiny_arena.phase, ValidPointerSetBuildPhase::ArenaWalk);
-    assert!(
-        after_tiny_arena.lookup_count < _objects.len(),
-        "one tiny arena-walk step must not insert the whole arena"
-    );
-
-    while builder.snapshot_for_tests().phase != ValidPointerSetBuildPhase::Finalize {
-        assert!(!builder.step(10_000));
-    }
-    let before_finalize = builder.snapshot_for_tests();
-    assert_eq!(before_finalize.phase, ValidPointerSetBuildPhase::Finalize);
-    assert!(before_finalize.arena_block_count > 0);
-
-    assert!(!builder.step(0));
-    assert_eq!(
-        builder.snapshot_for_tests().phase,
-        ValidPointerSetBuildPhase::Finalize
-    );
-    assert!(builder.step(1));
-    assert_eq!(
-        builder.snapshot_for_tests().phase,
-        ValidPointerSetBuildPhase::Done
-    );
-}
-
 #[test]
 fn full_cycle_state_steps_through_resumable_phases() {
     let _guard = CopyingNurseryTestGuard::new(1);
@@ -497,7 +229,7 @@ fn root_scan_slices_many_registered_promise_roots_with_tiny_budget() {
         let header = unsafe { header_from_user_ptr(child as *const u8) };
         unsafe {
             assert_ne!(
-                (*header).gc_flags & GC_FLAG_MARKED,
+                u8::from(crate::gc::mark_state::is_marked(header)),
                 0,
                 "promise task value should be marked by the sliced scanner"
             );
@@ -541,7 +273,7 @@ fn root_scan_slices_many_registered_timer_roots_with_tiny_budget() {
         let header = unsafe { header_from_user_ptr(child as *const u8) };
         unsafe {
             assert_ne!(
-                (*header).gc_flags & GC_FLAG_MARKED,
+                u8::from(crate::gc::mark_state::is_marked(header)),
                 0,
                 "timer value should be marked by the sliced scanner"
             );
@@ -588,7 +320,7 @@ fn root_scan_slices_many_registered_class_side_table_roots_with_tiny_budget() {
         let header = unsafe { header_from_user_ptr(child as *const u8) };
         unsafe {
             assert_ne!(
-                (*header).gc_flags & GC_FLAG_MARKED,
+                u8::from(crate::gc::mark_state::is_marked(header)),
                 0,
                 "class side-table value should be marked by the sliced scanner"
             );
@@ -641,7 +373,7 @@ fn root_scan_slices_many_registered_tui_state_roots_with_tiny_budget() {
         let header = unsafe { header_from_user_ptr(child as *const u8) };
         unsafe {
             assert_ne!(
-                (*header).gc_flags & GC_FLAG_MARKED,
+                u8::from(crate::gc::mark_state::is_marked(header)),
                 0,
                 "tui state value should be marked by the sliced scanner"
             );
@@ -738,7 +470,7 @@ fn root_scan_slices_remembered_set_dirty_slots_with_tiny_budget() {
         let header = unsafe { header_from_user_ptr(child as *const u8) };
         unsafe {
             assert_ne!(
-                (*header).gc_flags & GC_FLAG_MARKED,
+                u8::from(crate::gc::mark_state::is_marked(header)),
                 0,
                 "remembered-set root scan should mark every dirty young child"
             );
@@ -795,7 +527,7 @@ fn root_scan_slices_remembered_set_dirty_old_pages_with_tiny_budget() {
         let header = unsafe { header_from_user_ptr(child as *const u8) };
         unsafe {
             assert_ne!(
-                (*header).gc_flags & GC_FLAG_MARKED,
+                u8::from(crate::gc::mark_state::is_marked(header)),
                 0,
                 "remembered-set old-page scan should mark every dirty young child"
             );
@@ -826,14 +558,15 @@ fn born_black_build_phase_object_is_traced() {
     // One bounded step: parked inside BuildValidPointerSet, barrier not yet
     // enabled, allocate-black active since cycle construction.
     state.step(GcWorkBudget::bounded(1));
-    assert_eq!(state.phase(), GcCyclePhase::BuildValidPointerSet);
+    // The setup step has no census to build: one step reaches the root scan.
+    assert_eq!(state.phase(), GcCyclePhase::RootScan);
 
     // Mutator window: a runtime-path allocation is born black...
     let (parent, fields) = unsafe { alloc_nursery_test_object(1) };
     unsafe {
         let header = header_from_user_ptr(parent as *const u8);
         assert_ne!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "runtime allocation during an active budgeted cycle is born marked"
         );
@@ -844,7 +577,7 @@ fn born_black_build_phase_object_is_traced() {
     let (child, _child_fields) = unsafe { alloc_nursery_test_object(1) };
     unsafe {
         let ch = header_from_user_ptr(child as *const u8);
-        (*ch).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(ch);
     }
 
     runtime_store_jsvalue_slot(
@@ -869,7 +602,7 @@ fn born_black_build_phase_object_is_traced() {
 
     run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
     assert!(
-        unsafe { (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED != 0 },
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED != 0 },
         "child reachable only through a born-black object was swept live: \
          black births must be seeded into the trace"
     );
@@ -916,7 +649,7 @@ fn gap_born_child_stored_between_finalize_and_sweep_survives() {
     let (child, _child_fields) = unsafe { alloc_nursery_test_object(1) };
     unsafe {
         let ch = header_from_user_ptr(child as *const u8);
-        (*ch).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(ch);
     }
     // Observe its mark before sweep without adding a root or allocating.
 
@@ -929,7 +662,7 @@ fn gap_born_child_stored_between_finalize_and_sweep_survives() {
 
     run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
     assert!(
-        unsafe { (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED != 0 },
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED != 0 },
         "gap-born child would be swept live: its mark was lost"
     );
 
@@ -1003,7 +736,7 @@ fn overflow_slots_beyond_legacy_layout_mask_are_traced() {
     unsafe {
         let header = header_from_user_ptr(child as *const u8);
         assert_ne!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "a pointer in an overflow slot beyond the layout mask was not \
              traced: its referent is about to be swept live"
@@ -1047,7 +780,7 @@ fn full_atomic_finalize_slices_barrier_seed_drain_with_tiny_budget() {
     for (slot, &child) in children.iter().enumerate() {
         unsafe {
             assert_eq!(
-                (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
+                crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
                 0,
                 "premise: each late store must shade a genuinely white child"
             );
@@ -1244,7 +977,7 @@ fn budgeted_minor_fallback_ignores_forced_evacuation_and_stays_non_moving() {
     let _force = ForcedEvacuationTestGuard::on();
 
     let _old_block_filler =
-        crate::arena::arena_alloc_gc_old(2 * 1024 * 1024 - GC_HEADER_SIZE, 8, GC_TYPE_STRING);
+        crate::arena::arena_alloc_gc_old(crate::arena::BLOCK_SIZE - GC_HEADER_SIZE, 8, GC_TYPE_STRING);
     let (old_parent, _) = unsafe { alloc_old_test_object(0) };
     let old_parent_header = unsafe { header_from_user_ptr(old_parent as *const u8) };
     let old_parent_total = unsafe { (*old_parent_header).size as usize };
@@ -1256,7 +989,7 @@ fn budgeted_minor_fallback_ignores_forced_evacuation_and_stays_non_moving() {
     }
     let _dead_old = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_STRING);
     unsafe {
-        (*old_parent_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(old_parent_header);
     }
     let _ = sweep_with_age_bump(false);
     let selected_before = select_old_page_defrag_pages(true);
@@ -1798,7 +1531,7 @@ fn full_cycle_bound_prototype_method_cache_after_root_scan_marks_new_value() {
     run_cycle_until_phase(&mut next, GcCyclePhase::Sweep);
     unsafe {
         assert_ne!(
-            (*value_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(value_header)),
             0,
             "a method value kept on its class holder must be traced through the holder"
         );
@@ -1867,7 +1600,7 @@ fn full_cycle_console_singleton_store_after_root_scan_preserves_new_value() {
     let console_log_header = unsafe { header_from_user_ptr(console_log_ptr as *const u8) };
     unsafe {
         assert_ne!(
-            (*console_log_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(console_log_header)),
             0,
             "first-use console.log singleton CAS after root scan should fire the root barrier"
         );

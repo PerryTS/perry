@@ -334,13 +334,6 @@ impl ArenaObjectCursor {
         self.skip_blocks = set;
     }
 
-    /// `(global block index, data, offset)` of the block the last yielded
-    /// object came from, as snapshotted when the cursor was built.
-    pub(crate) fn current_block_extent(&self) -> Option<(usize, usize, usize)> {
-        self.current_block
-            .map(|block| (block.block_idx, block.data, block.offset))
-    }
-
     pub(crate) fn next(&mut self) -> Option<(*mut u8, usize)> {
         let mut remaining = usize::MAX;
         self.next_budgeted(&mut remaining)
@@ -746,6 +739,37 @@ pub(crate) fn young_allocation_census() -> (usize, usize) {
     (bytes, objects)
 }
 
+/// Bytes of objects flagged `GC_FLAG_TENURED` (and not forwarded) that still
+/// sit in nursery blocks: the evacuation policy's stage-1 input for a
+/// synchronous minor that may move (`evacuation_policy_initial_decision`).
+/// Walks the nursery's blocks only, parsed as the allocator laid them out.
+pub(crate) fn nursery_tenured_bytes() -> usize {
+    use crate::gc::{GcHeader, GC_FLAG_FORWARDED, GC_FLAG_TENURED};
+
+    sync_inline_arena_state();
+    let mut bytes = 0usize;
+    let mut walk = |blocks: &[ArenaBlock]| {
+        for block in blocks {
+            if block.offset == 0 || !super::pointer_in_nursery(block.data as usize) {
+                continue;
+            }
+            for_each_block_header(block, |header: *mut GcHeader| unsafe {
+                let flags = (*header).gc_flags;
+                if flags & GC_FLAG_TENURED != 0 && flags & GC_FLAG_FORWARDED == 0 {
+                    bytes += (*header).size as usize;
+                }
+            });
+        }
+    };
+    ARENA.with(|arena| {
+        let arena = unsafe { &*arena.get() };
+        walk(&arena.blocks);
+    });
+    with_survivor_arena(0, |arena| walk(&arena.blocks));
+    with_survivor_arena(1, |arena| walk(&arena.blocks));
+    bytes
+}
+
 /// Walk only objects physically allocated in the old-generation arena.
 /// Dirty-page remembered scanning uses this to process old-gen modbuf
 /// pages without touching nursery or longlived blocks.
@@ -1009,6 +1033,10 @@ pub fn longlived_end() -> usize {
 /// callback returns whether it listed the header; a selected block's bit
 /// becomes "listed at least one", and every block the filter skips is
 /// cleared, because the rebuild has just emptied the list.
+///
+/// A run of adjacent invalidated cells reaches the callback as ONE hole: the
+/// run's first header takes the run's size and the object starts recorded
+/// inside it are cleared. Only holes reach the callback.
 pub(crate) fn old_arena_walk_all_headers_listing_holes(
     mut block_filter: impl FnMut(usize) -> bool,
     mut callback: impl FnMut(*mut u8, usize, bool) -> bool,
@@ -1023,27 +1051,48 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
             if block.data.is_null() || !block_filter(block_idx) {
                 continue;
             }
+            let holder = matches!(block.extent_kind, super::region::Kind::CollectingHolder);
+            let data = block.data;
             let mut listed = false;
+            // Adjacent holes become one: `(offset, bytes)` of the run of
+            // invalidated cells the walk is in.
+            let mut run: Option<(usize, usize)> = None;
+            let mut list_run = |(at, bytes): (usize, usize)| unsafe {
+                let header = data.add(at) as *mut GcHeader;
+                if (*header).size as usize != bytes {
+                    (*header).size = bytes as u32;
+                    super::page_meta::clear_arena_object_starts(header as usize, bytes);
+                }
+                callback(header as *mut u8, block_idx, holder)
+            };
             let mut offset = 0usize;
             while offset < block.offset {
                 let aligned = (offset + 7) & !7;
                 if aligned >= block.offset {
                     break;
                 }
-                let header_ptr = unsafe { block.data.add(aligned) };
-                let header = header_ptr as *const GcHeader;
-                unsafe {
-                    let total_size = (*header).size as usize;
-                    if total_size == 0 || total_size > block.size {
-                        break;
-                    }
-                    listed |= callback(
-                        header_ptr,
-                        block_idx,
-                        matches!(block.extent_kind, super::region::Kind::CollectingHolder),
-                    );
-                    offset = aligned + total_size;
+                let header = unsafe { data.add(aligned) } as *const GcHeader;
+                let (total_size, obj_type) = unsafe { ((*header).size as usize, (*header).obj_type) };
+                if total_size == 0 || total_size > block.size {
+                    break;
                 }
+                if obj_type == 0 {
+                    run = Some(match run {
+                        Some((at, bytes)) if at + bytes == aligned => (at, bytes + total_size),
+                        previous => {
+                            if let Some(previous) = previous {
+                                listed |= list_run(previous);
+                            }
+                            (aligned, total_size)
+                        }
+                    });
+                } else if let Some(previous) = run.take() {
+                    listed |= list_run(previous);
+                }
+                offset = aligned + total_size;
+            }
+            if let Some(previous) = run {
+                listed |= list_run(previous);
             }
             block.old_free_holes = listed;
         }

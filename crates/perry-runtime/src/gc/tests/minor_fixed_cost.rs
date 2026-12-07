@@ -62,7 +62,8 @@ fn weak_intern_does_not_keep_an_old_string_alive() {
     crate::string::js_string_intern(old, hash);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
-    assert!(!build_valid_pointer_set().contains(&(old as usize)));
+    // The classifier accepts any plausible header; ask the exact oracle.
+    assert!(!heap_objects().contains(&(old as usize)));
 }
 
 /// A strongly reachable string moves normally; the weak cache is invalidated,

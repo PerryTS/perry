@@ -93,7 +93,7 @@ fn perex_capture_strings_preserve_every_half_pair_and_lone_surrogate() {
 /// Only initialized prefixes may be visible when the collector can run.
 fn live_output(capacity: usize) -> Option<usize> {
     let mut found = None;
-    let valid = build_valid_pointer_set();
+    let valid = heap_objects();
     crate::arena::arena_walk_objects(|header| unsafe {
         let gc = header as *const GcHeader;
         if (*gc).obj_type != GC_TYPE_STRING || (*gc).gc_flags & GC_FLAG_FORWARDED != 0 {
@@ -205,7 +205,7 @@ fn perex_capture_cancellation_and_limits_release_partial_output_roots() {
         assert!(budget.remaining() < 100_000);
         assert_eq!(RuntimeHandleScope::active_len_for_tests(), root_count);
         gc_collect_minor();
-        assert!(!build_valid_pointer_set().contains(&address.unwrap()));
+        assert!(!heap_objects().contains(&address.unwrap()));
         assert!(live_output(74).is_none());
     }
     // Enough work for the complete size pass, none for the allocated fill pass.
@@ -218,7 +218,7 @@ fn perex_capture_cancellation_and_limits_release_partial_output_roots() {
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), root_count);
     let unrooted = live_output(74).expect("failure must have reached output allocation");
     gc_collect_minor();
-    assert!(!build_valid_pointer_set().contains(&unrooted));
+    assert!(!heap_objects().contains(&unrooted));
     assert!(matches!(
         copy_span(&input, span, &mut Budget::new(1000), 73, 1, &mut || Ok(())),
         Err(EngineError::Storage(StorageError::Limit))

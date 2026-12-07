@@ -1128,7 +1128,7 @@ fn test_evacuation_verify_detects_stale_forwarded_heap_field() {
     unsafe {
         *fields = fixture.nursery_bits;
         let header = header_from_user_ptr(old_obj as *const u8);
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header);
         assert_panics_with("heap fields", || {
             verify_heap_object_fields(
                 header,
@@ -1136,7 +1136,7 @@ fn test_evacuation_verify_detects_stale_forwarded_heap_field() {
                 "heap fields",
             );
         });
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
     }
 }
 

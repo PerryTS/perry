@@ -54,6 +54,8 @@ const fn remembered_map_bytes(words: usize) -> usize {
 
 /// A block's metadata: `[W | rs | object starts (W words)]`. It owns the
 /// remembered mapping `rs` points at, when the block has one.
+/// The mark bitmap is in-band, before the block's usable bytes
+/// (`arena::MarkBits`).
 #[derive(Default)]
 pub(crate) struct BlockMeta(Box<[u64]>);
 

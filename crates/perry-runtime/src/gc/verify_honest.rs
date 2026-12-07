@@ -98,7 +98,7 @@ pub(super) fn verify_honest_pointers(phase: &str) -> HonestPointerStats {
         if header.is_null() {
             return;
         }
-        let flags = (*header).gc_flags;
+        let flags = crate::gc::mark_state::flags(header);
         if flags & GC_FLAG_FORWARDED != 0 {
             return;
         }

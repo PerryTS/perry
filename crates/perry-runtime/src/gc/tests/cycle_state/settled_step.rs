@@ -51,7 +51,7 @@ fn settled_step_queue_publication_after_root_scan_marks_payload() {
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(incremental_mark_barrier_active());
     assert_eq!(
-        unsafe { (*header_from_user_ptr(child)).gc_flags & GC_FLAG_MARKED },
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child)) & GC_FLAG_MARKED },
         0,
         "payload must start white after the queue root scan"
     );

@@ -261,7 +261,7 @@ impl BlockPersistCycleState {
             }
             let header = header_ptr as *mut GcHeader;
             unsafe {
-                if (*header).gc_flags & GC_FLAG_MARKED != 0 {
+                if crate::gc::mark_state::is_marked(header) {
                     self.block_has_live[block_idx] = true;
                 }
             }
@@ -300,9 +300,9 @@ impl BlockPersistCycleState {
             }
             let header = header_ptr as *mut GcHeader;
             unsafe {
-                let flags = (*header).gc_flags;
+                let flags = crate::gc::mark_state::flags(header);
                 if flags & GC_FLAG_MARKED == 0 && !super::pin::pinned_counts_as_marked(flags) {
-                    (*header).gc_flags |= GC_FLAG_MARKED;
+                    crate::gc::mark_state::set_marked(header);
                     self.worklist.push(header);
                     self.newly_marked = self.newly_marked.saturating_add(1);
                 }
@@ -389,15 +389,6 @@ impl RootScanCycleState {
         match self.subphase {
             RootScanSubphase::ConservativeStack => {
                 if budget == 0 {
-                    return false;
-                }
-                // #6179: classifier-mode (budgeted) cycles have no exact set
-                // and traced conservative words cannot tolerate heuristic
-                // false positives — never conservative-scan here, even if a
-                // ManualGcScanGuard appears mid-cycle (drain-before-manual-gc
-                // finishing a parked cycle under the guard).
-                if valid_ptrs.classifier_mode {
-                    self.subphase = RootScanSubphase::MutableSlots;
                     return false;
                 }
                 let conservative_scan_decision = conservative_stack_scan_decision();
@@ -636,7 +627,6 @@ pub(super) struct GcCycleState {
     step_impl: fn(&mut Self, GcWorkBudget) -> GcCycleStepResult,
     active_elapsed: Duration,
     active_step_start: Option<Instant>,
-    valid_builder: Option<ValidPointerSetBuilder>,
     valid_ptrs: Option<ValidPointerSet>,
     root_scan: Option<RootScanCycleState>,
     trace_worklist: Option<TraceWorklistCycleState>,
@@ -712,7 +702,6 @@ impl GcCycleState {
             step_impl: Self::start_step,
             active_elapsed: start.elapsed(),
             active_step_start: None,
-            valid_builder: None,
             valid_ptrs: None,
             root_scan: None,
             trace_worklist: None,
@@ -762,7 +751,6 @@ impl GcCycleState {
             step_impl: Self::start_step,
             active_elapsed: start.elapsed(),
             active_step_start: None,
-            valid_builder: None,
             valid_ptrs: None,
             root_scan: None,
             trace_worklist: None,
@@ -971,37 +959,14 @@ impl GcCycleState {
         } else {
             None
         };
-        let builder = self.valid_builder.get_or_insert_with(|| {
-            // #6179: budgeted cycles are precise (no conservative scan,
-            // non-moving) — skip the O(heap) exact census and resolve
-            // membership via the page-metadata classifier, which the
-            // differential mode proves is a census superset. Synchronous
-            // cycles keep the exact set: they force the conservative
-            // scan, whose TRACED roots cannot tolerate a heuristic
-            // false positive.
-            if self.progress_kind.is_budgeted() {
-                ValidPointerSetBuilder::new_classifier()
-            } else {
-                ValidPointerSetBuilder::new()
-            }
-        });
-        if !builder.step(budget.work_units) {
-            if DIAGNOSTICS {
-                trace_phase_record(&mut self.trace, "build_valid_pointer_set", phase_start)
-            };
-            return;
-        }
-        // The census's frames just returned from the stack region the root
-        // scan's frames are about to occupy, and a conservative stack scan
-        // reads every word below its caller frames, uninitialized slots
-        // included. Zero that dead region so a heap address the census walk
-        // left behind cannot read as a root (#10182).
+        let _ = budget;
+        // No census: membership is the page classifier for every cycle
+        // (`ValidPointerSet`). Earlier frames of the allocation path that
+        // triggered this cycle can still leave heap addresses in the stack
+        // region the root scan's frames are about to occupy; zero it so a
+        // conservative scan does not read them as roots (#10182).
         scrub_dead_stack_below();
-        let builder = self
-            .valid_builder
-            .take()
-            .expect("valid-pointer builder exists");
-        self.valid_ptrs = Some(builder.finish());
+        self.valid_ptrs = Some(ValidPointerSet::new());
         if self.minor.is_none() {
             begin_full_trace();
         }
@@ -1022,10 +987,18 @@ impl GcCycleState {
         }
 
         let active_elapsed_us = self.active_elapsed_us();
+        let budgeted = self.progress_kind.is_budgeted();
         if let Some(minor) = self.minor.as_mut() {
-            let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
+            // Stage 1 input: tenured bytes still in nursery blocks. Walked
+            // over the nursery only, and only when this synchronous minor may
+            // evacuate (a budgeted minor never had it: 0, as before).
+            let tenured_in_nursery = if !budgeted && minor.evacuation_policy_allowed {
+                crate::arena::nursery_tenured_bytes()
+            } else {
+                0
+            };
             minor.evacuation_policy = evacuation_policy_initial_decision(
-                valid_ptrs.tenured_nursery_bytes(),
+                tenured_in_nursery,
                 minor.current_rss_bytes,
                 minor.previous_pause_us,
                 active_elapsed_us,
@@ -1346,16 +1319,6 @@ impl GcCycleState {
                     full_trace && !self.progress_kind.is_budgeted(),
                 ),
             );
-            // #10182: a synchronous full reclaims dead, obligation-free blocks
-            // without walking them. Only its census-built pointer set records
-            // which blocks the trace reached; a budgeted cycle's classifier
-            // set is disarmed and this is a no-op.
-            if full_trace && !self.progress_kind.is_budgeted() {
-                if let Some(valid_ptrs) = self.valid_ptrs.as_ref() {
-                    let sweep = self.sweep_state.take().expect("sweep state was just built");
-                    self.sweep_state = Some(sweep.with_block_skip(&valid_ptrs.block_census));
-                }
-            }
         }
         let done = self
             .sweep_state

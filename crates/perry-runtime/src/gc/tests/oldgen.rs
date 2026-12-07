@@ -28,11 +28,14 @@ fn test_large_buffer_and_typed_array_enter_valid_pointer_set() {
 
     let buffer_data = buffer + crate::codegen_abi::BYTES_STORE;
     let typed_array_data = typed_array + crate::codegen_abi::BYTES_STORE;
-    assert_eq!(valid_ptrs.enclosing_object(buffer_data), Some(buffer));
-    assert_eq!(
-        valid_ptrs.enclosing_object(typed_array_data),
-        Some(typed_array)
-    );
+    let mut probes = [buffer_data, typed_array_data];
+    probes.sort_unstable();
+    let mut enclosing = [0usize; 2];
+    super::super::mark::enclosing_arena_objects(&probes, &mut enclosing);
+    for (probe, start) in probes.iter().zip(enclosing) {
+        let expected = if *probe == buffer_data { buffer } else { typed_array };
+        assert_eq!(start, expected, "interior word {probe:#x}");
+    }
 
     clear_marks();
     remembered_set_clear();
@@ -54,7 +57,7 @@ fn test_old_page_sweep_accounting_includes_large_buffer_and_typed_array() {
     let (live_header, live_total) = old_test_header_and_size(live_buffer);
     let (_dead_header, dead_total) = old_test_header_and_size(dead_typed_array);
     unsafe {
-        (*live_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(live_header);
     }
 
     let sweep = sweep_with_age_bump(false);
@@ -96,7 +99,7 @@ fn test_old_page_sweep_accounting_live_dead_fragmentation() {
     let (live_header, live_total) = old_test_header_and_size(live);
     let (_dead_header, dead_total) = old_test_header_and_size(dead);
     unsafe {
-        (*live_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(live_header);
     }
 
     let sweep = sweep_with_age_bump(false);
@@ -185,7 +188,7 @@ fn test_full_sweep_reclaims_dead_old_block_and_clears_page_index() {
         dead_pages.insert(page);
     }
     unsafe {
-        (*live_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(live_header);
     }
     let old_before = crate::arena::old_gen_in_use_bytes();
 
@@ -222,7 +225,7 @@ fn test_full_sweep_reclaims_dead_old_block_and_clears_page_index() {
     }
     unsafe {
         assert_eq!((*live_header).obj_type, GC_TYPE_STRING);
-        assert_eq!((*live_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_eq!(u8::from(crate::gc::mark_state::is_marked(live_header)), 0);
     }
 }
 
@@ -271,7 +274,7 @@ fn test_old_page_sweep_accounting_spanning_object_distributes_bytes() {
         "test object should span more than one old page"
     );
     unsafe {
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header);
     }
 
     let _sweep = sweep_with_age_bump(false);
@@ -456,7 +459,7 @@ fn test_old_page_defrag_moves_every_source_block_occupant_during_a_minor() {
     }
     let source_blocks = crate::arena::old_arena_source_blocks_for_pages(&selected_pages);
     unsafe {
-        (*movable_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(movable_header);
     }
 
     let mut new_headers = Vec::new();
@@ -528,7 +531,7 @@ fn test_old_page_defrag_copy_avoids_selected_pages_and_rebuilds_remembered_set()
     let source_blocks = crate::arena::old_arena_source_blocks_for_pages(&selected_pages);
     unsafe {
         *fields = ptr_bits(child);
-        (*parent_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(parent_header);
     }
     js_write_barrier_slot(ptr_bits(parent_user), fields as u64, ptr_bits(child));
 
@@ -578,7 +581,7 @@ fn test_old_page_defrag_copy_avoids_selected_pages_and_rebuilds_remembered_set()
     );
     unsafe {
         assert_ne!(
-            (*child_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child_header)),
             0,
             "young child should remain reachable through the moved old parent"
         );
@@ -609,7 +612,7 @@ fn test_old_page_defrag_skips_pinned_old_objects() {
         selected_pages.insert(page);
     }
     unsafe {
-        (*pinned_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(pinned_header);
         crate::gc::pin_object(pinned_header);
     }
 
@@ -636,7 +639,7 @@ fn test_old_page_defrag_skips_pinned_old_objects() {
             "a pinned occupant must reject the whole source block before any \
              movable neighbor is forwarded"
         );
-        (*pinned_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(pinned_header);
         crate::gc::unpin_object(pinned_header);
     }
     CONS_PINNED.with(|s| s.borrow_mut().clear());
@@ -670,8 +673,8 @@ fn test_old_page_defrag_skips_non_movable_buffer_and_typed_array() {
         selected_pages.insert(page);
     }
     unsafe {
-        (*buffer_header).gc_flags |= GC_FLAG_MARKED;
-        (*typed_array_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(buffer_header);
+        crate::gc::mark_state::set_marked(typed_array_header);
     }
 
     let mut new_headers = Vec::new();
@@ -697,8 +700,8 @@ fn test_old_page_defrag_skips_non_movable_buffer_and_typed_array() {
             0,
             "old TypedArray address must remain stable"
         );
-        (*buffer_header).gc_flags &= !GC_FLAG_MARKED;
-        (*typed_array_header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(buffer_header);
+        crate::gc::mark_state::clear_marked(typed_array_header);
     }
     CONS_PINNED.with(|s| s.borrow_mut().clear());
 }
@@ -741,7 +744,7 @@ fn test_old_page_defrag_re_remembers_young_child_after_collection_clear() {
     let parent_header = unsafe { header_from_user_ptr(parent as *const u8) };
     let _dead = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_STRING) as usize;
     unsafe {
-        (*parent_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(parent_header);
     }
     let _ = sweep_with_age_bump(false);
 
@@ -775,7 +778,7 @@ fn test_old_page_defrag_re_remembers_young_child_after_collection_clear() {
     assert!(stats.newly_marked > 0);
     unsafe {
         assert_ne!(
-            (*child_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child_header)),
             0,
             "rebuilt remembered set should mark the young child"
         );
@@ -840,7 +843,7 @@ fn test_old_page_defrag_target_gate_emits_trace() {
         parent_pages.insert(page);
     }
     unsafe {
-        (*parent_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(parent_header);
     }
     let _ = sweep_with_age_bump(false);
     let selected_before = select_old_page_defrag_pages(true);
@@ -881,7 +884,7 @@ fn test_old_page_defrag_target_gate_emits_trace() {
     let stats = mark_remembered_set_roots(&valid_ptrs);
     assert!(stats.newly_marked > 0);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
     assert!(
         trace.evacuation_policy.snapshot.old_page_selected_pages > 0,
@@ -941,7 +944,7 @@ fn test_old_page_defrag_mixed_size_fragmentation_converges_to_released_block() {
     // followed by one live and one dead 128-byte object. No live-only page can
     // accidentally make the source block unreclaimable.
     let _old_block_filler =
-        crate::arena::arena_alloc_gc_old(2 * 1024 * 1024 - GC_HEADER_SIZE, 8, GC_TYPE_STRING);
+        crate::arena::arena_alloc_gc_old(crate::arena::BLOCK_SIZE - GC_HEADER_SIZE, 8, GC_TYPE_STRING);
     crate::arena::old_pages_begin_gc_cycle();
     let live_small_payload = 64usize.saturating_sub(GC_HEADER_SIZE);
     let dead_large_payload = 256usize.saturating_sub(GC_HEADER_SIZE);
@@ -968,7 +971,7 @@ fn test_old_page_defrag_mixed_size_fragmentation_converges_to_released_block() {
     }
     for &header in &live_headers {
         unsafe {
-            (*header).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header);
         }
     }
 
@@ -985,7 +988,7 @@ fn test_old_page_defrag_mixed_size_fragmentation_converges_to_released_block() {
     assert!(old_free_bytes() >= dead_large_users.len() * exact_total);
 
     let mut found_fixture_hole = false;
-    while let Some(addr) = old_free_take_exact(exact_total, None) {
+    while let Some(addr) = old_free_take(exact_total, None) {
         if dead_large_users.contains(&addr) {
             found_fixture_hole = true;
             break;
@@ -1003,7 +1006,7 @@ fn test_old_page_defrag_mixed_size_fragmentation_converges_to_released_block() {
     // just exposed.
     for &header in &live_headers {
         unsafe {
-            (*header).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header);
         }
     }
     for &header in &live_headers {
@@ -1013,7 +1016,7 @@ fn test_old_page_defrag_mixed_size_fragmentation_converges_to_released_block() {
             "every live fixture object must lie wholly on selected fragmented pages"
         );
         unsafe {
-            (*header).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header);
         }
     }
 
@@ -1195,7 +1198,7 @@ fn test_old_gen_in_use_bytes_delta_matches_recompute_across_alloc_and_reclaim() 
     // deallocated), the block holding `live` survives.
     let (live_header, _) = old_test_header_and_size(live);
     unsafe {
-        (*live_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(live_header);
     }
     let old_before_sweep = crate::arena::old_gen_in_use_bytes();
     let _ = sweep_with_age_bump_and_old_reclaim(false, true);
@@ -1417,13 +1420,13 @@ fn test_minor_preserves_old_to_young_edge_across_minors() {
         );
         unsafe {
             assert_ne!(
-                (*child_header).gc_flags & GC_FLAG_MARKED,
+                u8::from(crate::gc::mark_state::is_marked(child_header)),
                 0,
                 "cycle {cycle}: young child must be markable via the surviving RS edge"
             );
             // Clear the child's mark so the next minor re-derives its coverage
             // from the remembered set alone (not a stale mark).
-            (*child_header).gc_flags &= !GC_FLAG_MARKED;
+            crate::gc::mark_state::clear_marked(child_header);
         }
         rs_covered_cycles += 1;
     }
@@ -1560,14 +1563,15 @@ fn test_dead_old_holes_in_live_blocks_are_reused_by_exact_size() {
     let (live_header, _) = old_test_header_and_size(live);
     let (_, dead_total) = old_test_header_and_size(dead[0]);
     unsafe {
-        (*live_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(live_header);
     }
 
     let _sweep = sweep_with_age_bump_and_old_reclaim(false, true);
 
+    // Adjacent dead neighbours merge into one hole.
     assert!(
-        old_free_entry_count() >= dead.len(),
-        "each swept dead neighbor must become a hole (got {})",
+        old_free_entry_count() >= 1,
+        "the swept dead neighbors must become a hole (got {})",
         old_free_entry_count()
     );
     let free_bytes = old_free_bytes();
@@ -1586,14 +1590,16 @@ fn test_dead_old_holes_in_live_blocks_are_reused_by_exact_size() {
     );
     assert_eq!(old_free_bytes(), free_bytes - dead_total);
 
-    // A different size must NOT take a hole (exact fit keeps GcHeader::size
-    // in agreement with per-object promotion accounting).
+    // A larger size takes the rest of the merged hole by split, with exactly
+    // its own size in the header (what per-object promotion accounts).
     let other = crate::arena::arena_alloc_gc_old(96, 8, GC_TYPE_STRING) as usize;
     assert!(
-        !dead.contains(&other),
-        "a different-size allocation must not be placed in a mismatched hole"
+        dead.contains(&other),
+        "a larger allocation must split the rest of the merged hole"
     );
-    assert_eq!(old_free_bytes(), free_bytes - dead_total);
+    let other_total = old_test_header_and_size(other).1;
+    assert_eq!(other_total, (GC_HEADER_SIZE + 96 + 7) & !7);
+    assert_eq!(old_free_bytes(), free_bytes - dead_total - other_total);
 
     old_free_reset_for_test();
     clear_marks();
@@ -1620,16 +1626,17 @@ fn test_old_holes_are_dropped_when_their_block_is_reclaimed() {
     let (live_header, _) = old_test_header_and_size(live);
     let (_, dead_total) = old_test_header_and_size(dead[0]);
     unsafe {
-        (*live_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(live_header);
     }
     let _sweep = sweep_with_age_bump_and_old_reclaim(false, true);
-    assert!(old_free_entry_count() >= dead.len());
+    // Adjacent dead neighbours merge into one hole.
+    assert!(old_free_entry_count() >= 1);
 
     // Second cycle: the anchor dies too, the whole block reclaims, and the
     // filter must remove every hole inside it.
     crate::arena::old_pages_begin_gc_cycle();
     let _sweep2 = sweep_with_age_bump_and_old_reclaim(false, true);
-    while let Some(ptr) = old_free_take_exact(dead_total, None) {
+    while let Some(ptr) = old_free_take(dead_total, None) {
         assert!(
             !dead.contains(&ptr) && ptr != live,
             "a hole inside a reclaimed block must never be handed out"

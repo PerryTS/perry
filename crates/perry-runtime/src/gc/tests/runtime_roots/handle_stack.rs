@@ -140,7 +140,7 @@ fn handle_stack_pushes_and_updates_shade_all_kinds_during_marking() {
     let _idle = scope.root_nanbox_u64(ptr_bits(pointers[0] as usize));
     unsafe {
         assert_eq!(
-            (*header_from_user_ptr(pointers[0])).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(pointers[0])) & GC_FLAG_MARKED,
             0
         );
     }

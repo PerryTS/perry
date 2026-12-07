@@ -110,7 +110,7 @@ fn assert_marked_user_ptr(ptr: usize, label: &str) {
     unsafe {
         let header = header_from_user_ptr(ptr as *const u8);
         assert_ne!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "{label} should be marked"
         );
@@ -121,7 +121,7 @@ fn assert_unmarked_user_ptr(ptr: usize, label: &str) {
     unsafe {
         let header = header_from_user_ptr(ptr as *const u8);
         assert_eq!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "{label} should not be marked"
         );
@@ -289,7 +289,7 @@ fn test_forwarding_does_not_disturb_other_flags() {
     unsafe {
         let hdr = header_from_user_ptr(user) as *mut GcHeader;
         // Set a few unrelated flags.
-        (*hdr).gc_flags |= GC_FLAG_MARKED | GC_FLAG_TENURED | GC_FLAG_HAS_SURVIVED;
+        (*hdr).gc_flags |= GC_FLAG_TENURED | GC_FLAG_HAS_SURVIVED; crate::gc::mark_state::set_marked(hdr as *mut GcHeader);
         let before = (*hdr).gc_flags;
         set_forwarding_address(hdr, old);
         let after = (*hdr).gc_flags;
@@ -402,7 +402,7 @@ fn test_runtime_root_visitor_marks_and_rewrites_nanbox_slot() {
     let mut slot = f64::from_bits(POINTER_TAG | (nursery_user as u64 & POINTER_MASK));
     RuntimeRootVisitor::for_mark(&valid_ptrs).visit_nanbox_f64_slot(&mut slot);
     unsafe {
-        assert_ne!((*nursery_hdr).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(nursery_hdr)), 0);
     }
 
     RuntimeRootVisitor::for_rewrite(&valid_ptrs).visit_nanbox_f64_slot(&mut slot);

@@ -110,7 +110,7 @@ impl PostTraceProbe {
         if !owner_type_matches(header, expected_obj_type) {
             return false;
         }
-        let flags = header.gc_flags;
+        let flags = unsafe { crate::gc::mark_state::flags(header) };
         if flags & (GC_FLAG_MARKED | GC_FLAG_PINNED | GC_FLAG_FORWARDED) != 0 {
             return false;
         }
@@ -204,7 +204,7 @@ fn is_minor_from_space(space: crate::arena::HeapSpace) -> bool {
 /// treating TENURED as non-garbage; only the post-trace fallback classifier
 /// consults physical Nursery versus Old residency for TENURED objects.
 pub(crate) fn minor_side_owner_is_dead(header: &GcHeader, space: crate::arena::HeapSpace) -> bool {
-    let flags = header.gc_flags;
+    let flags = unsafe { crate::gc::mark_state::flags(header) };
     is_minor_from_space(space)
         && flags & GC_FLAG_ARENA != 0
         && flags & (GC_FLAG_MARKED | GC_FLAG_FORWARDED | GC_FLAG_PINNED | GC_FLAG_TENURED) == 0

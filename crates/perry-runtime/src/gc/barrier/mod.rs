@@ -551,6 +551,7 @@ pub(crate) fn gc_note_black_birth(header: *mut GcHeader) {
     if hot_birth_extra_flags().get() & GC_FLAG_MARKED == 0 {
         return;
     }
+    unsafe { birth_mark_to_block_bits(header) };
     // Leaf types (strings, pointer-free payloads) carry no child edges — the
     // birth mark alone protects them, and seeding them would turn a lazy
     // init burst (e.g. the globalThis builtins table populating mid-cycle:
@@ -569,10 +570,31 @@ pub(crate) fn gc_note_black_birth(header: *mut GcHeader) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_note_black_birth(header: *mut GcHeader, seeds: *mut std::ffi::c_void) {
     unsafe {
-        if (*header).gc_flags & GC_FLAG_MARKED != 0 && !gc_type_is_pointer_free((*header).obj_type)
-        {
+        // The header holds the birth colour here: it has not moved to the
+        // block's mark bits yet.
+        if (*header).gc_flags & GC_FLAG_MARKED == 0 {
+            return;
+        }
+        birth_mark_to_block_bits(header);
+        if !gc_type_is_pointer_free((*header).obj_type) {
             note_black_birth_to_queue(header, seeds);
         }
+    }
+}
+
+/// An allocate-black birth wrote the live birth colour (`GC_FLAG_MARKED`) into
+/// its header with its other flags, in one store. An arena object's mark is
+/// its block's mark bit (`gc::mark_state`): move it there. Malloc births keep
+/// the header bit.
+///
+/// # Safety
+/// `header` is a birth's initialized header, before publication.
+#[inline(always)]
+unsafe fn birth_mark_to_block_bits(header: *mut GcHeader) {
+    let flags = (*header).gc_flags;
+    if flags & GC_FLAG_ARENA != 0 {
+        crate::arena::MarkBits::of(header as usize).set(header as usize);
+        (*header).gc_flags = flags & !GC_FLAG_MARKED;
     }
 }
 
@@ -752,13 +774,13 @@ fn incremental_mark_barrier_value_with_valid_ptrs(
         return false;
     }
     unsafe {
-        let flags = (*header).gc_flags;
+        let flags = crate::gc::mark_state::flags(header);
         if flags & (GC_FLAG_MARKED | GC_FLAG_FORWARDED) != 0
             || crate::gc::pin::pinned_counts_as_marked(flags)
         {
             return false;
         }
-        (*header).gc_flags = flags | GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header);
         push_mark_seed(header);
     }
     true

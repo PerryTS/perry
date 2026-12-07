@@ -337,7 +337,7 @@ unsafe fn scan_object(header: *mut GcHeader, report: &mut FromSpaceScanReport) {
                 nanboxed: matches!(word, super::root_words::RootWord::Nanboxed { .. }),
                 slot_dirty_now: super::barrier::dirty_now_for_addr(words.add(i) as usize),
                 slot_ever_dirty: super::barrier::ever_dirty_for_addr(words.add(i) as usize),
-                owner_flags: (*header).gc_flags,
+                owner_flags: crate::gc::mark_state::flags(header),
             });
         }
         if fromspace_scan_abort() {
