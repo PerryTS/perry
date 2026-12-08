@@ -1,0 +1,1 @@
+`util.inspect` of a string, `%o`, a boxed `String` and a quoted property key write C0 control characters, DEL and U+0080..U+009F as `\xHH` (uppercase hex), with `\b` and `\f` named, as Node does; they were printed raw (#15734).
