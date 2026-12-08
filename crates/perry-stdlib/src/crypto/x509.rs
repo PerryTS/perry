@@ -1319,8 +1319,8 @@ pub(super) unsafe fn decode_crypto_value(value: f64, encoding: &str) -> Vec<u8> 
 pub(super) unsafe fn decode_hash_update_value(value: f64, encoding: &str) -> Vec<u8> {
     let bytes = bytes_from_ptr(arg_ptr(value));
     if encoding.eq_ignore_ascii_case("hex") {
-        let s = String::from_utf8(bytes).unwrap_or_default();
-        return perry_hex::decode(s).unwrap_or_default();
+        // Buffer's hex decode: it stops at the first pair that is not hex.
+        return perry_runtime::buffer::decode_hex(&bytes);
     }
     if encoding.eq_ignore_ascii_case("base64") {
         let s = String::from_utf8(bytes).unwrap_or_default();
