@@ -312,6 +312,10 @@ fn field_refusal(f: &crate::derive::FieldFacts) -> Option<&'static str> {
     if !f.definite || f.declared || f.reserved || !f.data_field {
         return Some("not a definite data field");
     }
+    // Its stores keep the checked route (`FieldFacts::adds_past_hole`).
+    if f.adds_past_hole {
+        return Some("an add may pass an absent earlier key");
+    }
     match f.slot {
         Some(s) if s < 32 => None,
         Some(_) => Some("slot past the lane word"),
