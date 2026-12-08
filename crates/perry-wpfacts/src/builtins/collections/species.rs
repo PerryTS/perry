@@ -149,7 +149,7 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
 /// handler's result, the receiver's value passed through, or for `finally`
 /// what `then_finally` gives), reject with a rejection reason (THROWN).
 /// One executor per capability (its `settled` node).
-pub(super) fn capability_executor(m: &mut Model, by: CallId, settled: NodeId) -> Tok {
+pub(in crate::builtins) fn capability_executor(m: &mut Model, by: CallId, settled: NodeId) -> Tok {
     if let Some(&t) = m.executors.get(&settled) {
         return t;
     }

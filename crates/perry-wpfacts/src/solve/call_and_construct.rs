@@ -1465,6 +1465,20 @@ impl Model {
     /// function value, ⊤'s) is the built-in's own result, already made.
     pub fn construct_program(&mut self, call: CallId, t: Tok) {
         match self.toks[t as usize] {
+            TokKind::ClassObj(tm)
+                if self.promise_cap_calls.contains(&call)
+                    && self.tmpls[tm as usize]
+                        .ctor
+                        .is_none_or(|f| self.funcs[f as usize].forwards_super)
+                    && (self.tmpls[tm as usize]
+                        .native_parent
+                        .as_ref()
+                        .is_some_and(|(_, name)| name == "Promise")
+                        || self.tmpls[tm as usize].parent_value.is_some_and(|(pv, _)| {
+                            self.tok_index
+                                .get(&TokKind::Builtin(BuiltinNs::Promise))
+                                .is_some_and(|&pt| self.nodes[pv as usize].pts.contains_tok(pt))
+                        })) => {}
             TokKind::ClassObj(_) | TokKind::Func(_, _) => self.construct(call, t),
             TokKind::Bound(b) => {
                 if !self.construct_done.insert((call, t)) {

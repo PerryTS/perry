@@ -306,3 +306,34 @@ console.log([...it.map((x: any) => { markCb(); return x * 2; })].join());\n",
         );
     }
 }
+
+#[test]
+fn promise_static_call_with_program_constructor_reaches_constructor_and_callbacks() {
+    let src = "function markCtor() { return 0; }\n\
+function markRes() { return 0; }\n\
+function markZ() { return 0; }\n\
+class C {\n\
+  constructor(ex: any) {\n\
+    markCtor();\n\
+    ex(() => { markRes(); }, () => {});\n\
+  }\n\
+}\n\
+function Z() { markZ(); }\n\
+Promise.resolve.call(C, 1);\n\
+Promise.all.call(Z, []);\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markCtor"))),
+        "C constructor runs"
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markRes"))),
+        "resolve callback runs"
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markZ"))),
+        "Z constructor runs"
+    );
+}
