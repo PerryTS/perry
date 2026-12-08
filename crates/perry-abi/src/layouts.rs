@@ -525,6 +525,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "EVENT_EMITTER_PROTOTYPE",
     "FUNCTION_PROTOTYPE",
     "GLOBAL_OBJECT",
+    "HTTP_SERVER",
     "IMMEDIATE",
     "INCOMING_MESSAGE",
     "INCOMING_MESSAGE_PROTOTYPE",
@@ -635,7 +636,6 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "WRITABLE_PROTOTYPE",
     "WRITABLE_STATE",
     "WRITABLE_STATE_PROTO",
-    "HTTP_SERVER",
 ];
 /// The row of [`EMPTY_ORDINARY_BIRTH_LAYOUT_WORD`]: the last native row, after
 /// the descriptors, so no descriptor row moves.
@@ -791,7 +791,7 @@ mod tests {
     #[test]
     fn catalog_is_sorted_and_image_is_bounded() {
         assert!(NATIVE_LAYOUT_DESCRIPTORS.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(NATIVE_LAYOUT_ROWS, 136);
+        assert_eq!(NATIVE_LAYOUT_ROWS, 137);
         assert!(unsafe { PerryLayoutImageV1::RUNTIME.valid() });
         for (i, name) in NATIVE_LAYOUT_DESCRIPTORS.iter().enumerate() {
             assert_eq!(
