@@ -34,6 +34,10 @@ struct BudgetedGcCycle {
     rebaseline: BudgetedGcRebaseline,
     /// Next automatic slice. Caller-requested budgets do not advance it.
     automatic_work_units: usize,
+    /// R-PACE-OLD: the band's reading (`old_reclaim_reading`) when a full
+    /// opened, right after its opening minor, i.e. at its snapshot. Old growth
+    /// since then is what the full's hard limit measures. 0 for a minor.
+    opened_old_bytes: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::gc) enum BudgetedGcTrigger {
@@ -84,6 +88,76 @@ pub(in crate::gc) fn gc_budgeted_full_holds_young_out() -> bool {
                 })
             })
         })
+}
+
+/// The old-reclaim band's reading: reclaimable old-gen bytes plus external
+/// side-buffer bytes (#6010).
+fn old_reclaim_reading() -> usize {
+    old_gen_reclaimable_pressure_bytes().saturating_add(external_side_old_reclaim_pressure_bytes())
+}
+
+/// R-PACE-OLD (TRIGFULL1): the minor that just ran beside the open full pays
+/// it. The minor is where old grows (promotion), so it is where the full is
+/// paced: one automatic slice (the assist's, growing to
+/// `GC_AUTOMATIC_WORK_UNITS_CEILING`), beside the allocation assists. Hard
+/// limit: once old has grown past `lead + GC_STEP_BYTES` since the full's
+/// snapshot, the full is finished now as a reported drain (`by=limit`): the
+/// synchronous full it replaced, never worse. Never an allocation stall.
+pub(in crate::gc) fn pace_open_full_after_minor() {
+    let Some(opened) = GC_BUDGETED_CYCLE.with(|slot| {
+        slot.try_borrow().ok().and_then(|slot| {
+            slot.as_ref()
+                .filter(|cycle| matches!(cycle.collection_kind, GcCollectionKind::Full))
+                .map(|cycle| cycle.opened_old_bytes)
+        })
+    }) else {
+        return;
+    };
+    let growth = old_reclaim_reading().saturating_sub(opened);
+    #[cfg(test)]
+    let limit_on = !budgeted_test::LIMIT_SABOTAGED.with(Cell::get);
+    #[cfg(not(test))]
+    let limit_on = true;
+    if limit_on && growth > open_full_limit_bytes() {
+        #[cfg(test)]
+        budgeted_test::LIMIT_DRAINS.with(|c| c.set(c.get() + 1));
+        gc_drain_active_budgeted_cycle("limit");
+        return;
+    }
+    #[cfg(test)]
+    if budgeted_test::PACE_SLICE_SABOTAGED.with(Cell::get) {
+        return;
+    }
+    let _ = gc_budgeted_step_work_units_inner_with_progress(
+        GC_MUTATOR_ASSIST_WORK_UNITS,
+        GcProgressKind::NormalIncremental,
+        true,
+    );
+}
+
+/// How far old may grow past an open full's snapshot before it is drained:
+/// one trigger step, the assists' own headroom.
+fn open_full_limit_bytes() -> usize {
+    GC_STEP_BYTES.with(Cell::get)
+}
+
+/// Fixture switches and counters for R-PACE-OLD (thread-local).
+#[cfg(test)]
+pub(in crate::gc) mod budgeted_test {
+    thread_local! {
+        /// Sabotage: an open full blocks the precise safepoint again.
+        pub(in crate::gc) static SAFEPOINT_BLOCK_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: a minor beside the open full pays it no slice.
+        pub(in crate::gc) static PACE_SLICE_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: no hard limit.
+        pub(in crate::gc) static LIMIT_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// `by=limit` drains on this thread.
+        pub(in crate::gc) static LIMIT_DRAINS: std::cell::Cell<u64> =
+            const { std::cell::Cell::new(0) };
+    }
 }
 
 /// GCCONC slice 3 P4: the most an automatic slice grows to (64 assist slices).
@@ -162,6 +236,7 @@ fn gc_start_budgeted_full_cycle(
         );
     }
     super::diagnostic_hooks::before_collection();
+    let opened_old_bytes = old_reclaim_reading();
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(trigger_kind));
     state.set_progress_kind(progress_kind);
     BudgetedGcCycle {
@@ -170,6 +245,7 @@ fn gc_start_budgeted_full_cycle(
         trigger_kind,
         rebaseline,
         automatic_work_units: GC_MUTATOR_ASSIST_WORK_UNITS,
+        opened_old_bytes,
     }
 }
 
@@ -246,6 +322,7 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
         trigger_kind: trigger.kind,
         rebaseline,
         automatic_work_units: GC_MUTATOR_ASSIST_WORK_UNITS,
+        opened_old_bytes: 0,
     }
 }
 

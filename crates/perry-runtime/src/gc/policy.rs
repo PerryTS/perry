@@ -18,8 +18,11 @@ pub(crate) use budgeted::{
 };
 pub(in crate::gc) use budgeted::{
     gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
-    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, BudgetedGcTrigger,
+    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, pace_open_full_after_minor,
+    BudgetedGcTrigger,
 };
+#[cfg(test)]
+pub(in crate::gc) use budgeted::budgeted_test;
 pub use budgeted::{
     js_gc_safepoint, js_gc_step_status, js_gc_step_us, js_gc_step_work_units, JsGcStepResult,
     JS_GC_STEP_STATUS_ACTIVE, JS_GC_STEP_STATUS_COMPLETED, JS_GC_STEP_STATUS_IDLE,
@@ -29,7 +32,7 @@ pub use budgeted::{
 mod due_trigger;
 #[cfg(test)]
 pub(in crate::gc) use due_trigger::gc_budgeted_due_trigger_eval;
-use due_trigger::gc_budgeted_due_trigger_probe;
+use due_trigger::{gc_budgeted_due_trigger_probe, gc_budgeted_young_due_probe};
 pub(crate) use due_trigger::note_young_leaf_born_old;
 #[cfg(test)]
 pub(crate) use due_trigger::trigger_path_hot_slot_indices;
@@ -204,7 +207,8 @@ pub(in crate::gc) use safepoint::{
 };
 #[cfg(test)]
 pub(in crate::gc) use safepoint::{
-    run_promoted_cohort_full_if_due, safepoint_only_contract_from_value, SafepointOnlyContract,
+    run_promoted_cohort_full_if_due, safepoint_only_contract_from_value,
+    test_safepoint_moving_minor_with, SafepointOnlyContract,
 };
 
 #[cfg(feature = "external-gc")]
@@ -1041,6 +1045,20 @@ fn gc_check_trigger_evaluate() {
         }
     }
 
+    // R-PACE-OLD (TRIGFULL1): beside an open full that holds the young space
+    // outside itself, nursery pressure arms the precise safepoint, where the
+    // copying minor runs inside the full and pays it a slice. The allocation
+    // point itself only assists: a minor here would scan conservatively,
+    // decline the copy and finish the full.
+    if gc_moving_loop_polls_enabled()
+        && !GC_SAFEPOINT_PENDING.with(Cell::get)
+        && gc_budgeted_full_holds_young_out()
+        && young_pressure_beside_open_full()
+    {
+        GC_SAFEPOINT_DEFER_ARENA_BASE.with(|base| base.set(crate::arena::arena_total_bytes()));
+        set_safepoint_pending(true);
+    }
+
     if !gc_budgeted_cycle_active() && due().is_none() {
         super::trigger_watermark::publish_trigger_watermark(nothing_due_watermark.get());
         return;
@@ -1110,6 +1128,17 @@ pub(super) fn gc_mutator_assist_work_units() -> usize {
     } else {
         ceiling
     }
+}
+
+/// R-PACE-OLD (TRIGFULL1): nursery pressure beside an open full that holds the
+/// young space outside itself: the young rungs of the ladder that a copying
+/// minor answers. Malloc-count pressure is the open full's (its sweep frees
+/// malloc objects), so it asks for no minor.
+fn young_pressure_beside_open_full() -> bool {
+    matches!(
+        gc_budgeted_young_due_probe().0,
+        Some(BudgetedGcTrigger::ArenaBytes | BudgetedGcTrigger::YoungScavengeCap)
+    )
 }
 
 /// Threshold-based GC trigger (safe for use from the event loop).
