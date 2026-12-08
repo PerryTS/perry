@@ -203,3 +203,35 @@ console.log([picks, new D1().who(), new D2().who(), Object.getPrototypeOf(D2) ==
         "C>P.m C>P2.m C>P.k C>P2.k 5 undefined\ntrue true true false true\nC>P.m:p C>S2:c true false\n2 D>base D>other true true false"
     );
 }
+
+// `instanceof` gives one answer whichever way it is asked: a compiled `instanceof` on the
+// declared class or on it as a value, and its own `[Symbol.hasInstance]`, for an instance
+// of an evaluation whose parent is that class or another evaluation of the same class.
+// An Error subclass declared in a function is an Error of its own evaluation only, and a
+// replaced `Error[Symbol.hasInstance]` is the whole answer. Expected output is Node's.
+#[test]
+fn instanceof_agrees_for_an_evaluation_with_a_class_value_parent() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class Base { hi() { return "base"; } }
+function sub(b: any): any { class D extends b { who() { return "D>" + super.hi(); } } return D; }
+const D: any = sub(Base);
+const d = new D();
+const K: any = Base;
+console.log([d.who(), d instanceof Base, d instanceof K, (Base as any)[Symbol.hasInstance](d), [d].filter((x) => x instanceof K).length].join(" "));
+function mk(): any { class E extends Error { constructor(m: string) { super(m); this.name = "E"; } } return E; }
+const E1 = mk(), E2 = mk();
+const e = new E1("x");
+console.log([e instanceof E1, e instanceof E2, e instanceof Error, String(e), Object.prototype.toString.call(e)].join(" "));
+const D2: any = sub(D), D3: any = sub(Base);
+const d2 = new D2();
+console.log([d2 instanceof D, d2 instanceof D2, d2 instanceof D3, d2 instanceof Base, d2.who()].join(" "));
+const EE: any = Error;
+Object.defineProperty(Error, Symbol.hasInstance, { value: Number.isInteger, configurable: true });
+console.log([e instanceof EE, (3 as any) instanceof EE].join(" "));
+"#
+        ),
+        "D>base true true true 1\ntrue false true E: x [object Error]\ntrue true false true D>base\nfalse true"
+    );
+}

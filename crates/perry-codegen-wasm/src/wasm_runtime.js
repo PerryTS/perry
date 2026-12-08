@@ -2000,7 +2000,8 @@ function __classCtor(className, ctorIdx, caps, base, init = 0, parent = undefine
       for (let c = __instanceClassOf(obj); c; c = classParentTable[c] || null) {
         if (c === className) return true;
       }
-      return false;
+      // An evaluation whose parent is this class value links its prototype to this one's.
+      return Object.prototype.isPrototypeOf.call(ctor.prototype, obj);
     },
   });
   __perryClassCtors.add(ctor);
@@ -2095,18 +2096,19 @@ function __classEvaluationOf(receiver, className) {
   if (own && __evaluationOf(own).template === className) return own;
   return __classTemplate(className).first;
 }
-// `obj instanceof` `ctor`, an evaluation of `className`: its own instances answer for
-// it, and an instance whose prototype chain passes an evaluation of `className` answers
-// for that one. null when neither holds, for the class table to decide.
+// `obj instanceof` `ctor`, an evaluation of `className`: true when `ctor.prototype` is
+// on obj's prototype chain (an evaluation extending another evaluation of the same class
+// included), false when only other evaluations of `className` are. null when neither
+// holds, for the class table to decide.
 function __evaluationHasInstance(ctor, className, obj) {
-  if (__instanceClassOf(obj) === className) {
-    return (__instanceEvaluationOf(obj) || __classTemplate(className).first) === ctor;
-  }
+  let other = false;
   for (let p = Object.getPrototypeOf(obj); p !== null; p = Object.getPrototypeOf(p)) {
     if (p === ctor.prototype) return true;
-    if (__hasOwn(p, __evaluationTag) && p[__classTag] === className) return false;
+    if (__hasOwn(p, __evaluationTag) && p[__classTag] === className) other = true;
   }
-  return null;
+  if (other) return false;
+  // An instance of the template made outside any evaluation belongs to its first.
+  return __instanceClassOf(obj) === className ? __classTemplate(className).first === ctor : null;
 }
 function __classEnvCaps(receiver, className) {
   const ev = __classEvaluationOf(receiver, className);
@@ -3153,22 +3155,26 @@ const __memDispatch = {
   },
   // `obj instanceof C` with C a value. `classId` is how the program spells C: it stands
   // in for a module export or a global (`external`) that has no value on this target.
+  // InstanceofOperator: C's `[Symbol.hasInstance]`, read once, decides. A Perry class's
+  // own one (see __classCtor) answers for its evaluation and the class table; any other
+  // non-default one's result is the answer. Only the default (OrdinaryHasInstance) is
+  // followed by the class table, where an instance of a user class has its built-in
+  // parent (an Error subclass's instance is an Error, see class_instanceof).
   class_instanceof_value: (classId, obj, ctor, external) => {
     if (ctor === undefined && external) return __memDispatch.class_instanceof(obj, classId) === 1;
     if (!__isObject(ctor)) throw new TypeError("Right-hand side of 'instanceof' is not an object");
-    // `[Symbol.hasInstance]` is read once (InstanceofOperator), so a host `obj instanceof
-    // ctor`, which reads it again, is not used. A host call cannot reach a compiled one.
+    // Read once, so a host `obj instanceof ctor`, which reads it again, is not used. A
+    // host call cannot reach a compiled one.
     const own = ctor[Symbol.hasInstance];
     if (__isPerryClosure(own)) return Boolean(__callClosureMethod(own, ctor, [obj]));
-    if (own !== undefined && own !== null) {
+    if (own !== undefined && own !== null && own !== __ordinaryHasInstance) {
       if (typeof own !== 'function') throw new TypeError(`${typeof own} is not a function`);
-      if (__reflectApply(own, ctor, [obj])) return true;
-    } else if (typeof ctor !== 'function') {
-      throw new TypeError("Right-hand side of 'instanceof' is not callable");
-    } else if (__reflectApply(__ordinaryHasInstance, ctor, [obj])) {
-      return true;
+      return Boolean(__reflectApply(own, ctor, [obj]));
     }
-    // The class table, where an instance of a user class has its built-in parent.
+    if (own == null && typeof ctor !== 'function') {
+      throw new TypeError("Right-hand side of 'instanceof' is not callable");
+    }
+    if (__reflectApply(__ordinaryHasInstance, ctor, [obj])) return true;
     return obj !== null && typeof obj === 'object' && typeof ctor === 'function'
       && globalThis[ctor.name] === ctor && __memDispatch.class_instanceof(obj, ctor.name) === 1;
   },

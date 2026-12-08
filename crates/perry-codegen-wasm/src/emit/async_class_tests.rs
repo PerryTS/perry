@@ -124,3 +124,34 @@ main().catch((e) => console.log("threw", e.message));
         "aA,bA,self,who A true sA mA\naB,bB,self,who B true sB mB\nkx,who X X ky,who Y Y"
     );
 }
+
+// A class declared in an async body extends the parent its heritage evaluated to in the
+// same call, through `class_eval_begin` (a static field) and `class_fresh` (none): its
+// class value and prototype inherit that evaluation's, `super` reads it, and `instanceof`
+// tells the evaluations apart. Expected output is Node's.
+#[test]
+fn async_body_class_extends_the_parent_of_the_same_call() {
+    assert_eq!(
+        run_web_source(
+            r#"
+async function family(): Promise<any[]> {
+  await 0;
+  class P { static m() { return "P.m"; } k() { return "P.k"; } }
+  class C extends P { static t = 1; static m() { return "C>" + super.m(); } k() { return "C>" + super.k(); } }
+  class F extends P {}
+  return [P, C, F];
+}
+async function main(): Promise<void> {
+  const f1 = await family();
+  const f2 = await family();
+  f2[0].m = () => "P2.m";
+  f2[0].prototype.k = () => "P2.k";
+  console.log([f1[1].m(), f2[1].m(), new f2[1]().k(), f2[1].t].join(" "));
+  console.log([Object.getPrototypeOf(f2[1]) === f2[0], new f2[1]() instanceof f2[0], new f2[1]() instanceof f1[0], Object.getPrototypeOf(f2[2]) === f2[0], new f2[2]() instanceof f2[0], new f2[2]() instanceof f1[0], f2[2].m()].join(" "));
+}
+main();
+"#
+        ),
+        "C>P.m C>P2.m C>P2.k 1\ntrue true false true true false P2.m"
+    );
+}

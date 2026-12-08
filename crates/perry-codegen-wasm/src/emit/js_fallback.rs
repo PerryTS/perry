@@ -1533,12 +1533,14 @@ impl WasmModuleEmitter {
                 static_init_order,
                 captured_args,
                 definition_steps,
+                evaluated_parent,
                 ..
             } => {
                 let ctor_slot = Expr::Number(self.class_ctor_slot(template));
                 let (base, init) = self.builtin_base_init(template);
                 let init = Expr::Number(init);
                 let caps = Expr::Array(captured_args.clone(), None);
+                let parent = evaluated_parent.as_deref().unwrap_or(&Expr::Undefined);
                 if named_statics.is_empty()
                     && computed_keys.is_empty()
                     && computed_statics.is_empty()
@@ -1548,18 +1550,18 @@ impl WasmModuleEmitter {
                     return self.emit_js_class_bridge(
                         "class_fresh",
                         template,
-                        &[&ctor_slot, &caps, &base, &init],
+                        &[&ctor_slot, &caps, &base, &init, parent],
                         locals,
                     );
                 }
-                // ClassDefinitionEvaluation order: the binding, the computed names in
-                // source order, then static fields and blocks in source order. The
+                // ClassDefinitionEvaluation order: the heritage, the binding, the computed
+                // names in source order, then static fields and blocks in source order. The
                 // evaluation threads through the steps: each takes it as an argument,
                 // evaluated before an `await` in the step's own operands, and returns it,
                 // so an evaluation suspended in a computed key resumes on its own class.
                 // The last step's value is the evaluation.
                 let begin =
-                    self.emit_js_class_bridge("class_eval_begin", template, &[&ctor_slot, &base, &init], locals);
+                    self.emit_js_class_bridge("class_eval_begin", template, &[&ctor_slot, &base, &init, parent], locals);
                 let mut ev = match evaluation_owner {
                     Some(owner) => self.emit_js_local_set(*owner, &begin, locals),
                     None => begin,
