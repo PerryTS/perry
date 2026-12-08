@@ -72,6 +72,20 @@ pub(in crate::gc) fn gc_budgeted_full_cycle_active() -> bool {
         })
 }
 
+/// R-MINOR-IN-CYCLE (TRIGFULL1): an open budgeted full past its snapshot holds
+/// the young space outside itself, so a copying minor may run beside it.
+pub(in crate::gc) fn gc_budgeted_full_holds_young_out() -> bool {
+    gc_budgeted_cycle_active()
+        && GC_BUDGETED_CYCLE.with(|slot| {
+            slot.try_borrow().is_ok_and(|slot| {
+                slot.as_ref().is_some_and(|cycle| {
+                    matches!(cycle.collection_kind, GcCollectionKind::Full)
+                        && cycle.state.holds_young_out()
+                })
+            })
+        })
+}
+
 /// GCCONC slice 3 P4: the most an automatic slice grows to (64 assist slices).
 pub(super) const GC_AUTOMATIC_WORK_UNITS_CEILING: usize = GC_MUTATOR_ASSIST_WORK_UNITS << 6;
 

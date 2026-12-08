@@ -445,6 +445,42 @@ pub(crate) fn young_out_of_cycle() {
     SURVIVOR_ARENA_1.with(|arena| unsafe { out(&*arena.get()) });
 }
 
+/// R-MINOR-IN-CYCLE (TRIGFULL1): a minor runs inside the open budgeted full.
+/// Every young block drops the TAMS `young_out_of_cycle` gave it and every
+/// mark bit (a birth below TAMS: a young-large extent, a survivor copy born
+/// while the full marked), so the minor judges young objects by its own marks.
+/// Returns the young blocks' bases: the minor may turn some of them old
+/// ([`young_turned_old_live`]).
+pub(crate) fn young_into_minor() -> Vec<usize> {
+    sync_inline_arena_state();
+    let mut bases = Vec::new();
+    let mut lift = |arena: &Arena| {
+        for block in &arena.blocks {
+            if !block.data.is_null() && block_is_young(block) {
+                unsafe { super::MarkBits::of(block.data as usize).clear_young_cycle() };
+                bases.push(block.data as usize);
+            }
+        }
+    };
+    ARENA.with(|arena| unsafe { lift(&*arena.get()) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { lift(&*arena.get()) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { lift(&*arena.get()) });
+    bases
+}
+
+/// R-ENTER-OLD-LIVE (TRIGFULL1): a block that was young when the minor began
+/// and is old now (an Eden block promoted in place, a young-large extent
+/// retagged old) is born after the open full's snapshot as a whole: TAMS at
+/// its start, one word, no per-object work. Blocks the minor released are not
+/// touched (their pages no longer classify as old).
+pub(crate) fn young_turned_old_live(young_bases: &[usize]) {
+    for &base in young_bases {
+        if super::classify_heap_generation(base) == HeapGeneration::Old {
+            unsafe { super::MarkBits::of(base).young_out(base) };
+        }
+    }
+}
+
 /// The arena extents allocated after `snapshots` were taken (a sweep's block
 /// snapshot), read once the sweep has released its dead blocks: every block
 /// the snapshot does not hold, a large extent whose snapshotted block the

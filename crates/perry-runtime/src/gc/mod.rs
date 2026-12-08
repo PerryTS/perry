@@ -185,6 +185,7 @@ pub(crate) mod prefetch;
 mod copying;
 mod leaf_escape;
 mod leaf_service;
+mod minor_in_cycle;
 pub(crate) use leaf_service::{remember_promoted_large_container, repair_promoted_leaf_edges};
 /// A store of `child_addr` into the old/malloc parent `parent_addr` that the
 /// page-granular remembering skipped: record young-leaf escape only.
@@ -505,7 +506,19 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // evacuation pinning, verifier) sees the same healed answer.
     let _allocation_guard = allocation_pacing::CollectorStepGuard::enter();
     let _contract_heal = policy::contract_scan_heal_guard();
-    gc_drain_active_budgeted_cycle("minor");
+    // R-MINOR-IN-CYCLE (TRIGFULL1): a copying minor runs beside an open
+    // budgeted full that holds the young space outside itself
+    // (`minor_in_cycle`); every other open cycle is finished first. Only the
+    // copying minor may run inside: the non-copying fallback shares the mark
+    // seeds and bitmaps (a declined copying minor drains below).
+    let mut open_full = if copying == CopyingFastPath::Allowed && gen_gc_enabled() {
+        minor_in_cycle::enter(trigger.kind)
+    } else {
+        None
+    };
+    if open_full.is_none() {
+        gc_drain_active_budgeted_cycle("minor");
+    }
     // Barriers-off ⇒ the remembered set is not being maintained, and a
     // minor's black-leafed old parents would hide live children. Route
     // every caller (direct arm, moving-safepoint arm, public FFI) to the
@@ -540,7 +553,9 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         f.set(prev | GC_FLAG_IN_ALLOC);
         prev & GC_FLAG_IN_ALLOC
     });
-    let may_escalate = escalation == FullEscalation::Allowed;
+    // Inside an open full the pacing escalations are moot: the full they would
+    // run is already under way.
+    let may_escalate = escalation == FullEscalation::Allowed && open_full.is_none();
     if may_escalate && copied_minor_promotion_handoff_due(trigger.kind) {
         // #7592: latch before running it. This full is non-moving and promotes
         // nothing, so it cannot relieve the survivor pressure that scheduled
@@ -574,7 +589,12 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     if crate::arena::discard_previously_idle_eden_pages() != 0 {
         tenuring::fixed_cost_note_page_return();
     }
-    crate::arena::old_pages_begin_gc_cycle();
+    if open_full.is_some() {
+        // The open full's sweep owns this cycle's reclaim counters.
+        crate::arena::old_pages_begin_minor_in_open_full();
+    } else {
+        crate::arena::old_pages_begin_gc_cycle();
+    }
     let previous_pause_us = gc_last_pause_us();
     // Not budgeted, so the low-pause veto does not apply here (#7611 deleted
     // the env veto that used to sit in this slot), except for the minor that
@@ -585,8 +605,11 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     let evacuation_policy_allowed = move_veto.is_none();
     let force_evacuation = evacuation_policy_allowed && gc_force_evacuate_enabled();
     // MARK_SEEDS persists across GC cycles. Clear before any try_mark
-    // call so trace sees only this cycle's freshly-marked headers.
-    clear_mark_seeds();
+    // call so trace sees only this cycle's freshly-marked headers. Inside an
+    // open full they are the full's and `open_full` holds them.
+    if open_full.is_none() {
+        clear_mark_seeds();
+    }
     let copying_outcome = match copying {
         CopyingFastPath::Allowed => {
             #[cfg(perry_gc_instruments)]
@@ -618,6 +641,12 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
             )
         }
     };
+    if copying_outcome.is_none() && open_full.is_some() {
+        // Rule (e): the copying minor declined, so the fallback runs, and it
+        // never runs beside a full: hand the young space back, finish the full.
+        drop(open_full.take());
+        gc_drain_active_budgeted_cycle("minor");
+    }
     if let Some(fast_path) = copying_outcome {
         let freed_bytes = fast_path.freed_bytes;
         if crate::arena::advance_block_pool_reuse_window() != 0 {
