@@ -147,6 +147,13 @@ fn emit_static_store_ic_site(
 /// carries no pointer reaches no call on the hit path at all, so the hit
 /// keeps the registers and addressing of a store with no SATB arm and pays
 /// the compare and the branch only (GCCONC slice 3, phase 4 (viii)).
+///
+/// `SlotStore::Init` (R-FIELD-HOLE: a base class's field definition on the
+/// instance its `new` just allocated, `layout_read::RunArm::from_birth`)
+/// overwrites the hole its birth wrote: it drops nothing the snapshot holds,
+/// so it has no marking arm. A scalar emits nothing; a value that may carry a
+/// pointer keeps the obligations call (alias demotion, remembering), and its
+/// non-pointer edge goes straight to the store.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_static_store_ic_bookkeeping(
     ctx: &mut FnCtx<'_>,
@@ -157,20 +164,22 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
     stem: &str,
     value_is_scalar: bool,
     site: Option<&str>,
+    store: crate::expr::SlotStore,
 ) {
     let scalar = value_is_scalar
         || constant_double_bits(value_double)
             .or_else(|| constant_i64_bits(value_bits_hint))
             .is_some();
     let barriers = crate::codegen::write_barriers_enabled();
-    if scalar && !barriers {
+    let init = store == crate::expr::SlotStore::Init;
+    if scalar && (!barriers || init) {
         return;
     }
     // A scalar with a site never reaches the out-of-line call.
     let book_idx = (!(scalar && site.is_some()))
         .then(|| ctx.new_block(&format!("{stem}.gc_bookkeeping")));
     let done_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping.done"));
-    let arm_idx = barriers.then(|| {
+    let arm_idx = (barriers && !init).then(|| {
         let arm = if scalar { "satb_scalar" } else { "satb_numeric" };
         ctx.new_block(&format!("{stem}.{arm}"))
     });

@@ -346,6 +346,7 @@ pub(crate) fn try_lower_bare_put(
             "put.pic",
             true,
             None,
+            crate::expr::SlotStore::Overwrite,
         );
         // GC_STORE_AUDIT(POINTER_FREE): a proven canonical raw double carries no pointer.
         ctx.block().store(DOUBLE, &val_double, &p);
@@ -362,6 +363,7 @@ pub(crate) fn try_lower_bare_put(
         "put.pic",
         false,
         None,
+        crate::expr::SlotStore::Overwrite,
     );
     // GC_STORE_AUDIT(BARRIERED): the obligations above ran before the store, from its bits.
     ctx.block().store(DOUBLE, &val_double, &p);

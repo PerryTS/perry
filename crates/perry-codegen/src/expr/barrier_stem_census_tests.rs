@@ -112,6 +112,7 @@ pub(super) const VERIFIED_BARRIER_STEMS: &[(&str, StemKind)] = &[
     ("frame_slot", StemKind::ValueAndGenerationTested),
     ("family_set", StemKind::PointerTestedStore),
     ("l2i", StemKind::ObligationsCall),
+    ("l2b", StemKind::ObligationsCall),
     ("l2s", StemKind::ObligationsCall),
     ("private_field_set", StemKind::PointerTestedStore),
     ("put.pic", StemKind::ObligationsCall),
@@ -536,11 +537,20 @@ fn verify_numeric_arms(
 /// by the value test (a bypassed value test leaves the arm alone). The slot
 /// store sits in the block the call returns to, which every path reaches, and
 /// in no block that branches into the bookkeeping.
+/// An init stem (`l2b`, R-FIELD-HOLE: a from-birth field definition fills its
+/// birth hole) has no marking arm: its value gate's non-pointer edge goes to
+/// the store (`<stem>.gc_bookkeeping.done.<m>`).
 fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
     let book = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping."));
     let has_arms = ["satb_numeric.", "satb_scalar."]
         .iter()
         .any(|prefix| !all_numbered_labels(ir, &format!("{stem}.{prefix}")).is_empty());
+    let init = stem_is_init_store(stem);
+    if init && has_arms {
+        return Err(format!(
+            "{stem}: an init store fills a hole and owes no marking arm, found one"
+        ));
+    }
     if book.is_empty() && !has_arms {
         return Err(format!(
             "no `{stem}.gc_bookkeeping.<n>` block anywhere in the emitted IR — the \
@@ -625,10 +635,11 @@ fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
             check_value_predicate(&pred_body, &cond)
                 .map_err(|e| format!("{stem} gate into {label}: {e}"))?;
             let skip = operand(&branch, 2).unwrap_or_default();
-            if !label_matches(skip.trim_start_matches('%'), &format!("{stem}.satb_numeric.")) {
+            let skip_to = if init { "gc_bookkeeping.done." } else { "satb_numeric." };
+            if !label_matches(skip.trim_start_matches('%'), &format!("{stem}.{skip_to}")) {
                 return Err(format!(
                     "{stem}: the value gate into %{label} must send a non-pointer to \
-                     the marking arm, not past it: `{branch}`"
+                     `{stem}.{skip_to}`: `{branch}`"
                 ));
             }
             value_gate = true;
@@ -664,7 +675,7 @@ fn check_marking_predicate(body: &str, cond: &str) -> Result<(), String> {
 /// Every other value-and-generation stem is an overwrite: numeric arm
 /// required, and no store to the slot ahead of the value gate.
 fn stem_is_init_store(stem: &str) -> bool {
-    matches!(stem, "append" | "ctor_prologue")
+    matches!(stem, "append" | "ctor_prologue" | "l2b")
 }
 
 /// The slot address the barrier call in block `barrier` passes (its second
@@ -1658,6 +1669,7 @@ fn probe_ir(stem: &str) -> String {
         "frame_slot" => frame_slot_probe::ir(),
         "append" => append_ir(),
         "family_set" | "l2s" | "l2i" => family_store_ir(),
+        "l2b" => super::field_hole_tests::birth_ir(),
         "class_field_set" => super::class_field_barrier_tests::ir(),
         "ctor_prologue" => ctor_prologue_ir(),
         "dynarr.set" => dynarr_set_ir(),
@@ -1703,7 +1715,7 @@ fn census_every_registered_stem_has_a_live_verified_witness() {
 #[test]
 fn the_store_site_keeps_only_the_fast_store_inline() {
     assert_default_barrier_env_not_disabled();
-    for stem in ["l2s", "l2i"] {
+    for stem in ["l2s", "l2i", "l2b"] {
         let ir = probe_ir(stem);
         let functions: Vec<_> = function_bodies(&ir)
             .filter(|f| !all_numbered_labels(f, &format!("{stem}.gc_bookkeeping.")).is_empty())

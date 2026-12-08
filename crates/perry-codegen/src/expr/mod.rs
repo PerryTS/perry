@@ -267,6 +267,8 @@ mod array_push_receiver_tests;
 #[cfg(test)]
 mod barrier_stem_census_tests;
 #[cfg(test)]
+mod field_hole_tests;
+#[cfg(test)]
 mod bounded_array_hole_tests;
 #[cfg(test)]
 mod class_evaluation_owner_tests;
