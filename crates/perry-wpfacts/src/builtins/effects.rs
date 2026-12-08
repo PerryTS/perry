@@ -882,7 +882,7 @@ impl Run {
             // What a declared call threw: throws are program-wide (a
             // callback's throws stay in `m.thrown`, `Calls`), so every
             // thrown value stands for it.
-            RealmSlotRoot::Thrown(_) => v.nodes.push(m.thrown),
+            RealmSlotRoot::Thrown(_) => v.nodes.push(m.caught),
             RealmSlotRoot::Callee => {
                 let f = self
                     .callee
@@ -2073,6 +2073,8 @@ fn run_some(
                 }
             }
             RealmEffect::Coerce { slot, protocol: p } => {
+                // THROW-EXTENT: the native coerces during its call.
+                let ext = m.extent_region(m.calls[call as usize].region);
                 let v = run.slot(m, slot);
                 let reason = m.reason(&format!("{} coerces its {}", entry.name, slot_text(slot)));
                 let proto = protocol(*p);
@@ -2082,7 +2084,7 @@ fn run_some(
                         Cons::Implicit {
                             reason,
                             proto,
-                            region: m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -2101,7 +2103,7 @@ fn run_some(
                         Cons::Implicit {
                             reason,
                             proto,
-                            region: m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -2124,7 +2126,7 @@ fn run_some(
                             .collect();
                         let thrown = match host {
                             true => m.host_report,
-                            false => m.thrown,
+                            false => m.extent_region(m.calls[call as usize].region),
                         };
                         super::collections::cb_construct_in(m, call, ctor, args, thrown)
                     }
@@ -2203,7 +2205,7 @@ fn run_some(
                             // listener whose throw the host reports).
                             let thrown = match host {
                                 true => m.host_report,
-                                false => m.thrown,
+                                false => m.extent_region(m.calls[call as usize].region),
                             };
                             cb_call_spread_in(m, call, cb, this, args, spread, thrown, first_literal)
                         }

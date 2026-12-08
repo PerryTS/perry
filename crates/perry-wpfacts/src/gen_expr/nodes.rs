@@ -50,12 +50,13 @@ impl<'a> Gen<'a> {
         let r = self.m.reason(why);
         for o in operands {
             let v = self.expr(fx, o);
+            let ext = self.sync_region();
             self.m.cons(
                 v,
                 Cons::Implicit {
                     reason: r,
                     proto,
-                    region: self.m.thrown,
+                    region: ext,
                 },
             );
         }

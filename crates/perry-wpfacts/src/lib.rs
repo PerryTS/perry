@@ -755,6 +755,18 @@ fn generate<'a>(
     g.m.interp_linked = cfg.dynamic_code.is_some() || cfg.dynamic_code_reach.globals;
     if cfg.data_url_import || (cfg.unit && cfg.dynamic_code.is_some()) {
         g.m.interp_linked = true;
+    }
+    // Rule THROW-EXTENT (`Model::extent_region`): with the interpreter
+    // linked, the program's catches read CAUGHT, which `thrown` feeds; the
+    // throws attributed to a region stay out of `thrown`. Per unit another
+    // unit's catch reads the published `thrown` cell: off.
+    if g.m.interp_linked && !cfg.unit && throw_extent_on() && cfg.sabotage.as_deref() != Some("throwext") {
+        let c = g.m.node_l("CAUGHT");
+        let t = g.m.thrown;
+        g.m.edge(t, c);
+        g.m.caught = c;
+    }
+    if cfg.data_url_import || (cfg.unit && cfg.dynamic_code.is_some()) {
         builtins::interpreted_code_runs(&mut g.m);
     }
     g.register_all();
@@ -1806,4 +1818,10 @@ pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Opti
         _ => fi.name.clone(),
     };
     (name, closed)
+}
+
+/// Rule THROW-EXTENT is on unless `PERRY_FACTS_THROWEXT=0` (its A/B arm).
+fn throw_extent_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_THROWEXT").map_or(true, |v| v != "0"))
 }

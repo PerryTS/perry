@@ -79,6 +79,12 @@ pub fn interpreted_code_runs(m: &mut Model) {
     m.add_prim(thrown, prim::ALL);
     m.thrown_reason = Some(r);
     m.sink_node(thrown, r);
+    // THROW-EXTENT: the throws of the extent nodes complete in their
+    // regions now that interpreted code may be below them
+    // (`Model::extent_region`).
+    for (e, region) in std::mem::take(&mut m.extent_pending) {
+        m.edge(e, region);
+    }
 }
 
 /// Without the interpreter linked (`Model::interp_linked`: the driver's
