@@ -596,8 +596,8 @@ pub enum Cons {
     /// (`descs`) under a computed key: E5 HARD on `o`, the descriptors'
     /// values (`value`, a load of `descs`) stored under any key at `site`.
     /// Rule U8-OWN: an own computed key of the map is defined on `o` with
-    /// `got` (the descriptors' `value`s, and what `get` returns once such a
-    /// key arrives: `OwnCopy::Define`).
+    /// `got` (the descriptors' `value`s, and what their getters return
+    /// called with `this` = the objects of node `this`: `OwnCopy::Define`).
     DefineAll {
         o: NodeId,
         descs: NodeId,
@@ -605,7 +605,7 @@ pub enum Cons {
         site: SiteId,
         reason: u32,
         got: NodeId,
-        get: NodeId,
+        this: NodeId,
     },
     /// Internal: the node holds the descriptors `defineProperties` defines
     /// `key` of `o` by. An accessor descriptor literal is a `DefineKey`
@@ -1284,16 +1284,25 @@ pub enum Cons {
     /// The node is an object literal: each of its objects has an own key
     /// of computed name (`key`: the node of the key's values) whose value
     /// is `val` (13.2.5.5: CreateDataPropertyOrThrow, no setter runs).
-    OwnComputedKey { key: NodeId, val: NodeId },
-    /// The node is the key of a computed own key of an `Object.assign`
-    /// source: once it may be `"__proto__"`, the copy's Set(target,
-    /// "__proto__", v, true) runs the Object.prototype setter (20.1.2.1
-    /// step 3.a.iii.2.b, B.2.2.1.2): `val`'s objects (or null) become
-    /// prototypes of `target`, as a `__proto__` store gives them.
-    ProtoKeySet {
-        target: Tok,
+    /// U8-OWN: an accessor key's `val` is what its getter returns called
+    /// with `this` = the objects of node `this` (`NO_NODE`: a data key); a
+    /// copy of an object holding the key Gets it (7.3.25 step 4.c.ii.1,
+    /// 20.1.2.1 step 3.a.iii.2.a), so the copy adds that object to `this`.
+    /// `key` = `NO_NODE`: a key that may be `"__proto__"` (a props copy of
+    /// such a key, `OwnCopy::Define`).
+    OwnComputedKey { key: NodeId, val: NodeId, this: NodeId },
+    /// The node is the key of an own computed key of object `obj` whose Get
+    /// returns `val` (an accessor's getter called with `this` = the objects
+    /// of node `this`: `Cons::OwnComputedKey`): once it may be
+    /// `"__proto__"`, `val` is a value of `obj`'s own `"__proto__"` key
+    /// (`Model::own_proto_arrive`), which an `Object.assign` copy Sets on
+    /// its target (20.1.2.1 step 3.a.iii.2.b, B.2.2.1.2) and a spread / props
+    /// copy makes an own key of its target. A key that is never
+    /// `"__proto__"` is copied as any key is.
+    OwnProtoKey {
+        obj: Tok,
         val: NodeId,
-        site: SiteId,
+        this: NodeId,
     },
     /// The node is a receiver of summarized function token `ft` at `call`
     /// (or of no call: `NO_NODE`): each value binds the instance of its
@@ -1621,7 +1630,7 @@ impl Cons {
             Cons::JsonCopy { .. } => "jsoncopy",
             Cons::SpreadFrom { .. } => "spreadfrom",
             Cons::OwnComputedKey { .. } => "owncomputedkey",
-            Cons::ProtoKeySet { .. } => "protokeyset",
+            Cons::OwnProtoKey { .. } => "ownprotokey",
             Cons::ThisInst { .. } => "thisinst",
             Cons::NativeThis { .. } => "nativethis",
             Cons::WalkLive => "walklive",
@@ -1763,14 +1772,14 @@ impl Cons {
             // target's, which the forwarded store gives.
             Cons::AddsKeys => ProxyOperand::Value,
             // Rule PXTRAP: a Proxy key of a computed literal key that an `Object.assign`
-            // copy may Set as "__proto__" (ProtoKeySet): ToPropertyKey ran where the key
+            // copy may Set as "__proto__" (OwnProtoKey): ToPropertyKey ran where the key
             // was evaluated (the key node's Implicit ToPrimitive, the traps'
             // `proxy_to_primitive`); the ordinary rule takes any object key as one that
             // may be "__proto__" (`key_may_be_proto`). The object of an own computed key
             // (OwnComputedKey) records the key for a later copy of that object; a copy of
             // a Proxy source is its ownKeys / getOwnPropertyDescriptor / get traps
             // (`SpreadFrom`), so the record runs no internal method.
-            Cons::DescriptorKey { .. } | Cons::ProtoKeySet { .. } | Cons::OwnComputedKey { .. } => ProxyOperand::Value,
+            Cons::DescriptorKey { .. } | Cons::OwnProtoKey { .. } | Cons::OwnComputedKey { .. } => ProxyOperand::Value,
             // A for-in body's function values (ForInBody): the rule runs each Func token
             // per value of the subject; a Proxy is none (its [[Call]] is no body run).
             Cons::ForInBody { .. } => ProxyOperand::Value,

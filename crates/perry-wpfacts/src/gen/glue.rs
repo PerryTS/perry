@@ -89,15 +89,18 @@ impl<'a> Gen<'a> {
             // keys only (7.3.25, 20.1.2.1, 20.1.2.3.1): a define with
             // `enumerable: false` records none.
             if !(hidden && !accessor) && crate::builtins::object_statics::u8own_rule() {
-                let val = match accessor {
-                    false => v,
+                // An accessor's getter runs when a copy Gets the key, with
+                // `this` = the copied object (`Cons::OwnComputedKey`).
+                let (val, this) = match accessor {
+                    false => (v, NO_NODE),
                     true => {
                         let ret = self.tmp("define-getter-ret");
-                        self.m.getter_ret(get, o, ret);
-                        ret
+                        let this = self.tmp("define-getter-this");
+                        self.m.getter_ret(get, this, ret);
+                        (ret, this)
                     }
                 };
-                self.m.cons(o, Cons::OwnComputedKey { key: kn, val });
+                self.m.cons(o, Cons::OwnComputedKey { key: kn, val, this });
             }
             return;
         }

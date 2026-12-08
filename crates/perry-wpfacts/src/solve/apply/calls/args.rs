@@ -102,18 +102,20 @@ impl Model {
                     self.spread_into(src, d, site, from);
                 }
             }
-            Cons::OwnComputedKey { key, val } => {
+            Cons::OwnComputedKey { key, val, this } => {
                 for &t in toks {
                     if t == TOP {
                         continue;
                     }
-                    self.own_key_arrive(t, key, val);
+                    match key {
+                        NO_NODE => self.own_proto_arrive(t, val, this),
+                        _ => self.cons(key, Cons::OwnProtoKey { obj: t, val, this }),
+                    }
                 }
             }
-            Cons::ProtoKeySet { target, val, site } => {
-                if self.key_may_be_proto(n) && self.proto_key_set.insert((n, val, target, site)) {
-                    let pk = Key::Named(self.atom("__proto__"));
-                    self.store_into(target, pk, val, site);
+            Cons::OwnProtoKey { obj, val, this } => {
+                if self.key_may_be_proto(n) {
+                    self.own_proto_arrive(obj, val, this);
                 }
             }
             Cons::NativeThis { call, f } => self.native_this(call, f, toks, prim),
@@ -123,52 +125,85 @@ impl Model {
 }
 
 impl Model {
-    /// U8: own computed key `(key, val)` of object `t`. Each
-    /// `Object.assign` copy of `t` Sets it on its target
-    /// (`Cons::ProtoKeySet`); U8-OWN: each own-key copy (`own_copy_into`)
-    /// makes it an own key of its target.
-    pub(crate) fn own_key_arrive(&mut self, t: Tok, key: NodeId, val: NodeId) {
-        let mut work = vec![t];
-        while let Some(t) = work.pop() {
+    /// U8: `t` has an own computed key that may be `"__proto__"`, whose Get
+    /// returns `val` (an accessor: what its getter returns called with
+    /// `this` = the objects of node `this`). A copy of `t` Gets the key: an
+    /// accessor's getter runs with `this` = `t` (`Model::own_getters_read`).
+    pub(crate) fn own_proto_arrive(&mut self, t: Tok, val: NodeId, this: NodeId) {
+        if this != NO_NODE && self.own_computed.entry(t).or_default().getters.insert(this) {
+            let copied = self.assign_into.get(&t).is_some_and(|e| !e.is_empty())
+                || self.own_copy_into.get(&t).is_some_and(|e| !e.is_empty());
+            if copied {
+                self.add_tok(this, t);
+            }
+        }
+        self.own_proto_value(t, val);
+    }
+
+    /// U8: `val` flows into what a Get of an own computed key of `t` that
+    /// may be `"__proto__"` returns: one node per object (`OwnKeys::proto`),
+    /// so each copy of `t` is made once, not once per key or value. An
+    /// `Object.assign` copy Sets `"__proto__"` on its target with it
+    /// (20.1.2.1 step 3.a.iii.2.b: the setter B.2.2.1.2 runs); U8-OWN: a
+    /// spread / rest copy (`OwnCopy::Into`) makes it an own key of its
+    /// target with the same values; a props copy (`OwnCopy::Define`)
+    /// defines it on its objects with the values its descriptors give.
+    fn own_proto_value(&mut self, t: Tok, val: NodeId) {
+        let mut work = vec![(t, val)];
+        while let Some((t, val)) = work.pop() {
             self.charge_step(1);
-            if !self.own_computed.entry(t).or_default().insert((key, val)) {
+            if let Some(pn) = self.own_computed.entry(t).or_default().proto {
+                self.edge(val, pn);
                 continue;
             }
+            let pn = self.node_l("own __proto__ key value");
+            self.own_computed.entry(t).or_default().proto = Some(pn);
+            self.edge(val, pn);
             let mut copies: Vec<(Tok, SiteId)> = self
                 .assign_into
                 .get(&t)
                 .map(|e| e.iter().copied().collect())
                 .unwrap_or_default();
             copies.sort_unstable();
-            self.charge_step(copies.len() as u64);
-            for (d, site) in copies {
-                self.cons(
-                    key,
-                    Cons::ProtoKeySet {
-                        target: d,
-                        val,
-                        site,
-                    },
-                );
-            }
             let mut own: Vec<OwnCopy> = self
                 .own_copy_into
                 .get(&t)
                 .map(|e| e.iter().copied().collect())
                 .unwrap_or_default();
             own.sort_unstable();
-            self.charge_step(own.len() as u64);
+            self.charge_step((copies.len() + own.len()) as u64);
+            let pk = Key::Named(self.atom("__proto__"));
+            for (d, site) in copies {
+                self.store_into(d, pk.clone(), pn, site);
+            }
             for c in own {
                 match c {
-                    OwnCopy::Into(d) => work.push(d),
-                    OwnCopy::Define { o, got, get } => self.own_key_define(o, key, got, get),
+                    OwnCopy::Into(d) => work.push((d, pn)),
+                    OwnCopy::Define { o, got, this } => {
+                        self.cons(o, Cons::OwnComputedKey { key: NO_NODE, val: got, this })
+                    }
                 }
             }
         }
     }
 
+    /// U8-OWN: a copy of `s` Gets each of its own computed keys: an
+    /// accessor's getter runs with `this` = `s` (`Cons::OwnComputedKey`).
+    pub(crate) fn own_getters_read(&mut self, s: Tok) {
+        let mut this: Vec<NodeId> = self
+            .own_computed
+            .get(&s)
+            .map(|e| e.getters.iter().copied().collect())
+            .unwrap_or_default();
+        this.sort_unstable();
+        self.charge_step(this.len() as u64);
+        for n in this {
+            self.add_tok(n, s);
+        }
+    }
+
     /// U8-OWN: register copy `c` of the own computed keys of `s`, and copy
-    /// the keys `s` holds already.
+    /// the ones `s` holds already.
     pub(crate) fn own_copy(&mut self, s: Tok, c: OwnCopy) {
         if s == TOP || !crate::builtins::object_statics::u8own_rule() {
             return;
@@ -177,28 +212,13 @@ impl Model {
         if !self.own_copy_into.entry(s).or_default().insert(c) {
             return;
         }
-        let mut keys: Vec<(NodeId, NodeId)> = self
-            .own_computed
-            .get(&s)
-            .map(|e| e.iter().copied().collect())
-            .unwrap_or_default();
-        keys.sort_unstable();
-        self.charge_step(keys.len() as u64);
-        for (k, v) in keys {
-            match c {
-                OwnCopy::Into(d) => self.own_key_arrive(d, k, v),
-                OwnCopy::Define { o, got, get } => self.own_key_define(o, k, got, get),
-            }
+        self.own_getters_read(s);
+        let Some(pn) = self.own_computed.get(&s).and_then(|e| e.proto) else {
+            return;
+        };
+        match c {
+            OwnCopy::Into(d) => self.own_proto_value(d, pn),
+            OwnCopy::Define { o, got, this } => self.cons(o, Cons::OwnComputedKey { key: NO_NODE, val: got, this }),
         }
-    }
-
-    /// U8-OWN: a props object's own computed key `key` defines `key` on the
-    /// objects of `o` (20.1.2.3.1 step 5.b): its Get returns a descriptor's
-    /// `value`, or what its `get` returns called on the object (10.1.8.1),
-    /// both in `got` (a node of generation: a key that arrives again adds
-    /// nothing).
-    fn own_key_define(&mut self, o: NodeId, key: NodeId, got: NodeId, get: NodeId) {
-        self.getter_ret(get, o, got);
-        self.cons(o, Cons::OwnComputedKey { key, val: got });
     }
 }

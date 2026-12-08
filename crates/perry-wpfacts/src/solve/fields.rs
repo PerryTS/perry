@@ -394,7 +394,7 @@ impl Model {
         // U8: an `Object.assign` copy writes each own key by Set(d, key, v,
         // true) (20.1.2.1 step 3.a.iii.2.b): a computed own key of `s` that
         // may be `"__proto__"` runs the setter (B.2.2.1.2) on `d`
-        // (`Cons::ProtoKeySet`). A spread / rest copy defines (13.2.5.5).
+        // (`Model::own_proto_value`). A spread / rest copy defines (13.2.5.5).
         let assign = self.stores.get(site as usize).is_some_and(|x| x.assign);
         // U8-OWN: a spread / rest copy (CopyDataProperties, 7.3.25) makes
         // each own computed key of `s` an own key of `d` (`Model::own_copy`).
@@ -404,25 +404,11 @@ impl Model {
         if s != TOP && d != TOP && assign {
             self.charge_step(1);
             if self.assign_into.entry(s).or_default().insert((d, site)) {
-                let mut keys: Vec<(NodeId, NodeId)> = match self.assign_pairs_sabotage {
-                    true => Vec::new(),
-                    false => self
-                        .own_computed
-                        .get(&s)
-                        .map(|e| e.iter().copied().collect())
-                        .unwrap_or_default(),
-                };
-                keys.sort_unstable();
-                self.charge_step(keys.len() as u64);
-                for (k, v) in keys {
-                    self.cons(
-                        k,
-                        Cons::ProtoKeySet {
-                            target: d,
-                            val: v,
-                            site,
-                        },
-                    );
+                self.own_getters_read(s);
+                let held = self.own_computed.get(&s).and_then(|e| e.proto);
+                if let (false, Some(pn)) = (self.assign_pairs_sabotage, held) {
+                    let pk = Key::Named(self.atom("__proto__"));
+                    self.store_into(d, pk, pn, site);
                 }
             }
         }

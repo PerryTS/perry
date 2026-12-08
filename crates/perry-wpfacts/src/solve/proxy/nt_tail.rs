@@ -1235,7 +1235,7 @@ impl Model {
             | Cons::OwnGate { .. }
             | Cons::OwnOnly { .. }
             | Cons::OwnTest { .. }
-            | Cons::ProtoKeySet { .. }
+            | Cons::OwnProtoKey { .. }
             | Cons::RegExpPattern { .. }
             | Cons::RequireSpec { .. }
             | Cons::ImportSpec { .. }
