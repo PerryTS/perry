@@ -203,11 +203,16 @@ struct YoungOut {
     z_kept: bool,
     z_intact: bool,
     weak_kept: bool,
+    old_weak_cleared: bool,
 }
 
 /// A young `z` held only by the rooted old `p`, and a rooted WeakRef `w` whose
-/// young target `t` nothing else holds. A budgeted full runs step by step. At
-/// sweep entry (marks final) `p`'s slot is cut raw.
+/// young target `t` nothing else holds, and a rooted young WeakRef `w2` whose
+/// old target `o` nothing holds (the full must still clear it: a young holder
+/// is outside the cycle, its dead old target is not). A budgeted full runs
+/// step by step. At sweep entry (marks final) `p`'s slot is cut raw.
+/// The runtime's own young objects are made old first, so the sabotaged twin
+/// frees only fixture objects.
 fn young_space_through_a_budgeted_full(young_judged: bool) -> YoungOut {
     std::thread::spawn(move || unsafe {
         let _copying = CopyingNurseryTestGuard::new(1);
@@ -215,6 +220,10 @@ fn young_space_through_a_budgeted_full(young_judged: bool) -> YoungOut {
         let _scan = ConservativeScanDisabledGuard::new();
         reset_global_roots();
         let _roots = ShadowAndGlobalRootResetGuard;
+        crate::weakref::test_support::clear_weak_holders();
+        let (warm, _) = alloc_old_test_object(0);
+        let _ = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(warm as usize)));
+        promote_young_space_for_tests();
         crate::weakref::test_support::clear_weak_holders();
 
         let (p, p_fields) = alloc_old_test_object(1);
@@ -228,6 +237,11 @@ fn young_space_through_a_budgeted_full(young_judged: bool) -> YoungOut {
         let w = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(t as usize)));
         let w_root = Box::into_raw(Box::new(ptr_bits(w as usize)));
         js_gc_register_global_root(w_root as i64);
+        let (o, _) = alloc_old_test_object(0);
+        let w2 = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(o as usize)));
+        let w2_root = Box::into_raw(Box::new(ptr_bits(w2 as usize)));
+        js_gc_register_global_root(w2_root as i64);
+        assert!(crate::arena::pointer_in_nursery(w2 as usize), "premise: `w2` is young");
         assert_eq!(
             crate::arena::classify_heap_generation(z as usize),
             crate::arena::HeapGeneration::Nursery
@@ -259,8 +273,11 @@ fn young_space_through_a_budgeted_full(young_judged: bool) -> YoungOut {
         let weak_kept = crate::weakref::js_weakref_deref(f64::from_bits(ptr_bits(w as usize)))
             .to_bits()
             == ptr_bits(t as usize);
+        let old_weak_cleared = crate::weakref::js_weakref_deref(f64::from_bits(ptr_bits(w2 as usize)))
+            .to_bits()
+            == crate::value::TAG_UNDEFINED;
         crate::weakref::test_support::clear_weak_holders();
-        YoungOut { z_kept, z_intact, weak_kept }
+        YoungOut { z_kept, z_intact, weak_kept, old_weak_cleared }
     })
     .join()
     .expect("R-YOUNG-OUT fixture thread must not panic")
@@ -271,6 +288,7 @@ fn the_budgeted_full_leaves_the_young_space_to_the_minor() {
     let r = young_space_through_a_budgeted_full(false);
     assert!(r.z_kept && r.z_intact, "a young object held by an old parent stays intact");
     assert!(r.weak_kept, "a weak slot whose target is young stays set");
+    assert!(r.old_weak_cleared, "a young WeakRef whose old target died is cleared by the full");
 }
 
 #[test]
