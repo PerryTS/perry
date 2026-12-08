@@ -41,6 +41,13 @@ macro_rules! println {
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn console_write_line(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
+    // Node's console writes through `process.stdout.write` (#15622).
+    if let Some(write) = crate::os::overridden_stdout_write() {
+        let mut line = std::fmt::format(args);
+        line.push('\n');
+        crate::os::call_stdout_write(write, &line);
+        return;
+    }
     let stdout = crate::agent_state::stdio::stdout();
     let mut handle = stdout.lock();
     let _ = handle.write_fmt(args);
@@ -50,6 +57,10 @@ pub(crate) fn console_write_line(args: std::fmt::Arguments<'_>) {
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn console_write_fragment(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
+    if let Some(write) = crate::os::overridden_stdout_write() {
+        crate::os::call_stdout_write(write, &std::fmt::format(args));
+        return;
+    }
     let stdout = crate::agent_state::stdio::stdout();
     let mut handle = stdout.lock();
     let _ = handle.write_fmt(args);
