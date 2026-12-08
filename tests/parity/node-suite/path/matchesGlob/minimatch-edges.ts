@@ -1,7 +1,8 @@
 // matchesGlob as Node's bundled minimatch answers: extglob arms that contain `[|]`,
 // nested extglobs and their leading-dot and non-empty arms, a negative extglob nested
-// in another or followed by more pattern, empty extglobs and empty arms, a negative
-// extglob whose last arm ends empty, a star run before an extglob, unclosed
+// in another or followed by more pattern, empty extglobs and empty arms, a group left
+// open around a closed one, a negative extglob whose last arm ends empty, a star run
+// before an extglob, unclosed
 // classes and astral class members, unfinished and nested negative extglobs at a
 // leading dot, globstar sections, NUL text around braces, extreme brace ranges and
 // the brace length limit, `//?/C:` drive roots and duplicate folded alternatives, one
@@ -45,6 +46,11 @@ for (const [subject, pattern] of [
   [".x", "@(!(a)x|z)"],
   ["z.x", "+(!(a)x|z)"],
   ["", "@(a|)"],
+  ["x(@(a)", "?(@(a)"],
+  ["?(@()", "?(@()"],
+  ["q.x", "!(a)@(?x)"],
+  ["b", "!(a)@()"],
+  ["", "!(a)@()"],
   ["1000000000000000100", "{1000000000000000128..1000000000000000128}"],
   [".x", "@(@(*)|z)"],
   ["x", "@(@(*)|z)"],
@@ -72,6 +78,7 @@ const nuls = "\0".repeat(30000);
 console.log("brace UTF-16 limit", path.posix.matchesGlob(wide + "100", wide + "{1..100}"), path.posix.matchesGlob(nuls + "100", nuls + "{1..100}"));
 try { path.posix.matchesGlob("a", "x".repeat(65537)); } catch (e: any) { console.log("long:", e.name, e.message); }
 try { path.posix.matchesGlob("bbb", "!(a)".repeat(16)); } catch (e: any) { console.log("large:", e.name); }
+console.log("nested adopted extglobs", ["@(", "+(", "*("].map((k) => path.posix.matchesGlob("a", k.repeat(200) + "a" + ")".repeat(200))));
 const nines = "9".repeat(310);
 console.log("infinite range", path.posix.matchesGlob("Infinity", `{${nines}..${nines}}`));
 // Node overflows its stack and Perry stops at its depth bound; both throw.
