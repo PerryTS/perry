@@ -128,8 +128,9 @@ fn emit_static_store_ic_site(
 /// The GC obligations after an object slot store. Plain doubles and scalar
 /// tags need no bookkeeping; a value that may carry a heap pointer (the
 /// `emit_may_carry_heap_pointer_check` superset of the runtime's own test)
-/// takes ONE out-of-line call, `js_slot_store_obligations` (string alias
-/// demotion, then the write barrier behind its parent gate, a GC leaf).
+/// takes ONE out-of-line call, `js_slot_store_obligations` (the write
+/// barrier behind its parent gate, a GC leaf). `PERRY_WRITE_BARRIERS=0`
+/// emits none.
 /// Object layout is a ShapeId fact, so no address-keyed layout note is
 /// emitted.
 #[allow(clippy::too_many_arguments)]
@@ -146,9 +147,10 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
     // emitted SSA: a plain double or a constant tag (undefined / true /
     // null) can never carry a pointer. Every other value is classified at
     // run time, from its bits.
-    if constant_double_bits(value_double)
-        .or_else(|| constant_i64_bits(value_bits_hint))
-        .is_some()
+    if !crate::codegen::write_barriers_enabled()
+        || constant_double_bits(value_double)
+            .or_else(|| constant_i64_bits(value_bits_hint))
+            .is_some()
     {
         return;
     }
@@ -165,19 +167,13 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
     ctx.current_block = book_idx;
     {
         let blk = ctx.block();
-        if crate::codegen::write_barriers_enabled() {
-            let slot_addr = blk.ptrtoint(slot_ptr, I64);
-            // The caller's layout test proved `handle` a live, non-forwarded
-            // GC_TYPE_OBJECT, the helper's validated-parent contract.
-            blk.call_void(
-                "js_slot_store_obligations",
-                &[(I64, handle), (I64, &slot_addr), (I64, &value_bits)],
-            );
-        } else {
-            // `PERRY_WRITE_BARRIERS=0` exists to A/B the barrier's cost: the
-            // alias demotion stays (tag-checked, a no-op for non-strings).
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-        }
+        let slot_addr = blk.ptrtoint(slot_ptr, I64);
+        // The caller's layout test proved `handle` a live, non-forwarded
+        // GC_TYPE_OBJECT, the helper's validated-parent contract.
+        blk.call_void(
+            "js_slot_store_obligations",
+            &[(I64, handle), (I64, &slot_addr), (I64, &value_bits)],
+        );
         blk.br(&done_label);
     }
     ctx.current_block = done_idx;

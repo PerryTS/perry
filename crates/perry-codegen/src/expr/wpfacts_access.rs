@@ -57,7 +57,6 @@ pub(crate) const WPF_MAYBE_ABSENT: u32 = 8;
 
 /// Kind-mask bits (`perry_wpfacts::KindFact::mask`).
 const K_NUM: u16 = 1;
-const K_STR: u16 = 2;
 const K_OBJ: u16 = 128;
 /// Kinds whose values can carry a heap pointer: string, bigint, symbol,
 /// object.
@@ -122,10 +121,6 @@ pub(crate) struct FieldProof {
     /// observes (`ElisionFacts::zero_tolerant_fields`); the field-rep
     /// witness admits it.
     pub num_zero_ok: bool,
-    /// Every class's field holds, as Strings, only program string
-    /// literals' values (`ElisionFacts::literal_string_fields`): what an
-    /// unguarded store writes there is one (`expr::literal_strings`).
-    pub literal_strings: bool,
     /// Every class's field holds only Booleans
     /// (`ElisionFacts::boolean_fields`): an unguarded read is `true` or
     /// `false` (`expr::booleans`).
@@ -145,10 +140,6 @@ impl FieldProof {
     /// The site tests the proof at run time and has a generic miss arm.
     pub(crate) fn guarded(&self) -> bool {
         self.checked || self.maybe_absent
-    }
-
-    pub(crate) fn may_hold_string(&self) -> bool {
-        self.kind_mask & K_STR != 0
     }
 
     pub(crate) fn may_hold_pointer(&self) -> bool {
@@ -915,13 +906,6 @@ pub(crate) fn prove(
                 .zero_tolerant_fields
                 .contains(&(c, property.to_string()))
         }),
-        literal_strings: !guarded
-            && !maybe_absent
-            && recv.class_ids.iter().all(|&c| {
-                ctx.wpfacts
-                    .literal_string_fields
-                    .contains(&(c, property.to_string()))
-            }),
         booleans: !guarded
             && !maybe_absent
             && !ctx.wpfacts.boolean_fields.is_empty()
