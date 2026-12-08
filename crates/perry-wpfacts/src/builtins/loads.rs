@@ -2254,10 +2254,19 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     m.add_prim(dst, prim::UNDEF | prim::NUM);
                     family_any(m, Some(t), Family::Array, None, key, dst);
                 }
-                // An index names an element.
+                // An index names an element. Rule LIT-POS: an array with
+                // the index slot (`named_index_slot`) holds there what the
+                // index holds; a merged slot holds every element.
                 (_, Some(n)) if members::is_index_name(n) => {
-                    let all = m.all_fields(t);
-                    m.edge(all, dst);
+                    let slot = match key {
+                        Key::Named(a) => m.named_index_slot(t, a),
+                        Key::Any(_) => None,
+                    };
+                    let src = match slot {
+                        Some(s) => s,
+                        None => m.all_fields(t),
+                    };
+                    m.edge(src, dst);
                     m.add_prim(dst, prim::UNDEF);
                 }
                 (Key::Named(a), Some(_)) => family_load(m, t, Family::Array, None, a, dst),
