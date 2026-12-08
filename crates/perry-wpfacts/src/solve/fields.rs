@@ -1297,6 +1297,18 @@ impl Model {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.rest_param_tmpls.contains(&tm))
     }
 
+    /// A template whose contents the call's binding writes, not its birth:
+    /// a rest parameter's array (10.2.11 step 26, CreateArrayFromList 8.6.3)
+    /// and a function's `arguments` object (rule R-ARGS-BIRTH: 10.2.11 step
+    /// 22 creates it per call; 10.4.4.6 step 6 / 10.4.4.7 step 17 put every
+    /// element of the call's argumentsList at its index). Each run of the
+    /// function has its own, so R-RUN-IMAGE never images it.
+    pub(crate) fn call_filled(&self, tm: crate::model::TmplId) -> bool {
+        self.rest_param_tmpls.contains(&tm)
+            || (!self.argsbirth_off
+                && matches!(self.tmpls[tm as usize].kind, crate::model::TmplKind::Args { .. }))
+    }
+
     /// Rule ARGS-POS: an `arguments` object born index-exact
     /// (`Model::args_exact_tmpls`).
     pub(crate) fn is_args_exact(&self, t: Tok) -> bool {
