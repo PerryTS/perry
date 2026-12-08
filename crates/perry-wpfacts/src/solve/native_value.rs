@@ -264,10 +264,7 @@ impl Model {
             if fam == Family::Str {
                 return self.string_this(call, t, r, key);
             }
-            if fam == Family::Iterator
-                && r != TOP
-                && builtins::is_iterator_helper_or_self(name)
-            {
+            if fam == Family::Iterator && r != TOP && builtins::is_iterator_helper_or_self(name) {
                 if self.bind_done.insert((call, t, r)) {
                     self.diagnostic_callee(call, t);
                     self.with_native(call, |m, call| {
