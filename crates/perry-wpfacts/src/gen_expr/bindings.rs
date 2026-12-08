@@ -37,12 +37,7 @@ impl<'a> Gen<'a> {
                 Some((m, l, n)) if m == mi && l == *id => n,
                 _ => {
                     // Rule WEB: the read's def-use web (`gen/webs.rs`).
-                    let (base, web) =
-                        self.local_use(mi, crate::r#gen::webs::Site::expr(e), *id);
-                    let n = match self.narrowed_read(mi, *id, web) {
-                        Some(n) => n,
-                        None => base,
-                    };
+                    let n = self.local_read(mi, crate::r#gen::webs::Site::expr(e), *id);
                     self.region_read(fx, n)
                 }
             },

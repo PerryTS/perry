@@ -2109,17 +2109,19 @@ impl<'a> super::Gen<'a> {
         n
     }
 
-    /// The node a read of local `id` at `site` sees: its web's node, or
-    /// the local's node; and the web (for the narrowings keyed by it).
-    pub(crate) fn local_use(
-        &mut self,
-        mi: u32,
-        site: Site,
-        id: u32,
-    ) -> (crate::model::NodeId, Option<u32>) {
-        match self.web_of_use(mi, site, id) {
-            Some(k) => (self.web_node(mi, id, k), Some(k)),
-            None => (self.local(mi, id), None),
+    /// The node a read of local `id` at `site` sees: a narrowing of its
+    /// web (`Gen::narrowed_read`), else its web's node, else the local's
+    /// node. The local's node is asked for only when the read sees it:
+    /// asking for it from a closure records a capture (`Gen::local`),
+    /// which a narrowed read does not make.
+    pub(crate) fn local_read(&mut self, mi: u32, site: Site, id: u32) -> crate::model::NodeId {
+        let web = self.web_of_use(mi, site, id);
+        match self.narrowed_read(mi, id, web) {
+            Some(n) => n,
+            None => match web {
+                Some(k) => self.web_node(mi, id, k),
+                None => self.local(mi, id),
+            },
         }
     }
 

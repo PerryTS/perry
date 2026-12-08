@@ -11,11 +11,7 @@ impl<'a> Gen<'a> {
         match e {
             Expr::Update { id, op, .. } => {
                 let site = crate::r#gen::webs::Site::expr(e);
-                let (base, web) = self.local_use(mi, site, *id);
-                let l = match self.narrowed_read(mi, *id, web) {
-                    Some(n) => n,
-                    None => base,
-                };
+                let l = self.local_read(mi, site, *id);
                 let r = self.m.reason("ToNumeric");
                 self.m.cons(
                     l,
