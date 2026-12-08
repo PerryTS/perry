@@ -1,6 +1,6 @@
 //! `obj[key](args)` on the web target.
 
-use super::run_web_source;
+use super::{run_web_source, run_web_source_then};
 
 // A method read by a computed key, a string or a symbol, is called with the object as its
 // receiver: an object literal's, a class's, a generator's and an array's
@@ -51,5 +51,28 @@ console.log(o2[k](swap2()));
 "#
         ),
         "11 key,arg,call\n1"
+    );
+}
+
+// A computed method call leaves nothing behind: the method it read before its arguments
+// is not a handle (the handle store is never swept), and a call whose argument throws
+// does not keep its receiver and method alive once a later call reuses its frame.
+#[test]
+fn computed_key_method_calls_leave_no_method_reference_behind() {
+    assert_eq!(
+        run_web_source_then(
+            r#"
+const o: any = { v: 1, m(this: any, a: number) { return this.v + a; } };
+const k = "m";
+let s = 0;
+for (let i = 0; i < 300; i++) s += o[k](i);
+function boom(): number { throw 1; }
+let caught = 0;
+for (let i = 0; i < 300; i++) { try { o[k](boom()); } catch (e) { caught++; } }
+console.log(s, caught);
+"#,
+            "console.log([...handleStore.values()].filter((v) => v && typeof v === 'object' && 'r' in v && 'm' in v).length, __pendingMethodRefs.size <= 1);"
+        ),
+        "45150 300\n0 true"
     );
 }
