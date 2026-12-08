@@ -114,6 +114,10 @@ pub(crate) fn define_all(
             },
         );
     }
+    // Rule U8-OWN: what a Get of a key the map defines returns.
+    let got = m.node_l("defineProperties own value");
+    m.own(got);
+    m.edge(value, got);
     m.cons(
         pn,
         Cons::DefineAll {
@@ -122,6 +126,8 @@ pub(crate) fn define_all(
             value,
             site,
             reason,
+            got,
+            get: dget,
         },
     );
 }

@@ -209,12 +209,16 @@ pub fn map_cons(
             value,
             site,
             reason,
+            got,
+            get,
         } => DefineAll {
             o: n(o),
             descs: n(descs),
             value: n(value),
             site,
             reason,
+            got: n(got),
+            get: n(get),
         },
         DefineDesc {
             o,

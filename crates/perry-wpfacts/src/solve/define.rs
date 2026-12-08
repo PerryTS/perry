@@ -939,10 +939,11 @@ impl Model {
         value: NodeId,
         site: SiteId,
         reason: u32,
+        [got, get]: [NodeId; 2],
     ) {
         // Rule U8-OWN: each own computed key of the map defines that key of
         // `o` (20.1.2.3.1).
-        self.own_copy(t, OwnCopy::Define(o));
+        self.own_copy(t, OwnCopy::Define { o, got, get });
         let Some(keys) = self.exact_keys(t, None) else {
             return self.define_any_key(t, o, descs, value, site, reason);
         };
