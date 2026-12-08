@@ -15,12 +15,13 @@ impl<'a> Gen<'a> {
                     None => self.local(mi, *id),
                 };
                 let r = self.m.reason("ToNumeric");
+                let ext = self.sync_region();
                 self.m.cons(
                     l,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let out = self.tmp("update");
@@ -72,12 +73,13 @@ impl<'a> Gen<'a> {
                     }
                 }
                 for v in [l, rv] {
+                    let ext = self.sync_region();
                     self.m.cons(
                         v,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -146,12 +148,13 @@ impl<'a> Gen<'a> {
                 _ => {
                     let v = self.expr_zs(fx, operand);
                     let r = self.m.reason("ToNumeric");
+                    let ext = self.sync_region();
                     self.m.cons(
                         v,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                     let out = self.tmp("unary");

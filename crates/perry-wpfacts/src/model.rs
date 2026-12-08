@@ -3192,6 +3192,19 @@ pub struct Model {
     /// `derive::constant_statics`).
     pub static_fields: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub thrown: NodeId,
+    /// Rule THROW-EXTENT: what a `catch`, a rejection handler or an await
+    /// receives beside its own region's throws. It is `thrown` itself
+    /// unless the rule is on (interpreter linked, whole program,
+    /// `PERRY_FACTS_THROWEXT` not 0); then `thrown` and every extent node
+    /// (`Model::extent_region`) feed it, and only `thrown` is what
+    /// interpreted code catches whole.
+    pub caught: NodeId,
+    /// THROW-EXTENT: the extent nodes made before interpreted code may run,
+    /// each with the region its throws complete in. `interpreted_code_runs`
+    /// joins each to its region; a later one joins when it is made.
+    pub extent_pending: Vec<(NodeId, NodeId)>,
+    /// THROW-EXTENT: the last region `extent_region` named and its node.
+    pub extent_last: (NodeId, NodeId),
     /// The throw region generation is in (the walked body's `FuncInfo::raise`,
     /// a try body's node); `None` outside generation of a body.
     pub gen_region: Option<NodeId>,
