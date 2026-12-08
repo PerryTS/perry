@@ -227,3 +227,63 @@ fn object_mutators_follow_object_values_across_a_collection() {
         "unshift: must insert the live argument"
     );
 }
+
+/// #15217: a non-extensible real Array takes the spec path of `reverse` and
+/// `splice`; the accessor at index 0 collects, so the receiver each returns
+/// (or reports through `out_arr`) must be the relocated one.
+#[test]
+fn restricted_array_mutators_return_the_live_receiver() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    let _protection =
+        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    register_runtime_handle_root_scanner_for_tests();
+
+    fn restricted(scope: &RuntimeHandleScope) -> crate::gc::RuntimeHandle<'_> {
+        let mut arr = crate::array::js_array_alloc(0);
+        for v in [10.0, 20.0] {
+            arr = crate::array::js_array_push_f64(arr, v);
+        }
+        let receiver = scope.root_nanbox_u64(ptr_bits(arr as usize));
+        define_accessor(
+            &receiver,
+            b"0",
+            crate::closure::js_closure_alloc(crate::fn_info!(collecting_index, 0), 0),
+        );
+        crate::object::js_object_prevent_extensions(receiver.get_nanbox_f64());
+        receiver
+    }
+    let raw = |bits: u64| (bits & crate::value::POINTER_MASK) as *mut crate::array::ArrayHeader;
+
+    let scope = RuntimeHandleScope::new();
+    let receiver = restricted(&scope);
+    let before = receiver.get_nanbox_u64();
+    let returned = crate::array::js_array_reverse(raw(before));
+    let current = receiver.get_nanbox_u64();
+    assert_ne!(
+        current, before,
+        "reverse: the getter must relocate the receiver"
+    );
+    assert_eq!(
+        returned as usize,
+        raw(current) as usize,
+        "reverse: must return the live receiver"
+    );
+
+    let scope = RuntimeHandleScope::new();
+    let receiver = restricted(&scope);
+    let before = receiver.get_nanbox_u64();
+    let mut out: *mut crate::array::ArrayHeader = std::ptr::null_mut();
+    crate::array::js_array_splice(raw(before), 0, 1, std::ptr::null(), 0, &mut out);
+    let current = receiver.get_nanbox_u64();
+    assert_ne!(
+        current, before,
+        "splice: the getter must relocate the receiver"
+    );
+    assert_eq!(
+        out as usize,
+        raw(current) as usize,
+        "splice: must report the live receiver"
+    );
+}

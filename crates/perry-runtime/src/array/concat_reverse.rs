@@ -293,8 +293,11 @@ pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     // pointer (reverse returns its receiver).
     if crate::array::plain_object_value(arr).is_some() {
         let recv = f64::from_bits(crate::value::JSValue::pointer(arr as *const u8).bits());
+        // Accessors on the receiver may collect: return it from its root (#15217).
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_mut_ptr(arr);
         crate::array::js_array_reverse_value(recv);
-        return arr;
+        return receiver.get_raw_mut_ptr();
     }
     // #3148/#2879: TypedArray receiver — reverse over element-typed storage.
     // Pre-clean for the reason `typed_array_receiver` documents.
@@ -313,8 +316,11 @@ pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
         // A frozen, sealed or non-extensible Array, or a read-only `length`:
         // the spec steps (`generic_object::restricted_array_value`).
         if let Some(recv) = crate::array::restricted_array_value(arr) {
+            // Accessors on the receiver may collect: return it from its root (#15217).
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let receiver = scope.root_raw_mut_ptr(arr);
             crate::array::generic_object_reverse(recv);
-            return arr;
+            return receiver.get_raw_mut_ptr();
         }
         // A raw slot swap is only equivalent to Reverse when every index is
         // an ordinary dense own property. Holes can expose inherited
