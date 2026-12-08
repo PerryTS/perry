@@ -2511,6 +2511,11 @@ pub struct Model {
     /// nodes) is made up front again, whether or not a value ever reaches
     /// it.
     pub lazydst_off: bool,
+    /// Rule LIT-POS off (`PERRY_FACTS_LITPOS=0`,
+    /// `PERRY_FACTS_SABOTAGE=litpos`): an array literal is born without
+    /// its index slots, and a read under a canonical index name reads the
+    /// object's elements (`field_any`), not its slot.
+    pub litpos_off: bool,
     /// R-LAZY-DST: the one program-wide constant source that holds no
     /// value (`Model::no_value`), made at first use.
     pub no_value: Option<NodeId>,

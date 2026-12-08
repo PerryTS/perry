@@ -274,6 +274,7 @@ mod layout_key;
 mod ledger;
 mod list_caps;
 mod lit_accessor;
+mod lit_pos;
 mod locked_builtins;
 mod locked_delete;
 mod locked_store;
