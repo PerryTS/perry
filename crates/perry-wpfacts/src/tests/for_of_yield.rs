@@ -15,6 +15,23 @@ fn verdicts(pf: &ProgramFacts, key: &str) -> Vec<Verdict> {
         .collect()
 }
 
+/// The sites of `key` (calls when `call`) all keep a proof AND carry the
+/// nullish receiver as a `(TypeError)` arm: the member access throws on it
+/// (ECMA-262 13.3.2 / 7.3.14), so the verdict is the claim plus that arm
+/// (TESTRULE1 B5, probes n1-n5).
+fn type_error_arm(pf: &ProgramFacts, key: &str, call: bool) -> bool {
+    let s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == key && s.is_call == call)
+        .collect();
+    !s.is_empty()
+        && s.iter().all(|s| {
+            !matches!(s.verdict, Verdict::No(_))
+                && s.receivers.iter().any(|r| r.contains("(TypeError)"))
+        })
+}
+
 fn native(pf: &ProgramFacts, key: &str) -> bool {
     let v = verdicts(pf, key);
     !v.is_empty() && v.iter().all(|v| *v == Verdict::NativeMember)
@@ -98,7 +115,8 @@ fn a_program_iterator_yielding_undefined_keeps_it() {
     );
 }
 
-/// Soundness: an index store past the end leaves a hole the loop reads.
+/// Soundness: an index store past the end leaves a hole the loop reads: the
+/// element keeps its `undefined` arm, and it is a TypeError arm.
 #[test]
 fn a_holey_array_loop_element_keeps_undefined() {
     let pf = facts(
@@ -111,7 +129,7 @@ fn a_holey_array_loop_element_keeps_undefined() {
         "#,
     );
     assert!(
-        open(&pf, "trim"),
+        type_error_arm(&pf, "trim", true),
         "{:?}\n{}",
         verdicts(&pf, "trim"),
         pf.dump_text()
@@ -142,7 +160,8 @@ fn a_walked_array_element_keeps_a_pushed_non_string() {
 
 /// Soundness: a hand-written loop that only looks like the walk (its
 /// counter named like the temp, a bound past the length, or a counter the
-/// body moves) reads past the end and keeps `undefined`.
+/// body moves) reads past the end and keeps `undefined`, as a TypeError arm
+/// (the third fixture has no such element: its absent key is `undefined`).
 #[test]
 fn a_loop_shaped_like_the_walk_keeps_undefined() {
     for src in [
@@ -167,7 +186,7 @@ fn a_loop_shaped_like_the_walk_keeps_undefined() {
     ] {
         let pf = facts(src);
         assert!(
-            open(&pf, "trim"),
+            type_error_arm(&pf, "trim", true),
             "{:?}\n{}",
             verdicts(&pf, "trim"),
             pf.dump_text()
