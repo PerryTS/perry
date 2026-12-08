@@ -391,8 +391,14 @@ pub(crate) fn combinator_iterable_to_array(
         if !iter_sym.is_null() {
             let sym_f64 =
                 f64::from_bits(crate::value::JSValue::pointer(iter_sym as *const u8).bits());
-            let _ =
-                unsafe { crate::symbol::own_symbol_property(value_h.get_nanbox_f64(), sym_f64) };
+            // An own `[Symbol.iterator]` replaces the indexed walk: step it
+            // through the iterator protocol, which performs the one `Get`
+            // (and throws for a non-callable or throwing override). The
+            // existence probe runs no getter.
+            if unsafe { crate::symbol::has_own_symbol_property(value_h.get_nanbox_f64(), sym_f64) }
+            {
+                return Ok(crate::array::spread_values(value_h.get_nanbox_f64()));
+            }
         }
         return Ok(crate::array::js_array_clone(
             crate::value::js_nanbox_get_pointer(value_h.get_nanbox_f64())
@@ -1816,3 +1822,7 @@ pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> b
         || (code == promise_any_fulfill_handler as *const u8 && matches!(captures, 2))
         || (code == promise_any_reject_handler as *const u8 && matches!(captures, 4))
 }
+
+#[cfg(test)]
+#[path = "aggregate_order_tests.rs"]
+mod aggregate_order_tests;
