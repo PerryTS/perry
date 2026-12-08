@@ -85,6 +85,11 @@ impl Model {
                 "overridethis {n} {tmpl} {} {reason}",
                 self.key_name(Key::Named(*key))
             ),
+            Cons::SameObject { left, right, dst, same_binding, primitives } => format!("sameobject {left} {right} {dst} {same_binding} {primitives}"),
+            Cons::GreaterThan { left, right, dst } => format!("greaterthan {left} {right} {dst}"),
+            Cons::IntegerEqual { value, dst } => format!("integerequal {n} {value} {dst}"),
+            Cons::ProxyArmTarget { owner, index, proxy } => format!("proxyarmtarget {n} {owner} {index} {proxy}"),
+            Cons::DeclaredArm { index, kind, dst } => format!("declaredarm {n} {index} {kind:?} {dst}"),
             Cons::Guard { test, from, dst } => format!("guard {n} {test} {from} {dst}"),
             Cons::Defined { dst } => format!("defined {n} {dst}"),
             Cons::NotNullish { dst } => format!("notnullish {n} {dst}"),
@@ -207,6 +212,7 @@ impl Model {
             Cons::SuperFrom { recv, key, act } => {
                 format!("superfrom {n} {recv} {} {act:?}", self.key_name(*key))
             }
+            Cons::ReflectRecv { target, idx, dst, .. } => format!("reflectrecv {n} {target} {idx} {dst}"),
             Cons::SuperCtor { class, call } => format!("superctor {n} {class} {call}"),
             Cons::SuperCtorParent {
                 class,

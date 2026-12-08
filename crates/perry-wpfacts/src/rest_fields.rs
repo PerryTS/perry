@@ -373,7 +373,7 @@ pub(crate) fn admit(
             if cand.is_empty() {
                 break;
             }
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 if let Some(o) = object_use(c) {
                     let hit = held(m, o, &cand, &mut buf);
                     if !hit.is_empty() {

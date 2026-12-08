@@ -277,6 +277,44 @@ impl Model {
         self.sink_node(t, reason);
     }
 
+    /// Rule PXPUSH: `Array.prototype.push` with `this` = Proxy `p`
+    /// (ECMA-262 23.1.3.23). O = ToObject( this ) is `p` (7.1.18), and the
+    /// method runs only internal methods of O, each its PX arm with
+    /// Receiver `p`: LengthOfArrayLike( O ) is p.[[Get]]( "length", p )
+    /// (10.5.8: the get trap and the forward) and ToLength of what it
+    /// returns (its ToPrimitive); each item is Set( O, ToString( len + i ),
+    /// item, true ), p.[[Set]] under a Number key (10.5.9); then Set( O,
+    /// "length", n, true ). What a trap throws, and the TypeError of a
+    /// false `set` result, completes the call (its region). The result is
+    /// the new length, a Number. `p` reaches no other code.
+    fn proxy_array_push(&mut self, p: u32, call: CallId) {
+        let (args, ret, region) = {
+            let c = &self.calls[call as usize];
+            (c.args.clone(), c.ret, c.region)
+        };
+        let recv = self.tok(TokKind::Proxy(p));
+        let length = Key::Named(self.atom("length"));
+        let len = self.proxy_get_r(p, length, NO_NODE, recv);
+        let r = self.reason("ToPrimitive of the array-like length (ToLength)");
+        self.cons(
+            len,
+            Cons::Implicit {
+                reason: r,
+                proto: Protocol::ToPrimitive,
+                region,
+            },
+        );
+        let site = self.anon_store_site();
+        let index = Key::Any(self.number_key_shape());
+        for a in args {
+            self.proxy_set(p, index, a, site, region, recv);
+        }
+        let n = self.node_l("proxy-push-length");
+        self.add_prim(n, prim::NUM);
+        self.proxy_set(p, length, n, site, region, recv);
+        self.add_prim(ret, prim::NUM);
+    }
+
     /// The key argument a trap receives: ToPropertyKey's result (a String
     /// or a Symbol). Named: that string (or the well-known symbol); else any
     /// string or symbol. A computed key's value is never passed itself: a
@@ -1866,6 +1904,15 @@ impl Model {
                 let t = self.tok(TokKind::Proxy(p));
                 self.native_this(call, f, Tokens::Slice(&[t]), 0);
             }
+            // Rule PXPUSH: `Array.prototype.push` on a Proxy `this`
+            // (`proxy_array_push`).
+            Cons::NativeThis { call, f }
+                if builtins::native_model(self, f)
+                    .is_some_and(|(fam, _, name)| fam == builtins::Family::Array && name == "push")
+                    && self.calls[call as usize].spread.is_empty() =>
+            {
+                self.proxy_array_push(p, call);
+            }
             // Rule PXANNEXB: `p.__defineGetter__( k, f )` /
             // `__defineSetter__` (B.2.2.2 / B.2.2.3): DefinePropertyOrThrow(
             // p, k, { [[Get]] / [[Set]]: f, [[Enumerable]], [[Configurable]] } )
@@ -2206,7 +2253,9 @@ impl Model {
             // ToObject of an object (7.1.18). None runs a trap: the Proxy is
             // an object token there like any other, and the ordinary rule
             // decides.
-            Cons::Guard { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            | Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }
             | Cons::NotUndefined { .. }
@@ -2338,6 +2387,10 @@ impl Model {
             // at it, `super_lookup`), or as the `this` of one (the
             // Receiver: the lookup itself is on the home prototype).
             | Cons::SuperFrom { .. }
+            // Rule PXRECV: the Proxy as the Receiver of a computed
+            // `Reflect.get` (28.1.5): only the forward to the target gets
+            // it (`Cons::FwdLoad`), no internal method of it runs here.
+            | Cons::ReflectRecv { .. }
             | Cons::Super { .. } => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.apply_inner(n, c, Tokens::Slice(&[t]), 0);

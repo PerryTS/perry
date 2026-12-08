@@ -1168,7 +1168,7 @@ pub(crate) fn install_event_emitter_statics(value: f64) -> f64 {
             if name == "captureRejections" {
                 crate::fn_info!(#[realm("node:events.EventEmitter.captureRejections.<get>", capture = [ref("node:events.EventEmitter"), symbol(NP_SYMBOL_K_CAPTURE)])] export crate::object::native_module::constructor_shapes::capture_rejections_get, 0; with_name("get captureRejections"), with_declared(0))
             } else {
-                crate::fn_info!(#[realm("node:events.EventEmitter.defaultMaxListeners.<get>", capture = [number_property])] export crate::object::native_module::constructor_shapes::default_max_listeners_get, 0; with_name("get defaultMaxListeners"), with_declared(0))
+                crate::fn_info!(#[realm("node:events.EventEmitter.defaultMaxListeners.<get>", capture = [number_property], effects = { returns(prim(num)) })] export crate::object::native_module::constructor_shapes::default_max_listeners_get, 0; with_name("get defaultMaxListeners"), with_declared(0))
             },
             if capture_key.is_some() { 2 } else { 1 },
         ));

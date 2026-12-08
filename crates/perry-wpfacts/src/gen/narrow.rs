@@ -1515,7 +1515,7 @@ fn implied<'p>(
             }
         }
         // Rule T6: `typeof local === s` true (`!==` false), `s` "string",
-        // "number", "boolean" or "undefined": the local holds a value of
+        // "number", "boolean", "symbol" or "undefined": the local holds a value of
         // that one type (13.5.3 typeof table; 7.2.15 IsStrictlyEqual of
         // Strings), through `&&` (13.13: the right operand runs only when
         // the left is true) like every guard here. The local's binding is
@@ -1806,13 +1806,14 @@ fn case_typeof_on() -> bool {
 }
 
 /// Rule T6: `typeof x` (x a local read) compared with "string", "number",
-/// "boolean" or "undefined" (either order): `x` and the primitive mask of
+/// "boolean", "symbol" or "undefined" (either order): `x` and the primitive mask of
 /// that type (13.5.3), `Presence::TypeIs`.
 /// Rule TYPEOF-OBJECT: "object" (`null`, or an Object without [[Call]]) and
 /// "function" (an Object with [[Call]]): `Presence::ObjectOr`, every object
 /// kept and of the primitives `null` ("object") or none ("function"); every
 /// other primitive type has its own result in the table.
-/// `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off. "bigint", "symbol": `None`.
+/// `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off. "symbol" (the mask of
+/// `prim::SYMBOL`) is `TypeIs`; "bigint": `None`.
 fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, Presence)> {
     use crate::model::prim;
     let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
@@ -1826,6 +1827,7 @@ fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, Presence
         "number" => Presence::TypeIs(prim::NUM),
         "boolean" => Presence::TypeIs(prim::BOOL),
         "undefined" => Presence::TypeIs(prim::UNDEF),
+        "symbol" => Presence::TypeIs(prim::SYMBOL),
         "object" if typeof_object_on() => Presence::ObjectOr(prim::NULL),
         "function" if typeof_object_on() => Presence::ObjectOr(0),
         _ => return None,

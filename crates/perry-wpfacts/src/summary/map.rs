@@ -40,6 +40,13 @@ pub fn map_cons(
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
         Identity { route } => Identity { route },
+        // A solve-time declaration never enters a body template (gen_kind).
+        // cons_fields still visits its narrowed result when indexing the graph.
+        SameObject { left, right, dst, same_binding, primitives } => SameObject { left: n(left), right: n(right), dst: n(dst), same_binding, primitives },
+        GreaterThan { left, right, dst } => GreaterThan { left: n(left), right: n(right), dst: n(dst) },
+        IntegerEqual { value, dst } => IntegerEqual { value, dst: n(dst) },
+        ProxyArmTarget { owner, index, proxy } => ProxyArmTarget { owner: n(owner), index, proxy },
+        DeclaredArm { index, kind, dst } => DeclaredArm { index, kind, dst: n(dst) },
         Detached => Detached,
         HasProp { key, idx, dst } => HasProp {
             key,
@@ -304,6 +311,12 @@ pub fn map_cons(
             start,
             key,
             act: act_map(act, &mut n, &mut k),
+        },
+        ReflectRecv { target, idx, dst, region } => ReflectRecv {
+            target: n(target),
+            idx: n(idx),
+            dst: n(dst),
+            region: n(region),
         },
         SuperFrom { recv, key, act } => SuperFrom {
             recv: n(recv),
@@ -872,6 +885,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | ProtoOf { .. }
             | ThisFrom { .. }
             | SuperFrom { .. }
+            | ReflectRecv { .. }
             | BirthField { .. }
             | CreateProto { .. }
             | NewTargetHard { .. }

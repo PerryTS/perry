@@ -40,7 +40,7 @@ use super::*;
 mod builtin_alias_construct;
 mod class_meta;
 mod construct;
-pub(crate) use construct::construct_stream_family;
+pub(crate) use construct::{construct_stream_family, constructor_prototype_bits};
 #[cfg(feature = "regex-engine")]
 pub(crate) use construct::construct_two_rooted;
 pub(crate) use construct::{construct_rooted_arguments, scan_current_new_target_root_mut};

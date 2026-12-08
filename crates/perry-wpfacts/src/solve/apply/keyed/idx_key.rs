@@ -507,18 +507,18 @@ impl Model {
                         }
                     }
                 }
-                if obj != TOP
-                    && !self.is_marker(obj)
-                    && index_has_numeric_key(prim)
-                    && self.idx_done.insert((n, obj, call, IDX_CALL_NUM_OWN))
-                {
-                    let key = self.elem_key();
-                    self.builtin_field_use(obj, key, ChainAct::Call(call));
-                    // Rule TYPED-ELEM: the callee is an element, a Number
-                    // (BigInt) or `undefined`, no function.
-                    if !self.typed_array_number_key(obj, prim, named) {
-                        let own = self.num_fields(obj);
-                        self.bind_via(own, call, obj);
+                if obj != TOP && !self.is_marker(obj) && index_has_numeric_key(prim) {
+                    let exact = self.exact_index_slot(n, obj);
+                    let tag = if exact.is_some() { crate::model::IDX_CALL_NUM_EXACT } else { IDX_CALL_NUM_OWN };
+                    if self.idx_done.insert((n, obj, call, tag)) {
+                        let key = self.elem_key();
+                        self.builtin_field_use(obj, key, ChainAct::Call(call));
+                        // An index-exact call reads the same element as an
+                        // indexed load and binds its receiver for the call.
+                        if !self.typed_array_number_key(obj, prim, named) {
+                            let own = exact.unwrap_or_else(|| self.num_fields(obj));
+                            self.bind_via(own, call, obj);
+                        }
                     }
                 }
                 // ToPropertyKey of `true`, `null`, `undefined` is a named key.

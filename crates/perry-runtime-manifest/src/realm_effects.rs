@@ -6,13 +6,14 @@
 //! effects  := "{" effect (";" effect)* ";"? "}"
 //! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(operand -> slot) | stores(fresh)
 //!           | sets_proto(slot, slot)
+//!           | get_once(field(slot, key)) | push(local(N), operand) | unshift(local(N), operand)
 //!           | calls(slot, this = operand, args = [operand, ...][, if_callable = N][, throws = host])
 //!           | constructs(slot, args = [operand, ...][, throws = host])
 //!           | returns(operand) | throws(operand) | identity(slot) | open | path(slot)
 //! slot     := this | result | arg(N) | last_arg | rest(N) | returned(N) | thrown(N) | pool("node:m:what")
-//!           | elems(slot) | field(slot, key)
+//!           | local(N) | elems(slot) | field(slot, key)
 //! operand  := value ("|" value)*
-//! value    := slot | prim(kind | kind ...) | str("literal") | native(Realm.path)
+//! value    := slot | array(operand, ...) | prim(kind | kind ...) | str("literal") | native(Realm.path)
 //!           | fresh(Realm.path, elems = [operand, ...], fields = {key: operand, ...})
 //!           | species(slot, [indices,] args = [operand, ...], elems = [slot, ...])
 //!           | interned("family", prefix = "..", suffix = "..", fields = {key: operand, ...})
@@ -74,7 +75,7 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         ("this", None) => (Value::String("this".into()), Vec::new()),
         ("result", None) => (Value::String("result".into()), Vec::new()),
         ("callee", None) => (Value::String("callee".into()), Vec::new()),
-        ("arg" | "rest" | "returned" | "thrown", Some(_)) => {
+        ("arg" | "rest" | "returned" | "thrown" | "local", Some(_)) => {
             (tagged(name, index(name, inner)?), Vec::new())
         }
         ("native", Some(inner)) => (tagged("native", Value::String(super::facts::path(inner)?)), Vec::new()),
@@ -178,11 +179,15 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
             Ok(tagged("str", Value::String(literal.string.clone().unwrap())))
         }
         ("str", _) => Err("str needs one string literal".into()),
-        ("prim", Some(inner)) => {
+        ("integer", Some(inner)) => {
+            let value: i32 = info::text(inner).parse().map_err(|_| "integer requires an i32 literal")?;
+            Ok(tagged("integer", Value::Number(value.to_string())))
+        }
+                ("prim", Some(inner)) => {
             let kinds = info::split(inner, "|")
                 .into_iter()
                 .map(|kind| match info::text(kind).as_str() {
-                    k @ ("undefined" | "null" | "bool" | "num" | "str" | "bigint" | "symbol") => {
+                    k @ ("undefined" | "null" | "bool" | "true" | "false" | "num" | "str" | "bigint" | "symbol") => {
                         Ok(Value::String(k.into()))
                     }
                     k => Err(format!(
@@ -194,6 +199,13 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                 return Err("prim() names no primitive kind".into());
             }
             Ok(tagged("prim", Value::Array(kinds)))
+        }
+        ("array", Some(inner)) => {
+            let items = info::split(inner, ",").into_iter().map(operand).collect::<Result<Vec<_>, _>>()?;
+            Ok(tagged("array", object(vec![
+                ("site", Value::Number(ts[0].start.to_string())),
+                ("items", Value::Array(items)),
+            ])))
         }
         ("fresh", Some(inner)) => {
             let usage = "fresh(Proto, elems = [operand, ...], fields = {key: operand, ...}, slots = {name: operand, ...})";
@@ -428,6 +440,40 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             }
             tagged("reads", Value::Array(read))
         }
+        "same_object" | "strict_equal" | "greater_than" | "is_integer" => {
+            let parts = info::split(inner()?, ",");
+            let [left, right] = parts.as_slice() else { return Err(format!("{verb} takes two operands")); };
+            if verb != "is_integer" {
+                tagged(verb, object(vec![("left", slot(left)?), ("right", slot(right)?)]))
+            } else {
+                let value: i32 = info::text(right).parse().map_err(|_| "is_integer requires an integer literal")?;
+                tagged(verb, object(vec![("slot", slot(left)?), ("value", Value::Number(value.to_string()))]))
+            }
+        }
+        "choose" => tagged("choose", parse(inner()?)?),
+        "yield" => tagged("yield", operand(inner()?)?),
+        "bind" => tagged("bind", operand(inner()?)?),
+        op @ ("increment" | "decrement") => tagged("numeric_step", object(vec![
+            ("slot", slot(inner()?)?),
+            ("increment", Value::Bool(op == "increment")),
+        ])),
+        "when" => {
+            let parts = info::split(inner()?, ",");
+            let [bound, kind, body] = parts.as_slice() else {
+                return Err("when(local(N), kind, { effects }) takes three parts".into());
+            };
+            let ("local", n) = call(bound)? else { return Err("when needs a bound local".into()); };
+            let kind = info::text(kind);
+            if !matches!(kind.as_str(), "undefined" | "defined" | "nullish" | "non_nullish" | "truthy" | "falsy" | "true" | "false" | "callable" | "array" | "other" | "other_defined") {
+                return Err(format!("unknown when kind {kind}"));
+            }
+            tagged("when", object(vec![
+                ("local", index("local", n)?),
+                ("kind", Value::String(kind)),
+                ("effects", parse(body)?),
+            ]))
+        }
+        "get_once" => tagged("get_once", slot(inner()?)?),
         "escapes" => tagged("escapes", slot(inner()?)?),
         "identity" => tagged("identity", slot(inner()?)?),
         "async_resource" => tagged("async_resource", slot(inner()?)?),
@@ -518,6 +564,24 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                     ("construct", Value::Bool(true)),
                 ]),
             )
+        }
+        method @ ("push" | "unshift") => {
+            let parts = info::split(inner()?, ",");
+            let [receiver, item] = parts.as_slice() else {
+                return Err(format!("{method}(local(N), operand) takes two operands"));
+            };
+            if !matches!(call(receiver)?, ("local", Some(_))) {
+                return Err(format!("{method} requires a bound receiver"));
+            }
+            let recv = slot(receiver)?;
+            let Value::Object(mut callee) = recv.clone() else { unreachable!() };
+            callee.insert("steps".into(), Value::Array(vec![tagged("field", Value::String(method.into()))]));
+            tagged("calls", object(vec![
+                ("callee", Value::Object(callee)),
+                ("this", tagged("slot", recv)),
+                ("args", Value::Array(vec![operand(item)?])),
+                ("host", Value::Bool(false)),
+            ]))
         }
         "stores" => {
             let inner = inner()?;

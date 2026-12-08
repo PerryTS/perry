@@ -175,20 +175,12 @@ impl<'a> Gen<'a> {
                         region: ext,
                     },
                 );
+                // 28.1.5 passes the Receiver to target.[[Get]] and does
+                // nothing else with it: the code that sees it, a getter on the
+                // target's chain (`this`) and a Proxy's get trap (its
+                // `receiver` argument), runs with it below (`Cons::SuperFrom`;
+                // an unknown chain escapes it there).
                 let rv = self.expr(fx, receiver);
-                // Runtime code touches the receiver (`Any`); the program code
-                // that sees it, the getters and a Proxy target's get trap, runs
-                // with it as `this` below (`Cons::SuperFrom`).
-                let rr = self.m.reason("Reflect.get receiver (getters)");
-                let ext = self.sync_region();
-                self.m.cons(
-                    rv,
-                    Cons::Implicit {
-                        reason: rr,
-                        proto: Protocol::Any,
-                        region: ext,
-                    },
-                );
                 let key = match key.as_ref() {
                     Expr::String(s) => Key::Named(self.m.atom(s)),
                     _ => Key::any(),
@@ -218,14 +210,27 @@ impl<'a> Gen<'a> {
                 // target's chain runs with this = receiver (10.1.8.1 step 7):
                 // the lookup starts at target itself, each token of the
                 // receiver its `this` (the `super.x` form, `Cons::SuperFrom`).
-                self.m.cons(
-                    t,
-                    Cons::SuperFrom {
-                        recv: rv,
-                        key,
-                        act: ChainAct::Load(out, self.region()),
-                    },
-                );
+                // A computed key names what its values name (`ReflectRecv`:
+                // the forward per receiver, by the key node), never every key.
+                match key {
+                    Key::Any(_) => self.m.cons(
+                        rv,
+                        Cons::ReflectRecv {
+                            target: t,
+                            idx: k,
+                            dst: out,
+                            region: self.region(),
+                        },
+                    ),
+                    _ => self.m.cons(
+                        t,
+                        Cons::SuperFrom {
+                            recv: rv,
+                            key,
+                            act: ChainAct::Load(out, self.region()),
+                        },
+                    ),
+                }
                 if self.m.is_proto_key(key) {
                     self.m.cons(rv, Cons::ProtoOf { dst: out });
                 }

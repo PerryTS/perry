@@ -95,6 +95,8 @@ pub const IDX_REFL_KEY: u16 = 70;
 pub const IDX_SYM_KEY: u16 = 71;
 pub const IDX_CALL_SYM: u16 = 72;
 pub const IDX_PRIM_SYM: u16 = 1 << 15;
+/// Method call at a known literal index with its own element node.
+pub const IDX_CALL_NUM_EXACT: u16 = 73;
 
 /// Token 0 is ⊤: a value produced or touched by code the analysis does not
 /// model. Its presence in a node means "any escaped object or anything else".
@@ -206,6 +208,11 @@ pub mod guard {
     /// `NOT_ERROR_CTOR`.
     pub const NOT_ARRAY_CTOR: u8 = 25;
     pub const NOT_DATE_CTOR: u8 = 26;
+    /// `typeof x === "symbol"` true (`IS_SYMBOL`) or false (`NOT_SYMBOL`):
+    /// `typeof` gives "symbol" exactly for a Symbol (ECMA-262 13.5.3
+    /// table). No object is one, so only `NOT_SYMBOL` admits one.
+    pub const IS_SYMBOL: u8 = 27;
+    pub const NOT_SYMBOL: u8 = 28;
 
     /// The primitive kinds (`prim` bits) a test admits.
     pub fn prims(test: u8) -> u16 {
@@ -239,6 +246,8 @@ pub mod guard {
             NOT_NULL => p::ALL & !p::NULL,
             NOT_OBJECT_CTOR => p::ALL,
             NOT_OBJECT => p::ALL,
+            IS_SYMBOL => p::SYMBOL,
+            NOT_SYMBOL => p::ALL & !p::SYMBOL,
             // `0`, `""`, `false`, `0n`, `null`, `undefined`.
             _ => p::NUM | p::STR | p::FALSE | p::BIGINT | p::NULL | p::UNDEF,
         }
@@ -249,6 +258,7 @@ pub mod guard {
         matches!(
             test,
             NOT_UNDEF | NOT_NULLISH | TRUTHY | NOT_STR | NOT_FALSE | NOT_TRUE | NOT_NULL
+                | NOT_SYMBOL
         )
     }
 }
@@ -1675,6 +1685,15 @@ pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "val
 pub const INSPECT_CUSTOM_METHOD: &str = "__perry_inspect_custom__";
 
 mod cons;
+/// Work waiting for a marker to stand for a value of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GuardWake {
+    Edge(NodeId, NodeId),
+    Rule(NodeId, Cons),
+}
+
+mod node_constraints;
+pub use node_constraints::NodeConstraints;
 pub use cons::*;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
@@ -1737,7 +1756,7 @@ pub struct Node {
     /// `syms` grew since the node was last popped.
     pub dsyms: bool,
     pub succ: Vec<NodeId>,
-    pub cons: Vec<Cons>,
+    pub cons: NodeConstraints,
     pub in_wl: bool,
     /// A delivery left out a marker that reads as ⊤ here (DECISIONS 42):
     /// this node no longer holds every value of its sources, so it never
@@ -2231,8 +2250,8 @@ pub struct Model {
     /// (`named_lengths`).
     pub name_of: FxHashMap<NodeId, NodeId>,
     /// DEADARM (`Gen::arm_live`): the `live` node of each `if` arm. Its
-    /// guards are control, not data: summary slices never take it in, and
-    /// a guard it holds or fills adds only `from -> dst` to a slice.
+    /// guards are control, not data: a guard it holds or fills adds only
+    /// its `dst` to a summary slice (`summary::build::slice`).
     pub arm_live: crate::pts::FxHashSet<NodeId>,
     /// Receiver nodes of the index stores' `Cons::LenIndex` rules.
     pub len_index_stores: crate::pts::FxHashSet<NodeId>,
@@ -3146,7 +3165,7 @@ pub struct Model {
     /// `what` and whether the birth is plain (`TmplKind::Arr::plain`): a
     /// plain birth never shares its template with a runtime-born one at the
     /// same site (REVIEW-p4l1 R1).
-    pub site_tmpls: FxHashMap<(CallId, &'static str, bool), Tok>,
+    pub site_tmpls: FxHashMap<(CallId, &'static str, bool, Option<(&'static str, usize)>), Tok>,
     /// Generation-time birth templates (literals, arrays, builtin objects)
     /// -> the function whose body makes them.
     pub tmpl_fn: FxHashMap<TmplId, FnIdx>,
@@ -3382,11 +3401,8 @@ pub struct Model {
     /// makes for every call of that root, and the node its callee
     /// constraint sits on (`Model::solver_call_keyed`).
     pub solver_keyed: FxHashMap<(CallId, u8, u32, u32, u32, u32), (CallId, Option<NodeId>)>,
-    /// (receiver, member, getter) → the one run of the member's declared
-    /// getter (`true`) or setter (`false`) on the receiver, which every load
-    /// or store of the key shares (`collections::getter_call`,
-    /// `collections::setter_call`).
-    pub recv_calls: FxHashMap<(Tok, Atom, bool), CallId>,
+    /// One call of each declared accessor on a receiver under a property key.
+    pub recv_calls: FxHashMap<(Tok, Atom, &'static str), CallId>,
     /// (chain root, code position, discriminator, argument count, spread
     /// count, `this` undefined) → the one call natives make there while
     /// they run under that root (`Model::chain_call`).
@@ -4153,7 +4169,7 @@ pub struct Model {
     /// Per beside argument marker: the guards (`from`, `dst`) it did not
     /// admit (a marker beside its values is no value, DECISIONS 74); their
     /// edges follow if it leaves (75).
-    pub beside_guard: FxHashMap<Tok, Vec<(NodeId, NodeId)>>,
+    pub beside_guard: FxHashMap<Tok, Vec<GuardWake>>,
     /// `PERRY_WPF_FILTER_CHECK=1` (diagnostic only, off by default): per
     /// output of a `Cons::FieldTruthy`, its hosts; a token reaching the
     /// output that no host holds at that moment is printed

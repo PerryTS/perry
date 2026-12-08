@@ -155,11 +155,18 @@ pub fn native_parent_ctor(m: &mut Model, tm: TmplId, call: CallId, inst: Tok) {
         .as_ref()
         .map(|(_, c)| c.clone())
         .unwrap_or_default();
-    native_parent_ctor_named(m, &name, call, inst)
+    let parent = native_parent_value(m, tm);
+    native_parent_ctor_named(m, &name, parent, call, inst)
 }
 
 /// `super(...)` into the realm constructor of native parent `name`.
-pub fn native_parent_ctor_named(m: &mut Model, name: &str, call: CallId, inst: Tok) {
+pub fn native_parent_ctor_named(m: &mut Model, name: &str, parent: Option<Tok>, call: CallId, inst: Tok) {
+    if let Some(TokKind::BuiltinFn(Native::Member { identity, .. })) = parent.map(|t| &m.toks[t as usize]) {
+        if let Some(body) = super::effects::declared_initializer(identity) {
+            super::effects::run_initializer(m, body, call, inst);
+            return;
+        }
+    }
     if !native_parent_summarized(name) {
         let r = m.reason(&format!("E21 native parent {name} without a summary"));
         m.mark_hard(inst, Hard::E21NativeParent, r);
@@ -2705,8 +2712,34 @@ pub(super) fn native_method(
         return;
     }
     let event_may_be_error = emit_event_may_be_error(m, call);
+    // A summarized parent still maintains its listener/call relations. Its
+    // declared member also performs the ordinary operations on the live receiver.
+    let mut declared_ran = false;
+    if let Some(proto) = merged_realm_proto(native) {
+        if let Some(identity) = proto.own.iter().find_map(|prop| match prop.value {
+            perry_hir::realm_manifest::RealmOwnValue::Reference(id) if !prop.symbol && prop.key == name => Some(id),
+            _ => None,
+        }) {
+            // A realm-born emitter (EE-BORN, `ee_born_member`) runs C5 below
+            // with its events steps, not the declaration.
+            if super::effects::declared_receiver_method(identity).is_some()
+                && super::ee_born_member(m, identity, origin).is_none()
+            {
+                let function = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                declared_ran = m.declared_proto_call(call, function, identity, Some(origin));
+            }
+        }
+    }
+    // Rule EE-DECLARED: where the member's declared effect ran on this
+    // receiver (`addListener` / `on` / `prependListener`: node's
+    // `_addListener`, node_stream_readwrite_tables.rs), that effect is the
+    // call's `_events` steps; EE-ADD (`program_events_add`), the same
+    // algorithm without the leak check's `m > 0` and `length > m` tests,
+    // does not run beside it. The listener cell (C5) is kept. Every other
+    // receiver and member keeps EE-ADD.
+    let events_map = !(declared_ran && ee_declared_on());
     if native == "EventEmitter"
-        && event_emitter_method(m, origin, ThisArg::Tok(origin), event_may_be_error, true, name, call)
+        && event_emitter_method(m, origin, ThisArg::Tok(origin), event_may_be_error, events_map, name, call)
     {
         return;
     }
@@ -3197,6 +3230,13 @@ pub(crate) fn emit_event_may_be_error(m: &Model, call: CallId) -> bool {
             .is_none_or(|(a, _)| m.atoms[*a as usize] == "error"),
         _ => true,
     }
+}
+
+/// Rule EE-DECLARED's switch: `PERRY_FACTS_EEDECLARED=0` runs EE-ADD
+/// beside a declared `_addListener` effect.
+fn ee_declared_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_EEDECLARED").as_deref() != Ok("0"))
 }
 
 /// C5: the runtime's EventEmitter contract (node_stream_event_emitter.rs)

@@ -2233,8 +2233,11 @@ impl Model {
             for (dst, out) in self.beside_arith.remove(&x).unwrap_or_default() {
                 self.add_prim(dst, out);
             }
-            for (from, dst) in self.beside_guard.remove(&x).unwrap_or_default() {
-                self.edge(from, dst);
+            for wake in self.beside_guard.remove(&x).unwrap_or_default() {
+                match wake {
+                    GuardWake::Edge(from, dst) => self.edge(from, dst),
+                    GuardWake::Rule(n, rule) => self.apply(n, &rule, &[x], 0),
+                }
             }
             st.extend(self.beside_up.remove(&x).unwrap_or_default());
             st.extend(self.marker_reach.get(&x).copied());

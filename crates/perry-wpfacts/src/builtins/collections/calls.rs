@@ -201,26 +201,13 @@ pub(super) fn recv_call(
     )
 }
 
-/// The one run of the declared getter of key `key` on receiver `t`
-/// (`effects::getter_load`): what a load of the key reads on `t` depends on
-/// `t` alone, so every load shares it, and a `fresh` result is born once
-/// per receiver. `true`: made now, the caller runs the declaration.
-pub(in crate::builtins) fn getter_call(m: &mut Model, t: Tok, key: Atom, result: bool) -> (CallId, bool) {
-    member_call(m, t, key, true, ThisArg::Tok(t), 0, result)
-}
-
-/// The call of the setter of `key` with receiver `t` and one argument.
-pub(in crate::builtins) fn setter_call(m: &mut Model, t: Tok, key: Atom, result: bool) -> (CallId, bool) {
-    member_call(m, t, key, false, ThisArg::Tok(t), 1, result)
-}
-
-#[track_caller]
-fn member_call(
+/// Share one call for each declared accessor, property and receiver. An
+/// inherited read can find different getters for the same property.
+pub(in crate::builtins) fn accessor_call(
     m: &mut Model,
     t: Tok,
     key: Atom,
-    get: bool,
-    this: ThisArg,
+    entry: &'static perry_hir::realm_manifest::RealmEntry,
     nargs: usize,
     result: bool,
 ) -> (CallId, bool) {
@@ -230,7 +217,7 @@ fn member_call(
         m.set_native_frame(n, home);
         n
     };
-    if let Some(&c) = m.recv_calls.get(&(t, key, get)) {
+    if let Some(&c) = m.recv_calls.get(&(t, key, entry.name)) {
         return (c, false);
     }
     let args = (0..nargs).map(|_| mk(m, "recv-call-arg")).collect();
@@ -248,7 +235,7 @@ fn member_call(
         ordered_spreads: Vec::new(),
         first_arg_fixed: false,
         spread_pos: None,
-        this,
+        this: ThisArg::Tok(t),
         args,
         spread: vec![],
         ret,
@@ -256,7 +243,7 @@ fn member_call(
         region: m.thrown,
         fwd_of: None,
     });
-    m.recv_calls.insert((t, key, get), call);
+    m.recv_calls.insert((t, key, entry.name), call);
     m.why_mint(call, Some(t), u32::MAX);
     (call, true)
 }

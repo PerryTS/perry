@@ -154,17 +154,10 @@ pub(crate) fn is_builtin_stream_method(value: f64, name: &str) -> bool {
         return false;
     }
     let info = unsafe { (*(raw as *const ClosureHeader)).info };
-    // The union of the readable, emitter and writable rows: every emitter row
-    // and the writable rows before `WRITABLE_OWN_ROWS` are readable rows
-    // (`stream_method_rows_cover_the_three_tables`), so 46 rows are compared,
-    // the identity first.
     super::readwrite::readable_methods()
         .into_iter()
-        .chain(
-            super::readwrite::writable_methods()
-                .into_iter()
-                .skip(WRITABLE_OWN_ROWS),
-        )
+        .chain(super::readwrite::emitter_methods())
+        .chain(super::readwrite::writable_methods().into_iter().skip(WRITABLE_OWN_ROWS))
         .any(|(key, intrinsic)| std::ptr::eq(intrinsic, info) && key == name)
 }
 
@@ -1349,6 +1342,7 @@ mod stream_method_rows_tests {
         use super::super::readwrite::{emitter_methods, readable_methods, writable_methods};
         let scanned: Vec<_> = readable_methods()
             .into_iter()
+            .chain(emitter_methods())
             .chain(
                 writable_methods()
                     .into_iter()

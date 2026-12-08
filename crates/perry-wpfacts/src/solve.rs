@@ -871,7 +871,21 @@ impl Model {
     /// Inside a clause of a switch on a parameter the rules it adds to `n`
     /// record the clause's reach mask (rule M1, `Model::cons_reach`).
     #[track_caller]
-    pub fn cons(&mut self, n: NodeId, mut c: Cons) {
+    pub fn cons(&mut self, n: NodeId, c: Cons) {
+        self.attach_constraint(n, c, None);
+    }
+
+    pub(crate) fn declared_arm(
+        &mut self, n: NodeId, kind: perry_hir::realm_manifest::RealmArmKind,
+        dst: NodeId, frame: builtins::DeclaredArm,
+    ) {
+        let index = self.nodes[n as usize].cons.len() as u32;
+        let rule = Cons::DeclaredArm { index, kind, dst };
+        self.attach_constraint(n, rule, Some(Box::new((rule, frame))));
+    }
+
+    #[track_caller]
+    fn attach_constraint(&mut self, n: NodeId, mut c: Cons, frame: Option<Box<(Cons, builtins::DeclaredArm)>>) {
         // THROW-EXTENT: a protocol call a native requests runs during that
         // native's call (`Model::extent_region`).
         if let Cons::Implicit { region, .. } = &mut c {
@@ -885,7 +899,7 @@ impl Model {
         };
         let len0 = self.nodes[n as usize].cons.len();
         self.charge_step(1);
-        self.cons_untagged(n, c);
+        self.cons_untagged(n, c, frame);
         if let Some(m) = tag {
             for i in len0..self.nodes[n as usize].cons.len() {
                 self.cons_reach.insert((n, i as u32), m);
@@ -894,7 +908,7 @@ impl Model {
     }
 
     #[track_caller]
-    fn cons_untagged(&mut self, n: NodeId, c: Cons) {
+    fn cons_untagged(&mut self, n: NodeId, c: Cons, frame: Option<Box<(Cons, builtins::DeclaredArm)>>) {
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Rule(n, c)) {
             return;
@@ -1006,7 +1020,7 @@ impl Model {
         if let Cons::HandRaise { region } = c {
             *self.hand_raise.entry((n, region)).or_default() += 1;
         }
-        self.nodes[n as usize].cons.push(c);
+        self.nodes[n as usize].cons.push(c, frame);
         let ci = self.nodes[n as usize].cons.len() as u32 - 1;
         if let Some(s) = self.stop_top.as_mut() {
             let p = s.cur_pos();
@@ -1372,7 +1386,7 @@ impl Model {
     /// the family read a receiver of the builtin's kind makes, which sees
     /// every write of a builtin prototype (`intrinsic_miss`).
     fn native_proto_alias(&mut self, c: &Cons, toks: Tokens<'_>) -> Option<Vec<Tok>> {
-        if matches!(c, Cons::Load { .. } | Cons::MCall { .. }) {
+        if matches!(c, Cons::DeclaredArm { .. } | Cons::SameObject { .. } | Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::ProxyArmTarget { .. } | Cons::Load { .. } | Cons::MCall { .. }) {
             return None;
         }
         let mut native = false;

@@ -50,7 +50,11 @@ pub fn emit(out: &Path) {
             } else {
                 format!("with_arguments(args, len, |args| {{ {constructor} }})")
             };
-            let invoke = if bucket == "worker_threads" {
+            // The initializer writes on the receiver of the call. The export's
+            // captured namespace is only the holder used for module dispatch.
+            let invoke = if (bucket, property) == ("events", "init") {
+                "crate::node_stream::event_emitter_init(_this.as_f64(), if len == 0 { f64::from_bits(crate::value::TAG_UNDEFINED) } else { *args })".to_string()
+            } else if bucket == "worker_threads" {
                 format!("super::worker_environment::dispatch(&_ctx, {module:?}, {property:?})")
             } else {
                 format!("super::super::native_module_dispatch::nm_dispatch_{bucket}(&_ctx, {module:?}, {property:?})")

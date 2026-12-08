@@ -1056,7 +1056,7 @@ impl Model {
                 continue;
             }
             self.nodes[n as usize].own_refuted = true;
-            let cs = self.nodes[n as usize].cons.clone();
+            let cs: Vec<_> = self.nodes[n as usize].cons.iter().copied().collect();
             for c in cs {
                 if self.sum_skip(n, &c) {
                     continue;

@@ -147,6 +147,7 @@ mod eeproto1;
 mod eefacts1;
 mod eefacts2;
 mod inherits1;
+mod proxy_receiver;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;

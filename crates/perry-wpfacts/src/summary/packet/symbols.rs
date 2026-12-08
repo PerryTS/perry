@@ -47,6 +47,11 @@ impl Model {
             Cons::IndexHoleIn { key } => format!("IndexHoleIn {key}"),
             Cons::IndexKept => format!("IndexKept"),
             Cons::Identity { route } => format!("Identity route={}", route.name()),
+            Cons::SameObject { left, right, dst, same_binding, primitives } => format!("SameObject {left} {right} {dst} {same_binding} {primitives}"),
+            Cons::GreaterThan { left, right, dst } => format!("GreaterThan {left} {right} {dst}"),
+            Cons::IntegerEqual { value, dst } => format!("IntegerEqual {value} {dst}"),
+            Cons::ProxyArmTarget { owner, index, proxy } => format!("ProxyArmTarget {owner} {index} {proxy}"),
+            Cons::DeclaredArm { index, kind, dst } => format!("DeclaredArm {index} {kind:?} {dst}"),
             Cons::Detached => format!("Detached"),
             Cons::HasProp { key, idx, dst } => {
                 format!("HasProp key={:?} idx={idx} dst={dst}", self.packet_key(key))
@@ -332,6 +337,9 @@ impl Model {
                 self.packet_key(key),
                 act
             ),
+            Cons::ReflectRecv { target, idx, dst, region } => {
+                format!("ReflectRecv target={target} idx={idx} dst={dst} region={region}")
+            }
             Cons::SuperFrom { recv, key, act } => format!(
                 "SuperFrom recv={:?} key={:?} act={:?}",
                 recv,

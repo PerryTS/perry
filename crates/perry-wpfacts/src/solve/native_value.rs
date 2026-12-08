@@ -150,6 +150,11 @@ impl Model {
             }
             return true;
         }
+        if builtins::declared_member_receiver(identity)
+            || builtins::declared_static_receiver(identity)
+        {
+            return self.declared_proto_call(call, t, identity, this_tok);
+        }
         if builtins::native_namespace_call(self, t, call, this_tok) {
             return true;
         }
@@ -313,7 +318,7 @@ impl Model {
     /// unknown code's object: the unknown callee's arm. With `this`
     /// undefined the receiver slot holds nothing (a receiver of another
     /// brand throws a realm TypeError before any of it: a superset).
-    fn declared_proto_call(
+    pub(crate) fn declared_proto_call(
         &mut self,
         call: CallId,
         t: Tok,
@@ -343,11 +348,21 @@ impl Model {
         if r == Some(TOP) {
             return false;
         }
+        // Rule EE-BORN: a realm-born emitter runs the C5 contract, not the
+        // declared steps on a program `_events` map (`builtins::ee_born_member`).
+        let born = r.and_then(|r| builtins::ee_born_member(self, identity, r));
         if self.bind_done.insert((call, t, r.unwrap_or(u32::MAX - 8))) {
             self.diagnostic_callee(call, t);
-            self.with_native(call, |m, call| match r {
-                Some(r) => builtins::run_native(m, e, r, call),
-                None => builtins::run_function(m, e, call),
+            self.with_native(call, |m, call| match (r, born) {
+                (Some(r), Some(name)) => builtins::ee_born_call(m, e, name, r, call),
+                // A module function that names `this` (`node:events.init`)
+                // runs per receiver: its stores on `this` are that
+                // receiver's (rule EE-STORE pairs the map it makes).
+                (Some(r), None) if builtins::declared_static_receiver(identity) => {
+                    builtins::run_receiver(m, e, r, call)
+                }
+                (Some(r), None) => builtins::run_native(m, e, r, call),
+                (None, _) => builtins::run_function(m, e, call),
             });
         }
         true
