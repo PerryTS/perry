@@ -1802,9 +1802,32 @@ function __classProto(className) {
 }
 function __classProtoBase(className) {
   const parent = classParentTable[className];
-  return parent && __hasOwn(classCtorSlotTable, parent)
-    ? __classProto(parent)
-    : __classFunctionParentProto(className);
+  if (parent && __hasOwn(classCtorSlotTable, parent)) return __classProto(parent);
+  const error = __builtinErrorParent(parent);
+  return error ? error.prototype : __classFunctionParentProto(className);
+}
+// The built-in Error constructors a user class can extend (BUILTIN_ERROR_PARENTS in
+// emit/expr/classes.rs). A subclass's prototype inherits the constructor's prototype,
+// its class value the constructor, and its instances are Error objects.
+const __builtinErrorParents = new Set([
+  'Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'EvalError', 'URIError',
+]);
+// The host constructor for `parent`, a class table entry, when it names one of them.
+function __builtinErrorParent(parent) {
+  return parent && !__hasOwn(classCtorSlotTable, parent) && __builtinErrorParents.has(parent)
+    ? globalThis[parent]
+    : undefined;
+}
+// The built-in Error at the end of `className`'s chain of user classes, or null; decided
+// once per class.
+function __classErrorBase(className) {
+  const t = __classTemplate(className);
+  if (t.errorBase === undefined) {
+    let c = className;
+    while (__hasOwn(classCtorSlotTable, classParentTable[c])) c = classParentTable[c];
+    t.errorBase = __builtinErrorParent(classParentTable[c]) || null;
+  }
+  return t.errorBase;
 }
 // A compiled accessor as a class definition defines it: a pair's second half joins the
 // first. Either table index is -1 for none.
@@ -1859,6 +1882,10 @@ function __classNoteCtorSlot(className, ctorIdx) {
 }
 function __classInstance(className, proto) {
   if (className.startsWith('__AnonShape_') || className.startsWith('__PerryDeclaredKeys')) return {};
+  // An Error subclass's instance is an Error object (`[[ErrorData]]`), so
+  // `Object.prototype.toString` tags it `Error` and `Error.isError` holds.
+  const error = __classErrorBase(className);
+  if (error) return Object.setPrototypeOf(Reflect.construct(error, []), proto || __classProto(className));
   return Object.create(proto || __classProto(className));
 }
 
@@ -1904,11 +1931,12 @@ function __linkClassParent(className, ctor) {
   if (parent) Object.setPrototypeOf(ctor, parent);
 }
 
-// The class value that stands for `parent`, a class table entry; undefined for a built-in.
+// The class value that stands for `parent`, a class table entry: a user class's, a
+// built-in Error's host constructor, undefined for any other built-in.
 function __classParentRef(parent) {
   return parent && __hasOwn(classCtorSlotTable, parent)
     ? __classRef(parent, classCtorSlotTable[parent])
-    : undefined;
+    : __builtinErrorParent(parent);
 }
 function __isComputedKeySlot(key) {
   return key.startsWith('__perry_computed_field_key_');
@@ -3259,11 +3287,13 @@ const __memDispatch = {
     if (!obj || typeof obj !== 'object') return 0;
     const target = String(classId);
     // A user-class instance (see __classInstance): its chain is the class table,
-    // and as a plain object it is also an instance of Object.
+    // and as a plain object it is also an instance of Object. An Error subclass's
+    // instance is also one of every built-in Error its prototype inherits from.
     if (__classOf(obj)) {
       let cls = __instanceClassOf(obj);
       while (cls) { if (cls === target) return 1; cls = classParentTable[cls] || null; }
-      return target === 'Object' ? 1 : 0;
+      const error = __builtinErrorParent(target);
+      return target === 'Object' || (error && obj instanceof error) ? 1 : 0;
     }
     // A host object (Error, Array, Map, ...): ask the host constructor of that name.
     const ctor = globalThis[target];
@@ -3463,13 +3493,14 @@ const __memDispatch = {
     __invokeConstructor(impl, caps.length, __jsValueToBits(self), ...[...args, ...caps].map(__jsValueToBits));
     return undefined;
   },
-  // `super(msg)` in a class extending a built-in Error: the instance is a plain
-  // object (see __classInstance), so it takes the message the Error constructor would
-  // give it, non-enumerable as on a real Error. Returns the instance.
+  // `super(msg)` in a class extending a built-in Error: the instance was made with no
+  // arguments (see __classInstance), so it takes the message the Error constructor would
+  // give it, non-enumerable as on a real Error; with no message it has no own `message`
+  // and reads `Error.prototype.message`. Returns the instance.
   error_super_init: (obj, msg) => {
-    if (!obj || typeof obj !== 'object') return obj;
+    if (!obj || typeof obj !== 'object' || msg === undefined) return obj;
     Object.defineProperty(obj, 'message', {
-      value: msg === undefined ? '' : String(msg), writable: true, configurable: true, enumerable: false,
+      value: String(msg), writable: true, configurable: true, enumerable: false,
     });
     return obj;
   },
