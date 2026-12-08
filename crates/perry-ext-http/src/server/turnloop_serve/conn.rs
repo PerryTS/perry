@@ -706,6 +706,20 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
 }
 
 fn has_upgrade_listener(server_handle: i64) -> bool {
+    // A server built on its JavaScript receiver keeps its listeners on that
+    // receiver's EventEmitter, not in the native lists; `fire_upgrade_listeners`
+    // emits there too.
+    if crate::server::server::object::state(server_handle).is_some() {
+        let scope = TransientRootScope::enter();
+        let server = scope.root_nanbox(crate::server::server::object::value(server_handle));
+        let event = perry_ffi::alloc_string("upgrade");
+        let event = f64::from_bits(JsValue::from_string_ptr(event.as_raw()).bits());
+        let count = unsafe { perry_ffi::runtime_call(server.get(), b"listenerCount", &[event]) };
+        unsafe extern "C" {
+            fn js_is_truthy(v: f64) -> i32;
+        }
+        return unsafe { js_is_truthy(count) != 0 };
+    }
     with_base_server(server_handle, |server| {
         server
             .listeners
@@ -1609,14 +1623,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     };
     let roots = TransientRootScope::enter();
     let server = roots.root_nanbox(crate::server::server::object::value(server_handle));
-    let has_listener = with_base_server(server_handle, |server| {
-        server
-            .listeners
-            .get("upgrade")
-            .is_some_and(|l| !l.is_empty())
-    })
-    .unwrap_or(false);
-    if !has_listener {
+    if !has_upgrade_listener(server_handle) {
         // Node destroys a connection whose upgrade nobody claimed.
         destroy_connection(id);
         return;
