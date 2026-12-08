@@ -752,6 +752,7 @@ fn generate<'a>(
     // interpreted at no site: from the start. Per unit another unit's solve
     // can be any of those, so the link decision stands for it.
     g.m.interp_linked = cfg.dynamic_code.is_some() || cfg.dynamic_code_reach.globals;
+    g.m.dyn_src = dyn_src_on() && cfg.sabotage.as_deref() != Some("dynsrc");
     if cfg.data_url_import || (cfg.unit && cfg.dynamic_code.is_some()) {
         g.m.interp_linked = true;
     }
@@ -1816,6 +1817,12 @@ pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Opti
         _ => fi.name.clone(),
     };
     (name, closed)
+}
+
+/// Rule DYN-SRC is on unless `PERRY_FACTS_DYNSRC=0` (its A/B arm).
+fn dyn_src_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_DYNSRC").map_or(true, |v| v != "0"))
 }
 
 /// Rule THROW-EXTENT is on unless `PERRY_FACTS_THROWEXT=0` (its A/B arm).
