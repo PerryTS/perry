@@ -666,6 +666,10 @@ fn detect_optional_feature_usage_with_capabilities(
         computed.opaque_members
     );
     ctx.uses_regex_unicode |= unicode_producer;
+    // A route that may hand a pattern to the compiler needs the engine too:
+    // `String.prototype.match` read through a run-time key, `.call` on it or
+    // `super.match` leaves no regex token for the gate below (#16108).
+    ctx.uses_regex |= unicode_producer;
     ctx.uses_temporal |= global_object::may_escape(hir_module);
     ctx.uses_diagnostics |= global_object::may_escape(hir_module);
     ctx.uses_typedarray |= global_object::may_escape(hir_module)

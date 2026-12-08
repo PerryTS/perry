@@ -21,6 +21,13 @@ fn unrelated_class_methods_do_not_select_regex() {
 #[test]
 fn regex_operations_and_unproven_receivers_keep_the_engine() {
     for source in [
+        r#"const k = ['ma', 'tch'].join(''); const f = (String.prototype as any)[k]; console.log(f.call('xa', 'a'));"#,
+        r#"const f = (String.prototype as any)[process.argv[2]]; console.log(f.call('xa', 'a'));"#,
+        r#"const f = String.prototype.search; console.log(f.call('xa', 'a'));"#,
+        r#"console.log(['p'].map(String.prototype.match as any, 'zaz'));"#,
+        r#"class Text extends String { find(p: any) { return super.match(p); } } console.log(new Text('xa').find('a'));"#,
+        r#"class Text extends String { find() { return super.search('a'); } } console.log(new Text('xa').find());"#,
+        r#"class Text extends String { find() { return [...super.matchAll('a')]; } } console.log(new Text('xa').find());"#,
         r#"console.log('abc'.search('b'));"#,
         r#"console.log('abc'.match('b'));"#,
         r#"console.log([... 'abc'.matchAll('b')].length);"#,

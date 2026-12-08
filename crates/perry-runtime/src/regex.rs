@@ -168,23 +168,30 @@ pub use replace_fn::{
 #[cfg(feature = "regex-engine")]
 pub use string_compat::*;
 // Engine-disabled builds still carry the String.prototype builtin entries
-// (`object::builtin_proto_entries`) that name these boxed bodies. A program
-// that uses regex forces the engine on, so they are unreachable there; they
-// answer as the engine-off `native_call_method` arms do: no match.
+// (`object::builtin_proto_entries`) that name these boxed bodies. The compiler
+// links the engine for every program it can prove reaches a pattern; a route
+// it misses aborts here instead of answering "no match" (#16108).
+#[cfg(not(feature = "regex-engine"))]
+#[cold]
+pub(crate) fn engine_absent(method: &str) -> ! {
+    panic!(
+        "String.prototype.{method} needs the regex engine, which this program was compiled without"
+    )
+}
 #[cfg(not(feature = "regex-engine"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_match_js(_receiver: f64, _pattern: f64) -> f64 {
-    f64::from_bits(crate::value::JSValue::null().bits())
+    engine_absent("match")
 }
 #[cfg(not(feature = "regex-engine"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_match_all_js(_receiver: f64, _pattern: f64) -> f64 {
-    f64::from_bits(crate::value::JSValue::null().bits())
+    engine_absent("matchAll")
 }
 #[cfg(not(feature = "regex-engine"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_search_js(_receiver: f64, _pattern: f64) -> f64 {
-    -1.0
+    engine_absent("search")
 }
 // The result-use transform also admits ordinary objects named `exec`.
 // With the engine absent no branded receiver can exist: preserve their exact
