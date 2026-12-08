@@ -398,10 +398,16 @@ struct InCycle {
     promoted_kept: bool,
     /// After the full and one more minor, the survivor child `y` is intact.
     survivor_kept: bool,
+    /// The dead young-large `d` born in the cycle is gone after the minor.
+    dead_large_freed: bool,
 }
 
 #[derive(Clone, Copy, Default)]
 struct InCycleSabotage {
+    /// `c` (and a dead young-large `d`) are born while the full marks, so the
+    /// full never marked them: only the minor's own judgement and
+    /// R-ENTER-OLD-LIVE stand between them and the full's sweep.
+    born_in_cycle: bool,
     enter_old: bool,
     lift: bool,
     recolour: bool,
@@ -422,6 +428,14 @@ unsafe fn object_holds_number(addr: usize) -> bool {
 /// (a young-large extent that survives turns old) and `w`. Nothing the full
 /// traces names `c` or `w'` afterwards (`p` is black), so only R-ENTER-OLD-LIVE
 /// keeps them through the full's sweep.
+///
+/// `born_in_cycle: false`: `c` exists at the snapshot, so the minor that opens
+/// the full judges it (R-OPEN-JUDGED) and it is already old and marked when the
+/// in-cycle minor runs; the full traces it. `born_in_cycle: true`: `c` and a
+/// dead young-large `d` are born while the full marks (coloured, below TAMS),
+/// so the full never marks them and each P2 rule is load-bearing: the lift (the
+/// minor frees `d`), R-ENTER-OLD-LIVE (`c` turned old untraced) and the
+/// recolour (`w'` is named only by the untraced `c`). The twins use it.
 fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
     std::thread::spawn(move || unsafe {
         let _copying = CopyingNurseryTestGuard::new(1);
@@ -434,17 +448,28 @@ fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
         let (x, _) = alloc_old_test_object(0);
         let (q, _) = alloc_old_test_object(0);
         let (p, p_fields) = alloc_old_test_object(2);
-        let c = young_large_array();
+        let c_early = (!sabotage.born_in_cycle).then(|| young_large_array());
         let (y, y_fields) = alloc_nursery_test_object(1);
         y_fields.write(NUMBER);
         let (w, w_fields) = alloc_nursery_test_object(1);
         w_fields.write(NUMBER);
         (*header_from_user_ptr(w as *const u8)).gc_flags |= GC_FLAG_TENURED;
-        crate::array::js_array_set_f64_extend(c, 0, f64::from_bits(ptr_bits(x as usize)));
-        crate::array::js_array_set_f64_extend(c, 1, f64::from_bits(ptr_bits(y as usize)));
-        crate::array::js_array_set_f64_extend(c, 2, f64::from_bits(ptr_bits(w as usize)));
-        js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, ptr_bits(c as usize));
-        p_fields.write(ptr_bits(c as usize));
+        let fill = |c: *mut crate::array::ArrayHeader| {
+            crate::array::js_array_set_f64_extend(c, 0, f64::from_bits(ptr_bits(x as usize)));
+            crate::array::js_array_set_f64_extend(c, 1, f64::from_bits(ptr_bits(y as usize)));
+            crate::array::js_array_set_f64_extend(c, 2, f64::from_bits(ptr_bits(w as usize)));
+            js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, ptr_bits(c as usize));
+            p_fields.write(ptr_bits(c as usize));
+        };
+        match c_early {
+            Some(c) => fill(c),
+            None => {
+                // `x` is reachable at the snapshot through `p`; the mutator
+                // moves it into `c` later (the overwrite is logged).
+                js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, ptr_bits(x as usize));
+                p_fields.write(ptr_bits(x as usize));
+            }
+        }
         js_write_barrier_slot(ptr_bits(p as usize), p_fields.add(1) as u64, ptr_bits(q as usize));
         p_fields.add(1).write(ptr_bits(q as usize));
         let p_root = Box::into_raw(Box::new(ptr_bits(p as usize)));
@@ -459,6 +484,16 @@ fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
         }
         assert!(is_marked(q as usize), "premise: `p` is traced");
         assert!(satb_marking(), "premise: the full still marks");
+        let (c, d) = match c_early {
+            Some(c) => (c, None),
+            None => {
+                // Born while the full marks: coloured below its block's TAMS.
+                let c = young_large_array();
+                fill(c);
+                let d = young_large_array();
+                (c, Some(d))
+            }
+        };
 
         let before = minors_in_cycle();
         let mic = &super::super::minor_in_cycle::ENTER_OLD_SABOTAGED;
@@ -483,6 +518,7 @@ fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
             && w2 != w as usize
             && object_holds_number(y2)
             && object_holds_number(w2);
+        let dead_large_freed = d.is_some_and(|d| !heap_objects().contains(&(d as usize)));
         if !children_forwarded {
             // Lift twin: the slots name reset from-space; cut them raw.
             crate::array::js_array_set_f64_extend(c, 1, f64::from_bits(NUMBER));
@@ -522,6 +558,7 @@ fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
             children_forwarded,
             promoted_kept,
             survivor_kept,
+            dead_large_freed,
         }
     })
     .join()
@@ -539,33 +576,54 @@ fn a_minor_inside_an_open_full_runs_beside_it_and_keeps_what_turned_old() {
 }
 
 #[test]
+fn a_container_born_in_the_open_full_is_judged_by_the_minor_and_kept_once_old() {
+    let r = minor_inside_open_full(InCycleSabotage { born_in_cycle: true, ..Default::default() });
+    assert!(r.ran_in_cycle && r.not_drained && r.children_forwarded, "{r:?}");
+    assert!(r.dead_large_freed, "the minor frees the dead container born in the cycle: {r:?}");
+    assert!(r.container_kept && r.x_kept && r.x_in_container, "{r:?}");
+    assert!(r.promoted_kept && r.survivor_kept, "{r:?}");
+}
+
+#[test]
 fn sabotaged_block_turned_old_without_tams_is_swept_by_the_full() {
-    let r = minor_inside_open_full(InCycleSabotage { enter_old: true, ..Default::default() });
+    let r = minor_inside_open_full(InCycleSabotage {
+        born_in_cycle: true,
+        enter_old: true,
+        ..Default::default()
+    });
     assert!(r.ran_in_cycle && r.children_forwarded, "premise: {r:?}");
     assert!(
         !r.container_kept,
-        "without TAMS the container that turned old is unmarked and swept: the fixture must bite"
+        "without TAMS the container that turned old is unmarked and swept: the fixture must bite: {r:?}"
     );
 }
 
 #[test]
 fn sabotaged_promoted_copy_without_colour_is_swept_by_the_full() {
-    let r = minor_inside_open_full(InCycleSabotage { recolour: true, ..Default::default() });
+    let r = minor_inside_open_full(InCycleSabotage {
+        born_in_cycle: true,
+        recolour: true,
+        ..Default::default()
+    });
     assert!(r.ran_in_cycle && r.children_forwarded && r.container_kept, "premise: {r:?}");
     assert!(
         !r.promoted_kept,
-        "without its birth colour the promoted copy is swept: the fixture must bite"
+        "without its birth colour the promoted copy is swept: the fixture must bite: {r:?}"
     );
 }
 
 #[test]
 fn sabotaged_young_space_not_lifted_leaves_the_container_unscanned() {
-    let r = minor_inside_open_full(InCycleSabotage { lift: true, ..Default::default() });
+    let r = minor_inside_open_full(InCycleSabotage {
+        born_in_cycle: true,
+        lift: true,
+        ..Default::default()
+    });
     assert!(r.ran_in_cycle, "premise: {r:?}");
     assert!(
         !r.children_forwarded,
         "judged through the full's young TAMS the container reads marked and is never \
-         scanned: the fixture must bite"
+         scanned: the fixture must bite: {r:?}"
     );
 }
 
