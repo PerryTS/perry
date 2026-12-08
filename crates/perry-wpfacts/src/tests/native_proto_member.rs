@@ -151,8 +151,9 @@ fn an_added_key_stays_unknown() {
     assert!(!proven(&v), "{v:?}");
 }
 
-/// node: prints `1`. `Map.prototype.get` called on an array throws: no model
-/// of it runs on the array, which escapes as before.
+/// node: prints `1`. `Map.prototype.get` called on an array throws
+/// (24.1.3.6 RequireInternalSlot [[MapData]]): the call runs nothing on the
+/// array and hands it to no one, so `g(arr[0])` is proven (TESTRULE1 B4).
 #[test]
 fn a_member_of_another_family_stays_unknown() {
     let v = sv(r#"
@@ -160,7 +161,7 @@ fn a_member_of_another_family_stays_unknown() {
         try { Map.prototype.get.call(arr, 0); } catch (e) {}
         console.log(g(arr[0]));
     "#);
-    assert!(!proven(&v), "{v:?}");
+    assert!(proven(&v), "{v:?}");
 }
 
 /// node: prints `1`. A plain array-like receiver of `slice`: the
