@@ -651,6 +651,7 @@ impl ArenaBlock {
         self.data = std::ptr::null_mut();
         self.size = 0;
         self.bump_end = 0;
+        self.idle_pages_discarded = false;
     }
 
     /// The refusal branch of [`Self::alloc`]: a request past the bump bound
