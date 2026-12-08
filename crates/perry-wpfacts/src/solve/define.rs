@@ -637,8 +637,12 @@ impl Model {
 
     /// What a call of `get` with `this` = the objects of node `this` returns
     /// (a [[Get]] of an accessor, ECMA-262 10.1.8.1 OrdinaryGet step 7)
-    /// flows into `ret`: a call site of its own.
-    pub(crate) fn getter_ret(&mut self, get: NodeId, this: NodeId, ret: NodeId) {
+    /// flows into `ret`: a call site of its own, whose callee node `callee`
+    /// takes `get` once `this` holds an object. The Get that runs the getter
+    /// has a receiver (OrdinaryGet step 7: Call(getter, Receiver)): a getter
+    /// no Get reaches never runs, nor do its effects.
+    pub(crate) fn getter_ret(&mut self, get: NodeId, this: NodeId, ret: NodeId, callee: NodeId) {
+        self.cons(this, Cons::Guard { test: crate::model::guard::TRUTHY, from: get, dst: callee });
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             ordered_spreads: Vec::new(),
@@ -653,7 +657,7 @@ impl Model {
             fwd_of: None,
         });
         self.why_mint(call, None, u32::MAX);
-        self.cons(get, Cons::Call { call });
+        self.cons(callee, Cons::Call { call });
     }
 
     /// A computed-key define `d` taken onto the global object `g`: its

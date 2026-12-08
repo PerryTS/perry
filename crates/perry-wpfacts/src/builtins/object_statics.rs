@@ -123,7 +123,9 @@ pub(crate) fn define_all(
     let this = m.node_l("defineProperties own getter this");
     m.own(this);
     if u8own_rule() {
-        m.getter_ret(dget, this, got);
+        let callee = m.node_l("defineProperties own getter callee");
+        m.own(callee);
+        m.getter_ret(dget, this, got, callee);
     }
     m.cons(
         pn,
@@ -349,7 +351,8 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
         let got = node(m, call, "b-desc-get-value");
         let this = node(m, call, "b-desc-get-this");
         m.edge(value, got);
-        m.getter_ret(get, this, got);
+        let callee = node(m, call, "b-desc-get-callee");
+        m.getter_ret(get, this, got, callee);
         m.cons(o, Cons::OwnComputedKey { key: k, val: got, this });
     }
 }

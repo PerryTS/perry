@@ -96,7 +96,8 @@ impl<'a> Gen<'a> {
                     true => {
                         let ret = self.tmp("define-getter-ret");
                         let this = self.tmp("define-getter-this");
-                        self.m.getter_ret(get, this, ret);
+                        let callee = self.tmp("define-getter-callee");
+                        self.m.getter_ret(get, this, ret, callee);
                         (ret, this)
                     }
                 };
