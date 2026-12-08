@@ -1190,7 +1190,8 @@ impl<'a> Gen<'a> {
                 if name == "js_object_literal_set_computed" {
                     if let Some(k) = arg(1) {
                         let k = self.prop_key_of.get(&k).copied().unwrap_or(k);
-                        self.m.cons(o, Cons::OwnComputedKey { key: k, val: v });
+                        let this = crate::model::NO_NODE;
+                        self.m.cons(o, Cons::OwnComputedKey { key: k, val: v, this });
                     }
                 }
                 // Method closures see the object as `this`.

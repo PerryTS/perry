@@ -903,6 +903,20 @@ impl DefineAny {
     }
 }
 
+/// U8: the own computed keys of one object that may be `"__proto__"`
+/// (`Model::own_computed`). For U8 such a key is one key, whatever its
+/// key node: a copy Sets or defines `"__proto__"` with its values.
+#[derive(Clone, Debug, Default)]
+pub struct OwnKeys {
+    /// The node of what a Get of such a key returns: every value it was
+    /// defined or copied with (one node per object, whatever the number of
+    /// keys and values).
+    pub proto: Option<NodeId>,
+    /// The receiver nodes of such keys' getters (`Cons::OwnComputedKey`): a
+    /// copy of the object Gets its keys, so each takes the object.
+    pub getters: crate::pts::FxHashSet<NodeId>,
+}
+
 /// Rule U8-OWN: one copy of an object's own computed keys
 /// (`Model::own_copy_into`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -912,8 +926,9 @@ pub enum OwnCopy {
     /// A `defineProperties` / `Object.create` props object defining onto
     /// the objects of node `o` (ObjectDefineProperties, 20.1.2.3.1): each own
     /// value is the descriptor of its key; a Get of the key returns `got`
-    /// (the descriptors' values, and what their getters `get` return).
-    Define { o: NodeId, got: NodeId, get: NodeId },
+    /// (the descriptors' values, and what their getters return called with
+    /// `this` = the objects of node `this`).
+    Define { o: NodeId, got: NodeId, this: NodeId },
 }
 
 #[derive(Clone, Debug)]
@@ -3927,13 +3942,10 @@ pub struct Model {
     /// SKINROOT12: (same-key copy site, receiver) pairs whose copy store
     /// may name `__proto__` (`StoreSite::proto_of`).
     pub proto_copy_hit: crate::pts::FxHashSet<(SiteId, Tok)>,
-    /// U8: the computed own keys (key node, value node) of each object
-    /// (`Cons::OwnComputedKey`), and the `Object.assign` copies (target,
-    /// site) each object is a source of; a key node's relinks done
-    /// (`Cons::ProtoKeySet`). Sets: each half tests a new pair on every
-    /// arrival (a spread is applied once per arriving target token), so the
-    /// test is O(1); the cross-product walks iterate them sorted.
-    pub own_computed: FxHashMap<Tok, crate::pts::FxHashSet<(NodeId, NodeId)>>,
+    /// U8: the own computed keys of each object that may be `"__proto__"`
+    /// (`Cons::OwnComputedKey`, `Cons::OwnProtoKey`), and the
+    /// `Object.assign` copies (target, site) each object is a source of.
+    pub own_computed: FxHashMap<Tok, OwnKeys>,
     pub assign_into: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, SiteId)>>,
     /// Rule U8-OWN: the copies that carry each object's own computed keys
     /// to another object (`OwnCopy`): a spread / rest copy
@@ -3950,7 +3962,6 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,
-    pub proto_key_set: crate::pts::FxHashSet<(NodeId, NodeId, Tok, SiteId)>,
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
     pub proto_copy_wait: crate::pts::FxHashMap<(SiteId, Tok), Vec<(NodeId, SiteId)>>,

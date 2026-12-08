@@ -118,6 +118,13 @@ pub(crate) fn define_all(
     let got = m.node_l("defineProperties own value");
     m.own(got);
     m.edge(value, got);
+    // An accessor descriptor's getter runs when a copy of `on` Gets the key,
+    // with `this` = the copied object (`Cons::OwnComputedKey`).
+    let this = m.node_l("defineProperties own getter this");
+    m.own(this);
+    if u8own_rule() {
+        m.getter_ret(dget, this, got);
+    }
     m.cons(
         pn,
         Cons::DefineAll {
@@ -127,7 +134,7 @@ pub(crate) fn define_all(
             site,
             reason,
             got,
-            get: dget,
+            this,
         },
     );
 }
@@ -183,7 +190,14 @@ pub(crate) fn from_entries(m: &mut Model, it: NodeId, inner: NodeId, t: Tok) {
     super::collections::to_prim(m, k, "fromEntries key ToPropertyKey");
     let o = m.node_l("fromEntries object");
     m.add_tok(o, t);
-    m.cons(o, Cons::OwnComputedKey { key: k, val: inner });
+    m.cons(
+        o,
+        Cons::OwnComputedKey {
+            key: k,
+            val: inner,
+            this: NO_NODE,
+        },
+    );
 }
 
 /// `groupBy`: the key `k` the callback returned (ToPropertyKey) and the
@@ -333,9 +347,10 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
     // what its getter returns (10.1.8.1).
     if u8own_rule() {
         let got = node(m, call, "b-desc-get-value");
+        let this = node(m, call, "b-desc-get-this");
         m.edge(value, got);
-        m.getter_ret(get, o, got);
-        m.cons(o, Cons::OwnComputedKey { key: k, val: got });
+        m.getter_ret(get, this, got);
+        m.cons(o, Cons::OwnComputedKey { key: k, val: got, this });
     }
 }
 

@@ -333,7 +333,7 @@ impl Model {
                 site,
                 reason,
                 got,
-                get,
+                this,
             } => {
                 // A string's own values are its characters.
                 if prim & prim::STR != 0 {
@@ -341,7 +341,7 @@ impl Model {
                     self.define_any_on(o, descs, value, site, reason);
                 }
                 for &t in toks {
-                    self.define_all(t, o, descs, value, site, reason, [got, get]);
+                    self.define_all(t, o, descs, value, site, reason, [got, this]);
                 }
             }
             Cons::DefineDesc {

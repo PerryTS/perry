@@ -210,7 +210,7 @@ pub fn map_cons(
             site,
             reason,
             got,
-            get,
+            this,
         } => DefineAll {
             o: n(o),
             descs: n(descs),
@@ -218,7 +218,7 @@ pub fn map_cons(
             site,
             reason,
             got: n(got),
-            get: n(get),
+            this: n(this),
         },
         DefineDesc {
             o,
@@ -701,14 +701,15 @@ pub fn map_cons(
             site,
             from: if from == NO_NODE { NO_NODE } else { n(from) },
         },
-        OwnComputedKey { key, val } => OwnComputedKey {
-            key: n(key),
+        OwnComputedKey { key, val, this } => OwnComputedKey {
+            key: if key == NO_NODE { NO_NODE } else { n(key) },
             val: n(val),
+            this: if this == NO_NODE { NO_NODE } else { n(this) },
         },
-        ProtoKeySet { target, val, site } => ProtoKeySet {
-            target,
+        OwnProtoKey { obj, val, this } => OwnProtoKey {
+            obj,
             val: n(val),
-            site,
+            this: if this == NO_NODE { NO_NODE } else { n(this) },
         },
         ThisInst { call, ft } => ThisInst { call: k(call), ft },
         NativeThis { call, f } => NativeThis { call: k(call), f },

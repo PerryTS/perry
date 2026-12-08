@@ -676,10 +676,12 @@ impl Model {
                 self.packet_token(site, packet),
                 self.packet_token(arr, packet)
             ),
-            Cons::OwnComputedKey { key, val } => format!("OwnComputedKey key={key:?} val={val:?}"),
-            Cons::ProtoKeySet { target, val, site } => format!(
-                "ProtoKeySet target={:?} val={val:?} site={site:?}",
-                self.packet_token(target, packet)
+            Cons::OwnComputedKey { key, val, this } => {
+                format!("OwnComputedKey key={key:?} val={val:?} this={this:?}")
+            }
+            Cons::OwnProtoKey { obj, val, this } => format!(
+                "OwnProtoKey obj={:?} val={val:?} this={this:?}",
+                self.packet_token(obj, packet)
             ),
             Cons::SpreadFrom { src, site, .. } => format!(
                 "SpreadFrom src={:?} site={:?}",
