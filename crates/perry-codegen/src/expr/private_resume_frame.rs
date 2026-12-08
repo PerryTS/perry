@@ -478,11 +478,7 @@ pub(super) fn store_slot(
     index: u32,
     value: &str,
     pointer_free: bool,
-    string_alias: bool,
 ) -> Result<()> {
-    if string_alias && !pointer_free {
-        super::helpers::emit_string_addref_if_heap_string(ctx, value);
-    }
     let owner = current_closure_ptr_value(ctx, "private frame slot store")?;
     let index = slot_index(ctx, index);
     let offset = slot_offset(ctx, &index);

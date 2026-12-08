@@ -9,8 +9,7 @@ use super::let_stmt_facts::{
 use super::unused_expr::lower_unused_expr;
 use super::*;
 use crate::expr::{
-    box_i1_for_compat_shadow, emit_root_nanbox_store_for_expr,
-    expr_produces_non_pointer_bits_by_construction, lower_expr_value,
+    box_i1_for_compat_shadow, emit_root_nanbox_store_for_expr, lower_expr_value,
     lower_expr_with_expected_type, unbox_str_handle,
 };
 use crate::native_value::{
@@ -843,20 +842,6 @@ pub(crate) fn lower_let(
                 // stored here, and no HIR local names it.
                 let elem_slot = slots[i].clone();
                 crate::expr::root_scalar_replaced_slot(ctx, &elem_slot, elem);
-                // A uniquely-owned string captured into this scalar-replaced
-                // array slot aliases its heap buffer; demote it to shared so a
-                // later in-place `+=` on the source local doesn't mutate the
-                // stored element. Only a `LocalGet` can be `+=`'d in place after
-                // the store; gate on "value may be a heap pointer" (not an exact
-                // `string` type) so `any`-typed and union locals are covered too.
-                // The runtime helper is tag-checked (a no-op for SSO / non-string),
-                // and proven-numeric locals are skipped to avoid the call. Mirrors
-                // the object scalar-field demote and the runtime array-store demotes.
-                let needs_string_demote = matches!(elem, perry_hir::Expr::LocalGet(_))
-                    && !expr_produces_non_pointer_bits_by_construction(ctx, elem);
-                if needs_string_demote {
-                    crate::expr::emit_string_addref_if_heap_string(ctx, &v);
-                }
                 let lowered = LoweredValue {
                     semantic: SemanticKind::JsValue,
                     rep: NativeRep::JsValue,
@@ -931,11 +916,6 @@ pub(crate) fn lower_let(
                 })?;
                 if let Some(slot) = field_slots.get(key).cloned() {
                     ctx.block().store(DOUBLE, &v, &slot);
-                    // The field slot is a second holder of a string value:
-                    // end its sole-owner state.
-                    if crate::expr::store_may_alias_local_string(ctx, value_expr) {
-                        crate::expr::emit_string_addref_if_heap_string(ctx, &v);
-                    }
                     // #6968: the field alloca is this heap value's only
                     // reference — there is no object for #6951/#6972's
                     // handle rooting to cover — so bind it as a precise root.
@@ -1633,30 +1613,6 @@ pub(crate) fn lower_let(
                 } else {
                     ctx.i1_local_slots.remove(&id);
                     let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
-                    // String aliasing fix: `let y = x` (init is `LocalGet`)
-                    // may share the same heap
-                    // pointer between `y` and `x`. A later
-                    // `x = x + suffix` would otherwise see refcount==1
-                    // and mutate the string in-place via
-                    // `js_string_append`'s fast path, also corrupting
-                    // `y`. Mark the underlying string as shared so the
-                    // next append allocates fresh. Pre-fix this didn't
-                    // surface in practice; the v0.5.667 finally-inline
-                    // pass (issue #536) introduced exactly this aliasing
-                    // shape via its `let __finally_ret_<id> = X` hoist
-                    // and `test_edge_error_handling`'s `finallyReturn`
-                    // started returning `start-try-finally` instead of
-                    // `start-try`.
-                    // The tag-checking helper is intentionally unconditional
-                    // for a local source. A declared numeric/object type can
-                    // still hold a string at runtime, and the old type gate
-                    // then left this alias invisible to self-append (#7846).
-                    if matches!(init_expr, perry_hir::Expr::LocalGet(_))
-                        && !const_array_walk::holds_no_string(ctx, id, &v)
-                        && !crate::expr::literal_strings::alias(ctx, id, init_expr, &v)
-                    {
-                        crate::expr::emit_string_addref_if_heap_string(ctx, &v);
-                    }
                     let v = crate::codegen::facts_number_locals::accept_let_value(
                         ctx, id, init_expr, v,
                     );
@@ -1666,26 +1622,6 @@ pub(crate) fn lower_let(
             } else {
                 ctx.i1_local_slots.remove(&id);
                 let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
-                // String aliasing fix: `let y = x` (init is `LocalGet`) may
-                // share the same heap
-                // pointer between `y` and `x`. A later
-                // `x = x + suffix` would otherwise see refcount==1
-                // and mutate the string in-place via
-                // `js_string_append`'s fast path, also corrupting
-                // `y`. Mark the underlying string as shared so the
-                // next append allocates fresh. Pre-fix this didn't
-                // surface in practice; the v0.5.667 finally-inline
-                // pass (issue #536) introduced exactly this aliasing
-                // shape via its `let __finally_ret_<id> = X` hoist
-                // and `test_edge_error_handling`'s `finallyReturn`
-                // started returning `start-try-finally` instead of
-                // `start-try`.
-                if matches!(init_expr, perry_hir::Expr::LocalGet(_))
-                    && !const_array_walk::holds_no_string(ctx, id, &v)
-                    && !crate::expr::literal_strings::alias(ctx, id, init_expr, &v)
-                {
-                    crate::expr::emit_string_addref_if_heap_string(ctx, &v);
-                }
                 let v =
                     crate::codegen::facts_number_locals::accept_let_value(ctx, id, init_expr, v);
                 ctx.block().store(DOUBLE, &v, &slot);

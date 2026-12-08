@@ -88,6 +88,19 @@ const fn image_bytes<const N: usize>(bytes: &[u8]) -> ImageString<N> {
 // Atom, hash, attribute byte, storage slot (`None`: the key's position).
 pub(crate) type LayoutAtom = (*const StaticAtom, u64, u8, Option<u32>);
 
+/// Does a declared key of `atoms` make its layout carry descriptors
+/// (`layout_desc::layout_key_declares_descriptor`)?
+pub(crate) const fn atoms_declare_descriptor(atoms: &[LayoutAtom]) -> bool {
+    let mut i = 0;
+    while i < atoms.len() {
+        if crate::object::layout_desc::layout_key_declares_descriptor(atoms[i].2) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 #[cfg(any(test, feature = "test-layout-descriptors"))]
 const fn layout_keys<const N: usize>(atoms: [LayoutAtom; N]) -> [PerryLayoutKey; N] {
     let mut keys = [const {
@@ -354,6 +367,15 @@ macro_rules! runtime_layout {
             /// The layout's fixed native word (`perry_abi::native_layout_word`):
             /// sites compare against it as a constant, defined or not.
             pub const WORD: u32 = crate::object::runtime_layouts::runtime_layout_word(stringify!($name));
+            /// The `GcHeader._reserved` facts a birth on this layout carries
+            /// (`layout_birth_facts`), a constant of this declaration: its
+            /// kind, integrity 0 and its keys' attributes.
+            #[allow(dead_code)]
+            pub(crate) const BIRTH_FACTS: u16 = crate::object::layout_desc::layout_birth_facts_of(
+                $kind,
+                0,
+                crate::object::runtime_layouts::atoms_declare_descriptor(ATOMS),
+            );
             #[cfg(any(test, feature = "test-layout-descriptors"))]
             pub(super) static KEYS: [PerryLayoutKey; SLOT_COUNT] =
                 layout_keys([$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@entry_attrs [$($ty)?] $($attrs)?), runtime_layout!(@slot $($slot)?))),*]);

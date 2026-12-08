@@ -73,30 +73,31 @@ pub(crate) mod duplex_slot {
 }
 
 // `new EventEmitter()`: node's `EventEmitter.init`.
+// The public initializer receives the object before any of these own keys exist.
 runtime_layout!(
-    EVENT_EMITTER, untyped,
+    EVENT_EMITTER,
     0x53490001,
     0,
     &raw const EVENT_EMITTER_PROTO_FAMILY,
     [
-        NP_ATOM_U_EVENTS: (fresh(null)) @ emitter_slot::EVENTS,
-        NP_ATOM_U_EVENTS_COUNT @ emitter_slot::EVENTS_COUNT,
-        NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE,
-        NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS,
-        NP_SYMBOL_K_CAPTURE: (prim(bool) | field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE))) @ emitter_slot::CAPTURE,
+        NP_ATOM_U_EVENTS: (fresh(null)) @ emitter_slot::EVENTS => OPT,
+        NP_ATOM_U_EVENTS_COUNT: (prim(num)) @ emitter_slot::EVENTS_COUNT => OPT,
+        NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE => OPT,
+        NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS => OPT,
+        NP_SYMBOL_K_CAPTURE: (prim(bool) | field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE))) @ emitter_slot::CAPTURE => OPT,
     ],
     realm = ["node:events.EventEmitter"]
 );
 
 // The legacy `new Stream()`: `EE.call(this, opts)` on `Stream.prototype`.
 runtime_layout!(
-    LEGACY_STREAM, untyped,
+    LEGACY_STREAM,
     0x53490002,
     0,
     &raw const STREAM_PROTO_FAMILY,
     [
         NP_ATOM_U_EVENTS: (fresh(null)) @ emitter_slot::EVENTS,
-        NP_ATOM_U_EVENTS_COUNT @ emitter_slot::EVENTS_COUNT,
+        NP_ATOM_U_EVENTS_COUNT: (prim(num)) @ emitter_slot::EVENTS_COUNT,
         NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE,
         NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS,
         NP_SYMBOL_K_CAPTURE: (prim(bool) | field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE))) @ emitter_slot::CAPTURE,
@@ -322,11 +323,15 @@ runtime_atom!(SE_ATOM_WRAPPER, "wrapper", "77726170706572");
 const SE_READ_ONLY: u8 =
     crate::object::key_attrs::ENTRY_NON_ENUMERABLE | crate::object::key_attrs::ENTRY_NON_WRITABLE;
 runtime_layout!(
-    STREAM_ONCE_WRAPPER, untyped,
+    STREAM_ONCE_WRAPPER,
     0x53450005,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_NULL,
-    [SE_ATOM_LENGTH => SE_READ_ONLY, SE_ATOM_NAME => SE_READ_ONLY, SE_ATOM_LISTENER],
+    [
+        SE_ATOM_LENGTH: (prim(num)) => SE_READ_ONLY,
+        SE_ATOM_NAME: (prim(str)) => SE_READ_ONLY,
+        SE_ATOM_LISTENER: (arg(1)),
+    ],
     // Every caller of `_onceWrap`: EventEmitter.prototype.once and
     // prependOnceListener, and the emitters whose natives add a once.
     realm = [

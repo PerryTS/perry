@@ -86,6 +86,13 @@ pub struct FieldFacts {
     /// holds the hole until the constructor stores the key), so a read is
     /// the load plus the hole compare, and a store adds the key.
     pub reserved: bool,
+    /// R-HOLES-TRAIL (object model §3.2): an earlier birth key of the
+    /// template may be absent when this key is added (construction does not
+    /// always add it first). `slot` stays the key's slot, but a store keeps
+    /// the checked route: a plain slot store would leave that hole before a
+    /// present key, and the runtime's in-order fill test
+    /// (`fill_out_of_order`) reads the present keys as a prefix.
+    pub adds_past_hole: bool,
     pub data_field: bool,
     pub readonly: bool,
     pub writers_ctor: usize,
@@ -126,11 +133,6 @@ pub struct FieldFacts {
     /// gives `undefined`: the outcome the read arm's `slots.push(None)`
     /// proves for a site, as a fact of the class.
     pub absent: bool,
-    /// The field may hold a String, and every String any store of any unit
-    /// puts there is the value of a program string literal
-    /// (`literal_strings`, over every token of the template): never with an
-    /// escaped template or a ⊤ kind.
-    pub literal_strings: bool,
     /// Every value any store of any unit puts in the field is `true` or
     /// `false` (`booleans`, over every token of the template): never with
     /// an escaped template, a ⊤ kind or an accessor.
@@ -240,7 +242,6 @@ impl FieldFacts {
         self.writers_ctor = self.writers_ctor.max(o.writers_ctor);
         self.writers_post = self.writers_post.max(o.writers_post);
         self.kind.join(&o.kind);
-        self.literal_strings &= o.literal_strings;
         self.booleans &= o.booleans;
         self.nullish_booleans &= o.nullish_booleans;
         self.ta_stable &= o.ta_stable;

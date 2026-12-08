@@ -1,6 +1,8 @@
 //! Unit tests: small programs lowered from source, facts checked directly.
 
 mod absent_key;
+mod webs;
+mod webs_solver;
 mod accessor_after_data_store;
 mod accessor_keys;
 mod accessor_layout_exit;
@@ -145,6 +147,7 @@ mod eeproto1;
 mod eefacts1;
 mod eefacts2;
 mod inherits1;
+mod proxy_receiver;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;
@@ -175,6 +178,7 @@ mod fill_births;
 mod first_store_order;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
+mod fn_ohop;
 mod fn_proto_members;
 mod folded_call_own;
 mod for_assign_counter;
@@ -270,7 +274,6 @@ mod layout_key;
 mod ledger;
 mod list_caps;
 mod lit_accessor;
-mod literal_strings;
 mod locked_builtins;
 mod locked_delete;
 mod locked_store;
@@ -1581,10 +1584,12 @@ fn a_computed_read_of_a_null_prototype_record_stops_at_the_record() {
         null_proto_read("__perry_declared_keys_object", "name"),
         None
     );
-    let escape = null_proto_read("__perry_declared_keys_object", "__proto__");
-    assert!(
-        escape.as_deref().is_some_and(|e| e.contains("E6")),
-        "{escape:?}"
+    // The runtime reads by name only (owner 2026-11-24 #1, E20 dropped; DEC
+    // 250): a `__proto__` store into an Object-prototype record escapes
+    // nothing (was E6).
+    assert_eq!(
+        null_proto_read("__perry_declared_keys_object", "__proto__"),
+        None
     );
     assert_eq!(
         null_proto_read("__perry_declared_keys_object", "parent"),
@@ -1880,6 +1885,8 @@ mod key_sym_ns;
 mod sym_id;
 mod symfor_call;
 mod spread_key;
+mod dyn_src;
+mod throw_extent;
 mod wrap_getter;
 mod case_typeof;
 mod forin_narrow;
@@ -2074,4 +2081,5 @@ mod path_posix_decl;
 mod run_births;
 mod fresh_root;
 mod const_src;
+mod lazy_dst;
 pub(crate) mod fb_rules;

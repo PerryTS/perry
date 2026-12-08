@@ -512,6 +512,78 @@ pub(super) fn realm_born_method(
     }
 }
 
+/// Rule EE-BORN on every dispatch path: member `identity` of the realm's
+/// `EventEmitter.prototype` called on receiver `r`, an object a realm
+/// declaration made (`fresh(P)`, an HTTP server) whose declared chain finds
+/// that member on `EventEmitter.prototype`. A realm-born emitter is
+/// realm-born whichever path calls into it (a method call, the member read
+/// as a value and called, a declaration's `calls(field(result, on))`): its
+/// `_events` is the runtime's map, none of the program's (EE-REALM), so the
+/// member's declared steps on a program map (`addListener`'s
+/// `_addListener`) are no model of it; the C5 contract is. `Some(name)`:
+/// the member's key.
+pub(crate) fn ee_born_member(m: &Model, identity: &str, r: Tok) -> Option<&'static str> {
+    let name = identity.strip_prefix(EE_PROTO)?.strip_prefix('.')?;
+    if !ee_born_on() {
+        return None;
+    }
+    let TokKind::Obj(tm, _) = m.toks[r as usize] else {
+        return None;
+    };
+    // A program class whose chain ends in node's EventEmitter: its
+    // instance's `_events` is the map the declared initializer made for it
+    // (`EventEmitter.init` per receiver; rule EE-STORE pairs it), a runtime
+    // map as a realm-born emitter's is.
+    if ee_class_instance(m, tm) {
+        let ee = members::realm_entry(EE_PROTO)?;
+        return ee.own.iter().find(|p| p.key == name).map(|p| p.key);
+    }
+    let TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind else {
+        return None;
+    };
+    let born = members::realm_born(what)?;
+    match members::realm_chain_find(born, name) {
+        members::RealmFind::Own(p, holder) if holder.name == EE_PROTO => Some(p.key),
+        _ => None,
+    }
+}
+
+/// Is `tm` a program class whose parent chain ends in the realm's
+/// EventEmitter (`native_parent`), with no accessor of the chain under
+/// `_events` to take init's [[Set]] of it?
+fn ee_class_instance(m: &Model, tm: TmplId) -> bool {
+    if !matches!(m.tmpls[tm as usize].kind, TmplKind::Class { .. }) {
+        return false;
+    }
+    let events = m.atom_index.get("_events");
+    if events.is_some_and(|a| m.tmpls[tm as usize].accessor_keys.contains(a)) {
+        return false;
+    }
+    let mut at = Some(tm);
+    while let Some(t) = at {
+        if let Some((_, np)) = &m.tmpls[t as usize].native_parent {
+            return np == "EventEmitter";
+        }
+        at = m.tmpls[t as usize].parent;
+    }
+    false
+}
+
+/// EE-BORN's call (`ee_born_member`): the C5 contract on realm-born
+/// emitter `r`; a member C5 has no arm for runs its declaration `e`.
+pub(crate) fn ee_born_call(
+    m: &mut Model,
+    e: &'static perry_hir::realm_manifest::RealmEntry,
+    name: &str,
+    r: Tok,
+    call: CallId,
+) {
+    let may_be_error = native_protocol::emit_event_may_be_error(m, call);
+    if !native_protocol::event_emitter_method(m, r, ThisArg::Tok(r), may_be_error, true, name, call) {
+        effects::run_native(m, e, r, call);
+    }
+}
+
 /// The realm's `EventEmitter.prototype` (rule EE-BORN).
 const EE_PROTO: &str = "node:events.EventEmitter.prototype";
 

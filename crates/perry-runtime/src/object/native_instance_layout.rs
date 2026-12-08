@@ -284,6 +284,14 @@ pub(crate) unsafe fn hole_fills_in_place(obj: *const ObjectHeader, slot: u32) ->
         return false;
     };
     let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    // R-HOLES-TRAIL: on a trailing list the key before it is present too.
+    if position != 0
+        && crate::object::shapes::object_shape_record(obj)
+            .is_some_and(|r| r.enum_facts() & crate::object::shapes::shapes_store::EF_TRAIL != 0)
+        && *fields.add(keys[position - 1].slot as usize) == crate::value::TAG_HOLE
+    {
+        return false;
+    }
     !keys[position + 1..]
         .iter()
         .any(|k| *fields.add(k.slot as usize) != crate::value::TAG_HOLE)

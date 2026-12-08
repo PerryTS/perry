@@ -118,6 +118,9 @@ impl Held {
             | RealmSlotRoot::Callee
             | RealmSlotRoot::Native(_)
             | RealmSlotRoot::Pool(_) => {}
+            // The value of the N-th `get_once` of this invocation: what its
+            // slot read, which that effect already names (`effect`).
+            RealmSlotRoot::Local(_) => {}
         }
         for step in s.steps.iter() {
             match step {
@@ -140,6 +143,7 @@ impl Held {
         match o {
             RealmOperand::Prim(_)
             | RealmOperand::Str(_)
+            | RealmOperand::Integer(_)
             | RealmOperand::Json
             | RealmOperand::Namespace(_)
             | RealmOperand::Global
@@ -147,6 +151,8 @@ impl Held {
             | RealmOperand::RuntimeError
             | RealmOperand::Clone(RealmCloneOf::Any(_)) => {}
             RealmOperand::Slot(s) | RealmOperand::Spread(s) => self.slot(s),
+            // An array literal of the declaration holds its items.
+            RealmOperand::Array { items, .. } => items.iter().for_each(|i| self.operand(i)),
             RealmOperand::Clone(RealmCloneOf::Slot(s)) => self.slot(s),
             RealmOperand::Is { slot, .. } => self.slot(slot),
             RealmOperand::FreshByTag { arg, .. } => self.arg(*arg),
@@ -238,6 +244,24 @@ impl Held {
             }
             RealmEffect::Returns(o) | RealmEffect::Throws(o) => self.operand(o),
             RealmEffect::StoresFresh => {}
+            // A bound read, a comparison (`greater_than` runs ToPrimitive,
+            // which calls the operand's methods) and a numeric step use the
+            // slot's value: they name it, as `reads` and `coerce` do.
+            RealmEffect::GetOnce(slot)
+            | RealmEffect::IsInteger { slot, .. }
+            | RealmEffect::NumericStep { slot, .. } => self.slot(slot),
+            RealmEffect::SameObject { left, right }
+            | RealmEffect::StrictEqual { left, right }
+            | RealmEffect::GreaterThan { left, right } => {
+                self.slot(left);
+                self.slot(right);
+            }
+            RealmEffect::Bind(o) | RealmEffect::Yield(o) => self.operand(o),
+            // Nested effects name what they name; `when`'s local is a
+            // `get_once` value, named by that effect.
+            RealmEffect::Choose(effects) | RealmEffect::When { effects, .. } => {
+                effects.iter().for_each(|e| self.effect(e))
+            }
         }
     }
 }

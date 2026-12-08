@@ -142,6 +142,9 @@ pub(in crate::derive) fn template_facts(
     // Slots: birth order, valid up to the first non-definite / accessor key.
     let mut fields = Vec::new();
     let mut slot_ok = true;
+    // Some earlier birth key may be absent when a later key is added
+    // (`FieldFacts::adds_past_hole`).
+    let mut hole_before = false;
     // A private field's entry is a birth key at its declaration
     // (`compute_birth_keys`, #8969): present wherever a read finds a value (a
     // read before the claim throws the brand check).
@@ -220,7 +223,7 @@ pub(in crate::derive) fn template_facts(
         // A key that may be absent while the instance is observable keeps
         // its birth slot only when no later key can be present by the time
         // it is added: the runtime then appends it after them, in
-        // enumeration order (`later_late_key_present`), and its birth slot
+        // enumeration order (`fill_out_of_order`), and its birth slot
         // stays the hole for life. A defined key comes after every later
         // key that only construction writes; any other such key can be
         // added at any time, after any later key that is ever written.
@@ -238,6 +241,15 @@ pub(in crate::derive) fn template_facts(
             .then_some(i as u32);
         if tpl.per_evaluation && birth && !added {
             slot_ok = false;
+        }
+        // R-HOLES-TRAIL (object model §3.2): a key that construction does
+        // not always add before the next one may still be absent when a later
+        // key is added. A plain slot store of that later key would leave the
+        // hole before a present key, so its stores keep the checked route,
+        // which orders the add (`fill_out_of_order`).
+        let adds_past_hole = hole_before;
+        if birth && !added {
+            hole_before = true;
         }
         let w = m.writers.get(&(tm, a)).cloned().unwrap_or_default();
         // R9BIRTH1 rule A: a computed-key store after birth writes key `a`
@@ -313,8 +325,6 @@ pub(in crate::derive) fn template_facts(
                 .filter_map(|t| m.fields.get(&(*t, a)).copied())
                 .collect()
         };
-        let literal_strings =
-            !kind.top && !is_accessor && crate::literal_strings::holds(m, &field_nodes());
         let booleans = !kind.top
             && definite
             && !is_accessor
@@ -341,7 +351,6 @@ pub(in crate::derive) fn template_facts(
             zero_tol,
             rest: false,
             absent,
-            literal_strings,
             booleans,
             nullish_booleans,
             fns,
@@ -353,6 +362,7 @@ pub(in crate::derive) fn template_facts(
             definite,
             declared,
             reserved,
+            adds_past_hole,
             data_field: !is_accessor,
             readonly,
             writers_ctor: w.ctor.len(),

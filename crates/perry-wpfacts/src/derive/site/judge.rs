@@ -497,6 +497,26 @@ pub(in crate::derive) fn judge(
             // A class object: the key is one of its constant statics (3.4).
             // A static it inherits is not proven (the class objects' chain is
             // not modeled).
+            // FLOOR5A: a call on a function value (a program function of
+            // any body kind, a bound function, a class object, a builtin
+            // method value) of a key only `%Object.prototype%` holds on its
+            // chain (`builtins::fn_object_proto_member`), with no write of
+            // the key onto a builtin prototype (where the model's builtin
+            // prototypes collapse) or through ⊤: GetValue reads the realm's
+            // method (10.1.8.1), an Object.prototype arm as OHOP's.
+            TokKind::Func(..)
+            | TokKind::Bound(_)
+            | TokKind::ClassObj(_)
+            | TokKind::BuiltinFn(_)
+                if s.is_call
+                    && crate::builtins::fn_object_proto_member(m, t, s.key)
+                    && object_proto_unwritten(m, s.key)
+                    && builtin_protos_unwritten(m, None, s.key).is_ok() =>
+            {
+                receivers.push(m.tok_name(t));
+                native_arms += 1;
+                objproto_arms += 1;
+            }
             TokKind::ClassObj(tm) => {
                 receivers.push(m.tok_name(t));
                 // Rule C: each evaluation is its own class object.

@@ -199,9 +199,8 @@ pub(in crate::builtins) fn bobj_method(
             let exec = capability_executor(m, call, settled);
             let sp = promise_species(m, t, call, exec);
             let mut fin_r = None;
-            let thrown = m.thrown;
             // R-JOBTHROW (27.2.5.4, 27.2.2.1 NewPromiseReactionJob): the
-            // rejection handler reads this promise's reason (and `thrown`,
+            // rejection handler reads this promise's reason (and `caught`,
             // the rejections no promise holds); a handler's abrupt
             // completion rejects the derived promise `out`.
             let tr = crate::builtins::promise_reason(m, t);
@@ -239,7 +238,7 @@ pub(in crate::builtins) fn bobj_method(
             }
             if let Some(f) = on_err {
                 let ej = m.node_l("rejection");
-                m.edge(thrown, ej);
+                m.edge(m.caught, ej);
                 m.edge(tr, ej);
                 let r = cb_call_in(m, call, f, ThisArg::Undef, vec![ej], or);
                 if name != Some("finally") {
@@ -254,7 +253,7 @@ pub(in crate::builtins) fn bobj_method(
             }
             if name == Some("finally") {
                 let ej = m.node_l("rejection");
-                m.edge(thrown, ej);
+                m.edge(m.caught, ej);
                 m.edge(tr, ej);
                 then_finally(m, call, sp, settled, fin_r, v, ej);
             }

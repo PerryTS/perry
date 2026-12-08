@@ -205,11 +205,9 @@ pub extern "C" fn js_string_builder_new(initial_capacity: u32) -> *mut StringHea
 }
 
 /// Mark a string as shared (refcount=0) so `js_string_append` won't mutate it in-place.
-/// Called by codegen when a string pointer is copied to another variable (`let y = x`),
-/// passed as a function argument, or stored into an array/object.
-/// This is a NaN-boxed f64 input — extract the raw pointer first.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_string_addref(s: *mut StringHeader) {
+/// Runtime-internal: the runtime's own stores and [`js_string_addref_if_heap_string`]
+/// (the one entry compiled code calls) demote through it.
+pub(crate) fn js_string_addref(s: *mut StringHeader) {
     if is_valid_string_ptr(s as *const StringHeader) {
         unsafe {
             if (*s).refcount == 1 {

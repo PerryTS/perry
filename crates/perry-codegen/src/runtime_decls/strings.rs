@@ -1557,19 +1557,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // Strict-equality (`===`) compare for switch case dispatch.
     module.declare_function("js_switch_strict_equals", I32, &[DOUBLE, DOUBLE]);
     module.declare_function("js_value_to_str_ptr_for_ffi", I64, &[DOUBLE]);
-    // Closes #580: alias-on-copy refcount bump for string locals. The
-    // call site at `crates/perry-codegen/src/stmt.rs:725` was added by
-    // v0.5.667 (#536) to mark the source string as shared (refcount=0)
-    // so `js_string_append`'s in-place fast path won't mutate a
-    // still-aliased buffer when codegen detects `let y = x;` with a
-    // string-typed source. Without this matching declare, every
-    // `try { const y = x; ... } finally {...}` shape with a string
-    // local failed clang with "use of undefined value
-    // @js_string_addref" — pure linker-visible declaration fix.
-    module.declare_function("js_string_addref", VOID, &[I64]);
-    // Tag-checked addref taking a NaN-boxed value (DOUBLE): the scalar-replaced
+    // Tag-checked string demote taking a NaN-boxed value (DOUBLE): the scalar-replaced
     // object-field / array-element stores demote a possibly-unique string source
-    // without materializing SSO strings. Same declaration rationale as above.
+    // without materializing SSO strings.
     module.declare_function("js_string_addref_if_heap_string", VOID, &[DOUBLE]);
     module.declare_function("js_bigint_from_string", I64, &[PTR, I32]);
     module.declare_function("js_bigint_from_f64", I64, &[DOUBLE]);

@@ -154,6 +154,14 @@ impl Model {
                     self.cons(recv, Cons::Super { start, key, act });
                 }
             }
+            // 28.1.5 step 3: target.[[Get]]( key, Receiver ), one forward
+            // per receiver token (a Proxy target runs its own [[Get]] with
+            // that Receiver, `proxy_get_r`).
+            Cons::ReflectRecv { target, idx, dst, region } => {
+                for &recv in toks {
+                    self.cons(target, Cons::FwdLoad { key: Key::any(), idx, dst, recv, region });
+                }
+            }
             Cons::HolderStep { key, pass, stop } => {
                 for &q in toks {
                     if q == TOP {

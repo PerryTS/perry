@@ -270,12 +270,13 @@ impl<'a> Gen<'a> {
                 self.element_site(fx, e, o, i, key, crate::derive::ElementOp::Write);
                 let cur = self.load(o, key);
                 let r2 = self.m.reason("ToNumeric");
+                let ext = self.sync_region();
                 self.m.cons(
                     cur,
                     Cons::Implicit {
                         reason: r2,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let nv = self.tmp("update-val");

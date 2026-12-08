@@ -629,9 +629,9 @@ pub(crate) fn emit_layout_note_slot_aware_on_block(
 /// `emit_jsvalue_slot_store_pointer_tested` (new-value only, for class fields
 /// under a conforming layout) is not usable here.
 ///
-/// The addref and the write barrier ride inside the same arm: both are no-ops
-/// unless the NEW value is pointer-bearing, so an arm entered whenever EITHER
-/// is pointer-bearing is a superset of what they need.
+/// The write barrier rides inside the same arm: it is a no-op unless the NEW
+/// value is pointer-bearing, so an arm entered whenever EITHER is
+/// pointer-bearing is a superset of what it needs.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx: &mut FnCtx<'_>,
@@ -639,7 +639,6 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     value_double: &str,
     layout_parent_bits: &str,
     slot_index: &str,
-    string_addref_needed: bool,
     layout_note_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
@@ -661,10 +660,10 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     // born `GC_LAYOUT_POINTER_FREE`, and the note is the only thing that takes
     // it out of that state when a pointer is stored. The caller that emits the
     // barrier itself (`index.rs`'s in-bounds arm) passes no barrier here, so
-    // returning early on "no addref, no barrier" dropped the note: the
+    // returning early on "no barrier" dropped the note: the
     // collector then skipped the slot and `a = [undefined]; a[0] = f` read a
     // stale pointer after the next scavenge.
-    if !string_addref_needed && !layout_note_needed && !write_barrier_emitted {
+    if !layout_note_needed && !write_barrier_emitted {
         return value_bits;
     }
     let book_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping"));
@@ -681,9 +680,6 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx.current_block = book_idx;
     {
         let blk = ctx.block();
-        if string_addref_needed {
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-        }
         if layout_note_needed {
             emit_layout_note_slot_aware_on_block(
                 blk,
@@ -782,7 +778,6 @@ pub(crate) fn emit_jsvalue_slot_store_on_block(
         layout_parent_bits,
         slot_index,
         layout_note_needed,
-        layout_note_needed,
         barrier_parent_bits,
         slot_addr,
         write_barrier_needed,
@@ -791,53 +786,8 @@ pub(crate) fn emit_jsvalue_slot_store_on_block(
     )
 }
 
-/// As [`emit_jsvalue_slot_store_on_block`], but with the string-addref demote
-/// and the GC layout note gated **independently** (Phase 4b.1).
-///
-/// The two calls answer different questions and are provably dead under
-/// different conditions: the addref is a no-op unless the value is a heap
-/// `STRING_TAG` string, while the note is a no-op when the slot's mask class is
-/// already fixed. Class-field stores on a shape-proven receiver can retire one
-/// without the other — e.g. `Foo`-typed field ← `LocalGet` elides the note
-/// (pointer-masked slot) but must keep the addref (the local could hold a
-/// uniquely-owned string that a later `+=` would rewrite in place).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_jsvalue_slot_store_with_flags_on_block(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    string_addref_needed: bool,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
-) -> Option<String> {
-    emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        layout_parent_bits,
-        slot_index,
-        string_addref_needed,
-        layout_note_needed,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
-        false,
-        None,
-    )
-}
-
-/// As [`emit_jsvalue_slot_store_on_block`] with a caller-supplied `value_bits`,
-/// and — like [`emit_jsvalue_slot_store_with_flags_on_block`] — with the
-/// string-addref demote gated INDEPENDENTLY of the layout note.
-///
-/// The array push (#7469) needs both halves at once: it can retire the layout
-/// note on a header-proven all-pointer array while the pushed value is a
-/// `new C()` whose constructor return override could still make it a
-/// uniquely-owned heap string.
+/// As [`emit_jsvalue_slot_store_on_block`] with a caller-supplied `value_bits`
+/// (the array push, #7469).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_jsvalue_slot_store_with_value_bits_on_block(
     blk: &mut LlBlock,
@@ -846,7 +796,6 @@ pub(crate) fn emit_jsvalue_slot_store_with_value_bits_on_block(
     value_bits: &str,
     layout_parent_bits: &str,
     slot_index: &str,
-    string_addref_needed: bool,
     layout_note_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
@@ -858,7 +807,6 @@ pub(crate) fn emit_jsvalue_slot_store_with_value_bits_on_block(
         value_double,
         layout_parent_bits,
         slot_index,
-        string_addref_needed,
         layout_note_needed,
         barrier_parent_bits,
         slot_addr,
@@ -898,7 +846,6 @@ pub(crate) fn emit_jsvalue_slot_store_scalar_aware_on_block(
         layout_parent_bits,
         slot_index,
         layout_note_needed,
-        layout_note_needed,
         barrier_parent_bits,
         slot_addr,
         write_barrier_needed,
@@ -911,11 +858,8 @@ pub(crate) fn emit_jsvalue_slot_store_scalar_aware_on_block(
 /// loads the slot's previous value, writes the new one through the shared
 /// (audited) store, and returns `(value_bits, old_bits)` so the caller can
 /// decide inline whether the runtime note would act at all before calling it.
-/// The caller owns the note, the barrier AND the string-addref demote, which it
-/// must emit (the guarded array store uses
-/// `helpers::emit_string_addref_if_heap_string`, which tests `STRING_TAG`
-/// inline so a Number never reaches the call).
-pub(crate) fn emit_jsvalue_slot_store_deferred_layout_note_without_addref_on_block(
+/// The caller owns the note and the barrier.
+pub(crate) fn emit_jsvalue_slot_store_deferred_layout_note_on_block(
     blk: &mut LlBlock,
     slot_ptr: &str,
     value_double: &str,
@@ -928,7 +872,6 @@ pub(crate) fn emit_jsvalue_slot_store_deferred_layout_note_without_addref_on_blo
         value_double,
         "",
         "",
-        false,
         false,
         "",
         "",
@@ -1020,15 +963,14 @@ pub(crate) fn emit_layout_pointer_bearing_check(blk: &mut LlBlock, value_bits: &
     blk.select(I1, &tagged, I1, &payload_nonzero, &bare)
 }
 
-/// Class-field JSValue slot store. A live pointer test gates the string alias
-/// demotion and write barrier; object tracing derives its layout from ShapeId.
+/// Class-field JSValue slot store. A live pointer test gates the write
+/// barrier; object tracing derives its layout from ShapeId.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_jsvalue_slot_store_pointer_tested(
     ctx: &mut FnCtx<'_>,
     slot_ptr: &str,
     value_double: &str,
     layout_parent_bits: &str,
-    string_addref_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
     write_barrier_needed: bool,
@@ -1039,7 +981,6 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested(
         slot_ptr,
         value_double,
         layout_parent_bits,
-        string_addref_needed,
         barrier_parent_bits,
         slot_addr,
         write_barrier_needed,
@@ -1059,7 +1000,6 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     slot_ptr: &str,
     value_double: &str,
     layout_parent_bits: &str,
-    string_addref_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
     write_barrier_needed: bool,
@@ -1085,7 +1025,7 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     let write_barrier_emitted = write_barrier_needed
         && crate::codegen::write_barriers_enabled()
         && !(static_child() && super::literal_strings::enabled());
-    if !string_addref_needed && !write_barrier_emitted {
+    if !write_barrier_emitted {
         return None;
     }
     let value_bits = ctx.block().bitcast_double_to_i64(value_double);
@@ -1104,12 +1044,6 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     }
     ctx.current_block = bookkeeping_idx;
     {
-        let blk = ctx.block();
-        if string_addref_needed {
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-        }
-    }
-    if write_barrier_emitted {
         // #7871: the parent's half. `layout_parent_bits` is the receiver's
         // validated, non-forwarded GC USER POINTER — the conforming check above
         // dereferences it at `-6`, and `emit_layout_note_slot_on_block` decodes
@@ -1132,8 +1066,6 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
             emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, &value_bits);
             blk.br(&done_label);
         }
-    } else {
-        ctx.block().br(&done_label);
     }
     ctx.current_block = done_idx;
     Some(value_bits)
@@ -1146,7 +1078,6 @@ fn emit_jsvalue_slot_store_on_block_inner(
     value_double: &str,
     layout_parent_bits: &str,
     slot_index: &str,
-    string_addref_needed: bool,
     layout_note_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
@@ -1166,20 +1097,6 @@ fn emit_jsvalue_slot_store_on_block_inner(
     };
     // GC_STORE_AUDIT(BARRIERED): generated heap JSValue stores route through this shared emitter.
     blk.store(DOUBLE, value_double, slot_ptr);
-    // A uniquely-owned (refcount==1) string written into this slot now aliases
-    // it — demote it to shared so a later in-place `+=` on the source local
-    // allocates fresh instead of mutating the stored element. This is the inline
-    // codegen choke point the runtime store functions (`js_array_push_f64`, …)
-    // are bypassed for on the fast paths. Tag-checked at runtime (a no-op for
-    // SSO / non-string), and only emitted when the value can be a heap string
-    // (`string_addref_needed`), so numeric stores pay nothing. Most callers tie
-    // that to `layout_note_needed`; Phase 4b.1's class-field store gates it
-    // separately, because a pointer-masked slot can retire the note while the
-    // stored value can still be a uniquely-owned string. Mirrors the
-    // object-field demote in `runtime_store_jsvalue_slot` (#5533).
-    if string_addref_needed {
-        blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-    }
     if !layout_note_needed && !write_barrier_needed {
         return None;
     }

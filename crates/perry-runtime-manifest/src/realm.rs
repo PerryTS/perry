@@ -515,8 +515,9 @@ impl RealmManifest {
                 }
                 O::Promise { value, reject } => value.iter().chain(reject.iter()).any(unknown),
                 O::Species { args, .. } => args.iter().any(unknown),
-                O::Union(members) | O::Or(members) => members.iter().any(unknown),
-                O::Prim(_)
+                O::Array { items: members, .. } | O::Union(members) | O::Or(members) => members.iter().any(unknown),
+                O::Integer(_)
+                | O::Prim(_)
                 | O::Str(_)
                 | O::Slot(_)
                 | O::Clone(_)
@@ -562,11 +563,15 @@ impl RealmManifest {
                         };
                         let returns = g.effects.iter().any(|e| matches!(e, E::Returns(_)));
                         let open = g.effects.iter().any(|e| matches!(e, E::Open));
-                        let unknown_operand = g.effects.iter().any(|e| match e {
-                            E::Returns(o) | E::Throws(o) => unknown(o),
-                            E::Calls { this, args, .. } => unknown(this) || args.iter().any(unknown),
-                            _ => false,
-                        });
+                        fn reads_unknown(e: &E) -> bool {
+                            match e {
+                                E::Returns(o) | E::Throws(o) | E::Bind(o) | E::Yield(o) => unknown(o),
+                                E::Calls { this, args, .. } => unknown(this) || args.iter().any(unknown),
+                                E::Choose(effects) | E::When { effects, .. } => effects.iter().any(reads_unknown),
+                                _ => false,
+                            }
+                        }
+                        let unknown_operand = g.effects.iter().any(reads_unknown);
                         if !returns || open || unknown_operand {
                             return Err(format!(
                                 "namespace member {member}: getter {get} ({}:{}) must declare \

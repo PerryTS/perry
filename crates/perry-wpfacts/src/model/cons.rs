@@ -130,6 +130,17 @@ pub struct SameCopy {
 /// Complex constraints, attached to the node whose new tokens trigger them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cons {
+    /// A declaration arm at this index in the bound node's constraint store.
+    DeclaredArm { index: u32, kind: perry_hir::realm_manifest::RealmArmKind, dst: NodeId },
+    /// Strict identity of two object operands; the result updates from either node.
+    SameObject { left: NodeId, right: NodeId, dst: NodeId, same_binding: bool, primitives: bool },
+    /// Strict equality to a declared integer literal.
+    IntegerEqual { value: i32, dst: NodeId },
+    /// Relational result; operand coercions are installed separately.
+    GreaterThan { left: NodeId, right: NodeId, dst: NodeId },
+    /// ProxyCreate inherits [[Call]] from its target. Project a matching
+    /// target to the original Proxy for the declaration arm on its value.
+    ProxyArmTarget { owner: NodeId, index: u32, proxy: Tok },
     /// The program observes the identity of every object the node holds
     /// (`route`). No flow and no effect on the solve: a fact the value-record
     /// derive reads (R4). Generated only under
@@ -660,15 +671,16 @@ pub enum Cons {
     /// The node is the prototype closure of `origin`: an unknown (⊤)
     /// prototype may hold a setter, so the stored value and `origin` escape.
     StoreTopProto { origin: Tok, src: NodeId },
-    /// Rule PXCHAIN: the node is the prototype closure of `origin`, which
-    /// stores `src` under `key` (an ordinary [[Set]], throwing into
-    /// `region`): a Proxy there runs its `set` trap with `origin` as the
-    /// receiver (`Model::proxy_chain_set`); other links add nothing.
+    /// Rule PXCHAIN: the node is the prototype closure of `of`, into which
+    /// `origin` stores under `key` (an ordinary [[Set]]): a Proxy there
+    /// runs its `set` trap with `origin` as the receiver
+    /// (`Model::proxy_chain_set`) on the stores' value and throw nodes of
+    /// (`origin`, `of`, `key`) (`Model::chain_set_made`: rule R-LAZY-DST
+    /// makes them at the first Proxy); other links add nothing.
     ChainSet {
         origin: Tok,
         key: Key,
-        src: NodeId,
-        region: NodeId,
+        of: Tok,
     },
     /// Rule PXCHAIN: the node is the prototype closure of receiver
     /// `origin`: a Proxy there is passed `origin` as the receiver of the
@@ -719,6 +731,14 @@ pub enum Cons {
         key: Key,
         act: ChainAct,
     },
+    /// The node is the Receiver of `Reflect.get( target, key, receiver )`
+    /// with a computed key (ECMA-262 28.1.5): for each receiver token `r`,
+    /// target.[[Get]]( key, r ) (`Cons::FwdLoad` on `target` with key node
+    /// `idx`). The key's values decide what it names, as at `o[k]`
+    /// (DECISIONS 217), and a getter found runs with `this` = `r`.
+    /// `region`: the throw region of the access, which a getter the read
+    /// runs throws into (10.1.8.1 step 7; the `Cons::FwdLoad` it makes).
+    ReflectRecv { target: NodeId, idx: NodeId, dst: NodeId, region: NodeId },
     /// The node is `this` of a constructor of `class`: run the parent
     /// constructor chain for each instance (`super(...)`).
     SuperCtor { class: TmplId, call: CallId },
@@ -1326,6 +1346,7 @@ impl Cons {
             Cons::Load { region, .. }
             | Cons::OwnValues { region, .. }
             | Cons::FwdLoad { region, .. }
+            | Cons::ReflectRecv { region, .. }
             | Cons::IdxLoad { region, .. }
             | Cons::IdxKey { region, .. }
             | Cons::IdxOwnLoad { region, .. }
@@ -1465,6 +1486,11 @@ impl Cons {
             Cons::RequireSpec { .. } => "requirespec",
             Cons::ImportSpec { .. } => "importspec",
             Cons::TopIfTop { .. } => "topiftop",
+            Cons::SameObject { .. } => "sameobject",
+            Cons::IntegerEqual { .. } => "integerequal",
+            Cons::GreaterThan { .. } => "greaterthan",
+            Cons::ProxyArmTarget { .. } => "proxyarmtarget",
+            Cons::DeclaredArm { .. } => "declaredarm",
             Cons::Guard { .. } => "guard",
             Cons::Defined { .. } => "defined",
             Cons::NotNullish { .. } => "notnullish",
@@ -1525,6 +1551,7 @@ impl Cons {
             Cons::DefineOwn { .. } => "defineown",
             Cons::Super { .. } => "super",
             Cons::SuperFrom { .. } => "super-from",
+            Cons::ReflectRecv { .. } => "reflect-recv",
             Cons::SuperCtor { .. } => "superctor",
             Cons::SuperCtorParent { .. } => "superctorparent",
             Cons::ThisFrom { .. } => "thisfrom",
@@ -1612,7 +1639,9 @@ impl Cons {
             // No internal method of the Proxy runs: it is an object with no internal
             // slots and no own fields, and the ordinary rule decides (`proxy_apply`'s
             // value arms: tests of the value, value relays, String folds).
-            Cons::Guard { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            | Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }
             | Cons::NotUndefined { .. }
@@ -1665,6 +1694,7 @@ impl Cons {
             | Cons::DeleteKeyed { .. }
             | Cons::DeleteEnumWhen { .. }
             | Cons::SuperFrom { .. }
+            | Cons::ReflectRecv { .. }
             | Cons::Super { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }

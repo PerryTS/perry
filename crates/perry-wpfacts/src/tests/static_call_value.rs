@@ -63,6 +63,24 @@ console.log(o.pa + 1, q);
 "#,
     );
     assert_eq!(escape_with_field(&pf, "pa"), None, "{}", pf.dump_text());
+    // The result is the program's new object, modeled: printing it hands the
+    // prototype to no one (TESTRULE1 B2, P-N1).
+    assert_eq!(escape_with_field(&pf, "pb"), None, "{}", pf.dump_text());
+}
+
+// Control: the result handed to unknown code takes its prototype with it.
+#[test]
+fn object_create_result_given_to_unknown_code_escapes_its_argument() {
+    let pf = whole(
+        r#"
+const p = { pb: 2 };
+const o = { pa: 1, m: Object.create };
+const q = (o as any).m(p);
+(new Function(process.argv[2]) as any)(q);
+console.log(o.pa + 1);
+"#,
+    );
+    assert_eq!(escape_with_field(&pf, "pa"), None, "{}", pf.dump_text());
     assert!(escape_with_field(&pf, "pb").is_some(), "{}", pf.dump_text());
 }
 
