@@ -1047,7 +1047,7 @@ fn gc_check_trigger_evaluate() {
         return;
     }
 
-    let units = gc_mutator_assist_scaled_work_units();
+    let units = gc_mutator_assist_work_units();
     let probe = super::diagnostic_hooks::CollectionCharge::begin();
     let _ =
         gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
@@ -1086,6 +1086,31 @@ pub(super) fn gc_mutator_assist_scaled_work_units() -> usize {
     GC_MUTATOR_ASSIST_WORK_UNITS
         .saturating_add(arena_units)
         .saturating_add(malloc_units)
+}
+
+/// The work one allocation assist does (GCCONC slice 3, phase 4 (x)): one
+/// slice, so at most the automatic slice ceiling
+/// (`budgeted::GC_AUTOMATIC_WORK_UNITS_CEILING`) of the debt-scaled request.
+/// The pacer's headroom is one trigger step: the cycle opened when the heap
+/// crossed its trigger, and capped assists have until the heap grows by one
+/// more step (`GC_STEP_BYTES`; malloc: `GC_MALLOC_COUNT_STEP`) to finish it.
+/// Past that the assist is a synchronous drain of the current phase
+/// (`usize::MAX`), which the stepper reports as a drain, never as a long
+/// sliced step; RSS stays bounded as before.
+pub(super) fn gc_mutator_assist_work_units() -> usize {
+    let scaled = gc_mutator_assist_scaled_work_units();
+    let ceiling = budgeted::GC_AUTOMATIC_WORK_UNITS_CEILING;
+    if scaled <= ceiling {
+        return scaled;
+    }
+    let debt = GcDebtSnapshot::current();
+    let arena_headroom = GC_STEP_BYTES.with(|c| c.get()) as u64;
+    let malloc_headroom = malloc_trigger::GC_MALLOC_COUNT_STEP.with(|c| c.get()) as u64;
+    if debt.arena_debt_bytes > arena_headroom || debt.malloc_debt_objects > malloc_headroom {
+        usize::MAX
+    } else {
+        ceiling
+    }
 }
 
 /// Threshold-based GC trigger (safe for use from the event loop).
