@@ -446,10 +446,22 @@ enum BudgetedStepOutcome {
 /// eventual sweep frees whatever the interloper didn't re-mark (measured as
 /// the manual-`gc()` SIGSEGV escalation of the #6224 stress). One unbounded
 /// step drives the parked cycle to completion via the normal finisher.
-pub(in crate::gc) fn gc_drain_active_budgeted_cycle() {
+pub(in crate::gc) fn gc_drain_active_budgeted_cycle(cause: &'static str) {
     if !gc_budgeted_cycle_active() {
         return;
     }
+    // PERRY_GC_LOG: a drain is a pause of its own, ahead of the collection
+    // (or birth) that asked for it; name it and its asker.
+    let started = super::super::telemetry::gc_log_enabled().then(Instant::now);
+    let mut steps = 0u32;
+    let log = |steps: u32| {
+        if let Some(started) = started {
+            eprintln!(
+                "[gc-log] kind=drain by={cause} pause_us={} steps={steps}",
+                started.elapsed().as_micros()
+            );
+        }
+    };
     // One `step()` call advances only the CURRENT phase (even with an
     // unbounded budget) — completing the whole cycle takes one call per
     // remaining phase, exactly like `run_to_completion`'s loop. Bound the
@@ -458,13 +470,16 @@ pub(in crate::gc) fn gc_drain_active_budgeted_cycle() {
     // rather than spin.
     for _ in 0..64 {
         let result = gc_budgeted_step_work_units_inner(usize::MAX);
+        steps += 1;
         if !gc_budgeted_cycle_active() {
+            log(steps);
             return;
         }
         if result.status == JS_GC_STEP_STATUS_SKIPPED {
             break;
         }
     }
+    log(steps);
     if crate::gc::diagnostic_hooks::enabled() {
         eprintln!("[gc-drain] WARNING: parked budgeted cycle could not be drained before synchronous collection");
     }
