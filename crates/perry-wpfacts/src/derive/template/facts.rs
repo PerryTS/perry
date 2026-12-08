@@ -86,6 +86,13 @@ pub struct FieldFacts {
     /// holds the hole until the constructor stores the key), so a read is
     /// the load plus the hole compare, and a store adds the key.
     pub reserved: bool,
+    /// R-HOLES-TRAIL (object model §3.2): an earlier birth key of the
+    /// template may be absent when this key is added (construction does not
+    /// always add it first). `slot` stays the key's slot, but a store keeps
+    /// the checked route: a plain slot store would leave that hole before a
+    /// present key, and the runtime's in-order fill test
+    /// (`fill_out_of_order`) reads the present keys as a prefix.
+    pub adds_past_hole: bool,
     pub data_field: bool,
     pub readonly: bool,
     pub writers_ctor: usize,

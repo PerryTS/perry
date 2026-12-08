@@ -1453,14 +1453,17 @@ fn run_arm(
         // A key the run already passed: the site stores it (an overwrite,
         // or an out-of-order add the store probe orders), the run goes on.
         Some(r) if plan.pos <= r.last_pos => (r, false),
-        Some(r) => (
+        // R-HOLES-TRAIL: the run continues only to the next key position; a
+        // store past a gap takes a fresh check (the key before it may be a
+        // hole, and a fill past a hole is out of order).
+        Some(r) if plan.pos == r.last_pos + 1 => (
             FamilyRun {
                 ok: r.ok,
                 last_pos: plan.pos,
             },
             true,
         ),
-        None => {
+        _ => {
             crate::expr::note_site("case2c-run-check");
             let (dir, _key_bits, hash) = crate::expr::method_site::emit_site_key(ctx, property);
             // PLAN 3c: the site proves the run from the receiver's class and

@@ -75,6 +75,10 @@ pub struct FactsField {
     /// presence is not. A read pairs the load with the hole compare; stores
     /// stay on the checked route (filling the hole adds the key).
     pub reserved: bool,
+    /// R-HOLES-TRAIL (wpfacts `FieldFacts::adds_past_hole`): an earlier
+    /// birth key may be absent when this key is added, so a store keeps the
+    /// checked route, which orders the add. A read keeps the slot.
+    pub adds_past_hole: bool,
     /// The field holds only these bodies of this module (FVA): a call
     /// through it is a call of them. Empty when it may hold anything else.
     pub fns: Vec<FactsBody>,

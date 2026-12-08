@@ -539,6 +539,15 @@ pub(crate) fn facts_store(
     if recv.checked {
         return Err("guarded field proof is read-only; store/update needs checked semantics");
     }
+    // R-HOLES-TRAIL: an add of the key may come while an earlier key is
+    // absent; the checked route orders it (`FactsField::adds_past_hole`).
+    if recv
+        .class_ids
+        .iter()
+        .any(|&cid| facts.field(cid, property).is_some_and(|f| f.adds_past_hole))
+    {
+        return Err("an add of the key may pass an absent earlier key: checked route orders it");
+    }
     Ok(())
 }
 

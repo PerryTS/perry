@@ -1940,7 +1940,7 @@ pub(crate) use store::family_own_key_hashed;
 pub(crate) use store::family_store;
 pub(crate) use store::family_store_str;
 pub(crate) use store::family_store_value;
-pub(crate) use store::later_late_key_present;
+pub(crate) use store::fill_out_of_order;
 
 /// `[[DefineOwnProperty]]` of `key` (a property key) on `receiver`, before the
 /// definition runs: when the key is a layout's optional key whose slot holds
