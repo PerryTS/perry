@@ -1325,11 +1325,11 @@ fn birth_family(
             unsafe { super::proto_room::fit_builtin_prototype(proto_obj) };
         }
         finish_builtin_prototype(declaration, proto_obj);
-        if name == "Uint8Array" {
-            // `SpeciesConstructor(u8, %Uint8Array%)` reads `constructor` here
-            // and `@@species` through the constructor's own keys: sealed, a
+        if crate::byte_cell_support::kind_for_name(name).is_some() {
+            // `SpeciesConstructor(ta, %Kind%)` reads `constructor` here and
+            // `@@species` through the constructor's own keys: sealed, a
             // program write to either marks it, and an unmarked pair proves
-            // the default species (`typedarray::species::uint8_default_certain`).
+            // the default species (`typedarray::species::default_certain`).
             // SAFETY: the live, just-populated prototype and constructor.
             unsafe {
                 crate::object::builtin_proto::seal_runtime_object(proto_obj);

@@ -839,7 +839,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     );
     // Its own keys (`from`, `of`, `@@species`) are in: sealed, so a program
     // write to `%TypedArray%[@@species]` marks it
-    // (`typedarray::species::uint8_default_certain`).
+    // (`typedarray::species::default_certain`).
     // SAFETY: the live, just-built constructor.
     unsafe {
         crate::object::builtin_proto::seal_runtime_object(crate::closure::props::bag_of(
