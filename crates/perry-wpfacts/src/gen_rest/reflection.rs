@@ -12,12 +12,13 @@ impl<'a> Gen<'a> {
     /// (7.1.1), with `this` = the key; `Protocol::ToPrimitive` names them.
     pub(crate) fn to_property_key(&mut self, key: NodeId) {
         let r = self.m.reason("ToPropertyKey");
+        let ext = self.sync_region();
         self.m.cons(
             key,
             Cons::Implicit {
                 reason: r,
                 proto: Protocol::ToPrimitive,
-                region: self.m.thrown,
+                region: ext,
             },
         );
     }
@@ -165,12 +166,13 @@ impl<'a> Gen<'a> {
                 let t = self.expr(fx, target);
                 let k = self.expr(fx, key);
                 let r = self.m.reason("ToPropertyKey");
+                let ext = self.sync_region();
                 self.m.cons(
                     k,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 // 28.1.5 passes the Receiver to target.[[Get]] and does
@@ -243,12 +245,13 @@ impl<'a> Gen<'a> {
                 let t = self.expr(fx, target);
                 let k = self.expr(fx, key);
                 let r = self.m.reason("ToPropertyKey");
+                let ext = self.sync_region();
                 self.m.cons(
                     k,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let v = self.expr(fx, value);
@@ -336,12 +339,13 @@ impl<'a> Gen<'a> {
             } => {
                 let a = self.expr(fx, arg);
                 let r = self.m.reason("dynamic import specifier");
+                let ext = self.sync_region();
                 self.m.cons(
                     a,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 // EvaluateImportCall step 10: the runtime reads `options.with`

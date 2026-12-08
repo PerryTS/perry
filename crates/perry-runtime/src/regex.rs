@@ -675,7 +675,6 @@ pub(crate) fn original_flags(re: *const RegExpHeader) -> *mut StringHeader {
         if !is_valid_ptr(flags) {
             return js_string_from_str("");
         }
-        crate::string::js_string_addref(flags as *mut StringHeader);
         flags as *mut StringHeader
     }
 }

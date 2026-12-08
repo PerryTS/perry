@@ -819,6 +819,7 @@ impl<'a, 'g> Scan<'a, 'g> {
         let mut ret_of: FxHashMap<NodeId, Vec<CallId>> = FxHashMap::default();
         let mut regions: FxHashSet<NodeId> = FxHashSet::default();
         regions.insert(m.thrown);
+        regions.insert(m.caught);
         for (c, cs) in m.calls.iter().enumerate() {
             for (i, &a) in cs.args.iter().enumerate() {
                 arg_of.entry(a).or_default().push((c as CallId, i as u32));

@@ -224,6 +224,12 @@ impl Model {
         strs: StrSet,
         syms: StrSet,
     ) {
+        #[cfg(any(test, debug_assertions))]
+        assert!(
+            !self.nodes[n as usize].const_src,
+            "R-CONST-SRC: a value added into constant source node {n} ({})",
+            self.labels[n as usize]
+        );
         if self.ft_check.is_some() {
             self.filter_check(n, toks);
         }
@@ -511,6 +517,60 @@ impl Model {
             self.edge(r, t);
         }
         r
+    }
+
+    /// Rule THROW-EXTENT (ECMA-262 14.15.3 TryStatement, 7.4 completion
+    /// records; DECISIONS 150/235): a throw completion travels only up the
+    /// call stack, so interpreted code catches a value only when it is
+    /// thrown inside a call interpreted code made, directly or through the
+    /// compiled callees of that call. Regions model the call stack: a
+    /// callee's RAISE feeds its call's region, and a function unknown code
+    /// calls feeds ESCRAISE (`escape_fn_params`). An operation whose
+    /// callback may throw at a time the model does not know (a declared
+    /// effect's callback, an implicit protocol call of a body) keeps its
+    /// throws program-wide for the program's own catches (`caught`), and
+    /// its synchronous extent is the region `r` it runs in: once
+    /// interpreted code may run, those throws complete in `r` and leave
+    /// through ESCRAISE exactly when `r` lies in the call reach of a call
+    /// interpreted code made. A callback the event loop runs later has no
+    /// frame below it that interpreted code started, so routing it to `r`
+    /// as well only adds. A value interpreted code reads elsewhere (a
+    /// promise it holds, a global) leaves by that escape. With the rule
+    /// off, or without a region: `thrown`, which interpreted code catches
+    /// whole.
+    pub fn extent_region(&mut self, r: NodeId) -> NodeId {
+        let t = self.thrown;
+        if self.caught == t || r == t || r == u32::MAX || r == self.caught {
+            return t;
+        }
+        // Consecutive requests mostly name one region (a body's operations,
+        // one native call's coercions): they share its node.
+        if self.extent_last.0 == r {
+            return self.extent_last.1;
+        }
+        let e = self.node_l("EXTENT");
+        self.extent_last = (r, e);
+        let c = self.caught;
+        self.edge(e, c);
+        if self.interp_runs {
+            self.edge(e, r);
+        } else {
+            self.extent_pending.push((e, r));
+        }
+        e
+    }
+
+    /// THROW-EXTENT: the extent of a throw a native model attributes to no
+    /// region: the native call being dispatched runs it, so it completes in
+    /// that call's region (`extent_region`); outside a dispatch, `thrown`.
+    pub(crate) fn native_extent(&mut self) -> NodeId {
+        match self.cur_native_call {
+            Some(c) => {
+                let r = self.calls[c as usize].region;
+                self.extent_region(r)
+            }
+            None => self.thrown,
+        }
     }
 
     /// Unknown code may run in `region` (a ⊤ or opaque callee, an operation
@@ -825,7 +885,14 @@ impl Model {
     }
 
     #[track_caller]
-    fn attach_constraint(&mut self, n: NodeId, c: Cons, frame: Option<Box<(Cons, builtins::DeclaredArm)>>) {
+    fn attach_constraint(&mut self, n: NodeId, mut c: Cons, frame: Option<Box<(Cons, builtins::DeclaredArm)>>) {
+        // THROW-EXTENT: a protocol call a native requests runs during that
+        // native's call (`Model::extent_region`).
+        if let Cons::Implicit { region, .. } = &mut c {
+            if *region == self.thrown {
+                *region = self.native_extent();
+            }
+        }
         let tag = match self.clause {
             Some((f, m)) if self.cur_fn == f => Some(m),
             _ => None,

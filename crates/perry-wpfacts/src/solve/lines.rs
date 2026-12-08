@@ -187,12 +187,7 @@ impl Model {
             }
             Cons::UnnamedSet { target, site } => format!("unnamedset {n} {target} {site}"),
             Cons::StoreTopProto { origin, src } => format!("storetopproto {n} {origin} {src}"),
-            Cons::ChainSet {
-                origin,
-                key,
-                src,
-                region,
-            } => format!("chainset {n} {origin} {key:?} {src} {region}"),
+            Cons::ChainSet { origin, key, of } => format!("chainset {n} {origin} {key:?} {of}"),
             Cons::ChainRecv { origin } => format!("chainrecv {n} {origin}"),
             Cons::FwdLoad {
                 key,

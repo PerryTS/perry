@@ -957,12 +957,13 @@ impl<'a> Gen<'a> {
             }
             // The protocols the callee runs on it, each with its own keys.
             for proto in Protocol::of_touches(u) {
+                let ext = self.sync_region();
                 self.m.cons(
                     p,
                     Cons::Implicit {
                         reason: r,
                         proto,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
             }
@@ -1097,12 +1098,13 @@ impl<'a> Gen<'a> {
                                 },
                             );
                             for proto in Protocol::of_touches(touches) {
+                                let ext = self.sync_region();
                                 self.m.cons(
                                     q,
                                     Cons::Implicit {
                                         reason: r,
                                         proto,
-                                        region: self.m.thrown,
+                                        region: ext,
                                     },
                                 );
                             }

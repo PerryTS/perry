@@ -1064,6 +1064,9 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // An empty plan (nothing in use to promote) falls back to the ordinary
     // path, so the from-space reset still runs.
     let promoting_in_place = !promotion.is_empty();
+    // MINORPAUSE1 R3: this minor's promotions bump through whole old-gen
+    // holes; the scope lists the last extent's rest when the minor ends.
+    let _promotion_extent = super::old_free::PromotionExtentScope::open();
     let mut collector = CopyingNurseryCollector::new::<DIAGNOSTICS>(ptrs);
     collector.stats.eligible = true;
     collector.stats.fallback_reason = CopiedMinorFallbackReason::None;

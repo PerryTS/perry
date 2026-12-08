@@ -1365,12 +1365,13 @@ impl<'a> Gen<'a> {
             | "js_set_compaction_epoch" => {
                 let r = self.m.reason("ToPrimitive in runtime helper");
                 for a in &args {
+                    let ext = self.sync_region();
                     self.m.cons(
                         *a,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                 }

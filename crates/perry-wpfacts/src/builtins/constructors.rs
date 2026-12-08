@@ -309,8 +309,10 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             if !function_ctor_runs_code(m, call, 0, true) {
                 return;
             }
-            set_dyn_eval(m, "E14 new Function(...)");
-            unknown_method(m, call, "E14 dynamic code");
+            if !dynamic_function(m, call, 0, "E14 new Function(...)") {
+                set_dyn_eval(m, "E14 new Function(...)");
+                unknown_method(m, call, "E14 dynamic code");
+            }
         }
         // Not a constructor (TypeError).
         BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_) => {}

@@ -748,10 +748,6 @@ impl super::perex_runtime::PollRoots for InPlace {
             // drops last; they are only read through `self`.
             let scope: &'static RuntimeHandleScope = unsafe { &*(scope as *const _) };
             let input = scope.root_string_ptr(self.input.get());
-            // The binding now outlives a collecting action, so it takes the
-            // sharing rule `HeapSubject::new` takes: no unique-owner append
-            // may mutate these bytes until it ends.
-            input.with_mut_ptr::<StringHeader, _>(|s| crate::string::js_string_addref(s));
             self.rooted.set(Some(Rooted {
                 receiver: scope.root_raw_const_ptr(self.receiver.get()),
                 cell: scope.root_raw_const_ptr(self.cell.get()),
@@ -858,7 +854,6 @@ impl<'scope> HeapSubject<'scope> {
         if root.with_const_ptr::<StringHeader, _>(|ptr| ptr.is_null()) {
             return Err(OwnerError::Missing);
         }
-        root.with_mut_ptr::<StringHeader, _>(|ptr| crate::string::js_string_addref(ptr));
         Ok(Self {
             root,
             byte_window: None,

@@ -93,7 +93,19 @@ impl Drop for ArraySubclassRepresentationGuard {
 pub(crate) unsafe fn elements_of(obj: *const ObjectHeader) -> *mut ArrayHeader {
     // A1_UNPROVEN: record-first: layout word of the Array-subclass instance (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
-    if meta.is_null() || (*meta).flags & crate::object::OBJECT_META_FLAG_PLAIN_ELEMENTS != 0 {
+    if meta.is_null() {
+        return std::ptr::null_mut();
+    }
+    elements_in_meta(meta)
+}
+
+/// [`elements_of`] from the object's meta record `meta` (not null).
+///
+/// # Safety
+/// `meta` is a live meta record.
+#[inline(always)]
+pub(crate) unsafe fn elements_in_meta(meta: *const crate::object::ObjectMeta) -> *mut ArrayHeader {
+    if (*meta).flags & crate::object::OBJECT_META_FLAG_PLAIN_ELEMENTS != 0 {
         return std::ptr::null_mut();
     }
     (*meta).elements as *mut ArrayHeader
@@ -872,7 +884,6 @@ unsafe fn elements_push_in_capacity(elements: *mut ArrayHeader, value: f64) -> O
     if length >= capacity {
         return None;
     }
-    crate::string::js_string_addref_if_heap_string(value);
     crate::array::store_array_slot_resolved(elements, length as usize, value, flags);
     (*elements).length = length + 1;
     crate::array::ek_note_published(elements, length as usize);

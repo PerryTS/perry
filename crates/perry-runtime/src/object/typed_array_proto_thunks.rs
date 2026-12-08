@@ -369,9 +369,7 @@ unsafe fn uint8_alloc_like(source_addr: usize, len: usize) -> *mut crate::buffer
 /// intrinsic `Uint8Array` (a subclass or a species override). Node `Buffer`s keep
 /// their same-brand allocation.
 unsafe fn uint8_custom_species(addr: usize) -> Option<f64> {
-    if !crate::buffer::is_uint8array_buffer(addr)
-        || crate::typedarray::species::uint8_default_certain(addr)
-    {
+    if !crate::buffer::is_uint8array_buffer(addr) {
         return None;
     }
     match crate::typedarray::species::species_constructor(addr, crate::typedarray::KIND_UINT8) {
@@ -819,7 +817,7 @@ rooted_callback!(RootedCallback4, DirectCall4, arg0, arg1, arg2, arg3);
 /// `slice` / `subarray` of a Uint8Array byte cell (23.2.3.27, 23.2.3.30):
 /// ToIntegerOrInfinity operands, then TypedArraySpeciesCreate. `cell_plain`:
 /// the caller's walk of the cell's own keys found neither `constructor` nor a
-/// [[Prototype]] link ([`crate::typedarray::species::uint8_cell_plain`]).
+/// [[Prototype]] link ([`crate::typedarray::species::cell_plain`]).
 ///
 /// # Safety
 /// `addr` is a live byte cell of the Uint8Array brand (the caller read it).
@@ -846,7 +844,7 @@ unsafe fn uint8_cell_plain_after(addr: usize, args: &[f64], cell_plain: Option<b
         {
             plain
         }
-        _ => crate::typedarray::species::uint8_cell_plain(addr),
+        _ => crate::typedarray::species::cell_plain(addr),
     }
 }
 
@@ -870,7 +868,7 @@ unsafe fn uint8_slice_body(
     let end = uint8_relative_index_arg(args, 1, len, len);
     if uint8_brand
         && !(uint8_cell_plain_after(recv.live().0, args, cell_plain)
-            && crate::typedarray::species::uint8_realm_default())
+            && crate::typedarray::species::realm_default(crate::typedarray::KIND_UINT8))
         && let crate::typedarray::species::SpeciesChoice::Custom(c) =
             crate::typedarray::species::species_constructor(
                 recv.live().0,

@@ -1,0 +1,1 @@
+- perf(runtime): the nursery cap no longer grows with half the old generation's live data (at most 64 MB), and a copying minor promotes survivors by bumping through whole old-gen holes; gcstress peak RSS -8%, minors after a full collection 230-302 ms to 110-202 ms. PERRY_GC_LOG now logs full collections too.

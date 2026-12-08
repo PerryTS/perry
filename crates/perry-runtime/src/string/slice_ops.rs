@@ -289,15 +289,13 @@ fn trim_impl(s: *const StringHeader, trim_start: bool, trim_end: bool) -> *mut S
                 crate::arena::HeapSpace::Unknown
             ))
     {
-        // Returning the receiver creates an alias. Do not leave a unique
-        // append buffer mutable. Foreign storage must still be copied because
-        // a GC root cannot extend the external owner's lifetime; a string
-        // image owns its address for the life of the executable, so a literal
-        // with nothing to trim stays that literal (and its atom: a Map keyed
-        // by `name.trim()` keeps the key's stored hash).
-        if unsafe { (*s).refcount } == 1 {
-            js_string_addref(s.cast_mut());
-        }
+        // Returning the receiver creates an alias: the receiver read that
+        // reached here marked an append target's string held. Foreign storage
+        // must still be copied because a GC root cannot extend the external
+        // owner's lifetime; a string image owns its address for the life of
+        // the executable, so a literal with nothing to trim stays that literal
+        // (and its atom: a Map keyed by `name.trim()` keeps the key's stored
+        // hash).
         return s.cast_mut();
     }
     // Count only removed edges. Recounting the retained payload would restore

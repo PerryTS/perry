@@ -274,17 +274,7 @@ pub fn map_cons(
             origin,
             src: n(src),
         },
-        ChainSet {
-            origin,
-            key,
-            src,
-            region,
-        } => ChainSet {
-            origin,
-            key,
-            src: n(src),
-            region: n(region),
-        },
+        ChainSet { origin, key, of } => ChainSet { origin, key, of },
         ChainRecv { origin } => ChainRecv { origin },
         FwdLoad {
             key,

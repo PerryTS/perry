@@ -1064,11 +1064,10 @@ pub fn strs_unrestricted(s: StrSet) -> bool {
 
 /// Provenance beside the atoms (rule LITSTR-RUN): a finite set with this
 /// bit may hold a String a solver rule made (a concatenation, a case
-/// mapping, a replace, a substring, a for-in key, a summary constant):
-/// at run time such a String is born then, a heap string, whatever its
-/// text. A set without it holds only copies of program string literals
-/// (`literal_strings`). A join keeps the bit of either side, a copy
-/// hands the set on with it, and none and any string never carry it.
+/// mapping, a replace, a substring, a for-in key, a summary constant),
+/// whatever its text; the folds that bound a set a rule made read it
+/// (rule M5b). A join keeps the bit of either side, a copy hands the set
+/// on with it, and none and any string never carry it.
 /// `Model::str_atoms` reads the atoms without it.
 pub const STRS_RUN: StrSet = 1 << 31;
 /// Past this many constants a node holds any string. Constant sets are
@@ -1744,7 +1743,7 @@ pub struct Node {
     /// without a string, `STRS_TOP` or `STRS_ALL` for any string, else an interned set of
     /// at most `STRS_K` atoms (`Model::str_sets`). Nonzero exactly when
     /// `prim` has `prim::STR`. It only grows. `STRS_RUN` marks a set that
-    /// may hold a String a rule made (no literal's own value).
+    /// may hold a String a rule made.
     pub strs: StrSet,
     /// `strs` grew since the node was last popped.
     pub dstrs: bool,
@@ -1798,6 +1797,11 @@ pub struct Node {
     /// bound, shared by every run of the model at its call
     /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
     pub native_shared: bool,
+    /// R-CONST-SRC: a constant source node (`Model::tok_src`,
+    /// `Model::prim_src`). It holds its one value and takes no in-edge;
+    /// the checked builds assert that. A call other callers join takes
+    /// its own node in its place (`Model::own_call_operands`).
+    pub const_src: bool,
     /// ENUM3: a field node whose key a store or a definition made an
     /// enumerable property of its object (`Model::field`); one only a read
     /// made (`Model::field_r`) is none until a write comes (ECMA-262
@@ -2216,13 +2220,6 @@ pub struct Model {
     /// field that may hold a Boolean is claimed to hold nothing else, a
     /// wrong claim the witness at the truthiness test must catch.
     pub booleans_sabotage: bool,
-    /// Literal strings (`literal_strings`;
-    /// `PERRY_FACTS_LITERAL_STRINGS=0` turns them off).
-    pub literal_strings: bool,
-    /// Negative control (`PERRY_FACTS_SABOTAGE=litstr`): every binding and
-    /// field that may hold a String is claimed to hold only literals'
-    /// values, a wrong claim the witness at the store or alias must catch.
-    pub literal_strings_sabotage: bool,
     /// Held lengths (`held_lengths`; `PERRY_FACTS_HELD_LENGTHS=0` turns
     /// them off): the solve records who changes an Array's length.
     pub held_lengths: bool,
@@ -2481,6 +2478,10 @@ pub struct Model {
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
     pub symfor_sabotage: bool,
+    /// Negative control of rule SPREAD-KEY (`PERRY_FACTS_SABOTAGE=spreadkey`):
+    /// a computed member of an object literal with a spread stores under the
+    /// Any key whatever its key names.
+    pub spread_key_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=fam`, `PERRY_FACTS_RFAM=0`):
     /// a computed read of a builtin chain under a non-finite key mints
     /// every member's token again (rule R-FAM off).
@@ -2499,6 +2500,24 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
     /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
     pub runimage_off: bool,
+    /// Negative control (`PERRY_FACTS_CONSTSRC=0`, or
+    /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
+    /// model's constant operand is a new node at every run again.
+    pub constsrc_off: bool,
+    /// Negative control (`PERRY_FACTS_LAZYDST=0`, or
+    /// `PERRY_FACTS_SABOTAGE=lazydst`): rule R-LAZY-DST off, a helper
+    /// destination node (a run's unpassed `returned(N)`, a walk's raise
+    /// relay, a holder set's stop node, a chain store's value and throw
+    /// nodes) is made up front again, whether or not a value ever reaches
+    /// it.
+    pub lazydst_off: bool,
+    /// R-LAZY-DST: the one program-wide constant source that holds no
+    /// value (`Model::no_value`), made at first use.
+    pub no_value: Option<NodeId>,
+    /// R-CONST-SRC: one source node per primitive kind mask a builtin
+    /// model's operand denotes (`Model::prim_src`), as `str_literals` is
+    /// per string literal.
+    pub prim_srcs: FxHashMap<u16, NodeId>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=mixedkey`): a computed key
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
@@ -2764,10 +2783,11 @@ pub struct Model {
     /// (holder, receiver): `holder`'s closure has `Cons::ChainRecv { origin: receiver }`.
     pub chain_recv_done: crate::pts::FxHashSet<(Tok, Tok)>,
     /// Rule PXCHAIN: (receiver, object, key) of an ordinary [[Set]]: its value and
-    /// throw nodes (`Model::chain_set_rule`); the stores (source, region)
-    /// that wait for a Proxy on the chain, by value node.
+    /// throw nodes (`Model::chain_set_rule`; `NO_NODE` until a Proxy is met,
+    /// rule R-LAZY-DST); the stores (source, region) that wait for a Proxy
+    /// on the chain, by (receiver, object, key).
     pub chain_set_nodes: crate::pts::FxHashMap<(Tok, Tok, Key), (NodeId, NodeId)>,
-    pub chain_set_pending: crate::pts::FxHashMap<NodeId, Vec<(NodeId, NodeId)>>,
+    pub chain_set_pending: crate::pts::FxHashMap<(Tok, Tok, Key), Vec<(NodeId, NodeId)>>,
     /// `CallThis` split (see `Model::bind_via`): `ThisTo` per (method node,
     /// receiver), the callee relay per call, the edges into it, and the
     /// (call, receiver) pairs bound through each method node.
@@ -3183,6 +3203,19 @@ pub struct Model {
     /// `derive::constant_statics`).
     pub static_fields: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub thrown: NodeId,
+    /// Rule THROW-EXTENT: what a `catch`, a rejection handler or an await
+    /// receives beside its own region's throws. It is `thrown` itself
+    /// unless the rule is on (interpreter linked, whole program,
+    /// `PERRY_FACTS_THROWEXT` not 0); then `thrown` and every extent node
+    /// (`Model::extent_region`) feed it, and only `thrown` is what
+    /// interpreted code catches whole.
+    pub caught: NodeId,
+    /// THROW-EXTENT: the extent nodes made before interpreted code may run,
+    /// each with the region its throws complete in. `interpreted_code_runs`
+    /// joins each to its region; a later one joins when it is made.
+    pub extent_pending: Vec<(NodeId, NodeId)>,
+    /// THROW-EXTENT: the last region `extent_region` named and its node.
+    pub extent_last: (NodeId, NodeId),
     /// The throw region generation is in (the walked body's `FuncInfo::raise`,
     /// a try body's node); `None` outside generation of a body.
     pub gen_region: Option<NodeId>,
@@ -3262,6 +3295,10 @@ pub struct Model {
     /// solved call or construct that may be the Function constructor then
     /// runs interpreted code (DECISIONS 235).
     pub interp_linked: bool,
+    /// Rule DYN-SRC (`builtins::dynamic_function`, `indirect_eval`): a call
+    /// of the Function constructor or of `eval` gives its arguments to no
+    /// unknown code. Off: `PERRY_FACTS_DYNSRC=0` or sabotage `dynsrc`.
+    pub dyn_src: bool,
     /// Interpreted code may run: its global writes and its catch of thrown
     /// values are in the solve (`builtins::interpreted_code_runs`).
     pub interp_runs: bool,

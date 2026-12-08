@@ -189,12 +189,13 @@ impl<'a> Gen<'a> {
                 let cur = self.load(o, Key::Named(a));
                 self.field_reads.push(cur);
                 let r = self.m.reason("ToNumeric");
+                let ext = self.sync_region();
                 self.m.cons(
                     cur,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let nv2 = self.tmp("update-val");

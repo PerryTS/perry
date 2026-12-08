@@ -5,7 +5,7 @@ use anyhow::{anyhow, Result};
 
 use super::write_barrier::emit_append_layout_note_gated;
 use super::{
-    emit_jsvalue_slot_store_with_flags_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    emit_jsvalue_slot_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
     emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
     nanbox_pointer_inline, raw_f64_layout_fact, FnCtx,
 };
@@ -81,12 +81,6 @@ pub(crate) fn lower_index_set_fast(
     val_double: &str,
     local_id: u32,
     layout_note_needed: bool,
-    // #9186: whether the stored value can be a heap string, decided by the
-    // caller with `store_needs_string_addref`. The plain slot-store emitters
-    // tie the addref demote to `layout_note_needed`, so a boolean or `null`
-    // written into an array that needs a layout note paid an
-    // `js_string_addref_if_heap_string` call it can never use.
-    string_addref_needed: bool,
     write_barrier_needed: bool,
     // Unused since every store settles the element kind first
     // (`emit_array_store_kind_value`); kept for the callers.
@@ -489,7 +483,6 @@ pub(crate) fn lower_index_set_fast(
             &stored_value,
             &arr_handle,
             &idx_i32,
-            string_addref_needed,
             layout_note_needed,
             &arr_handle,
             &element_addr,
@@ -704,14 +697,13 @@ pub(crate) fn lower_index_set_fast(
         let (element_addr, element_ptr) = element_slot(ctx.block(), &arr_handle, &idx_i32);
         // The kind was settled above. The layout note is emitted separately,
         // behind its inline gate, and the barrier after it, keeping the
-        // store / addref / note / barrier order.
-        let _ = emit_jsvalue_slot_store_with_flags_on_block(
+        // store / note / barrier order.
+        let _ = emit_jsvalue_slot_store_on_block(
             ctx.block(),
             &element_ptr,
             &ext_value,
             &arr_handle,
             &idx_i32,
-            string_addref_needed,
             false,
             &arr_handle,
             &element_addr,

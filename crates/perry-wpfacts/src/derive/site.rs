@@ -1,6 +1,7 @@
 //! Per-site verdicts: the site records (`facts`), the pass over the
 //! program's sites (`build`), the verdict of one read or call (`judge`), the
-//! accessor arm of a lookup (`accessor`) and the `length` reads (`lengths`).
+//! accessor arm of a lookup (`accessor`), the `length` reads (`lengths`) and
+//! the Map arm of a mixed call (`map_arm`).
 
 use super::*;
 
@@ -9,6 +10,7 @@ mod build;
 mod facts;
 mod judge;
 mod lengths;
+mod map_arm;
 pub(super) use accessor::{accessor_one, accessor_verdict, may_own_data_key, AccOne};
 pub(super) use build::{nullish_arms, site_facts};
 pub use facts::{Access, DispatchObligation, SiteFacts, Verdict};

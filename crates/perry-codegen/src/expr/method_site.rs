@@ -963,6 +963,12 @@ pub(crate) fn emit_method_site(
     // walk would only find the same builtin.
     let builtin = crate::builtin_proto::builtin_method(property, lowered_args.len()).is_some();
     let kind_idx = builtin.then(|| ctx.new_block("msite.kind"));
+    // MAPMIXED R-KIND-ARM (`SITE_DIRECT_MAP_ARM`): a heap receiver whose cell
+    // kind is not an ordinary object is a realm-born Map whose member is the
+    // intrinsic one, so that edge of the kind test is the kind-typed entry;
+    // a primitive keeps the slow call.
+    let map_idx =
+        (std::mem::take(&mut ctx.map_kind_arm) && builtin).then(|| ctx.new_block("msite.map_arm"));
     let on_object = match kind_idx {
         Some(idx) => ctx.block_label(idx),
         None => first_l.clone(),
@@ -990,7 +996,25 @@ pub(crate) fn emit_method_site(
         let tp = emit_field_ptr(blk, &biased, -8);
         let ty = blk.load(crate::types::I8, &tp);
         let ordinary = crate::target_layout::emit_gc_type_is_object(blk, crate::types::I8, &ty);
-        blk.cond_br(&ordinary, &on_ordinary, &slow_l);
+        let other = match map_idx {
+            Some(m) => ctx.block_label(m),
+            None => slow_l.clone(),
+        };
+        ctx.block().cond_br(&ordinary, &on_ordinary, &other);
+    }
+    if let Some(idx) = map_idx {
+        ctx.current_block = idx;
+        let blk = ctx.block();
+        let map = crate::expr::unbox_to_i64(blk, recv_box);
+        let r = crate::lower_call::property_get::emit_map_kind_entry(
+            blk,
+            property,
+            &map,
+            lowered_args,
+        );
+        let end = blk.label.clone();
+        blk.br(&merge_l);
+        results.push((r, end));
     }
     if let (Some(idx), Some((entry, births))) = (weak_idx, weak) {
         ctx.current_block = idx;
@@ -1255,6 +1279,9 @@ pub(crate) struct SiteLookup {
     /// The site's key: a by-name answer for a builtin receiver calls its
     /// direct entry (`builtin_proto::builtin_method`).
     pub(crate) property: String,
+    /// MAPMIXED R-KIND-ARM: the `i1` that holds when the lookup took the
+    /// Map arm (`SITE_DIRECT_MAP_ARM`); `None` on a site without one.
+    pub(crate) on_map: Option<String>,
 }
 
 /// The site's lookup half, emitted BEFORE a call's arguments when they can
@@ -1271,6 +1298,8 @@ pub(crate) fn emit_method_site_lookup(
     method_id: &str,
     lanes: &[crate::codegen::static_constfn::StaticMethodLane],
 ) -> SiteLookup {
+    let map_arm = std::mem::take(&mut ctx.map_kind_arm);
+    let mut on_map = None;
     let (dir, key_bits, hash) = emit_site_key(ctx, property);
     // A key that names a builtin method: a builtin receiver whose family's
     // pristine prototype answers it reads nothing observable
@@ -1342,6 +1371,20 @@ pub(crate) fn emit_method_site_lookup(
             let tp = emit_field_ptr(blk, &biased, -8);
             let ty = blk.load(crate::types::I8, &tp);
             let ordinary = crate::target_layout::emit_gc_type_is_object(blk, crate::types::I8, &ty);
+            if map_arm {
+                // MAPMIXED R-KIND-ARM: the cell kind's other edge is the Map
+                // arm; the ordinary edge tells a born weak collection apart.
+                let ord_idx = ctx.new_block("msite.lookup_ordinary");
+                let map_idx = ctx.new_block("msite.lookup_map");
+                let ord_l = ctx.block_label(ord_idx);
+                let map_l = ctx.block_label(map_idx);
+                ctx.block().cond_br(&ordinary, &ord_l, &map_l);
+                ctx.current_block = map_idx;
+                ctx.block().br(&join_l);
+                ctx.current_block = ord_idx;
+                on_map = Some(map_l);
+            }
+            let blk = ctx.block();
             let plain = if crate::builtin_proto::weak_families(families) {
                 let wp = emit_field_ptr(blk, &biased, 4);
                 let word = blk.load(I32, &wp);
@@ -1349,7 +1392,13 @@ pub(crate) fn emit_method_site_lookup(
                 let off = blk.sub(I32, &word, &base);
                 let born = blk.icmp_ult(I32, &off, "2");
                 let not_born = blk.xor(I1, &born, "true");
-                blk.and(I1, &ordinary, &not_born)
+                if map_arm {
+                    not_born
+                } else {
+                    blk.and(I1, &ordinary, &not_born)
+                }
+            } else if map_arm {
+                "true".to_string()
             } else {
                 ordinary
             };
@@ -1375,13 +1424,31 @@ pub(crate) fn emit_method_site_lookup(
         let builtin_end = ctx.block().label.clone();
         ctx.block().br(&join_l);
         ctx.current_block = join_idx;
-        ctx.block().phi(
-            DOUBLE,
-            &[
-                (plain_v.as_str(), plain_end.as_str()),
-                (builtin_v.as_str(), builtin_end.as_str()),
-            ],
-        )
+        let mut incoming = vec![
+            (plain_v.clone(), plain_end.clone()),
+            (builtin_v.clone(), builtin_end.clone()),
+        ];
+        if let Some(map_l) = on_map.take() {
+            // The Map arm reads nothing: the proof makes the member the
+            // intrinsic, so its answer is by name.
+            let by_name = crate::nanbox::double_literal(f64::from_bits(
+                crate::runtime_abi::METHOD_SITE_BY_NAME_DIRECT,
+            ));
+            incoming.push((by_name, map_l.clone()));
+            on_map = Some(ctx.block().phi(
+                I1,
+                &[
+                    ("false", plain_end.as_str()),
+                    ("false", builtin_end.as_str()),
+                    ("true", map_l.as_str()),
+                ],
+            ));
+        }
+        let incoming: Vec<(&str, &str)> = incoming
+            .iter()
+            .map(|(v, l)| (v.as_str(), l.as_str()))
+            .collect();
+        ctx.block().phi(DOUBLE, &incoming)
     } else {
         lookup(ctx)
     };
@@ -1389,6 +1456,7 @@ pub(crate) fn emit_method_site_lookup(
         value,
         lanes: lanes.to_vec(),
         property: property.to_string(),
+        on_map,
     }
 }
 
@@ -1411,6 +1479,7 @@ pub(crate) fn emit_method_site_lookup_unless(
     ctx.block().cond_br(skip, &join_l, &lookup_l);
     ctx.current_block = lookup_idx;
     let looked = emit_method_site_lookup(ctx, property, recv_box, method_id, &[]);
+    debug_assert!(looked.on_map.is_none(), "a guarded lookup has no Map arm");
     let looked_end = ctx.block().label.clone();
     ctx.block().br(&join_l);
     ctx.current_block = join_idx;
@@ -1529,6 +1598,26 @@ pub(crate) fn emit_method_site_call(
     // calls the read value. A by-name answer for a key that names a builtin
     // method calls the builtin receiver's direct entry.
     ctx.current_block = named_idx;
+    // MAPMIXED R-KIND-ARM: the lookup's Map arm is the kind-typed entry.
+    if let Some(on_map) = &lookup.on_map {
+        let map_idx = ctx.new_block("msite.split_map");
+        let rest_idx = ctx.new_block("msite.split_named_rest");
+        let map_l = ctx.block_label(map_idx);
+        let rest_l = ctx.block_label(rest_idx);
+        ctx.block().cond_br(on_map, &map_l, &rest_l);
+        ctx.current_block = map_idx;
+        let blk = ctx.block();
+        let map = crate::expr::unbox_to_i64(blk, recv_box);
+        let r = crate::lower_call::property_get::emit_map_kind_entry(
+            blk,
+            &lookup.property,
+            &map,
+            lowered_args,
+        );
+        results.push((r, blk.label.clone()));
+        blk.br(&merge_l);
+        ctx.current_block = rest_idx;
+    }
     if crate::builtin_proto::builtin_method(&lookup.property, lowered_args.len()).is_some() {
         let entry_idx = ctx.new_block("msite.split_builtin");
         let value_idx = ctx.new_block("msite.split_value");

@@ -618,14 +618,14 @@ pub(crate) unsafe fn resume_fixed_step(
     set(3, crate::value::TAG_TRUE);
     if op == 0.0 {
         // The ordinary next() call sends undefined. Its bits prove there is
-        // neither a managed edge nor a string alias to publish, just as for
-        // the frame's done/executing controls. Keep the full slot operation
-        // for sent values that need barrier or alias handling.
+        // no managed edge to publish, just as for the frame's done/executing
+        // controls. Keep the full slot operation for sent values that need the
+        // barrier.
         if arg.to_bits() == crate::value::TAG_UNDEFINED {
             set(2, crate::value::TAG_UNDEFINED);
         } else {
             state.with_const_ptr::<crate::closure::ClosureHeader, _>(|p| {
-                js_generator_set_slot(p.cast_mut(), 2, arg.to_bits(), 1)
+                js_generator_set_slot(p.cast_mut(), 2, arg.to_bits())
             });
         }
     }
@@ -662,14 +662,6 @@ pub(crate) unsafe fn resume_fixed_step(
         )
     });
     set(3, crate::value::TAG_FALSE);
-    // The record can keep this value in a slot its body appends to in place.
-    // Handing it out aliases it, exactly as storing it into an IteratorResult
-    // member did: demote a uniquely owned string.
-    if value.to_bits() & crate::value::TAG_MASK == crate::value::STRING_TAG {
-        crate::string::js_string_addref(
-            (value.to_bits() & crate::value::POINTER_MASK) as *mut crate::StringHeader,
-        );
-    }
     let kind = f64::from_bits(get(STEP_SLOT)) as u32;
     debug_assert!(matches!(kind, STEP_YIELD | STEP_DONE | STEP_INNER_RESULT));
     FixedStep { value, kind }
@@ -800,7 +792,7 @@ pub extern "C" fn js_generator_create(
             (*state).capture_count |= crate::closure::NO_THIS_REBIND_FLAG;
         }
         // The prototype control: a barriered store into the record.
-        js_generator_set_slot(state, PROTO_SLOT as u32, holder_bits.get_nanbox_u64(), 0);
+        js_generator_set_slot(state, PROTO_SLOT as u32, holder_bits.get_nanbox_u64());
     }
     obj.with_mut_ptr::<ObjectHeader, _>(|obj| crate::value::js_nanbox_pointer(obj as i64))
 }
@@ -919,15 +911,7 @@ pub unsafe extern "C" fn js_generator_set_slot(
     state: *mut crate::closure::ClosureHeader,
     index: u32,
     bits: u64,
-    string_alias: i32,
 ) {
-    // Preserve binding-alias demotion in this shared operation. Fresh string
-    // computations and an accumulator's own update retain their append proof.
-    if string_alias != 0 && bits & crate::value::TAG_MASK == crate::value::STRING_TAG {
-        crate::string::js_string_addref(
-            (bits & crate::value::POINTER_MASK) as *mut crate::StringHeader,
-        );
-    }
     let slot = state.add(1).cast::<u64>().add(index as usize);
     // GC_STORE_AUDIT(BARRIERED): exact fixed-frame destination below.
     slot.write(bits);

@@ -130,7 +130,9 @@ fn env_reads(source: &str) -> Vec<String> {
     for (i, token) in tokens.iter().enumerate() {
         let mut j = i + 1;
         match token.as_str() {
-            "var" | "var_os" | "env_flag" => {}
+            "var" | "var_os" | "env_flag" | "env_count" | "env_os" => {}
+            // A crate-local reader function named `env` (wpfacts' provenance::env).
+            "env" if tokens.get(j).map(String::as_str) == Some("(") => {}
             "env" | "option_env" if tokens.get(j).map(String::as_str) == Some("!") => {
                 j += 1;
             }
@@ -226,6 +228,7 @@ fn env_read_scanner_handles_all_read_forms_without_scanning_examples() {
         let ordinary = "env::var(\"PERRY_EXAMPLE\")";
         let quote = '"'; let escaped = '\''; let byte_quote = b'"';
         env::var("OTHER_NAME"); env::var("PERRY_TEN");
+        env_count("PERRY_ELEVEN"); env("PERRY_TWELVE"); env_os("PERRY_THIRTEEN");
     "####;
     assert_eq!(
         env_reads(source),
@@ -239,7 +242,10 @@ fn env_read_scanner_handles_all_read_forms_without_scanning_examples() {
             "PERRY_SEVEN",
             "PERRY_EIGHT",
             "PERRY_NINE",
-            "PERRY_TEN"
+            "PERRY_TEN",
+            "PERRY_ELEVEN",
+            "PERRY_TWELVE",
+            "PERRY_THIRTEEN"
         ]
     );
 }

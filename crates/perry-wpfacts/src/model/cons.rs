@@ -671,15 +671,16 @@ pub enum Cons {
     /// The node is the prototype closure of `origin`: an unknown (⊤)
     /// prototype may hold a setter, so the stored value and `origin` escape.
     StoreTopProto { origin: Tok, src: NodeId },
-    /// Rule PXCHAIN: the node is the prototype closure of `origin`, which
-    /// stores `src` under `key` (an ordinary [[Set]], throwing into
-    /// `region`): a Proxy there runs its `set` trap with `origin` as the
-    /// receiver (`Model::proxy_chain_set`); other links add nothing.
+    /// Rule PXCHAIN: the node is the prototype closure of `of`, into which
+    /// `origin` stores under `key` (an ordinary [[Set]]): a Proxy there
+    /// runs its `set` trap with `origin` as the receiver
+    /// (`Model::proxy_chain_set`) on the stores' value and throw nodes of
+    /// (`origin`, `of`, `key`) (`Model::chain_set_made`: rule R-LAZY-DST
+    /// makes them at the first Proxy); other links add nothing.
     ChainSet {
         origin: Tok,
         key: Key,
-        src: NodeId,
-        region: NodeId,
+        of: Tok,
     },
     /// Rule PXCHAIN: the node is the prototype closure of receiver
     /// `origin`: a Proxy there is passed `origin` as the receiver of the

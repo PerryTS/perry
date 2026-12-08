@@ -1636,14 +1636,14 @@ impl GcCycleState {
                 .borrow_mut()
                 .record_collection(self.freed_bytes, elapsed_us);
         });
-        if DIAGNOSTICS {
-            super::diagnostic_hooks::collection_log(
-                self.minor.is_none(),
-                self.trigger_kind,
-                self.freed_bytes,
-                elapsed_us,
-            )
-        };
+        // Every collection is logged, full ones included: a full runs with
+        // DIAGNOSTICS off (run_to_completion), and PERRY_GC_LOG missed all of them.
+        super::diagnostic_hooks::collection_log(
+            self.minor.is_none(),
+            self.trigger_kind,
+            self.freed_bytes,
+            elapsed_us,
+        );
 
         if let Some(minor) = self.minor.as_ref() {
             restore_minor_in_alloc(minor.prev_in_alloc);

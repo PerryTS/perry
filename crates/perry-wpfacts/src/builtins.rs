@@ -57,7 +57,9 @@ pub(crate) use accessor_lookup::{
     annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor, lookup_own_native_descriptor,
     realm_accessor_call,
 };
-pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
+pub(crate) use call_effects::dynamic_code::{
+    dynamic_function, function_ctor_runs_code, indirect_eval,
+};
 pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
 };

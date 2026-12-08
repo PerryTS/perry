@@ -1419,8 +1419,8 @@ impl Model {
                     ..
                 }
             ) {
-                let thrown = self.thrown;
-                self.sink_node(thrown, reason);
+                let caught = self.caught;
+                self.sink_node(caught, reason);
             }
         }
         // A module namespace object is not writable: [[Set]] and

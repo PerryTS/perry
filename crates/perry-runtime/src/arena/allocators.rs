@@ -298,9 +298,13 @@ pub fn arena_alloc_gc_old(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     if let Some(payload) = crate::gc::host_allocate(size, align, obj_type) {
         return payload;
     }
-    let user = arena_alloc_gc_old_registered(size, align, obj_type, |header, total| {
-        defer_old_object_page_registration(header, total)
-    });
+    let user = arena_alloc_gc_old_registered(
+        size,
+        align,
+        obj_type,
+        |total| crate::gc::old_free_take(total, None),
+        |header, total| defer_old_object_page_registration(header, total),
+    );
     #[cfg(perry_gc_instruments)]
     life_old_birth(user, gc_padded_total_size(size, align), obj_type);
     user
@@ -322,9 +326,15 @@ pub(crate) fn arena_alloc_gc_promoted(
         !crate::gc::host_active(),
         "standalone arena operation under external GC"
     );
-    arena_alloc_gc_old_registered(size, align, obj_type, |header, total| {
-        defer_promoted_old_object_page_registration(header, total, pinned)
-    })
+    // MINORPAUSE1 R3: a promotion bumps through the minor's promotion extent
+    // (whole listed holes) instead of taking a hole per object.
+    arena_alloc_gc_old_registered(
+        size,
+        align,
+        obj_type,
+        crate::gc::old_free_take_promoted,
+        |header, total| defer_promoted_old_object_page_registration(header, total, pinned),
+    )
 }
 
 #[inline(always)]
@@ -332,6 +342,7 @@ fn arena_alloc_gc_old_registered(
     size: usize,
     align: usize,
     obj_type: u8,
+    take_hole: impl FnOnce(usize) -> Option<usize>,
     register: impl FnOnce(usize, usize),
 ) -> *mut u8 {
     use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE};
@@ -343,7 +354,7 @@ fn arena_alloc_gc_old_registered(
     // block with any live object never yields its dead bytes back and old
     // capacity only ever grows. Exact fit keeps `GcHeader::size` equal to
     // what per-object promotion accounting records for this allocation.
-    if let Some(user_ptr) = crate::gc::old_free_take(total, None) {
+    if let Some(user_ptr) = take_hole(total) {
         OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
         let raw = (user_ptr - GC_HEADER_SIZE) as *mut u8;
         unsafe {
@@ -724,15 +735,16 @@ unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8
     // GcHeader is exactly eight initialized bytes with no padding. Write its
     // native image as one aligned word, as generated class births do; an
     // aggregate write otherwise lowers to four separate stores on x86-64.
+    let birth_flags = crate::gc::gc_birth_extra_flags();
     let image = std::mem::transmute::<GcHeader, u64>(GcHeader {
         obj_type,
-        gc_flags: GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags(),
+        gc_flags: GC_FLAG_ARENA | birth_flags,
         _reserved: 0,
         size: total as u32,
     });
     // GC_STORE_AUDIT(POINTER_FREE): init_gc_header writes exactly8 bytes of GcHeader (type, flags, reserved, scalar size) as u64; immediately calls gc_note_black_birth then record_arena_object_start.
     raw.cast::<u64>().write(image);
-    crate::gc::gc_note_black_birth(header);
+    crate::gc::gc_note_black_birth_of(header, birth_flags);
     record_arena_object_start(raw as usize, obj_type);
     #[cfg(perry_gc_instruments)]
     super::alloc_sample::placed(raw, total, obj_type);
@@ -745,10 +757,11 @@ unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8
 unsafe fn init_young_header_word(raw: *mut u8, idle_image: u64, obj_type: u8) -> *mut u8 {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     let header = raw as *mut GcHeader;
-    let image = idle_image | (u64::from(crate::gc::gc_birth_extra_flags()) << 8);
+    let birth_flags = crate::gc::gc_birth_extra_flags();
+    let image = idle_image | (u64::from(birth_flags) << 8);
     // GC_STORE_AUDIT(POINTER_FREE): the same eight-byte GcHeader image as `init_young_header`.
     raw.cast::<u64>().write(image);
-    crate::gc::gc_note_black_birth(header);
+    crate::gc::gc_note_black_birth_of(header, birth_flags);
     record_arena_object_start(raw as usize, obj_type);
     #[cfg(perry_gc_instruments)]
     super::alloc_sample::placed(raw, (*header).size as usize, obj_type);

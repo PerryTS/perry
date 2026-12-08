@@ -76,12 +76,13 @@ impl<'a> Gen<'a> {
         let r = self.m.reason(why);
         for o in operands {
             let v = self.expr(fx, o);
+            let ext = self.sync_region();
             self.m.cons(
                 v,
                 Cons::Implicit {
                     reason: r,
                     proto: Protocol::ToPrimitive,
-                    region: self.m.thrown,
+                    region: ext,
                 },
             );
             self.m.identity(v, route);

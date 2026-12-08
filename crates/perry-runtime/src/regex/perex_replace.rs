@@ -103,8 +103,6 @@ fn unmatched(receiver: f64, argument: f64, replacement: f64) -> Option<f64> {
             }
         }
     }
-    // The result aliases the subject: no later in-place append may reuse it.
-    crate::string::js_string_addref_if_heap_string(argument);
     #[cfg(test)]
     super::perex_replace_direct::note_unmatched_exit();
     Some(argument)

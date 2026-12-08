@@ -355,12 +355,13 @@ impl Gen<'_> {
         }
         let r = self.m.reason("JSON.stringify value");
         let value = self.expr(fx, ks[0]);
+        let ext = self.sync_region();
         self.m.cons(
             value,
             Cons::Implicit {
                 reason: r,
                 proto: Protocol::Json,
-                region: self.m.thrown,
+                region: ext,
             },
         );
         if identity {
@@ -375,12 +376,13 @@ impl Gen<'_> {
                 let item = self.tmp("json-list-item");
                 self.m.json_replacer_list(v, len, item, rr);
             } else {
+                let ext = self.sync_region();
                 self.m.cons(
                     v,
                     Cons::Implicit {
                         reason: rr,
                         proto: Protocol::Any,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
             }

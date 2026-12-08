@@ -59,8 +59,7 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
         let rec = site_tmpl(m, call, "settledRecord");
         let rfa = m.field_any(rec);
         m.edge(settled, rfa);
-        let thrown = m.thrown;
-        m.edge(thrown, rfa);
+        m.edge(m.caught, rfa);
         m.edge(item_rej, rfa);
         m.add_prim(rfa, prim::STR);
         m.add_tok(fa, rec);
@@ -81,7 +80,7 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
         let errs = site_tmpl(m, call, "Array");
         let efa = m.field_any(errs);
         let thrown = m.thrown;
-        m.edge(thrown, efa);
+        m.edge(m.caught, efa);
         m.edge(item_rej, efa);
         let ea = m.atom("errors");
         let f = m.error_birth_field(e, ea);

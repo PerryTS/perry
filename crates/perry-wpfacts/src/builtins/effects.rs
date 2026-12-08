@@ -314,6 +314,14 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
         .fold(0, |a, b| a | b)
 }
 
+/// Rule R-LAZY-DST: whether a declaration's run can reach its call's result
+/// node: a `returns` effect writes it, an operand naming `result` reads it.
+/// Neither: the run leaves the result empty (`collections::member_call`).
+fn declares_result(effects: &[RealmEffect]) -> bool {
+    effects.iter().any(|e| matches!(e, RealmEffect::Returns(_)))
+        || names_root(effects, RealmSlotRoot::Result)
+}
+
 fn names_root(effects: &[RealmEffect], root: RealmSlotRoot) -> bool {
     let slot = |s: &RealmSlot| {
         s.root == root || s.steps.iter().any(|st| {
@@ -602,7 +610,7 @@ pub(crate) fn getter_load(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom
     if declares_open(e.effects) {
         return crate::host::effects::unknown(m, dst, e.name);
     }
-    let (call, made) = super::collections::accessor_call(m, t, a, e, 0);
+    let (call, made) = super::collections::accessor_call(m, t, a, e, 0, declares_result(e.effects));
     if made {
         run_native(m, e, t, call);
     }
@@ -618,7 +626,7 @@ pub(crate) fn declares_open(effects: &[RealmEffect]) -> bool {
 /// `src` stored through declared setter `e` of key `a` on receiver `t`
 /// (ECMA-262 10.1.9.2 step 7: Call(setter, Receiver, « V »)).
 pub(crate) fn setter_run(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom, src: NodeId) {
-    let (call, made) = super::collections::accessor_call(m, t, a, e, 1);
+    let (call, made) = super::collections::accessor_call(m, t, a, e, 1, declares_result(e.effects));
     if made {
         run_native(m, e, t, call);
     }
@@ -937,6 +945,18 @@ impl Run {
         })
     }
 
+    /// What a declared call returns when its callee operand is no
+    /// function (no call runs): nothing. Rule R-LAZY-DST: its node is
+    /// made when an operand names `returned(N)` (`root`), not here; a run
+    /// that never names it makes none. `lazydst_off`: made now.
+    #[track_caller]
+    fn unpassed_returned(&mut self, m: &mut Model) -> NodeId {
+        match m.lazydst_off {
+            true => m.node_l("cb-ret"),
+            false => NO_NODE,
+        }
+    }
+
     fn root(&mut self, m: &mut Model, r: RealmSlotRoot) -> Vals {
         let mut v = Vals::default();
         match r {
@@ -972,11 +992,18 @@ impl Run {
                 None => v.nodes.push(self.c.ret),
             },
             RealmSlotRoot::Local(i) => v.nodes.push(self.locals[usize::from(i)]),
-            RealmSlotRoot::Returned(n) => v.nodes.extend(self.returned.get(n as usize)),
+            RealmSlotRoot::Returned(n) => {
+                // R-LAZY-DST: an unpassed callee's `returned(N)` is made
+                // when an operand first names it.
+                if self.returned.get(n as usize) == Some(&NO_NODE) {
+                    self.returned[n as usize] = m.node_l("cb-ret");
+                }
+                v.nodes.extend(self.returned.get(n as usize))
+            }
             // What a declared call threw: throws are program-wide (a
             // callback's throws stay in `m.thrown`, `Calls`), so every
             // thrown value stands for it.
-            RealmSlotRoot::Thrown(_) => v.nodes.push(m.thrown),
+            RealmSlotRoot::Thrown(_) => v.nodes.push(m.caught),
             RealmSlotRoot::Callee => {
                 let f = self
                     .callee
@@ -1305,11 +1332,8 @@ impl Run {
                 m.str_literals.insert(atom, n);
                 n
             }
-            RealmOperand::Prim(ps) => {
-                let n = m.node_l("num");
-                m.add_prim(n, prim_bits(ps));
-                n
-            }
+            // R-CONST-SRC: a constant operand is its value's one source node.
+            RealmOperand::Prim(ps) => m.prim_src(prim_bits(ps), "num"),
             RealmOperand::Slot(s) => match self.node(m, s) {
                 Some(n) => n,
                 None => {
@@ -1327,15 +1351,11 @@ impl Run {
             } => {
                 let out = self.fresh(m, proto, elems, fields, optional, false);
                 self.slots(m, out, slots);
-                let n = m.node_l("native-fresh");
-                m.add_tok(n, out);
-                n
+                m.tok_src(out, "native-fresh")
             }
             RealmOperand::Promise { value, reject } => {
                 let p = self.promise(m, value, reject);
-                let n = m.node_l("native-promise");
-                m.add_tok(n, p);
-                n
+                m.tok_src(p, "native-promise")
             }
             // The namespace object the realm declares there: the token every
             // other reference to it is (`Builtin(Module(name))`).
@@ -1345,9 +1365,7 @@ impl Run {
                     .name;
                 let t = super::builtin_module_tok(m, name)
                     .unwrap_or_else(|| m.tok(TokKind::Builtin(BuiltinNs::Module(name))));
-                let n = m.node_l("native-namespace");
-                m.add_tok(n, t);
-                n
+                m.tok_src(t, "native-namespace")
             }
             RealmOperand::Native(path) if crate::host::effects::is_birth(path) => {
                 crate::host::effects::birth_node(m, path)
@@ -1360,9 +1378,7 @@ impl Run {
                     identity,
                     holder: None,
                 }));
-                let n = m.node_l("native-fn");
-                m.add_tok(n, f);
-                n
+                m.tok_src(f, "native-fn")
             }
             RealmOperand::Array { site, items } => {
                 let t = super::call_effects::site_births::declared_array(m, self.call, self.name, *site, items.len());
@@ -1659,9 +1675,7 @@ impl Run {
                     identity: e.name,
                     holder: Some(holder),
                 }));
-                let n = m.node_l("native-fn");
-                m.add_tok(n, f);
-                n
+                m.tok_src(f, "native-fn")
             }
             RealmOperand::Union(us) => {
                 let out = m.node_l("native-union");
@@ -2335,6 +2349,8 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                 }
             }
             RealmEffect::Coerce { slot, protocol: p } => {
+                // THROW-EXTENT: the native coerces during its call.
+                let ext = m.extent_region(m.calls[call as usize].region);
                 let v = run.slot(m, slot);
                 let reason = m.reason(&format!("{} coerces its {}", run.name, slot_text(slot)));
                 let proto = protocol(*p);
@@ -2344,7 +2360,7 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                         Cons::Implicit {
                             reason,
                             proto,
-                            region: m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -2363,7 +2379,7 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                         Cons::Implicit {
                             reason,
                             proto,
-                            region: m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -2386,11 +2402,11 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                             .collect();
                         let thrown = match host {
                             true => m.host_report,
-                            false => m.thrown,
+                            false => m.extent_region(m.calls[call as usize].region),
                         };
                         super::collections::cb_construct_in(m, call, ctor, args, thrown)
                     }
-                    None => m.node_l("cb-ret"),
+                    None => run.unpassed_returned(m),
                 };
                 run.returned.push(ret);
             }
@@ -2465,12 +2481,12 @@ fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'stati
                             // listener whose throw the host reports).
                             let thrown = match host {
                                 true => m.host_report,
-                                false => m.thrown,
+                                false => m.extent_region(m.calls[call as usize].region),
                             };
                             cb_call_spread_in(m, call, cb, this, args, spread, thrown, first_literal)
                         }
                     }
-                    None => m.node_l("cb-ret"),
+                    None => run.unpassed_returned(m),
                 };
                 run.returned.push(ret);
             }

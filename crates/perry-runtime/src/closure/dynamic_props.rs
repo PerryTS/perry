@@ -72,6 +72,17 @@ pub fn closure_set_static_prototype(closure_ptr: usize, proto_bits: u64) {
         }
         return;
     }
+    // A sealed runtime holder (a typed-array constructor's own keys) answers
+    // for the whole function: `Get(C, @@species)` walks on through this link,
+    // so relinking the function marks its holder as written.
+    // SAFETY: a live closure cell (checked above); a null holder is a no-op.
+    unsafe {
+        crate::object::builtin_proto::note_write(
+            super::props::bag_of(closure_ptr),
+            crate::object::builtin_proto::Mutation::Relink,
+            "closure_set_static_prototype",
+        )
+    };
     // A described function names the link on its shape; a dictionary one
     // (or a link with no stable identity) keeps it in its own record.
     if unsafe { super::shape::closure_link_on_shape(closure_ptr, proto_bits) } {

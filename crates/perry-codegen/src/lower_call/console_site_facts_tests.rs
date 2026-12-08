@@ -21,7 +21,7 @@ fn compile(body: Vec<Stmt>, proven: &[u32]) -> String {
     compile_with_site(body, proven, "", 0)
 }
 
-fn compile_with_site(body: Vec<Stmt>, proven: &[u32], key: &str, flags: u8) -> String {
+fn compile_with_site(body: Vec<Stmt>, proven: &[u32], key: &str, flags: u16) -> String {
     let mut hir = HirModule::new("console_site_facts");
     hir.functions.push(Function {
         byte_offset: 0,
@@ -377,4 +377,40 @@ fn native_dispatch_certificate_selects_direct_entries() {
         assert!(calls(body, entry), "{key}: {body}");
         assert!(!calls(body, "js_bm_lookup"), "{key}: {body}");
     }
+}
+
+/// MAPMIXED R-KIND-ARM: a site whose heap receivers of a non-ordinary cell
+/// kind are realm-born Maps (`SITE_DIRECT_MAP_ARM`) calls the kind-typed
+/// entry on that edge of the kind test; the primitive edge keeps the builtin
+/// call and an ordinary object the probe. Without the bit: no typed entry.
+#[test]
+fn a_map_arm_takes_the_kind_typed_entry_on_its_kind_edge() {
+    use perry_hir::folded_call::SITE_DIRECT_MAP_ARM;
+    let recv = || Expr::PropertyGet {
+        object: Box::new(Expr::GlobalGet(0)),
+        property: "table".into(),
+        byte_offset: 0,
+        byte_end: 0,
+    };
+    let ir = compile_with_site(
+        member_call(recv(), "get", vec![Expr::Number(1.0)]),
+        &[],
+        "get",
+        SITE_DIRECT_MAP_ARM,
+    );
+    let body = build_body(&ir);
+    assert!(calls(body, "js_map_get__Map"), "{body}");
+    assert!(body.contains("msite.map_arm"), "{body}");
+    assert!(calls(body, "js_bm_get1"), "{body}");
+    let ir = compile_with_site(
+        member_call(recv(), "get", vec![Expr::Number(1.0)]),
+        &[],
+        "get",
+        0,
+    );
+    assert!(
+        !calls(build_body(&ir), "js_map_get__Map"),
+        "{}",
+        build_body(&ir)
+    );
 }

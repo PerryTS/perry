@@ -2139,6 +2139,17 @@ pub(crate) const TABLE_ENUM_ANY: u32 = (ENTRY_NON_ENUMERABLE as u32) << TABLE_AT
 const TABLE_ATTRS_SHIFT: u32 = 12;
 const _: () = assert!(TABLE_KEY_HIDDEN & (0xff << TABLE_ATTRS_SHIFT) == 0);
 
+/// Table summary bit (FORINSNAP): a for-in loop took this table's key column
+/// in place (`ordinary_keys::keys_in_place_table` ORs it). Never cleared on
+/// the table: every word that holds it is only ORed, and a GC move copies the
+/// cell. A table born from another (growth, a spread clone, the copy before
+/// a lent table's first tombstone) is born without it: no loop holds the new
+/// one. The delete reads it (`overflow::keys_lent`).
+pub(crate) const TABLE_KEYS_LENT: u32 = 1 << 31;
+const _: () = assert!(
+    TABLE_KEYS_LENT & (TABLE_KEY_HIDDEN | ENUM_BITS | (0xff << TABLE_ATTRS_SHIFT) | 0xff) == 0
+);
+
 /// The table summary contribution of an entry written with `attrs`.
 #[inline(always)]
 pub(crate) fn table_entry_summary(attrs: u8) -> u32 {

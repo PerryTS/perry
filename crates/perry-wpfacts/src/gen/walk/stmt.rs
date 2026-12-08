@@ -564,7 +564,7 @@ impl<'a> Gen<'a> {
                     if let Some((id, _)) = &c.param {
                         let n = self.local(fx.module, *id);
                         self.m.edge(rt, n);
-                        self.m.edge(self.thrown, n);
+                        self.m.edge(self.m.caught, n);
                     }
                     self.stmts(fx, &c.body);
                 } else {
