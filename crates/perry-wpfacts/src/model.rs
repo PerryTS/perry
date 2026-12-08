@@ -3276,6 +3276,10 @@ pub struct Model {
     /// solved call or construct that may be the Function constructor then
     /// runs interpreted code (DECISIONS 235).
     pub interp_linked: bool,
+    /// Rule DYN-SRC (`builtins::dynamic_function`, `indirect_eval`): a call
+    /// of the Function constructor or of `eval` gives its arguments to no
+    /// unknown code. Off: `PERRY_FACTS_DYNSRC=0` or sabotage `dynsrc`.
+    pub dyn_src: bool,
     /// Interpreted code may run: its global writes and its catch of thrown
     /// values are in the solve (`builtins::interpreted_code_runs`).
     pub interp_runs: bool,

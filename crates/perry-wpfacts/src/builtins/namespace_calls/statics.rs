@@ -441,8 +441,10 @@ pub(in crate::builtins) fn ns_method_inner(
         // Function constructor does. Without the interpreter it runs no
         // program code.
         (BuiltinNs::Other, "eval") if m.interp_linked => {
-            set_dyn_eval(m, "E14 indirect eval call");
-            unknown_method(m, call, "E14 dynamic code");
+            if !indirect_eval(m, call) {
+                set_dyn_eval(m, "E14 indirect eval call");
+                unknown_method(m, call, "E14 dynamic code");
+            }
         }
         // The runtime's `gc([force])`: the argument is ignored.
         (BuiltinNs::Other, "gc") => ret_prim(m, call, prim::UNDEF),
@@ -830,8 +832,11 @@ pub(in crate::builtins) fn ns_method_inner(
         }
         // `Function.call(t, ...)` is the constructor's call on the rest.
         (BuiltinNs::Function, "call") if !function_ctor_runs_code(m, call, 1, false) => {}
+        // `Function.call(t, ...)`: the constructor runs on the rest (DYN-SRC).
+        (BuiltinNs::Function, "call")
+            if dynamic_function(m, call, 1, "E14 Function(...) value call") => {}
         (BuiltinNs::Function, "call" | "apply" | "bind") => {
-            // `Function.call(...)`: the Function constructor runs (E14).
+            // `Function.apply`/`bind`: the Function constructor runs (E14).
             set_dyn_eval(m, "E14 Function(...) value call");
             unknown_method(m, call, "E14 dynamic code");
         }

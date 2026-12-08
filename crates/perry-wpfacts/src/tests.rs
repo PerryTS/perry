@@ -1879,6 +1879,7 @@ mod key_sym_ns;
 mod sym_id;
 mod symfor_call;
 mod spread_key;
+mod dyn_src;
 mod throw_extent;
 mod wrap_getter;
 mod case_typeof;
