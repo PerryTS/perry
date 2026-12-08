@@ -156,7 +156,7 @@ pub(crate) use namespace_members::own_loads::{
 };
 pub(crate) use namespace_members::presence::{
     builtin_fn_own_length, builtin_fn_proto_method, builtin_value_absent, builtin_value_sets,
-    global_declared_unwritten, program_fn_chain_member,
+    fn_object_proto_member, global_declared_unwritten, program_fn_chain_member,
 };
 pub(crate) use namespace_members::realm_accessors::{
     realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
