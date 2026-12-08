@@ -519,8 +519,14 @@ impl<'a> FuncEmitCtx<'a> {
             Expr::ObjectRest {
                 object,
                 exclude_keys,
+                computed_keys,
             } => {
-                let keys = exclude_keys.iter().cloned().map(Expr::String).collect();
+                let keys = exclude_keys
+                    .iter()
+                    .cloned()
+                    .map(Expr::String)
+                    .chain(computed_keys.iter().cloned())
+                    .collect();
                 self.emit_frame_begin(func, 2);
                 self.emit_store_arg(func, 0, object);
                 self.emit_store_arg(func, 1, &Expr::Array(keys, None));

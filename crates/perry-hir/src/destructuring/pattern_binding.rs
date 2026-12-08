@@ -717,8 +717,8 @@ pub(crate) fn lower_pattern_binding_into(
             // Collect statically-known keys for rest exclusion tracking.
             let mut static_keys: Vec<String> = Vec::new();
             // Temps holding the once-evaluated value of each COMPUTED destructured
-            // key (`{ [expr]: t }`). ObjectRest can only exclude statically-named
-            // keys, so these are deleted from the fresh rest object below (#6153).
+            // key (`{ [expr]: t }`), excluded from the `...rest` copy below
+            // (#6153, #15122).
             let mut computed_key_temps: Vec<LocalId> = Vec::new();
 
             for prop in &obj_pat.props {
@@ -945,54 +945,24 @@ pub(crate) fn lower_pattern_binding_into(
                     }
                     ast::ObjectPatProp::Rest(rest) => {
                         // { ...rest } — clone the object without the destructured
-                        // keys. ObjectRest excludes the statically-named ones.
+                        // keys. A computed key is excluded from the copy itself:
+                        // copying then deleting it ran its getter twice (#15122).
                         let rest_source = Expr::ObjectRest {
                             object: Box::new(Expr::LocalGet(tmp_id)),
                             exclude_keys: static_keys.clone(),
+                            computed_keys: computed_key_temps
+                                .iter()
+                                .map(|id| super::helpers::rest_exclusion_key(Expr::LocalGet(*id)))
+                                .collect(),
                         };
-                        if computed_key_temps.is_empty() {
-                            lower_pattern_binding_into(
-                                ctx,
-                                &rest.arg,
-                                rest_source,
-                                mutable,
-                                is_var_decl,
-                                result,
-                            )?;
-                        } else {
-                            // Computed keys can't be excluded statically, so spill
-                            // the fresh rest object to a temp and `delete` each
-                            // once-evaluated computed key from it (#6153). Deleting
-                            // from the freshly-cloned rest object never touches the
-                            // source.
-                            let (rest_id, rest_name) = fresh_destruct_local(ctx, Type::Any);
-                            result.push(Stmt::Let {
-                                lexical: false,
-                                byte_offset: pat.span().lo.0,
-                                id: rest_id,
-                                name: rest_name,
-                                ty: Type::Any,
-                                mutable: false,
-                                init: Some(rest_source),
-                            });
-                            for key_id in &computed_key_temps {
-                                result.push(Stmt::Expr(Expr::Delete(Box::new(Expr::IndexGet {
-                                    element_offset: 0,
-                                    byte_offset: rest.span.lo.0,
-                                    byte_end: 0,
-                                    object: Box::new(Expr::LocalGet(rest_id)),
-                                    index: Box::new(Expr::LocalGet(*key_id)),
-                                }))));
-                            }
-                            lower_pattern_binding_into(
-                                ctx,
-                                &rest.arg,
-                                Expr::LocalGet(rest_id),
-                                mutable,
-                                is_var_decl,
-                                result,
-                            )?;
-                        }
+                        lower_pattern_binding_into(
+                            ctx,
+                            &rest.arg,
+                            rest_source,
+                            mutable,
+                            is_var_decl,
+                            result,
+                        )?;
                         break; // Rest must be last
                     }
                 }

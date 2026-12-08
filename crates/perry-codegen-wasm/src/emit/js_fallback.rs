@@ -1009,8 +1009,30 @@ impl WasmModuleEmitter {
             Expr::ObjectRest {
                 object,
                 exclude_keys,
+                computed_keys,
             } => {
-                let keys: Vec<String> = exclude_keys.iter().map(|k| js_string_literal(k)).collect();
+                let keys: Vec<String> = exclude_keys
+                    .iter()
+                    .map(|k| js_string_literal(k))
+                    .chain(computed_keys.iter().map(|k| {
+                        // ToPropertyKey runs host-side here (`js_to_property_key`
+                        // has no JS-fallback arm of its own).
+                        let key = match k {
+                            Expr::Call { callee, args, .. }
+                                if args.len() == 1
+                                    && matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
+                                        if name == "js_to_property_key") =>
+                            {
+                                &args[0]
+                            }
+                            _ => k,
+                        };
+                        format!(
+                            "__memDispatch.to_property_key(toJsValue({}))",
+                            self.emit_js_expr(key, locals)
+                        )
+                    }))
+                    .collect();
                 format!(
                     "fromJsValue(__memDispatch.object_rest(toJsValue({}), [{}]))",
                     self.emit_js_expr(object, locals),

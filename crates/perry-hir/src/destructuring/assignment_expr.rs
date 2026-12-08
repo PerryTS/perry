@@ -270,28 +270,21 @@ pub(crate) fn lower_destructuring_assignment(
                         // bind the rest to a fresh object of the remaining own keys.
                         let exclude_keys =
                             super::helpers::collect_static_object_pattern_keys(&obj_pat.props);
+                        // A computed key is excluded from the copy itself:
+                        // copying then deleting it ran its getter twice (#15122).
                         let rest_expr = Expr::ObjectRest {
                             object: value.clone(),
                             exclude_keys,
+                            computed_keys: computed_excl_keys
+                                .drain(..)
+                                .map(super::helpers::rest_exclusion_key)
+                                .collect(),
                         };
                         match &*rest.arg {
                             ast::Pat::Ident(ident) => {
                                 let name = ident.id.sym.to_string();
                                 if let Some(id) = ctx.lookup_local(&name) {
                                     exprs.push(Expr::LocalSet(id, Box::new(rest_expr)));
-                                    // ObjectRest only excludes statically-named
-                                    // keys; delete the computed ones from the fresh
-                                    // rest object (a private copy, so the source is
-                                    // untouched).
-                                    for key in computed_excl_keys.drain(..) {
-                                        exprs.push(Expr::Delete(Box::new(Expr::IndexGet {
-                                            element_offset: 0,
-                                            byte_offset: rest.span.lo.0,
-                                            byte_end: 0,
-                                            object: Box::new(Expr::LocalGet(id)),
-                                            index: Box::new(key),
-                                        })));
-                                    }
                                 } else {
                                     return Err(anyhow!(
                                         "Assignment to undeclared variable in destructuring rest: {}",

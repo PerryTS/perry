@@ -2616,14 +2616,15 @@ const __memDispatch = {
   },
   object_entries: (obj) => __holdsProperties(obj) ? Object.entries(obj) : [],
   // `{ a, ...rest } = obj`: a new object with obj's own enumerable keys, symbols
-  // included, except the statically named ones (CopyDataProperties). Defined, not
-  // assigned, so an own `__proto__` key stays a data property.
+  // included, except the pattern's keys, computed ones (symbols too) included
+  // (CopyDataProperties). Defined, not assigned, so an own `__proto__` key stays
+  // a data property.
   object_rest: (obj, exclude) => {
     const rest = {};
     if (obj === null || obj === undefined) return rest;
     const from = Object(obj);
     for (const key of Reflect.ownKeys(from)) {
-      if (typeof key === 'string' && exclude.includes(key)) continue;
+      if (exclude.includes(key)) continue;
       const desc = Object.getOwnPropertyDescriptor(from, key);
       if (desc && desc.enumerable) {
         Object.defineProperty(rest, key, { value: from[key], writable: true, enumerable: true, configurable: true });
