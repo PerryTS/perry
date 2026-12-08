@@ -118,13 +118,16 @@ fn gc_start_budgeted_full_cycle(
     // (R-YOUNG-ROOT's region scan walks Eden too) but measured dearer: the
     // snapshot then seeds every Eden object's young referents, and the cycle
     // marks the populated Eden the copy would have emptied (gcs800 +1%
-    // instructions and a longer pause, agent 11).
+    // instructions and a longer pause, agent 11). It is a pause of this
+    // low-pause cycle: a fallback (non-copying) minor takes the low-pause
+    // veto and moves nothing (no old-page defrag, no heap rewrite).
     if super::super::gen_gc_enabled() {
         let minor_started = std::time::Instant::now();
         let _ = super::super::gc_collect_minor_with_trigger_inner(
             GcTriggerSnapshot::capture(trigger_kind),
             super::super::FullEscalation::Refused,
             super::super::CopyingFastPath::Allowed,
+            super::super::FallbackMoves::LowPause,
         );
         super::instruments::note_start_minor_duration(
             minor_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
