@@ -1393,6 +1393,7 @@ pub(super) fn compile_closure(
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),
         create_families: Default::default(),
+        map_kind_arm: false,
         class_guard_window: None,
         map_entry_fusion: Default::default(),
         i1_local_slots: HashMap::new(),
