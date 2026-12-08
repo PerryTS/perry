@@ -193,12 +193,15 @@ fn a_linked_interpreter_without_dynamic_code_hands_nothing() {
 }
 
 /// `Function('return this')()` folds to the global object (HIR
-/// `bare_builtins`): compiled code holds it, which hands nothing; handed
-/// to unknown code, every built-in object is in reach.
+/// `bare_builtins`): compiled code holds it, which hands nothing. Handed to
+/// unknown code it is still no reason to open a built-in object: P-N1
+/// (owner 2026-11-23, a value the analysis does not model is never the global
+/// object or a built-in) and the 2026-11-29 rule, so the store into ⊤ writes
+/// none (was: handed, every built-in object in reach).
 #[test]
 fn the_folded_global_object_is_handed_only_when_given() {
     check(None, "Function('return this')();", "", true);
-    check(None, "unknown.take2(Function('return this')());", "", false);
+    check(None, "unknown.take2(Function('return this')());", "", true);
 }
 
 /// A sloppy function unknown code calls with a nullish `this` sees the
