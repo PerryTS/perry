@@ -4,12 +4,7 @@ use super::*;
 /// ECMA-262 24.1.1.1 / 24.2.1.1 / 24.3.1.1 / 24.4.1.1: `super(iterable)` into
 /// `Map`, `WeakMap`, `Set`, or `WeakSet` reads `this.set` / `this.add` on the
 /// subclass instance `origin` and invokes it for each item of `iterable`.
-pub(crate) fn super_collection_adder(
-    m: &mut Model,
-    ns: BuiltinNs,
-    call: CallId,
-    origin: Tok,
-) {
+pub(crate) fn super_collection_adder(m: &mut Model, ns: BuiltinNs, call: CallId, origin: Tok) {
     let c = m.calls[call as usize].clone();
     if c.args.is_empty() && c.spread.is_empty() {
         return;
