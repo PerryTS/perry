@@ -273,6 +273,27 @@ pub(in crate::gc) fn for_each_remembered_word(mut visit: impl FnMut(usize)) {
     }
 }
 
+/// What [`visit_minor_remembered_slots`] does per recorded slot and after
+/// each remembered word.
+pub(in crate::gc) trait MinorRememberedWalk {
+    /// Visit one recorded slot; re-record it (`bits.set`) while it still names
+    /// a child a minor must keep.
+    fn slot(&mut self, bits: crate::arena::RememberedBits, slot: *mut u64);
+    /// The slots of one remembered word have all been visited.
+    fn word_done(&mut self);
+}
+
+/// Set bits of a remembered word whose child [`visit_minor_remembered_slots`]
+/// requests ahead of the visit.
+const REMEMBERED_AHEAD: usize = 4;
+
+/// Prefetch the header of the child named by the lowest set bit of `set`.
+#[inline(always)]
+unsafe fn prefetch_remembered_child(bits: crate::arena::RememberedBits, word: usize, set: u64) {
+    let slot = bits.slot_addr(word, set.trailing_zeros()) as *const u64;
+    super::prefetch::prefetch_boxed_child(*slot);
+}
+
 /// Visit the recorded old in-body slots for a minor. With `consume`, each
 /// remembered word is taken (zeroed) before its slots are visited, and `visit`
 /// re-records the slots that still name a child a minor must keep. Without
@@ -281,9 +302,14 @@ pub(in crate::gc) fn for_each_remembered_word(mut visit: impl FnMut(usize)) {
 /// nothing either, or the retry after a rollback finds the old parents'
 /// slots unrecorded and leaves them naming the young objects it moves.
 /// Returns the slots visited.
+///
+/// `walk.word_done()` runs after the last slot of each word, before the word
+/// settles: the copying minor drains there, so the children one word named are
+/// scanned while they are still in cache, and a record that drain makes into
+/// this word keeps its summary bit at the settle.
 pub(in crate::gc) fn visit_minor_remembered_slots(
     consume: bool,
-    mut visit: impl FnMut(crate::arena::RememberedBits, *mut u64),
+    walk: &mut impl MinorRememberedWalk,
 ) -> usize {
     let mut visited = 0usize;
     for bits in crate::arena::old_block_bits() {
@@ -294,12 +320,30 @@ pub(in crate::gc) fn visit_minor_remembered_slots(
                 } else {
                     bits.peek_word(word)
                 };
+                // The slots of one word are 8 bytes apart, but their children
+                // are anywhere: each visit opens with a cold read of the child
+                // it copies. Request the child of the slot REMEMBERED_AHEAD set
+                // bits later before each visit, so its line is in flight while
+                // this one is copied and scanned.
+                let mut ahead = set;
+                for _ in 0..REMEMBERED_AHEAD {
+                    if ahead == 0 {
+                        break;
+                    }
+                    prefetch_remembered_child(bits, word, ahead);
+                    ahead &= ahead - 1;
+                }
                 while set != 0 {
                     let b = set.trailing_zeros();
                     set &= set - 1;
+                    if ahead != 0 {
+                        prefetch_remembered_child(bits, word, ahead);
+                        ahead &= ahead - 1;
+                    }
                     visited += 1;
-                    visit(bits, bits.slot_addr(word, b) as *mut u64);
+                    walk.slot(bits, bits.slot_addr(word, b) as *mut u64);
                 }
+                walk.word_done();
                 if consume {
                     bits.settle_word(word);
                 }
