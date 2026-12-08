@@ -180,6 +180,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         | Cons::Identity { .. }
         | Cons::Detached
+        | Cons::WalkLive
         | Cons::HasProp { .. }
         | Cons::OwnProp { .. }
         | Cons::DeleteIdx { .. }

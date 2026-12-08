@@ -53,6 +53,7 @@ impl Model {
             Cons::ProxyArmTarget { owner, index, proxy } => format!("ProxyArmTarget {owner} {index} {proxy}"),
             Cons::DeclaredArm { index, kind, dst } => format!("DeclaredArm {index} {kind:?} {dst}"),
             Cons::Detached => format!("Detached"),
+            Cons::WalkLive => format!("WalkLive"),
             Cons::HasProp { key, idx, dst } => {
                 format!("HasProp key={:?} idx={idx} dst={dst}", self.packet_key(key))
             }

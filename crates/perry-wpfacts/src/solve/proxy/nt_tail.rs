@@ -134,6 +134,8 @@ impl Model {
         match *c {
             // Holds the global object only, never a Proxy.
             Cons::InterpRuns { .. } => {}
+            // FB-WALK-SITE: a Proxy is a value too; the walk feeds its sites.
+            Cons::WalkLive => self.walk_live(n),
             Cons::Load { key, dst, .. } if self.internal_read_atom(key, dst).is_some() => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.load_from(t, t, key, dst);
