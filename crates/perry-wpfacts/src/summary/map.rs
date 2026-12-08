@@ -880,6 +880,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | StoreIndexed { .. }
             | AccessorKeyed { .. }
             | DefineAnyKey { .. }
+            | OwnComputedKey { .. }
             | Arith { .. }
             | Range { .. }
             | LenIndex { .. }
