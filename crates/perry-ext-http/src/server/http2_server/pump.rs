@@ -74,14 +74,12 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
                     res_root.get(),
                 );
             }
-            if request_listeners.is_empty() {
-                crate::server::server::deliver_heap_body(req_root.get());
-            }
-            js_promise_run_microtasks();
         }
     }
-    let last_listener = request_listeners.len();
-    for (index, cb) in request_listeners.iter().enumerate() {
+    // Node emits `'request'` to the handler and every listener synchronously,
+    // and the parser pushes the body before any tick or microtask runs: one
+    // checkpoint after all of them, with the body delivered first.
+    for cb in &request_listeners {
         let callback = cb.get();
         if callback == 0 {
             continue;
@@ -96,15 +94,12 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
                     res_root.get(),
                 );
             }
-            if index + 1 == last_listener {
-                crate::server::server::deliver_heap_body(req_root.get());
-            }
-            js_promise_run_microtasks();
         }
     }
     // An HTTP/1.1 (`allowHTTP1`) request's body reaches its stream after the
-    // `'request'` listeners run, as on the HTTP path (`server::process_pending`).
+    // `'request'` callbacks run, as on the HTTP path (`server::process_pending`).
     crate::server::server::deliver_heap_body(req_root.get());
+    unsafe { js_promise_run_microtasks() };
     if pending.h2_stream_handle != 0 {
         let stream_f64 = handle_to_pointer_f64(pending.h2_stream_handle);
         let headers_f64 = pairs_to_js_object(&pending.h2_stream_headers);

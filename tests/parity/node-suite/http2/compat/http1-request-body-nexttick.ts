@@ -71,3 +71,17 @@ await run(
 const listened = http2.createSecureServer({ key, cert, allowHTTP1: true });
 listened.on("request", checkNextTick("listener"));
 await run("listener", listened);
+
+// A constructor handler AND a `'request'` listener: Node emits `'request'` to
+// both synchronously before the body is pushed, so the handler's tick sees the
+// body too, not only the last callback's.
+const both = http2.createSecureServer(
+  { key, cert, allowHTTP1: true },
+  checkNextTick("both handler"),
+);
+both.on("request", (req: any) => {
+  let seen = "";
+  req.on("data", (chunk: any) => (seen += chunk));
+  process.nextTick(() => console.log("both listener", "nextTick:", JSON.stringify(seen)));
+});
+await run("both", both);

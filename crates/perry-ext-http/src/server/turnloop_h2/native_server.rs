@@ -255,6 +255,7 @@ unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -
         });
         if let Some(Some((server, leftover))) = choice {
             release(socket.value());
+            crate::server::http2_server::release_turnloop_session_socket(session);
             // The HTTP/1 initializer performs the single route store. No read is resubmitted.
             crate::server::turnloop_serve::adopt_alpn_http1(socket.value(), server, leftover);
         } else if with_codec(&socket, |codec| codec.destroyed).unwrap_or(true) {
