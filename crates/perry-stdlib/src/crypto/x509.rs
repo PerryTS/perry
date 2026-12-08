@@ -587,6 +587,7 @@ unsafe fn x509_public_key_value(handle: &X509Handle) -> f64 {
         Err(_) => return nanbox_undefined(),
     };
     let pem = x509_public_key_pem(&spki_der);
+    let pem = curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate);
     let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
     if let Some(asym_type) = classify_public_key_surrogate(&pem) {
         mark_keyobject_string(ptr, KeyKind::Public, asym_type);

@@ -374,6 +374,10 @@ pub unsafe extern "C" fn js_crypto_create_private_key_value(key_bits: f64) -> *m
             );
         }
     };
+    let pem = match curve25519_surrogate_from_pem(&pem) {
+        Some((surrogate, true)) => surrogate,
+        _ => pem,
+    };
     let asym_type = classify_private_key_surrogate(&pem);
     // Node validates key material: `createPrivateKey("not a pem")` THROWS, it
     // does NOT produce a key with `type === undefined`. jsonwebtoken's sign()
