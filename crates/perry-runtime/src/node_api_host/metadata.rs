@@ -306,9 +306,6 @@ pub unsafe extern "C" fn napi_add_finalizer(
         }
         let live_owner = value_bits(env, object).ok().and_then(owner_from_bits);
         let link = live_owner.and_then(owned::weak_link);
-        if let Some(bits) = link {
-            crate::gc::runtime_write_barrier_root_nanbox(bits);
-        }
         with_env_mut(env, |env| {
             if let Some(reference) = env.reference_mut(*result) {
                 reference.finalizer_link = link.map(|link| (link, finalizer_id));

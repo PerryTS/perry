@@ -247,6 +247,5 @@ pub(crate) fn process_permission_value() -> Option<f64> {
     );
     let value = module_object_value(obj.finish());
     CACHED_PERMISSION.with(|c| c.set(value));
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     Some(value)
 }

@@ -969,8 +969,6 @@ pub extern "C" fn js_module_register_hooks(hooks: f64) -> f64 {
             active: true,
         });
     });
-    crate::gc::runtime_write_barrier_root_nanbox(resolve.get_nanbox_u64());
-    crate::gc::runtime_write_barrier_root_nanbox(load.get_nanbox_u64());
 
     crate::object::runtime_layouts::runtime_record!(handle, RECORD_Q451_0);
     handle.set(0, JSValue::from_bits(resolve.get_nanbox_u64()));

@@ -228,7 +228,6 @@ unsafe fn build_shared_segment_keys(shape: SegmentRecordShape) {
         // The table this publishes into is scanned by
         // `scan_segment_record_keys_roots_mut`, registered in `gc/mod.rs`.
         SEGMENT_RECORD_KEYS.with(|c| (*c.get())[shape as usize] = keys);
-        crate::gc::runtime_write_barrier_root_raw_ptr(keys);
     });
 }
 

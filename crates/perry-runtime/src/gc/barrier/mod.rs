@@ -582,13 +582,6 @@ pub fn gc_birth_extra_flags() -> u8 {
     hot_birth_extra_flags().get()
 }
 
-/// The thread-local cell's address is stable; its VALUE changes at GC steps.
-/// InlineArenaState caches only this address, never the flags across a poll.
-#[inline(always)]
-pub(crate) fn gc_birth_flags_address() -> *const u8 {
-    hot_birth_extra_flags().as_ptr()
-}
-
 /// A birth while a cycle marks (GCCONC slice 3). It is not traced: under the
 /// snapshot rule every value it can hold was reachable at the snapshot or born
 /// after it. An arena birth at or above its block's TAMS is live with no bit;
@@ -605,17 +598,6 @@ pub(crate) fn gc_note_cycle_birth(header: *mut GcHeader) {
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
             let _ = crate::arena::MarkBits::of(header as usize).set(header as usize);
         }
-    }
-}
-
-/// The identical queue operation for runtime and generated births. Each caller
-/// has already checked its live birth color and pointer-free type. Keeping
-/// those gates outside this kernel avoids repeating them in runtime allocators;
-/// inlining the existing push also avoids an extra exported-call relocation.
-#[inline(always)]
-fn note_black_birth_to_queue(header: *mut GcHeader, seeds: *mut std::ffi::c_void) {
-    unsafe {
-        (*seeds.cast::<Vec<*mut GcHeader>>()).push(header);
     }
 }
 
@@ -1770,45 +1752,24 @@ pub(super) fn invalidate_external_dirty_slot_cache() {
     hot.last_external_dirty_header.set(usize::MAX);
 }
 
-#[inline]
-pub(crate) fn runtime_write_barrier_root_heap_word(value_bits: u64) {
-    // Kept as an exported ABI alias; generated/root-owned words are JSValues.
-    runtime_write_barrier_root_nanbox(value_bits);
-}
-
-#[inline]
-pub(crate) fn runtime_write_barrier_root_nanbox(value_bits: u64) {
-    precise_root_write_barrier(super::PreciseRoot::JSValue(value_bits));
-}
-
 /// GCCONC slice 3: a root store owes nothing. The cycle shades every root in
 /// its starting pause (and again at the final remark), and under the snapshot
 /// rule a value that reaches a root later was reachable at the snapshot or was
-/// born after it.
-#[inline(always)]
-fn precise_root_write_barrier(_root: super::PreciseRoot) {}
-
-#[inline]
-pub(crate) fn runtime_write_barrier_root_raw_ptr<T>(ptr: *const T) {
-    precise_root_write_barrier(super::PreciseRoot::GcPointer(ptr as usize));
-}
-
+/// born after it. The `runtime_store_root_*` helpers below are plain stores
+/// into root-owned slots.
 #[inline]
 pub(crate) unsafe fn runtime_store_root_nanbox_f64_raw_slot(slot: *mut f64, value: f64) {
     std::ptr::write(slot, value);
-    runtime_write_barrier_root_nanbox(value.to_bits());
 }
 
 #[inline]
 pub(crate) unsafe fn runtime_store_root_raw_mut_ptr_slot<T>(slot: *mut *mut T, value: *mut T) {
     std::ptr::write(slot, value);
-    runtime_write_barrier_root_raw_ptr(value);
 }
 
 #[inline]
 pub(crate) unsafe fn runtime_store_root_usize_slot(slot: *mut usize, value: usize) {
     std::ptr::write(slot, value);
-    runtime_write_barrier_root_raw_ptr(value as usize as *const u8);
 }
 
 #[inline]
@@ -1818,7 +1779,6 @@ pub(crate) fn runtime_store_root_atomic_nanbox_u64(
     ordering: std::sync::atomic::Ordering,
 ) {
     slot.store(value_bits, ordering);
-    runtime_write_barrier_root_nanbox(value_bits);
 }
 
 #[inline]
@@ -1828,7 +1788,6 @@ pub(crate) fn runtime_store_root_atomic_raw_i64(
     ordering: std::sync::atomic::Ordering,
 ) {
     slot.store(value, ordering);
-    runtime_write_barrier_root_raw_ptr(value as usize as *const u8);
 }
 
 #[inline]
@@ -1839,38 +1798,9 @@ pub(crate) fn runtime_compare_exchange_root_atomic_raw_i64(
     success: std::sync::atomic::Ordering,
     failure: std::sync::atomic::Ordering,
 ) -> Result<i64, i64> {
-    let result = slot.compare_exchange(current, new, success, failure);
-    if result.is_ok() {
-        runtime_write_barrier_root_raw_ptr(new as usize as *const u8);
-    }
-    result
+    slot.compare_exchange(current, new, success, failure)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_write_barrier_root_heap_word(value_bits: u64) {
-    runtime_write_barrier_root_heap_word(value_bits);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_write_barrier_root_nanbox(value_bits: u64) {
-    runtime_write_barrier_root_nanbox(value_bits);
-}
-
-// #2345 symbol retention. Codegen emits calls to these two root write-barrier
-// entry points from `__perry_init_strings` (module-level string roots), but no
-// Rust caller in the crate graph references them. The default `.a` staticlib
-// keeps them via staticlib-export semantics; the auto-optimize build round-trips
-// the runtime through whole-program LLVM bitcode and is free to internalize and
-// dead-strip an unreferenced `#[unsafe(no_mangle)]` symbol — which broke the default
-// `perry file.ts -o out` link with `undefined _js_write_barrier_root_*`. The
-// `#[used]` statics pin retained reference edges so both survive every link mode.
-// Same pattern as `node_stream_keepalive.rs` / `typedarray.rs`.
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_WRITE_BARRIER_ROOT_HEAP_WORD: extern "C" fn(u64) = js_write_barrier_root_heap_word;
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_WRITE_BARRIER_ROOT_NANBOX: extern "C" fn(u64) = js_write_barrier_root_nanbox;
 
 mod runtime_stores;
 pub(crate) use runtime_stores::*;
@@ -1878,7 +1808,7 @@ pub(crate) use runtime_stores::*;
 mod leaf;
 // GCCONC slice 3: the SATB log (flag, per-thread chunk, drain).
 pub(crate) mod satb;
-pub(crate) use satb::{satb_log_range, satb_log_value, satb_marking, satb_pre_store};
+pub(crate) use satb::{satb_log_range, satb_marking, satb_pre_store};
 /// Gen-GC Phase C: read the current remembered set size — used
 /// by tests and `PERRY_GC_DIAG=1` output to confirm barrier
 /// activity. Returns 0 in Phase C1 since no codegen-emitted

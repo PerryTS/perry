@@ -684,7 +684,7 @@ fn full_cycle_global_root_store_after_root_scan_preserves_new_value() {
     );
 
     root_slot = ptr_bits(child as usize);
-    js_write_barrier_root_nanbox(root_slot);
+    std::hint::black_box(&root_slot);
     js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 

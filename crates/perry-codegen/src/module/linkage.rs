@@ -436,7 +436,6 @@ const COLD_HELPERS: &[&str] = &[
     "js_object_get_field_nonptr",
     "js_object_get_field_value",
     "js_global_get_field_slow",
-    "js_write_barrier_root_nanbox",
     // S2 (`expr/ic_fast_split.rs`): the collecting continuations behind
     // a declined GC-leaf hit. Still throwing, still GC-capable.
     // The prologue stack check's overflow arm (`expr/stack_guard.rs`).

@@ -939,7 +939,6 @@ fn shape_cache_insert(
         .shape_cache_overflow
         .borrow_mut()
         .insert(shape_id, (keys_array, runtime_shape_id.0, keys.count()));
-    crate::gc::runtime_write_barrier_root_raw_ptr(keys_array);
     shape_carriers::note_shape_id(runtime_shape_id);
     (live, keys)
 }
@@ -1695,7 +1694,6 @@ pub(crate) fn test_seed_shape_cache_root(shape_id: u32, keys_array: *mut ArrayHe
         let count = unsafe { ObjectKeys::owned(keys_array).count() };
         cache.insert(shape_id, (keys_array, 0, count));
     }
-    crate::gc::runtime_write_barrier_root_raw_ptr(keys_array);
 }
 
 // `is_valid_obj_ptr` moved to `value/addr_class.rs` (the centralized

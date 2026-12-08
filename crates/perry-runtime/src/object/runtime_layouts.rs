@@ -742,7 +742,6 @@ impl<'a> RuntimeRecordBuilder<'a> {
         unsafe {
             *self.fields[slot as usize].get() = f64::from_bits(value.bits());
         }
-        crate::gc::runtime_write_barrier_root_nanbox(value.bits());
     }
 
     #[inline(never)]

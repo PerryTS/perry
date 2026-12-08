@@ -127,7 +127,6 @@ impl PrototypeResolutionGuard {
                 return None;
             }
             let depth_before = stack.len();
-            crate::gc::runtime_write_barrier_root_nanbox(owner_bits);
             stack.push(mark, owner_bits);
             Some(Self {
                 depth_before,

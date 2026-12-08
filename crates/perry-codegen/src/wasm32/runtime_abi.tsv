@@ -4918,8 +4918,6 @@ js_writable_stream_subclass_init	f64	f64,f64,f64,f64,f64
 js_writable_stream_throw_invalid_sink	f64	
 js_write_barrier	void	i64,i64
 js_write_barrier_birth_slots	void	i64,i64,i32u,i32u
-js_write_barrier_root_heap_word	void	i64
-js_write_barrier_root_nanbox	void	i64
 js_write_barrier_slot	void	i64,i64,i64
 js_write_barrier_slot_array_element	void	i64,i64,i64
 js_write_barrier_slot_validated_parent	void	i64,i64,i64
