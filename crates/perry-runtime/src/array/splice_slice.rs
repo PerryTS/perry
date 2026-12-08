@@ -279,11 +279,6 @@ pub extern "C" fn js_array_splice(
             if items_count > 0 && !item_handles.is_empty() {
                 for (i, item_handle) in item_handles.iter().enumerate() {
                     let item = item_handle.get_nanbox_f64();
-                    // A uniquely-owned string spliced in now aliases the array slot —
-                    // demote it to shared so a later `s += x` doesn't mutate it in
-                    // place. No-op for SSO / non-string. (This insert path doesn't
-                    // funnel through `note_array_slot`.)
-                    crate::string::js_string_addref_if_heap_string(item);
                     let item = canonicalize_array_numeric_store_value_from_flags(flags, item);
                     // GC_STORE_AUDIT(BARRIERED): inserted items are covered by the
                     // dense-move finisher below.

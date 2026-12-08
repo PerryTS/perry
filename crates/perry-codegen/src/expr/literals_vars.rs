@@ -221,7 +221,6 @@ fn store_generator_state_slot(
             (I64, closure_ptr),
             (I32, &capture_idx.to_string()),
             (I64, &bits),
-            (I32, if string_alias { "1" } else { "0" }),
         ],
     );
     Ok(())
@@ -243,7 +242,7 @@ fn store_generator_state_slot(
 /// string binding; a plain slot can name a sole-owned string only when a
 /// self-append writes it (`StringAppendLocals::is_append_target`), so only
 /// those reads pay the inline tag test.
-fn demote_extracted_string_binding(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
+pub(crate) fn demote_extracted_string_binding(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
     if ctx.non_escaping_read_of != Some(id) && string_read_marks_held(ctx, id) {
         super::helpers::emit_string_addref_if_heap_string(ctx, value);
     }

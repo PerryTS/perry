@@ -114,8 +114,7 @@ unsafe fn values_of_headed(
 /// [`values_of_headed`] through young births that cannot collect
 /// (`js_array_try_alloc_tag_scanned_unfilled`): nothing moves, so `obj` and
 /// its key list `k0` stay current, the young results need no barrier, and
-/// the words are written in place. A value string is shared the way a push
-/// shares it (`js_string_addref_if_heap_string`); key words are shared by P1
+/// the words are written in place. Key words are shared by P1
 /// (`copy_key_is_shared`). `None` when a birth is refused (the partial result
 /// is dropped unreachable).
 ///
@@ -138,7 +137,6 @@ unsafe fn values_young(
     let keys = crate::array::array_elements_ptr(k0) as *const u64;
     for i in 0..n {
         let value = super::object_field_at_with_live(obj, i, live).bits();
-        crate::string::js_string_addref_if_heap_string(f64::from_bits(value));
         let word = if pairs {
             let pair = crate::array::js_array_try_alloc_tag_scanned_unfilled(2);
             if pair.is_null() {

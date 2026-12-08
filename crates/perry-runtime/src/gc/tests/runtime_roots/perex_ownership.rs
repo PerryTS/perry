@@ -101,11 +101,6 @@ fn perex_search_reborrows_relocated_original_wtf8_during_every_pause() {
         (*subject_ptr).refcount = 1;
     }
     let subject = unsafe { HeapSubject::new(scope.root_string_ptr(subject_ptr)).unwrap() };
-    assert_eq!(
-        unsafe { (*subject_ptr).refcount },
-        0,
-        "a binding must prevent unique-owner append mutation"
-    );
     subject
         .with_subject(|subject| {
             let Subject::Wtf8(view) = subject else {

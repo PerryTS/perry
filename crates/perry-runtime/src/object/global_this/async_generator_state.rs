@@ -102,7 +102,7 @@ unsafe fn slot(cell: *const ClosureHeader, index: usize) -> u64 {
 
 #[inline]
 fn set_slot(cell: *const ClosureHeader, index: usize, bits: u64) {
-    unsafe { js_generator_set_slot(cell.cast_mut(), index as u32, bits, 0) }
+    unsafe { js_generator_set_slot(cell.cast_mut(), index as u32, bits) }
 }
 
 /// A rooted record, re-read at every use.

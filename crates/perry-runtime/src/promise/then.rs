@@ -11,8 +11,6 @@ use super::*;
 
 #[inline]
 pub(super) unsafe fn store_promise_jsvalue_slot(promise: *mut Promise, slot: *mut f64, value: f64) {
-    // The promise is a second holder of a string value (ends its sole-owner state).
-    crate::string::addref_heap_string_bits(value.to_bits());
     // The caller holds the live promise: its header carries the generation proof.
     crate::gc::runtime_store_resolved_gc_heap_word_slot(
         promise as usize,

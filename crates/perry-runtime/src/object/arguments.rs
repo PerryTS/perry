@@ -65,7 +65,7 @@ impl ArgumentsState {
         if let Some(slot) = self.element_slot(index) {
             if *slot != crate::value::TAG_HOLE {
                 if let Some(cell) = box_of_word(*slot) {
-                    store_element_word(self.obj, slot, crate::r#box::js_box_get(cell).to_bits());
+                    store_element_word(self.obj, slot, held_cell_value(cell));
                 }
                 return;
             }
@@ -74,9 +74,19 @@ impl ArgumentsState {
             return;
         };
         if let Some(cell) = box_of_word(key_word(self.obj, position)) {
-            set_key_word(self.obj, position, crate::r#box::js_box_get(cell).to_bits());
+            set_key_word(self.obj, position, held_cell_value(cell));
         }
     }
+}
+
+/// The value of a mapped parameter's cell, for a slot that keeps it after the
+/// alias ends. The cell is the parameter's binding, which a self-append grows
+/// in place; this read is the runtime's, not a compiled read of the binding,
+/// so it marks a sole-owned string held the way that read would.
+unsafe fn held_cell_value(cell: *mut crate::r#box::Box) -> u64 {
+    let bits = crate::r#box::js_box_get(cell).to_bits();
+    crate::string::addref_heap_string_bits(bits);
+    bits
 }
 
 /// The key-list position of `obj`'s own named key `index` (a canonical index
@@ -174,7 +184,6 @@ unsafe fn box_of_word(word: u64) -> Option<*mut crate::r#box::Box> {
 #[inline]
 unsafe fn store_element_word(obj: *mut ObjectHeader, slot: *mut u64, bits: u64) {
     // GC_STORE_AUDIT(BARRIERED): element word of a live object; the slot barrier follows.
-    crate::string::addref_heap_string_bits(bits);
     slot.write(bits);
     crate::gc::runtime_write_barrier_slot(obj as usize, slot as usize, bits);
 }
@@ -728,8 +737,6 @@ fn arguments_object_birth(
             ArgumentsSource::Handles(values) => {
                 for (i, value) in values.iter().enumerate() {
                     // GC_STORE_AUDIT(INIT): rooted values; stores cannot collect.
-                    // A second holder of a string value ends its sole-owner state.
-                    crate::string::addref_heap_string_bits(value.get_nanbox_f64().to_bits());
                     elements.add(i).write(value.get_nanbox_f64().to_bits());
                 }
             }
