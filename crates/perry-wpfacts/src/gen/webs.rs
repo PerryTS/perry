@@ -102,7 +102,13 @@ impl ModuleElig {
     /// Whether `id` may be split: all its occurrences are in one body, not
     /// the module's top level, and nothing else reaches its slot.
     pub(crate) fn eligible(&self, id: Local) -> bool {
-        !self.excluded.contains_key(&id) && self.home.contains_key(&id)
+        match self.excluded.get(&id) {
+            None => self.home.contains_key(&id),
+            // Sabotage (tests): drop exclusion E1 or E4.
+            Some(Excl::Captured | Excl::MultiBody) if sabotage("e1") => true,
+            Some(Excl::MappedArgs) if sabotage("e4") => true,
+            Some(_) => false,
+        }
     }
 
     #[allow(dead_code)] // the tests; P2 diagnostics
@@ -441,6 +447,15 @@ fn local_gets(e: &Expr, out: &mut Vec<Local>) {
     perry_hir::analysis::collect_local_refs_expr(e, out, &mut seen);
 }
 
+/// `PERRY_FACTS_WEBS_SABOTAGE=<kind>` (tests only: each soundness test
+/// fails under its kind): drops the pass's edges of one transfer kind
+/// (`catch`, `finally`, `label`, `fallthrough`, `cond`, `backedge`,
+/// `mayregion`) or one exclusion (`e1`, `e4`).
+pub(crate) fn sabotage(kind: &str) -> bool {
+    static S: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    S.get_or_init(|| std::env::var("PERRY_FACTS_WEBS_SABOTAGE").unwrap_or_default()) == kind
+}
+
 const RED_ZONE: usize = 256 * 1024;
 const SEGMENT: usize = 2 * 1024 * 1024;
 
@@ -757,6 +772,10 @@ struct Target {
 struct Region {
     catch: Option<Blk>,
     finally: Option<usize>,
+    /// A block of the region reached the handler / the finally entry
+    /// (the `catch` / `finally` sabotage only).
+    fed_catch: bool,
+    fed_finally: bool,
 }
 
 struct Finally {
@@ -871,16 +890,25 @@ impl Builder {
         if dead {
             return b;
         }
-        if let Some(h) = self.regions.iter().rev().find_map(|r| r.catch) {
-            self.add_pred(h, b);
+        // Sabotage `catch` / `finally` (tests): only a region's first
+        // block reaches its handler (a throw at the region's start).
+        if let Some(ri) = self.regions.iter().rposition(|r| r.catch.is_some()) {
+            if !(sabotage("catch") && self.regions[ri].fed_catch) {
+                let h = self.regions[ri].catch.unwrap();
+                self.add_pred(h, b);
+                self.regions[ri].fed_catch = true;
+            }
         }
-        let fins: Vec<Blk> = self
-            .regions
-            .iter()
-            .filter_map(|r| r.finally.map(|f| self.finallys[f].entry))
-            .collect();
-        for f in fins {
-            self.add_pred(f, b);
+        for ri in 0..self.regions.len() {
+            let Some(f) = self.regions[ri].finally else {
+                continue;
+            };
+            if sabotage("finally") && self.regions[ri].fed_finally {
+                continue;
+            }
+            let e = self.finallys[f].entry;
+            self.add_pred(e, b);
+            self.regions[ri].fed_finally = true;
         }
         b
     }
@@ -1154,7 +1182,9 @@ impl Builder {
                 self.goto(&[ce]);
                 self.stmts(body);
                 let end = self.cur;
-                self.add_pred(h, end);
+                if !sabotage("backedge") {
+                    self.add_pred(h, end);
+                }
                 self.targets.pop();
                 self.seal(h);
                 self.seal(x);
@@ -1176,7 +1206,9 @@ impl Builder {
                 self.cur = cont;
                 self.expr(condition);
                 let ce = self.cur;
-                self.add_pred(h, ce);
+                if !sabotage("backedge") {
+                    self.add_pred(h, ce);
+                }
                 self.add_pred(x, ce);
                 self.seal(h);
                 self.seal(x);
@@ -1217,7 +1249,9 @@ impl Builder {
                     self.expr(up);
                 }
                 let ue = self.cur;
-                self.add_pred(h, ue);
+                if !sabotage("backedge") {
+                    self.add_pred(h, ue);
+                }
                 self.seal(h);
                 self.seal(x);
                 self.cur = x;
@@ -1252,6 +1286,7 @@ impl Builder {
                 let t = self.targets.iter().rposition(|t| t.cont.is_some());
                 self.jump(t, true);
             }
+            Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) if sabotage("label") => self.dead(),
             Stmt::LabeledBreak(l) => {
                 let t = self.targets.iter().rposition(|t| t.labels.contains(l));
                 self.jump(t, false);
@@ -1297,7 +1332,7 @@ impl Builder {
                 let mut prev: Option<Blk> = None;
                 let mut has_default = false;
                 for (c, te) in cases.iter().zip(test_end) {
-                    let mut preds: Vec<Blk> = prev.into_iter().collect();
+                    let mut preds: Vec<Blk> = prev.into_iter().filter(|_| !sabotage("fallthrough")).collect();
                     match te {
                         Some(t) => preds.push(t),
                         None => {
@@ -1381,6 +1416,8 @@ impl Builder {
         self.regions.push(Region {
             catch: hc,
             finally: fin,
+            fed_catch: false,
+            fed_finally: false,
         });
         // The region's entry state (a throw before its first def): an
         // empty block of the region, then the try body's first block.
@@ -1396,6 +1433,8 @@ impl Builder {
             self.regions.push(Region {
                 catch: None,
                 finally: fin,
+                fed_catch: false,
+                fed_finally: false,
             });
             if let Some(f) = fin {
                 let e = self.finallys[f].entry;
@@ -1440,6 +1479,9 @@ impl Builder {
         self.goto(&[c]);
         self.expr(e);
         let end = self.cur;
+        if sabotage("cond") {
+            return self.goto(&[end]);
+        }
         self.goto(&[c, end]);
     }
 
@@ -1584,7 +1626,9 @@ impl Builder {
             self.goto(&[m]);
             self.expr(k);
             let end = self.cur;
-            self.add_pred(m, end);
+            if !sabotage("mayregion") {
+                self.add_pred(m, end);
+            }
         }
         self.seal(m);
         self.goto(&[m]);
@@ -1690,7 +1734,7 @@ impl Builder {
     }
 }
 
-// ── PERRY_FACTS_WEBS=count: run the pass beside the walk, change nothing ──
+// ── the walk's side: PERRY_FACTS_WEBS (unset = split, 0 = off, count) ──
 
 /// Totals of one module's walked bodies.
 #[derive(Default, Clone)]
@@ -1711,6 +1755,17 @@ struct Tot {
     hit: u64,
     def_miss: u64,
     use_miss: u64,
+    /// Webs with their own node (split mode).
+    nodes: u64,
+    /// Webs whose reads see the local's join: the entry value of a binding
+    /// HIR does not know lexical reaches them / a parameter web without an
+    /// argument node of its own / reads in dead code only.
+    join_entry: u64,
+    join_param: u64,
+    join_dead: u64,
+    /// Webs the entry value of a lexical binding reaches (TDZ: that read
+    /// throws, the entry adds no value).
+    tdz_entry: u64,
 }
 
 impl Tot {
@@ -1731,13 +1786,18 @@ impl Tot {
         self.hit += o.hit;
         self.def_miss += o.def_miss;
         self.use_miss += o.use_miss;
+        self.nodes += o.nodes;
+        self.join_entry += o.join_entry;
+        self.join_param += o.join_param;
+        self.join_dead += o.join_dead;
+        self.tdz_entry += o.tdz_entry;
     }
 
     fn line(&self) -> String {
         format!(
             "bodies={} eligible_locals={} split_locals={} read_webs_in_split={} read_webs={} max_per_local={} \
              dead_defs={} entry_reads={} may_regions={} weak_lets={} blocks={} phis={} unsupported={} \
-             site_hits={} def_miss={} use_miss={}",
+             site_hits={} def_miss={} use_miss={} nodes={} join_entry={} join_param={} join_dead={} tdz_entry={}",
             self.bodies,
             self.tracked,
             self.split_locals,
@@ -1753,37 +1813,97 @@ impl Tot {
             self.unsupported,
             self.hit,
             self.def_miss,
-            self.use_miss
+            self.use_miss,
+            self.nodes,
+            self.join_entry,
+            self.join_param,
+            self.join_dead,
+            self.tdz_entry
         )
     }
 }
 
-/// `PERRY_FACTS_WEBS=count`: the pass runs on every body the walk enters,
-/// its sites are checked against the walk's local reads and writes, and
-/// totals are printed at the end. No node, edge or fact changes.
+/// One walked body's table.
+struct Frame {
+    mi: u32,
+    bw: BodyWebs,
+    /// The split locals (two or more read webs, one with a node of its
+    /// own): per web, whether its reads see its own node (else the local's
+    /// join node).
+    split: FxHashMap<Local, Vec<bool>>,
+}
+
+/// The pass beside the walk (`PERRY_FACTS_WEBS`): unset, each read of a
+/// split local sees its web's node (`split`); `count` runs the pass and
+/// only counts; `0` never runs it (`from_env` gives `None`).
 #[derive(Default)]
 pub(crate) struct WebsCount {
+    split: bool,
     elig: FxHashMap<u32, ModuleElig>,
     /// The tables of the bodies being walked (a closure body walked
     /// meanwhile pushes its own).
-    stack: Vec<(u32, BodyWebs)>,
+    stack: Vec<Frame>,
+    /// Web nodes: (module, local, web index) -> node. A body walked again
+    /// finds its webs' nodes (the partition of one body is the same).
+    nodes: FxHashMap<(u32, Local, u32), crate::model::NodeId>,
     /// Bodies already counted (a body walked again adds no totals).
     seen: FxHashSet<(usize, usize, usize)>,
     per_module: FxHashMap<u32, Tot>,
     elig_time: std::time::Duration,
     pass_time: std::time::Duration,
+    /// `PERRY_FACTS_WEBS_MISS=1`: each missed site is printed.
+    print_miss: bool,
 }
 
 impl WebsCount {
     pub(crate) fn from_env() -> Option<Box<WebsCount>> {
-        std::env::var("PERRY_FACTS_WEBS")
-            .is_ok_and(|v| v == "count")
-            .then(Box::default)
+        let v = std::env::var("PERRY_FACTS_WEBS");
+        let split = match v.as_deref() {
+            Ok("0") => return None,
+            Ok("count") => false,
+            _ => true,
+        };
+        Some(Box::new(WebsCount {
+            split,
+            print_miss: std::env::var("PERRY_FACTS_WEBS_MISS").is_ok_and(|v| v == "1"),
+            ..WebsCount::default()
+        }))
     }
 }
 
+/// Where a def's value goes.
+pub(crate) enum DefTo {
+    /// Not split here: the local's node (`Gen::local_write`).
+    Local,
+    /// The web's own node.
+    Web(u32),
+    /// A split local's def outside its web's node: the join node.
+    Join,
+    /// A def site not in the table (an expression the walk builds): every
+    /// web node and the join (design D3).
+    Every(Vec<u32>),
+}
+
+/// The locals a body declares lexically: every `Let` of it is a `let` /
+/// `const` (or a lowering temp) binding (`Stmt::Let::lexical`).
+fn lexical_locals(body: &[Stmt]) -> FxHashSet<Local> {
+    fn walk(s: &Stmt, out: &mut FxHashMap<Local, bool>) {
+        if let Stmt::Let { id, lexical, .. } = s {
+            let e = out.entry(*id).or_insert(true);
+            *e &= *lexical;
+        }
+        for_child_stmts(s, &mut |c| walk(c, out));
+    }
+    let mut m = FxHashMap::default();
+    for s in body {
+        walk(s, &mut m);
+    }
+    m.into_iter().filter(|&(_, l)| l).map(|(id, _)| id).collect()
+}
+
 impl<'a> super::Gen<'a> {
-    /// Entering a walked body (`params` then `body`, the walked slices).
+    /// Entering a walked body (`params` then `body`, the walked slices),
+    /// before its parameters are walked.
     pub(crate) fn webs_enter(&mut self, mi: u32, params: &[Param], body: &[Stmt]) {
         let Some(c) = self.webs.as_mut() else { return };
         if !c.elig.contains_key(&mi) {
@@ -1795,6 +1915,44 @@ impl<'a> super::Gen<'a> {
         let t = std::time::Instant::now();
         let bw = body_webs(&c.elig[&mi], params, body);
         c.pass_time += t.elapsed();
+        // Which webs get a node of their own.
+        let lexical = lexical_locals(body);
+        let mut split: FxHashMap<Local, Vec<bool>> = FxHashMap::default();
+        let (mut nodes, mut join_entry, mut join_param, mut join_dead, mut tdz_entry) =
+            (0u64, 0u64, 0u64, 0u64, 0u64);
+        for lw in &bw.locals {
+            if lw.webs.len() < 2 {
+                continue;
+            }
+            let lex = lexical.contains(&lw.local);
+            let has_arg = self.entry_args.contains_key(&(mi, lw.local));
+            let own: Vec<bool> = lw
+                .webs
+                .iter()
+                .map(|w| {
+                    let param = w.defs.iter().any(|d| matches!(d, Site::Param(_)));
+                    if w.unreachable {
+                        join_dead += 1;
+                        false
+                    } else if w.entry && !lex {
+                        join_entry += 1;
+                        false
+                    } else if param && !has_arg {
+                        join_param += 1;
+                        false
+                    } else {
+                        if w.entry {
+                            tdz_entry += 1;
+                        }
+                        nodes += 1;
+                        true
+                    }
+                })
+                .collect();
+            if own.iter().any(|&b| b) {
+                split.insert(lw.local, own);
+            }
+        }
         let key = (params.as_ptr() as usize, body.as_ptr() as usize, body.len());
         if c.seen.insert(key) {
             let tot = c.per_module.entry(mi).or_default();
@@ -1816,8 +1974,16 @@ impl<'a> super::Gen<'a> {
             tot.blocks += bw.stats.blocks as u64;
             tot.phis += bw.stats.phis as u64;
             tot.unsupported += bw.stats.unsupported as u64;
+            tot.nodes += nodes;
+            tot.join_entry += join_entry;
+            tot.join_param += join_param;
+            tot.join_dead += join_dead;
+            tot.tdz_entry += tdz_entry;
         }
-        c.stack.push((mi, bw));
+        if !c.split {
+            split.clear();
+        }
+        c.stack.push(Frame { mi, bw, split });
     }
 
     pub(crate) fn webs_exit(&mut self) {
@@ -1827,22 +1993,36 @@ impl<'a> super::Gen<'a> {
     }
 
     /// A local read or write the walk visits: is it in the table of the
-    /// body being walked?
+    /// body being walked? (Counts only.)
     pub(crate) fn webs_note(&mut self, mi: u32, site: Site, role: Role, local: u32) {
         let Some(c) = self.webs.as_mut() else { return };
-        let Some((smi, bw)) = c.stack.last() else {
+        let Some(f) = c.stack.last() else {
             return;
         };
-        if *smi != mi || !bw.tracked.contains(&local) {
+        if f.mi != mi || !f.bw.tracked.contains(&local) {
             return;
         }
-        let found = bw.site_web.contains_key(&(site, role));
-        let smi = *smi;
-        let tot = c.per_module.entry(smi).or_default();
+        let found = f.bw.site_web.contains_key(&(site, role));
+        let tot = c.per_module.entry(mi).or_default();
         match (found, role) {
             (true, _) => tot.hit += 1,
             (false, Role::Def) => tot.def_miss += 1,
             (false, Role::Use) => tot.use_miss += 1,
+        }
+        if !found && c.print_miss {
+            let fname = self.m.funcs.get(self.m.cur_fn as usize).map(|f| f.name.clone());
+            let bt = std::backtrace::Backtrace::force_capture().to_string();
+            let frames: Vec<&str> = bt
+                .lines()
+                .filter(|l| l.contains("perry_wpfacts::") && !l.contains("webs_note"))
+                .map(|l| l.trim())
+                .take(8)
+                .collect();
+            eprintln!(
+                "perry: wpfacts webs miss {role:?} module={} local={local} fn={fname:?} at={}",
+                self.modules[mi as usize].0,
+                frames.join(" <- ")
+            );
         }
     }
 
@@ -1865,9 +2045,214 @@ impl<'a> super::Gen<'a> {
         }
     }
 
-    /// Prints the totals (end of compute).
+    /// The split webs of local `id` in the body being walked, unless
+    /// another rule decides what its reads see (a for-in key parameter, a
+    /// unit's foreign local: they win before webs, as before).
+    fn webs_split(&mut self, mi: u32, id: u32) -> Option<Vec<bool>> {
+        let c = self.webs.as_ref()?;
+        let f = c.stack.last()?;
+        if f.mi != mi {
+            return None;
+        }
+        let ws = f.split.get(&id)?.clone();
+        if self.view.is_some_and(|v| v.foreign_locals.contains_key(&id))
+            || self.for_in_key_param(mi, id).is_some()
+        {
+            return None;
+        }
+        Some(ws)
+    }
+
+    /// The web of a read of a split local at `site` that has its own node.
+    pub(crate) fn web_of_use(&mut self, mi: u32, site: Site, id: u32) -> Option<u32> {
+        let ws = self.webs_split(mi, id)?;
+        let f = self.webs.as_ref()?.stack.last()?;
+        match f.bw.site_web.get(&(site, Role::Use)) {
+            Some(&(_, Some(k))) if ws[k as usize] => Some(k),
+            _ => None,
+        }
+    }
+
+    /// Node `k` of local `id`'s webs: it belongs to the local's body as the
+    /// local's node does, and edges into it (the local's node stays the
+    /// join of all its webs).
+    pub(crate) fn web_node(&mut self, mi: u32, id: u32, k: u32) -> crate::model::NodeId {
+        let j = self.local(mi, id);
+        let key = (mi, id, k);
+        let n = match self.webs.as_ref().and_then(|c| c.nodes.get(&key)).copied() {
+            Some(n) => n,
+            None => {
+                let n = self
+                    .m
+                    .node_named("local", || format!("local({mi},{id})#w{k}"));
+                if self.m.stop_top.is_some() {
+                    let pos = self.m.stop_top.as_ref().unwrap().node_pos[j as usize];
+                    self.m.stop_top.as_mut().unwrap().node_pos[n as usize] = pos;
+                }
+                let owner = self.m.node_fn[j as usize];
+                self.m.set_owner(n, owner);
+                self.m.edge(n, j);
+                self.m.name_of.insert(n, j);
+                if let Some(c) = self.webs.as_mut() {
+                    c.nodes.insert(key, n);
+                }
+                n
+            }
+        };
+        #[cfg(test)]
+        self.m.packet_cell(n, id);
+        if self.m.node_fn[n as usize] != self.m.cur_fn && self.m.cur_fn != crate::model::NO_FN {
+            let f = self.m.cur_fn;
+            self.m.captures.insert((n, f));
+            self.m.rest_front_watch(n, crate::model::NO_FN);
+        }
+        n
+    }
+
+    /// The node a read of local `id` at `site` sees: its web's node, or
+    /// the local's node; and the web (for the narrowings keyed by it).
+    pub(crate) fn local_use(
+        &mut self,
+        mi: u32,
+        site: Site,
+        id: u32,
+    ) -> (crate::model::NodeId, Option<u32>) {
+        match self.web_of_use(mi, site, id) {
+            Some(k) => (self.web_node(mi, id, k), Some(k)),
+            None => (self.local(mi, id), None),
+        }
+    }
+
+    /// Where the value of a def of local `id` at `site` goes.
+    pub(crate) fn local_def_to(&mut self, mi: u32, site: Site, id: u32) -> DefTo {
+        let Some(ws) = self.webs_split(mi, id) else {
+            return DefTo::Local;
+        };
+        let f = self.webs.as_ref().and_then(|c| c.stack.last()).unwrap();
+        match f.bw.site_web.get(&(site, Role::Def)) {
+            Some(&(_, Some(k))) if ws[k as usize] => DefTo::Web(k),
+            Some(_) => DefTo::Join,
+            None => DefTo::Every(
+                ws.iter()
+                    .enumerate()
+                    .filter(|&(_, &b)| b)
+                    .map(|(k, _)| k as u32)
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The nodes a declaration of local `id` at `site` writes (a `let`
+    /// with or without an initializer, a catch parameter, a scoped
+    /// temporary): as `local_def`, but a local no web splits gets its own
+    /// node, not a unit's written-binding node (`Gen::local_write`, which
+    /// assignments take): the declaration initializes the binding itself.
+    pub(crate) fn local_decl_def(&mut self, mi: u32, site: Site, id: u32) -> Vec<crate::model::NodeId> {
+        match self.local_def_to(mi, site, id) {
+            DefTo::Local => vec![self.local(mi, id)],
+            _ => self.local_def(mi, site, id),
+        }
+    }
+
+    /// The nodes a def of local `id` at `site` writes.
+    pub(crate) fn local_def(&mut self, mi: u32, site: Site, id: u32) -> Vec<crate::model::NodeId> {
+        match self.local_def_to(mi, site, id) {
+            DefTo::Local => vec![self.local_write(mi, id)],
+            DefTo::Web(k) => vec![self.web_node(mi, id, k)],
+            DefTo::Join => vec![self.local(mi, id)],
+            DefTo::Every(ks) => {
+                let mut v = vec![self.local(mi, id)];
+                for k in ks {
+                    v.push(self.web_node(mi, id, k));
+                }
+                v
+            }
+        }
+    }
+
+    /// The web (with a node of its own) of a def of local `id` at `site`.
+    pub(crate) fn def_web(&mut self, mi: u32, site: Site, id: u32) -> Option<u32> {
+        match self.local_def_to(mi, site, id) {
+            DefTo::Web(k) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// The node of parameter `p`'s own web, when it has one (rule
+    /// PARAM-ENTRY gave the parameter an argument node, `Gen::entry_args`).
+    pub(crate) fn web_param(&mut self, mi: u32, p: &Param) -> Option<crate::model::NodeId> {
+        match self.local_def_to(mi, Site::param(p), p.id) {
+            DefTo::Web(k) => Some(self.web_node(mi, p.id, k)),
+            _ => None,
+        }
+    }
+
+    /// Rule IF-ASSIGN's test read: after `if ((x = v))` the walk tests a
+    /// read of `x` that the HIR does not hold (`Stmt::If` in
+    /// `walk/stmt.rs`). It reads what the assignment stored (ECMA-262
+    /// 13.15.2: the assignment yields the value it stored in `x`), so it
+    /// is a use of the web of that def at `def_site`, as the branch reads
+    /// it reaches are. Until `webs_drop_use`.
+    pub(crate) fn webs_use_of_def(&mut self, mi: u32, use_site: Site, def_site: Site, id: u32) {
+        let Some(k) = self.def_web(mi, def_site, id) else {
+            return;
+        };
+        if let Some(f) = self.webs.as_mut().and_then(|c| c.stack.last_mut()) {
+            f.bw.site_web.insert((use_site, Role::Use), (id, Some(k)));
+        }
+    }
+
+    /// Drops the use `webs_use_of_def` added (its site is a value the walk
+    /// made, whose address a later one may reuse).
+    pub(crate) fn webs_drop_use(&mut self, use_site: Site) {
+        if let Some(f) = self.webs.as_mut().and_then(|c| c.stack.last_mut()) {
+            f.bw.site_web.remove(&(use_site, Role::Use));
+        }
+    }
+
+    /// The webs (with a node) of the split locals read in `e`: a local
+    /// whose reads there are all of one web maps to it, else to `None`.
+    pub(crate) fn webs_read_in(&mut self, mi: u32, e: &Expr) -> FxHashMap<u32, Option<u32>> {
+        let mut out: FxHashMap<u32, Option<u32>> = FxHashMap::default();
+        let Some(f) = self.webs.as_ref().and_then(|c| c.stack.last()) else {
+            return out;
+        };
+        if f.mi != mi || f.split.is_empty() {
+            return out;
+        }
+        let mut reads: Vec<(u32, Site)> = Vec::new();
+        fn walk(e: &Expr, out: &mut Vec<(u32, Site)>) {
+            match e {
+                Expr::LocalGet(id) | Expr::Update { id, .. } => out.push((*id, Site::expr(e))),
+                Expr::Closure { .. } => return,
+                _ => {}
+            }
+            perry_hir::walker::walk_expr_children(e, &mut |c| walk(c, out));
+        }
+        walk(e, &mut reads);
+        for (id, site) in reads {
+            let w = self.web_of_use(mi, site, id);
+            match out.get(&id) {
+                None => {
+                    out.insert(id, w);
+                }
+                Some(&prev) if prev != w => {
+                    out.insert(id, None);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Prints the totals (end of compute): always in count mode, else with
+    /// `PERRY_FACTS_REPORT=1` or `PERRY_FACTS_WEBS_REPORT=1`.
     pub(crate) fn webs_report(&self) {
         let Some(c) = self.webs.as_ref() else { return };
+        let on = |k: &str| std::env::var(k).is_ok_and(|v| v == "1");
+        if c.split && !on("PERRY_FACTS_REPORT") && !on("PERRY_FACTS_WEBS_REPORT") {
+            return;
+        }
         let mut all = Tot::default();
         let mut mods: Vec<&u32> = c.per_module.keys().collect();
         mods.sort();
@@ -1893,8 +2278,10 @@ impl<'a> super::Gen<'a> {
         let mut ex: Vec<_> = excl.into_iter().collect();
         ex.sort();
         eprintln!(
-            "perry: wpfacts webs total {} modules={} module_locals={} excluded={:?} elig_ms={} pass_ms={}",
+            "perry: wpfacts webs total mode={} {} web_nodes={} modules={} module_locals={} excluded={:?} elig_ms={} pass_ms={}",
+            if c.split { "split" } else { "count" },
             all.line(),
+            c.nodes.len(),
             c.elig.len(),
             homed,
             ex,
