@@ -1,0 +1,1 @@
+WebAssembly/web: a user subclass of a built-in Error (`Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `EvalError`, `URIError`) inherits that Error's prototype and constructor, and its instances are Error objects, so `name`, `String(e)` and `Object.prototype.toString.call(e)` match Node (#15935).
