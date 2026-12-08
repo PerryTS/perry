@@ -1,0 +1,1 @@
+WebAssembly/web: a class declared in a function body extends the parent its heritage evaluated to in that same call, so static `super`, `Object.getPrototypeOf`, `instanceof` and inherited statics follow that evaluation; a heritage expression such as `extends pick(b)` is evaluated once per evaluation (#15293).
