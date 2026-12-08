@@ -1333,11 +1333,16 @@ fn register_generic_stdin_keypress_listener(event: f64, callback: f64, once: boo
 /// `process.stdin.on(event, cb)` — registers a persistent `data`/`readable`
 /// listener and starts the reader. Returns `this` so callers can chain.
 extern "C" fn process_stdin_on(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     event: f64,
     callback: f64,
 ) -> f64 {
+    // Once readline owns the listener registry, the lists below are no longer
+    // drained, so `on` registers there like `addListener` (#15621).
+    if stdin_ops_provider().is_some() && stdin_event_name(event).as_deref() != Some("keypress") {
+        return process_stdin_add_listener(closure, this, event, callback);
+    }
     // `data` vs `readable` is selected inside the helper by event name; both
     // persistent registries are passed and the helper picks per event.
     let cb = stdin_callback_ptr(callback);
