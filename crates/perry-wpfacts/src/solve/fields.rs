@@ -395,7 +395,13 @@ impl Model {
         // true) (20.1.2.1 step 3.a.iii.2.b): a computed own key of `s` that
         // may be `"__proto__"` runs the setter (B.2.2.1.2) on `d`
         // (`Cons::ProtoKeySet`). A spread / rest copy defines (13.2.5.5).
-        if s != TOP && d != TOP && self.stores.get(site as usize).is_some_and(|x| x.assign) {
+        let assign = self.stores.get(site as usize).is_some_and(|x| x.assign);
+        // U8-OWN: a spread / rest copy (CopyDataProperties, 7.3.25) makes
+        // each own computed key of `s` an own key of `d` (`Model::own_copy`).
+        if !assign && d != TOP {
+            self.own_copy(s, OwnCopy::Into(d));
+        }
+        if s != TOP && d != TOP && assign {
             self.charge_step(1);
             if self.assign_into.entry(s).or_default().insert((d, site)) {
                 let mut keys: Vec<(NodeId, NodeId)> = match self.assign_pairs_sabotage {

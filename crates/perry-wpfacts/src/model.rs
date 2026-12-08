@@ -903,6 +903,18 @@ impl DefineAny {
     }
 }
 
+/// Rule U8-OWN: one copy of an object's own computed keys
+/// (`Model::own_copy_into`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OwnCopy {
+    /// A spread / rest copy into this object (CopyDataProperties, 7.3.25).
+    Into(Tok),
+    /// A `defineProperties` / `Object.create` props object defining onto
+    /// the objects of this node: each own value is the descriptor of its key
+    /// (ObjectDefineProperties, 20.1.2.3.1).
+    Define(NodeId),
+}
+
 #[derive(Clone, Debug)]
 pub enum ThisArg {
     Undef,
@@ -3938,6 +3950,14 @@ pub struct Model {
     /// test is O(1); the cross-product walks iterate them sorted.
     pub own_computed: FxHashMap<Tok, crate::pts::FxHashSet<(NodeId, NodeId)>>,
     pub assign_into: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, SiteId)>>,
+    /// Rule U8-OWN: the copies that carry each object's own computed keys
+    /// to another object (`OwnCopy`): a spread / rest copy
+    /// (CopyDataProperties, ECMA-262 7.3.25) makes them own keys of its
+    /// target; a `defineProperties` / `Object.create` props object
+    /// (20.1.2.3.1) defines each under its key on the defined object, with
+    /// the value its descriptor gives. A key arriving at a source walks them
+    /// (`Model::own_key_arrive`) as it walks `assign_into`.
+    pub own_copy_into: FxHashMap<Tok, crate::pts::FxHashSet<OwnCopy>>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=assignpairs`): a new
     /// `Object.assign` copy (target, site) does not replay the computed own
     /// keys its source already holds (U8 misses them).
@@ -3945,7 +3965,7 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,
-    pub proto_key_set: crate::pts::FxHashSet<(NodeId, Tok, SiteId)>,
+    pub proto_key_set: crate::pts::FxHashSet<(NodeId, NodeId, Tok, SiteId)>,
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
     pub proto_copy_wait: crate::pts::FxHashMap<(SiteId, Tok), Vec<(NodeId, SiteId)>>,

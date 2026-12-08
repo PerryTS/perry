@@ -76,6 +76,15 @@ pub(crate) fn create_exact_rule() -> bool {
 /// exactly known keys defines each key by its descriptor, a named
 /// definition, not one under a computed key. `PERRY_FACTS_CREATEPROPS=0`:
 /// off (every property under a computed key, as before).
+/// Rule U8-OWN: a computed-key DefineOwnProperty / CreateDataProperty
+/// records its key and value as an own computed key of the object
+/// (`Cons::OwnComputedKey`), and spread / props copies carry them
+/// (`Model::own_copy_into`). `PERRY_FACTS_U8OWN=0`: off (sabotage arm).
+pub(crate) fn u8own_rule() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_U8OWN").as_deref() != Ok("0"))
+}
+
 pub(crate) fn create_props_rule() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_CREATEPROPS").as_deref() != Ok("0"))
@@ -312,6 +321,15 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
     };
     for n in [o, k, get, set] {
         m.cons(n, c);
+    }
+    // Rule U8-OWN: DefinePropertyOrThrow (20.1.2.4, Reflect 28.1.3) makes
+    // an own key `k` of `o`; a Get of it returns the descriptor's value or
+    // what its getter returns (10.1.8.1).
+    if u8own_rule() {
+        let got = node(m, call, "b-desc-get-value");
+        m.edge(value, got);
+        m.getter_ret(get, o, got);
+        m.cons(o, Cons::OwnComputedKey { key: k, val: got });
     }
 }
 

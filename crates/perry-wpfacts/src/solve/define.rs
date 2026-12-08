@@ -635,6 +635,27 @@ impl Model {
         self.cons(callee, Cons::Call { call });
     }
 
+    /// What a call of `get` with `this` = the objects of node `this` returns
+    /// (a [[Get]] of an accessor, ECMA-262 10.1.8.1 OrdinaryGet step 7)
+    /// flows into `ret`: a call site of its own.
+    pub(crate) fn getter_ret(&mut self, get: NodeId, this: NodeId, ret: NodeId) {
+        let call = self.calls.len() as CallId;
+        self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Node(this),
+            args: vec![],
+            spread: vec![],
+            ret,
+            site: call,
+            region: self.thrown,
+            fwd_of: None,
+        });
+        self.why_mint(call, None, u32::MAX);
+        self.cons(get, Cons::Call { call });
+    }
+
     /// A computed-key define `d` taken onto the global object `g`: its
     /// `value` and what a call of its `get` with `this` = `g` returns join
     /// `gd`.
@@ -919,6 +940,9 @@ impl Model {
         site: SiteId,
         reason: u32,
     ) {
+        // Rule U8-OWN: each own computed key of the map defines that key of
+        // `o` (20.1.2.3.1).
+        self.own_copy(t, OwnCopy::Define(o));
         let Some(keys) = self.exact_keys(t, None) else {
             return self.define_any_key(t, o, descs, value, site, reason);
         };
