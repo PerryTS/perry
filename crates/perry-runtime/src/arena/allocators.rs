@@ -750,6 +750,14 @@ unsafe fn arena_alloc_gc_slow_offering(
     arena_alloc_gc_slow(size, 8, crate::gc::GC_TYPE_OBJECT, total)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the R-LARGE-BIRTH-LIVE fixture: a young-large extent born
+    /// while a cycle marks loses its birth colour.
+    pub(crate) static YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// The current live birth color is read at the allocation, never cached
 /// across a poll. Black births still seed the existing marking worklist,
 /// and kinds requiring exact starts still update the R2 region bitmap.
@@ -811,6 +819,10 @@ fn arena_alloc_gc_slow(size: usize, align: usize, obj_type: u8, total: usize) ->
         if crate::gc::young_large_storage_admits(obj_type) {
             let raw = super::young_large::allocate(total, align);
             let user = unsafe { init_young_header(raw, total, obj_type) };
+            #[cfg(test)]
+            if YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED.with(std::cell::Cell::get) {
+                unsafe { super::MarkBits::of(raw as usize).clear(raw as usize) };
+            }
             crate::gc::allocation_pacing::arm_young_after_large_birth();
             return user;
         }

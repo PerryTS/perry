@@ -658,6 +658,23 @@ pub(super) struct GcCycleState {
     /// The finished sweep's snapshot, for the births its walk did not reach
     /// (`SweepBirthWindow`), walked when the cycle publishes its census.
     sweep_birth_window: Option<super::oldgen::SweepBirthWindow>,
+    /// R-YOUNG-OUT (TRIGFULL1): this budgeted full holds the young space
+    /// outside itself. Set in the snapshot pause, where every young block took
+    /// its first object as TAMS (`arena::young_out_of_cycle`): young objects
+    /// read live to the whole cycle, its sweep skips young blocks and does not
+    /// promote young-large extents, and its end drops the young blocks' marks
+    /// (R-YOUNG-CLEAN-END). The copying minor judges the young space.
+    young_out: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the R-YOUNG-OUT fixtures: a young-out cycle judges the
+    /// young space after all. Its trace still skips young objects, but the
+    /// young TAMS is dropped when the trace ends (AtomicFinalize entry, before
+    /// the remark and the weak passes) and its sweep walks young blocks.
+    pub(in crate::gc) static YOUNG_JUDGED_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -737,6 +754,7 @@ impl GcCycleState {
             outcome: None,
             mutator_window_after_snapshot: false,
             sweep_birth_window: None,
+            young_out: false,
         }
     }
 
@@ -802,6 +820,7 @@ impl GcCycleState {
             outcome: None,
             mutator_window_after_snapshot: false,
             sweep_birth_window: None,
+            young_out: false,
         }
     }
 
@@ -869,6 +888,15 @@ impl GcCycleState {
 
     /// The trace visited every live receiver: a full trace whose snapshot
     /// never stayed open across a return to the mutator.
+    /// The young space is the minor's for this cycle (R-YOUNG-OUT).
+    fn young_out_judged_by_minor(&self) -> bool {
+        #[cfg(test)]
+        if YOUNG_JUDGED_SABOTAGED.with(std::cell::Cell::get) {
+            return false;
+        }
+        self.young_out
+    }
+
     fn trace_is_receiver_census(&self, full_trace: bool) -> bool {
         #[cfg(test)]
         if RECEIVER_CENSUS_SABOTAGED.with(std::cell::Cell::get) {
@@ -1047,6 +1075,14 @@ impl GcCycleState {
         // INCREMENTAL_MARK_BARRIER_MINOR_ONLY.
         {
             let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
+            // R-YOUNG-OUT, in the same pause and before the barrier arms and the
+            // region shade runs: the young space reads live to this budgeted
+            // full, so the shade below pushes only old referents and the trace,
+            // the SATB drain and the weak passes never take a young object.
+            if self.minor.is_none() && self.progress_kind.is_budgeted() {
+                crate::arena::young_out_of_cycle();
+                self.young_out = true;
+            }
             incremental_mark_barrier_enable(valid_ptrs, self.minor.is_some());
             // R-YOUNG-ROOT: in the same pause, the young space's snapshot
             // contents are covered, so young parents owe no SATB log. Only a
@@ -1388,7 +1424,10 @@ impl GcCycleState {
                 .with_dead_collection_finalize(
                     full_trace,
                     self.trace_is_receiver_census(full_trace),
-                ),
+                )
+                // R-YOUNG-OUT: young blocks are the minor's; this full's sweep
+                // neither walks, releases nor promotes them.
+                .with_young_out(self.young_out_judged_by_minor()),
             );
         }
         let done = self
@@ -1762,7 +1801,7 @@ impl GcCycleState {
             .unwrap_or(true);
 
         super::barrier::set_birth_extra_flags(0);
-        crate::arena::clear_cycle_tams();
+        crate::arena::clear_cycle_tams(self.young_out);
         self.outcome = Some(GcCollectOutcome {
             freed_bytes: self.freed_bytes,
             malloc_swept,
@@ -1781,7 +1820,7 @@ impl Drop for GcCycleState {
             }
             incremental_mark_barrier_disable();
             super::barrier::set_birth_extra_flags(0);
-            crate::arena::clear_cycle_tams();
+            crate::arena::clear_cycle_tams(self.young_out);
             clear_mark_seeds();
         }
     }

@@ -366,19 +366,83 @@ impl ArenaObjectCursor {
 /// GCCONC slice 3: drop every block's TAMS when a cycle ends. Only blocks the
 /// inline bump entered while the cycle marked hold one; the read of word 0 of
 /// every other block writes nothing.
-pub(crate) fn clear_cycle_tams() {
-    let clear = |arena: &Arena| {
+///
+/// R-YOUNG-CLEAN-END (TRIGFULL1): when the cycle held the young space outside
+/// (`young_out`, a budgeted full), a young block also drops its mark bits: that
+/// full's sweep never walked it, so no bit set in it during the cycle was
+/// consumed, and a stale one would read "already traced" to the next full.
+pub(crate) fn clear_cycle_tams(young_out: bool) {
+    #[cfg(test)]
+    let young_out = young_out && !YOUNG_CLEAN_END_SABOTAGED.with(std::cell::Cell::get);
+    let clear = |arena: &Arena, young: bool| {
         for block in &arena.blocks {
-            if !block.data.is_null() {
+            if block.data.is_null() {
+                continue;
+            }
+            let bits = super::MarkBits::of(block.data as usize);
+            if young && block_is_young(block) {
+                unsafe { bits.clear_young_cycle() };
+            } else {
+                unsafe { bits.clear_tams() };
+            }
+        }
+    };
+    let _ = ARENA.try_with(|arena| unsafe { clear(&*arena.get(), young_out) });
+    let _ = SURVIVOR_ARENA_0.try_with(|arena| unsafe { clear(&*arena.get(), young_out) });
+    let _ = SURVIVOR_ARENA_1.try_with(|arena| unsafe { clear(&*arena.get(), young_out) });
+    let _ = LONGLIVED_ARENA.try_with(|arena| unsafe { clear(&*arena.get(), false) });
+    let _ = OLD_ARENA.try_with(|arena| unsafe { clear(&*arena.get(), false) });
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the R-YOUNG-CLEAN-END fixture: a young-out cycle ends
+    /// without dropping its young blocks' mark bits.
+    pub(crate) static YOUNG_CLEAN_END_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Sabotage arm of the R-YOUNG-OUT fixtures: the young blocks drop the TAMS
+/// `young_out_of_cycle` gave them, so the rest of the cycle judges young
+/// objects by their mark bits.
+#[cfg(test)]
+pub(crate) fn young_judged_for_tests() {
+    let judged = |arena: &Arena| {
+        for block in &arena.blocks {
+            if !block.data.is_null() && block_is_young(block) {
                 unsafe { super::MarkBits::of(block.data as usize).clear_tams() };
             }
         }
     };
-    let _ = ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
-    let _ = SURVIVOR_ARENA_0.try_with(|arena| unsafe { clear(&*arena.get()) });
-    let _ = SURVIVOR_ARENA_1.try_with(|arena| unsafe { clear(&*arena.get()) });
-    let _ = LONGLIVED_ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
-    let _ = OLD_ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
+    ARENA.with(|arena| unsafe { judged(&*arena.get()) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { judged(&*arena.get()) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { judged(&*arena.get()) });
+}
+
+/// A block a copying minor judges: Eden, a survivor space or a young-large
+/// extent (generation `Nursery` in the page metadata).
+#[inline]
+fn block_is_young(block: &ArenaBlock) -> bool {
+    super::classify_heap_generation(block.data as usize) == HeapGeneration::Nursery
+}
+
+/// R-YOUNG-OUT (TRIGFULL1): in the snapshot pause of a budgeted full, every
+/// young block (Eden, both survivor spaces, young-large extents) takes its
+/// first object as its TAMS, so the young space reads live to the whole cycle
+/// and the full neither marks, traces nor sweeps it. Old blocks and the
+/// longlived arena stay inside the full. One word per young block.
+pub(crate) fn young_out_of_cycle() {
+    sync_inline_arena_state();
+    let out = |arena: &Arena| {
+        for block in &arena.blocks {
+            if !block.data.is_null() && block_is_young(block) {
+                unsafe { super::MarkBits::of(block.data as usize).young_out(block.data as usize) };
+            }
+        }
+    };
+    ARENA.with(|arena| unsafe { out(&*arena.get()) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { out(&*arena.get()) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { out(&*arena.get()) });
 }
 
 /// The arena extents allocated after `snapshots` were taken (a sweep's block
