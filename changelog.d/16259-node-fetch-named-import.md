@@ -1,0 +1,1 @@
+`import { fetchText } from "node-fetch"` (or any named import a bundled native shim does not implement) no longer binds `undefined`: a use of it reports the same "not implemented in Perry" notice and runtime error as the member form `fetch.fetchText`, and fails the build under `--strict-unimplemented` (#15209).
