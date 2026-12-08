@@ -3497,8 +3497,9 @@ mod literals_vars;
 pub(crate) mod private_resume_frame;
 pub(crate) mod resume_locals;
 pub(crate) use literals_vars::{
-    bind_local, bind_lowered_value_to_local, note_born_local_write, operand_keeps_string,
-    receiver_free_string_method, string_read_marks_held, with_non_escaping_read,
+    bind_local, bind_lowered_value_to_local, demote_extracted_string_binding,
+    note_born_local_write, operand_keeps_string, receiver_free_string_method,
+    string_read_marks_held, with_non_escaping_read,
 };
 pub(crate) mod logical_collections;
 mod math_simple;

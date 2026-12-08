@@ -22,7 +22,7 @@ ALLOWLIST=$(cat <<'EOF'
 # Representation-aware HIR fact collection; further decomposition is tracked in #1435.
 crates/perry-codegen/src/collectors/hir_facts.rs	2804
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
-crates/perry-codegen/src/expr/mod.rs	2911
+crates/perry-codegen/src/expr/mod.rs	2912
 # Representation-aware map core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/map.rs	3047
 # Representation-aware set core; further decomposition is tracked in #1435.
@@ -39,7 +39,7 @@ crates/perry/src/commands/compile/lowering_report.rs	2321
 crates/perry-transform/src/inline/call_inliner.rs	2146
 # Shape registry table and publication invariants require a coordinated split.
 # The count includes snapshot target guards and the shapes_fill_last sibling module declaration and export.
-crates/perry-runtime/src/object/shapes.rs	5735
+crates/perry-runtime/src/object/shapes.rs	5744
 # Generated upstream WinRT collections bindings; preserve the vendor snapshot.
 third_party/windows-winui/windows-collections/src/bindings.rs	3094
 # Generated upstream WinRT async bindings; preserve the vendor snapshot.

@@ -42,9 +42,8 @@ fn new_array(scope: &RuntimeHandleScope, count: i64) -> RuntimeHandle<'_> {
 }
 fn write(array: &RuntimeHandle<'_>, index: i64, value: f64) {
     // The caller owns a fresh exact-length dense array with no descriptors.
-    // Initialize its own slot, never an inherited setter; retain main's
-    // string-alias demotion and the INIT store's layout note/write barrier.
-    crate::string::js_string_addref_if_heap_string(value);
+    // Initialize its own slot, never an inherited setter, with the INIT
+    // store's layout note and write barrier.
     crate::array::js_array_set_f64_unchecked(
         crate::value::js_nanbox_get_pointer(array.get_nanbox_f64()) as *mut ArrayHeader,
         index as u32,

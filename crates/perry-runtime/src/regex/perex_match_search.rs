@@ -39,8 +39,6 @@ pub(crate) fn flags(receiver: f64) -> Result<*mut StringHeader, EngineError> {
     {
         let text = unsafe { (*crate::regex::regexp_data_ptr(re)).flags_ptr } as *mut StringHeader;
         if !text.is_null() {
-            // Shared with the header: keep a later append from reusing it.
-            crate::string::js_string_addref(text);
             return Ok(text);
         }
     }

@@ -18,7 +18,6 @@ fn string<'s>(scope: &'s RuntimeHandleScope, value: &RuntimeHandle<'_>) -> Runti
     } else {
         api::finish(super::perex_dispatch::to_string(value))
     };
-    crate::string::js_string_addref(text);
     scope.root_string_ptr(text)
 }
 
@@ -34,7 +33,6 @@ fn canonical<'s>(
     } else {
         scope.root_string_ptr(super::js_string_from_str(canonical.as_str()))
     };
-    flags.with_mut_ptr::<StringHeader, _>(|flags| crate::string::js_string_addref(flags));
     Ok((canonical, flags))
 }
 

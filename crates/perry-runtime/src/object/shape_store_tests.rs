@@ -80,43 +80,6 @@ fn plain_add_uses_the_existing_chain_answer_without_recording_another_fact() {
 }
 
 #[test]
-fn any_own_store_preserves_string_alias_demotion() {
-    let _lock = crate::gc::global_side_table_test_lock();
-    let _no_gc = crate::gc::GcSuppressScope::new();
-    unsafe {
-        let obj = super::super::js_object_alloc(0, 1);
-        super::super::alloc_plain::mark_object_plain_ordinary(obj);
-        let key = crate::string::canonical_key(b"ownedStringValue");
-        super::super::js_object_set_field_by_name(
-            obj,
-            key,
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-        );
-        assert_eq!(
-            shapes::object_shape_record(obj).unwrap().rep() & 3,
-            super::super::field_rep::REP_ANY
-        );
-        let text = b"retained string snapshot";
-        let string =
-            crate::string::js_string_from_bytes_with_capacity(text.as_ptr(), text.len() as u32, 64);
-        (*string).refcount = 1;
-        let value = crate::value::js_nanbox_string(string as i64);
-        assert!(try_own_store(obj, key, value));
-        assert_eq!((*string).refcount, 0, "a heap slot makes the string shared");
-        let suffix = crate::string::js_string_from_bytes(b" suffix".as_ptr(), 7);
-        assert_ne!(crate::string::js_string_append(string, suffix), string);
-        let stored = super::super::js_object_get_field_by_name_f64(obj, key);
-        assert_eq!(stored.to_bits(), value.to_bits());
-        assert_eq!(
-            crate::string::header_str_checked(string)
-                .unwrap()
-                .as_bytes(),
-            text
-        );
-    }
-}
-
-#[test]
 fn string_index_own_store_uses_dense_presence_and_descriptor_proof() {
     let _lock = crate::gc::global_side_table_test_lock();
     let _no_gc = crate::gc::GcSuppressScope::new();
