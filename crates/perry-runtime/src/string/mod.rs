@@ -175,10 +175,12 @@ mod tests_wtf8_collation;
 
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
-pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub(crate) use alloc::addref_heap_string_bits;
+#[cfg(test)]
+pub(crate) use alloc::js_string_addref;
+pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub use alloc::{
-    js_string_addref, js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
+    js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
     js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,
     js_string_length, js_string_materialize_to_heap, js_string_new_sso,
 };
@@ -550,8 +552,9 @@ pub(crate) fn intern_ascii_literal(bytes: &[u8]) -> *const StringHeader {
 /// The `refcount` field enables in-place append optimization in `js_string_append`:
 /// - refcount=0: shared/unknown ownership — never mutated in-place (safe default)
 /// - refcount=1: unique owner — `js_string_append` can append in-place if capacity allows
+///
 /// Only strings created by `js_string_append` get refcount=1. When a string pointer is
-/// copied to another variable, codegen calls `js_string_addref` to set refcount=0 (shared).
+/// copied to another variable, codegen calls `js_string_addref_if_heap_string` to set refcount=0 (shared).
 ///
 /// `flags`: STRING_FLAG_HAS_LONE_SURROGATES (=1) marks WTF-8 strings with lone surrogates.
 #[repr(C)]
