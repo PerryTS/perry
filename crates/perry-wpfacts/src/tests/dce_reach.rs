@@ -267,3 +267,42 @@ console.log(JSON.stringify(P.map.call(plain(2), (v: number) => { markCb(); retur
         pf.dump_text()
     );
 }
+
+#[test]
+fn iterator_helper_on_program_iterator_reaches_next() {
+    for (name, src) in [
+        (
+            "extends-Iterator",
+            "function markNext() { return 0; }\n\
+function markCb() { return 0; }\n\
+class MyIt extends Iterator<any> {\n\
+  n = 0;\n\
+  next() { markNext(); this.n++; return { done: this.n > 2, value: this.n }; }\n\
+}\n\
+console.log([...new MyIt().map((x: any) => { markCb(); return x * 2; })].join());\n",
+        ),
+        (
+            "object-create-iter-proto",
+            "function markNext() { return 0; }\n\
+function markCb() { return 0; }\n\
+const iterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));\n\
+const it: any = Object.create(iterProto);\n\
+let n = 0;\n\
+it.next = function () { markNext(); n++; return { done: n > 2, value: n }; };\n\
+console.log([...it.map((x: any) => { markCb(); return x * 2; })].join());\n",
+        ),
+    ] {
+        let pf = facts(src);
+        assert!(pf.body_reach.complete, "{name}: solve completes");
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(src, "markNext"))),
+            "{name}: next runs\n{}",
+            pf.dump_text()
+        );
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(src, "markCb"))),
+            "{name}: callback runs\n{}",
+            pf.dump_text()
+        );
+    }
+}
