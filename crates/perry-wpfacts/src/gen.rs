@@ -829,6 +829,8 @@ impl<'a> Gen<'a> {
         let rterr = m.runtime_error();
         m.add_tok(thrown, rterr);
         m.thrown = thrown;
+        m.caught = thrown;
+        m.extent_last = (u32::MAX, u32::MAX);
         let esc = m.node_l("ESCRAISE");
         let r = m.reason("thrown into unknown code");
         m.sink_node(esc, r);

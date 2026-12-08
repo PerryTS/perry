@@ -14,7 +14,7 @@ impl<'a> Gen<'a> {
     pub(crate) fn awaited(&mut self, v: NodeId) -> NodeId {
         let (out, rj) = self.awaited_r(v);
         let thrown = self.thrown;
-        if rj != thrown {
+        if rj != thrown && rj != self.m.caught {
             self.m.edge(rj, thrown);
         }
         out
@@ -37,7 +37,7 @@ impl<'a> Gen<'a> {
                     region: self.region(),
                 },
             );
-            return (self.awaited_plain(v, out), thrown);
+            return (self.awaited_plain(v, out), self.m.caught);
         }
         let rj = self.tmp("await-rejected");
         let ra = crate::builtins::promise_reason_atom(&mut self.m);

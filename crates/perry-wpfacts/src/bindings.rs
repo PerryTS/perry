@@ -473,10 +473,6 @@ pub struct BindingFacts {
     /// Numbers with the same elements (`const_arrays::collect`): index `i`
     /// reads the Number with bits `const_elems[i]`, for the whole program.
     pub const_elems: Option<Vec<u64>>,
-    /// It may hold a String, and every String it holds is the value of a
-    /// program string literal (`literal_strings`): born shared, never
-    /// appended to in place.
-    pub literal_strings: bool,
     /// Every value it holds is `true` or `false` (`booleans`): the slot's
     /// word is `TAG_TRUE` or `TAG_FALSE`.
     pub booleans: bool,
@@ -990,7 +986,6 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     out.const_length = const_length(m, nodes);
     out.bodies = bodies_with_contracts(g, nodes);
     out.class_object = class_object_of(m, nodes);
-    out.literal_strings = crate::literal_strings::holds(m, nodes);
     out.booleans = crate::booleans::holds(m, nodes);
     out.nullish_booleans = crate::booleans::holds_or_nullish(m, nodes);
     out.rep = match arr_rep(m, nodes) {

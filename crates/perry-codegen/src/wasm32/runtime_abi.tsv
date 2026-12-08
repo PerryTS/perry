@@ -4006,7 +4006,6 @@ js_stream_web_text_decoder_stream_new	f64	f64,f64
 js_stream_web_text_encoder_stream_new	f64	
 js_streams_strategy_high_water_mark	f64	f64
 js_string_add_value	f64	f64,f64
-js_string_addref	void	ptr
 js_string_addref_if_heap_string	void	f64
 js_string_alloc_space	ptr	
 js_string_anchor	ptr	ptr,ptr

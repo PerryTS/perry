@@ -152,12 +152,13 @@ impl<'a> Gen<'a> {
                 let on = self.expr(fx, o);
                 let kn = self.expr(fx, k);
                 let r = self.m.reason("E5 Object.defineProperty");
+                let ext = self.sync_region();
                 self.m.cons(
                     kn,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let key = self.const_key(mi, k);
@@ -362,12 +363,13 @@ impl<'a> Gen<'a> {
                 // The stringify itself, as its own arm makes it.
                 let r = self.m.reason("JSON.stringify value");
                 let v = self.expr(fx, x);
+                let ext = self.sync_region();
                 self.m.cons(
                     v,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::Json,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let _ = self.prim_op(
@@ -455,12 +457,13 @@ impl<'a> Gen<'a> {
                 let out = if replaced && !ks.is_empty() {
                     let r = self.m.reason("JSON.stringify value");
                     let v = self.expr(fx, ks[0]);
+                    let ext = self.sync_region();
                     self.m.cons(
                         v,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::Json,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                     self.m.identity(v, IdentityRoute::JsonReplacer);
@@ -587,12 +590,13 @@ impl<'a> Gen<'a> {
                         }
                     }
                     let r = self.m.reason("typed-array source");
+                    let ext = self.sync_region();
                     self.m.cons(
                         v,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::Any,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                     self.m.cons(v, Cons::ShareBuffer { ta: t });
@@ -650,12 +654,13 @@ impl<'a> Gen<'a> {
                 // The copy keeps the sharing of what it copies.
                 self.m.identity(v, IdentityRoute::Clone);
                 let r = self.m.reason("structuredClone source");
+                let ext = self.sync_region();
                 self.m.cons(
                     v,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::Clone,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let o = self.expr(fx, options);
@@ -786,7 +791,7 @@ impl<'a> Gen<'a> {
                 };
                 let err = err.unwrap_or(arg);
                 self.m.edge(rj, err);
-                self.m.edge(self.thrown, err);
+                self.m.edge(self.m.caught, err);
                 let b = self.prim_node(prim::BOOL);
                 self.async_callback(s, vec![arg, b])
             }
@@ -837,7 +842,7 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 let arg = self.tmp("gen-arg");
                 self.m.edge(v, arg);
-                self.m.edge(self.thrown, arg);
+                self.m.edge(self.m.caught, arg);
                 let b = self.prim_node(prim::BOOL);
                 let r = self.async_callback(s, vec![arg, b]);
                 let p = self.promise_of(mi, r);

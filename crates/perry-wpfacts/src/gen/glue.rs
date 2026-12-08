@@ -507,7 +507,7 @@ impl<'a> Gen<'a> {
                     );
                 }
                 let out = self.tmp("close");
-                self.m.edge(self.thrown, out);
+                self.m.edge(self.m.caught, out);
                 for a in args.iter().skip(1) {
                     self.m.edge(*a, out);
                 }

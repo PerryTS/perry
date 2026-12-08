@@ -1054,11 +1054,10 @@ pub fn strs_unrestricted(s: StrSet) -> bool {
 
 /// Provenance beside the atoms (rule LITSTR-RUN): a finite set with this
 /// bit may hold a String a solver rule made (a concatenation, a case
-/// mapping, a replace, a substring, a for-in key, a summary constant):
-/// at run time such a String is born then, a heap string, whatever its
-/// text. A set without it holds only copies of program string literals
-/// (`literal_strings`). A join keeps the bit of either side, a copy
-/// hands the set on with it, and none and any string never carry it.
+/// mapping, a replace, a substring, a for-in key, a summary constant),
+/// whatever its text; the folds that bound a set a rule made read it
+/// (rule M5b). A join keeps the bit of either side, a copy hands the set
+/// on with it, and none and any string never carry it.
 /// `Model::str_atoms` reads the atoms without it.
 pub const STRS_RUN: StrSet = 1 << 31;
 /// Past this many constants a node holds any string. Constant sets are
@@ -1725,7 +1724,7 @@ pub struct Node {
     /// without a string, `STRS_TOP` or `STRS_ALL` for any string, else an interned set of
     /// at most `STRS_K` atoms (`Model::str_sets`). Nonzero exactly when
     /// `prim` has `prim::STR`. It only grows. `STRS_RUN` marks a set that
-    /// may hold a String a rule made (no literal's own value).
+    /// may hold a String a rule made.
     pub strs: StrSet,
     /// `strs` grew since the node was last popped.
     pub dstrs: bool,
@@ -2202,13 +2201,6 @@ pub struct Model {
     /// field that may hold a Boolean is claimed to hold nothing else, a
     /// wrong claim the witness at the truthiness test must catch.
     pub booleans_sabotage: bool,
-    /// Literal strings (`literal_strings`;
-    /// `PERRY_FACTS_LITERAL_STRINGS=0` turns them off).
-    pub literal_strings: bool,
-    /// Negative control (`PERRY_FACTS_SABOTAGE=litstr`): every binding and
-    /// field that may hold a String is claimed to hold only literals'
-    /// values, a wrong claim the witness at the store or alias must catch.
-    pub literal_strings_sabotage: bool,
     /// Held lengths (`held_lengths`; `PERRY_FACTS_HELD_LENGTHS=0` turns
     /// them off): the solve records who changes an Array's length.
     pub held_lengths: bool,
@@ -3192,6 +3184,19 @@ pub struct Model {
     /// `derive::constant_statics`).
     pub static_fields: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub thrown: NodeId,
+    /// Rule THROW-EXTENT: what a `catch`, a rejection handler or an await
+    /// receives beside its own region's throws. It is `thrown` itself
+    /// unless the rule is on (interpreter linked, whole program,
+    /// `PERRY_FACTS_THROWEXT` not 0); then `thrown` and every extent node
+    /// (`Model::extent_region`) feed it, and only `thrown` is what
+    /// interpreted code catches whole.
+    pub caught: NodeId,
+    /// THROW-EXTENT: the extent nodes made before interpreted code may run,
+    /// each with the region its throws complete in. `interpreted_code_runs`
+    /// joins each to its region; a later one joins when it is made.
+    pub extent_pending: Vec<(NodeId, NodeId)>,
+    /// THROW-EXTENT: the last region `extent_region` named and its node.
+    pub extent_last: (NodeId, NodeId),
     /// The throw region generation is in (the walked body's `FuncInfo::raise`,
     /// a try body's node); `None` outside generation of a body.
     pub gen_region: Option<NodeId>,

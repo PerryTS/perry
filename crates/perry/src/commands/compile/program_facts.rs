@@ -1213,9 +1213,6 @@ fn elision_for(
         if b.immutable_array {
             out.immutable_arrays.insert(*id);
         }
-        if b.literal_strings {
-            out.literal_string_locals.insert(*id);
-        }
         if b.booleans {
             out.boolean_locals.insert(*id);
         }
@@ -1373,10 +1370,6 @@ fn elision_for(
                 }
                 if f.rest {
                     out.rest_keys.insert(f.key.clone());
-                }
-                // Interpreted code can store any string.
-                if f.literal_strings {
-                    out.literal_string_fields.insert((cid, f.key.clone()));
                 }
                 // Interpreted code can store anything.
                 if f.booleans {

@@ -578,7 +578,7 @@ impl<'a> Gen<'a> {
                         self.webs_note(fx.module, Site::catch(c), Role::Def, *id);
                         for n in self.local_decl_def(fx.module, Site::catch(c), *id) {
                             self.m.edge(rt, n);
-                            self.m.edge(self.thrown, n);
+                            self.m.edge(self.m.caught, n);
                         }
                     }
                     self.stmts(fx, &c.body);

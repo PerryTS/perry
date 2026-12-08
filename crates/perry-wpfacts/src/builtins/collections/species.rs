@@ -160,7 +160,8 @@ pub(super) fn capability_executor(m: &mut Model, by: CallId, settled: NodeId) ->
     m.executors.insert(settled, tok);
     let thrown = m.thrown;
     let _ = cb_call_in(m, by, res, ThisArg::Undef, vec![settled], thrown);
-    let _ = cb_call_in(m, by, rej, ThisArg::Undef, vec![thrown], thrown);
+    let caught = m.caught;
+    let _ = cb_call_in(m, by, rej, ThisArg::Undef, vec![caught], thrown);
     tok
 }
 

@@ -51,7 +51,6 @@ mod hold_ledger;
 pub mod host;
 mod ledger;
 pub mod list_caps;
-mod literal_strings;
 mod member_ops;
 mod method_sites;
 pub mod model;
@@ -689,8 +688,6 @@ fn generate<'a>(
     g.m.named_lengths = named_lengths::enabled() && !cfg.unit;
     g.m.map_values = solve::map_vals::enabled();
     g.m.map_values_sabotage = cfg.sabotage.as_deref() == Some("mapvals");
-    g.m.literal_strings = literal_strings::enabled();
-    g.m.literal_strings_sabotage = cfg.sabotage.as_deref() == Some("litstr");
     booleans::configure(&mut g.m, cfg.sabotage.as_deref());
     g.m.rest_lane_sabotage = cfg.sabotage.as_deref() == Some("restlane");
     g.m.exact_rules = !cfg.no_exact_rules && !finite_fallback;
@@ -757,6 +754,18 @@ fn generate<'a>(
     g.m.interp_linked = cfg.dynamic_code.is_some() || cfg.dynamic_code_reach.globals;
     if cfg.data_url_import || (cfg.unit && cfg.dynamic_code.is_some()) {
         g.m.interp_linked = true;
+    }
+    // Rule THROW-EXTENT (`Model::extent_region`): with the interpreter
+    // linked, the program's catches read CAUGHT, which `thrown` feeds; the
+    // throws attributed to a region stay out of `thrown`. Per unit another
+    // unit's catch reads the published `thrown` cell: off.
+    if g.m.interp_linked && !cfg.unit && throw_extent_on() && cfg.sabotage.as_deref() != Some("throwext") {
+        let c = g.m.node_l("CAUGHT");
+        let t = g.m.thrown;
+        g.m.edge(t, c);
+        g.m.caught = c;
+    }
+    if cfg.data_url_import || (cfg.unit && cfg.dynamic_code.is_some()) {
         builtins::interpreted_code_runs(&mut g.m);
     }
     g.register_all();
@@ -1383,7 +1392,6 @@ fn compute_act<'a>(
         let mut p = bindings::rep_probe(&g);
         p.extend(rest_lanes);
         p.extend(std::mem::take(&mut trunc_probe));
-        p.extend(literal_strings::probe(&g, &templates));
         p.extend(booleans::probe(&g, &templates));
         if g.m.zero_sign {
             p.push(format!("# zero-sign tolerated={zero_sign_tolerated}"));
@@ -1809,4 +1817,10 @@ pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Opti
         _ => fi.name.clone(),
     };
     (name, closed)
+}
+
+/// Rule THROW-EXTENT is on unless `PERRY_FACTS_THROWEXT=0` (its A/B arm).
+fn throw_extent_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_THROWEXT").map_or(true, |v| v != "0"))
 }

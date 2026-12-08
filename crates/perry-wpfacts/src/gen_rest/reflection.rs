@@ -12,12 +12,13 @@ impl<'a> Gen<'a> {
     /// (7.1.1), with `this` = the key; `Protocol::ToPrimitive` names them.
     pub(crate) fn to_property_key(&mut self, key: NodeId) {
         let r = self.m.reason("ToPropertyKey");
+        let ext = self.sync_region();
         self.m.cons(
             key,
             Cons::Implicit {
                 reason: r,
                 proto: Protocol::ToPrimitive,
-                region: self.m.thrown,
+                region: ext,
             },
         );
     }
@@ -165,12 +166,13 @@ impl<'a> Gen<'a> {
                 let t = self.expr(fx, target);
                 let k = self.expr(fx, key);
                 let r = self.m.reason("ToPropertyKey");
+                let ext = self.sync_region();
                 self.m.cons(
                     k,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let rv = self.expr(fx, receiver);
@@ -178,12 +180,13 @@ impl<'a> Gen<'a> {
                 // that sees it, the getters and a Proxy target's get trap, runs
                 // with it as `this` below (`Cons::SuperFrom`).
                 let rr = self.m.reason("Reflect.get receiver (getters)");
+                let ext = self.sync_region();
                 self.m.cons(
                     rv,
                     Cons::Implicit {
                         reason: rr,
                         proto: Protocol::Any,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let key = match key.as_ref() {
@@ -237,12 +240,13 @@ impl<'a> Gen<'a> {
                 let t = self.expr(fx, target);
                 let k = self.expr(fx, key);
                 let r = self.m.reason("ToPropertyKey");
+                let ext = self.sync_region();
                 self.m.cons(
                     k,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let v = self.expr(fx, value);
@@ -330,12 +334,13 @@ impl<'a> Gen<'a> {
             } => {
                 let a = self.expr(fx, arg);
                 let r = self.m.reason("dynamic import specifier");
+                let ext = self.sync_region();
                 self.m.cons(
                     a,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 // EvaluateImportCall step 10: the runtime reads `options.with`

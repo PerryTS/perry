@@ -71,6 +71,15 @@ pub(in crate::builtins) fn cb_call_spread_in(
     region: NodeId,
     first_literal: Option<Atom>,
 ) -> NodeId {
+    // THROW-EXTENT: a callback the native `by` calls whenever it runs (a
+    // declared effect's, a job's) has `by`'s call as its synchronous extent.
+    let region = match region == m.thrown {
+        true => {
+            let r = m.calls[by as usize].region;
+            m.extent_region(r)
+        }
+        false => region,
+    };
     let ret = m.node_l("cb-ret");
     m.set_native_frame(ret, m.call_run(by));
     let site = m.calls.len() as CallId;

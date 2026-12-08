@@ -126,11 +126,6 @@ pub struct FieldFacts {
     /// gives `undefined`: the outcome the read arm's `slots.push(None)`
     /// proves for a site, as a fact of the class.
     pub absent: bool,
-    /// The field may hold a String, and every String any store of any unit
-    /// puts there is the value of a program string literal
-    /// (`literal_strings`, over every token of the template): never with an
-    /// escaped template or a ⊤ kind.
-    pub literal_strings: bool,
     /// Every value any store of any unit puts in the field is `true` or
     /// `false` (`booleans`, over every token of the template): never with
     /// an escaped template, a ⊤ kind or an accessor.
@@ -240,7 +235,6 @@ impl FieldFacts {
         self.writers_ctor = self.writers_ctor.max(o.writers_ctor);
         self.writers_post = self.writers_post.max(o.writers_post);
         self.kind.join(&o.kind);
-        self.literal_strings &= o.literal_strings;
         self.booleans &= o.booleans;
         self.nullish_booleans &= o.nullish_booleans;
         self.ta_stable &= o.ta_stable;
