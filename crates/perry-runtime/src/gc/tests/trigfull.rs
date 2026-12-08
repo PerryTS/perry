@@ -1,0 +1,359 @@
+//! TRIGFULL1 phase 1: the young space is outside the budgeted full
+//! (R-YOUNG-OUT), a large birth inside an open full is born live and does not
+//! finish it (R-LARGE-BIRTH-LIVE), and the full's end drops the young blocks'
+//! marks (R-YOUNG-CLEAN-END). Each fixture has a sabotage twin that must fail.
+
+use super::super::*;
+use super::support::*;
+
+const NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0
+/// Old objects between the rooted head and the parent the fixture cuts, so the
+/// sliced mark reaches that parent long after the head.
+const CHAIN: usize = 2000;
+
+fn is_marked(user: usize) -> bool {
+    unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(user as *const u8)) }
+}
+
+fn budgeted_phase() -> u32 {
+    let mut out = JsGcStepResult::default();
+    js_gc_step_status(&mut out);
+    out.phase
+}
+
+fn budgeted_step() {
+    let mut out = JsGcStepResult::default();
+    js_gc_step_work_units(1, &mut out);
+}
+
+/// Open the pacer's budgeted full the way a park does (its opening minor
+/// included), then slice it until the snapshot is taken.
+fn open_budgeted_full_past_snapshot() {
+    assert!(!gc_budgeted_cycle_active());
+    policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+    assert_eq!(policy::gc_park_try_start_old_reclaim(), Some("pending"));
+    for _ in 0..1000 {
+        if satb_marking() {
+            break;
+        }
+        budgeted_step();
+    }
+    assert!(satb_marking(), "premise: the snapshot is taken");
+}
+
+fn young_large_array() -> *mut crate::array::ArrayHeader {
+    let elements = (LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES / 8) + 64;
+    let arr = crate::array::js_array_alloc(elements as u32);
+    assert!(
+        crate::arena::is_young_large_owner(arr as usize),
+        "premise: a young-large container"
+    );
+    arr
+}
+
+/// A rooted old head `q` with two slots, then `CHAIN` old links ending at the
+/// old parent `p`, whose slot 0 holds the old `x`. Returns `(q, q fields, p,
+/// p fields, x, head child)`.
+unsafe fn old_chain_to_x() -> (usize, *mut u64, usize, *mut u64, usize, usize) {
+    let (x, _) = alloc_old_test_object(0);
+    let (p, p_fields) = alloc_old_test_object(1);
+    p_fields.write(ptr_bits(x as usize));
+    let mut next = ptr_bits(p as usize);
+    let mut first = p as usize;
+    for _ in 0..CHAIN {
+        let (c, c_fields) = alloc_old_test_object(1);
+        c_fields.write(next);
+        next = ptr_bits(c as usize);
+        first = c as usize;
+    }
+    let (q, q_fields) = alloc_old_test_object(2);
+    q_fields.write(next);
+    q_fields.add(1).write(NUMBER);
+    let root = Box::into_raw(Box::new(ptr_bits(q as usize)));
+    js_gc_register_global_root(root as i64);
+    (q as usize, q_fields, p as usize, p_fields, x as usize, first)
+}
+
+// ---------------------------------------------------------------------------
+// Fixture 1: R-LARGE-BIRTH-LIVE
+// ---------------------------------------------------------------------------
+
+struct LargeBirth {
+    /// The cycle was still open, in the same phase, after the birth.
+    not_drained: bool,
+    tams_clean: bool,
+    birth_bit: bool,
+    container_kept: bool,
+    x_kept: bool,
+    x_in_container: bool,
+}
+
+/// An open budgeted full is marking. A young-large container `c` is born (the
+/// birth used to drain the full), an old `x` reachable at the snapshot only
+/// through the old parent `p` moves into it, `p`'s slot is overwritten, and
+/// `c` hangs off the already-traced head `q`. At sweep entry (marks final)
+/// `q`'s slot is cut raw, so the twin leaves no dangling edge.
+fn large_birth_in_open_full(colour_off: bool, young_judged: bool) -> LargeBirth {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        let (q, q_fields, p, p_fields, x, head_child) = old_chain_to_x();
+
+        open_budgeted_full_past_snapshot();
+        for _ in 0..100_000 {
+            if is_marked(head_child) {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(is_marked(head_child), "premise: the head is traced");
+        assert!(!is_marked(x), "premise: the mark has not reached `x`");
+        assert!(!is_marked(p), "premise: the mark has not reached `p`");
+        let phase = budgeted_phase();
+
+        crate::arena::YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED.with(|s| s.set(colour_off));
+        super::super::cycle::YOUNG_JUDGED_SABOTAGED.with(|s| s.set(young_judged));
+        let c = young_large_array();
+        crate::arena::YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED.with(|s| s.set(false));
+        let not_drained = gc_budgeted_cycle_active() && budgeted_phase() == phase;
+        let c_header = header_from_user_ptr(c as *const u8) as usize;
+        let bits = crate::arena::MarkBits::of(c_header);
+        let tams_clean = bits.tams() == 0;
+        let birth_bit = bits.test(c_header);
+
+        crate::array::js_array_set_f64_extend(c, 0, f64::from_bits(ptr_bits(x)));
+        js_write_barrier_slot(ptr_bits(q), q_fields.add(1) as u64, ptr_bits(c as usize));
+        q_fields.add(1).write(ptr_bits(c as usize));
+        js_write_barrier_slot(ptr_bits(p), p_fields as u64, NUMBER);
+        p_fields.write(NUMBER);
+
+        for _ in 0..1_000_000 {
+            if budgeted_phase() == GcCyclePhase::Sweep.ffi_code() || !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        q_fields.add(1).write(NUMBER);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        super::super::cycle::YOUNG_JUDGED_SABOTAGED.with(|s| s.set(false));
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let container_kept = live.contains(&(c as usize));
+        let x_kept = live.contains(&x);
+        let x_in_container = container_kept
+            && crate::array::js_array_get_f64(c, 0).to_bits() == ptr_bits(x);
+        LargeBirth { not_drained, tams_clean, birth_bit, container_kept, x_kept, x_in_container }
+    })
+    .join()
+    .expect("R-LARGE-BIRTH-LIVE fixture thread must not panic")
+}
+
+#[test]
+fn a_large_birth_inside_an_open_full_is_born_live_and_does_not_finish_it() {
+    let r = large_birth_in_open_full(false, false);
+    assert!(r.not_drained, "the large birth must not finish the open full");
+    assert!(r.tams_clean, "a published extent carries no TAMS");
+    assert!(r.birth_bit, "the birth takes its colour bit");
+    assert!(r.x_kept, "`x` was reachable at the snapshot: the full keeps it");
+    assert!(r.container_kept, "the young container is the minor's, the full keeps it");
+    assert!(r.x_in_container, "the container still holds `x`");
+}
+
+#[test]
+fn sabotaged_large_birth_without_colour_in_a_judged_young_space_is_freed() {
+    let r = large_birth_in_open_full(true, true);
+    assert!(r.not_drained, "premise: the birth does not finish the full");
+    assert!(!r.birth_bit, "premise: sabotaged, the birth has no colour");
+    assert!(
+        !r.container_kept,
+        "without its colour and with the young space judged by the full, the \
+         container born in the cycle is swept: the fixture must bite"
+    );
+}
+
+#[test]
+fn sabotaged_colour_alone_is_covered_by_the_young_space_being_out() {
+    // One leg alone does not lose the container: R-YOUNG-OUT keeps an
+    // uncoloured young birth, which is why the drain was not needed.
+    let r = large_birth_in_open_full(true, false);
+    assert!(!r.birth_bit);
+    assert!(r.container_kept);
+}
+
+// ---------------------------------------------------------------------------
+// Fixture 2: R-YOUNG-OUT
+// ---------------------------------------------------------------------------
+
+fn trace_snapshot() -> GcTriggerSnapshot {
+    GcTriggerSnapshot {
+        kind: GcTriggerKind::Manual,
+        steps_before: Some(GcStepSnapshot::current()),
+    }
+}
+
+struct YoungOut {
+    z_kept: bool,
+    z_intact: bool,
+    weak_kept: bool,
+}
+
+/// A young `z` held only by the rooted old `p`, and a rooted WeakRef `w` whose
+/// young target `t` nothing else holds. A budgeted full runs step by step. At
+/// sweep entry (marks final) `p`'s slot is cut raw.
+fn young_space_through_a_budgeted_full(young_judged: bool) -> YoungOut {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        crate::weakref::test_support::clear_weak_holders();
+
+        let (p, p_fields) = alloc_old_test_object(1);
+        let (z, z_fields) = alloc_nursery_test_object(1);
+        z_fields.write(NUMBER);
+        js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, ptr_bits(z as usize));
+        p_fields.write(ptr_bits(z as usize));
+        let p_root = Box::into_raw(Box::new(ptr_bits(p as usize)));
+        js_gc_register_global_root(p_root as i64);
+        let (t, _) = alloc_nursery_test_object(0);
+        let w = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(t as usize)));
+        let w_root = Box::into_raw(Box::new(ptr_bits(w as usize)));
+        js_gc_register_global_root(w_root as i64);
+        assert_eq!(
+            crate::arena::classify_heap_generation(z as usize),
+            crate::arena::HeapGeneration::Nursery
+        );
+
+        super::super::cycle::YOUNG_JUDGED_SABOTAGED.with(|s| s.set(young_judged));
+        let mut state = GcCycleState::new_full(trace_snapshot());
+        state.set_progress_kind(GcProgressKind::NormalIncremental);
+        for _ in 0..1_000_000 {
+            if state.phase() == GcCyclePhase::Sweep {
+                break;
+            }
+            state.step(GcWorkBudget::bounded(1));
+        }
+        assert_eq!(state.phase(), GcCyclePhase::Sweep);
+        p_fields.write(NUMBER);
+        for _ in 0..1_000_000 {
+            if state.phase() == GcCyclePhase::Complete {
+                break;
+            }
+            state.step(GcWorkBudget::bounded(1));
+        }
+        assert_eq!(state.phase(), GcCyclePhase::Complete);
+        let _ = state.take_outcome();
+        super::super::cycle::YOUNG_JUDGED_SABOTAGED.with(|s| s.set(false));
+
+        let z_kept = heap_objects().contains(&(z as usize));
+        let z_intact = z_kept && z_fields.read() == NUMBER;
+        let weak_kept = crate::weakref::js_weakref_deref(f64::from_bits(ptr_bits(w as usize)))
+            .to_bits()
+            == ptr_bits(t as usize);
+        crate::weakref::test_support::clear_weak_holders();
+        YoungOut { z_kept, z_intact, weak_kept }
+    })
+    .join()
+    .expect("R-YOUNG-OUT fixture thread must not panic")
+}
+
+#[test]
+fn the_budgeted_full_leaves_the_young_space_to_the_minor() {
+    let r = young_space_through_a_budgeted_full(false);
+    assert!(r.z_kept && r.z_intact, "a young object held by an old parent stays intact");
+    assert!(r.weak_kept, "a weak slot whose target is young stays set");
+}
+
+#[test]
+fn sabotaged_young_space_judged_by_the_full_loses_the_young_object_and_the_weak_target() {
+    let r = young_space_through_a_budgeted_full(true);
+    assert!(
+        !r.z_kept,
+        "the trace skipped `z`; judged by the full, the sweep frees it: the fixture must bite"
+    );
+    assert!(!r.weak_kept, "judged by the full, the young weak target is cleared");
+}
+
+// ---------------------------------------------------------------------------
+// Fixture 7: R-YOUNG-CLEAN-END
+// ---------------------------------------------------------------------------
+
+/// A young-large container born inside an open budgeted full takes its birth
+/// bit; the full's sweep never walks a young block. After the full, an old
+/// `k` is stored into the rooted container and a synchronous full runs with no
+/// minor between. Returns `(bit left after the budgeted full, k kept)`.
+fn clean_end(sabotaged: bool) -> (bool, bool) {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+
+        open_budgeted_full_past_snapshot();
+        let c = young_large_array();
+        let c_header = header_from_user_ptr(c as *const u8) as usize;
+        assert!(
+            crate::arena::MarkBits::of(c_header).test(c_header),
+            "premise: the birth in the cycle takes its bit"
+        );
+        let c_root = Box::into_raw(Box::new(ptr_bits(c as usize)));
+        js_gc_register_global_root(c_root as i64);
+        crate::arena::YOUNG_CLEAN_END_SABOTAGED.with(|s| s.set(sabotaged));
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        crate::arena::YOUNG_CLEAN_END_SABOTAGED.with(|s| s.set(false));
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        assert!(
+            crate::arena::is_young_large_owner(c as usize),
+            "premise: the budgeted full left the container young"
+        );
+        let stale = crate::arena::MarkBits::of(c_header).test(c_header);
+
+        let (k, _) = alloc_old_test_object(0);
+        crate::array::js_array_set_f64_extend(c, 0, f64::from_bits(ptr_bits(k as usize)));
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+            kind: GcTriggerKind::Direct,
+            steps_before: Some(GcStepSnapshot::current()),
+        });
+        let k_kept = heap_objects().contains(&(k as usize));
+        // No dangling edge left for teardown in the sabotaged twin.
+        if heap_objects().contains(&(c as usize)) {
+            crate::array::js_array_set_f64_extend(c, 0, f64::from_bits(NUMBER));
+        }
+        (stale, k_kept)
+    })
+    .join()
+    .expect("R-YOUNG-CLEAN-END fixture thread must not panic")
+}
+
+#[test]
+fn the_full_end_drops_the_young_marks_so_the_next_full_traces_the_container() {
+    let (stale, k_kept) = clean_end(false);
+    assert!(!stale, "the young block's bit is dropped at the end of the full");
+    assert!(k_kept, "the next full traces the container and keeps its old child");
+}
+
+#[test]
+fn sabotaged_clean_end_leaves_a_stale_bit_and_the_next_full_frees_the_child() {
+    let (stale, k_kept) = clean_end(true);
+    assert!(stale, "premise: sabotaged, the bit outlives the full");
+    assert!(
+        !k_kept,
+        "the stale bit reads 'already traced', so the next full never traces the \
+         container and frees its child: the fixture must bite"
+    );
+}

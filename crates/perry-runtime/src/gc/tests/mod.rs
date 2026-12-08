@@ -158,6 +158,7 @@ mod tiny_parse_pressure;
 mod tls_fill_reentrancy;
 mod trigger_path_tls;
 mod trigger_watermark;
+mod trigfull;
 mod triggers;
 mod u8_inline_cache;
 mod weak_read_barrier;
