@@ -165,7 +165,7 @@ pub(crate) fn dynamic_function(m: &mut Model, call: CallId, skip: usize, why: &s
         let c = &m.calls[call as usize];
         (c.ret, c.region)
     };
-    m.add_top(ret, |_| "a function the Function constructor made".into());
+    m.add_top(ret, |_| "a function of interpreted code the Function constructor made".into());
     let err = m.runtime_error();
     m.add_tok(region, err);
     true
@@ -187,7 +187,7 @@ pub(crate) fn indirect_eval(m: &mut Model, call: CallId) -> bool {
     if let Some(&a) = c.args.first() {
         m.edge(a, c.ret);
     }
-    m.add_top(c.ret, |_| "result: E14 indirect eval".into());
+    m.add_top(c.ret, |_| "E14 indirect eval: the completion of interpreted code".into());
     m.add_prim(c.ret, prim::ALL);
     true
 }
