@@ -25,30 +25,31 @@ pub(crate) enum SpeciesChoice {
     Custom(f64),
 }
 
-/// `SpeciesConstructor(u8, %Uint8Array%)` for the Uint8Array byte cell at
-/// `addr` is the default, decided from shapes alone (no read, no call, no
+/// `SpeciesConstructor(O, %Kind%)` for the typed array `addr` of element
+/// `kind` is the default, decided from shapes alone (no read, no call, no
 /// allocation): the cell owns neither `constructor` nor a recorded
 /// [[Prototype]] (both live in its bag), so `Get(O, "constructor")` reads
-/// `%Uint8Array.prototype%`; that prototype and the own keys of `%Uint8Array%`
-/// and `%TypedArray%` (where `Get(C, @@species)` resolves) are still the
+/// `%Kind.prototype%`; that prototype and the own keys of `%Kind%` and
+/// `%TypedArray%` (where `Get(C, @@species)` resolves) are still the
 /// runtime's: sealed, and no program write marked them
 /// (`builtin_proto::runtime_object_unwritten`). `false` only means "run the
 /// specification steps" ([`species_constructor`]).
 ///
 /// # Safety
-/// `addr` is a live Uint8Array byte cell.
+/// `addr` is a live typed-array cell (a `TypedArrayHeader` or a Uint8Array
+/// byte cell) of element `kind`.
 #[inline]
-pub(crate) unsafe fn uint8_default_certain(addr: usize) -> bool {
-    uint8_cell_plain(addr) && uint8_realm_default()
+pub(crate) unsafe fn default_certain(addr: usize, kind: u8) -> bool {
+    cell_plain(addr) && realm_default(kind)
 }
 
-/// The cell's half of [`uint8_default_certain`]: its bag (if any) holds
-/// neither `constructor` nor a recorded [[Prototype]].
+/// The cell's half of [`default_certain`]: its bag (if any) holds neither
+/// `constructor` nor a recorded [[Prototype]].
 ///
 /// # Safety
-/// `addr` is a live Uint8Array byte cell.
+/// `addr` is a live typed-array cell.
 #[inline]
-pub(crate) unsafe fn uint8_cell_plain(addr: usize) -> bool {
+pub(crate) unsafe fn cell_plain(addr: usize) -> bool {
     let bag = crate::buffer::store::bag(addr);
     bag.is_null() || {
         let [ctor, proto] = crate::buffer::store::bag_holds_each(
@@ -62,18 +63,21 @@ pub(crate) unsafe fn uint8_cell_plain(addr: usize) -> bool {
     }
 }
 
-/// The realm's half of [`uint8_default_certain`]: `%Uint8Array.prototype%`,
-/// `%Uint8Array%` and `%TypedArray%` are still the runtime's.
+/// The realm's half of [`default_certain`]: `%Kind.prototype%`, `%Kind%` and
+/// `%TypedArray%` are still the runtime's. The kind's pair is the realm's
+/// intrinsic entry for it: the objects its birth sealed.
 #[inline]
-pub(crate) unsafe fn uint8_realm_default() -> bool {
+pub(crate) unsafe fn realm_default(kind: u8) -> bool {
     use crate::object::builtin_proto::runtime_object_unwritten;
-    let identity = crate::object::BuiltinConstructorIdentity::Uint8Array;
+    let Some(identity) = kind_identity(kind) else {
+        return false;
+    };
     let (ctor, proto) = crate::array::intrinsic_pair_addr_if_bound(identity);
     if ctor == 0 && proto == 0 {
         // The family is unborn: no program code has reached any of its
         // objects, so none can have been written. Answering from here also
         // keeps the first call from building the realm (a startup and
-        // `OWN_NAMED_PROP_EVER` cost the byte-cell paths never paid).
+        // `OWN_NAMED_PROP_EVER` cost the typed-array paths never paid).
         return true;
     }
     let typed_array = crate::object::TYPED_ARRAY_INTRINSIC_PTR
@@ -85,12 +89,41 @@ pub(crate) unsafe fn uint8_realm_default() -> bool {
         && runtime_object_unwritten(crate::closure::props::bag_of(typed_array))
 }
 
+/// The realm family of element `kind`: `%Int8Array%` ... `%BigUint64Array%`.
+#[inline]
+fn kind_identity(kind: u8) -> Option<crate::object::BuiltinConstructorIdentity> {
+    use super::{
+        KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16, KIND_FLOAT32, KIND_FLOAT64, KIND_INT16,
+        KIND_INT32, KIND_INT8, KIND_UINT16, KIND_UINT32, KIND_UINT8, KIND_UINT8_CLAMPED,
+    };
+    use crate::object::BuiltinConstructorIdentity as I;
+    Some(match kind {
+        KIND_INT8 => I::Int8Array,
+        KIND_UINT8 => I::Uint8Array,
+        KIND_UINT8_CLAMPED => I::Uint8ClampedArray,
+        KIND_INT16 => I::Int16Array,
+        KIND_UINT16 => I::Uint16Array,
+        KIND_INT32 => I::Int32Array,
+        KIND_UINT32 => I::Uint32Array,
+        KIND_FLOAT16 => I::Float16Array,
+        KIND_FLOAT32 => I::Float32Array,
+        KIND_FLOAT64 => I::Float64Array,
+        KIND_BIGINT64 => I::BigInt64Array,
+        KIND_BIGUINT64 => I::BigUint64Array,
+        _ => return None,
+    })
+}
+
 /// `SpeciesConstructor(O, defaultCtor)` for a typed array `owner` of element
-/// `kind`. Returns `Default` when the constructor is `undefined` or the
+/// `kind`. Returns `Default` when the shapes prove it ([`default_certain`]),
+/// when the constructor is `undefined` or the
 /// `@@species` is `undefined`/`null`; `Custom(S)` when a usable constructor is
 /// found. Throws (`!` via `js_throw`) on a non-object constructor or a
 /// non-constructor species, and propagates any user getter exception.
 pub(crate) unsafe fn species_constructor(owner: usize, kind: u8) -> SpeciesChoice {
+    if default_certain(owner, kind) {
+        return SpeciesChoice::Default;
+    }
     let c = read_constructor(owner, kind);
     let cv = JSValue::from_bits(c.to_bits());
     if cv.is_undefined() {
