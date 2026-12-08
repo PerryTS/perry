@@ -735,15 +735,16 @@ unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8
     // GcHeader is exactly eight initialized bytes with no padding. Write its
     // native image as one aligned word, as generated class births do; an
     // aggregate write otherwise lowers to four separate stores on x86-64.
+    let birth_flags = crate::gc::gc_birth_extra_flags();
     let image = std::mem::transmute::<GcHeader, u64>(GcHeader {
         obj_type,
-        gc_flags: GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags(),
+        gc_flags: GC_FLAG_ARENA | birth_flags,
         _reserved: 0,
         size: total as u32,
     });
     // GC_STORE_AUDIT(POINTER_FREE): init_gc_header writes exactly8 bytes of GcHeader (type, flags, reserved, scalar size) as u64; immediately calls gc_note_black_birth then record_arena_object_start.
     raw.cast::<u64>().write(image);
-    crate::gc::gc_note_black_birth(header);
+    crate::gc::gc_note_black_birth_of(header, birth_flags);
     record_arena_object_start(raw as usize, obj_type);
     #[cfg(perry_gc_instruments)]
     super::alloc_sample::placed(raw, total, obj_type);
@@ -756,10 +757,11 @@ unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8
 unsafe fn init_young_header_word(raw: *mut u8, idle_image: u64, obj_type: u8) -> *mut u8 {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     let header = raw as *mut GcHeader;
-    let image = idle_image | (u64::from(crate::gc::gc_birth_extra_flags()) << 8);
+    let birth_flags = crate::gc::gc_birth_extra_flags();
+    let image = idle_image | (u64::from(birth_flags) << 8);
     // GC_STORE_AUDIT(POINTER_FREE): the same eight-byte GcHeader image as `init_young_header`.
     raw.cast::<u64>().write(image);
-    crate::gc::gc_note_black_birth(header);
+    crate::gc::gc_note_black_birth_of(header, birth_flags);
     record_arena_object_start(raw as usize, obj_type);
     #[cfg(perry_gc_instruments)]
     super::alloc_sample::placed(raw, (*header).size as usize, obj_type);

@@ -515,7 +515,7 @@ unsafe fn arguments_birth_young(
     if len > 1024 {
         return None;
     }
-    let values = crate::array::realm_array_values_addr();
+    let values = crate::array::realm_array_values_addr_inline();
     let callee_bits = if restricted_callee {
         crate::array::realm_restricted_callee_pair_addr() as u64
     } else {
@@ -524,14 +524,39 @@ unsafe fn arguments_birth_young(
     if values == 0 || callee_bits == 0 {
         return None;
     }
-    let desc = arguments_desc(restricted_callee);
-    let word = crate::object::layout_desc::layout_word_if_installed(desc)?;
+    // R-ARGS-CONST: the word and the facts are constants of the kind's
+    // declaration; the one per-agent question is whether its shape is
+    // installed here (the general birth installs it).
+    let (desc, word, facts) = if restricted_callee {
+        (
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::desc(),
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::WORD,
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::BIRTH_FACTS,
+        )
+    } else {
+        (
+            crate::object::runtime_layouts::ARGUMENTS::desc(),
+            crate::object::runtime_layouts::ARGUMENTS::WORD,
+            crate::object::runtime_layouts::ARGUMENTS::BIRTH_FACTS,
+        )
+    };
+    if !crate::object::layout_desc::runtime_layout_installed(word) {
+        return None;
+    }
+    debug_assert_eq!(
+        crate::object::layout_desc::layout_word_if_installed(desc),
+        Some(word)
+    );
+    debug_assert_eq!(
+        crate::object::layout_desc::layout_birth_facts(&*desc),
+        facts,
+        "a runtime layout's birth facts are its declaration's"
+    );
     let slots = 3 + len;
     let mut image = std::mem::transmute::<u64, crate::gc::GcHeader>(
         crate::object::layout_desc::layout_gc_header_word(slots),
     );
-    image._reserved =
-        crate::object::layout_desc::layout_birth_facts(&*desc) | crate::gc::OBJ_FLAG_ARGUMENTS;
+    image._reserved = facts | crate::gc::OBJ_FLAG_ARGUMENTS;
     let image = std::mem::transmute::<crate::gc::GcHeader, u64>(image);
     let obj = crate::arena::try_bump_young_object(image).cast::<ObjectHeader>();
     if obj.is_null() {
@@ -919,6 +944,29 @@ unsafe fn born_arguments_len(obj: *const ObjectHeader) -> Option<u32> {
     }
     birth_word_strict((*obj).parent_class_id)?;
     Some(arguments_element_count(header.size))
+}
+
+/// `obj[index]` in line for an object on an exact birth word
+/// ([`birth_word_strict`]): the element word itself when `index` is below the
+/// element count of `gc_size` (the GcHeader size the caller already read) and
+/// the word is a plain value (neither the hole nor a pointer, which may be a
+/// parameter cell). `None` sends every other case to
+/// [`arguments_object_index_of_flagged`]. Reads only.
+///
+/// # Safety
+/// As [`arguments_object_index_of_flagged`]; `gc_size` is `obj`'s header size.
+#[inline(always)]
+pub(crate) unsafe fn arguments_born_plain_element(
+    obj: *const ObjectHeader,
+    gc_size: u32,
+    index: u32,
+) -> Option<f64> {
+    birth_word_strict((*obj).parent_class_id)?;
+    if index >= arguments_element_count(gc_size) {
+        return None;
+    }
+    let word = *((obj as usize + ARGUMENTS_ELEMENTS_OFFSET) as *const u64).add(index as usize);
+    (word != crate::value::TAG_HOLE && (word >> 48) != 0x7FFD).then_some(f64::from_bits(word))
 }
 
 /// `obj[index]` read by the element path from the object's word alone: the

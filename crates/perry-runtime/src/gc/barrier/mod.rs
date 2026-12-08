@@ -548,9 +548,25 @@ pub(crate) fn gc_birth_flags_address() -> *const u8 {
 /// callers initialize all slots before this call and before publication.
 #[inline]
 pub(crate) fn gc_note_black_birth(header: *mut GcHeader) {
-    if hot_birth_extra_flags().get() & GC_FLAG_MARKED == 0 {
-        return;
+    gc_note_black_birth_of(header, hot_birth_extra_flags().get());
+}
+
+/// [`gc_note_black_birth`] for a birth that already read the live birth
+/// colour `birth_flags` (`gc_birth_extra_flags`) into its header image: the
+/// same byte decides, in line, whether the birth is black; only a black
+/// birth calls out.
+#[inline(always)]
+pub(crate) fn gc_note_black_birth_of(header: *mut GcHeader, birth_flags: u8) {
+    if birth_flags & GC_FLAG_MARKED != 0 {
+        gc_seed_black_birth(header);
     }
+}
+
+/// The black half of [`gc_note_black_birth`]: the mark moves to the block
+/// bits and a pointer-bearing birth is seeded.
+#[cold]
+#[inline(never)]
+fn gc_seed_black_birth(header: *mut GcHeader) {
     unsafe { birth_mark_to_block_bits(header) };
     // Leaf types (strings, pointer-free payloads) carry no child edges — the
     // birth mark alone protects them, and seeding them would turn a lazy
