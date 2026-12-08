@@ -313,8 +313,6 @@ pub(in crate::derive) fn template_facts(
                 .filter_map(|t| m.fields.get(&(*t, a)).copied())
                 .collect()
         };
-        let literal_strings =
-            !kind.top && !is_accessor && crate::literal_strings::holds(m, &field_nodes());
         let booleans = !kind.top
             && definite
             && !is_accessor
@@ -341,7 +339,6 @@ pub(in crate::derive) fn template_facts(
             zero_tol,
             rest: false,
             absent,
-            literal_strings,
             booleans,
             nullish_booleans,
             fns,

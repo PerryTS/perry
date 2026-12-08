@@ -2,8 +2,7 @@
 //! (`write_barrier::with_static_child`), whose barrier is emitted as nothing,
 //! does not test the value and the parent for it.
 
-/// `PERRY_FACTS_LITERAL_STRINGS=0` turns the static-child cleanup off (the
-/// wpfacts facts are then empty too, wpfacts `literal_strings::enabled`).
+/// `PERRY_FACTS_LITERAL_STRINGS=0` turns the static-child cleanup off.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {

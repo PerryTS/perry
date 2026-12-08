@@ -51,7 +51,6 @@ mod hold_ledger;
 pub mod host;
 mod ledger;
 pub mod list_caps;
-mod literal_strings;
 mod member_ops;
 mod method_sites;
 pub mod model;
@@ -689,8 +688,6 @@ fn generate<'a>(
     g.m.named_lengths = named_lengths::enabled() && !cfg.unit;
     g.m.map_values = solve::map_vals::enabled();
     g.m.map_values_sabotage = cfg.sabotage.as_deref() == Some("mapvals");
-    g.m.literal_strings = literal_strings::enabled();
-    g.m.literal_strings_sabotage = cfg.sabotage.as_deref() == Some("litstr");
     booleans::configure(&mut g.m, cfg.sabotage.as_deref());
     g.m.rest_lane_sabotage = cfg.sabotage.as_deref() == Some("restlane");
     g.m.exact_rules = !cfg.no_exact_rules && !finite_fallback;
@@ -1394,7 +1391,6 @@ fn compute_act<'a>(
         let mut p = bindings::rep_probe(&g);
         p.extend(rest_lanes);
         p.extend(std::mem::take(&mut trunc_probe));
-        p.extend(literal_strings::probe(&g, &templates));
         p.extend(booleans::probe(&g, &templates));
         if g.m.zero_sign {
             p.push(format!("# zero-sign tolerated={zero_sign_tolerated}"));
