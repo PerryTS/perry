@@ -141,14 +141,29 @@ fn ascii_bytes_to_string(bytes: &[u8]) -> *mut StringHeader {
     js_string_from_ascii_bytes(out.as_ptr(), out.len() as u32)
 }
 
-/// Decode UTF-16LE byte pairs. Node drops an incomplete trailing byte.
+/// Decode UTF-16LE byte pairs. Node drops an incomplete trailing byte and
+/// keeps an unpaired surrogate as that code unit (not U+FFFD), so the result
+/// is built as WTF-8 (#15735).
 fn utf16le_bytes_to_string(bytes: &[u8]) -> *mut StringHeader {
-    let mut units = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
-        units.push(u16::from_le_bytes([pair[0], pair[1]]));
+    let units = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+    let mut out = Vec::with_capacity(bytes.len() / 2 * 3);
+    let mut buf = [0u8; 4];
+    for unit in char::decode_utf16(units) {
+        match unit {
+            Ok(ch) => out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes()),
+            Err(lone) => {
+                let u = lone.unpaired_surrogate();
+                out.extend_from_slice(&[
+                    0xE0 | (u >> 12) as u8,
+                    0x80 | ((u >> 6) & 0x3F) as u8,
+                    0x80 | (u & 0x3F) as u8,
+                ]);
+            }
+        }
     }
-    let out = String::from_utf16_lossy(&units);
-    js_string_from_bytes(out.as_ptr(), out.len() as u32)
+    crate::string::js_string_from_wtf8_bytes(out.as_ptr(), out.len() as u32)
 }
 
 /// Build a Perry string (validated UTF-8) from a buffer's raw bytes.
