@@ -1604,6 +1604,11 @@ pub(crate) struct FnCtx<'a> {
     /// The body's `Object.create(P)` binding families
     /// (`layout_desc::create_families`).
     pub create_families: crate::layout_desc::create_families::CreateState,
+    /// MAPMIXED: the method site emitted next carries `SITE_DIRECT_MAP_ARM`
+    /// (its heap receivers of a non-ordinary cell kind are realm-born Maps
+    /// whose member is the intrinsic one). Set by the generic dispatch around
+    /// the emission only; the site takes it.
+    pub map_kind_arm: bool,
     /// The open class-guard run (`class_guard_memo`).
     pub class_guard_window: Option<class_guard_memo::Window>,
     /// The open Map get-then-set regions (`map_entry_fusion`).

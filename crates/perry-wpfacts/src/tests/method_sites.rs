@@ -55,7 +55,7 @@ fn member_at(text: &str) -> u32 {
 
 /// The exported record of the callee site at `text` (SWC offsets are
 /// 1-based).
-fn callee(pf: &crate::ProgramFacts, text: &str, key: &str) -> Option<u8> {
+fn callee(pf: &crate::ProgramFacts, text: &str, key: &str) -> Option<u16> {
     assert_eq!(SRC.matches(text).count(), 1, "`{text}` names one site");
     let site = Site::Callee(member_at(text));
     pf.bindings_for("t.ts")
@@ -271,8 +271,8 @@ sets(new Map<number, number>() as any);
     }
 
     /// The flags of every exported site of method `key`, sorted.
-    fn flags(pf: &crate::ProgramFacts, key: &str) -> Vec<u8> {
-        let mut out: Vec<u8> = pf
+    fn flags(pf: &crate::ProgramFacts, key: &str) -> Vec<u16> {
+        let mut out: Vec<u16> = pf
             .bindings_for("t.ts")
             .expect("module bindings")
             .method_sites
@@ -380,7 +380,7 @@ const h3 = owned.has("h");
 
     /// The flags of the callee site of `text` (its last member token; SWC
     /// offsets are 1-based), 0 when none is exported.
-    fn flags(pf: &crate::ProgramFacts, text: &str, key: &str) -> u8 {
+    fn flags(pf: &crate::ProgramFacts, text: &str, key: &str) -> u16 {
         assert_eq!(SRC.matches(text).count(), 1, "`{text}` names one site");
         let start = SRC.find(text).expect("site in source");
         let at = (start + text.rfind('.').expect("a member call") + 2) as u32;
@@ -421,6 +421,101 @@ const h3 = owned.has("h");
         ] {
             let f = flags(&pf, text, key);
             assert_eq!(f & SITE_DIRECT_MAP, 0, "{text}: {f}");
+        }
+    }
+}
+
+/// MAPMIXED R-KIND-ARM (`SITE_DIRECT_MAP_ARM`): a receiver that holds
+/// realm-born Maps beside ordinary objects (a literal, a class instance,
+/// `Object.create(null)`) or primitives is certified on its Map arm; a Map
+/// subclass (or a subclass of one), a Map with an own member, a WeakMap or a
+/// function object beside the Maps is not.
+mod map_arm {
+    use crate::FactsConfig;
+    use perry_hir::folded_call::{Site, SITE_DIRECT_MAP, SITE_DIRECT_MAP_ARM};
+
+    const SRC: &str = r#"
+class St { get(k: any) { return k; } set(k: any, v: any) { return this; } }
+class SubMap extends Map { get(k: any) { return 1; } }
+class Sub2 extends SubMap {}
+const lit: any = { get(k: any) { return k; }, set(k: any, v: any) { return this; } };
+const own: any = new Map();
+own.get = function (k: any) { return k; };
+function fo() {}
+const p0: any[] = [lit, new Map()];
+const p1: any[] = [new St(), new Map(), Object.create(null)];
+const p2: any[] = [new Map(), undefined, "s"];
+const p3: any[] = [new SubMap(), lit];
+const p4: any[] = [new Sub2(), lit];
+const p5: any[] = [own, lit];
+const p6: any[] = [new WeakMap(), new Map()];
+const p7: any[] = [fo, new Map()];
+const i = Math.random() < 0.5 ? 1 : 0;
+const r0 = p0[i]; r0.set("a", 1); const g0 = r0.get("a");
+const r1 = p1[i]; const g1 = r1.get("b");
+const r2 = p2[i]; const g2 = r2.get("c");
+const r3 = p3[i]; const g3 = r3.get("d");
+const r4 = p4[i]; const g4 = r4.get("e");
+const r5 = p5[i]; const g5 = r5.get("f");
+const r6 = p6[i]; const g6 = r6.has("g");
+const r7 = p7[i]; const g7 = r7.get("h");
+"#;
+
+    fn solve() -> crate::ProgramFacts {
+        let module = perry_parser::parse_typescript(SRC, "t.ts").expect("parses");
+        let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+        let cfg = FactsConfig {
+            diagnostics: true,
+            max_work: Some(50_000_000),
+            ..FactsConfig::default()
+        };
+        crate::compute(&[("t.ts".to_string(), &hir)], &cfg)
+    }
+
+    /// The flags of the callee site of `text` (its last member token; SWC
+    /// offsets are 1-based), 0 when none is exported.
+    fn flags(pf: &crate::ProgramFacts, text: &str, key: &str) -> u16 {
+        assert_eq!(SRC.matches(text).count(), 1, "`{text}` names one site");
+        let start = SRC.find(text).expect("site in source");
+        let at = (start + text.rfind('.').expect("a member call") + 2) as u32;
+        pf.bindings_for("t.ts")
+            .expect("module bindings")
+            .method_sites
+            .iter()
+            .find(|(s, k, _)| *s == Site::Callee(at) && k == key)
+            .map_or(0, |(_, _, f)| *f)
+    }
+
+    #[test]
+    fn maps_beside_ordinary_objects_or_primitives_are_a_map_arm() {
+        let pf = solve();
+        for (text, key) in [
+            ("r0.set(\"a\", 1)", "set"),
+            ("r0.get(\"a\")", "get"),
+            ("r1.get(\"b\")", "get"),
+            ("r2.get(\"c\")", "get"),
+        ] {
+            let f = flags(&pf, text, key);
+            assert_eq!(
+                f & (SITE_DIRECT_MAP_ARM | SITE_DIRECT_MAP),
+                SITE_DIRECT_MAP_ARM,
+                "{text}: {f}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_builtin_subclass_an_own_member_or_another_kind_is_no_map_arm() {
+        let pf = solve();
+        for (text, key) in [
+            ("r3.get(\"d\")", "get"),
+            ("r4.get(\"e\")", "get"),
+            ("r5.get(\"f\")", "get"),
+            ("r6.has(\"g\")", "has"),
+            ("r7.get(\"h\")", "get"),
+        ] {
+            let f = flags(&pf, text, key);
+            assert_eq!(f & SITE_DIRECT_MAP_ARM, 0, "{text}: {f}");
         }
     }
 }

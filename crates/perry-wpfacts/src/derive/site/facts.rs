@@ -188,6 +188,11 @@ pub struct SiteFacts {
     /// normally at every copy ([`super::super::pure_read`]): reading it
     /// only for its effects may be left out.
     pub pure_read: bool,
+    /// MAPMIXED R-KIND-ARM ([`super::map_arm`]): a call whose every heap
+    /// receiver of a cell kind other than an ordinary object is a realm-born
+    /// Map on which the member is the intrinsic one; the ordinary objects
+    /// beside are program objects allocated as ordinary cells.
+    pub(crate) map_arm: bool,
     pub fixed_shape: bool,
     /// A call site: the bodies its callee set holds (every body, sorted;
     /// empty when the set holds anything that is not a body).

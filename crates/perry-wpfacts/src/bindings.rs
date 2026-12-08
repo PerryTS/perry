@@ -738,7 +738,7 @@ pub struct ModuleBindings {
     /// codegen keys them and by the method name, with what the solve proves
     /// of the receiver's values at every copy (`method_sites::TYPED_ARRAY`).
     /// Sorted.
-    pub method_sites: Vec<(perry_hir::folded_call::Site, String, u8)>,
+    pub method_sites: Vec<(perry_hir::folded_call::Site, String, u16)>,
     pub quiet_elements: Vec<u32>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
