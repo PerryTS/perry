@@ -721,6 +721,10 @@ thread_local! {
     static UNTRACED_DECLINE_REASON: std::cell::Cell<&'static str> = const {
         std::cell::Cell::new("no copying minor has run on this thread")
     };
+    /// Sabotage for the R-OPEN-JUDGED fixture: the opening minor may skip its
+    /// trace with young-large containers in use.
+    pub(in crate::gc) static OPEN_JUDGED_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -924,10 +928,14 @@ fn debug_assert_no_remembering_possible() {
     }
 }
 
+/// `opens_full`: this minor opens a budgeted full (`FallbackMoves::LowPause`),
+/// whose snapshot shades the young space (R-YOUNG-ROOT); see R-OPEN-JUDGED at
+/// the `untraced` binding.
 pub(super) fn gc_collect_minor_copying_fast_path<const DIAGNOSTICS: bool>(
     trace: &mut Option<GcCycleTrace>,
     start: Instant,
     trigger_kind: GcTriggerKind,
+    opens_full: bool,
 ) -> Option<CopiedMinorFastPathOutcome> {
     let eligibility = CopiedMinorEligibility::evaluate::<DIAGNOSTICS>(trigger_kind);
     gc_collect_minor_copying_fast_path_with_eligibility::<DIAGNOSTICS>(
@@ -935,6 +943,7 @@ pub(super) fn gc_collect_minor_copying_fast_path<const DIAGNOSTICS: bool>(
         start,
         eligibility,
         trigger_kind,
+        opens_full,
     )
 }
 
@@ -944,6 +953,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     eligibility: CopiedMinorEligibility,
     _trigger_kind: GcTriggerKind,
     may_speculate: bool,
+    opens_full: bool,
 ) -> CopiedMinorAttempt {
     crate::snap_funnel!(Gc);
     let _heap_change = crate::gc::heap_generation::HeapChange::begin(
@@ -1121,8 +1131,21 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // `PromotionLiveness::AssumeAllLive`) and the survival ratio itself, which
     // is what `should_promote_young_untraced`'s budget bounds.
     let instrument_veto = untraced_promotion_instrument_veto::<DIAGNOSTICS>();
+    // R-OPEN-JUDGED (IDLEFULL1): the minor that opens a budgeted full judges
+    // the whole young generation. An untraced promotion takes every Eden and
+    // survivor block to old-gen, where the full judges it, but leaves the
+    // young-large containers as they are, unjudged; the full's snapshot then
+    // shades every child of each of them (R-YOUNG-ROOT), dead or alive, and a
+    // dropped burst's container keeps its whole burst live through the cycle
+    // that should pay it (gcstress bursts_2000ms: 621k children, +77 MB
+    // live_after_full). Traced, the dead containers are freed here and every
+    // object the snapshot shades was proven live in the same pause.
+    let opener_must_judge = opens_full && young_large_bytes != 0;
+    #[cfg(test)]
+    let opener_must_judge = opener_must_judge && !OPEN_JUDGED_SABOTAGED.with(std::cell::Cell::get);
     let untraced = promoting_in_place
         && !speculate
+        && !opener_must_judge
         && collector.ptrs.malloc_registry_empty_at_start
         && !crate::weakref::weak_target_holders_allocated()
         && instrument_veto.is_none()
@@ -1136,6 +1159,8 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             ""
         } else if !promoting_in_place {
             "not promoting in place"
+        } else if opener_must_judge {
+            "opens a budgeted full with young-large containers (R-OPEN-JUDGED)"
         } else if !collector.skip_remembering {
             "remembering not skipped (malloc registry non-empty at start)"
         } else if crate::weakref::weak_target_holders_allocated() {

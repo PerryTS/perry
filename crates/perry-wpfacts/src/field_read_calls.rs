@@ -37,7 +37,7 @@
 
 use crate::bindings::{arr_rep, owner_metadata_written, ArrRep, ModuleBindings};
 use crate::derive::{SiteFacts, Verdict};
-use crate::model::{TokKind, TOP};
+use crate::model::{prim, TokKind, TOP};
 use crate::r#gen::Gen;
 use perry_hir::{Expr, LogicalOp, Stmt};
 
@@ -263,6 +263,12 @@ pub(crate) fn collect(
         let Some((field, k, default, element_offset, field_offset)) = shape(f) else {
             continue;
         };
+        // A primitive receiver beside the program objects: null and undefined
+        // throw at the call exactly as at the read; any other primitive reads
+        // undefined where the rewrite expects the program Array.
+        if !sabotage && s.receiver_prims & !(prim::NULL | prim::UNDEF) != 0 {
+            continue;
+        }
         let mb = &bindings[s.module as usize];
         // 2 and 5a: exactly F's arguments, argument k an integer Number.
         let Ok(at) = mb
