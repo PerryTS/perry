@@ -74,6 +74,8 @@ mod expr_new_builtins;
 mod expr_object;
 mod stmt;
 mod unimpl_hints;
+#[cfg(test)]
+mod shim_named_import_tests;
 pub(crate) use stmt::*;
 mod for_head;
 pub(crate) use for_head::{

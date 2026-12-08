@@ -256,7 +256,29 @@ pub(crate) fn lower_module_decl(
                                 // expression lowering, so a genuine bad import still errors).
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
-                                    (imported.clone(), raw_source.clone(), named.span),
+                                    (imported.clone(), raw_source.clone(), named.span, None),
+                                );
+                                continue;
+                            }
+                            // A name a bundled shim does not implement
+                            // (`import { fetchText } from "node-fetch"`) binds
+                            // nothing either: a use of it takes the same #463
+                            // gate as the member form `fetch.fetchText`, which
+                            // is what `lower_ident_expr` applies for `Some`.
+                            if !is_node_core
+                                && imported != "default"
+                                && perry_api_manifest::module_has_any_entries(&source)
+                                && perry_api_manifest::module_has_symbol(&source, &imported)
+                                    .is_none()
+                            {
+                                ctx.deferred_unknown_native_imports.insert(
+                                    local.clone(),
+                                    (
+                                        imported.clone(),
+                                        raw_source.clone(),
+                                        named.span,
+                                        Some(source.clone()),
+                                    ),
                                 );
                                 continue;
                             }

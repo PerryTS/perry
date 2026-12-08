@@ -363,7 +363,12 @@ pub struct LoweringContext {
     /// expression lowering, so reaching that point proves a genuine bad import
     /// (`import { nope } from "crypto"; nope()`), which still gets the original
     /// `U006` diagnostic and still diverges-from-Node-safely.
-    pub(crate) deferred_unknown_native_imports: HashMap<String, (String, String, swc_common::Span)>,
+    ///
+    /// The last field is `Some(module)` for a name a bundled shim does not
+    /// implement; a value use of it takes the #463 unimplemented-API gate of
+    /// the member form `module.name` instead of `U006`.
+    pub(crate) deferred_unknown_native_imports:
+        HashMap<String, (String, String, swc_common::Span, Option<String>)>,
     /// Current class being lowered (for arrow function `this` capture)
     pub(crate) current_class: Option<String>,
     /// Function-scope depth at which `current_class`'s lexical inner binding

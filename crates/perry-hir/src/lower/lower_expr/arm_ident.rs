@@ -80,9 +80,12 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
     // the original diagnostic now, at the real point of use. A same-named local
     // that shadows the specifier resolves normally and is untouched.
     if ctx.lookup_local(&name).is_none() {
-        if let Some((imported, raw_source, span)) =
+        if let Some((imported, raw_source, span, shim_module)) =
             ctx.deferred_unknown_native_imports.get(&name).cloned()
         {
+            if let Some(module) = shim_module {
+                return unimplemented_named_import(ctx, &module, &imported, ident.span);
+            }
             crate::lower_bail!(
                 span,
                 "The requested module '{}' does not provide an export named '{}'",
@@ -407,5 +410,31 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
             });
         }
         Ok(Expr::GlobalGet(0))
+    }
+}
+
+/// A value use of a named import the bundled shim `module` does not implement:
+/// the same #463 gate, notice and runtime error as the member form
+/// `module.imported`, so both spellings of one API agree.
+fn unimplemented_named_import(
+    ctx: &mut LoweringContext,
+    module: &str,
+    imported: &str,
+    span: swc_common::Span,
+) -> Result<Expr> {
+    let hint = crate::lower::unimpl_hints::module_member_hint(module, imported)
+        .map(|h| format!(" {h}"))
+        .unwrap_or_default();
+    let msg = format!(
+        "`{module}.{imported}` is not implemented in Perry — see `perry --print-api-manifest` for the supported surface, \
+         or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore. (#463){hint}",
+    );
+    let api = format!("{module}.{imported}");
+    let location = crate::eval_classifier::location_string(&ctx.source_file_path, span.lo.0);
+    match crate::check_unimplemented_api(&msg, &api, &location, span.lo.0) {
+        crate::UnimplementedDecision::Refuse => crate::lower_bail!(span, "{}", msg),
+        crate::UnimplementedDecision::DeferToRuntimeError(runtime_msg) => {
+            crate::lower::const_fold_fn::synth_deferred_throw_value(ctx, &runtime_msg, span)
+        }
     }
 }
