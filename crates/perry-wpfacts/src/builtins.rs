@@ -55,7 +55,7 @@ pub(crate) mod effects_for_tests {
 
 pub(crate) use accessor_lookup::{
     annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor, lookup_own_native_descriptor,
-    realm_accessor_call,
+    realm_accessor_call, realm_accessor_recv, realm_accessor_run,
 };
 pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
 pub use call_effects::dynamic_code::{

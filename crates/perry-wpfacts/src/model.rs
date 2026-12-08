@@ -3949,6 +3949,15 @@ pub struct Model {
     /// (`Model::fb_bind_run`): Σ (function, receiver) + Σ (call,
     /// function), never calls × functions × receivers.
     pub fb_bind: bool,
+    /// Rule FB-ONE-RUN, builtin half (finite fallback only;
+    /// `PERRY_FACTS_FBONERUN=0` turns it off): a builtin model whose steps
+    /// do not branch on its receiver runs once per (call, native,
+    /// receiver class) on a receiver node (`fb_class_recv`) each receiver
+    /// token joins, never once per (call, native, receiver).
+    pub fb_one_run: bool,
+    /// FB-ONE-RUN: the receiver node of each (call, native, receiver
+    /// class) run.
+    pub fb_class_recv: FxHashMap<(CallId, Tok, u8), NodeId>,
     /// Finite fallback: the longest explicit argument list of a program
     /// call (`Model::finite_call_list`), computed at the first made call.
     pub finite_arity: Option<usize>,

@@ -9,6 +9,11 @@
 //!   per (call, function), its `this` fed by that node. No binding is per
 //!   (call, function, receiver).
 //!
+//! - FB-ONE-RUN, builtin half (`PERRY_FACTS_FBONERUN=0` turns it off): a
+//!   builtin model whose steps do not branch on the receiver (a realm
+//!   accessor) runs once per (call, native, receiver class), the
+//!   receivers joining its one `this` node.
+//!
 //! Key tests fail with the rule's switch off; the contract tests
 //! (`*_same_*`) pass either way: the facts the fallback proves do not
 //! change.
@@ -25,6 +30,8 @@ pub(crate) struct Built {
     pub lookup_nodes: usize,
     /// Receivers on those nodes (Σ function, receiver).
     pub lookup_recvs: usize,
+    /// Realm accessor runs (their `this` nodes).
+    pub realm_runs: usize,
 }
 
 thread_local! {
@@ -40,6 +47,7 @@ pub(crate) fn record(m: &Model) {
             .values()
             .map(|&n| m.nodes[n as usize].pts.len())
             .sum(),
+        realm_runs: m.labels.iter().filter(|l| **l == "realm-accessor-this").count(),
     };
     BUILT.with_borrow_mut(|s| *s = b);
 }
@@ -138,4 +146,48 @@ fn fb_bind_same_targets_as_precise() {
             .map(|s| s.verdict.clone())
     };
     assert_eq!(push(&cut), push(&full));
+}
+
+/// `n` receivers of `n` classes, each passed to a realm accessor (`g`, an
+/// any-key `__lookupGetter__` of a Map) at one call.
+fn realm_receivers(n: usize) -> String {
+    let mut s = String::from("const o: any = new Map();\nconst g = o.__lookupGetter__(process.argv[3]);\nconst xs: any[] = [");
+    for i in 0..n {
+        s += &format!("new (class C{i} {{ v = {i}; }})(), ");
+    }
+    s += "];\nlet k = 0;\nfor (const x of xs) { if (g.call(x)) { k += 1; } }\nconsole.log(k);\n";
+    s
+}
+
+/// FB-ONE-RUN: in the fallback a realm accessor runs once per (call,
+/// accessor), whatever the number of receivers.
+#[test]
+fn fb_one_run_realm_accessor_once_per_call() {
+    let _ = facts_with(&realm_receivers(4), fallback());
+    let lo = built();
+    let _ = facts_with(&realm_receivers(8), fallback());
+    let hi = built();
+    assert!(lo.fallback && hi.fallback, "{lo:?} {hi:?}");
+    assert!(lo.realm_runs > 0, "{lo:?}");
+    assert_eq!(hi.realm_runs, lo.realm_runs, "{lo:?} {hi:?}");
+}
+
+/// FB-ONE-RUN: the program's sites keep the verdicts the precise solve
+/// gives them.
+#[test]
+fn fb_one_run_same_verdicts_as_precise() {
+    let src = realm_receivers(4);
+    let v = |pf: &ProgramFacts| {
+        let mut v: Vec<_> = pf
+            .sites
+            .iter()
+            .map(|s| (s.byte_offset, s.key.clone(), format!("{:?}", s.verdict)))
+            .collect();
+        v.sort();
+        v
+    };
+    let full = facts(&src);
+    let cut = facts_with(&src, fallback());
+    assert!(cut.stats.widened);
+    assert_eq!(v(&cut), v(&full));
 }

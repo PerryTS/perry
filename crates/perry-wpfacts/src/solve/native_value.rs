@@ -178,6 +178,26 @@ impl Model {
                 }
                 (None, ThisArg::Undef) => None,
             };
+            // Rule FB-ONE-RUN (`Model::fb_one_run`): no step branches on
+            // the receiver, so the receivers of (call, accessor) are one
+            // class: one run, its `this` node fed by each.
+            if self.fb_one_run
+                && let Some(r) = r
+            {
+                let n = match self.fb_class_recv.get(&(call, t, 0)) {
+                    Some(&n) => n,
+                    None => {
+                        self.diagnostic_callee(call, t);
+                        let n = self
+                            .with_b(|m| builtins::realm_accessor_run(m, call, true))
+                            .expect("a run with a receiver has a this node");
+                        self.fb_class_recv.insert((call, t, 0), n);
+                        n
+                    }
+                };
+                self.with_b(|m| builtins::realm_accessor_recv(m, n, r, call));
+                return true;
+            }
             if self.bind_done.insert((call, t, r.unwrap_or(u32::MAX - 8))) {
                 self.diagnostic_callee(call, t);
                 self.with_b(|m| builtins::realm_accessor_call(m, r, call));
