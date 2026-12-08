@@ -284,6 +284,7 @@ impl Model {
                     None => self.field_any(t),
                 },
             };
+            let exact = !named && any != self.field_any(t);
             if !self.final_class_proto(t, a) {
                 self.edge(any, n);
             }
@@ -302,7 +303,12 @@ impl Model {
             // A Number-valued key can name this field, including NaN,
             // Infinity and exponent forms. Other named fields never read
             // numeric-only writes. The range is a value fact, not a type.
-            if self.is_num_atom(a) && self.atoms[a as usize] != NUM_KEY {
+            // Rule LIT-POS: an element array's exact slot already holds
+            // what its numeric field adds: the elements once the slots
+            // merge, and every numeric write merges them
+            // (`index_slots_merge`).
+            let exact = exact && self.is_elem_array(t);
+            if !exact && self.is_num_atom(a) && self.atoms[a as usize] != NUM_KEY {
                 let numeric = self.numeric_field(t);
                 self.edge(numeric, n);
             }
@@ -1223,7 +1229,7 @@ impl Model {
     /// `a` reads, when `a` is a canonical array index `i` (ECMA-262 7.1.21
     /// CanonicalNumericIndexString, an integer below 2^32 - 1) and `t` has
     /// slot `i`.
-    fn named_index_slot(&self, t: Tok, a: Atom) -> Option<NodeId> {
+    pub(crate) fn named_index_slot(&self, t: Tok, a: Atom) -> Option<NodeId> {
         if self.litpos_off {
             return None;
         }
