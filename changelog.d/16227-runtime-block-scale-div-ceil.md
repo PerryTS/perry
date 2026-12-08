@@ -1,0 +1,1 @@
+test: `cargo test -p perry-runtime --lib` compiles again on macOS and Windows. The `native_payload_streams` z8 churn test sized its workload as `BLOCK_SIZE / 1 MiB`, which became 0 where blocks are 1 MiB minus the in-band metadata, and `2 * N - 16` then failed to compile; it now rounds up (1 on 1 MiB platforms, 2 on Linux, as before fd38774512 changed `BLOCK_SIZE`).
