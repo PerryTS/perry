@@ -341,6 +341,10 @@ unsafe fn hop_admits_add(
 /// [`ADD_INTERCEPTED`] when the desc names the nearest holder as an accessor
 /// or non-writable data; [`ADD_DECLINED`] whenever the layouts cannot prove
 /// it. GC leaf.
+///
+/// The realm-default answer is in line at each caller (no frame of its own);
+/// every other chain is [`chain_add_walk`]'s.
+#[inline(always)]
 pub(super) unsafe fn chain_add_verdict(
     dir: *const u8,
     obj: *const ObjectHeader,
@@ -359,6 +363,19 @@ pub(super) unsafe fn chain_add_verdict(
     {
         return ADD_ADMITTED;
     }
+    chain_add_walk(dir, obj, r, key_bits, hash)
+}
+
+/// [`chain_add_verdict`] past its realm-default answer: the receiver's
+/// prototype chain, from its desc or hop by hop. GC leaf.
+#[inline(never)]
+unsafe fn chain_add_walk(
+    dir: *const u8,
+    obj: *const ObjectHeader,
+    r: *const ShapeRecord,
+    key_bits: u64,
+    hash: u64,
+) -> i32 {
     if !walks_from(obj, r) {
         return ADD_DECLINED;
     }
