@@ -88,7 +88,7 @@ fn record_test_malloc_trim_executed() {
 /// server with 23 fulls: 82 ms of reclaim pause and ~40k page faults).
 ///
 /// Kill switch: `PERRY_GC_MALLOC_PURGE=0` (also `off`/`false`).
-thread_local! {
+crate::perry_thread_local! {
     /// A host's document restart (`perry_image_restart_v1`) owes one forced
     /// purge: the host collection that follows frees what the restart
     /// unhooked, and the end of that collection's post-trace returns every

@@ -41,7 +41,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-std::thread_local! {
+crate::perry_thread_local! {
     /// Native backing bytes owned by this thread's ArrayBuffer-family cells
     /// (Node's `arrayBuffers`; key material excluded). Kept where an owner is
     /// born, re-backed or gives its backing up, so `process.memoryUsage()`
