@@ -28,17 +28,20 @@ impl<'a> FuncEmitCtx<'a> {
                 static_init_order,
                 captured_args,
                 definition_steps,
+                evaluated_parent,
                 ..
             } => {
-                // ClassDefinitionEvaluation order: the binding, the computed names in
-                // source order, then static fields and blocks in source order.
+                // ClassDefinitionEvaluation order: the heritage, the binding, the
+                // computed names in source order, then static fields and blocks in
+                // source order.
                 let ctor_slot = self.class_ctor_slot(template);
                 let (base, init) = self.builtin_base_init(template);
+                let parent = evaluated_parent.as_deref().unwrap_or(&Expr::Undefined);
                 self.emit_class_bridge(
                     func,
                     "class_eval_begin",
                     template,
-                    &[&Expr::Number(ctor_slot), &base, &Expr::Number(init)],
+                    &[&Expr::Number(ctor_slot), &base, &Expr::Number(init), parent],
                 );
                 match evaluation_owner {
                     Some(owner) => {

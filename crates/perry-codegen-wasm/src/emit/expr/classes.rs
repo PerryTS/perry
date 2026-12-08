@@ -627,6 +627,7 @@ impl<'a> FuncEmitCtx<'a> {
                 static_init_order,
                 captured_args,
                 definition_steps,
+                evaluated_parent,
                 ..
             } if named_statics.is_empty()
                 && computed_keys.is_empty()
@@ -640,11 +641,18 @@ impl<'a> FuncEmitCtx<'a> {
                 let ctor_slot = self.class_ctor_slot(template);
                 let caps = Expr::Array(captured_args.clone(), None);
                 let (base, init) = self.builtin_base_init(template);
+                let parent = evaluated_parent.as_deref().unwrap_or(&Expr::Undefined);
                 self.emit_class_bridge(
                     func,
                     "class_fresh",
                     template,
-                    &[&Expr::Number(ctor_slot), &caps, &base, &Expr::Number(init)],
+                    &[
+                        &Expr::Number(ctor_slot),
+                        &caps,
+                        &base,
+                        &Expr::Number(init),
+                        parent,
+                    ],
                 );
                 self.tdz_suppressed = outer;
             }
