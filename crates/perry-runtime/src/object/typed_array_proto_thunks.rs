@@ -356,6 +356,19 @@ unsafe fn uint8_alloc_like(source_addr: usize, len: usize) -> *mut crate::buffer
     } else {
         crate::buffer::bytes::Brand::Buffer
     };
+    uint8_alloc(brand, len)
+}
+
+/// TypedArrayCreateSameType (`with`, `toReversed`, `toSorted`) builds the
+/// intrinsic `Uint8Array`, even from a `Buffer` receiver (#16110).
+unsafe fn uint8_alloc_same_type(len: usize) -> *mut crate::buffer::BufferHeader {
+    uint8_alloc(crate::buffer::bytes::Brand::Uint8Array, len)
+}
+
+unsafe fn uint8_alloc(
+    brand: crate::buffer::bytes::Brand,
+    len: usize,
+) -> *mut crate::buffer::BufferHeader {
     let (value, pin) =
         crate::buffer::bytes::new_bytes(brand, len, crate::buffer::bytes::Init::Uninit);
     drop(pin);
@@ -433,7 +446,7 @@ unsafe fn uint8_species_slice(
 
 unsafe fn uint8_copy_to_new(source_addr: usize) -> *mut crate::buffer::BufferHeader {
     let len = uint8_len(source_addr);
-    let out = uint8_alloc_like(source_addr, len);
+    let out = uint8_alloc_same_type(len);
     for i in 0..len {
         uint8_set(out as usize, i, uint8_get(source_addr, i));
     }
@@ -1214,7 +1227,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
             }
         }
         "toReversed" => {
-            let out = uint8_alloc_like(recv.live().0, len);
+            let out = uint8_alloc_same_type(len);
             let (addr, _) = recv.live();
             for i in 0..len {
                 uint8_set(out as usize, i, uint8_get(addr, len - 1 - i));
@@ -1230,7 +1243,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
             let Some(index) = index.filter(|&i| i < uint8_len(recv.live().0)) else {
                 crate::typedarray_hook_slots::throw_range_error(b"Invalid typed array index");
             };
-            let out = uint8_alloc_like(recv.live().0, len);
+            let out = uint8_alloc_same_type(len);
             let (addr, _) = recv.live();
             let live_len = uint8_len(addr);
             for i in 0..len {
