@@ -138,7 +138,11 @@ pub(super) fn chain_legacy_constructed(
         return None;
     }
     let fallback_sym = scope.root_nanbox_f64(crate::symbol::intl_legacy_constructed_symbol());
-    let desc = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 4));
+    // Null-prototype descriptor: `decode_property_descriptor` reads inherited
+    // fields, so an `Object.prototype.get`/`set` would otherwise leak in.
+    // Not reachable today (built-in prototypes are add-locked in a compiled
+    // program); this keeps the descriptor independent of that lock.
+    let desc = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto_ordinary(4));
     desc.with_mut_ptr(|d| super::set_field(d, "value", inst_handle.get_nanbox_f64()));
     desc.with_mut_ptr(|d| super::set_field(d, "writable", super::bool_value(false)));
     desc.with_mut_ptr(|d| super::set_field(d, "enumerable", super::bool_value(false)));
