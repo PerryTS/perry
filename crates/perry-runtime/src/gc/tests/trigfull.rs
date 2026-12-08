@@ -796,12 +796,18 @@ fn paced_open_full(sabotage: PaceSabotage) -> Paced {
             budgeted_step();
         }
 
-        // (3) growth past the limit.
-        let step = policy::GC_STEP_BYTES.with(|c| c.replace(256 * 1024));
+        // (3) growth past the limit: one band of old past the open (D1), not
+        // the arena trigger step, however large that step is.
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+        let band = policy::gc_old_reclaim_growth_band_bytes(
+            policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get()),
+        );
         open_budgeted_full_past_snapshot();
         let mut born = Vec::new();
-        for _ in 0..4096 {
-            born.push(alloc_old_test_object(64).0 as usize);
+        let mut grown = 0usize;
+        while grown <= band + (1 << 20) {
+            born.push(alloc_old_test_object(4096).0 as usize);
+            grown += 4096 * 8;
         }
         let drains = limit_drains();
         policy::pace_open_full_after_minor();
@@ -856,4 +862,160 @@ fn sabotaged_pace_without_a_slice_never_finishes_the_full() {
 fn sabotaged_limit_leaves_the_full_open_past_the_growth() {
     let paced = paced_open_full(PaceSabotage { limit: true, ..Default::default() });
     assert!(!paced.limit_drained, "no limit, no drain: the fixture must bite");
+}
+
+// ---- R-PACE-OLD D2: the pacer's share is proportional and carried past the slice cap ----
+
+#[derive(Debug)]
+struct PacerShare {
+    /// Units the first paced step ran (its budget).
+    first_step: usize,
+    /// Work still owed after it.
+    owed_after_first: usize,
+    /// Owed after one more allocation assist.
+    owed_after_assist: usize,
+}
+
+/// A long rooted old chain, an open full past its snapshot, a pacer estimate of
+/// one byte per unit (so the remaining work is large), then old growth of a
+/// small fraction of the headroom and one pace: the share exceeds the slice
+/// ceiling, so the step runs the ceiling and the rest stays owed; the next
+/// allocation assist pays part of it.
+fn pacer_share(proportional_sabotaged: bool) -> PacerShare {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let mut next = NUMBER;
+        for _ in 0..(CHAIN * 40) {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(root as i64);
+        use policy::budgeted_test as sw;
+        sw::PACE_PROPORTIONAL_SABOTAGED.with(|s| s.set(proportional_sabotaged));
+        let rate = policy::test_set_full_bytes_per_work_unit(1);
+        open_budgeted_full_past_snapshot();
+        let (done0, _) = policy::test_open_full_pacer().expect("premise: the full is open");
+        let mut born = Vec::new();
+        for _ in 0..64 {
+            born.push(alloc_old_test_object(1024).0 as usize);
+        }
+        policy::pace_open_full_after_minor();
+        let (done1, owed1) = policy::test_open_full_pacer().expect("still open after one slice");
+        policy::test_assist_step(1);
+        let owed2 = policy::test_open_full_pacer().map_or(0, |(_, owed)| owed);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        policy::test_set_full_bytes_per_work_unit(rate);
+        sw::PACE_PROPORTIONAL_SABOTAGED.with(|s| s.set(false));
+        drop(born);
+        PacerShare {
+            first_step: done1 - done0,
+            owed_after_first: owed1,
+            owed_after_assist: owed2,
+        }
+    })
+    .join()
+    .expect("pacer fixture thread must not panic")
+}
+
+#[test]
+fn the_pacer_share_is_capped_per_step_and_carried_to_the_next_assist() {
+    let share = pacer_share(false);
+    assert_eq!(
+        share.first_step,
+        policy::test_automatic_work_units_ceiling(),
+        "a large share runs one ceiling slice, never more: {share:?}"
+    );
+    assert!(share.owed_after_first > 0, "the rest of the share stays owed: {share:?}");
+    assert!(
+        share.owed_after_assist < share.owed_after_first,
+        "the next assist pays the owed share: {share:?}"
+    );
+}
+
+#[test]
+fn sabotaged_flat_pace_runs_one_small_slice_and_owes_nothing() {
+    let share = pacer_share(true);
+    assert!(
+        share.first_step < policy::test_automatic_work_units_ceiling() && share.owed_after_first == 0,
+        "a flat slice ignores the growth: the fixture must bite: {share:?}"
+    );
+}
+
+// ---- R-BASELINE-MARKED + R-OPEN-AHEAD (P3b): births in the full are growth, and the lead ----
+
+#[derive(Debug)]
+struct Baseline {
+    /// Old bytes born after the snapshot.
+    born: usize,
+    /// The band's reading at completion minus the baseline the full left.
+    growth_left: usize,
+    lead: usize,
+    /// `old_reclaim_open_bytes(baseline)` == band - lead.
+    open_ahead: bool,
+}
+
+fn baseline_after_births(sabotaged: bool) -> Baseline {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        crate::gc::cycle::BASELINE_OCCUPANCY_SABOTAGED.with(|s| s.set(sabotaged));
+        open_budgeted_full_past_snapshot();
+        let mut born_objs = Vec::new();
+        let mut born = 0usize;
+        for _ in 0..256 {
+            let (o, _) = alloc_old_test_object(1024);
+            born += (*header_from_user_ptr(o as *const u8)).size as usize;
+            born_objs.push(o as usize);
+        }
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        crate::gc::cycle::BASELINE_OCCUPANCY_SABOTAGED.with(|s| s.set(false));
+        let reading = policy::old_gen_reclaimable_pressure_bytes()
+            .saturating_add(policy::external_side_old_reclaim_pressure_bytes());
+        let baseline = policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get());
+        let lead = policy::GC_OLD_RECLAIM_LEAD_BYTES.with(|b| b.get());
+        let band = policy::gc_old_reclaim_growth_band_bytes(baseline);
+        let open_ahead = policy::old_reclaim_open_bytes(baseline) == band - lead.min(band / 2);
+        drop(born_objs);
+        Baseline { born, growth_left: reading.saturating_sub(baseline), lead, open_ahead }
+    })
+    .join()
+    .expect("baseline fixture thread must not panic")
+}
+
+#[test]
+fn the_full_baseline_is_what_the_mark_kept_and_births_are_the_next_lead() {
+    let b = baseline_after_births(false);
+    assert!(b.growth_left >= b.born, "births in the full are growth toward the next band: {b:?}");
+    assert!(b.lead >= b.born, "the next full opens ahead by them: {b:?}");
+    assert!(b.open_ahead, "due at band - lead: {b:?}");
+}
+
+#[test]
+fn sabotaged_occupancy_baseline_holds_the_births() {
+    let b = baseline_after_births(true);
+    assert!(
+        b.growth_left < b.born && b.lead == 0,
+        "the occupancy baseline swallows the births: the fixture must bite: {b:?}"
+    );
 }

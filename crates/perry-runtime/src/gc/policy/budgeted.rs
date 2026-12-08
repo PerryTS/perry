@@ -38,6 +38,87 @@ struct BudgetedGcCycle {
     /// opened, right after its opening minor, i.e. at its snapshot. Old growth
     /// since then is what the full's hard limit measures. 0 for a minor.
     opened_old_bytes: usize,
+    /// R-PACE-OLD's pacer (all 0 for a minor): the old size at which the
+    /// synchronous full would have run (baseline + band), the pacer's goal;
+    /// the hard limit, one band past the open (the band's own headroom, the
+    /// valve's slack); the reading the pacer last charged growth from; the
+    /// work units this cycle has run in bounded steps; and the paced work not
+    /// yet run because one step's share is capped at the slice ceiling.
+    goal_old_bytes: usize,
+    limit_old_bytes: usize,
+    paced_old_bytes: usize,
+    work_done: usize,
+    owed_units: usize,
+    /// A step of this cycle ran unbounded (a drain): its work count is short.
+    drained: bool,
+}
+
+impl BudgetedGcCycle {
+    /// R-PACE-OLD (D2): the share of an old-reclaim full's remaining work that
+    /// the old growth since the last step owes: remaining x growth / headroom
+    /// left to the goal, so the full completes by the goal at a steady
+    /// promotion rate (Go's and G1's pacer shape). Past the goal the whole
+    /// remainder is owed. A share above the slice ceiling stays owed for the
+    /// next step; a step never runs longer than the ceiling for it.
+    fn paced_share(&mut self) -> usize {
+        if self.opened_old_bytes == 0 {
+            return 0;
+        }
+        #[cfg(test)]
+        if budgeted_test::PACE_PROPORTIONAL_SABOTAGED.with(Cell::get) {
+            return 0;
+        }
+        let reading = old_reclaim_reading();
+        if reading < self.paced_old_bytes {
+            self.paced_old_bytes = reading;
+        }
+        let growth = reading - self.paced_old_bytes;
+        if growth > 0 {
+            let bytes_per_unit = FULL_BYTES_PER_WORK_UNIT.with(Cell::get).max(1);
+            let estimate = self.opened_old_bytes / bytes_per_unit;
+            let remaining = estimate
+                .saturating_sub(self.work_done)
+                .max(GC_AUTOMATIC_WORK_UNITS_CEILING);
+            let headroom = self.goal_old_bytes.saturating_sub(self.paced_old_bytes);
+            let share = if headroom <= growth {
+                remaining
+            } else {
+                ((remaining as u128 * growth as u128) / headroom as u128) as usize
+            };
+            self.owed_units = self.owed_units.saturating_add(share);
+            self.paced_old_bytes = reading;
+        }
+        self.owed_units.min(GC_AUTOMATIC_WORK_UNITS_CEILING)
+    }
+
+    /// Account one step's budget: bounded work counts toward the estimate and
+    /// pays the owed share; an unbounded one marks the count short.
+    fn note_step_work(&mut self, work_units: usize) {
+        if work_units == usize::MAX {
+            self.drained = true;
+            self.owed_units = 0;
+            return;
+        }
+        self.work_done = self.work_done.saturating_add(work_units);
+        self.owed_units = self.owed_units.saturating_sub(work_units);
+    }
+
+    /// At completion: how many old bytes one unit of this full's work covered,
+    /// the next full's estimate (measured, per thread; a drained cycle's count
+    /// is short and is not used).
+    fn calibrate_pacer(&self) {
+        if self.opened_old_bytes == 0 || self.drained || self.work_done == 0 {
+            return;
+        }
+        FULL_BYTES_PER_WORK_UNIT.with(|c| c.set((self.opened_old_bytes / self.work_done).max(1)));
+    }
+}
+
+crate::perry_thread_local! {
+    /// R-PACE-OLD (D2): old bytes one work unit of the last completed
+    /// old-reclaim full covered. Before any: the assist controller's gain.
+    static FULL_BYTES_PER_WORK_UNIT: Cell<usize> =
+        const { Cell::new(GC_ASSIST_DEBT_BYTES_PER_WORK_UNIT as usize) };
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::gc) enum BudgetedGcTrigger {
@@ -98,47 +179,110 @@ fn old_reclaim_reading() -> usize {
 
 /// R-PACE-OLD (TRIGFULL1): the minor that just ran beside the open full pays
 /// it. The minor is where old grows (promotion), so it is where the full is
-/// paced: one automatic slice (the assist's, growing to
-/// `GC_AUTOMATIC_WORK_UNITS_CEILING`), beside the allocation assists. Hard
-/// limit: once old has grown past `lead + GC_STEP_BYTES` since the full's
-/// snapshot, the full is finished now as a reported drain (`by=limit`): the
-/// synchronous full it replaced, never worse. Never an allocation stall.
+/// paced: one automatic slice carrying the pacer's share
+/// (`BudgetedGcCycle::paced_share`, at most `GC_AUTOMATIC_WORK_UNITS_CEILING`),
+/// beside the allocation assists, which carry it too. Hard limit
+/// (`drain_open_full_past_limit`): the reported drain. Never an allocation stall.
 pub(in crate::gc) fn pace_open_full_after_minor() {
-    let Some(opened) = GC_BUDGETED_CYCLE.with(|slot| {
-        slot.try_borrow().ok().and_then(|slot| {
+    let open = GC_BUDGETED_CYCLE.with(|slot| {
+        slot.try_borrow().ok().is_some_and(|slot| {
             slot.as_ref()
-                .filter(|cycle| matches!(cycle.collection_kind, GcCollectionKind::Full))
-                .map(|cycle| cycle.opened_old_bytes)
+                .is_some_and(|cycle| matches!(cycle.collection_kind, GcCollectionKind::Full))
         })
-    }) else {
-        return;
-    };
-    let growth = old_reclaim_reading().saturating_sub(opened);
-    #[cfg(test)]
-    let limit_on = !budgeted_test::LIMIT_SABOTAGED.with(Cell::get);
-    #[cfg(not(test))]
-    let limit_on = true;
-    if limit_on && growth > open_full_limit_bytes() {
-        #[cfg(test)]
-        budgeted_test::LIMIT_DRAINS.with(|c| c.set(c.get() + 1));
-        gc_drain_active_budgeted_cycle("limit");
+    });
+    if !open || drain_open_full_past_limit() {
         return;
     }
     #[cfg(test)]
     if budgeted_test::PACE_SLICE_SABOTAGED.with(Cell::get) {
         return;
     }
+    let log = super::super::telemetry::gc_log_enabled();
+    let before = log.then(pacer_reading).flatten();
+    let started = log.then(Instant::now);
     let _ = gc_budgeted_step_work_units_inner_with_progress(
         GC_MUTATOR_ASSIST_WORK_UNITS,
         GcProgressKind::NormalIncremental,
         true,
     );
+    // PERRY_GC_LOG: one line per in-cycle minor's slice (units it ran, what
+    // stays owed, the band's reading against the goal and the limit).
+    if let (Some((done, _, reading, goal, limit)), Some(started)) = (before, started) {
+        let after = pacer_reading();
+        eprintln!(
+            "[gc-log] kind=pace units={} owed={} reading={reading} goal={goal} limit={limit} completed={} slice_us={}",
+            after.map_or(0, |a| a.0.saturating_sub(done)),
+            after.map_or(0, |a| a.1),
+            after.is_none(),
+            started.elapsed().as_micros()
+        );
+    }
 }
 
-/// How far old may grow past an open full's snapshot before it is drained:
-/// one trigger step, the assists' own headroom.
-fn open_full_limit_bytes() -> usize {
-    GC_STEP_BYTES.with(Cell::get)
+/// `(work_done, owed_units, reading, goal, limit)` of the open full, for the log.
+fn pacer_reading() -> Option<(usize, usize, usize, usize, usize)> {
+    GC_BUDGETED_CYCLE.with(|slot| {
+        slot.try_borrow().ok().and_then(|slot| {
+            slot.as_ref().map(|c| {
+                (c.work_done, c.owed_units, old_reclaim_reading(), c.goal_old_bytes, c.limit_old_bytes)
+            })
+        })
+    })
+}
+
+/// R-PACE-OLD (D1): an open old-reclaim full whose old growth since its open
+/// passed one band (the band's own headroom: where the alloc-point valve
+/// would have run the synchronous full) is finished now as the reported drain
+/// `by=limit`, the synchronous full it replaced, never worse. Asked after each
+/// in-cycle minor and before each allocation assist. Returns whether it drained.
+pub(in crate::gc) fn drain_open_full_past_limit() -> bool {
+    let limit = GC_BUDGETED_CYCLE.with(|slot| {
+        slot.try_borrow().ok().and_then(|slot| {
+            slot.as_ref()
+                .filter(|cycle| cycle.limit_old_bytes != 0)
+                .map(|cycle| cycle.limit_old_bytes)
+        })
+    });
+    let Some(limit) = limit else {
+        return false;
+    };
+    #[cfg(test)]
+    if budgeted_test::LIMIT_SABOTAGED.with(Cell::get) {
+        return false;
+    }
+    if old_reclaim_reading() <= limit {
+        return false;
+    }
+    #[cfg(test)]
+    budgeted_test::LIMIT_DRAINS.with(|c| c.set(c.get() + 1));
+    gc_drain_active_budgeted_cycle("limit");
+    true
+}
+
+/// Fixture view of the open full's pacer: `(work_done, owed_units)`.
+#[cfg(test)]
+pub(in crate::gc) fn test_open_full_pacer() -> Option<(usize, usize)> {
+    GC_BUDGETED_CYCLE.with(|slot| {
+        slot.borrow().as_ref().map(|cycle| (cycle.work_done, cycle.owed_units))
+    })
+}
+
+/// Fixture: one allocation assist of `units`.
+#[cfg(test)]
+pub(in crate::gc) fn test_assist_step(units: usize) {
+    let _ = gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
+}
+
+/// Fixture: the automatic slice ceiling.
+#[cfg(test)]
+pub(in crate::gc) fn test_automatic_work_units_ceiling() -> usize {
+    GC_AUTOMATIC_WORK_UNITS_CEILING
+}
+
+/// Fixture: set the pacer's measured bytes per work unit; returns the old one.
+#[cfg(test)]
+pub(in crate::gc) fn test_set_full_bytes_per_work_unit(bytes: usize) -> usize {
+    FULL_BYTES_PER_WORK_UNIT.with(|c| c.replace(bytes))
 }
 
 /// Fixture switches and counters for R-PACE-OLD (thread-local).
@@ -150,6 +294,9 @@ pub(in crate::gc) mod budgeted_test {
             const { std::cell::Cell::new(false) };
         /// Sabotage: a minor beside the open full pays it no slice.
         pub(in crate::gc) static PACE_SLICE_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the pacer owes nothing (one flat slice per step).
+        pub(in crate::gc) static PACE_PROPORTIONAL_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
         /// Sabotage: no hard limit.
         pub(in crate::gc) static LIMIT_SABOTAGED: std::cell::Cell<bool> =
@@ -237,6 +384,8 @@ fn gc_start_budgeted_full_cycle(
     }
     super::diagnostic_hooks::before_collection();
     let opened_old_bytes = old_reclaim_reading();
+    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    let band = super::old_reclaim::gc_old_reclaim_growth_band_bytes(baseline);
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(trigger_kind));
     state.set_progress_kind(progress_kind);
     BudgetedGcCycle {
@@ -246,6 +395,12 @@ fn gc_start_budgeted_full_cycle(
         rebaseline,
         automatic_work_units: GC_MUTATOR_ASSIST_WORK_UNITS,
         opened_old_bytes,
+        goal_old_bytes: baseline.saturating_add(band),
+        limit_old_bytes: opened_old_bytes.saturating_add(band).max(1),
+        paced_old_bytes: opened_old_bytes,
+        work_done: 0,
+        owed_units: 0,
+        drained: false,
     }
 }
 
@@ -323,6 +478,12 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
         rebaseline,
         automatic_work_units: GC_MUTATOR_ASSIST_WORK_UNITS,
         opened_old_bytes: 0,
+        goal_old_bytes: 0,
+        limit_old_bytes: 0,
+        paced_old_bytes: 0,
+        work_done: 0,
+        owed_units: 0,
+        drained: false,
     }
 }
 
@@ -503,6 +664,7 @@ fn gc_budgeted_skipped_result() -> GcStepReport {
 }
 
 fn gc_finish_budgeted_cycle(mut cycle: BudgetedGcCycle) -> GcStepReport {
+    cycle.calibrate_pacer();
     let outcome = cycle
         .state
         .take_outcome()
@@ -884,10 +1046,11 @@ fn gc_budgeted_start_or_step(
         let step_started = std::time::Instant::now();
         let phase_code = cycle.state.phase().ffi_code();
         let work_units = if automatic {
-            work_units.max(cycle.automatic_work_units)
+            work_units.max(cycle.automatic_work_units).max(cycle.paced_share())
         } else {
             work_units
         };
+        cycle.note_step_work(work_units);
         let mut step = cycle.state.step(GcWorkBudget::bounded(work_units));
         // Conditional edges can require several rounds even with an unlimited
         // work budget. An unlimited request finishes this phase through the

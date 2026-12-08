@@ -234,7 +234,16 @@ pub(in crate::gc) fn old_reclaim_pressure_due(old_in_use: usize, baseline: usize
 /// unit tests can ask the question without answering it.
 #[inline]
 pub(in crate::gc) fn old_reclaim_pressure_due_inner(old_in_use: usize, baseline: usize) -> bool {
-    old_in_use.saturating_sub(baseline) >= gc_old_reclaim_growth_band_bytes(baseline)
+    old_in_use.saturating_sub(baseline) >= old_reclaim_open_bytes(baseline)
+}
+
+/// R-OPEN-AHEAD (TRIGFULL1): the growth past the baseline at which an old
+/// reclaim is due: the band less the lead the last budgeted full measured
+/// (`GC_OLD_RECLAIM_LEAD_BYTES`, at most half the band).
+#[inline]
+pub(in crate::gc) fn old_reclaim_open_bytes(baseline: usize) -> usize {
+    let band = gc_old_reclaim_growth_band_bytes(baseline);
+    band.saturating_sub(GC_OLD_RECLAIM_LEAD_BYTES.with(TriggerInput::get).min(band / 2))
 }
 
 /// #10928: snapshot the live set this old-reclaim full is about to trace, for
@@ -384,7 +393,7 @@ pub(in crate::gc) fn request_old_reclaim_for_untraced_promotions(bytes: usize) {
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
 }
 
-pub(in crate::gc) fn finish_full_old_reclaim_baseline() {
+pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     // Medium-parse pacing (2026-09-14): the full this baseline records is the
     // collection the drained bytes were being held for, so the debt is paid
     // here — before the baseline is read, or the baseline would carry it into
@@ -394,7 +403,20 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline() {
     // delta in `old_reclaim_pressure_due` stays unit-consistent.
     let old_in_use = old_gen_reclaimable_pressure_bytes()
         .saturating_add(external_side_old_reclaim_pressure_bytes());
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
+    // R-BASELINE-MARKED (TRIGFULL1): a budgeted full's baseline is what its
+    // snapshot held and its mark kept. The old bytes born while it ran are
+    // live (allocate-black, above TAMS) but are growth toward the next band,
+    // and they are the lead the next one opens ahead by (R-OPEN-AHEAD). A
+    // synchronous full has no mutator window: `born_old` is 0.
+    let baseline = old_in_use.saturating_sub(born_old);
+    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(baseline));
+    let lead = born_old.min(gc_old_reclaim_growth_band_bytes(baseline) / 2);
+    if born_old != 0 && super::super::telemetry::gc_log_enabled() {
+        eprintln!("[gc-log] kind=baseline occupancy={old_in_use} born_old={born_old} baseline={baseline} lead={lead}");
+    }
+    if GC_OLD_RECLAIM_LEAD_BYTES.with(TriggerInput::get) != lead {
+        GC_OLD_RECLAIM_LEAD_BYTES.with(|bytes| bytes.set(lead));
+    }
     // #10182: this full verified everything old; the promoted cohort starts over.
     super::promoted_cohort::note_full_finished(old_in_use);
     // Price escalation against old objects on both sides of the full.

@@ -22,7 +22,10 @@ pub(in crate::gc) use budgeted::{
     BudgetedGcTrigger,
 };
 #[cfg(test)]
-pub(in crate::gc) use budgeted::budgeted_test;
+pub(in crate::gc) use budgeted::{
+    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_open_full_pacer,
+    test_set_full_bytes_per_work_unit,
+};
 pub use budgeted::{
     js_gc_safepoint, js_gc_step_status, js_gc_step_us, js_gc_step_work_units, JsGcStepResult,
     JS_GC_STEP_STATUS_ACTIVE, JS_GC_STEP_STATUS_COMPLETED, JS_GC_STEP_STATUS_IDLE,
@@ -145,7 +148,7 @@ pub(in crate::gc) use old_reclaim::{
 use old_reclaim::{old_reclaim_at_allocation_point, OldReclaimReentryGuard};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
-    old_reclaim_defer_within_slack, old_reclaim_pressure_due_inner,
+    old_reclaim_defer_within_slack, old_reclaim_open_bytes, old_reclaim_pressure_due_inner,
 };
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
@@ -545,6 +548,11 @@ crate::perry_thread_local! {
     /// since the last trigger decision (`note_young_leaf_born_old`).
     pub(super) static GC_YOUNG_LEAF_BORN_OLD: TriggerInput<bool> = const { TriggerInput::new(false) };
     pub(super) static GC_LAST_OLD_RECLAIM_IN_USE_BYTES: TriggerInput<usize> = const { TriggerInput::new(0) };
+    /// R-OPEN-AHEAD (TRIGFULL1): the old bytes born during the last budgeted
+    /// full (its `born_old`), at most half its band. The next old reclaim is due
+    /// that much before the band, so the full it opens finishes about where the
+    /// synchronous full would have run. 0 after a synchronous full.
+    pub(super) static GC_OLD_RECLAIM_LEAD_BYTES: TriggerInput<usize> = const { TriggerInput::new(0) };
     /// Reclaimable old bytes measured right after the last FULL
     /// mark-sweep — the baseline for major-GC pacing
     /// (`arena_growth_full_escalation_due`).
@@ -1064,6 +1072,11 @@ fn gc_check_trigger_evaluate() {
         return;
     }
 
+    // R-PACE-OLD (D1): old grows at allocation too (large and old births);
+    // past the open full's hard limit the assist is the reported drain.
+    if budgeted::drain_open_full_past_limit() {
+        return;
+    }
     let units = gc_mutator_assist_work_units();
     let probe = super::diagnostic_hooks::CollectionCharge::begin();
     let _ =
