@@ -712,3 +712,148 @@ fn sabotaged_minor_dropping_the_fulls_seeds_loses_the_child() {
          is swept: the fixture must bite"
     );
 }
+
+// ---- R-PACE-OLD (P3): minors beside the open full pay it; past the limit a reported drain ----
+
+#[derive(Clone, Copy, Default)]
+struct PaceSabotage {
+    /// The open full blocks the precise safepoint again.
+    block: bool,
+    /// A paced minor pays no slice.
+    slice: bool,
+    /// No hard limit.
+    limit: bool,
+}
+
+#[derive(Debug)]
+struct Paced {
+    /// The precise safepoint was handled and its minor ran inside the open full.
+    safepoint_minor_in_cycle: bool,
+    /// Pace calls it took to complete the full (None: still open after the bound).
+    paces_to_complete: Option<u32>,
+    /// After old grew past the limit, one pace finished the full.
+    limit_drained: bool,
+    limit_drains: u64,
+}
+
+fn limit_drains() -> u64 {
+    policy::budgeted_test::LIMIT_DRAINS.with(std::cell::Cell::get)
+}
+
+/// A rooted chain of old objects (so the full takes several slices), an open
+/// budgeted full past its snapshot, then: (1) a precise safepoint with nursery
+/// pressure runs its copying minor inside the full; (2) with no old growth,
+/// the pace after each minor completes the full in slices; (3) a second full:
+/// old grows past the limit (one small trigger step) and the next pace is a
+/// reported `by=limit` drain.
+fn paced_open_full(sabotage: PaceSabotage) -> Paced {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let mut next = NUMBER;
+        for _ in 0..CHAIN {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(root as i64);
+        use policy::budgeted_test as sw;
+        sw::SAFEPOINT_BLOCK_SABOTAGED.with(|s| s.set(sabotage.block));
+        sw::PACE_SLICE_SABOTAGED.with(|s| s.set(sabotage.slice));
+        sw::LIMIT_SABOTAGED.with(|s| s.set(sabotage.limit));
+
+        // (1) the safepoint minor beside the open full.
+        open_budgeted_full_past_snapshot();
+        let (y, y_fields) = alloc_nursery_test_object(1);
+        y_fields.write(NUMBER);
+        let y_root = Box::into_raw(Box::new(ptr_bits(y as usize)));
+        js_gc_register_global_root(y_root as i64);
+        let before = minors_in_cycle();
+        let handled =
+            policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::ArenaBytes));
+        let safepoint_minor_in_cycle = handled && minors_in_cycle() == before + 1;
+
+        // (2) paced minors finish it in slices.
+        let drains_before = limit_drains();
+        let mut paces_to_complete = None;
+        for n in 1..=2000u32 {
+            if !gc_budgeted_cycle_active() {
+                paces_to_complete = Some(n - 1);
+                break;
+            }
+            policy::pace_open_full_after_minor();
+        }
+        let paced_without_drain = limit_drains() == drains_before;
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+
+        // (3) growth past the limit.
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(256 * 1024));
+        open_budgeted_full_past_snapshot();
+        let mut born = Vec::new();
+        for _ in 0..4096 {
+            born.push(alloc_old_test_object(64).0 as usize);
+        }
+        let drains = limit_drains();
+        policy::pace_open_full_after_minor();
+        let limit_drained = !gc_budgeted_cycle_active() && limit_drains() == drains + 1;
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        sw::SAFEPOINT_BLOCK_SABOTAGED.with(|s| s.set(false));
+        sw::PACE_SLICE_SABOTAGED.with(|s| s.set(false));
+        sw::LIMIT_SABOTAGED.with(|s| s.set(false));
+        Paced {
+            safepoint_minor_in_cycle,
+            paces_to_complete: paces_to_complete.filter(|_| paced_without_drain),
+            limit_drained,
+            limit_drains: limit_drains(),
+        }
+    })
+    .join()
+    .expect("pace fixture thread must not panic")
+}
+
+#[test]
+fn a_safepoint_minor_runs_beside_the_open_full_and_paced_minors_finish_it() {
+    let paced = paced_open_full(PaceSabotage::default());
+    assert!(paced.safepoint_minor_in_cycle, "the precise safepoint runs its minor inside: {paced:?}");
+    let paces = paced.paces_to_complete.expect("paced minors complete the full, no drain");
+    assert!(paces >= 2, "the full is paid in slices, not in one drain: {paced:?}");
+    assert!(paced.limit_drained, "old growth past the limit is a reported drain: {paced:?}");
+    assert_eq!(paced.limit_drains, 1, "exactly one `by=limit` drain: {paced:?}");
+}
+
+#[test]
+fn sabotaged_open_full_blocking_the_safepoint_runs_no_minor() {
+    let paced = paced_open_full(PaceSabotage { block: true, ..Default::default() });
+    assert!(
+        !paced.safepoint_minor_in_cycle,
+        "with the old block back the safepoint is refused: the fixture must bite"
+    );
+}
+
+#[test]
+fn sabotaged_pace_without_a_slice_never_finishes_the_full() {
+    let paced = paced_open_full(PaceSabotage { slice: true, ..Default::default() });
+    assert!(paced.paces_to_complete.is_none(), "no slice, no progress: the fixture must bite");
+}
+
+#[test]
+fn sabotaged_limit_leaves_the_full_open_past_the_growth() {
+    let paced = paced_open_full(PaceSabotage { limit: true, ..Default::default() });
+    assert!(!paced.limit_drained, "no limit, no drain: the fixture must bite");
+}
