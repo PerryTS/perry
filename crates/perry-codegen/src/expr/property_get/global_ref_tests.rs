@@ -113,6 +113,39 @@ fn native_host_console_read_installs_the_runtime_console_bucket() {
     }
 }
 
+/// A realm data global read (`console`, `Symbol`, `Array`) under a native host
+/// is the entered realm's global object read, never the load from the agent's
+/// own realm global (`layout_read::begin_global`): that object is Perry's
+/// realm, not the host's, so the load would hand the program the runtime's
+/// console / intrinsic where the host global has its own.
+const DATA_GLOBAL_PROGRAMS: [(&str, &str); 3] = [
+    ("console", "export function go(x: any) { console.log(x); return console; }"),
+    ("Symbol", "export function go() { return Symbol; }"),
+    ("Array", "export function go() { return Array; }"),
+];
+
+fn agent_realm_loads(ir: &str) -> usize {
+    ir.lines().filter(|l| l.trim_start().starts_with("l2g.")).count()
+}
+
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_host_data_global_reads_are_the_host_globals() {
+    for (label, source) in DATA_GLOBAL_PROGRAMS {
+        let text = ir(source);
+        assert_eq!(agent_realm_loads(&text), 0, "{label}: reads the agent realm global");
+        assert!(reads_global_object(&text), "{label}: no global read");
+    }
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn default_target_data_global_reads_load_the_realm_slot() {
+    for (label, source) in DATA_GLOBAL_PROGRAMS {
+        assert!(agent_realm_loads(&ir(source)) > 0, "{label}: no realm slot load");
+    }
+}
+
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn default_target_keeps_console_and_timer_intrinsics() {
