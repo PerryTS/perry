@@ -1278,6 +1278,10 @@ pub enum Cons {
     /// (`f.call(x)`): each value runs the native with it as `this`
     /// (`Model::native_this`).
     NativeThis { call: CallId, f: Tok },
+    /// FB-WALK-SITE: the node is a walk's (`Model::shared_act`) in the
+    /// fallback: its first value makes the edges its sites wait for
+    /// (`Model::walk_live`). It copies nothing itself.
+    WalkLive,
     /// The node is a method node some call sites bound through: a builtin
     /// namespace value in it runs per (call, receiver) (`callee_sites`).
     BuiltinCallee,
@@ -1588,6 +1592,7 @@ impl Cons {
             Cons::ProtoKeySet { .. } => "protokeyset",
             Cons::ThisInst { .. } => "thisinst",
             Cons::NativeThis { .. } => "nativethis",
+            Cons::WalkLive => "walklive",
             Cons::BuiltinCallee => "builtincallee",
             Cons::ProxyCallee { .. } => "proxycallee",
             Cons::HolderStep { .. } => "holderstep",
@@ -1677,6 +1682,7 @@ impl Cons {
             Cons::InterpRuns { .. }
             | Cons::Identity { .. }
             | Cons::Detached
+            | Cons::WalkLive
             | Cons::Raise { .. }
             | Cons::HandRaise { .. }
             | Cons::ProtoMethods { .. }

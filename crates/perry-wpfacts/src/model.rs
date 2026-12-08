@@ -3958,6 +3958,15 @@ pub struct Model {
     /// FB-ONE-RUN: the receiver node of each (call, native, receiver
     /// class) run.
     pub fb_class_recv: FxHashMap<(CallId, Tok, u8), NodeId>,
+    /// Rule FB-WALK-SITE, step 1 (finite fallback only;
+    /// `PERRY_FACTS_FBWALK=0` turns it off): a load, call or lookup walk
+    /// node (`Model::shared_act`) and its raise node make their site edges
+    /// when they first hold a value (`Cons::WalkLive`); until then the
+    /// sites wait here, as a store walk's sources wait for a consumer
+    /// (`walk_store_pending`). An empty walk costs no edges.
+    pub fb_walk: bool,
+    /// FB-WALK-SITE: the site nodes each empty walk node waits to feed.
+    pub walk_live_pending: FxHashMap<NodeId, Vec<NodeId>>,
     /// Finite fallback: the longest explicit argument list of a program
     /// call (`Model::finite_call_list`), computed at the first made call.
     pub finite_arity: Option<usize>,

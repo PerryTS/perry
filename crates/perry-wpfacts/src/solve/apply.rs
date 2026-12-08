@@ -193,6 +193,7 @@ impl Model {
             | Cons::OwnComputedKey { .. }
             | Cons::ProtoKeySet { .. }
             | Cons::NativeThis { .. } => self.apply_args(n, c, toks, prim),
+            Cons::WalkLive => self.walk_live(n),
             Cons::ThisInst { .. }
             | Cons::ProxyCallee { .. }
             | Cons::BuiltinCallee { .. }

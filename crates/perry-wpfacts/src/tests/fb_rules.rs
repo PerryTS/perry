@@ -14,6 +14,10 @@
 //!   accessor) runs once per (call, native, receiver class), the
 //!   receivers joining its one `this` node.
 //!
+//! - FB-WALK-SITE, step 1 (`PERRY_FACTS_FBWALK=0` turns it off): an
+//!   accessor walk node makes its site edges when it first holds a value;
+//!   an empty walk makes none.
+//!
 //! Key tests fail with the rule's switch off; the contract tests
 //! (`*_same_*`) pass either way: the facts the fallback proves do not
 //! change.
@@ -32,6 +36,9 @@ pub(crate) struct Built {
     pub lookup_recvs: usize,
     /// Realm accessor runs (their `this` nodes).
     pub realm_runs: usize,
+    /// Load walk nodes, and the site edges of those that hold nothing.
+    pub walks: usize,
+    pub empty_walk_edges: usize,
 }
 
 thread_local! {
@@ -48,6 +55,16 @@ pub(crate) fn record(m: &Model) {
             .map(|&n| m.nodes[n as usize].pts.len())
             .sum(),
         realm_runs: m.labels.iter().filter(|l| **l == "realm-accessor-this").count(),
+        walks: m.labels.iter().filter(|l| **l == "walk-load").count(),
+        empty_walk_edges: m
+            .labels
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| {
+                **l == "walk-load" && m.nodes[*i].pts.is_empty() && m.nodes[*i].prim == 0
+            })
+            .map(|(i, _)| m.nodes[i].succ.len())
+            .sum(),
     };
     BUILT.with_borrow_mut(|s| *s = b);
 }
@@ -190,4 +207,42 @@ fn fb_one_run_same_verdicts_as_precise() {
     let cut = facts_with(&src, fallback());
     assert!(cut.stats.widened);
     assert_eq!(v(&cut), v(&full));
+}
+
+/// A getter under `v` on one class makes every `.v` read walk; the plain
+/// objects have no own `v`, so their walks find no accessor and stay empty.
+const EMPTY_WALKS: &str = "
+class G { get v() { return 1; } }
+const os: any[] = [{ w: 1 }, { u: 2 }, { t: 3 }, new G()];
+let s = 0;
+for (const o of os) { if (o.v) { s += 1; } }
+console.log(s);
+";
+
+/// FB-WALK-SITE: in the fallback an empty load walk has no site edges.
+#[test]
+fn fb_walk_empty_walk_makes_no_edges() {
+    let _ = facts_with(EMPTY_WALKS, fallback());
+    let b = built();
+    assert!(b.fallback && b.walks > 0, "{b:?}");
+    assert_eq!(b.empty_walk_edges, 0, "{b:?}");
+}
+
+/// FB-WALK-SITE: the reads keep the precise solve's verdicts and targets.
+#[test]
+fn fb_walk_same_reads_as_precise() {
+    let reads = |pf: &ProgramFacts| {
+        let mut v: Vec<_> = pf
+            .sites
+            .iter()
+            .filter(|s| s.key == "v")
+            .map(|s| (s.byte_offset, format!("{:?}", s.verdict), s.targets.clone()))
+            .collect();
+        v.sort();
+        v
+    };
+    let full = facts(EMPTY_WALKS);
+    let cut = facts_with(EMPTY_WALKS, fallback());
+    assert!(cut.stats.widened);
+    assert_eq!(reads(&cut), reads(&full));
 }
