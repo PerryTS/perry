@@ -966,6 +966,7 @@ impl Model {
                 value,
                 site,
                 reason,
+                ..
             } => {
                 self.proxy_own_props(p, reason);
                 let g = self.proxy_get(p, Key::any(), NO_NODE);

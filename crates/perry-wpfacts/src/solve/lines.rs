@@ -146,6 +146,7 @@ impl Model {
                 value,
                 site,
                 reason,
+                ..
             } => format!("defineall {n} {o} {descs} {value} {site} {reason}"),
             Cons::DefineDesc {
                 o,

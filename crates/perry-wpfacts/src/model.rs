@@ -910,9 +910,10 @@ pub enum OwnCopy {
     /// A spread / rest copy into this object (CopyDataProperties, 7.3.25).
     Into(Tok),
     /// A `defineProperties` / `Object.create` props object defining onto
-    /// the objects of this node: each own value is the descriptor of its key
-    /// (ObjectDefineProperties, 20.1.2.3.1).
-    Define(NodeId),
+    /// the objects of node `o` (ObjectDefineProperties, 20.1.2.3.1): each own
+    /// value is the descriptor of its key; a Get of the key returns `got`
+    /// (the descriptors' values, and what their getters `get` return).
+    Define { o: NodeId, got: NodeId, get: NodeId },
 }
 
 #[derive(Clone, Debug)]

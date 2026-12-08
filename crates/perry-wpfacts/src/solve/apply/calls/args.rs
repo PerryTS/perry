@@ -161,7 +161,7 @@ impl Model {
             for c in own {
                 match c {
                     OwnCopy::Into(d) => work.push(d),
-                    OwnCopy::Define(o) => self.own_key_define(o, key, val),
+                    OwnCopy::Define { o, got, get } => self.own_key_define(o, key, got, get),
                 }
             }
         }
@@ -187,37 +187,18 @@ impl Model {
         for (k, v) in keys {
             match c {
                 OwnCopy::Into(d) => self.own_key_arrive(d, k, v),
-                OwnCopy::Define(o) => self.own_key_define(o, k, v),
+                OwnCopy::Define { o, got, get } => self.own_key_define(o, k, got, get),
             }
         }
     }
 
-    /// U8-OWN: a props object's own computed key `key` with descriptor
-    /// `desc` defines `key` on the objects of `o` (20.1.2.3.1 step 5.b):
-    /// its Get returns the descriptor's `value`, or what its `get` returns
-    /// called on the object (10.1.8.1).
-    fn own_key_define(&mut self, o: NodeId, key: NodeId, desc: NodeId) {
-        let thrown = self.thrown;
-        let [va, ga] = ["value", "get"].map(|a| Key::Named(self.atom(a)));
-        let v = self.node_l("u8own-define-value");
-        self.cons(
-            desc,
-            Cons::Load {
-                key: va,
-                dst: v,
-                region: thrown,
-            },
-        );
-        let g = self.node_l("u8own-define-get");
-        self.cons(
-            desc,
-            Cons::Load {
-                key: ga,
-                dst: g,
-                region: thrown,
-            },
-        );
-        self.getter_ret(g, o, v);
-        self.cons(o, Cons::OwnComputedKey { key, val: v });
+    /// U8-OWN: a props object's own computed key `key` defines `key` on the
+    /// objects of `o` (20.1.2.3.1 step 5.b): its Get returns a descriptor's
+    /// `value`, or what its `get` returns called on the object (10.1.8.1),
+    /// both in `got` (a node of generation: a key that arrives again adds
+    /// nothing).
+    fn own_key_define(&mut self, o: NodeId, key: NodeId, got: NodeId, get: NodeId) {
+        self.getter_ret(get, o, got);
+        self.cons(o, Cons::OwnComputedKey { key, val: got });
     }
 }

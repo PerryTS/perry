@@ -595,12 +595,17 @@ pub enum Cons {
     /// under it (`DefineDesc`); any other map defines its own values
     /// (`descs`) under a computed key: E5 HARD on `o`, the descriptors'
     /// values (`value`, a load of `descs`) stored under any key at `site`.
+    /// Rule U8-OWN: an own computed key of the map is defined on `o` with
+    /// `got` (the descriptors' `value`s, and what `get` returns once such a
+    /// key arrives: `OwnCopy::Define`).
     DefineAll {
         o: NodeId,
         descs: NodeId,
         value: NodeId,
         site: SiteId,
         reason: u32,
+        got: NodeId,
+        get: NodeId,
     },
     /// Internal: the node holds the descriptors `defineProperties` defines
     /// `key` of `o` by. An accessor descriptor literal is a `DefineKey`

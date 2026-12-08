@@ -223,6 +223,7 @@ impl Model {
                 value,
                 site,
                 reason,
+                ..
             } => format!(
                 "DefineAll o={:?} descs={:?} value={:?} site={:?} reason={:?}",
                 o,
