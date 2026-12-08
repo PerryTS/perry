@@ -1798,14 +1798,22 @@ unsafe fn native_call_method_tower_keyed(
             } else {
                 f64::from_bits(crate::value::TAG_UNDEFINED)
             };
-            if dyn_val.to_bits() != crate::value::TAG_UNDEFINED || override_read {
+            // A function whose [[Prototype]] chain ends in null through
+            // functions inherits nothing: the read above was its whole [[Get]],
+            // so a miss selects `undefined` (ECMA-262 10.1.8.1), and calling it
+            // throws. Only a miss asks the links; the intrinsic names proved
+            // theirs above.
+            let selected = dyn_val.to_bits() != crate::value::TAG_UNDEFINED
+                || override_read
+                || (!intrinsic_name && crate::closure::closure_chain_ends_in_null(raw_addr));
+            if selected {
                 let dyn_val = root_scope.root_nanbox_f64(dyn_val);
                 // The permissive value-call bridge returns undefined for
-                // nullish callees. A member invocation must instead reject a
-                // non-callable selected value. The prototype-object probe may
+                // nullish callees. A member invocation must instead reject
+                // every non-callable selected value, an own `null` included
+                // (ECMA-262 7.3.13 Call). The prototype-object probe may
                 // allocate, so keep the resolved method in a mutable root.
-                if override_read
-                    && !crate::proxy_hooks::proxy_wraps_callable(dyn_val.get_nanbox_f64())
+                if !crate::proxy_hooks::proxy_wraps_callable(dyn_val.get_nanbox_f64())
                     && !crate::object::is_function_prototype_object_value(dyn_val.get_nanbox_f64())
                 {
                     crate::error::js_throw_type_error_not_a_function(
