@@ -831,23 +831,27 @@ pub(in crate::gc) struct SweepBirthWindow {
 }
 
 impl SweepBirthWindow {
-    /// `(live bytes, large live bytes)` born after the sweep's snapshot.
-    pub(in crate::gc) fn walk_births(&self) -> (u64, u64) {
-        let (mut live, mut large) = (0u64, 0u64);
-        crate::arena::for_each_header_born_after(
-            &self.snapshots,
-            &self.released_live,
-            |header| unsafe {
-                if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
-                    return;
-                }
-                let size = (*header).size as u64;
-                live += size;
-                if size >= super::LARGE_LIVE_MIN_BYTES {
-                    large += size;
-                }
-            },
-        );
-        (live, large)
+    /// `(live bytes, large live bytes, old bytes below any TAMS)` born after
+    /// the sweep's snapshot. The third is R-BASELINE-MARKED's share of them:
+    /// old births `arena::old_bytes_above_tams` does not already count.
+    pub(in crate::gc) fn walk_births(&self) -> (u64, u64, u64) {
+        let (mut live, mut large, mut old) = (0u64, 0u64, 0u64);
+        crate::arena::for_each_header_born_after(&self.snapshots, &self.released_live, |header| unsafe {
+            if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+                return;
+            }
+            let size = (*header).size as u64;
+            live += size;
+            if size >= super::LARGE_LIVE_MIN_BYTES {
+                large += size;
+            }
+            let at = header as usize;
+            if !crate::arena::MarkBits::of(at).above_tams(at)
+                && crate::arena::classify_heap_generation(at) == crate::arena::HeapGeneration::Old
+            {
+                old += size;
+            }
+        });
+        (live, large, old)
     }
 }

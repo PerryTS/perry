@@ -216,10 +216,17 @@ pub(super) fn begin_full() {
 /// Without the cap a full begun outside a pump boundary (a loop poll) kept
 /// births it had just proven dead, so every later burst boundary
 /// (`readFileSync`) owed another full that again paid nothing.
-pub(super) fn finish_full(live: usize, freed: usize, arena_large_live: Option<usize>) {
+/// `born_old`: old bytes born since the full's snapshot (R-BASELINE-MARKED);
+/// growth toward the next full, not its live set.
+pub(super) fn finish_full(
+    live: usize,
+    freed: usize,
+    arena_large_live: Option<usize>,
+    born_old: usize,
+) {
     sample_arena();
     let live = live.saturating_add(super::malloc::malloc_resident_bytes());
-    let mature_live = mature_resident_bytes();
+    let mature_live = mature_resident_bytes().saturating_sub(born_old);
     ACCOUNT.with(|account| {
         let previous = account.0.get();
         let mature_reclaimed = previous.mature_at_full_start.saturating_sub(mature_live);

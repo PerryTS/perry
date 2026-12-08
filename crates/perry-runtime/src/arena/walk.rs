@@ -394,6 +394,35 @@ pub(crate) fn clear_cycle_tams(young_out: bool) {
     let _ = OLD_ARENA.try_with(|arena| unsafe { clear(&*arena.get(), false) });
 }
 
+/// R-BASELINE-MARKED (TRIGFULL1): the bytes at or above TAMS in every block
+/// that is not young: what was bumped into an old block, or turned old as a
+/// whole (an Eden block promoted in place, a retagged young-large extent),
+/// after the open full's snapshot. Read at the full's publish, before
+/// `clear_cycle_tams`. Young blocks hold their TAMS for R-YOUNG-OUT and are
+/// not old bytes.
+pub(crate) fn old_bytes_above_tams() -> usize {
+    sync_inline_arena_state();
+    let mut born = 0usize;
+    let mut walk = |arena: &Arena| {
+        for block in &arena.blocks {
+            if block.data.is_null() || block_is_young(block) {
+                continue;
+            }
+            let tams = unsafe { super::MarkBits::of(block.data as usize).tams() };
+            let top = block.data as usize + block.offset;
+            if tams != 0 && tams < top {
+                born += top - tams;
+            }
+        }
+    };
+    ARENA.with(|arena| unsafe { walk(&*arena.get()) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { walk(&*arena.get()) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { walk(&*arena.get()) });
+    LONGLIVED_ARENA.with(|arena| unsafe { walk(&*arena.get()) });
+    OLD_ARENA.with(|arena| unsafe { walk(&*arena.get()) });
+    born
+}
+
 #[cfg(test)]
 thread_local! {
     /// Sabotage for the R-YOUNG-CLEAN-END fixture: a young-out cycle ends

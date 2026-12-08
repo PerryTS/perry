@@ -692,6 +692,8 @@ impl GcCycleState {
     pub(super) fn new_full(trigger: GcTriggerSnapshot) -> Self {
         crate::snap_funnel!(Gc);
         super::allocation_pacing::begin_full();
+        // R-BASELINE-MARKED: old bit-births are counted from this snapshot on.
+        let _ = super::barrier::take_cycle_old_bit_birth_bytes();
         // Build the lazy stack-map index HERE, not only at the entry points.
         //
         // #9191 made the index lazy and wired the four collection entries by
@@ -1788,10 +1790,8 @@ impl GcCycleState {
         // must publish the LIVE from-space share alongside the total; a
         // following copied minor subtracts that instead of the high-water.
         // Births since the sweep's snapshot are live at completion too.
-        let (born_live, born_large) = self
-            .sweep_birth_window
-            .take()
-            .map_or((0, 0), |window| window.walk_births());
+        let (born_live, born_large, born_old_late) =
+            self.sweep_birth_window.take().map_or((0, 0, 0), |window| window.walk_births());
         let (arena_live_bytes, from_space_live, arena_large_live) = match self.sweep {
             Some(sweep) => (
                 sweep.arena_live_bytes.saturating_add(born_live) as usize,
@@ -1806,11 +1806,17 @@ impl GcCycleState {
         // rather than per-kind because this is the one site both kinds reach.
         super::policy::note_collection_finished_arena_occupancy(self.minor.is_none());
         if self.minor.is_none() {
-            finish_full_old_reclaim_baseline();
+            // R-BASELINE-MARKED (TRIGFULL1): the baseline is what the snapshot
+            // held and the mark kept, not the occupancy at completion. Old
+            // bytes born since the snapshot (above a TAMS, below one with a
+            // bit, after the sweep's snapshot) are growth toward the next band.
+            let born_old = born_old_since_snapshot(born_old_late as usize);
+            finish_full_old_reclaim_baseline(born_old);
             super::allocation_pacing::finish_full(
                 arena_live_bytes.saturating_add(super::policy::external_side_live_bytes()),
                 self.freed_bytes as usize,
                 arena_large_live,
+                born_old,
             );
         }
 
@@ -1828,6 +1834,28 @@ impl GcCycleState {
             trace: self.trace.take(),
         });
     }
+}
+
+/// R-BASELINE-MARKED: old bytes born since the open full's snapshot, read from
+/// the mark state at publish (before the TAMS are dropped): above a TAMS, with
+/// a bit below one (`gc_note_cycle_birth`), and `late` past the sweep's snapshot.
+pub(super) fn born_old_since_snapshot(late: usize) -> usize {
+    let bits = super::barrier::take_cycle_old_bit_birth_bytes();
+    #[cfg(test)]
+    if BASELINE_OCCUPANCY_SABOTAGED.with(std::cell::Cell::get) {
+        return 0;
+    }
+    crate::arena::old_bytes_above_tams()
+        .saturating_add(bits)
+        .saturating_add(late)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the R-BASELINE-MARKED fixture: the baseline is the
+    /// occupancy at completion again.
+    pub(in crate::gc) static BASELINE_OCCUPANCY_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 impl Drop for GcCycleState {

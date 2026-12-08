@@ -644,9 +644,36 @@ fn gc_cycle_birth_to_block_bits(header: *mut GcHeader) {
         let flags = (*header).gc_flags;
         if flags & GC_FLAG_ARENA != 0 {
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
-            let _ = crate::arena::MarkBits::of(header as usize).set(header as usize);
+            if crate::arena::MarkBits::of(header as usize).set(header as usize)
+                && crate::arena::classify_heap_generation(header as usize)
+                    == crate::arena::HeapGeneration::Old
+            {
+                // R-BASELINE-MARKED: an old birth below TAMS (a hole, a
+                // promoted copy, an old or large runtime birth) is marked like
+                // the snapshot's survivors; the full's baseline leaves it out.
+                CYCLE_OLD_BIT_BIRTH_BYTES
+                    .with(|c| c.set(c.get().saturating_add((*header).size as usize)));
+            }
         }
     }
+}
+
+crate::perry_thread_local! {
+    /// R-BASELINE-MARKED (TRIGFULL1): old bytes born below TAMS (taking a mark
+    /// bit) since the open full's snapshot. Reset when a full begins
+    /// (`take_cycle_old_bit_birth_bytes`), read once at its publish.
+    static CYCLE_OLD_BIT_BIRTH_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Add `bytes` of old births that took a mark bit as one run (a copying
+/// minor's promoted copies inside an open full, `copying::OpenFullScan`).
+pub(in crate::gc) fn note_cycle_old_bit_birth_bytes(bytes: usize) {
+    CYCLE_OLD_BIT_BIRTH_BYTES.with(|c| c.set(c.get().saturating_add(bytes)));
+}
+
+/// Read and reset the old bit-birth count (`gc_note_cycle_birth`).
+pub(in crate::gc) fn take_cycle_old_bit_birth_bytes() -> usize {
+    CYCLE_OLD_BIT_BIRTH_BYTES.with(|c| c.replace(0))
 }
 
 /// Is an incremental mark cycle in progress **on this thread**, or is this

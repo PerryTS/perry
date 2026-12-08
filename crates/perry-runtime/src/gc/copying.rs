@@ -835,8 +835,18 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
                 for &(start, end) in &coloured {
                     crate::arena::MarkBits::of(start).clear_range(start, end);
                 }
+                return;
             }
-            let _ = coloured;
+            // R-BASELINE-MARKED: the copies below their block's TAMS took a
+            // mark bit like any old birth in the cycle; the full's baseline
+            // leaves them out (those above TAMS count in
+            // `arena::old_bytes_above_tams`).
+            let mut below_tams = 0usize;
+            for &(start, end) in &coloured {
+                let tams = crate::arena::MarkBits::of(start).tams();
+                below_tams += if tams == 0 { end } else { tams.clamp(start, end) } - start;
+            }
+            super::barrier::note_cycle_old_bit_birth_bytes(below_tams);
         }
     }
 }
