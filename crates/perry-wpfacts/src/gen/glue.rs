@@ -83,6 +83,22 @@ impl<'a> Gen<'a> {
             for n in [o, kn, get, set] {
                 self.m.cons(n, c);
             }
+            // Rule U8-OWN: DefinePropertyOrThrow (20.1.2.4) makes an own key
+            // `kn` of `o` whose Get returns the descriptor's value, or what
+            // its getter returns (10.1.8.1 step 7). A copy reads enumerable
+            // keys only (7.3.25, 20.1.2.1, 20.1.2.3.1): a define with
+            // `enumerable: false` records none.
+            if !(hidden && !accessor) && crate::builtins::object_statics::u8own_rule() {
+                let val = match accessor {
+                    false => v,
+                    true => {
+                        let ret = self.tmp("define-getter-ret");
+                        self.m.getter_ret(get, o, ret);
+                        ret
+                    }
+                };
+                self.m.cons(o, Cons::OwnComputedKey { key: kn, val });
+            }
             return;
         }
         match &key {
