@@ -884,30 +884,37 @@ pub extern "C" fn js_aggregateerror_new(
 
 const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
 
-/// #2836: extract the ES2022 `cause` option from a runtime options *value*
-/// and apply it to an already-allocated error. Node sets `.cause` whenever
-/// the options argument is an object that has a `cause` property (own or
-/// inherited); the value can be anything, including `undefined`. Perry reads
-/// the property via the generic dynamic index getter so it works for plain
-/// object literals AND options held in a variable / produced dynamically.
-///
-/// Non-object option values (`undefined`, a number, a string, …) leave the
-/// cause untouched — matching Node, which simply ignores them.
+/// #2836: ECMA-262 InstallErrorCause for an already-allocated error. When
+/// `options` is an object, HasProperty(options, "cause") runs first and
+/// Get runs only when it is true; a present cause is installed whatever its
+/// value, `undefined` and inherited ones included. HasProperty and Get are
+/// separate observable operations (a Proxy's `has` and `get` traps), so
+/// `cause` is never read from an options object that does not have it.
+/// Non-object option values leave the error without a cause.
 unsafe fn apply_cause_from_options(error: *mut ErrorHeader, options: f64) {
-    let opts = crate::value::JSValue::from_bits(options.to_bits());
-    if !opts.is_pointer() {
+    if !crate::object::value_is_object_like(options) {
         return;
     }
-    // Only honor a real `cause` slot. `js_dyn_index_get` returns
-    // TAG_UNDEFINED both for "no such key" and for `{ cause: undefined }`;
-    // either way Node would store `undefined`, but storing undefined is the
-    // already-initialized default, so a missing key is a harmless no-op.
-    let key = js_string_from_bytes(b"cause".as_ptr(), 5);
-    let key_f64 = crate::value::js_nanbox_string(key as i64);
-    let cause = crate::value::js_dyn_index_get(options, key_f64);
-    if cause.to_bits() != TAG_UNDEFINED_BITS {
-        error_set_cause(error, cause);
+    // The traps and the key allocation can collect: root the error and the
+    // options across them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let error_h = scope.root_raw_mut_ptr(error);
+    let options_h = scope.root_nanbox_f64(options);
+    let key_h = scope
+        .root_nanbox_f64(crate::value::js_nanbox_string(
+            js_string_from_bytes(b"cause".as_ptr(), 5) as i64,
+        ));
+    if crate::proxy::js_reflect_has(options_h.get_nanbox_f64(), key_h.get_nanbox_f64()).to_bits()
+        != crate::value::TAG_TRUE
+    {
+        return;
     }
+    let cause = crate::proxy::js_reflect_get(
+        options_h.get_nanbox_f64(),
+        key_h.get_nanbox_f64(),
+        options_h.get_nanbox_f64(),
+    );
+    error_h.with_mut_ptr(|error| error_set_cause(error, cause));
 }
 
 /// #5127: apply the ES2022 `cause` option to a user `Error` *subclass*
@@ -1183,7 +1190,9 @@ pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) 
     crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
     if key == "stack" {
         crate::gc::runtime_store_gc_heap_word_slot(
-            error as usize, std::ptr::addr_of_mut!((*error).frames) as usize, 0,
+            error as usize,
+            std::ptr::addr_of_mut!((*error).frames) as usize,
+            0,
         );
     }
 }
@@ -2001,7 +2010,9 @@ pub(crate) use stack_frames::{
 mod subclass_stack;
 pub use subclass_stack::js_error_subclass_capture_stack;
 #[cfg(feature = "native-host-objects")]
-pub(crate) use {capture_stack::is_stack_accessor_closure, subclass_stack::is_subclass_stack_accessor_closure};
+pub(crate) use {
+    capture_stack::is_stack_accessor_closure, subclass_stack::is_subclass_stack_accessor_closure,
+};
 
 #[cfg(test)]
 #[path = "error_tostring_tests.rs"]

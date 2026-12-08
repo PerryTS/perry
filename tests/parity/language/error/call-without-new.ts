@@ -22,3 +22,28 @@ for (const C of ctors) {
   console.log(C.name, e instanceof C, e.message, e.cause, "cause" in C("x"), C.length);
 }
 console.log(Error("plain", { cause: 0 }).cause, TypeError("t", {}).hasOwnProperty("cause"));
+
+// InstallErrorCause runs HasProperty before Get: an options object that does
+// not have `cause` is never read, and one that has it installs it, even undefined.
+const trace: string[] = [];
+const noCause = new Proxy({}, {
+  has(_t, k) { trace.push("has " + String(k)); return false; },
+  get(_t, k) { trace.push("get " + String(k)); throw new Error("get must not run"); },
+});
+for (const C of ctors) {
+  trace.length = 0;
+  const called = C("p", noCause);
+  const constructed = new C("p", noCause);
+  console.log(C.name, "cause" in called, "cause" in constructed, trace.join(","));
+}
+trace.length = 0;
+console.log("cause" in AE([], "p", noCause), trace.join(","));
+const undefCause = TypeError("u", { cause: undefined });
+const own = (e: any) => Object.prototype.hasOwnProperty.call(e, "cause");
+console.log(own(undefCause), undefCause.cause, own(new RangeError("u", { cause: undefined })));
+// `in` is HasProperty: an own `cause` holding undefined is present (#16247).
+const newUndef = new TypeError("u", { cause: undefined });
+const aggUndef = new AggregateError([], "m", { cause: undefined });
+console.log("cause" in undefCause, "cause" in newUndef, "cause" in aggUndef, Reflect.has(newUndef, "cause"));
+console.log("cause" in new TypeError("u", { cause: 1 }), "cause" in new TypeError("u"), "cause" in new TypeError("u", {}));
+console.log("errors" in aggUndef, "message" in newUndef, "message" in new TypeError(), "stack" in newUndef);

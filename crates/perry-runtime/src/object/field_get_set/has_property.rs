@@ -646,7 +646,15 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
             return nanbox_true;
         }
         let builtin_own = match kind {
-            ExoticKind::Error => matches!(name, "message" | "stack"),
+            // The cell's flags say which builtin slots are own: an own
+            // `cause` (or `errors`) holding `undefined` is still present
+            // (HasProperty checks the key, not the value; #16247).
+            ExoticKind::Error => unsafe {
+                crate::error::js_error_has_builtin_own_property(
+                    obj_addr as *mut crate::error::ErrorHeader,
+                    name,
+                )
+            },
             // Temporal built-in fields (year/month/calendar/…) are prototype
             // getters, not own data properties (like Date). Promise's
             // then/catch/finally are prototype methods, not own props.
