@@ -212,6 +212,58 @@ impl ArenaSweepObjectsState {
         }
     }
 
+    /// R-YOUNG-OUT (TRIGFULL1): never enter a young block of this sweep's
+    /// snapshot (generation `Nursery`: Eden, survivor spaces, young-large
+    /// extents). Its objects read live to the whole budgeted full (TAMS at the
+    /// block's start) and the copying minor judges them, so the walk would free
+    /// nothing in it. The block counts as live for the cleanup, and its bump
+    /// bytes enter the live census exactly as the walk would have counted them.
+    /// A budgeted full never takes `skip_dead_blocks` (synchronous fulls only),
+    /// so this is the cursor's only skip set.
+    pub(super) fn skip_young_blocks(&mut self) {
+        debug_assert!(!self.full_dead_owners_pruned);
+        let mut skip = vec![false; self.block_snapshots.len()];
+        let mut any = false;
+        for (block_idx, snapshot) in self.block_snapshots.iter().enumerate() {
+            if snapshot.data == 0
+                || crate::arena::classify_heap_generation(snapshot.data)
+                    != crate::arena::HeapGeneration::Nursery
+            {
+                continue;
+            }
+            skip[block_idx] = true;
+            any = true;
+            if let Some(slot) = self.block_has_live.get_mut(block_idx) {
+                *slot = true;
+            }
+            let bytes = snapshot.offset as u64;
+            if bytes == 0 {
+                continue;
+            }
+            self.arena_live_bytes = self.arena_live_bytes.saturating_add(bytes);
+            if snapshot.large_storage {
+                if bytes >= super::LARGE_LIVE_MIN_BYTES {
+                    self.arena_large_live_bytes += bytes;
+                }
+                continue;
+            }
+            if block_idx < self.resettable_general_n {
+                self.eden_live_bytes = self.eden_live_bytes.saturating_add(bytes);
+            }
+            if crate::arena::block_in_copying_from_space(
+                block_idx,
+                self.resettable_general_n,
+                &self.active_survivor_blocks,
+            ) {
+                self.arena_live_from_space_bytes =
+                    self.arena_live_from_space_bytes.saturating_add(bytes);
+            }
+        }
+        if any {
+            self.cursor.set_skip_blocks(skip);
+        }
+    }
+
     /// #7437: rebuild the old-gen hole free list once the object walk
     /// completes — block liveness is final at that point, and the block
     /// cleanup that follows only touches blocks with NO live object, which

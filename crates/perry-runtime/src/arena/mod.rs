@@ -156,9 +156,14 @@ pub(crate) use walk::{
     arena_block_snapshots, arena_telemetry_snapshot, clear_cycle_tams, for_each_header_born_after,
     for_each_young_region_header, general_block_in_recent_window, general_block_sizes,
     nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes, young_allocation_census,
+    young_out_of_cycle,
     ArenaBlockSnapshot, ArenaObjectCursor, ArenaObjectCursorBuilder, ArenaTelemetrySnapshot,
     ArenaWalkOrder,
 };
+#[cfg(test)]
+pub(crate) use walk::{young_judged_for_tests, YOUNG_CLEAN_END_SABOTAGED};
+#[cfg(test)]
+pub(crate) use allocators::YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED;
 #[cfg(test)]
 pub(crate) use walk::{old_arena_block_for_test, old_arena_note_listed_hole_for_test};
 
