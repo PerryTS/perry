@@ -61,6 +61,17 @@ pub(crate) fn gc_budgeted_cycle_active() -> bool {
     GC_BUDGETED_CYCLE_ACTIVE.with(TriggerInput::get)
 }
 
+/// Whether the open budgeted cycle is a full (it pays old reclaim). Read only
+/// at a burst boundary, never on an allocation path.
+pub(in crate::gc) fn gc_budgeted_full_cycle_active() -> bool {
+    gc_budgeted_cycle_active()
+        && GC_BUDGETED_CYCLE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|cycle| matches!(cycle.collection_kind, GcCollectionKind::Full))
+        })
+}
+
 /// GCCONC slice 3 P4: the most an automatic slice grows to (64 assist slices).
 pub(super) const GC_AUTOMATIC_WORK_UNITS_CEILING: usize = GC_MUTATOR_ASSIST_WORK_UNITS << 6;
 
@@ -520,6 +531,62 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
     GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(true));
     super::instruments::note_incremental_cycle_start();
     true
+}
+
+/// IDLEFULL1, rule R-PARK-OWED: at the park, open the pacer's own budgeted
+/// full (OldGenBytes, rebaselined as an old reclaim) when old reclaim is owed
+/// now (the pending flag, a byte-pacing arm, the growth band) or would be owed
+/// by the next activity period if it adds what the last one did
+/// (`allocation_pacing::owed_at_park`). The idle hook then drives it in
+/// wake-checked slices, so the full that pays a dropped burst runs while the
+/// program sleeps instead of synchronously inside its next burst. The park is
+/// the outermost boundary: the cycle begins inside a `BurstBoundaryGuard`, so
+/// it pays the whole burst it finds dead. Returns the reason, when it opened.
+pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
+    if gc_budgeted_cycle_active()
+        || gc_budgeted_start_blocked()
+        || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
+        || super::schedule::budgeted_old_reclaim_forced()
+    {
+        return None;
+    }
+    // Asked at every park: it also records the park as the start of the next
+    // activity period.
+    let arm = super::allocation_pacing::owed_at_park();
+    let why = if GC_OLD_RECLAIM_PENDING.with(TriggerInput::get) {
+        "pending"
+    } else if let Some(arm) = arm {
+        arm
+    } else if old_reclaim_pressure_due(
+        old_gen_reclaimable_pressure_bytes()
+            .saturating_add(external_side_old_reclaim_pressure_bytes()),
+        GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get()),
+    ) {
+        "growth_band"
+    } else {
+        return None;
+    };
+    let _guard = BudgetedGcStepGuard::enter()?;
+    let _boundary = super::allocation_pacing::BurstBoundaryGuard::enter();
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+    GC_TRIGGER_BUMPED.with(|c| c.set(false));
+    super::diagnostic_hooks::note_reclaim_reason(why);
+    let cycle = gc_start_budgeted_full_cycle(
+        GcTriggerKind::OldGenBytes,
+        BudgetedGcRebaseline::OldReclaim,
+        GcProgressKind::NormalIncremental,
+    );
+    super::diagnostic_hooks::site_budgeted_started(
+        cycle.trigger_kind,
+        cycle.collection_kind,
+        GcProgressKind::NormalIncremental,
+    );
+    GC_BUDGETED_CYCLE.with(|slot| {
+        *slot.borrow_mut() = Some(cycle);
+    });
+    GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(true));
+    super::instruments::note_incremental_cycle_start();
+    Some(why)
 }
 
 /// One time slice of the active budgeted cycle for the idle-time reclaim:
