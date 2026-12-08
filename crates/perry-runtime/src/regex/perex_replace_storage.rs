@@ -280,7 +280,6 @@ impl NativeArgs {
         unsafe {
             *self.slots[index].get() = value;
         }
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     }
 
     pub(super) fn cells(&self) -> &[std::cell::UnsafeCell<f64>] {

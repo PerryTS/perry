@@ -807,7 +807,6 @@ pub(crate) fn class_object_value_root_store(class_id: u32, obj_ptr: *mut ObjectH
         }
         guard.as_mut().unwrap().insert(class_id, bits);
     });
-    crate::gc::runtime_write_barrier_root_raw_ptr(obj_ptr);
 }
 
 /// Has a class object of template `class_id` been created? The answer is the
@@ -842,11 +841,10 @@ pub(crate) fn class_object_value_for_cid(class_id: u32) -> Option<f64> {
 /// pointer
 ///
 /// This function holds `proto_ptr` as a bare pointer and re-uses it AFTER the
-/// registry insert, for `class_prototype_object_addr_index_rekey` and for
-/// `runtime_write_barrier_root_raw_ptr`. Anything inserted here that can
-/// allocate — a mark, a hook, a counter that ensures a side record — can
-/// trigger a collection that MOVES the object, and both of those later uses
-/// then run on a stale address.
+/// registry insert, for `class_prototype_object_addr_index_rekey`. Anything
+/// inserted here that can allocate — a mark, a hook, a counter that ensures a
+/// side record — can trigger a collection that MOVES the object, and that
+/// later use then runs on a stale address.
 ///
 /// #10842 learned this by adding one line: marking the registered prototype
 /// with `proto_validity::mark_object_as_prototype`, which calls
@@ -877,7 +875,6 @@ pub(crate) fn class_prototype_object_root_store(class_id: u32, proto_ptr: *mut O
         retire_displaced_decl_prototype(old as *mut ObjectHeader);
     }
     class_prototype_object_addr_index_rekey(old.unwrap_or(0), proto_ptr as usize);
-    crate::gc::runtime_write_barrier_root_raw_ptr(proto_ptr);
     // The effective holder is the CLASS identity's word. A declared
     // holder has precedence over the synthetic input, as on ordinary Get.
     if class_decl_prototype_object(class_id).is_null()
@@ -1014,7 +1011,6 @@ pub(crate) fn class_parent_closure_root_store(class_id: u32, closure_addr: usize
         }
         guard.as_mut().unwrap().insert(class_id, closure_addr);
     });
-    crate::gc::runtime_write_barrier_root_raw_ptr(closure_addr as *const u8);
 }
 
 /// Look up the parent-closure address recorded for a child class_id, if any.

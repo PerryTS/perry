@@ -210,6 +210,7 @@ pub(crate) fn register_this_to_handle_alias(this_arg: f64, result: f64, composit
         if word != 0 && !is_alias_word(word) {
             return false;
         }
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
         (*meta).native_state = alias;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

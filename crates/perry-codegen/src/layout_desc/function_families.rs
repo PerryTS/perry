@@ -700,6 +700,7 @@ pub(crate) fn run_arm(
     ctx.fn_ctor_run = Some(FamilyRun {
         ok: ok.clone(),
         last_pos: pos,
+        from_birth: false,
     });
     Some(RunArm {
         ok,
@@ -710,6 +711,7 @@ pub(crate) fn run_arm(
             crate::target_layout::HeaderForm::Meta,
             pos,
         )),
+        from_birth: false,
     })
 }
 

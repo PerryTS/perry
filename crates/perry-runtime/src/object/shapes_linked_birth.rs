@@ -103,6 +103,7 @@ pub(crate) unsafe fn stamp_linked_final_shape_requested(
     };
     if !crate::meta_read!(crate::meta_obj_from_kind!(obj as *mut _, proto_id)).is_null() {
         let meta = crate::meta_read!(crate::meta_obj_from_kind!(obj as *mut _, proto_id));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
         (*meta).prototype = proto_bits;
         // GC_STORE_AUDIT(BARRIERED): the meta may have promoted while the
         // holder was marked. Its prototype slot must be rewritten by minors.

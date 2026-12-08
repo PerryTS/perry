@@ -46,8 +46,6 @@ pub(super) fn cannot_run_js(gc: &crate::gc_call_effects::GcEffects, callee: &str
                 | "js_slot_store_obligations"
                 | "js_write_barrier_birth_slots"
                 | "js_write_barrier_slot"
-                | "js_write_barrier_root_nanbox"
-                | "js_write_barrier_root_heap_word"
                 | "js_string_addref_if_heap_string"
                 | "js_region_loop_prime"
                 | "js_recv_route_note"

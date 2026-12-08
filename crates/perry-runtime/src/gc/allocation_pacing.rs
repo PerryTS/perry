@@ -260,7 +260,7 @@ pub(crate) fn burst_boundary() -> bool {
     let mut arm = arm;
     if super::policy::gc_budgeted_cycle_active() && !super::schedule::budgeted_old_reclaim_forced()
     {
-        super::policy::gc_drain_active_budgeted_cycle();
+        super::policy::gc_drain_active_budgeted_cycle("old_reclaim");
         match due_arm(pressure, true) {
             Some(again) => arm = again,
             None => return false,
@@ -492,7 +492,7 @@ mod tests {
 pub(crate) fn finish_cycle_before_large_birth() {
     if super::policy::gc_budgeted_cycle_active() && !super::schedule::budgeted_old_reclaim_forced()
     {
-        super::policy::gc_drain_active_budgeted_cycle();
+        super::policy::gc_drain_active_budgeted_cycle("large_birth");
     }
 }
 

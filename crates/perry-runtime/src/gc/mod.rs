@@ -365,7 +365,12 @@ pub(super) fn gc_collect_minor_with_trigger(trigger: GcTriggerSnapshot) -> GcCol
     roots::ensure_stack_maps_built();
     diagnostic_hooks::before_collection();
 
-    gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Allowed, CopyingFastPath::Allowed)
+    gc_collect_minor_with_trigger_inner(
+        trigger,
+        FullEscalation::Allowed,
+        CopyingFastPath::Allowed,
+        FallbackMoves::Allowed,
+    )
 }
 
 /// May the copying nursery fast path consume this minor?
@@ -381,6 +386,20 @@ pub(super) enum CopyingFastPath {
     Skipped,
 }
 
+/// May the non-copying fallback of this minor move objects (old-page defrag,
+/// tenured-nursery evacuation and the heap rewrite they need)?
+///
+/// `LowPause` exists for one caller: the minor that opens a budgeted full
+/// cycle (GCCONC slice 3, `policy/budgeted.rs`). It is a pause inside a
+/// low-pause cycle, so its fallback takes the low-pause veto
+/// (`evacuation_veto(true)`): it collects and promotes in place and moves
+/// nothing. The copying fast path, which empties Eden, is unchanged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FallbackMoves {
+    Allowed,
+    LowPause,
+}
+
 /// The synchronous moving minor the idle compaction runs: old-page defrag
 /// armed, the copying fast path declined so the selection has a consumer, and
 /// no escalation to a full mark-sweep (which moves nothing, so it would hand
@@ -392,7 +411,12 @@ pub(super) fn gc_collect_compacting_minor(trigger: GcTriggerSnapshot) -> GcColle
     roots::ensure_stack_maps_built();
     diagnostic_hooks::before_collection();
     let _armed = oldgen_defrag::IdleCompactDefragArm::new();
-    gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused, CopyingFastPath::Skipped)
+    gc_collect_minor_with_trigger_inner(
+        trigger,
+        FullEscalation::Refused,
+        CopyingFastPath::Skipped,
+        FallbackMoves::Allowed,
+    )
 }
 
 /// May this minor be escalated to a full mark-sweep by the two THROUGHPUT
@@ -428,18 +452,24 @@ pub(super) fn gc_collect_forced_evacuating_minor(trigger: GcTriggerSnapshot) -> 
     roots::ensure_stack_maps_built();
     diagnostic_hooks::before_collection();
 
-    gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused, CopyingFastPath::Allowed)
+    gc_collect_minor_with_trigger_inner(
+        trigger,
+        FullEscalation::Refused,
+        CopyingFastPath::Allowed,
+        FallbackMoves::Allowed,
+    )
 }
 
 fn gc_collect_minor_with_trigger_inner(
     trigger: GcTriggerSnapshot,
     escalation: FullEscalation,
     copying: CopyingFastPath,
+    moves: FallbackMoves,
 ) -> GcCollectOutcome {
     if let Some(run) = diagnostic_hooks::MINOR_COLLECTION.get() {
-        run(trigger, escalation, copying)
+        run(trigger, escalation, copying, moves)
     } else {
-        gc_collect_minor_with_diagnostics::<false>(trigger, escalation, copying)
+        gc_collect_minor_with_diagnostics::<false>(trigger, escalation, copying, moves)
     }
 }
 
@@ -447,6 +477,7 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     trigger: GcTriggerSnapshot,
     escalation: FullEscalation,
     copying: CopyingFastPath,
+    moves: FallbackMoves,
 ) -> GcCollectOutcome {
     crate::snap_funnel!(Gc);
     // PERRY_GC_SAFEPOINT_ONLY: held for the whole collection so every
@@ -454,7 +485,7 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // evacuation pinning, verifier) sees the same healed answer.
     let _allocation_guard = allocation_pacing::CollectorStepGuard::enter();
     let _contract_heal = policy::contract_scan_heal_guard();
-    gc_drain_active_budgeted_cycle();
+    gc_drain_active_budgeted_cycle("minor");
     // Barriers-off ⇒ the remembered set is not being maintained, and a
     // minor's black-leafed old parents would hide live children. Route
     // every caller (direct arm, moving-safepoint arm, public FFI) to the
@@ -526,10 +557,11 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     crate::arena::old_pages_begin_gc_cycle();
     let previous_pause_us = gc_last_pause_us();
     // Not budgeted, so the low-pause veto does not apply here (#7611 deleted
-    // the env veto that used to sit in this slot); an imprecise point still
-    // vetoes every move. The allowance is recorded in the cycle trace and read
-    // back by the evacuation-policy tests.
-    let move_veto = evacuation_veto(false);
+    // the env veto that used to sit in this slot), except for the minor that
+    // opens a budgeted cycle (`FallbackMoves::LowPause`); an imprecise point
+    // still vetoes every move. The allowance is recorded in the cycle trace
+    // and read back by the evacuation-policy tests.
+    let move_veto = evacuation_veto(moves == FallbackMoves::LowPause);
     let evacuation_policy_allowed = move_veto.is_none();
     let force_evacuation = evacuation_policy_allowed && gc_force_evacuate_enabled();
     // MARK_SEEDS persists across GC cycles. Clear before any try_mark
@@ -951,7 +983,7 @@ fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcColl
     // already-Scan and no-ops.
     let _allocation_guard = allocation_pacing::CollectorStepGuard::enter();
     let _contract_heal = policy::contract_scan_heal_guard();
-    gc_drain_active_budgeted_cycle();
+    gc_drain_active_budgeted_cycle("full");
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     diagnostic_hooks::site_full_started(diagnostic_hooks::site_take_full_site(), trigger.kind);
     let outcome = GcCycleState::new_full(trigger).run_to_completion();
@@ -1688,7 +1720,12 @@ fn emit_gc_time_share_diag() {
 /// units, so a budget is only as good as the largest single unit. These are the
 /// measured maxima plus the liveness counters for the sliced weak path:
 ///
-/// * `step_max_us` — longest single budgeted step.
+/// * `step_max_us` / `step_max_phase` — longest single sliced budgeted step
+///   and the phase it began in (`GcCyclePhase::ffi_code`).
+/// * `drain_step_max_us` / `drain_step_max_phase` — longest unbounded step: a
+///   phase finished in one go because a synchronous collection (the next
+///   minor included) drains the open cycle first.
+/// * `start_minor_max_us` — longest minor that opened a budgeted full.
 /// * `final_remark_max_us` / `final_remarks` — the deliberately ATOMIC phase,
 ///   reported separately so a heap-sized pause cannot hide inside the general
 ///   maximum.
@@ -1706,10 +1743,17 @@ fn emit_gc_time_share_diag() {
 ///   one registry exhausted its restart budget.
 fn emit_step_bounds_diag() {
     eprintln!(
-        "[gc-step-bounds] step_max_us={} final_remark_max_us={} final_remarks={} \
+        "[gc-step-bounds] step_max_us={} step_max_phase={} drain_step_max_us={} \
+         drain_step_max_phase={} start_minor_max_us={} snapshot_max_us={} \
+         final_remark_max_us={} final_remarks={} \
          weak_records={} weak_max_records_per_step={} weak_steps_sliced={} \
          weak_registry_restarts={} weak_registry_atomic_finishes={}",
         instruments::step_max_us(),
+        instruments::step_max_phase(),
+        instruments::drain_step_max_us(),
+        instruments::drain_step_max_phase(),
+        instruments::start_minor_max_us(),
+        instruments::snapshot_max_us(),
         instruments::final_remark_max_us(),
         instruments::final_remark_count(),
         instruments::weak_records_scanned(),

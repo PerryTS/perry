@@ -167,7 +167,7 @@ fn hole_birth_during_marking_survives(sabotage: bool) -> bool {
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     state.step(GcWorkBudget::bounded(1));
-    assert_eq!(state.phase(), GcCyclePhase::RootScan);
+    assert_eq!(state.phase(), GcCyclePhase::MarkPropagation);
     if sabotage {
         crate::arena::mark_sabotage::arm(1);
     }

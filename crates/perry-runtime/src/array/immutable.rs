@@ -500,6 +500,8 @@ pub extern "C" fn js_array_copy_within(
             return arr;
         }
 
+        // GCCONC slice 3 (SATB): the destination run's words are overwritten.
+        crate::gc::satb_log_range(elements.add(t as usize) as *const u64, count as usize);
         // Use memmove semantics (handles overlapping regions)
         // GC_STORE_AUDIT(BARRIERED): copyWithin mutates array slots and rebuilds layout/barriers below.
         std::ptr::copy(

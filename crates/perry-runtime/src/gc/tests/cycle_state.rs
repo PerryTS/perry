@@ -36,6 +36,13 @@ fn run_cycle_in_single_unit_steps(state: &mut GcCycleState) -> Vec<GcCyclePhase>
     );
 }
 
+/// GCCONC slice 3: the pointer set and the root scan are one pause, so the
+/// first bounded step ends in MarkPropagation.
+fn run_snapshot_step(state: &mut GcCycleState) {
+    state.step(GcWorkBudget::bounded(1));
+    assert_eq!(state.phase(), GcCyclePhase::MarkPropagation, "the snapshot is one pause");
+}
+
 fn run_cycle_until_phase(state: &mut GcCycleState, target: GcCyclePhase) {
     for _ in 0..100_000 {
         if state.phase() == target {
@@ -130,9 +137,9 @@ fn full_cycle_state_steps_through_resumable_phases() {
     let outcome = state.take_outcome().expect("cycle should complete");
     let trace = outcome.trace.expect("test requested GC trace capture");
 
+    // GCCONC slice 3: the snapshot (pointer set + root scan) is one atomic
+    // step, so no step leaves the cycle in BuildValidPointerSet or RootScan.
     for phase in [
-        GcCyclePhase::BuildValidPointerSet,
-        GcCyclePhase::RootScan,
         GcCyclePhase::MarkPropagation,
         GcCyclePhase::BlockPersistence,
         GcCyclePhase::AtomicFinalize,
@@ -146,7 +153,7 @@ fn full_cycle_state_steps_through_resumable_phases() {
 }
 
 #[test]
-fn root_scan_slices_many_mutable_roots_with_tiny_budget() {
+fn the_snapshot_pause_scans_many_mutable_roots_under_a_tiny_budget() {
     let roots = 32_u32;
     let _guard = CopyingNurseryTestGuard::new(roots);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -162,7 +169,7 @@ fn root_scan_slices_many_mutable_roots_with_tiny_budget() {
     }
 
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
+    run_snapshot_step(&mut state);
 
     let mut root_steps = 0usize;
     while state.phase() == GcCyclePhase::RootScan {
@@ -170,22 +177,14 @@ fn root_scan_slices_many_mutable_roots_with_tiny_budget() {
         root_steps += 1;
         assert!(root_steps < 10_000, "root scan did not finish");
     }
-    assert!(
-        root_steps > roots as usize,
-        "bounded root scan should require multiple root_scan steps"
-    );
+    assert_eq!(root_steps, 0, "the snapshot pause scans every root, whatever the budget");
 
     run_cycle_in_single_unit_steps(&mut state);
     let outcome = state.take_outcome().expect("cycle should complete");
     let trace = outcome.trace.expect("test requested GC trace capture");
-    let traced_root_steps = trace
-        .pause_steps
-        .iter()
-        .filter(|step| step.phase_before == GcCyclePhase::RootScan)
-        .count();
     assert!(
-        traced_root_steps >= root_steps,
-        "trace should retain repeated root_scan pause steps"
+        trace.pause_steps.iter().any(|step| step.phase_before == GcCyclePhase::RootScan),
+        "the trace keeps the root scan's slice of the snapshot pause"
     );
     let live_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
     unsafe {
@@ -193,207 +192,9 @@ fn root_scan_slices_many_mutable_roots_with_tiny_budget() {
     }
 }
 
-#[test]
-fn root_scan_slices_many_registered_promise_roots_with_tiny_budget() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    gc_register_budgeted_mutable_root_scanner_with_source(
-        promise_mutable_root_scanner,
-        crate::promise::scan_promise_roots_mut_step,
-        crate::promise::new_promise_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
 
-    const ROOTS: usize = 32;
-    let children = (0..ROOTS).map(|_| young_leaf()).collect::<Vec<_>>();
-    let values = children
-        .iter()
-        .map(|&child| f64::from_bits(string_bits(child)))
-        .collect::<Vec<_>>();
-    crate::promise::test_seed_many_promise_task_roots(&values);
 
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
 
-    let mut root_steps = 0usize;
-    while state.phase() == GcCyclePhase::RootScan {
-        state.step(GcWorkBudget::bounded(1));
-        root_steps += 1;
-        assert!(root_steps < 10_000, "root scan did not finish");
-    }
-    assert!(
-        root_steps > ROOTS,
-        "promise task roots should require multiple tiny root_scan steps"
-    );
-    for &child in &children {
-        let header = unsafe { header_from_user_ptr(child as *const u8) };
-        unsafe {
-            assert_ne!(
-                u8::from(crate::gc::mark_state::is_marked(header)),
-                0,
-                "promise task value should be marked by the sliced scanner"
-            );
-        }
-    }
-}
-
-#[test]
-fn root_scan_slices_many_registered_timer_roots_with_tiny_budget() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    gc_register_budgeted_mutable_root_scanner_with_source(
-        timer_mutable_root_scanner,
-        crate::timer::scan_timer_roots_mut_step,
-        crate::timer::new_timer_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-
-    const ROOTS: usize = 32;
-    let children = (0..ROOTS).map(|_| young_leaf()).collect::<Vec<_>>();
-    let values = children
-        .iter()
-        .map(|&child| f64::from_bits(string_bits(child)))
-        .collect::<Vec<_>>();
-    crate::timer::test_seed_many_timeout_roots(&values);
-
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
-
-    let mut root_steps = 0usize;
-    while state.phase() == GcCyclePhase::RootScan {
-        state.step(GcWorkBudget::bounded(1));
-        root_steps += 1;
-        assert!(root_steps < 10_000, "root scan did not finish");
-    }
-    assert!(
-        root_steps > ROOTS,
-        "timeout roots should require multiple tiny root_scan steps"
-    );
-    for &child in &children {
-        let header = unsafe { header_from_user_ptr(child as *const u8) };
-        unsafe {
-            assert_ne!(
-                u8::from(crate::gc::mark_state::is_marked(header)),
-                0,
-                "timer value should be marked by the sliced scanner"
-            );
-        }
-    }
-}
-
-#[test]
-fn root_scan_slices_many_registered_class_side_table_roots_with_tiny_budget() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    crate::object::test_clear_class_side_table_roots();
-    gc_register_budgeted_mutable_root_scanner_with_source(
-        crate::object::scan_class_side_table_roots_mut,
-        crate::object::scan_class_side_table_roots_mut_step,
-        crate::object::new_class_side_table_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-
-    const ROOTS: usize = 32;
-    let children = (0..ROOTS).map(|_| young_leaf()).collect::<Vec<_>>();
-    for (idx, &child) in children.iter().enumerate() {
-        crate::object::test_seed_class_prototype_object_root(0x5300 + idx as u32, child);
-    }
-    let prototype_object = crate::object::js_object_alloc(0, 0) as usize;
-    let parent_closure = alloc_tracked_test_closure() as usize;
-    crate::object::test_seed_class_prototype_object_root(0x53f0, prototype_object);
-    crate::object::test_seed_class_parent_closure_root(0x53f1, parent_closure);
-
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
-
-    let mut root_steps = 0usize;
-    while state.phase() == GcCyclePhase::RootScan {
-        state.step(GcWorkBudget::bounded(1));
-        root_steps += 1;
-        assert!(root_steps < 10_000, "root scan did not finish");
-    }
-    assert!(
-        root_steps > ROOTS,
-        "class side-table roots should require multiple tiny root_scan steps"
-    );
-    for &child in &children {
-        let header = unsafe { header_from_user_ptr(child as *const u8) };
-        unsafe {
-            assert_ne!(
-                u8::from(crate::gc::mark_state::is_marked(header)),
-                0,
-                "class side-table value should be marked by the sliced scanner"
-            );
-        }
-    }
-    assert_marked_user_ptr(
-        prototype_object,
-        "prototype-object side-table value in sliced scanner",
-    );
-    assert_marked_user_ptr(
-        parent_closure,
-        "parent-closure side-table value in sliced scanner",
-    );
-    crate::object::test_clear_class_side_table_roots();
-}
-
-#[test]
-fn root_scan_slices_many_registered_tui_state_roots_with_tiny_budget() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    crate::tui::state::test_reset_state_slots();
-    gc_register_budgeted_mutable_root_scanner_with_source(
-        crate::tui::state::scan_state_slot_roots_mut,
-        crate::tui::state::scan_state_slot_roots_mut_step,
-        crate::tui::state::new_state_slot_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-
-    const ROOTS: usize = 32;
-    let children = (0..ROOTS).map(|_| young_leaf()).collect::<Vec<_>>();
-    for &child in &children {
-        crate::tui::state::js_perry_tui_state_alloc(f64::from_bits(string_bits(child)));
-    }
-
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
-    state.set_progress_kind(GcProgressKind::NormalIncremental);
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
-
-    let mut root_steps = 0usize;
-    while state.phase() == GcCyclePhase::RootScan {
-        state.step(GcWorkBudget::bounded(1));
-        root_steps += 1;
-        assert!(root_steps < 10_000, "root scan did not finish");
-    }
-    assert!(
-        root_steps > ROOTS,
-        "tui state roots should require multiple tiny root_scan steps"
-    );
-    for &child in &children {
-        let header = unsafe { header_from_user_ptr(child as *const u8) };
-        unsafe {
-            assert_ne!(
-                u8::from(crate::gc::mark_state::is_marked(header)),
-                0,
-                "tui state value should be marked by the sliced scanner"
-            );
-        }
-    }
-
-    run_cycle_in_single_unit_steps(&mut state);
-    let outcome = state.take_outcome().expect("cycle should complete");
-    let trace = outcome.trace.expect("test requested GC trace capture");
-    assert!(
-        trace
-            .pause_steps
-            .iter()
-            .filter(|step| step.phase_before == GcCyclePhase::RootScan)
-            .count()
-            >= root_steps,
-        "trace should report repeated root_scan pause steps"
-    );
-    crate::tui::state::test_reset_state_slots();
-}
 
 #[test]
 fn normal_incremental_root_scan_runs_synchronous_only_scanner_inline() {
@@ -407,7 +208,7 @@ fn normal_incremental_root_scan_runs_synchronous_only_scanner_inline() {
 
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
+    run_snapshot_step(&mut state);
 
     let mut steps = 0usize;
     while state.phase() == GcCyclePhase::RootScan && steps < 500_000 {
@@ -423,200 +224,8 @@ fn normal_incremental_root_scan_runs_synchronous_only_scanner_inline() {
     clear_mark_seeds();
 }
 
-#[test]
-fn root_scan_slices_remembered_set_dirty_slots_with_tiny_budget() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
-    const SLOTS: usize = 48;
-    let (old_obj, fields) = unsafe { alloc_old_test_object(SLOTS as u32) };
-    let mut children = Vec::with_capacity(SLOTS);
-    for slot in 0..SLOTS {
-        let child = young_leaf();
-        children.push(child);
-        unsafe {
-            runtime_store_jsvalue_slot(
-                old_obj as usize,
-                fields.add(slot) as usize,
-                slot,
-                string_bits(child),
-            );
-        }
-    }
-    assert!(remembered_set_size() > 0);
 
-    // #9629: a MINOR, deliberately. The subject here is that the
-    // remembered-set subphase respects a tiny budget instead of running to
-    // completion in one step, and a minor is where that marking now lives: a
-    // full trace reaches every LIVE old object's children on its own, so it
-    // takes the snapshot and marks nothing. This fixture's `old_obj` is
-    // unrooted, so under a full cycle the mark assertion below would be
-    // asserting that a DEAD old object keeps its children alive, which is the
-    // retention #9629 removes.
-    let mut state = start_minor_fallback_state(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
-
-    let mut root_steps = 0usize;
-    while state.phase() == GcCyclePhase::RootScan {
-        state.step(GcWorkBudget::bounded(1));
-        root_steps += 1;
-        assert!(root_steps < 10_000, "root scan did not finish");
-    }
-    assert!(
-        root_steps > SLOTS,
-        "dirty remembered slots should be scanned across multiple root_scan steps"
-    );
-    for &child in &children {
-        let header = unsafe { header_from_user_ptr(child as *const u8) };
-        unsafe {
-            assert_ne!(
-                u8::from(crate::gc::mark_state::is_marked(header)),
-                0,
-                "remembered-set root scan should mark every dirty young child"
-            );
-        }
-    }
-
-    run_cycle_in_single_unit_steps(&mut state);
-    let outcome = state.take_outcome().expect("cycle should complete");
-    let trace = outcome.trace.expect("test requested GC trace capture");
-    assert!(
-        trace.remembered_set.dirty_slots_scanned >= SLOTS,
-        "remembered-set telemetry should include the sliced dirty slots"
-    );
-}
-
-#[test]
-fn root_scan_slices_remembered_set_dirty_old_pages_with_tiny_budget() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    const OBJECTS: usize = 24;
-    const FIELDS_PER_OBJECT: u32 = 512;
-    let mut children = Vec::with_capacity(OBJECTS);
-    for _ in 0..OBJECTS {
-        let (old_obj, fields) = unsafe { alloc_old_test_object(FIELDS_PER_OBJECT) };
-        let child = young_leaf();
-        children.push(child);
-        runtime_store_jsvalue_slot(old_obj as usize, fields as usize, 0, string_bits(child));
-    }
-    assert!(remembered_set_size() > 0);
-
-    // #9629: a MINOR, deliberately. The subject here is that the
-    // remembered-set subphase respects a tiny budget instead of running to
-    // completion in one step, and a minor is where that marking now lives: a
-    // full trace reaches every LIVE old object's children on its own, so it
-    // takes the snapshot and marks nothing. This fixture's `old_obj` is
-    // unrooted, so under a full cycle the mark assertion below would be
-    // asserting that a DEAD old object keeps its children alive, which is the
-    // retention #9629 removes.
-    let mut state = start_minor_fallback_state(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
-
-    let mut root_steps = 0usize;
-    while state.phase() == GcCyclePhase::RootScan {
-        state.step(GcWorkBudget::bounded(1));
-        root_steps += 1;
-        assert!(root_steps < 100_000, "root scan did not finish");
-    }
-    assert!(
-        root_steps > OBJECTS,
-        "dirty old-page header discovery should require multiple tiny root_scan steps"
-    );
-    for &child in &children {
-        let header = unsafe { header_from_user_ptr(child as *const u8) };
-        unsafe {
-            assert_ne!(
-                u8::from(crate::gc::mark_state::is_marked(header)),
-                0,
-                "remembered-set old-page scan should mark every dirty young child"
-            );
-        }
-    }
-}
-
-/// Regression: a born-black (allocate-black) object must also be TRACED.
-/// The budgeted BuildValidPointerSet phase runs mutator windows BEFORE the
-/// insertion barrier enables; an object born there is MARKED at birth, so
-/// the later trace treats it as already-visited. Pre-fix its children —
-/// linked before barrier-enable, hence never shaded — were unreachable to
-/// the whole mark and swept live (the compiled TUI's React fiber tree,
-/// reachable only through a build-window fiber's `alternate` back-edge,
-/// lost its side-table fields this way). `gc_note_black_birth` seeds every
-/// black birth so the trace descends into it.
-#[test]
-fn born_black_build_phase_object_is_traced() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    // Budgeted kind: production build-phase mutator windows only exist in
-    // budgeted cycles, whose valid-pointer set is the live page classifier
-    // (mid-cycle births classify as valid). A census-mode cycle with mutator
-    // windows would be an artificial hybrid production never runs.
-    state.set_progress_kind(GcProgressKind::NormalIncremental);
-    // One bounded step: parked inside BuildValidPointerSet, barrier not yet
-    // enabled, allocate-black active since cycle construction.
-    state.step(GcWorkBudget::bounded(1));
-    // The setup step has no census to build: one step reaches the root scan.
-    assert_eq!(state.phase(), GcCyclePhase::RootScan);
-
-    // Mutator window: a runtime-path allocation is born black...
-    let (parent, fields) = unsafe { alloc_nursery_test_object(1) };
-    unsafe {
-        let header = header_from_user_ptr(parent as *const u8);
-        assert_ne!(
-            u8::from(crate::gc::mark_state::is_marked(header)),
-            0,
-            "runtime allocation during an active budgeted cycle is born marked"
-        );
-    }
-    // ...and links a white child with the barrier still off. The child is
-    // reachable ONLY through the born-black parent; the parent is not
-    // rooted anywhere (its birth mark alone keeps it alive this cycle).
-    let (child, _child_fields) = unsafe { alloc_nursery_test_object(1) };
-    unsafe {
-        let ch = header_from_user_ptr(child as *const u8);
-        crate::gc::mark_state::clear_marked(ch);
-    }
-
-    runtime_store_jsvalue_slot(
-        parent as usize,
-        fields as usize,
-        0,
-        ptr_bits(child as usize),
-    );
-
-    // Age the parent/child block out of the block-persistence window
-    // (BLOCK_PERSIST_WINDOW = 5 recent general blocks get their objects
-    // force-marked as register-holding candidates — that pass would
-    // otherwise resurrect the child and mask the missing trace).
-    let aged_from = crate::arena::general_block_count();
-    let mut filler_blocks = 0usize;
-    while filler_blocks < 7 {
-        for _ in 0..64 {
-            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
-        }
-        filler_blocks = crate::arena::general_block_count().saturating_sub(aged_from);
-    }
-
-    run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
-    assert!(
-        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED != 0 },
-        "child reachable only through a born-black object was swept live: \
-         black births must be seeded into the trace"
-    );
-
-    run_cycle_in_single_unit_steps(&mut state);
-    let _ = state.take_outcome().expect("cycle should complete");
-
-    // The filler blocks above were born black (and seeded) inside the active
-    // cycle, so they survived it as floating garbage. Reclaim them so later
-    // tests' bounded cycles don't walk seven extra blocks of dead strings.
-    let mut cleanup = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_in_single_unit_steps(&mut cleanup);
-    let _ = cleanup.take_outcome();
-}
 
 /// Regression: an object born in a mutator window BETWEEN AtomicFinalize
 /// completion and the first sweep slice ("the finalize->sweep gap"), then
@@ -643,14 +252,9 @@ fn gap_born_child_stored_between_finalize_and_sweep_survives() {
     run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
 
     // Mutator window in the gap: birth a young object and link it from the
-    // live parent. Codegen's inline bump allocator does not stamp the
-    // allocate-black birth flag, so emulate a codegen birth by clearing the
-    // runtime-path birth mark before the store.
+    // live parent. Since GCCONC slice 3 every birth in a cycle is live for it
+    // (above TAMS, or the birth bit below it), on the inline path too.
     let (child, _child_fields) = unsafe { alloc_nursery_test_object(1) };
-    unsafe {
-        let ch = header_from_user_ptr(child as *const u8);
-        crate::gc::mark_state::clear_marked(ch);
-    }
     // Observe its mark before sweep without adding a root or allocating.
 
     runtime_store_jsvalue_slot(
@@ -662,7 +266,7 @@ fn gap_born_child_stored_between_finalize_and_sweep_survives() {
 
     run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
     assert!(
-        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED != 0 },
+        unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(child as *const u8)) },
         "gap-born child would be swept live: its mark was lost"
     );
 
@@ -751,92 +355,6 @@ fn overflow_slots_beyond_legacy_layout_mask_are_traced() {
     let _ = cleanup.take_outcome();
 }
 
-#[test]
-fn full_atomic_finalize_slices_barrier_seed_drain_with_tiny_budget() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    const SEEDS: usize = 16;
-    let (parent, fields) = unsafe { alloc_old_test_object(SEEDS as u32) };
-    js_shadow_slot_set(0, ptr_bits(parent as usize));
-    let children = (0..SEEDS).map(|_| young_leaf()).collect::<Vec<_>>();
-    // Keep the late-store subjects outside recent-block persistence. Otherwise
-    // that pass marks the leaves before the stores and there are no real seeds;
-    // the former remembered rebuild alone supplied the test's extra steps.
-    let aged_from = crate::arena::general_block_count();
-    while crate::arena::general_block_count().saturating_sub(aged_from) < 7 {
-        for _ in 0..64 {
-            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
-        }
-    }
-
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::AtomicFinalize);
-    assert!(
-        incremental_mark_barrier_active(),
-        "full cycle should keep incremental barriers active until atomic finalize finishes"
-    );
-
-    for (slot, &child) in children.iter().enumerate() {
-        unsafe {
-            assert_eq!(
-                crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
-                0,
-                "premise: each late store must shade a genuinely white child"
-            );
-            runtime_store_jsvalue_slot(
-                parent as usize,
-                fields.add(slot) as usize,
-                slot,
-                string_bits(child),
-            );
-        }
-    }
-
-    let mut atomic_steps = 0usize;
-    while state.phase() == GcCyclePhase::AtomicFinalize {
-        state.step(GcWorkBudget::bounded(1));
-        atomic_steps += 1;
-        assert!(atomic_steps < 100_000, "atomic finalize did not finish");
-    }
-    assert!(
-        atomic_steps >= SEEDS,
-        "the real barrier seeds must each consume a tiny-budget finalize step"
-    );
-    // The barrier must survive the AtomicFinalize->Sweep boundary: the sweep
-    // state's per-block fill snapshot is only taken on the first step_sweep
-    // slice, and mutator windows in between would otherwise birth WHITE
-    // objects that sit inside the snapshot and get freed live (the compiled
-    // TUI's lost-fiber-field bug). The first sweep slice drains the gap's
-    // shaded seeds, disables the barrier, and takes the snapshot atomically.
-    assert!(
-        incremental_mark_barrier_active(),
-        "barrier must stay active across the finalize->sweep gap"
-    );
-    state.step(GcWorkBudget::bounded(1));
-    assert!(
-        !incremental_mark_barrier_active(),
-        "first sweep slice must disable the barrier when it takes the block snapshot"
-    );
-
-    run_cycle_in_single_unit_steps(&mut state);
-    let outcome = state.take_outcome().expect("cycle should complete");
-    let trace = outcome.trace.expect("test requested GC trace capture");
-    let traced_atomic_steps = trace
-        .pause_steps
-        .iter()
-        .filter(|step| step.phase_before == GcCyclePhase::AtomicFinalize)
-        .count();
-    assert!(
-        traced_atomic_steps >= atomic_steps,
-        "trace should retain repeated atomic_finalize pause steps"
-    );
-    for (slot, &child) in children.iter().enumerate() {
-        unsafe {
-            assert_eq!(*fields.add(slot), string_bits(child));
-        }
-    }
-}
 
 #[test]
 fn full_atomic_finalize_slices_weak_holders_with_tiny_budget() {
@@ -1057,7 +575,7 @@ fn budgeted_minor_fallback_ignores_forced_evacuation_and_stays_non_moving() {
 
 #[test]
 fn full_cycle_drains_incremental_barrier_seed_before_sweep() {
-    let _guard = CopyingNurseryTestGuard::new(1);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let (parent, fields) = unsafe { alloc_old_test_object(1) };
@@ -1070,6 +588,9 @@ fn full_cycle_drains_incremental_barrier_seed_before_sweep() {
         init_test_closure(child);
     }
 
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert_eq!(
@@ -1088,11 +609,12 @@ fn full_cycle_drains_incremental_barrier_seed_before_sweep() {
         0,
         ptr_bits(child as usize),
     );
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "child stored after mark propagation should survive via atomic barrier-seed drain"
+        "child stored after mark propagation must survive: it was a stack root at the snapshot"
     );
     assert!(
         !incremental_mark_barrier_active(),
@@ -1102,7 +624,7 @@ fn full_cycle_drains_incremental_barrier_seed_before_sweep() {
 
 #[test]
 fn full_cycle_box_root_set_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let box_ptr = crate::r#box::js_box_alloc(0.0);
@@ -1115,25 +637,30 @@ fn full_cycle_box_root_set_after_root_scan_preserves_new_value() {
         init_test_closure(child);
     }
 
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
+    js_shadow_slot_set(2, ptr_bits(box_ptr as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     crate::r#box::js_box_set(box_ptr, f64::from_bits(ptr_bits(child as usize)));
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "child stored into a box root after root scan should survive via js_box_set's root barrier"
+        "child stored into a box root after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
 #[test]
 fn full_cycle_global_root_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let mut root_slot = 0_u64;
@@ -1146,20 +673,24 @@ fn full_cycle_global_root_store_after_root_scan_preserves_new_value() {
         init_test_closure(child);
     }
 
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     root_slot = ptr_bits(child as usize);
-    js_write_barrier_root_nanbox(root_slot);
+    std::hint::black_box(&root_slot);
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "child stored into a registered global root after root scan should survive via root barrier"
+        "child stored into a registered global root after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
@@ -1196,19 +727,13 @@ fn final_remark_preserves_unshaded_generated_global_root() {
     );
 }
 
-#[path = "cycle_state/inline_birth.rs"]
-mod inline_birth;
 
-#[path = "cycle_state/birth_color_controls.rs"]
-mod birth_color_controls;
-#[path = "cycle_state/root_remark.rs"]
-mod root_remark;
 #[path = "cycle_state/settled_step.rs"]
 mod settled_step;
 
 #[test]
 fn full_cycle_path_module_root_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     gc_register_mutable_root_scanner(crate::module_require::scan_module_path_roots_mut);
     let key = "gc-cycle-late-path-module-root";
@@ -1222,34 +747,41 @@ fn full_cycle_path_module_root_store_after_root_scan_preserves_new_value() {
         init_test_closure(child);
     }
 
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     crate::module_require::test_store_path_module_root(key, ptr_bits(child as usize));
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "path-module export stored after root scan should survive via its persistent-root barrier"
+        "path-module export stored after root scan must survive: it was a stack root at the snapshot"
     );
     crate::module_require::test_remove_path_module_root(key);
 }
 
 #[test]
 fn full_cycle_class_static_field_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let child = alloc_tracked_test_closure();
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     let name = b"lateStatic";
@@ -1262,27 +794,33 @@ fn full_cycle_class_static_field_store_after_root_scan_preserves_new_value() {
             std::ptr::null_mut(),
         );
     }
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "static class field stored after root scan should survive via the side-table root barrier"
+        "static class field stored after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
 #[test]
 fn full_cycle_symbol_property_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let owner = alloc_tracked_test_object();
     let sym = alloc_tracked_test_symbol();
     let child = alloc_tracked_test_closure();
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
+    js_shadow_slot_set(2, ptr_bits(sym as usize));
+    js_shadow_slot_set(3, ptr_bits(owner as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     unsafe {
@@ -1292,30 +830,36 @@ fn full_cycle_symbol_property_store_after_root_scan_preserves_new_value() {
             f64::from_bits(ptr_bits(child as usize)),
         );
     }
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
+    js_shadow_slot_set(2, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(sym as *mut u8),
-        "symbol property key stored after root scan should survive via the side-table root barrier"
+        "symbol property key stored after root scan must survive: it was a stack root at the snapshot"
     );
     assert!(
         malloc_user_ptr_tracked(child),
-        "symbol property value stored after root scan should survive via the side-table root barrier"
+        "symbol property value stored after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
 #[test]
 fn full_cycle_class_static_symbol_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let sym = alloc_tracked_test_symbol();
     let child = alloc_tracked_test_closure();
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
+    js_shadow_slot_set(2, ptr_bits(sym as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     unsafe {
@@ -1325,31 +869,36 @@ fn full_cycle_class_static_symbol_store_after_root_scan_preserves_new_value() {
             f64::from_bits(ptr_bits(child as usize)),
         );
     }
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
+    js_shadow_slot_set(2, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(sym as *mut u8),
-        "class static symbol key stored after root scan should survive via the side-table root barrier"
+        "class static symbol key stored after root scan must survive: it was a stack root at the snapshot"
     );
     assert!(
         malloc_user_ptr_tracked(child),
-        "class static symbol value stored after root scan should survive via the side-table root barrier"
+        "class static symbol value stored after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
 #[test]
 fn full_cycle_class_ref_dynamic_prop_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let child = alloc_tracked_test_closure();
     let key = crate::string::js_string_from_bytes(b"lateDynamic".as_ptr(), 11);
     let class_ref_bits = crate::object::class_value::class_value(0x5102).to_bits();
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     crate::object::js_object_set_field_by_name(
@@ -1357,26 +906,30 @@ fn full_cycle_class_ref_dynamic_prop_store_after_root_scan_preserves_new_value()
         key,
         f64::from_bits(ptr_bits(child as usize)),
     );
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "dynamic class-ref property stored after root scan should survive via the side-table root barrier"
+        "dynamic class-ref property stored after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
 #[test]
 fn full_cycle_prototype_method_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let child = alloc_tracked_test_closure();
     let name = b"lateMethod";
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     unsafe {
@@ -1388,50 +941,67 @@ fn full_cycle_prototype_method_store_after_root_scan_preserves_new_value() {
             f64::from_bits(ptr_bits(child as usize)),
         );
     }
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "prototype method stored after root scan should survive via the side-table root barrier"
+        "prototype method stored after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
 #[test]
 fn full_cycle_prototype_object_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let child = alloc_tracked_test_object();
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     // Exercise the permanent class registry directly: Object.create now
     // records an owner-traced edge and must not populate this root table
     // (its barrier coverage is the Object.create test below).
     crate::object::class_prototype_object_root_store(0x5104, child.cast());
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child as *mut u8),
-        "prototype object stored after root scan should survive via the side-table root barrier"
+        "prototype object stored after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
 #[test]
 fn full_cycle_object_create_after_root_scan_preserves_prototype_via_owner() {
-    let _guard = CopyingNurseryTestGuard::new(1);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let child = alloc_tracked_test_object();
+    // The cycle may move the child (more than once): it is identified at the
+    // end by this marker in its first field, not by an address taken here.
+    const MARKER: f64 = 4242.5;
+    let header_size = std::mem::size_of::<crate::object::ObjectHeader>();
+    unsafe {
+        *((child as *mut u8).add(header_size) as *mut u64) = MARKER.to_bits();
+    }
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
+    // The snapshot may have evacuated the child: read it back from its root.
+    let child = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::object::ObjectHeader;
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     // The owner is created after the root scan, and afterwards the prototype
@@ -1442,42 +1012,114 @@ fn full_cycle_object_create_after_root_scan_preserves_prototype_via_owner() {
     // end-to-end Object.create path under an incremental full cycle.
     let created = crate::object::js_object_create(f64::from_bits(ptr_bits(child as usize)));
     js_shadow_slot_set(0, created.to_bits());
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
-    assert!(
-        malloc_user_ptr_tracked(child as *mut u8),
+    // The cycle's moves leave `child` stale: follow the owner to wherever the
+    // prototype lives now and check it is the same object (its marker).
+    let created = f64::from_bits(js_shadow_slot_get(0));
+    let proto = crate::object::js_object_get_prototype_of(created).to_bits();
+    let proto_addr = (proto & POINTER_MASK) as usize;
+    assert_ne!(
+        proto_addr, 0,
         "an Object.create prototype linked after root scan must survive the cycle"
     );
-    let created = f64::from_bits(js_shadow_slot_get(0));
     assert_eq!(
-        crate::object::js_object_get_prototype_of(created).to_bits(),
-        ptr_bits(child as usize)
+        unsafe { *((proto_addr + header_size) as *const u64) },
+        MARKER.to_bits(),
+        "the prototype the owner reaches is the child it was created with"
     );
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
 }
 
+/// Restores the census reading when a sabotaged witness unwinds.
+struct ReceiverCensusSabotage;
+
+impl ReceiverCensusSabotage {
+    fn arm() -> Self {
+        crate::gc::cycle::RECEIVER_CENSUS_SABOTAGED.with(|s| s.set(true));
+        Self
+    }
+}
+
+impl Drop for ReceiverCensusSabotage {
+    fn drop(&mut self) {
+        crate::gc::cycle::RECEIVER_CENSUS_SABOTAGED.with(|s| s.set(false));
+    }
+}
+
+/// The lost-object witness of the receiver census: an owner born after the
+/// snapshot is never traced (births above TAMS are live untraced), so a full
+/// whose snapshot stayed open across mutator steps must not read its trace
+/// as a census of every live receiver. Its shape record, minted during the
+/// cycle, is then never retired as uncarried, and the owner keeps the
+/// prototype and fields that record names. The twin below reads the trace as
+/// a census anyway and REQUIRES the loss.
+fn object_born_after_snapshot_keeps_its_shape(sabotaged: bool) -> bool {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _sabotage = sabotaged.then(ReceiverCensusSabotage::arm);
+
+    let proto = alloc_tracked_test_object();
+    js_shadow_slot_set(1, ptr_bits(proto as usize));
+    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
+    run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
+    assert!(incremental_mark_barrier_active(), "the cycle still marks after the snapshot");
+    let proto = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::object::ObjectHeader;
+    let created = crate::object::js_object_create(f64::from_bits(ptr_bits(proto as usize)));
+    js_shadow_slot_set(0, created.to_bits());
+    run_cycle_in_single_unit_steps(&mut state);
+
+    let owner = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::object::ObjectHeader;
+    let stamp = unsafe { crate::object::shapes::object_shape_stamp(owner) };
+    let kept = !crate::object::shapes::shape_is_retired(stamp);
+    js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
+    kept
+}
+
+#[test]
+fn full_cycle_object_born_after_snapshot_keeps_its_shape_record() {
+    assert!(
+        object_born_after_snapshot_keeps_its_shape(false),
+        "a receiver born after the snapshot is untraced: its shape must not be pruned as uncarried"
+    );
+}
+
+#[test]
+fn full_cycle_object_born_after_snapshot_loses_its_shape_when_trace_read_as_census() {
+    assert!(
+        !object_born_after_snapshot_keeps_its_shape(true),
+        "sabotage twin: reading an open-window trace as a receiver census must retire the newborn's shape"
+    );
+}
+
 #[test]
 fn full_cycle_parent_closure_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let child = alloc_tracked_test_closure();
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     crate::object::js_register_class_parent_dynamic(
         0x5105,
         f64::from_bits(ptr_bits(child as usize)),
     );
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "parent closure stored after root scan should survive via the side-table root barrier"
+        "parent closure stored after root scan must survive: it was a stack root at the snapshot"
     );
 }
 
@@ -1545,7 +1187,7 @@ fn full_cycle_bound_prototype_method_cache_after_root_scan_marks_new_value() {
 
 #[test]
 fn full_cycle_exception_root_store_after_root_scan_preserves_new_value() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(4);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     gc_register_mutable_root_scanner(exception_mutable_root_scanner);
     crate::exception::js_clear_exception();
@@ -1558,19 +1200,23 @@ fn full_cycle_exception_root_store_after_root_scan_preserves_new_value() {
         init_test_closure(child);
     }
 
+    // GCCONC slice 3: whatever the mutator stores after the snapshot was
+    // reachable at it; here the subject is a stack root until the store.
+    js_shadow_slot_set(1, ptr_bits(child as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
     assert!(
         incremental_mark_barrier_active(),
-        "full cycle should keep root barriers active after root scan"
+        "the cycle still marks after the snapshot"
     );
 
     crate::exception::test_set_exception(f64::from_bits(ptr_bits(child as usize)));
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     run_cycle_in_single_unit_steps(&mut state);
 
     assert!(
         malloc_user_ptr_tracked(child),
-        "child stored into the exception root after root scan should survive via root barrier"
+        "child stored into the exception root after root scan must survive: it was a stack root at the snapshot"
     );
     crate::exception::js_clear_exception();
 }
@@ -1650,7 +1296,7 @@ fn full_cycle_traces_owned_promise_overflow_reactions() {
     let next2 = crate::promise::js_promise_then(promise, cb2, std::ptr::null());
 
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::RootScan);
+    run_snapshot_step(&mut state);
     let mut root_steps = 0usize;
     while state.phase() == GcCyclePhase::RootScan {
         state.step(GcWorkBudget::bounded(1));

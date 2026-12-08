@@ -874,7 +874,6 @@ pub unsafe extern "C" fn js_function_bind(
                     receiver,
                     &[],
                 );
-                crate::gc::runtime_write_barrier_root_raw_ptr(bound);
                 return f64::from_bits(JSValue::pointer(bound as *mut u8).bits());
             }
         }
@@ -987,7 +986,6 @@ unsafe fn function_bind_observable(
             this_h.get_nanbox_f64().to_bits(),
             &args,
         );
-        crate::gc::runtime_write_barrier_root_raw_ptr(bound);
         return f64::from_bits(JSValue::pointer(bound as *mut u8).bits());
     }
     // HasOwnProperty(length), then Get(length), precede Get(name). A getter
@@ -1140,7 +1138,6 @@ unsafe fn function_bind_observable(
         });
     }
     let bound = bound_h.with_mut_ptr(|bound: *mut ClosureHeader| bound);
-    crate::gc::runtime_write_barrier_root_raw_ptr(bound as *const u8);
     f64::from_bits(JSValue::pointer(bound as *mut u8).bits())
 }
 
@@ -1200,7 +1197,6 @@ pub(crate) unsafe fn reify_function_method_value(receiver: f64, method: &'static
         crate::object::set_builtin_closure_length(closure as usize, len);
         crate::object::set_builtin_closure_non_constructable(closure as usize);
     }
-    crate::gc::runtime_write_barrier_root_raw_ptr(closure as *const u8);
     f64::from_bits(crate::value::JSValue::pointer(closure as *mut u8).bits())
 }
 

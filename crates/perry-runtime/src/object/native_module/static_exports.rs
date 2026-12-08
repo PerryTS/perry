@@ -81,7 +81,6 @@ fn export_begin(
         NATIVE_CALLABLE_EXPORTS.with(|v| {
             v.borrow_mut().insert(callable_key, value.get_nanbox_u64());
         });
-        crate::gc::runtime_write_barrier_root_nanbox(value.get_nanbox_u64());
         return ExportStep::Existing(value.get_nanbox_f64());
     }
     install_native_module_vtable();
@@ -111,7 +110,6 @@ fn export_begin(
     NATIVE_CALLABLE_EXPORTS.with(|v| {
         v.borrow_mut().insert(callable_key, value.get_nanbox_u64());
     });
-    crate::gc::runtime_write_barrier_root_nanbox(value.get_nanbox_u64());
     ExportStep::Fresh(value.get_nanbox_f64())
 }
 
@@ -124,7 +122,6 @@ fn export_finish(module: &str, property: &str, value: f64) -> f64 {
     NATIVE_ESM_EXPORT_VALUES.with(|v| {
         v.borrow_mut().insert(key, value.get_nanbox_u64());
     });
-    crate::gc::runtime_write_barrier_root_nanbox(value.get_nanbox_u64());
     value.get_nanbox_f64()
 }
 
@@ -248,7 +245,6 @@ pub(crate) fn selected_value(
         NATIVE_ESM_EXPORT_VALUES.with(|v| {
             v.borrow_mut().insert(key, value.to_bits());
         });
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     }
     value
 }

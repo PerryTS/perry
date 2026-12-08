@@ -122,12 +122,11 @@ pub(crate) fn write_bits(ctx: &mut FnCtx<'_>, slot: ScopeSlot, base: &str, bits:
         return;
     }
     let addr = cell_addr(ctx, slot, base);
-    let ptr = ctx.block().inttoptr(I64, &addr);
-    ctx.block().store(I64, bits, &ptr);
-    // The store just dereferenced this live scope object, so its header is
-    // validated too. Reuse the value/generation filter and precise slot entry
-    // used by field and element stores; never shade a scalar or remember a
-    // young parent unless an incremental mark is active.
+    // The scope object is live and validated (its cell address was just
+    // computed from it). Reuse the value/generation filter and precise slot
+    // entry used by field and element stores; never shade a scalar or remember
+    // a young parent unless an incremental mark is active. GCCONC slice 3: the
+    // barrier runs before the store, so the SATB log reads the dropped word.
     crate::expr::emit_write_barrier_slot_value_and_generation_tested(
         ctx,
         base,
@@ -135,7 +134,10 @@ pub(crate) fn write_bits(ctx: &mut FnCtx<'_>, slot: ScopeSlot, base: &str, bits:
         &addr,
         bits,
         "scope_set",
+        crate::expr::SlotStore::Overwrite,
     );
+    let ptr = ctx.block().inttoptr(I64, &addr);
+    ctx.block().store(I64, bits, &ptr);
 }
 
 /// Load `id`'s base and read it. `None` when `id` is not scoped here.

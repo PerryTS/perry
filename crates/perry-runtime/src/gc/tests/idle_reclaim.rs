@@ -114,10 +114,12 @@ fn idle_reclaim_runs_a_full_at_the_park_when_owed() {
         0,
         "a productive full resets the backoff"
     );
-    assert_eq!(
+    // The full opens on a copying minor (GCCONC slice 3), which may move it.
+    let _ = rooted;
+    assert_ne!(
         js_shadow_slot_get(0) & POINTER_MASK,
-        rooted,
-        "rooted survivor intact and unmoved"
+        0,
+        "rooted survivor intact"
     );
 
     // Gate 1: activity. Nothing collected since, and this test guard keeps the

@@ -12,6 +12,7 @@ builtin_species_getter_thunk	f64	ptr,i64
 clearImmediate	void	i64
 clearInterval	void	i64
 clearTimeout	void	i64
+event_emitter_init	f64	f64,f64
 function_prototype_apply_thunk	f64	ptr,i64,f64,f64
 gc_check_trigger_export	void	
 getenv	ptr	ptr
@@ -1752,7 +1753,6 @@ js_gc_memory_pressure	i32u	i32u
 js_gc_module_collect	f64	
 js_gc_module_idle_hint	f64	
 js_gc_module_minor	f64	
-js_gc_note_black_birth	void	ptr,ptr
 js_gc_note_slot_layout	void	i64,i32u,i64
 js_gc_note_slot_layout_aware	void	i64,i32u,i64,i64
 js_gc_pause_stats	void	ptr,ptr,ptr,ptr
@@ -4918,8 +4918,6 @@ js_writable_stream_subclass_init	f64	f64,f64,f64,f64,f64
 js_writable_stream_throw_invalid_sink	f64	
 js_write_barrier	void	i64,i64
 js_write_barrier_birth_slots	void	i64,i64,i32u,i32u
-js_write_barrier_root_heap_word	void	i64
-js_write_barrier_root_nanbox	void	i64
 js_write_barrier_slot	void	i64,i64,i64
 js_write_barrier_slot_array_element	void	i64,i64,i64
 js_write_barrier_slot_validated_parent	void	i64,i64,i64

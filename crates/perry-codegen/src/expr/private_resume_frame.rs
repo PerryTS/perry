@@ -485,9 +485,18 @@ pub(super) fn store_slot(
     let address = ctx.block().add(I64, &owner, &offset);
     let pointer = ctx.block().inttoptr(I64, &address);
     let bits = ctx.block().bitcast_double_to_i64(value);
-    // GC_STORE_AUDIT(BARRIERED): the parent scanner owns every child word.
-    ctx.block().store(I64, &bits, &pointer);
-    if !pointer_free {
+    // GCCONC slice 3: the barrier runs before the store (SATB log of the
+    // dropped word). A pointer-free value may still drop a pointer: the
+    // numeric-only arm.
+    if pointer_free {
+        super::write_barrier::emit_satb_numeric_overwrite_barrier(
+            ctx,
+            &owner,
+            &address,
+            &bits,
+            "frame_slot.num",
+        );
+    } else {
         super::write_barrier::emit_write_barrier_slot_value_and_generation_tested(
             ctx,
             &owner,
@@ -495,8 +504,11 @@ pub(super) fn store_slot(
             &address,
             &bits,
             "frame_slot",
+            super::write_barrier::SlotStore::Overwrite,
         );
     }
+    // GC_STORE_AUDIT(BARRIERED): the parent scanner owns every child word.
+    ctx.block().store(I64, &bits, &pointer);
     Ok(())
 }
 

@@ -141,6 +141,9 @@ mod sweep_hole_rebuild;
 mod sweep_page_tally;
 mod sweep_whole_block;
 mod dead_block_reclaim;
+mod satb_log;
+mod satb_droppers;
+mod satb_young_root;
 mod sweep_window_births;
 mod symbol_owner_accessors;
 mod symbol_owner_attrs;
@@ -214,7 +217,6 @@ mod young_dynamic_growth;
 
 mod object_descriptor_walk;
 
-mod inline_birth_bound;
 
 mod leaf_census_coalescing;
 

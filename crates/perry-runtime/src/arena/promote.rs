@@ -645,7 +645,7 @@ fn reset_young_after_promotion() {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
+                inline.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
             }
         });
     });

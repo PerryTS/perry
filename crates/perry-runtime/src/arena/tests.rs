@@ -1356,7 +1356,7 @@ fn oversized_block_starts_nothing_past_its_first_region() {
         block.alloc(64, 8).is_none(),
         "a second header would sit past the extent's in-band bitmap"
     );
-    assert!(crate::arena::inline::allocation_limit(block.offset, block.bump_end) <= BLOCK_SIZE);
+    assert!(crate::arena::inline::allocation_limit(block.data, block.offset, block.bump_end) <= BLOCK_SIZE);
     unsafe { crate::arena::region::unmap(block.data, block.size) };
 }
 

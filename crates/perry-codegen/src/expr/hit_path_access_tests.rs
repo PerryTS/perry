@@ -361,11 +361,6 @@ fn plain_double_array_literal_skips_notes_and_marking() {
     let normalize = block_body(&ir, "arrlit.normalize")
         .unwrap_or_else(|| panic!("boxed elements must keep a normalizer arm:\n{ir}"));
     assert!(normalize.contains("@js_array_mark_numeric_f64_layout("));
-    assert!(
-        ir.find("@js_gc_note_black_birth(").unwrap()
-            < ir.find("@js_array_mark_numeric_f64_layout(").unwrap(),
-        "normalization must follow the completed birth seed"
-    );
 }
 
 fn point_class() -> Class {

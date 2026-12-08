@@ -46,6 +46,7 @@ pub(crate) unsafe fn array_property_bag_resolved(
 }
 
 pub(super) unsafe fn publish_named(arr: *mut ArrayHeader, named: *mut crate::object::ObjectHeader) {
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*arr).named) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): traced raw header child; barrier receives the equivalent boxed pointer.
     (*arr).named = named;
     crate::gc::runtime_write_barrier_slot(
@@ -277,6 +278,7 @@ pub(crate) unsafe fn key_attrs_slot(arr: *const ArrayHeader) -> *mut u64 {
 }
 pub(crate) unsafe fn store_key_attrs_word(arr: *mut ArrayHeader, bits: u64) {
     let slot = key_attrs_slot(arr);
+    crate::gc::satb_pre_store(slot as *const u64);
     // GC_STORE_AUDIT(BARRIERED): internal key-list attribute edge.
     slot.write(bits);
     crate::gc::runtime_write_barrier_slot(arr as usize, slot as usize, bits);

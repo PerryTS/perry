@@ -124,12 +124,16 @@ pub(super) fn verify_honest_pointers(phase: &str) -> HonestPointerStats {
             }
         });
     };
-    crate::arena::arena_walk_objects(|hp| visit(hp as *mut GcHeader));
-    for header in super::verify::malloc_headers_for_verification() {
-        visit(header);
-    }
-    // WRT: realm image cells are live by definition (born MARKED|PINNED).
-    super::image_cells::for_each_image_cell(|header| visit(header));
+    // Read only: no full-trace carrier notes from this walk (see
+    // `outside_full_trace`).
+    super::full_trace::outside_full_trace(|| {
+        crate::arena::arena_walk_objects(|hp| visit(hp as *mut GcHeader));
+        for header in super::verify::malloc_headers_for_verification() {
+            visit(header);
+        }
+        // WRT: realm image cells are live by definition (born MARKED|PINNED).
+        super::image_cells::for_each_image_cell(|header| visit(header));
+    });
     report_honest_pointers(phase, &stats);
     stats
 }
