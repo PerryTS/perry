@@ -57,6 +57,7 @@ mod heap_generation;
 mod helper_stores;
 mod host_safepoints;
 mod idle_compact;
+mod idle_full;
 mod idle_reclaim;
 mod image_cells;
 mod image_seeds;

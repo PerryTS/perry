@@ -655,7 +655,9 @@ fn work_cap_lets_the_loop_park_while_a_cycle_is_still_open() {
 
     // Still inside the same second: no further work, park again.
     set_test_now_ms(Some(IDLE_RECLAIM_QUIET_MS + 999));
-    assert_eq!(idle_reclaim_park_hook(700), ParkVerdict::Park(700));
+    // The loop parks until the window rotates (1 ms here), not for its whole
+    // budget (IDLEFULL1).
+    assert_eq!(idle_reclaim_park_hook(700), ParkVerdict::Park(1));
     assert_eq!(idle_reclaim_slices(), slices_before + 3);
 
     // A new second: the window rotates and stepping resumes.

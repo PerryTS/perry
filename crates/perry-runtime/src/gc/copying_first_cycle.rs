@@ -33,8 +33,16 @@ pub(super) fn gc_collect_minor_copying_fast_path_with_eligibility<const DIAGNOST
     start: Instant,
     eligibility: CopiedMinorEligibility,
     trigger_kind: GcTriggerKind,
+    opens_full: bool,
 ) -> Option<CopiedMinorFastPathOutcome> {
-    match run_copied_minor_attempt::<DIAGNOSTICS>(trace, start, eligibility, trigger_kind, true) {
+    match run_copied_minor_attempt::<DIAGNOSTICS>(
+        trace,
+        start,
+        eligibility,
+        trigger_kind,
+        true,
+        opens_full,
+    ) {
         CopiedMinorAttempt::Done(outcome) => outcome,
         // The speculative attempt read its own trace and the ratio said
         // evacuate. The rollback restored the pre-cycle heap, so re-deriving
@@ -51,6 +59,7 @@ pub(super) fn gc_collect_minor_copying_fast_path_with_eligibility<const DIAGNOST
                 eligibility,
                 trigger_kind,
                 false,
+                opens_full,
             ) {
                 CopiedMinorAttempt::Done(outcome) => outcome,
                 CopiedMinorAttempt::RolledBack => {

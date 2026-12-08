@@ -1,0 +1,308 @@
+//! R-PARK-OWED (IDLEFULL1): the full that pays a dropped burst runs at the
+//! park, in slices, instead of synchronously inside the next burst.
+//!
+//! Shape: a rooted live set sets the large band; a burst of dead 4 MiB buffers
+//! one band short of owing a full is allocated and dropped; the program parks.
+//! The park must open the pacer's budgeted full (not a reducer attempt), finish
+//! it in slices, pay the debt, and leave the next equal burst owing nothing.
+//! The sabotage variant removes the one-period projection and shows the same
+//! burst then owes a synchronous full at the next boundary.
+
+use super::super::allocation_pacing::{
+    burst_boundary, due, test_debt, test_debt_view, BurstBoundaryGuard, PARK_LEAD_SABOTAGED,
+};
+use super::super::idle_reclaim::test_support::*;
+use super::super::*;
+use super::support::*;
+
+const MIB: usize = 1024 * 1024;
+/// The rooted live set: above the 32 MiB floor, so it is the large band.
+const LIVE_MIB: usize = 48;
+/// Dead 4 MiB buffers per burst: 36 MiB, under the band, so no arm is owed
+/// at the end of one burst; two bursts are.
+const BURST_BUFFERS: usize = 9;
+
+struct Fixture {
+    _isolation: GcTestIsolationGuard,
+    _placement: policy::ByteStorePolicyTestGuard,
+    _moving: policy::LegacyGcPacingGuard,
+    _thresholds: GcTriggerThresholdTestGuard,
+    _reducer: IdleReclaimTestGuard,
+    frame: u64,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let isolation = GcTestIsolationGuard::new();
+        // Keep byte payloads in the old arena: the burst is old-gen debt.
+        let placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
+        let moving = policy::force_moving_gc_pacing();
+        let thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let reducer = IdleReclaimTestGuard::new(0);
+        let frame = js_shadow_frame_push(1);
+        let keep = crate::buffer::js_buffer_alloc((LIVE_MIB * MIB) as i32, 37);
+        js_shadow_slot_set(0, crate::value::JSValue::pointer(keep.cast()).bits());
+        // The last full, begun at a boundary so it pays the burst present at
+        // its start: live_after_full = the rooted set, debt and the park
+        // period start from here.
+        {
+            let _boundary = BurstBoundaryGuard::enter();
+            gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+                GcTriggerKind::Direct,
+            ));
+        }
+        // The growth band is a separate trigger (and the full above re-set its
+        // baseline); this fixture is the byte pacer.
+        policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
+        Self {
+            _isolation: isolation,
+            _placement: placement,
+            _moving: moving,
+            _thresholds: thresholds,
+            _reducer: reducer,
+            frame,
+        }
+    }
+
+    fn keep_intact(&self) {
+        let keep = crate::value::JSValue::from_bits(js_shadow_slot_get(0))
+            .as_pointer::<crate::buffer::BufferHeader>();
+        assert_eq!(crate::buffer::js_buffer_get(keep, 0), 37);
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        PARK_LEAD_SABOTAGED.with(|s| s.set(false));
+        js_shadow_frame_pop(self.frame);
+    }
+}
+
+fn burst_and_drop() {
+    for _ in 0..BURST_BUFFERS {
+        crate::buffer::js_buffer_alloc((4 * MIB) as i32, 13);
+    }
+}
+
+fn old_pressure() -> usize {
+    policy::old_gen_reclaimable_pressure_bytes()
+        .saturating_add(policy::external_side_live_bytes())
+}
+
+fn drive_to_completion(budget_ms: u64) {
+    for _ in 0..10_000 {
+        if !gc_budgeted_cycle_active() {
+            return;
+        }
+        let _ = idle_reclaim_park_hook(budget_ms);
+    }
+    panic!("the park-owed cycle did not complete");
+}
+
+#[test]
+fn a_dropped_burst_is_paid_at_the_park_and_the_next_burst_owes_no_full() {
+    let fx = Fixture::new();
+    burst_and_drop();
+    assert!(
+        !due(old_pressure(), true),
+        "premise: one burst is under the band, nothing is owed at its end: \
+         (allocated, large, burst, live_after_full, process)={:?} pressure={}",
+        test_debt_view(),
+        old_pressure()
+    );
+    let starts = idle_reclaim_park_owed_starts();
+    let attempts = idle_reclaim_attempts();
+    let collections = gc_total_collection_count();
+    let old_before = crate::arena::old_gen_in_use_bytes();
+
+    assert_eq!(
+        idle_reclaim_park_hook(2000),
+        ParkVerdict::Resume,
+        "the park must open and step the owed-next-period full"
+    );
+    assert_eq!(idle_reclaim_park_owed_starts(), starts + 1);
+    assert_eq!(idle_reclaim_attempts(), attempts, "not a reducer attempt");
+    drive_to_completion(2000);
+    assert!(
+        gc_total_collection_count() > collections,
+        "LIVE SUBJECT: the full ran"
+    );
+    assert!(
+        crate::arena::old_gen_in_use_bytes() + 16 * MIB < old_before,
+        "the dead burst was swept in the sleep: before={old_before} after={}",
+        crate::arena::old_gen_in_use_bytes()
+    );
+    assert_eq!(test_debt(), (0, 0), "the park's full paid the allocation debt");
+    fx.keep_intact();
+
+    // The next burst of the same size: no arm is owed at its boundary, so no
+    // synchronous full runs inside it.
+    // (The park's full re-set the growth band's baseline; keep that separate
+    // trigger out of the byte pacer's fixture again.)
+    policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
+    burst_and_drop();
+    assert!(
+        test_debt().0 >= BURST_BUFFERS * 4 * MIB,
+        "premise: the next burst is debt: {:?} pending={}",
+        test_debt_view(),
+        policy::GC_OLD_RECLAIM_PENDING.with(|p| p.get())
+    );
+    {
+        let _boundary = BurstBoundaryGuard::enter();
+        assert!(!burst_boundary(), "the next burst owes no full");
+        gc_safepoint_moving_minor();
+    }
+    // Only a full pays allocation debt (a minor preserves it): the burst's
+    // debt still standing is the witness that no full ran inside it.
+    assert!(
+        test_debt().0 >= BURST_BUFFERS * 4 * MIB,
+        "no synchronous full inside the next burst: debt={:?}",
+        test_debt()
+    );
+    fx.keep_intact();
+}
+
+#[test]
+fn sabotage_without_the_projection_the_next_burst_pays_a_synchronous_full() {
+    let fx = Fixture::new();
+    PARK_LEAD_SABOTAGED.with(|s| s.set(true));
+    burst_and_drop();
+    let starts = idle_reclaim_park_owed_starts();
+    assert!(
+        matches!(idle_reclaim_park_hook(2000), ParkVerdict::Park(_)),
+        "owed-now only: the park finds nothing owed and sleeps"
+    );
+    assert_eq!(idle_reclaim_park_owed_starts(), starts);
+    assert!(!gc_budgeted_cycle_active());
+
+    burst_and_drop();
+    {
+        let _boundary = BurstBoundaryGuard::enter();
+        assert!(burst_boundary(), "two bursts owe the full");
+        assert!(gc_safepoint_moving_minor());
+    }
+    assert_eq!(
+        test_debt(),
+        (0, 0),
+        "the debt is paid by a synchronous full inside the burst"
+    );
+    fx.keep_intact();
+}
+
+#[test]
+fn a_burst_boundary_advances_an_open_full_instead_of_draining_it() {
+    let fx = Fixture::new();
+    // Owed now: three bursts of dead allocation.
+    burst_and_drop();
+    burst_and_drop();
+    burst_and_drop();
+    assert!(due(old_pressure(), true), "premise: the boundary owes a full");
+    // Open the park's full and leave it open: one single-call slice.
+    set_test_slice_us(Some(0));
+    set_test_max_slices(Some(1));
+    assert_eq!(idle_reclaim_park_hook(2000), ParkVerdict::Resume);
+    assert!(gc_budgeted_cycle_active(), "premise: the full is open");
+    let collections = gc_total_collection_count();
+    {
+        let _boundary = BurstBoundaryGuard::enter();
+        assert!(!burst_boundary(), "the open full is the reclaim being paid");
+    }
+    assert!(gc_budgeted_cycle_active(), "the boundary did not drain the open full");
+    assert_eq!(gc_total_collection_count(), collections);
+    set_test_max_slices(None);
+    set_test_slice_us(None);
+    drive_to_completion(2000);
+    assert!(gc_total_collection_count() > collections);
+    fx.keep_intact();
+}
+
+// ---------------------------------------------------------------------------
+// R-OPEN-JUDGED: the minor that opens the park's full judges the young-large
+// containers, so a dropped burst's container cannot root its burst through
+// the snapshot's young-space shade (R-YOUNG-ROOT).
+// ---------------------------------------------------------------------------
+
+/// Old children of the dropped container: the burst the park's full must pay.
+const BURST_CHILDREN: usize = 20_000;
+
+/// A burst of old objects is held only by a young-large container born after
+/// they were promoted (array growth births a new backing at the end of a
+/// burst); the burst is dropped and the park opens its full while the
+/// young-generation reading admits an untraced promotion. Returns
+/// `(burst bytes, bytes the cycle left of them, the opening minor's untraced
+/// decline reason)`.
+fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str) {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        let _promote = super::super::promote_in_place::InPlacePromotionTestGuard::untraced();
+
+        let old_before = crate::arena::old_gen_in_use_bytes();
+        let elements = BURST_CHILDREN
+            .max((crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES / 8) + 64);
+        let container = crate::array::js_array_alloc(elements as u32);
+        for i in 0..BURST_CHILDREN {
+            let (child, _) = alloc_old_test_object(2);
+            crate::array::js_array_set_f64_extend(
+                container,
+                i as u32,
+                f64::from_bits(ptr_bits(child as usize)),
+            );
+        }
+        let burst = crate::arena::old_gen_in_use_bytes().saturating_sub(old_before);
+        assert!(
+            crate::arena::is_young_large_owner(container as usize),
+            "premise: the container is a young-large owner"
+        );
+        // The burst is dropped (nothing roots the container). A live young
+        // object keeps the opening minor's in-place retag non-empty.
+        let (keep, _) = alloc_nursery_test_object(0);
+        js_shadow_slot_set(0, ptr_bits(keep as usize));
+        assert!(crate::arena::young_large_in_use_bytes() > 0);
+
+        super::super::copying::OPEN_JUDGED_SABOTAGED.with(|s| s.set(sabotaged));
+        policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        let why = policy::gc_park_try_start_old_reclaim();
+        super::super::copying::OPEN_JUDGED_SABOTAGED.with(|s| s.set(false));
+        assert_eq!(why, Some("pending"), "premise: the park opens the owed full");
+        let reason = super::super::copying::last_untraced_decline_reason();
+        for _ in 0..64 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            policy::gc_drain_active_budgeted_cycle("test");
+        }
+        assert!(!gc_budgeted_cycle_active(), "the park's full completes");
+        let left = crate::arena::old_gen_in_use_bytes().saturating_sub(old_before);
+        js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
+        (burst, left, reason)
+    })
+    .join()
+    .expect("R-OPEN-JUDGED fixture thread must not panic")
+}
+
+#[test]
+fn the_parks_full_frees_a_burst_held_only_by_a_dropped_young_large_container() {
+    let (burst, left, reason) = dropped_container_at_the_park(false);
+    assert!(burst >= BURST_CHILDREN * 16, "premise: the burst is old-gen bytes ({burst})");
+    assert_eq!(
+        reason, "opens a budgeted full with young-large containers (R-OPEN-JUDGED)",
+        "the opening minor must decline the untraced promotion for this reason"
+    );
+    assert!(
+        left < burst / 4,
+        "the full that pays the burst must free it: {left} of {burst} bytes left"
+    );
+}
+
+#[test]
+fn sabotaged_open_judged_lets_the_dropped_container_keep_its_burst() {
+    let (burst, left, reason) = dropped_container_at_the_park(true);
+    assert_eq!(reason, "", "premise: sabotaged, the opening minor runs untraced");
+    assert!(
+        left >= burst * 3 / 4,
+        "without the rule the snapshot shades the dead container's children and \
+         the full keeps them ({left} of {burst} bytes left): the fixture must bite"
+    );
+}
