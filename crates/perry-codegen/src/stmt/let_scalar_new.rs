@@ -35,7 +35,13 @@ pub(super) fn try_lower_scalar_replaced_new(
     ) = init
     {
         let is_imported = ctx.imported_class_ctors.contains_key(class_name);
-        if ctx.non_escaping_news.contains_key(&id) && !is_imported {
+        // The inlined construction runs the named parent chain: only a
+        // chain proven unrelinked may stand for the live `super()` edges.
+        let chain_static = ctx
+            .classes
+            .get(class_name)
+            .is_some_and(|class| crate::expr::super_constructor::chain_is_static(ctx, class));
+        if ctx.non_escaping_news.contains_key(&id) && !is_imported && chain_static {
             // Extract all class data we need (field names + ctor) before
             // taking mutable borrows on ctx. Clone out of the shared
             // `classes` map so we release the immutable borrow early.
