@@ -17,7 +17,7 @@ pub(crate) use budgeted::{
     gc_boundary_safepoint_poll, gc_budgeted_cycle_active, gc_runtime_safepoint_poll,
 };
 pub(in crate::gc) use budgeted::{
-    gc_budgeted_full_cycle_active, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
+    gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
     gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, BudgetedGcTrigger,
 };
 pub use budgeted::{

@@ -179,6 +179,11 @@ pub(super) fn collect() {
         flags.set(previous | GC_FLAG_IN_ALLOC);
         previous & GC_FLAG_IN_ALLOC
     }));
+    // R-MINOR-IN-CYCLE (TRIGFULL1): inside an open budgeted full the young
+    // leaves read live through the full's young TAMS; the service judges them
+    // by its own verdict, and a leaf it promotes is live for the full. Dropped
+    // last, after the retirement below.
+    let _open_full = super::minor_in_cycle::enter_without_malloc_sweep();
     let _step = super::allocation_pacing::CollectorStepGuard::enter();
     let _change =
         super::heap_generation::HeapChange::begin(super::heap_generation::HeapChangeKind::Sweep);

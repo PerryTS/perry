@@ -375,3 +375,282 @@ fn sabotaged_clean_end_leaves_a_stale_bit_and_the_next_full_frees_the_child() {
          container and frees its child: the fixture must bite"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Fixtures 3-6 (P2): R-MINOR-IN-CYCLE. A copying minor runs inside the open
+// budgeted full instead of finishing it.
+// ---------------------------------------------------------------------------
+
+fn minors_in_cycle() -> u64 {
+    super::super::minor_in_cycle::MINORS_IN_CYCLE.with(std::cell::Cell::get)
+}
+
+#[derive(Debug)]
+struct InCycle {
+    ran_in_cycle: bool,
+    not_drained: bool,
+    container_kept: bool,
+    x_kept: bool,
+    x_in_container: bool,
+    /// After the minor, the container's young slots name objects the heap holds.
+    children_forwarded: bool,
+    /// After the full, the promoted copy `w'` is kept and intact.
+    promoted_kept: bool,
+    /// After the full and one more minor, the survivor child `y` is intact.
+    survivor_kept: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct InCycleSabotage {
+    enter_old: bool,
+    lift: bool,
+    recolour: bool,
+}
+
+unsafe fn object_holds_number(addr: usize) -> bool {
+    heap_objects().contains(&addr)
+        && ((addr as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *const u64)
+            .read()
+            == NUMBER
+}
+
+/// The rooted old `p` is traced (black) early in a budgeted full. Its slot 0
+/// holds a young-large container `c` (stored before the snapshot) with an old
+/// `x`, a young `y` (stays young: survivor) and a young `w` tenured at its
+/// first minor (a promoted copy). While the full marks, a copying minor runs:
+/// it must run inside (no drain), forward `c`'s young slots, and promote `c`
+/// (a young-large extent that survives turns old) and `w`. Nothing the full
+/// traces names `c` or `w'` afterwards (`p` is black), so only R-ENTER-OLD-LIVE
+/// keeps them through the full's sweep.
+fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+
+        let (x, _) = alloc_old_test_object(0);
+        let (q, _) = alloc_old_test_object(0);
+        let (p, p_fields) = alloc_old_test_object(2);
+        let c = young_large_array();
+        let (y, y_fields) = alloc_nursery_test_object(1);
+        y_fields.write(NUMBER);
+        let (w, w_fields) = alloc_nursery_test_object(1);
+        w_fields.write(NUMBER);
+        (*header_from_user_ptr(w as *const u8)).gc_flags |= GC_FLAG_TENURED;
+        crate::array::js_array_set_f64_extend(c, 0, f64::from_bits(ptr_bits(x as usize)));
+        crate::array::js_array_set_f64_extend(c, 1, f64::from_bits(ptr_bits(y as usize)));
+        crate::array::js_array_set_f64_extend(c, 2, f64::from_bits(ptr_bits(w as usize)));
+        js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, ptr_bits(c as usize));
+        p_fields.write(ptr_bits(c as usize));
+        js_write_barrier_slot(ptr_bits(p as usize), p_fields.add(1) as u64, ptr_bits(q as usize));
+        p_fields.add(1).write(ptr_bits(q as usize));
+        let p_root = Box::into_raw(Box::new(ptr_bits(p as usize)));
+        js_gc_register_global_root(p_root as i64);
+
+        open_budgeted_full_past_snapshot();
+        for _ in 0..100_000 {
+            if is_marked(q as usize) {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(is_marked(q as usize), "premise: `p` is traced");
+        assert!(satb_marking(), "premise: the full still marks");
+
+        let before = minors_in_cycle();
+        let mic = &super::super::minor_in_cycle::ENTER_OLD_SABOTAGED;
+        mic.with(|s| s.set(sabotage.enter_old));
+        super::super::minor_in_cycle::YOUNG_LIFT_SABOTAGED.with(|s| s.set(sabotage.lift));
+        super::super::minor_in_cycle::RECOLOUR_SABOTAGED.with(|s| s.set(sabotage.recolour));
+        let _ = gc_collect_minor();
+        mic.with(|s| s.set(false));
+        super::super::minor_in_cycle::YOUNG_LIFT_SABOTAGED.with(|s| s.set(false));
+        super::super::minor_in_cycle::RECOLOUR_SABOTAGED.with(|s| s.set(false));
+        let ran_in_cycle = minors_in_cycle() == before + 1;
+        let not_drained = gc_budgeted_cycle_active();
+        assert_eq!(
+            crate::arena::classify_heap_generation(c as usize),
+            crate::arena::HeapGeneration::Old,
+            "premise: the surviving young-large container turned old"
+        );
+        let slot = |i: u32| crate::array::js_array_get_f64(c, i).to_bits() & crate::value::POINTER_MASK;
+        let y2 = slot(1) as usize;
+        let w2 = slot(2) as usize;
+        let children_forwarded = y2 != y as usize
+            && w2 != w as usize
+            && object_holds_number(y2)
+            && object_holds_number(w2);
+        if !children_forwarded {
+            // Lift twin: the slots name reset from-space; cut them raw.
+            crate::array::js_array_set_f64_extend(c, 1, f64::from_bits(NUMBER));
+            crate::array::js_array_set_f64_extend(c, 2, f64::from_bits(NUMBER));
+        }
+
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let container_kept = live.contains(&(c as usize));
+        let x_kept = live.contains(&(x as usize));
+        let x_in_container =
+            container_kept && slot(0) == ptr_bits(x as usize) & crate::value::POINTER_MASK;
+        let promoted_kept = container_kept && children_forwarded && object_holds_number(w2);
+        if !container_kept {
+            p_fields.write(NUMBER);
+        } else if !promoted_kept {
+            crate::array::js_array_set_f64_extend(c, 2, f64::from_bits(NUMBER));
+        }
+        let survivor_kept = if container_kept && children_forwarded {
+            let _ = gc_collect_minor();
+            object_holds_number(slot(1) as usize)
+        } else {
+            false
+        };
+        InCycle {
+            ran_in_cycle,
+            not_drained,
+            container_kept,
+            x_kept,
+            x_in_container,
+            children_forwarded,
+            promoted_kept,
+            survivor_kept,
+        }
+    })
+    .join()
+    .expect("R-MINOR-IN-CYCLE fixture thread must not panic")
+}
+
+#[test]
+fn a_minor_inside_an_open_full_runs_beside_it_and_keeps_what_turned_old() {
+    let r = minor_inside_open_full(InCycleSabotage::default());
+    assert!(r.ran_in_cycle && r.not_drained, "the minor runs inside the open full: {r:?}");
+    assert!(r.children_forwarded, "the minor forwards the container's young slots: {r:?}");
+    assert!(r.container_kept && r.x_kept && r.x_in_container, "{r:?}");
+    assert!(r.promoted_kept, "the copy promoted inside the full is live for it: {r:?}");
+    assert!(r.survivor_kept, "the promoted container's survivor child is remembered: {r:?}");
+}
+
+#[test]
+fn sabotaged_block_turned_old_without_tams_is_swept_by_the_full() {
+    let r = minor_inside_open_full(InCycleSabotage { enter_old: true, ..Default::default() });
+    assert!(r.ran_in_cycle && r.children_forwarded, "premise: {r:?}");
+    assert!(
+        !r.container_kept,
+        "without TAMS the container that turned old is unmarked and swept: the fixture must bite"
+    );
+}
+
+#[test]
+fn sabotaged_promoted_copy_without_colour_is_swept_by_the_full() {
+    let r = minor_inside_open_full(InCycleSabotage { recolour: true, ..Default::default() });
+    assert!(r.ran_in_cycle && r.children_forwarded && r.container_kept, "premise: {r:?}");
+    assert!(
+        !r.promoted_kept,
+        "without its birth colour the promoted copy is swept: the fixture must bite"
+    );
+}
+
+#[test]
+fn sabotaged_young_space_not_lifted_leaves_the_container_unscanned() {
+    let r = minor_inside_open_full(InCycleSabotage { lift: true, ..Default::default() });
+    assert!(r.ran_in_cycle, "premise: {r:?}");
+    assert!(
+        !r.children_forwarded,
+        "judged through the full's young TAMS the container reads marked and is never \
+         scanned: the fixture must bite"
+    );
+}
+
+/// R-MINOR-DRAINS-LOG + the held seeds: an old `x` reachable at the snapshot
+/// only through the deep old parent `p` is moved into a rooted young `z` and
+/// `p`'s slot is overwritten (logged). The minor drains the log first, which
+/// shades `x` and seeds it; the seed must survive the minor so the full traces
+/// `x` and keeps its old child `k`.
+fn seeds_across_a_minor(sabotaged: bool) -> (bool, bool, bool) {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+
+        let (k, _) = alloc_old_test_object(0);
+        let (x, x_fields) = alloc_old_test_object(1);
+        x_fields.write(ptr_bits(k as usize));
+        let (p, p_fields) = alloc_old_test_object(1);
+        p_fields.write(ptr_bits(x as usize));
+        let mut next = ptr_bits(p as usize);
+        for _ in 0..CHAIN {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let (h, h_fields) = alloc_old_test_object(1);
+        h_fields.write(next);
+        let h_root = Box::into_raw(Box::new(ptr_bits(h as usize)));
+        js_gc_register_global_root(h_root as i64);
+
+        open_budgeted_full_past_snapshot();
+        budgeted_step();
+        assert!(!is_marked(x as usize), "premise: the mark has not reached `x`");
+        let (z, z_fields) = alloc_nursery_test_object(1);
+        z_fields.write(ptr_bits(x as usize));
+        let z_root = Box::into_raw(Box::new(ptr_bits(z as usize)));
+        js_gc_register_global_root(z_root as i64);
+        js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, NUMBER);
+        p_fields.write(NUMBER);
+        let logged = super::super::barrier::satb::satb_logged_for_tests()
+            .contains(&ptr_bits(x as usize));
+
+        let before = minors_in_cycle();
+        super::super::minor_in_cycle::SEEDS_HOLD_SABOTAGED.with(|s| s.set(sabotaged));
+        let _ = gc_collect_minor();
+        super::super::minor_in_cycle::SEEDS_HOLD_SABOTAGED.with(|s| s.set(false));
+        let ran_in_cycle = minors_in_cycle() == before + 1 && gc_budgeted_cycle_active();
+        let log_empty = super::super::barrier::satb::satb_logged_for_tests().is_empty();
+
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let k_kept = live.contains(&(k as usize));
+        if !k_kept && live.contains(&(x as usize)) {
+            x_fields.write(NUMBER);
+        }
+        (logged && ran_in_cycle, log_empty, k_kept)
+    })
+    .join()
+    .expect("seeds fixture thread must not panic")
+}
+
+#[test]
+fn a_minor_inside_an_open_full_drains_the_log_and_keeps_the_fulls_seeds() {
+    let (premise, log_empty, k_kept) = seeds_across_a_minor(false);
+    assert!(premise, "premise: `x` was logged and the minor ran inside the full");
+    assert!(log_empty, "the minor drains the SATB log before anything moves");
+    assert!(k_kept, "the seed the drain pushed survives the minor; the full traces `x`");
+}
+
+#[test]
+fn sabotaged_minor_dropping_the_fulls_seeds_loses_the_child() {
+    let (premise, _, k_kept) = seeds_across_a_minor(true);
+    assert!(premise, "premise: `x` was logged and the minor ran inside the full");
+    assert!(
+        !k_kept,
+        "`x` is marked by the drain but its seed is gone, so its child is never traced and \
+         is swept: the fixture must bite"
+    );
+}

@@ -675,6 +675,10 @@ thread_local! {
     /// the remark and the weak passes) and its sweep walks young blocks.
     pub(in crate::gc) static YOUNG_JUDGED_SABOTAGED: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    /// Sabotage for the R-RS-ONE-STEP fixture: the remembered-set clear of a
+    /// young-out cycle is sliced like any other subphase.
+    pub(in crate::gc) static RS_ONE_STEP_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -894,6 +898,12 @@ impl GcCycleState {
         if YOUNG_JUDGED_SABOTAGED.with(std::cell::Cell::get) {
             return false;
         }
+        self.young_out
+    }
+
+    /// The young space is outside this cycle (R-YOUNG-OUT): a copying minor
+    /// may run between its steps (R-MINOR-IN-CYCLE).
+    pub(in crate::gc) fn holds_young_out(&self) -> bool {
         self.young_out
     }
 
@@ -1523,10 +1533,20 @@ impl GcCycleState {
                             self.pre_clear_dirty_snapshot =
                                 Some(super::barrier::remembered_dirty_snapshot::<DIAGNOSTICS>());
                         }
+                        // R-RS-ONE-STEP (TRIGFULL1): with the young space out,
+                        // minors run between this cycle's steps; one that ran
+                        // between the dirty snapshot and the restore would
+                        // trace from a half-cleared remembered set and lose the
+                        // entries its promotions record. Snapshot, clear and
+                        // restore are one step (~0.1-0.15 ms measured).
+                        #[cfg(test)]
+                        let one_step = self.young_out && !RS_ONE_STEP_SABOTAGED.with(std::cell::Cell::get);
+                        #[cfg(not(test))]
+                        let one_step = self.young_out;
                         reclaim_state
                             .remembered_set_clear
                             .get_or_insert_with(RememberedSetClearState::new)
-                            .step_counted(remaining)
+                            .step_counted(if one_step { usize::MAX } else { remaining })
                     };
                     remaining = remaining.saturating_sub(clear.work_units);
                     if DIAGNOSTICS {
