@@ -1725,16 +1725,22 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
     }
 }
 
-/// Escape special characters in a string for display
+/// Escape special characters in a string for display. Like node `strEscape`,
+/// the other C0 controls and `\x7F..\x9F` print as `\xHH` (#15734).
 fn escape_string(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
             '\\' => result.push_str("\\\\"),
             '\'' => result.push_str("\\'"),
+            '\u{8}' => result.push_str("\\b"),
+            '\u{c}' => result.push_str("\\f"),
             '\n' => result.push_str("\\n"),
             '\r' => result.push_str("\\r"),
             '\t' => result.push_str("\\t"),
+            _ if (c as u32) < 0x20 || ('\u{7f}'..'\u{a0}').contains(&c) => {
+                result.push_str(&format!("\\x{:02X}", c as u32));
+            }
             _ => result.push(c),
         }
     }

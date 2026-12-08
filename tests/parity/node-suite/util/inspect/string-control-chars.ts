@@ -1,0 +1,12 @@
+// util.inspect of a string writes C0 controls, DEL and the C1 range as \xHH
+// (uppercase hex), the same way at top level as inside an array.
+import { format, inspect } from "node:util";
+
+console.log(JSON.stringify(inspect("a\0b")));
+console.log(JSON.stringify(inspect("x\x01\x1by\x7f")));
+console.log(JSON.stringify(inspect(["\0", "\x7f"])));
+console.log(JSON.stringify(inspect("\b\f\v\x85\x9f\xa0")));
+console.log(JSON.stringify(inspect("tab\tnl\ncr\r")));
+console.log(JSON.stringify(inspect({ "k\x01": 1 })));
+console.log(JSON.stringify(inspect(new String("\x03"))));
+console.log(JSON.stringify(format("%o", "\x02")));
