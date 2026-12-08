@@ -319,13 +319,14 @@ impl<'a> FuncEmitCtx<'a> {
     }
 }
 
-/// The bridge and operands of a `join` or `resolve` call. HIR folds `join(a, b, c)` into
-/// `PathJoin(PathJoin(a, b), c)` and `resolve(a, b, c)` into
-/// `PathResolve(PathResolveJoin(PathResolveJoin(a, b), c))`; the web target calls Node's
-/// n-ary function once with every operand, in source order, because joining or resolving
-/// pairwise normalizes (or resolves) the intermediate result: `join("", "", "/b")` is
-/// `"/b"`, and `win32.resolve("C:/base", "D:tmp", "C:leaf")` is `C:\base\leaf`. An explicit
-/// `join(join(a, b), c)` has the same HIR, so it is joined in one call too.
+/// The bridge and operands of a `join` or `resolve` call. HIR keeps every operand of
+/// `join(a, b, c)` in `PathJoin(vec![a, b, c])` (`PathWin32Join` likewise) and folds
+/// `resolve(a, b, c)` into `PathResolve(PathResolveJoin(PathResolveJoin(a, b), c))`; the web
+/// target calls Node's n-ary function once with every operand, in source order, because
+/// joining or resolving pairwise normalizes (or resolves) the intermediate result:
+/// `join("", "", "/b")` is `"/b"`, and `win32.resolve("C:/base", "D:tmp", "C:leaf")` is
+/// `C:\base\leaf`. An explicit `join(join(a, b), c)` is a `PathJoin` operand of another
+/// `PathJoin`, so the inner call is joined on its own first, as in Node.
 pub(in crate::emit) fn path_operands(expr: &Expr) -> Option<(&'static str, Vec<&Expr>)> {
     use perry_hir::PathWin32Method as M;
     fn chain<'e>(
