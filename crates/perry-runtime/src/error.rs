@@ -917,33 +917,43 @@ unsafe fn apply_cause_from_options(error: *mut ErrorHeader, options: f64) {
 /// instance when its constructor forwards `super(message, options)`. Such an
 /// instance is a generic heap object (not an `ErrorHeader`) — the super-call
 /// codegen sets `message`/`name` as object properties — so the cause must be
-/// installed as a (non-enumerable) own `cause` property on the object too,
-/// matching Node's `InstallErrorCause`. Mirrors `apply_cause_from_options`:
-/// reads `options.cause` via the generic getter (works for object literals
-/// and runtime-held options alike) and is a no-op for non-object options.
+/// installed as a (non-enumerable) own `cause` property on the object too.
+/// This is ECMA-262 InstallErrorCause (20.5.8.1): when `options` is an
+/// object, HasProperty(options, "cause") runs first and Get runs only when
+/// it is true; a present cause is installed whatever its value, `undefined`
+/// and inherited ones included (#16248). Non-object options are ignored.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_apply_cause_to_object(
     obj: *mut crate::object::ObjectHeader,
     options: f64,
 ) {
-    let opts = crate::value::JSValue::from_bits(options.to_bits());
-    if !opts.is_pointer() {
+    if !unsafe { crate::object::value_is_object_like(options) } {
         return;
     }
+    // The `has`/`get` traps and the key allocation can collect: root the
+    // instance, the options and the key across them.
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_h = scope.root_raw_mut_ptr(obj);
     let options_h = scope.root_nanbox_f64(options);
     let key_h = scope.root_string_ptr(js_string_from_bytes(b"cause".as_ptr(), 5));
-    let key_f64 =
-        key_h.with_const_ptr(|key: *const StringHeader| crate::value::js_nanbox_string(key as i64));
-    let cause = crate::value::js_dyn_index_get(options_h.get_nanbox_f64(), key_f64);
-    if cause.to_bits() != TAG_UNDEFINED_BITS {
-        obj_h.with_mut_ptr(|obj| {
-            key_h.with_const_ptr(|key| {
-                crate::object::js_object_set_field_by_name_nonenum(obj, key, cause);
-            })
-        });
+    let key_f64 = || {
+        key_h.with_const_ptr(|key: *const StringHeader| crate::value::js_nanbox_string(key as i64))
+    };
+    if crate::proxy::js_reflect_has(options_h.get_nanbox_f64(), key_f64()).to_bits()
+        != crate::value::TAG_TRUE
+    {
+        return;
     }
+    let cause = crate::proxy::js_reflect_get(
+        options_h.get_nanbox_f64(),
+        key_f64(),
+        options_h.get_nanbox_f64(),
+    );
+    obj_h.with_mut_ptr(|obj| {
+        key_h.with_const_ptr(|key| {
+            crate::object::js_object_set_field_by_name_nonenum(obj, key, cause);
+        })
+    });
 }
 
 /// #2836: allocate an Error (or native subclass) carrying a `{ cause }`
