@@ -186,6 +186,53 @@ pub(crate) fn variant_archive_name_for(name: &str, instrumented: bool) -> String
     }
 }
 
+/// Node built-in modules whose native implementation never hands a pattern
+/// to the RegExp compiler (#16109): no glob matching, no (de)serialization
+/// of a RegExp, no evaluation of source text. A RegExp a program passes to
+/// one of them (`assert.match`) was compiled where the program built it,
+/// which `feature_detect/regex_unicode.rs` sees. Any module not listed here,
+/// npm shims included, stays an open producer.
+fn module_never_compiles_patterns(module: &str) -> bool {
+    matches!(
+        module.strip_prefix("node:").unwrap_or(module),
+        "assert"
+            | "assert/strict"
+            | "async_hooks"
+            | "buffer"
+            | "console"
+            | "constants"
+            | "crypto"
+            | "dgram"
+            | "diagnostics_channel"
+            | "dns"
+            | "dns/promises"
+            | "events"
+            | "http"
+            | "http2"
+            | "https"
+            | "net"
+            | "os"
+            | "perf_hooks"
+            | "process"
+            | "punycode"
+            | "querystring"
+            | "readline"
+            | "readline/promises"
+            | "stream"
+            | "stream/consumers"
+            | "stream/promises"
+            | "stream/web"
+            | "string_decoder"
+            | "timers"
+            | "timers/promises"
+            | "tls"
+            | "tty"
+            | "util"
+            | "util/types"
+            | "zlib"
+    )
+}
+
 pub(crate) fn auto_optimized_cross_features(
     ctx: &CompilationContext,
     features: &BTreeSet<&'static str>,
@@ -247,7 +294,10 @@ pub(crate) fn auto_optimized_cross_features(
         || ctx.needs_ui
         || ctx.needs_plugins
         || !ctx.native_addons.is_empty()
-        || !ctx.native_module_imports.is_empty()
+        || ctx
+            .native_module_imports
+            .iter()
+            .any(|module| !module_never_compiles_patterns(module))
     {
         cross_features.push("perry-runtime/regex-unicode".to_string());
     }
