@@ -469,6 +469,16 @@ fn lower_property_site(
         let value = lower_property_site_tail(ctx, property, global_reference, obj_box)?;
         return Ok(crate::expr::layout_read::finish(ctx, arm, &value));
     }
+    // Under a native host the entered realm's binding object (an ordinary
+    // object) answers first; its miss is the read below, entry call included.
+    if global_reference.is_some()
+        && let Some(arm) = super::host_binding_read::begin(ctx, property)
+    {
+        let obj_box = lower_expr(ctx, object)?;
+        crate::expr::calls::emit_call_location_at(ctx, byte_offset);
+        let value = lower_property_site_tail(ctx, property, global_reference, obj_box)?;
+        return Ok(crate::expr::layout_read::finish(ctx, arm, &value));
+    }
     let obj_box = lower_expr(ctx, object)?;
     // #5247: record this access's source location right after the receiver is
     // evaluated and before the nullish-receiver throw path (the inline diamond

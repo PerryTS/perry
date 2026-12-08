@@ -12,6 +12,7 @@ builtin_species_getter_thunk	f64	ptr,i64
 clearImmediate	void	i64
 clearInterval	void	i64
 clearTimeout	void	i64
+event_emitter_init	f64	f64,f64
 function_prototype_apply_thunk	f64	ptr,i64,f64,f64
 gc_check_trigger_export	void	
 getenv	ptr	ptr
@@ -1793,6 +1794,7 @@ js_get_string_pointer_unified	i64	f64
 js_getenv	ptr	ptr
 js_getenv_value	f64	ptr
 js_global_assign_existing_or_throw	f64	f64,f64
+js_global_binding_probe	f64	i64,i64
 js_global_get_field_slow	f64	i64,ptr
 js_global_get_optional	f64	f64
 js_global_get_or_throw_unresolved	f64	f64

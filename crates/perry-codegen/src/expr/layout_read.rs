@@ -541,6 +541,20 @@ pub(crate) struct LayoutRead {
     run: Option<RunOut>,
 }
 
+impl LayoutRead {
+    /// An arm whose hit is `hit_value`, produced in `hit_label`, which
+    /// branches to `merge_idx` (the native-host global binding probe,
+    /// `property_get/host_binding_read.rs`).
+    pub(crate) fn hit(hit_value: String, hit_label: String, merge_idx: usize) -> Self {
+        LayoutRead {
+            hit_value,
+            hit_label,
+            merge_idx,
+            run: None,
+        }
+    }
+}
+
 /// The (mask bit, slot) when `property` is read through the 2c arm.
 pub(crate) fn admitted(ctx: &FnCtx<'_>, property: &str) -> Option<(u32, u32)> {
     if property == "length" || property == "size" || property.bytes().all(|b| b.is_ascii_digit()) {
