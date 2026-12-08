@@ -1866,6 +1866,7 @@ mod ee_store_init;
 mod http_server_object;
 mod event_listener_keys;
 mod native_fs_effects;
+mod net_is_ip_effects;
 mod native_fs_watch;
 mod native_module_ref;
 mod builtin_load_identity;
