@@ -138,7 +138,7 @@ fn note_refused_forwarding_target() {
 /// `array::push_pop`'s growth stub, which requires `GC_FLAG_ARENA` at install
 /// time) all operate on arena objects.
 ///
-/// This is NOT the `self.ptrs.classify()` gate that
+/// This is NOT the `self.heap.ptrs.classify()` gate that
 /// `CopyingNurseryCollector::rewrite_raw_addr` documents as having broken
 /// `shapes.entries`. That one additionally narrows on SPACE and resolves the
 /// active/inactive survivor thread-locals, which is what rejected legitimate

@@ -188,6 +188,43 @@ impl MarkBits {
         *word &= !bit;
     }
 
+    /// Clear the mark of every header in `[start, end)`: a run of objects this
+    /// block holds back to back (a copying minor's copies, a promoted block).
+    /// `end` is clamped to the bytes the bitmap describes, so an oversized
+    /// extent's one object clears only its own bit. Never touches the
+    /// metadata words (`start >= base()`).
+    ///
+    /// # Safety
+    /// `self` is the bits of a live arena block, `start` lies in it, and no
+    /// header in the range carries a mark another collection still needs.
+    pub(crate) unsafe fn clear_range(self, start: usize, end: usize) {
+        debug_assert!(start >= self.base() && start < self.end());
+        let end = end.min(self.end());
+        if start >= end {
+            return;
+        }
+        let first = (start & (ALIGN - 1)) >> OBJECT_START_SHIFT;
+        let last = ((end - 1) & (ALIGN - 1)) >> OBJECT_START_SHIFT;
+        let words = self.extent as *mut u64;
+        let (fw, lw) = (first >> 6, last >> 6);
+        let lo = !0u64 << (first & 63);
+        let hi = !0u64 >> (63 - (last & 63));
+        if fw == lw {
+            *words.add(fw) &= !(lo & hi);
+            return;
+        }
+        *words.add(fw) &= !lo;
+        // Read before write: an in-place promoted block's bitmap pages that
+        // no mark touched are not resident, and stay so.
+        for w in fw + 1..lw {
+            let p = words.add(w);
+            if *p != 0 {
+                *p = 0;
+            }
+        }
+        *words.add(lw) &= !hi;
+    }
+
     /// Does any object of the block carry a mark?
     pub(crate) unsafe fn any_marked(self) -> bool {
         self.tams() != 0 || (0..DATA_WORDS).any(|w| *self.data_words().add(w) != 0)

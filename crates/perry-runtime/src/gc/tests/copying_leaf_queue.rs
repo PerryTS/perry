@@ -36,8 +36,11 @@ fn promoted_leaves_are_not_queued_but_keep_survival_accounting() {
         let promotion = crate::arena::retag_young_for_in_place_promotion(true);
         let mut collector =
             CopyingNurseryCollector::new::<{ cfg!(test) }>(CopyingPointerSet::new());
-        let ptr = collector.ptrs.classify(leaf).unwrap();
+        let ptr = collector.heap.ptrs.classify(leaf).unwrap();
         assert_eq!(ptr.kind, CopyingPointerKind::PromotedYoung);
+        // As `run_copied_minor_attempt`: a traced in-place promotion hands
+        // its blocks to the range clear.
+        collector.in_place_blocks = promotion.block_ranges().collect();
         assert_eq!(collector.mark_classified_addr::<true>(leaf, ptr), leaf);
         assert_eq!(collector.moved_headers, vec![ptr.header]);
         assert_eq!(collector.stats.in_place_promoted_objects, 1);
@@ -58,7 +61,7 @@ fn nonmoving_leaves_are_marked_and_cleared_without_a_drain_entry() {
         let leaf = crate::arena::arena_alloc_gc_longlived(32, 8, GC_TYPE_STRING) as usize;
         let mut collector =
             CopyingNurseryCollector::new::<{ cfg!(test) }>(CopyingPointerSet::new());
-        let ptr = collector.ptrs.classify(leaf).unwrap();
+        let ptr = collector.heap.ptrs.classify(leaf).unwrap();
         assert_eq!(ptr.kind, CopyingPointerKind::Longlived);
         assert_eq!(collector.mark_addr::<true>(leaf), Some(leaf));
         assert_eq!(collector.marked_headers, vec![ptr.header]);

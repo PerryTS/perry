@@ -282,6 +282,13 @@ pub(crate) fn young_in_use_bytes_after_retag() -> usize {
     total
 }
 
+impl InPlacePromotion {
+    /// `(base, size)` of every block this promotion retagged.
+    pub(crate) fn block_ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.blocks.iter().map(|b| (b.base, b.size))
+    }
+}
+
 fn collect_blocks(blocks: &[ArenaBlock], source: PromotionSource, out: &mut InPlacePromotion) {
     for (index, block) in blocks.iter().enumerate() {
         if block.data.is_null()
@@ -451,6 +458,10 @@ fn flush_page_run(
     }
 }
 
+/// Bytes ahead of the stamp walk's cursor it prefetches (~10 objects of the
+/// median 110 B: about one memory latency of per-object work).
+const STAMP_AHEAD: usize = 1024;
+
 /// Linear walk of one promoted block: stamp `GC_FLAG_TENURED` on every header,
 /// and register the live ones with the old-gen page index in per-page bulk
 /// runs. Returns `(objects, live_objects, live_bytes)`.
@@ -497,6 +508,10 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
             break;
         }
         let header_ptr = unsafe { block.data.add(aligned) };
+        // The next header's address is this header's size: a dependent load
+        // chain the hardware cannot run ahead of. The block is walked in
+        // address order, so request the line STAMP_AHEAD bytes on.
+        crate::gc::prefetch::prefetch_read_ahead(header_ptr as usize, STAMP_AHEAD);
         let header = header_ptr as *mut GcHeader;
         let total = unsafe { (*header).size } as usize;
         if total < crate::gc::GC_HEADER_SIZE || total > block.size - aligned {
