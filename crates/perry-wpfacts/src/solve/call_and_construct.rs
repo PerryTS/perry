@@ -1617,28 +1617,66 @@ impl Model {
                 if self.funcs[ctor as usize].forwards_super {
                     // `constructor(...a) { super(...a) }`: the parent runs
                     // with this `new` call's arguments (DECISIONS 49).
-                    let receiver = self.node_l("forwarded-super-this");
-                    self.cons(receiver, Cons::SuperCtor { class: tm, call });
-                    self.add_tok(receiver, inst);
+                    self.emit_super_ctor(call, tm, inst, "forwarded-super-this");
                 }
             }
             (None, Some(_), _) => {
                 // Implicit `constructor(...a) { super(...a) }`.
-                let receiver = self.node_l("implicit-super-this");
-                self.cons(receiver, Cons::SuperCtor { class: tm, call });
-                self.add_tok(receiver, inst);
+                self.emit_super_ctor(call, tm, inst, "implicit-super-this");
             }
             (None, None, Some(_)) => self.with_native(call, |m, call| {
                 builtins::native_parent_ctor(m, tm, call, inst)
             }),
             (None, None, None) if parent_value => {
                 // The same, the parent being the value of `extends` (§17.2).
-                let receiver = self.node_l("implicit-super-this");
-                self.cons(receiver, Cons::SuperCtor { class: tm, call });
-                self.add_tok(receiver, inst);
+                self.emit_super_ctor(call, tm, inst, "implicit-super-this");
             }
             (None, None, None) => {}
         }
+    }
+
+    /// Emit `Cons::SuperCtor` for an implicit or forwarded `super(...)` call.
+    /// When the derived class has instance fields, ECMA-262 13.3.7.1 / 7.3.33
+    /// defines them on the object returned by `super()`, so objects returned by
+    /// the parent constructor flow into `field_init`'s `this`.
+    fn emit_super_ctor(&mut self, call: CallId, tm: TmplId, inst: Tok, label: &'static str) {
+        let super_call = if let Some(fi) = self.tmpls[tm as usize].field_init {
+            let c = self.calls[call as usize].clone();
+            let super_ret = self.node_l("super-ret");
+            self.edge(super_ret, c.ret);
+            let key = (crate::summary::MK_SUPER_DERIVED, tm, 0);
+            match self.solver_call_keyed_id(
+                call,
+                key,
+                None,
+                CallSite {
+                    ret: super_ret,
+                    ..c
+                },
+            ) {
+                Ok(sc) => {
+                    let objs = self.node_l("derived-field-this");
+                    self.cons(super_ret, Cons::Objects { dst: objs });
+                    let ft = self.funcs[fi as usize].token;
+                    let fnode = self.node_l("derived-field-init");
+                    self.add_tok(fnode, ft);
+                    self.cons(fnode, Cons::ThisFrom { recv: objs });
+                    sc
+                }
+                Err(sc) => sc,
+            }
+        } else {
+            call
+        };
+        let receiver = self.node_l(label);
+        self.cons(
+            receiver,
+            Cons::SuperCtor {
+                class: tm,
+                call: super_call,
+            },
+        );
+        self.add_tok(receiver, inst);
     }
 
     /// Whether constructor `f` may return a value `new` keeps instead of its

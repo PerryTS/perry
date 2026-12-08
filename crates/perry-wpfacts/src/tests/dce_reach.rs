@@ -198,3 +198,42 @@ fn an_unobserved_getter_stays_inactive_beside_a_redefined_index() {
         "an index read does not activate every getter"
     );
 }
+
+#[test]
+fn a_derived_class_field_reaches_a_base_constructor_proxy_define_property_trap() {
+    // ECMA-262 13.3.7.1 SuperCall / 7.3.33 InitializeInstanceElements: a
+    // derived class's instance fields are defined on the object returned by
+    // `super()`, so a Proxy returned by the base constructor runs its
+    // `defineProperty` trap.
+    for (name, derived_body) in [
+        ("implicit-ctor", "x = 8;"),
+        ("explicit-super", "x = 8; constructor() { super(); }"),
+        (
+            "forwarded-super",
+            "x = 8; constructor(...a: any[]) { super(...a); }",
+        ),
+    ] {
+        let src = format!(
+            "function mark() {{ return 0; }}\n\
+class Base {{\n\
+  constructor() {{\n\
+    return new Proxy({{}}, {{\n\
+      defineProperty(t: any, k: any, d: any) {{\n\
+        mark();\n\
+        return Reflect.defineProperty(t, k, d);\n\
+      }}\n\
+    }});\n\
+  }}\n\
+}}\n\
+class Derived extends Base {{ {derived_body} }}\n\
+const v: any = new Derived();\n\
+console.log(v.x);\n"
+        );
+        let pf = facts(&src);
+        assert!(pf.body_reach.complete, "{name}: solve completes");
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(&src, "mark"))),
+            "{name}: the Proxy defineProperty trap runs"
+        );
+    }
+}

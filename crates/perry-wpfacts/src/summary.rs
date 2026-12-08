@@ -82,6 +82,9 @@ pub const MK_NATIVE_NEW: u8 = 12;
 /// (`builtins::reflect_statics`).
 pub const MK_REFLECT_APPLY: u8 = 13;
 pub const MK_REFLECT_CONSTRUCT: u8 = 14;
+/// Implicit or forwarded `super(...)` in a derived class with instance fields
+/// (`Model::run_ctor_chain`).
+pub const MK_SUPER_DERIVED: u8 = 15;
 /// A closure context key for a closure whose captured cells are its
 /// creator's context's (`CAP_OUTER`): the creator's context id with this
 /// bit. Lexical contexts never set it (kinds stop at 7 << 28).
