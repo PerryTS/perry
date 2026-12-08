@@ -751,6 +751,8 @@ impl<'a> Gen<'a> {
         m.widened = finite_fallback;
         m.fb_recv = finite_fallback
             && std::env::var("PERRY_FACTS_FBRECV").ok().as_deref() != Some("0");
+        m.fb_bind = finite_fallback
+            && std::env::var("PERRY_FACTS_FBBIND").ok().as_deref() != Some("0");
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {

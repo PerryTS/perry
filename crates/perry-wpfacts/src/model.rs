@@ -2785,6 +2785,12 @@ pub struct Model {
     /// target's instance for the call takes exactly the receivers whose
     /// lookup found it.
     pub via_calls: FxHashMap<(NodeId, Tok), Vec<CallId>>,
+    /// FB-RECV-BIND: the receivers the method lookups found each function
+    /// value on (`Model::fb_bind`).
+    pub fb_lookup_this: FxHashMap<Tok, NodeId>,
+    /// FB-RECV-BIND: the lookup node that feeds the `this` term of the run
+    /// `bind_instance` binds now (`Model::fb_bind_run`).
+    pub fb_run_this: Option<NodeId>,
     pub builtin_callee: crate::pts::FxHashSet<NodeId>,
     /// Shared accessor walks: (receiver, start, key, load/store/call) → the
     /// node the walk's accessors feed (load/call) or read from (store).
@@ -3934,6 +3940,15 @@ pub struct Model {
     /// which method it is runs once per (call, receiver)
     /// (`solve::native_value::FB_RECV`).
     pub fb_recv: bool,
+    /// Rule FB-RECV-BIND (finite fallback only; `PERRY_FACTS_FBBIND=0`
+    /// turns it off): the receivers a method lookup finds a summarized
+    /// function on are inputs of the function's runs, never a part of a
+    /// binding. Each joins the function value's one lookup node
+    /// (`fb_lookup_this`) once; a method call binds the run once per
+    /// (call, function), its `this` term fed by that node
+    /// (`Model::fb_bind_run`): Σ (function, receiver) + Σ (call,
+    /// function), never calls × functions × receivers.
+    pub fb_bind: bool,
     /// Finite fallback: the longest explicit argument list of a program
     /// call (`Model::finite_call_list`), computed at the first made call.
     pub finite_arity: Option<usize>,
