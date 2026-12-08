@@ -2500,6 +2500,11 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
     /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
     pub runimage_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSBIRTH=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argsbirth`): rule R-ARGS-BIRTH off, a per-site
+    /// run images its `arguments` object under R-RUN-IMAGE again (one object
+    /// for every run of the birth site).
+    pub argsbirth_off: bool,
     /// Negative control (`PERRY_FACTS_CONSTSRC=0`, or
     /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
     /// model's constant operand is a new node at every run again.

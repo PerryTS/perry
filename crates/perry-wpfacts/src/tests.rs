@@ -17,6 +17,7 @@ mod any_key_builtin_read;
 mod anykey_writes;
 mod args_beside_rest;
 mod arg_alias;
+mod args_birth;
 mod arguments_instances;
 mod arguments_object;
 mod arr_floor;
