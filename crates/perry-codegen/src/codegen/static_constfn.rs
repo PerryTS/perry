@@ -1049,12 +1049,6 @@ pub(crate) fn birth_literal(
                     };
                     ctx.block().bitcast_double_to_i64(&number)
                 } else {
-                    // The slot is a second holder of a string value: end its
-                    // sole-owner state (`js_string_append` mutates in place
-                    // only a refcount-1 string). A leaf call, no collection.
-                    if crate::expr::store_may_alias_local_string(ctx, &props[slot].1) {
-                        crate::expr::emit_string_addref_if_heap_string(ctx, value);
-                    }
                     ctx.block().bitcast_double_to_i64(value)
                 };
                 let ptr = ctx.block().gep(I64, &fields, &[(I64, &slot.to_string())]);

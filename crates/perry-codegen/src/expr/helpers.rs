@@ -160,13 +160,6 @@ pub(crate) fn expr_produces_non_pointer_bits_by_construction(ctx: &FnCtx<'_>, ex
 ///   (`expr/array_push.rs`). Neither elision rests on this predicate at all:
 ///   both are proven by the header test emitted at the store.
 ///
-/// It must NEVER gate `js_string_addref_if_heap_string`. That demote is dead
-/// only when the value provably is not a heap string — a claim the `New` arm
-/// does not make, and whose absence is silent corruption rather than a crash
-/// (a refcount==1 string aliased from an array slot, rewritten in place by a
-/// later `+=` on the source local). `array_push.rs` gates it separately on
-/// [`store_needs_string_addref`].
-///
 /// The `New` arm is load-bearing rather than a widening for its own sake: HIR
 /// rewrites a closed-shape object literal into
 /// `New { class_name: "__AnonShape_<hash>", … }` before codegen ever sees it,
@@ -208,29 +201,12 @@ pub(crate) fn array_store_needs_write_barrier(ctx: &FnCtx<'_>, value: &Expr) -> 
     !expr_produces_non_pointer_bits_by_construction(ctx, value)
 }
 
-/// `js_string_addref_if_heap_string` demotes a uniquely-owned (refcount==1)
-/// heap string to shared when it becomes aliased from a heap slot, and is a
-/// no-op for every non-`STRING_TAG` value (`string/alloc.rs`). So it is dead
-/// exactly when the stored value provably cannot be a heap string — a strictly
-/// weaker condition than "cannot be a pointer", which is why this is gated
-/// separately from the layout note above.
-///
-/// **This is keyed on the value expression, never on the declared field type.**
-/// Perry does not validate declared types at runtime (see CLAUDE.md, "No
-/// runtime type *validation*"): a field declared `boolean` legitimately
-/// receives a string that arrived through an `any`, and skipping the demote
-/// there would leave a refcount==1 string aliased from the heap for a later
-/// in-place `+=` to rewrite underneath the stored slot — silent corruption
-/// with no crash to trace it back from.
 /// `js_string_addref_if_heap_string(v)` with the helper's own tag test hoisted
-/// into IR: the call is taken only when `v` carries `STRING_TAG`.
-///
-/// The helper is deliberately applied to every local-sourced copy (#7846: a
-/// declared numeric/object type is not proof the value is not a string), so
-/// on a numeric-heavy path — the ids and records an ECS `world.set` copies
-/// around — every one of those calls returned after its first compare. The
-/// compare is four instructions inline; the call stays exactly as it was for
-/// a real heap string, so the aliasing contract (#7846, #8432) is unchanged.
+/// into IR: the call is taken only when `v` carries `STRING_TAG`. Its callers
+/// are the compiled read of a string append target and a used append value
+/// (`literals_vars::demote_extracted_string_binding`,
+/// `mark_used_append_value`): the only places a sole-owned (refcount 1) string
+/// gets a second name.
 pub(crate) fn emit_string_addref_if_heap_string(ctx: &mut FnCtx<'_>, value: &str) {
     const TAG_MASK_I64: &str = "-281474976710656"; // 0xFFFF_0000_0000_0000
     const STRING_TAG_I64: &str = "9223090561878065152"; // 0x7FFF_0000_0000_0000
@@ -272,66 +248,6 @@ pub(crate) fn expr_is_pool_atom_literal(value: &Expr) -> bool {
         }
     }
     walk(value)
-}
-
-pub(crate) fn class_field_store_needs_string_addref(ctx: &FnCtx<'_>, value: &Expr) -> bool {
-    store_needs_string_addref(ctx, value)
-}
-
-/// Receiver-independent form of [`class_field_store_needs_string_addref`]: the
-/// demote is keyed on the stored value alone, so an array element store asks
-/// exactly the same question. Used by the #7469 elided array push, which drops
-/// the layout note but must keep this call whenever the pushed value could be
-/// a heap string (a `new C()` with a constructor return override can be one).
-pub(crate) fn store_needs_string_addref(ctx: &FnCtx<'_>, value: &Expr) -> bool {
-    !expr_cannot_produce_heap_string(ctx, value)
-}
-
-/// A birth that stores `value` straight into a slot must end the sole-owner
-/// state of a string the value may name: only a variable read can hold a
-/// refcount-1 string another binding still appends to (a call result, a
-/// property read or a literal never does), so only a value that can be a local
-/// read, directly or through `?:`, `&&`, `||`, `??` or `,`, needs the demote.
-pub(crate) fn store_may_alias_local_string(ctx: &FnCtx<'_>, value: &Expr) -> bool {
-    fn reads_local(expr: &Expr) -> bool {
-        match expr {
-            Expr::LocalGet(_) => true,
-            Expr::Conditional {
-                then_expr,
-                else_expr,
-                ..
-            } => reads_local(then_expr) || reads_local(else_expr),
-            Expr::Logical { left, right, .. } => reads_local(left) || reads_local(right),
-            Expr::Sequence(exprs) => exprs.last().is_some_and(reads_local),
-            _ => false,
-        }
-    }
-    reads_local(value) && store_needs_string_addref(ctx, value)
-}
-
-/// The stored value provably does not carry `STRING_TAG`.
-///
-/// Beyond the non-pointer set, the three *literal* constructor forms qualify:
-/// each evaluates to a freshly allocated `POINTER_TAG` value with no path to a
-/// primitive result. `Expr::New` is deliberately excluded — a constructor
-/// return override (`js_ctor_return_override`) makes "what `new C()` evaluates
-/// to" a runtime question, and this predicate must not depend on the answer.
-fn expr_cannot_produce_heap_string(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
-    match expr {
-        Expr::Object(_) | Expr::Array(_, _) | Expr::Closure { .. } => true,
-        Expr::Conditional {
-            then_expr,
-            else_expr,
-            ..
-        } => {
-            expr_cannot_produce_heap_string(ctx, then_expr)
-                && expr_cannot_produce_heap_string(ctx, else_expr)
-        }
-        Expr::Sequence(exprs) => exprs
-            .last()
-            .is_some_and(|last| expr_cannot_produce_heap_string(ctx, last)),
-        _ => expr_produces_non_pointer_bits_by_construction(ctx, expr),
-    }
 }
 
 /// #7469 — emit the at-allocation all-pointer element-layout declaration for
