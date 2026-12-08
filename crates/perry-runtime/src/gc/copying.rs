@@ -645,11 +645,12 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// `scan_from`; then empty the list, so a caller that drains often keeps
     /// it short.
     ///
-    /// The remembered walk calls this after every slot, so a child is copied
-    /// and scanned (with whatever it reaches) before the walk moves on: on an
-    /// after-full minor whose survivors hang off one old array, draining once
-    /// after the walk copied the whole cohort, tens of MB, before scanning
-    /// the first of it, so every scan read a cold copy. Within one drain the
+    /// The remembered walk calls this after the slots of every summary word
+    /// (32 KiB of old slots), so their children are copied and scanned (with
+    /// whatever they reach) before the walk moves on: on an after-full minor
+    /// whose survivors hang off one old array, draining once after the walk
+    /// copied the whole cohort, tens of MB, before scanning the first of it,
+    /// so every scan read a cold copy. Within one drain the
     /// order stays breadth first, the order the roots' drain had before (a
     /// depth-first order cost deltablue +2.5% instructions in mark_addr).
     /// No ephemeron work: that is [`Self::drain`]'s fixed point.
@@ -1147,8 +1148,8 @@ impl RememberedWalkDiag {
 }
 
 /// The copying minor's remembered walk: visit each recorded slot, then drain
-/// after each word (R-DRAIN-CLOCK times those drains for the fixed-cost
-/// clock).
+/// after each summary word's slots (R-WALK-GROUP; R-DRAIN-CLOCK times those
+/// drains for the fixed-cost clock).
 struct CopyingRememberedWalk<'a, const DIAGNOSTICS: bool, const PAR: bool> {
     collector: &'a mut CopyingNurseryCollector<PAR>,
     rem_diag: &'a mut RememberedWalkDiag,
@@ -1169,13 +1170,21 @@ impl<const DIAGNOSTICS: bool, const PAR: bool> super::barrier::MinorRememberedWa
     }
 
     #[inline(always)]
-    fn word_done(&mut self) {
+    fn group_done(&mut self) {
         if self.collector.scan_from < self.collector.worklist.len() {
             let start = std::time::Instant::now();
             unsafe { self.collector.drain_grey::<DIAGNOSTICS>() };
             self.drain_wall_ns += start.elapsed().as_nanos() as u64;
+            #[cfg(test)]
+            TEST_WALK_DRAINS.with(|n| n.set(n.get() + 1));
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Timed drains of this thread's remembered walks (R-WALK-GROUP fixture).
+    pub(super) static TEST_WALK_DRAINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
@@ -1571,15 +1580,16 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         // of old blocks). The visit keeps a slot's bit only while it names a
         // child a minor must keep.
         let consume = !collector.heap.skip_remembering;
-        // Drain after every remembered word: the children its slots just
-        // copied are scanned while they are in cache (see `drain_grey`).
+        // Drain after every summary word's remembered words (R-WALK-GROUP):
+        // the children its slots just copied are scanned while they are in
+        // cache (see `drain_grey`), and the clock below reads once per group.
         //
         // R-DRAIN-CLOCK: those drains are survivor work, and the fixed-cost
         // clock must see them as drains, or every survivor the walk reaches
         // reads as fixed cost and the nursery policy grows Eden for it
         // (deltablue: Eden 3.8 -> 7.7 MB at its last minor, 2x promoted,
         // +2.1% instructions). The thread CPU clock is a system call (~130 ns),
-        // too dear per word, so each drain is timed on the monotonic clock and
+        // too dear per drain, so each drain is timed on the monotonic clock and
         // the sum is converted with the walk's own CPU/wall ratio.
         let walk_cpu_start = super::tenuring::thread_cpu_ns();
         let walk_wall_start = std::time::Instant::now();

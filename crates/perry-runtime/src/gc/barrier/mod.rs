@@ -274,13 +274,14 @@ pub(in crate::gc) fn for_each_remembered_word(mut visit: impl FnMut(usize)) {
 }
 
 /// What [`visit_minor_remembered_slots`] does per recorded slot and after
-/// each remembered word.
+/// each summary word's remembered words.
 pub(in crate::gc) trait MinorRememberedWalk {
     /// Visit one recorded slot; re-record it (`bits.set`) while it still names
     /// a child a minor must keep.
     fn slot(&mut self, bits: crate::arena::RememberedBits, slot: *mut u64);
-    /// The slots of one remembered word have all been visited.
-    fn word_done(&mut self);
+    /// The recorded slots under one summary word (up to 64 remembered words,
+    /// 32 KiB of one old block) have all been visited.
+    fn group_done(&mut self);
 }
 
 /// Set bits of a remembered word whose child [`visit_minor_remembered_slots`]
@@ -303,18 +304,29 @@ unsafe fn prefetch_remembered_child(bits: crate::arena::RememberedBits, word: us
 /// slots unrecorded and leaves them naming the young objects it moves.
 /// Returns the slots visited.
 ///
-/// `walk.word_done()` runs after the last slot of each word, before the word
-/// settles: the copying minor drains there, so the children one word named are
-/// scanned while they are still in cache, and a record that drain makes into
-/// this word keeps its summary bit at the settle.
+/// `walk.group_done()` runs after the last word of each summary word (R-WALK-
+/// GROUP): the copying minor drains there, so the children one 32 KiB stretch
+/// of old slots named are scanned while they are still in cache. A drain is
+/// one interval of the fixed-cost clock (R-DRAIN-CLOCK), so the clock reads
+/// once per summary word, which the walk reads anyway, not once per remembered
+/// word: on gcstress the per-word reads (vDSO `clock_gettime`, an ordered
+/// `rdtsc` that waits for the walk's in-flight child loads) cost the minors
+/// after a full ~6 ms each. The words of a group are settled before its drain;
+/// a record that drain makes into a settled word sets the word and its summary
+/// bit again (`RememberedBits::set`), and one into a word the walk has not
+/// reached is visited or kept like any record of the walk itself.
 pub(in crate::gc) fn visit_minor_remembered_slots(
     consume: bool,
     walk: &mut impl MinorRememberedWalk,
 ) -> usize {
     let mut visited = 0usize;
     for bits in crate::arena::old_block_bits() {
+        let mut group = None;
         unsafe {
             bits.for_each_summary_word(|word| {
+                if group.replace(word >> 6).is_some_and(|g| g != word >> 6) {
+                    walk.group_done();
+                }
                 let mut set = if consume {
                     bits.take_word(word)
                 } else {
@@ -343,11 +355,17 @@ pub(in crate::gc) fn visit_minor_remembered_slots(
                     visited += 1;
                     walk.slot(bits, bits.slot_addr(word, b) as *mut u64);
                 }
-                walk.word_done();
+                #[cfg(test)]
+                if crate::arena::sabotage::skipping(crate::arena::sabotage::WALK_GROUP) {
+                    walk.group_done();
+                }
                 if consume {
                     bits.settle_word(word);
                 }
             });
+        }
+        if group.is_some() {
+            walk.group_done();
         }
     }
     visited
