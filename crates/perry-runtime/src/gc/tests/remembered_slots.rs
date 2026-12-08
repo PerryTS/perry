@@ -591,12 +591,12 @@ fn an_old_blocks_remembered_bitmap_is_resident_only_where_bits_were_set() {
     .expect("remembered-bitmap residency test thread must not panic");
 }
 
-/// R-WALK-GROUP: a dense old array whose every element names a young array
-/// (each holding a young string, so the drain has work). The copying minor
-/// walks 16 remembered words in at most two summary words; returns the
-/// walk's timed drains, the remembered words, the summary words and whether
-/// every element was rewritten to a copy whose string survived.
-fn walk_drains_for_dense_old_array(producer: Option<u8>) -> (usize, usize, usize, bool) {
+/// R-WALK-ONE-DRAIN: a dense old array whose every element names a young
+/// array (each holding a young string, so the drain has work). Returns the
+/// grey-list drains the copying minor ran inside its remembered walk, the
+/// remembered words, and whether every element was rewritten to a copy whose
+/// string survived.
+fn walk_drains_for_dense_old_array(producer: Option<u8>) -> (usize, usize, bool) {
     isolated_minor_fixture(move || unsafe {
         const N: usize = 1024;
         let (arr, elements) = alloc_old_test_array(N as u32);
@@ -615,12 +615,6 @@ fn walk_drains_for_dense_old_array(producer: Option<u8>) -> (usize, usize, usize
         }
         let mut words = 0usize;
         crate::gc::barrier::for_each_remembered_word(|_| words += 1);
-        let mut groups = std::collections::BTreeSet::new();
-        for (i, bits) in crate::arena::old_block_bits().into_iter().enumerate() {
-            bits.for_each_summary_word(|word| {
-                groups.insert((i, word >> 6));
-            });
-        }
         crate::gc::copying::TEST_WALK_DRAINS.with(|n| n.set(0));
         {
             let _sabotage = producer.map(sabotage::Guard::arm);
@@ -636,31 +630,26 @@ fn walk_drains_for_dense_old_array(producer: Option<u8>) -> (usize, usize, usize
                     (*crate::array::array_elements_ptr(copy) & POINTER_MASK) as usize,
                 ) == *bytes
         });
-        (drains, words, groups.len(), kept)
+        (drains, words, kept)
     })
     .expect("dense old array walk fixture must not panic")
 }
 
 #[test]
-fn the_remembered_walk_drains_once_per_summary_word() {
-    let (drains, words, groups, kept) = walk_drains_for_dense_old_array(None);
-    assert!(kept, "every element survives through its bit and the drains");
+fn the_remembered_walk_does_not_drain() {
+    let (drains, words, kept) = walk_drains_for_dense_old_array(None);
     assert!(words >= 16, "1024 dense slots record 16 words ({words})");
-    assert!(groups < words, "the 16 words share summary words ({groups})");
-    assert!(
-        drains >= 1 && drains <= groups,
-        "one timed drain per summary word: {drains} drains, {groups} summary words"
-    );
+    assert_eq!(drains, 0, "the walk only visits; its children wait for the one drain after it");
+    assert!(kept, "every element survives through its bit and the drain after the walk");
 }
 
 #[test]
-fn sabotaged_per_word_walk_drain_reads_the_clock_per_word() {
-    let (drains, words, groups, kept) =
-        walk_drains_for_dense_old_array(Some(sabotage::WALK_GROUP));
-    assert!(kept, "draining per word is correct, only dearer");
+fn sabotaged_in_walk_drain_is_seen() {
+    let (drains, words, kept) = walk_drains_for_dense_old_array(Some(sabotage::WALK_DRAIN));
+    assert!(kept, "draining inside the walk is correct, only dearer");
     assert!(
-        drains > groups,
-        "the per-word walk drains (and reads the clock) {drains} times for {words} words \
-         in {groups} summary words: the fixture sees the rule"
+        drains >= 1024,
+        "the sabotaged walk drains after each slot of its {words} words ({drains} drains): \
+         the fixture sees the rule"
     );
 }

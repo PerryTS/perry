@@ -665,10 +665,10 @@ pub(crate) mod sabotage {
     pub(crate) const PROMOTE: u8 = 8;
     /// The clear of a dead old object's bits (`gc::oldgen::retire_dead_old_arena_header`).
     pub(crate) const DEATH: u8 = 16;
-    /// Not a bit producer: the copying minor's remembered walk drains (and
-    /// reads the fixed-cost clock) after every remembered word instead of
-    /// once per summary word (`gc::barrier::visit_minor_remembered_slots`).
-    pub(crate) const WALK_GROUP: u8 = 32;
+    /// Not a bit producer: the copying minor's remembered walk drains its
+    /// grey list after every slot instead of once after the walk
+    /// (R-WALK-ONE-DRAIN, `gc::copying::run_copied_minor_attempt`).
+    pub(crate) const WALK_DRAIN: u8 = 32;
     thread_local! {
         static OFF: Cell<u8> = const { Cell::new(0) };
     }
