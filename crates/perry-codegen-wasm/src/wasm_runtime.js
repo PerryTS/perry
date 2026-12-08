@@ -1716,6 +1716,20 @@ const __moduleNamespaces = new Map();
 function __isPerryClosure(v) {
   return __PerryClosure.is(v);
 }
+// The intrinsic `Function.prototype[Symbol.hasInstance]`, read before a program can replace it.
+const __intrinsicHasInstance = Function.prototype[Symbol.hasInstance];
+// OrdinaryHasInstance with a closure on the right: the host's answers false for any
+// closure, which is not callable to it, without reading the closure's `prototype`.
+// A `prototype` that is no object (an arrow's) answers false here, where Node throws.
+function __closureHasInstance(closure, obj) {
+  if (!__holdsProperties(obj)) return false;
+  const proto = closure.prototype;
+  if (!__holdsProperties(proto)) return false;
+  for (let p = __programPrototype(obj, Object.getPrototypeOf(obj)); p !== null; p = Object.getPrototypeOf(p)) {
+    if (p === proto) return true;
+  }
+  return false;
+}
 // `receiver.m(...args)` where `m` is a Perry closure. The receiver is cleared
 // after the call either way, so no later closure entry can see it.
 function __callClosureMethod(closure, receiver, args) {
@@ -3110,6 +3124,10 @@ const __memDispatch = {
   // `obj instanceof C` where C is a class-expression evaluation: an instance of the
   // template answers for the evaluation that built it.
   class_instanceof_value: (classId, obj, ctor) => {
+    // A function value: its `prototype` decides, unless it has its own `[Symbol.hasInstance]`.
+    if (__isPerryClosure(ctor) && ctor[Symbol.hasInstance] === __intrinsicHasInstance) {
+      return __closureHasInstance(ctor, obj);
+    }
     const e = __evaluationOf(ctor);
     if (e && obj && typeof obj === 'object' && __instanceClassOf(obj) === e.template) {
       return (__instanceEvaluationOf(obj) || __classTemplate(e.template).first) === ctor;
