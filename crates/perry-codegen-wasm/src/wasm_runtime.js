@@ -1966,7 +1966,7 @@ function __linkHostBase(className, base) {
 // the built-in parent the instance is made from, and how the implicit constructor
 // forwards its args to it, as `new` on a declared class does (class_new_host,
 // host_super_init, error_super_init).
-function __classCtor(className, ctorIdx, caps, base, init = 0) {
+function __classCtor(className, ctorIdx, caps, base, init = 0, parent = undefined) {
   const evaluated = caps !== undefined;
   const ctor = function (...args) {
     if (new.target === undefined) {
@@ -1995,9 +1995,8 @@ function __classCtor(className, ctorIdx, caps, base, init = 0) {
   Object.defineProperty(ctor, Symbol.hasInstance, {
     value: (obj) => {
       if (!obj || typeof obj !== 'object') return false;
-      if (evaluated && __instanceClassOf(obj) === className) {
-        return (__instanceEvaluationOf(obj) || __classTemplate(className).first) === ctor;
-      }
+      const own = evaluated ? __evaluationHasInstance(ctor, className, obj) : null;
+      if (own !== null) return own;
       for (let c = __instanceClassOf(obj); c; c = classParentTable[c] || null) {
         if (c === className) return true;
       }
@@ -2005,13 +2004,14 @@ function __classCtor(className, ctorIdx, caps, base, init = 0) {
     },
   });
   __perryClassCtors.add(ctor);
-  if (evaluated) Object.defineProperty(ctor, __evaluationRecord, { value: { template: className, caps } });
+  if (evaluated) Object.defineProperty(ctor, __evaluationRecord, { value: { template: className, caps, parent } });
   // A declared class's value shares its instances' prototype (see __classProto). An
   // evaluation has its own, holding the class's members bound to it.
   // With a built-in parent, an evaluation's instances are the built-in's objects, whose
   // methods its prototype inherits, directly or through its declared parent classes.
   if (typeof base === 'string') __linkHostBase(classParentTable[className], base);
-  const protoBase = evaluated ? __classProtoBase(className) : undefined;
+  const protoBase = !evaluated ? undefined
+    : parent !== undefined ? parent.prototype : __classProtoBase(className);
   const proto = evaluated
     ? Object.create(typeof base === 'string' && protoBase === Object.prototype ? globalThis[base].prototype : protoBase)
     : __classProto(className);
@@ -2073,9 +2073,15 @@ function __classTemplate(className) {
   if (!t) __classTemplates.set(className, (t = { first: undefined, slots: [], proto: undefined, fields: new Set(), ctor: undefined }));
   return t;
 }
-function __classEvaluate(className, ctorIdx, caps, base, init) {
-  const ctor = __classCtor(className, ctorIdx, Array.isArray(caps) ? caps : [], base, init);
-  __linkClassParent(className, ctor);
+// `parent` is the class value this evaluation's heritage evaluated to. A user class
+// value is this evaluation's own parent (another evaluation of a class declared in the
+// same function, or a class passed in): the class value inherits from it and the
+// prototype from its `prototype`. Any other heritage keeps the class table's parent.
+function __classEvaluate(className, ctorIdx, caps, base, init, parent) {
+  const pinned = __perryClassCtors.has(parent) ? parent : undefined;
+  const ctor = __classCtor(className, ctorIdx, Array.isArray(caps) ? caps : [], base, init, pinned);
+  if (pinned) Object.setPrototypeOf(ctor, pinned);
+  else __linkClassParent(className, ctor);
   const t = __classTemplate(className);
   if (t.first === undefined) t.first = ctor;
   return ctor;
@@ -2088,6 +2094,19 @@ function __classEvaluationOf(receiver, className) {
   const own = __instanceEvaluationOf(receiver);
   if (own && __evaluationOf(own).template === className) return own;
   return __classTemplate(className).first;
+}
+// `obj instanceof` `ctor`, an evaluation of `className`: its own instances answer for
+// it, and an instance whose prototype chain passes an evaluation of `className` answers
+// for that one. null when neither holds, for the class table to decide.
+function __evaluationHasInstance(ctor, className, obj) {
+  if (__instanceClassOf(obj) === className) {
+    return (__instanceEvaluationOf(obj) || __classTemplate(className).first) === ctor;
+  }
+  for (let p = Object.getPrototypeOf(obj); p !== null; p = Object.getPrototypeOf(p)) {
+    if (p === ctor.prototype) return true;
+    if (__hasOwn(p, __evaluationTag) && p[__classTag] === className) return false;
+  }
+  return null;
 }
 function __classEnvCaps(receiver, className) {
   const ev = __classEvaluationOf(receiver, className);
@@ -3032,10 +3051,10 @@ const __memDispatch = {
     return obj;
   },
   class_ref: (className, ctorIdx) => __classRef(String(className), ctorIdx | 0),
-  class_fresh: (className, ctorIdx, caps, base, init) =>
-    __classEvaluate(String(className), ctorIdx | 0, caps, base, init | 0),
-  class_eval_begin: (className, ctorIdx, base, init) =>
-    __classEvaluate(String(className), ctorIdx | 0, [], base, init | 0),
+  class_fresh: (className, ctorIdx, caps, base, init, parent) =>
+    __classEvaluate(String(className), ctorIdx | 0, caps, base, init | 0, parent),
+  class_eval_begin: (className, ctorIdx, base, init, parent) =>
+    __classEvaluate(String(className), ctorIdx | 0, [], base, init | 0, parent),
   class_eval_slot: (className, ctor, slot, key) => {
     __defineHidden(ctor, String(slot), key);
     return ctor;
@@ -3297,12 +3316,17 @@ const __memDispatch = {
     const target = String(classId);
     // A user-class instance (see __classInstance): its chain is the class table,
     // and as a plain object it is also an instance of Object. An Error subclass's
-    // instance is also one of every built-in Error its prototype inherits from.
+    // instance is also one of every built-in Error its prototype inherits from. An
+    // evaluation whose parent is a class value (see __classEvaluate) links its prototype
+    // to that class's instead, so a declared class is also found on the prototype chain.
     if (__classOf(obj)) {
       let cls = __instanceClassOf(obj);
       while (cls) { if (cls === target) return 1; cls = classParentTable[cls] || null; }
+      if (target === 'Object') return 1;
       const error = __builtinErrorParent(target);
-      return target === 'Object' || (error && obj instanceof error) ? 1 : 0;
+      if (error) return obj instanceof error ? 1 : 0;
+      const proto = __classTemplates.has(target) ? __classTemplates.get(target).proto : undefined;
+      return proto && Object.prototype.isPrototypeOf.call(proto, obj) ? 1 : 0;
     }
     // A host object (Error, Array, Map, ...): ask the host constructor of that name.
     const ctor = globalThis[target];
@@ -6961,6 +6985,9 @@ function __superGet(home, key, receiver) {
     const cls = home.__classHome__;
     // The static side reads the parent's statics as a static member access does: fields,
     // named static methods and members of its class value.
+    // A member of an evaluation with its own parent reads that parent's members.
+    const ev = __superEvaluation(cls, receiver, home.isStatic);
+    if (ev) return Reflect.get(Object.getPrototypeOf(home.isStatic ? ev : ev.prototype), name, receiver);
     if (home.isStatic) {
       const ref = __classRefs.get(cls);
       const base = ref ? Object.getPrototypeOf(ref) : __classParentRef(classParentTable[cls]) || Function.prototype;
@@ -6995,6 +7022,18 @@ function __superGet(home, key, receiver) {
   const proto = Object.getPrototypeOf(home);
   if (proto === null) __throwNullReceiver(proto, name);
   return Reflect.get(proto, name, receiver);
+}
+
+// The evaluation of `cls` a `super` member access in it runs in, when that evaluation
+// has its own parent (see __classEvaluate): a static member's is the evaluation its call
+// runs for, an instance member's the receiver's.
+function __superEvaluation(cls, receiver, isStatic) {
+  const call = __classEnvCall;
+  const ev = isStatic
+    ? call && __evaluationOf(call.evaluation).template === cls ? call.evaluation : undefined
+    : __classEvaluationOf(receiver, cls);
+  const record = __evaluationOf(ev);
+  return record && record.template === cls && record.parent !== undefined ? ev : undefined;
 }
 
 // `null.x` / `undefined.x()` is a TypeError in JS. Thrown here, mem_call turns it into
