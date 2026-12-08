@@ -69,8 +69,8 @@ fn a_write_to_argv_reaches_its_reads() {
         // A store of another array.
         "(process as any).argv = [5];",
         // `process`, or the global object, handed to unknown code.
-        "const h: any = (globalThis as any)[\"hook\" + process.argv.length]; if (h) h(process);",
-        "const h: any = (globalThis as any)[\"hook\" + process.argv.length]; if (h) h(globalThis);",
+        "const h: any = (globalThis as any)[process.argv[2]]; if (h) h(process);",
+        "const h: any = (globalThis as any)[process.argv[2]]; if (h) h(globalThis);",
     ] {
         let pf = facts(&format!("{write}\n{use_}"));
         assert!(
