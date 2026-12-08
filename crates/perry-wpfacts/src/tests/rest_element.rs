@@ -73,13 +73,13 @@ fn a_rest_element_is_an_ordinary_array() {
     let s: Vec<_> = pf
         .sites
         .iter()
-        .filter(|s| s.key == "a" && s.receivers.len() == 2)
+        .filter(|s| s.key == "a" && s.receivers.len() == 3)
         .collect();
     assert!(
         s.iter().any(|s| {
             !s.top
-                && s.receivers.iter().any(|r| r.ends_with(":A"))
-                && s.receivers.iter().any(|r| r.ends_with(":C"))
+                && s.receivers == ["t.ts:A", "t.ts:C", "primitive:undefined (TypeError)"]
+                && s.verdict == Verdict::T0Set
         }),
         "{}",
         pf.dump_text()
