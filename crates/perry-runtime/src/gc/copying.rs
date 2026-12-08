@@ -642,20 +642,15 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     }
 
     /// Scan grey objects until none is left, first in, first out, from
-    /// `scan_from`; then empty the list, so a caller that drains often keeps
-    /// it short.
-    ///
-    /// The remembered walk calls this after the slots of every summary word
-    /// (32 KiB of old slots), so their children are copied and scanned (with
-    /// whatever they reach) before the walk moves on: on an after-full minor
-    /// whose survivors hang off one old array, draining once after the walk
-    /// copied the whole cohort, tens of MB, before scanning the first of it,
-    /// so every scan read a cold copy. Within one drain the
-    /// order stays breadth first, the order the roots' drain had before (a
-    /// depth-first order cost deltablue +2.5% instructions in mark_addr).
-    /// No ephemeron work: that is [`Self::drain`]'s fixed point.
+    /// `scan_from`; then empty the list. Breadth first (a depth-first order
+    /// cost deltablue +2.5% instructions in mark_addr). No ephemeron work:
+    /// that is [`Self::drain`]'s fixed point.
     #[inline]
     pub(super) unsafe fn drain_grey<const DIAGNOSTICS: bool>(&mut self) {
+        #[cfg(test)]
+        if super::pin::copying_walk_phase() == Some("remembered_set") {
+            TEST_WALK_DRAINS.with(|n| n.set(n.get() + 1));
+        }
         while self.scan_from < self.worklist.len() {
             if let Some(&ahead) = self
                 .worklist
@@ -1147,43 +1142,10 @@ impl RememberedWalkDiag {
     }
 }
 
-/// The copying minor's remembered walk: visit each recorded slot, then drain
-/// after each summary word's slots (R-WALK-GROUP; R-DRAIN-CLOCK times those
-/// drains for the fixed-cost clock).
-struct CopyingRememberedWalk<'a, const DIAGNOSTICS: bool, const PAR: bool> {
-    collector: &'a mut CopyingNurseryCollector<PAR>,
-    rem_diag: &'a mut RememberedWalkDiag,
-    drain_wall_ns: u64,
-}
-
-impl<const DIAGNOSTICS: bool, const PAR: bool> super::barrier::MinorRememberedWalk
-    for CopyingRememberedWalk<'_, DIAGNOSTICS, PAR>
-{
-    #[inline(always)]
-    fn slot(&mut self, bits: crate::arena::RememberedBits, slot: *mut u64) {
-        unsafe {
-            if DIAGNOSTICS {
-                self.rem_diag.record(&self.collector.heap.ptrs, slot);
-            }
-            self.collector.visit_remembered_bit_slot::<DIAGNOSTICS>(bits, slot);
-        }
-    }
-
-    #[inline(always)]
-    fn group_done(&mut self) {
-        if self.collector.scan_from < self.collector.worklist.len() {
-            let start = std::time::Instant::now();
-            unsafe { self.collector.drain_grey::<DIAGNOSTICS>() };
-            self.drain_wall_ns += start.elapsed().as_nanos() as u64;
-            #[cfg(test)]
-            TEST_WALK_DRAINS.with(|n| n.set(n.get() + 1));
-        }
-    }
-}
-
 #[cfg(test)]
 thread_local! {
-    /// Timed drains of this thread's remembered walks (R-WALK-GROUP fixture).
+    /// Grey-list drains this thread ran inside a remembered walk
+    /// (R-WALK-ONE-DRAIN fixture).
     pub(super) static TEST_WALK_DRAINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1553,7 +1515,6 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let mut remembered_entries = 0usize;
     let mut remembered_slots = 0usize;
     let mut rem_diag = RememberedWalkDiag::default();
-    let mut walk_drain_wall_ns = 0u64;
     if !untraced {
         let _phase = super::pin::CopyingWalkPhaseGuard::enter("remembered_set");
         let remembered_stats = scan_remembered_dirty_slots_copying::<DIAGNOSTICS>(
@@ -1580,34 +1541,21 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         // of old blocks). The visit keeps a slot's bit only while it names a
         // child a minor must keep.
         let consume = !collector.heap.skip_remembering;
-        // Drain after every summary word's remembered words (R-WALK-GROUP):
-        // the children its slots just copied are scanned while they are in
-        // cache (see `drain_grey`), and the clock below reads once per group.
-        //
-        // R-DRAIN-CLOCK: those drains are survivor work, and the fixed-cost
-        // clock must see them as drains, or every survivor the walk reaches
-        // reads as fixed cost and the nursery policy grows Eden for it
-        // (deltablue: Eden 3.8 -> 7.7 MB at its last minor, 2x promoted,
-        // +2.1% instructions). The thread CPU clock is a system call (~130 ns),
-        // too dear per drain, so each drain is timed on the monotonic clock and
-        // the sum is converted with the walk's own CPU/wall ratio.
-        let walk_cpu_start = super::tenuring::thread_cpu_ns();
-        let walk_wall_start = std::time::Instant::now();
-        let mut walk = CopyingRememberedWalk::<DIAGNOSTICS, _> {
-            collector: &mut collector,
-            rem_diag: &mut rem_diag,
-            drain_wall_ns: 0,
-        };
-        let bit_slots = visit_minor_remembered_slots(consume, &mut walk);
-        walk_drain_wall_ns = walk.drain_wall_ns;
-        let walk_wall_ns = walk_wall_start.elapsed().as_nanos() as u64;
-        if let (Some(start), Some(end)) = (walk_cpu_start, super::tenuring::thread_cpu_ns()) {
-            let walk_cpu_ns = end.saturating_sub(start);
-            let drain_cpu_ns = (u128::from(walk_drain_wall_ns) * u128::from(walk_cpu_ns)
-                / u128::from(walk_wall_ns.max(1)))
-            .min(u128::from(walk_cpu_ns)) as u64;
-            super::tenuring::note_fixed_cost_drain_ns(drain_cpu_ns);
-        }
+        // R-WALK-ONE-DRAIN: the walk only visits; the children it copies are
+        // scanned by the one drain after it, timed as every drain is
+        // (`note_fixed_cost_drain`). Draining inside the walk timed each
+        // drain on its own (an ordered `rdtsc` that waits for the walk's
+        // in-flight child loads) and made the minors after a full slower.
+        let bit_slots = visit_minor_remembered_slots(consume, |bits, slot| unsafe {
+            if DIAGNOSTICS {
+                rem_diag.record(&collector.heap.ptrs, slot);
+            }
+            collector.visit_remembered_bit_slot::<DIAGNOSTICS>(bits, slot);
+            #[cfg(test)]
+            if crate::arena::sabotage::skipping(crate::arena::sabotage::WALK_DRAIN) {
+                collector.drain_grey::<DIAGNOSTICS>();
+            }
+        });
         remembered_slots += bit_slots;
         if let Some(trace) = trace.as_mut().filter(|_| DIAGNOSTICS) {
             trace.remembered_set.dirty_slots_scanned += bit_slots;
@@ -1617,12 +1565,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         unsafe { super::image_cells::visit_image_roots_copying::<DIAGNOSTICS>(&mut collector) };
     }
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
-        // The walk's drains are evacuation, not remembered-set work.
-        if let Some(start) = remembered_phase_start {
-            let ns = start.elapsed().as_nanos() as u64;
-            diag.add_nanos(Phase::RememberedSetYoungLogs, ns.saturating_sub(walk_drain_wall_ns));
-            diag.add_nanos(Phase::CopyEvacuation, walk_drain_wall_ns.min(ns));
-        }
+        diag.record(Phase::RememberedSetYoungLogs, remembered_phase_start);
     }
     let copy_phase_start = PhaseDiag::start(&phase_diag);
     let drain_started = super::tenuring::thread_cpu_ns();

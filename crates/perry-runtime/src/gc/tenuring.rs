@@ -1501,17 +1501,6 @@ pub(super) fn note_fixed_cost_drain(started: Option<u64>) {
     }
 }
 
-/// The copying minor's remembered walk drained for `drain_ns` of thread CPU
-/// time between its slot visits (R-DRAIN-CLOCK): survivor work, as every
-/// drain is, wherever it runs.
-pub(super) fn note_fixed_cost_drain_ns(drain_ns: u64) {
-    FIXED_COST_CLOCK.with(|c| {
-        let mut clock = c.get();
-        clock.drain_ns = clock.drain_ns.saturating_add(drain_ns);
-        c.set(clock);
-    });
-}
-
 /// A copying minor finished. Its fixed cost is its CPU time minus its drains
 /// and its page returns; the mutator time is the thread's CPU time since the previous copying minor
 /// finished. Only a minor that collected a whole Eden allocation window
