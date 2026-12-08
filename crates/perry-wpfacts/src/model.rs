@@ -235,6 +235,8 @@ pub enum BuiltinNs {
     WeakMap,
     /// `WeakSet`: as `Set`, with the members of `%WeakSet.prototype%`.
     WeakSet,
+    /// `Iterator`: the ES2025 global constructor whose `prototype` is `%IteratorPrototype%`.
+    Iterator,
     /// The program's `require` from `module.createRequire` (one per
     /// program: every CommonJS wrapper shares it). A call resolves its
     /// constant specifier ([`Model::call_lit`]): a compiled module's path

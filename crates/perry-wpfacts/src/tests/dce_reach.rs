@@ -237,3 +237,33 @@ console.log(v.x);\n"
         );
     }
 }
+
+#[test]
+fn iterator_prototype_helper_call_on_plain_iterator_reaches_next_and_callback() {
+    let src = "function markNext() { return 0; }\n\
+function markCb() { return 0; }\n\
+function plain(n: number): any {\n\
+  let i = 0;\n\
+  return {\n\
+    next() {\n\
+      markNext();\n\
+      return i < n ? { value: i++, done: false } : { value: undefined, done: true };\n\
+    }\n\
+  };\n\
+}\n\
+const P: any = Iterator.prototype;\n\
+console.log(JSON.stringify(P.toArray.call(plain(2))));\n\
+console.log(JSON.stringify(P.map.call(plain(2), (v: number) => { markCb(); return v + 1; }).toArray()));\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markNext"))),
+        "next runs\n{}",
+        pf.dump_text()
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markCb"))),
+        "callback runs\n{}",
+        pf.dump_text()
+    );
+}

@@ -81,6 +81,7 @@ pub(crate) fn realm_own_props_unenumerable(ns: BuiltinNs) -> bool {
         | BuiltinNs::Set
         | BuiltinNs::WeakMap
         | BuiltinNs::WeakSet
+        | BuiltinNs::Iterator
         | BuiltinNs::ObjectProtoMethod
         | BuiltinNs::ObjectProtoOwn(_) => true,
         BuiltinNs::Error

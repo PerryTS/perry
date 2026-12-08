@@ -223,7 +223,10 @@ pub use undeclared::{
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).
 pub(crate) const ARRAY_ITERATOR_KIND: &str = members::ARRAY_ITERATOR;
-pub(crate) use gen_members::{is_protocol_identity, protocol_call, protocol_call_undefined_this};
+pub(crate) use gen_members::{
+    is_iterator_helper_or_self, is_protocol_identity, iterator_helper_call, protocol_call,
+    protocol_call_undefined_this,
+};
 
 /// Is `identity` the realm member of a generator's protocol or a
 /// CreateAsyncFromSyncIterator wrapper's own closure, read as a value
