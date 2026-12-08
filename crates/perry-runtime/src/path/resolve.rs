@@ -1,8 +1,10 @@
 //! `path.resolve(a, b, ...)` over all of its arguments in one pass.
 //!
-//! Node walks the arguments from the last to the first and stops at the one
-//! that makes the path absolute (`posix.resolve`, `win32.resolve` in
-//! `lib/path.js`). An argument before that one is never read, so it is never
+//! Node walks the arguments from the last to the first and stops once the
+//! path is resolved (`posix.resolve`, `win32.resolve` in `lib/path.js`):
+//! POSIX at the first rooted argument, win32 only once it has both an
+//! absolute path and a device (a rooted `\\leaf` has no device, so the walk
+//! goes on). An argument before that point is never read, so it is never
 //! validated either, and on win32 an argument on another drive is skipped
 //! without disturbing the ones before it. Neither rule survives folding the
 //! arguments pairwise from the left, so the compiled call and the dynamic
@@ -14,11 +16,11 @@
 use super::join::{args_slice, is_win32_sep, with_out, Normalizer};
 use crate::string::{with_string_value_bytes, StringHeader};
 
-/// Node's `validateString(paths[i], ...)`, then `read`. A non-string throws
-/// the operand-free TypeError of every `path` method
-/// (`throw_invalid_path_arg_type`): no property of the operand is read.
+/// Node's `validateString(paths[i], \`paths[${i}]\`)`, then `read`. A
+/// non-string throws a TypeError naming `paths[i]`
+/// (`throw_invalid_paths_arg_type`): no property of the operand is read.
 fn read_path<R>(args: &[f64], i: usize, read: impl FnOnce(&[u8]) -> R) -> R {
-    with_string_value_bytes(args[i], read).unwrap_or_else(|| super::throw_invalid_path_arg_type())
+    with_string_value_bytes(args[i], read).unwrap_or_else(|| super::throw_invalid_paths_arg_type(i))
 }
 
 pub(crate) fn posix_resolve_values(args: &[f64]) -> *mut StringHeader {
@@ -107,8 +109,9 @@ fn win32_root(path: &[u8]) -> Win32Root {
 /// process's, or the one of drive `device` (its root when the process has none
 /// there).
 fn win32_cwd(device: &[u8]) -> Vec<u8> {
+    // The agent's directory in an embedded agent, the process's otherwise.
     let process_cwd = || {
-        std::env::current_dir()
+        crate::agent_state::cwd()
             .map(|cwd| cwd.to_string_lossy().into_owned().into_bytes())
             .unwrap_or_default()
     };
@@ -130,33 +133,13 @@ fn win32_cwd(device: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn win32_resolve_values(args: &[f64]) -> *mut StringHeader {
-    let mut device: Vec<u8> = Vec::new();
-    // The parts of the tail, last one first.
-    let mut tail: Vec<Vec<u8>> = Vec::new();
-    let mut absolute = false;
-    // Returns whether the path is fully resolved.
-    let mut take = |device: &mut Vec<u8>, path: &[u8]| {
-        let root = win32_root(path);
-        if !root.device.is_empty() {
-            if device.is_empty() {
-                *device = root.device;
-            } else if !device.eq_ignore_ascii_case(&root.device) {
-                return false;
-            }
-        }
-        if !absolute {
-            tail.push(path[root.end..].to_vec());
-            absolute = root.absolute;
-        }
-        absolute && !device.is_empty()
+    // The parts are collected by a function that reports a non-string operand
+    // instead of throwing, so its buffers are dropped before the TypeError:
+    // a throw does not run destructors, and would leak what was collected.
+    let (device, tail, absolute) = match win32_resolve_parts(args) {
+        Ok(parts) => parts,
+        Err(index) => super::throw_invalid_paths_arg_type(index),
     };
-    let done = (0..args.len())
-        .rev()
-        .any(|i| read_path(args, i, |path| !path.is_empty() && take(&mut device, path)));
-    if !done {
-        let cwd = win32_cwd(&device);
-        take(&mut device, &cwd);
-    }
     let cap = device.len() + 2 + tail.iter().map(|part| part.len() + 1).sum::<usize>();
     with_out(cap, |out| {
         out[..device.len()].copy_from_slice(&device);
@@ -181,6 +164,49 @@ pub(crate) fn win32_resolve_values(args: &[f64]) -> *mut StringHeader {
         }
         len
     })
+}
+
+/// The device, the tail parts (last one first) and whether the path is
+/// absolute, or the index of the first operand read that is not a string.
+type Win32Parts = (Vec<u8>, Vec<Vec<u8>>, bool);
+
+fn win32_resolve_parts(args: &[f64]) -> Result<Win32Parts, usize> {
+    let mut device: Vec<u8> = Vec::new();
+    // The parts of the tail, last one first.
+    let mut tail: Vec<Vec<u8>> = Vec::new();
+    let mut absolute = false;
+    // Returns whether the path is fully resolved.
+    let mut take = |device: &mut Vec<u8>, path: &[u8]| {
+        let root = win32_root(path);
+        if !root.device.is_empty() {
+            if device.is_empty() {
+                *device = root.device;
+            } else if !device.eq_ignore_ascii_case(&root.device) {
+                return false;
+            }
+        }
+        if !absolute {
+            tail.push(path[root.end..].to_vec());
+            absolute = root.absolute;
+        }
+        absolute && !device.is_empty()
+    };
+    let mut done = false;
+    for i in (0..args.len()).rev() {
+        match with_string_value_bytes(args[i], |path| !path.is_empty() && take(&mut device, path)) {
+            Some(true) => {
+                done = true;
+                break;
+            }
+            Some(false) => {}
+            None => return Err(i),
+        }
+    }
+    if !done {
+        let cwd = win32_cwd(&device);
+        take(&mut device, &cwd);
+    }
+    Ok((device, tail, absolute))
 }
 
 /// `path.resolve(...)` with the platform's semantics (win32 on Windows
@@ -269,6 +295,9 @@ mod tests {
         ] {
             assert_eq!(resolve(false, parts), expected, "posix.resolve{parts:?}");
         }
+        // The cwd is read here and again inside the resolver: hold the lock a
+        // test that changes the process directory takes.
+        let _cwd_lock = crate::test_support::process_cwd_test_lock();
         let cwd = super::super::posix_cwd();
         assert_eq!(resolve(false, &[]), cwd);
         assert_eq!(resolve(false, &["", "."]), cwd);
@@ -303,5 +332,60 @@ mod tests {
         ] {
             assert_eq!(resolve(true, parts), expected, "win32.resolve{parts:?}");
         }
+    }
+
+    fn rejection(win32: bool, args: &[f64]) -> String {
+        let caught = crate::exception::catch_thrown(|| {
+            if win32 {
+                win32_resolve_values(args)
+            } else {
+                posix_resolve_values(args)
+            }
+        })
+        .expect_err("a non-string operand that is read throws");
+        let addr = crate::value::js_nanbox_get_pointer(caught.value()) as usize;
+        unsafe {
+            assert!(crate::error::ptr_is_native_error(addr), "not an Error");
+            let err = addr as *const crate::error::ErrorHeader;
+            assert_eq!((*err).error_kind, crate::error::ERROR_KIND_TYPE_ERROR);
+            let msg = (*err).message;
+            let bytes = std::slice::from_raw_parts(
+                crate::string::string_data(msg),
+                (*msg).byte_len as usize,
+            );
+            String::from_utf8(bytes.to_vec()).unwrap()
+        }
+    }
+
+    /// Node's `validateString(paths[i], \`paths[${i}]\`)` names the operand
+    /// that was read and rejected (v26: `path.posix.resolve("/a", undefined)`
+    /// rejects `paths[1]`; `resolve(1, true, "c")` rejects `paths[1]`, never
+    /// reaching `paths[0]`; `win32.resolve(undefined, "\\leaf")` rejects
+    /// `paths[0]`, because a rooted operand without a device does not stop
+    /// the walk).
+    #[test]
+    fn a_rejected_operand_is_named_by_its_index() {
+        let _suppress = crate::gc::GcSuppressScope::new();
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let text = |s: &str| {
+            let ptr = js_string_from_bytes(s.as_ptr(), s.len() as u32);
+            f64::from_bits(JSValue::string_ptr(ptr).bits())
+        };
+        let expected = |i: usize| format!("The \"paths[{i}]\" argument must be of type string.");
+        assert_eq!(rejection(false, &[text("/a"), undefined]), expected(1));
+        assert_eq!(
+            rejection(
+                false,
+                &[1.0, f64::from_bits(crate::value::TAG_TRUE), text("c")]
+            ),
+            expected(1)
+        );
+        assert_eq!(rejection(true, &[undefined, text("\\leaf")]), expected(0));
+        assert_eq!(
+            rejection(true, &[text("C:\\a"), undefined, text("b")]),
+            expected(1)
+        );
+        // An operand the walk does not reach is not validated.
+        assert_eq!(resolve(false, &["/b"]), "/b");
     }
 }

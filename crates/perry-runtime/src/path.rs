@@ -85,12 +85,30 @@ pub(crate) fn throw_invalid_path_arg_type() -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(s))
 }
 
+/// `path.resolve`'s rejection of operand `index`: Node's
+/// `validateString(paths[i], \`paths[${i}]\`)` names the operand. The message
+/// is built on the stack, so nothing is left allocated across the throw.
+pub(crate) fn throw_invalid_paths_arg_type(index: usize) -> ! {
+    use std::io::Write;
+    let mut buf = [0u8; 80];
+    let mut cursor = std::io::Cursor::new(&mut buf[..]);
+    let _ = write!(
+        cursor,
+        "The \"paths[{index}]\" argument must be of type string."
+    );
+    let len = cursor.position() as usize;
+    let s = js_string_from_bytes(buf.as_ptr(), len as u32);
+    crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_TYPE");
+    crate::exception::throw_core(crate::error::CoreError::type_error(s))
+}
+
 // The operands of a `path` method call (the dispatch arms of
 // native_module_dispatch/dispatch_m_p.rs). A string operand is read as its
 // text only (`js_string_materialize_to_heap`, `join::with_string_value_bytes`);
 // another value throws a fresh TypeError ERR_INVALID_ARG_TYPE whose message
-// names no operand (`throw_invalid_path_arg_type`): no property of an operand
-// is read and none is coerced. Nothing is kept, nothing else is called, `this`
+// names no operand (`throw_invalid_path_arg_type`; `resolve` names its index,
+// `paths[i]`, as Node does): no property of an operand is read and none is
+// coerced. Nothing is kept, nothing else is called, `this`
 // is not read; `resolve` also reads the host's working directory.
 
 /// Operand `n` as a string header; a missing or non-string one throws.
@@ -128,9 +146,12 @@ pub(crate) fn path_join_args(args: &[f64], win32: bool) -> *mut StringHeader {
 }
 
 crate::realm_decl! { "node:path.resolve", effects = { stores(fresh); returns(prim(str)) } }
-/// `path.resolve(...segments)`: the operands from the last to the first, up to
-/// the one that makes the path absolute, then the working directory
-/// (`resolve::posix_resolve_values`); an operand before that one is not read.
+/// `path.resolve(...segments)`: the operands from the last to the first, then
+/// the working directory, stopping once the path is resolved; an operand before
+/// that point is not read. POSIX stops at the first rooted operand
+/// (`resolve::posix_resolve_values`). Win32 stops only once it has both an
+/// absolute path and a device (`resolve::win32_resolve_values`), so
+/// `win32.resolve(undefined, "\\leaf")` reads, and rejects, `undefined`.
 pub(crate) fn path_resolve_args(args: &[f64], win32: bool) -> *mut StringHeader {
     if win32 {
         resolve::win32_resolve_values(args)
