@@ -1,0 +1,1 @@
+A listener added with `on()` through the `process.stdin` object (an alias or a function parameter) after a literal `process.stdin.on(...)` call now receives its events: it registers in readline's listener registry, as `addListener` and `once` already did (#15621).
