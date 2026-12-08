@@ -274,7 +274,15 @@ impl Model {
                 || self.elems_apart(t) && !self.is_num_atom(a);
             let any = match named {
                 true => self.named_any(t),
-                false => self.field_any(t),
+                // Rule LIT-POS: a read under a canonical array index name
+                // (the `Get(entry, "1")` of a Map constructor or of
+                // `Object.fromEntries`) of an object with that index slot
+                // reads the slot (`exact_index_slot`); a merged slot holds
+                // the elements.
+                false => match self.named_index_slot(t, a) {
+                    Some(s) => s,
+                    None => self.field_any(t),
+                },
             };
             if !self.final_class_proto(t, a) {
                 self.edge(any, n);
@@ -1209,6 +1217,20 @@ impl Model {
             self.edge(fa, s);
         }
         s
+    }
+
+    /// Rule LIT-POS: the index slot of `t` that a read under the named key
+    /// `a` reads, when `a` is a canonical array index `i` (ECMA-262 7.1.21
+    /// CanonicalNumericIndexString, an integer below 2^32 - 1) and `t` has
+    /// slot `i`.
+    fn named_index_slot(&self, t: Tok, a: Atom) -> Option<NodeId> {
+        if self.litpos_off {
+            return None;
+        }
+        let s = &self.atoms[a as usize];
+        let i = s.parse::<u32>().ok().filter(|i| *i != u32::MAX && i.to_string() == *s)?;
+        let slot = *self.internal_atoms.get(&format!("[[Index{i}]]"))?;
+        self.fields.get(&(t, slot)).copied()
     }
 
     /// The index of slot atom `a` (`[[Index i]]`).
