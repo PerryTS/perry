@@ -813,6 +813,8 @@ impl<'a> Gen<'a> {
         let packet_read_start = self.read_sites.len();
         #[cfg(test)]
         self.m.packet_declarations(body);
+        // Rule WEB: the body's webs before its parameters are walked.
+        self.webs_enter(cfx.module, params, body);
         self.params(cfx, params);
         self.step_register(cfx.module, params, body);
         if *is_generator {
@@ -828,6 +830,7 @@ impl<'a> Gen<'a> {
             self.m.add_prim(ret, prim::UNDEF);
         }
         self.narrow_exit_body(scope);
+        self.webs_exit();
         self.own_helper_finish(f, own);
         #[cfg(test)]
         {
@@ -1524,7 +1527,7 @@ impl<'a> Gen<'a> {
                 };
                 // Under a rule T5 test (`gen/narrow.rs`): the global object
                 // as the test narrowed it.
-                let narrowed = self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL);
+                let narrowed = self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL, None);
                 let recv = narrowed.unwrap_or_else(|| {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)

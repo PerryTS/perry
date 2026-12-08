@@ -10,10 +10,8 @@ impl<'a> Gen<'a> {
         let mi = fx.module;
         match e {
             Expr::Update { id, op, .. } => {
-                let l = match self.narrowed_read(mi, *id) {
-                    Some(n) => n,
-                    None => self.local(mi, *id),
-                };
+                let site = crate::r#gen::webs::Site::expr(e);
+                let l = self.local_read(mi, site, *id);
                 let r = self.m.reason("ToNumeric");
                 let ext = self.sync_region();
                 self.m.cons(
@@ -37,8 +35,9 @@ impl<'a> Gen<'a> {
                         other: crate::model::NO_NODE,
                     },
                 );
-                let w = self.local_write(mi, *id);
-                self.m.edge(out, w);
+                for w in self.local_def(mi, site, *id) {
+                    self.m.edge(out, w);
+                }
                 self.narrowed_write(mi, *id, out);
                 out
             }
