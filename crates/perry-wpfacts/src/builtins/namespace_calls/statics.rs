@@ -903,7 +903,15 @@ pub(in crate::builtins) fn ns_method_inner(
             let settled = m.node_l("promise-cap-any");
             m.add_top(settled, |_| "Promise static capability value".into());
             promise_capability_this(m, call, settled);
-            unknown_method(m, call, "Promise static");
+            // The rest stays the generic summary of an unmodeled static: the
+            // receiver is the static's own, given to no one.
+            unknown_method_at(
+                m,
+                call,
+                &format!("argument of builtin {ns:?}.{name}"),
+                None,
+                Recv::Own,
+            );
         }
         // An Array of the target's own keys.
         (BuiltinNs::Reflect, "ownKeys") => {
