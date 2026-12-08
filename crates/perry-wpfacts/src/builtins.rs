@@ -57,11 +57,13 @@ pub(crate) use accessor_lookup::{
     annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor, lookup_own_native_descriptor,
     realm_accessor_call,
 };
-pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
+pub(crate) use call_effects::dynamic_code::{
+    dynamic_function, function_ctor_runs_code, indirect_eval,
+};
 pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
 };
-pub(crate) use effects::internal_atom;
+pub(crate) use effects::{internal_atom, DeclaredArm};
 pub(crate) use call_effects::host_events::{
     host_report_readers, is_worker_constructor, process_worker_event, worker_construct,
     worker_filename, worker_host, worker_options, worker_slot_atom, worker_value_on, WorkerSite,
@@ -94,8 +96,8 @@ pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
     construct_layout, declared_construct, declared_member, declared_proto_getter,
     declared_proto_method,
-    declared_receiver_method, declared_static, declared_super_construct, run_construct,
-    run_function, run_member, run_native, run_super_construct,
+    declared_initializer, declared_member_receiver, declared_static_receiver, run_initializer, declared_receiver_method, declared_static, declared_super_construct, run_construct,
+    run_function, run_member, run_native, run_receiver, run_super_construct,
 };
 pub(crate) use effects::{declares_open, getter_load, interpretable, setter_run};
 pub(crate) use effects::{host_construct_birth, run_host_construct};
@@ -154,7 +156,7 @@ pub(crate) use namespace_members::own_loads::{
 };
 pub(crate) use namespace_members::presence::{
     builtin_fn_own_length, builtin_fn_proto_method, builtin_value_absent, builtin_value_sets,
-    global_declared_unwritten, program_fn_chain_member,
+    fn_object_proto_member, global_declared_unwritten, program_fn_chain_member,
 };
 pub(crate) use namespace_members::realm_accessors::{
     realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,

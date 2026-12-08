@@ -268,3 +268,40 @@ extern "C" fn young_birth_callee(
 ) -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
+
+#[test]
+fn the_declared_birth_facts_are_the_descriptor_facts() {
+    use crate::object::runtime_layouts::{ARGUMENTS, ARGUMENTS_STRICT};
+    unsafe {
+        assert_eq!(
+            ARGUMENTS::BIRTH_FACTS,
+            crate::object::layout_desc::layout_birth_facts(&*ARGUMENTS::desc())
+        );
+        assert_eq!(
+            ARGUMENTS_STRICT::BIRTH_FACTS,
+            crate::object::layout_desc::layout_birth_facts(&*ARGUMENTS_STRICT::desc())
+        );
+    }
+    let descriptors = crate::gc::OBJ_FLAG_PLAIN_ORDINARY | crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
+    assert_eq!(ARGUMENTS::BIRTH_FACTS, descriptors);
+    assert_eq!(ARGUMENTS_STRICT::BIRTH_FACTS, descriptors);
+}
+
+#[test]
+fn a_born_plain_element_reads_in_line() {
+    let _guard = crate::gc::global_side_table_test_lock();
+    crate::object::js_get_global_this();
+    let pointer = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+    let args = born(&[1.5, pointer, f64::NAN], 0);
+    unsafe {
+        let size = (*crate::gc::header_from_trusted_user_ptr(args.cast())).size;
+        assert_eq!(arguments_born_plain_element(args, size, 0), Some(1.5));
+        // A pointer may be a parameter cell: the complete read answers it.
+        assert_eq!(arguments_born_plain_element(args, size, 1), None);
+        assert!(arguments_born_plain_element(args, size, 2).is_some_and(f64::is_nan));
+        assert_eq!(arguments_born_plain_element(args, size, 3), None);
+        js_object_set_field_by_name(args, key("k"), 1.0);
+        assert_eq!(arguments_born_plain_element(args, size, 0), None);
+        assert_eq!(arguments_object_get_index(args, 0), Some(1.5));
+    }
+}

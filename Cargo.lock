@@ -6309,6 +6309,7 @@ dependencies = [
  "perry-realm-table",
  "perry-runtime-manifest",
  "perry-transform",
+ "stacker",
 ]
 
 [[package]]

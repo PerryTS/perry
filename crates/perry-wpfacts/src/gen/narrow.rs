@@ -127,6 +127,15 @@ pub(crate) struct Narrow {
     /// (`Gen::narrow_for`): every write of the local in the loop, the
     /// update's too, reaches it (`narrowed_write`). `NO_NODE` otherwise.
     head: NodeId,
+    /// Rule WEB (`gen/webs.rs`): the def-use web (with a node) of the
+    /// local's read the test saw (its start clips that web's node), or of
+    /// the def the version holds. `None`: no one such web (the local is not
+    /// split here; a def outside every web node: a dead def, one of a web
+    /// without a node; a test reading several webs). It applies to the
+    /// reads that see the local's node and to the reads of its own web; a
+    /// read of another web reads that web's node, which holds every def
+    /// reaching the read (a def of another web does not reach it).
+    web: Option<u32>,
 }
 
 impl Narrow {
@@ -303,8 +312,18 @@ impl<'a> Gen<'a> {
             }
             self.named_reads(i, &[head]);
         }
+        // Rule WEB: the counter's web at the test. Where FOR-ASSIGN built a
+        // head (gated; simplified in WEB1 P4) the head stays the start.
+        let web = self.webs_read_in(mi, cond).get(&id).copied().flatten();
         // One clip per comparison, chained: the reads see their meet.
-        let mut start = if head == NO_NODE { i } else { head };
+        let mut start = if head != NO_NODE {
+            head
+        } else {
+            match web {
+                Some(k) => self.web_node(mi, id, k),
+                None => i,
+            }
+        };
         let mut below = None;
         let mut below_l = None;
         for (kind, bound) in clips {
@@ -335,6 +354,7 @@ impl<'a> Gen<'a> {
             below_local: below_l,
             assigned: false,
             head,
+            web,
         });
         Some(id)
     }
@@ -370,14 +390,23 @@ impl<'a> Gen<'a> {
     /// enclosing function's local sees that function's narrowings, as its
     /// write reaches them (`narrowed_write`, `write_fns`), as a capture of
     /// the narrowed node.
-    pub(crate) fn narrowed_read(&mut self, mi: u32, id: u32) -> Option<NodeId> {
+    ///
+    /// `web`: the read's def-use web (rule WEB), `None` when the read sees
+    /// the local's node; only a narrowing of that same web applies to a
+    /// read of a web (`Narrow::web`).
+    pub(crate) fn narrowed_read(&mut self, mi: u32, id: u32, web: Option<u32>) -> Option<NodeId> {
         let cur = self.m.cur_fn;
         let fs = self.write_fns(cur);
         let n = self
             .narrow
             .iter()
             .rev()
-            .find(|n| n.mi == mi && n.id == id && fs.contains(&n.f))
+            .find(|n| {
+                n.mi == mi
+                    && n.id == id
+                    && fs.contains(&n.f)
+                    && (web.is_none() || n.web == web)
+            })
             .map(|n| if n.written { n.end } else { n.start })?;
         if cur != NO_FN && self.m.node_fn[n as usize] != cur {
             self.m.captures.insert((n, cur));
@@ -872,7 +901,8 @@ impl<'a> Gen<'a> {
                 .as_ref()
                 .is_some_and(|(sf, ls)| *sf == f && ls.contains(&p.id))
             {
-                entry += self.push_version(mi, p.id, f, a, None);
+                let web = self.def_web(mi, crate::r#gen::webs::Site::param(p), p.id);
+                entry += self.push_version(mi, p.id, f, a, None, web);
             }
         }
         Scope {
@@ -1485,7 +1515,7 @@ fn implied<'p>(
             }
         }
         // Rule T6: `typeof local === s` true (`!==` false), `s` "string",
-        // "number", "boolean" or "undefined": the local holds a value of
+        // "number", "boolean", "symbol" or "undefined": the local holds a value of
         // that one type (13.5.3 typeof table; 7.2.15 IsStrictlyEqual of
         // Strings), through `&&` (13.13: the right operand runs only when
         // the left is true) like every guard here. The local's binding is
@@ -1776,13 +1806,14 @@ fn case_typeof_on() -> bool {
 }
 
 /// Rule T6: `typeof x` (x a local read) compared with "string", "number",
-/// "boolean" or "undefined" (either order): `x` and the primitive mask of
+/// "boolean", "symbol" or "undefined" (either order): `x` and the primitive mask of
 /// that type (13.5.3), `Presence::TypeIs`.
 /// Rule TYPEOF-OBJECT: "object" (`null`, or an Object without [[Call]]) and
 /// "function" (an Object with [[Call]]): `Presence::ObjectOr`, every object
 /// kept and of the primitives `null` ("object") or none ("function"); every
 /// other primitive type has its own result in the table.
-/// `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off. "bigint", "symbol": `None`.
+/// `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off. "symbol" (the mask of
+/// `prim::SYMBOL`) is `TypeIs`; "bigint": `None`.
 fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, Presence)> {
     use crate::model::prim;
     let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
@@ -1796,6 +1827,7 @@ fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, Presence
         "number" => Presence::TypeIs(prim::NUM),
         "boolean" => Presence::TypeIs(prim::BOOL),
         "undefined" => Presence::TypeIs(prim::UNDEF),
+        "symbol" => Presence::TypeIs(prim::SYMBOL),
         "object" if typeof_object_on() => Presence::ObjectOr(prim::NULL),
         "function" if typeof_object_on() => Presence::ObjectOr(0),
         _ => return None,
@@ -2062,7 +2094,8 @@ impl<'a> Gen<'a> {
                 .iter()
                 .any(|a| matches!(a, Some(Bound::Local(l)) if l == id))
         });
-        self.narrow_facts_apply(fx, facts, None)
+        let webs = self.webs_read_in(fx.module, e);
+        self.narrow_facts_apply(fx, facts, None, &webs)
     }
 
     /// The node of bound `b` as read here.
@@ -2088,11 +2121,11 @@ impl<'a> Gen<'a> {
                 self.str_literal(&s)
             }
             Bound::Local(l) => self
-                .narrowed_read(mi, l)
+                .narrowed_read(mi, l, None)
                 .unwrap_or_else(|| self.local(mi, l)),
             Bound::Length(o) => {
                 let on = self
-                    .narrowed_read(mi, o)
+                    .narrowed_read(mi, o, None)
                     .unwrap_or_else(|| self.local(mi, o));
                 let len = self.tmp("narrow-length");
                 self.zs_carrier(len);
@@ -2158,12 +2191,19 @@ impl<'a> Gen<'a> {
             }
             k += 1;
         }
-        self.narrow_facts_apply(fx, facts, skip)
+        let webs = self.webs_read_in(fx.module, cond);
+        self.narrow_facts_apply(fx, facts, skip, &webs)
     }
 
     /// Push the narrowings of `facts` (`narrow_guard`, `narrow_asserts`)
     /// but those of local `skip`; how many to pop.
-    fn narrow_facts_apply(&mut self, fx: &Fx, mut facts: Vec<Implied>, skip: Option<u32>) -> usize {
+    fn narrow_facts_apply(
+        &mut self,
+        fx: &Fx,
+        mut facts: Vec<Implied>,
+        skip: Option<u32>,
+        webs: &crate::pts::FxHashMap<u32, Option<u32>>,
+    ) -> usize {
         // The body being walked (`stmts` runs outside `stmt`'s `cur_fn`).
         let f = fx.f;
         let local_scope = self.narrow_scope_covers(f);
@@ -2184,12 +2224,17 @@ impl<'a> Gen<'a> {
         }
         // Its nodes belong to the body (`stmts` calls this outside `stmt`).
         let prev = std::mem::replace(&mut self.m.cur_fn, f);
-        let pushed = self.narrow_guard_facts(fx, facts);
+        let pushed = self.narrow_guard_facts(fx, facts, webs);
         self.m.cur_fn = prev;
         pushed
     }
 
-    fn narrow_guard_facts(&mut self, fx: &Fx, facts: Vec<Implied>) -> usize {
+    fn narrow_guard_facts(
+        &mut self,
+        fx: &Fx,
+        facts: Vec<Implied>,
+        webs: &crate::pts::FxHashMap<u32, Option<u32>>,
+    ) -> usize {
         let f = fx.f;
         let mi = fx.module;
         let mut pushed = 0;
@@ -2214,14 +2259,19 @@ impl<'a> Gen<'a> {
             {
                 continue;
             }
-            let src = match self.narrowed_read(mi, id) {
+            // Rule WEB: the web of the local's reads in the test.
+            let web = webs.get(&id).copied().flatten();
+            let src = match self.narrowed_read(mi, id, web) {
                 Some(n) => n,
                 None if id == THIS_LOCAL => fx.this,
                 None if id == GLOBAL_LOCAL => {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)
                 }
-                None => self.local(mi, id),
+                None => match web {
+                    Some(k) => self.web_node(mi, id, k),
+                    None => self.local(mi, id),
+                },
             };
             let start = self.tmp("guard");
             self.zs_carrier(start);
@@ -2381,6 +2431,7 @@ impl<'a> Gen<'a> {
                 below_local: below_l,
                 assigned: false,
                 head: NO_NODE,
+                web,
             });
             pushed += 1;
         }
@@ -2502,6 +2553,7 @@ impl<'a> Gen<'a> {
         let Some((mi, id, vn, guard)) = self.last_local_set.take() else {
             return 0;
         };
+        let web = self.last_local_set_web.take();
         let direct = target == Some(id);
         if !direct
             || mi != fx.module
@@ -2513,7 +2565,7 @@ impl<'a> Gen<'a> {
         {
             return 0;
         }
-        self.push_version(mi, id, fx.f, vn, guard)
+        self.push_version(mi, id, fx.f, vn, guard, web)
     }
 
     /// A version of local `id` of body `f` holding `vn` (through `guard`):
@@ -2526,6 +2578,7 @@ impl<'a> Gen<'a> {
         f: FnIdx,
         vn: NodeId,
         guard: Option<(NodeId, u8)>,
+        web: Option<u32>,
     ) -> usize {
         // In an `if` branch the write reaches the local only when the test
         // can select the branch (`Fx::guard`): the start holds what the
@@ -2575,6 +2628,7 @@ impl<'a> Gen<'a> {
             below_local: None,
             assigned: true,
             head: NO_NODE,
+            web,
         });
         1
     }
@@ -2771,6 +2825,25 @@ impl<'a> Gen<'a> {
             da_stmt(s, x, false) == Da::Assigns
                 || da_half(s, x, |b| self.branch_writes_reach_after(b)).is_some()
         });
+        // Rule WEB: the web of the statement's writes of each local.
+        for &x in &ids {
+            let mut sites = Vec::new();
+            stmt_has(s, &mut |e| {
+                if matches!(e, Expr::LocalSet(l, _) if *l == x) {
+                    sites.push(crate::r#gen::webs::Site::expr(e));
+                }
+                false
+            });
+            let mut web = None;
+            for (i, site) in sites.into_iter().enumerate() {
+                let w = self.def_web(fx.module, site, x);
+                web = if i == 0 || web == w { w } else { None };
+                if web.is_none() {
+                    break;
+                }
+            }
+            self.def_collect_web.push(web);
+        }
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         for &x in &ids {
             let c = self.tmp("defassign");
@@ -2794,6 +2867,7 @@ impl<'a> Gen<'a> {
     pub(crate) fn def_assign_end(&mut self, fx: &Fx, s: &Stmt, k: usize) -> usize {
         let at = self.def_collect.len() - k;
         let done: Vec<_> = self.def_collect.drain(at..).collect();
+        let done_webs: Vec<Option<u32>> = self.def_collect_web.drain(at..).collect();
         if let Stmt::If { condition, .. } = s {
             for &(mi, id, f, start) in &done {
                 if da_stmt(s, id, false) == Da::Assigns {
@@ -2804,7 +2878,7 @@ impl<'a> Gen<'a> {
                 };
                 let g = self.narrow_guard(fx, condition, positive);
                 let prev = std::mem::replace(&mut self.m.cur_fn, f);
-                let src = match self.narrowed_read(mi, id) {
+                let src = match self.narrowed_read(mi, id, None) {
                     Some(n) => n,
                     None => self.local(mi, id),
                 };
@@ -2814,7 +2888,7 @@ impl<'a> Gen<'a> {
             }
         }
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
-        for &(mi, id, f, start) in &done {
+        for (&(mi, id, f, start), &web) in done.iter().zip(&done_webs) {
             let end = self.tmp("defassign-end");
             self.zs_carrier(end);
             self.m.edge(start, end);
@@ -2834,6 +2908,7 @@ impl<'a> Gen<'a> {
                 below_local: None,
                 assigned: true,
                 head: NO_NODE,
+                web,
             });
         }
         self.m.cur_fn = prev;

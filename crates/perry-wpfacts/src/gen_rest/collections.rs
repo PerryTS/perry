@@ -108,12 +108,13 @@ impl<'a> Gen<'a> {
             Expr::ArrayLikeMethod { receiver, args, .. } => {
                 let r = self.expr(fx, receiver);
                 let why = self.m.reason("Array.prototype method on an array-like");
+                let ext = self.sync_region();
                 self.m.cons(
                     r,
                     Cons::Implicit {
                         reason: why,
                         proto: Protocol::Any,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let el = self.load(r, Key::any());

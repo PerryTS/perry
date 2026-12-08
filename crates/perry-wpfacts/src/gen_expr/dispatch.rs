@@ -44,6 +44,7 @@ impl<'a> Gen<'a> {
             }
             None => None,
         };
+        self.webs_note_expr(fx.module, e);
         let n = self.expr_inner(fx, e);
         if let (Some(p0), Some(s)) = (pos0, self.m.stop_top.as_mut()) {
             (s.gen_pos, s.gen_kind) = p0;

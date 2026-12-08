@@ -171,6 +171,10 @@ impl Model {
     /// runs in turn, and feeds the region of every request.
     #[track_caller]
     pub fn implicit(&mut self, t: Tok, reason: u32, proto: Protocol, region: NodeId) {
+        let region = match region == self.thrown {
+            true => self.native_extent(),
+            false => region,
+        };
         self.shared_scope(|m| m.implicit_touch(t, reason, proto, region));
     }
 

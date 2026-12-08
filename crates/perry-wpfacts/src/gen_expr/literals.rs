@@ -172,7 +172,31 @@ impl<'a> Gen<'a> {
                         let kn = self.expr(fx, key);
                         self.to_property_key(kn);
                         let vn = self.expr(fx, value);
-                        self.store(fx, obj, Key::any(), vn, "lit[]".into(), Some(tm), true);
+                        if self.m.spread_key_sabotage {
+                            self.store(fx, obj, Key::any(), vn, "lit[]".into(), Some(tm), true);
+                        } else {
+                            // Rule SPREAD-KEY: the member is defined under the
+                            // key its value names (CreateDataPropertyOrThrow,
+                            // ECMA-262 13.2.5.5), as in a literal without a
+                            // spread (`js_object_literal_set_computed`): a
+                            // String constant or a Symbol of known identity
+                            // defines the one property it names, any other key
+                            // the Any key. A define, never a [[Set]]: under
+                            // `"__proto__"` it is an own property.
+                            let site =
+                                self.store_site(mi, fx.f, "define lit[]".into(), Some(tm), true);
+                            self.m.stores[site as usize].key_value = Some(kn);
+                            self.m.cons(
+                                kn,
+                                Cons::StoreIndexed {
+                                    o: obj,
+                                    src: vn,
+                                    site,
+                                    shape: 0,
+                                    region: self.region(),
+                                },
+                            );
+                        }
                         self.m.cons(obj, Cons::OwnComputedKey { key: kn, val: vn });
                         continue;
                     }

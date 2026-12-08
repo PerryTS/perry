@@ -944,10 +944,6 @@ static KEEP_JS_ARRAY_NUMERIC_SET_F64_UNBOXED: extern "C" fn(*mut ArrayHeader, u3
 /// Note: This does NOT extend the array if index >= length
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64(arr: *mut ArrayHeader, index: u32, value: f64) {
-    // A uniquely-owned string assigned to an element (`arr[i] = s`) aliases this
-    // slot — demote it to shared so a later `s += x` doesn't mutate the stored
-    // element in place. No-op for SSO / non-string.
-    crate::string::js_string_addref_if_heap_string(value);
     let cleaned = clean_arr_ptr_mut(arr);
     if cleaned.is_null() {
         non_array_receiver_index_set(arr, index, value, false);
@@ -1416,7 +1412,6 @@ fn js_array_set_f64_extend_strict_impl(
     if strict {
         array_strict_index_write_guard_resolved(clean, index, flags);
     }
-    crate::string::js_string_addref_if_heap_string(value);
     unsafe { js_array_set_f64_extend_resolved(clean, index, value, flags) }
 }
 
@@ -1565,10 +1560,8 @@ pub(crate) fn try_strict_dense_index_set(
             return Some(resolved);
         }
 
-        // A heap string assigned into an existing slot becomes shared before
-        // the store, exactly as in `js_array_set_f64_extend`. This call does
-        // not allocate or safepoint, so the resolved receiver remains live.
-        crate::string::js_string_addref_if_heap_string(value);
+        // This call does not allocate or safepoint, so the resolved receiver
+        // remains live.
         crate::array::note_array_slot_resolved_flags(resolved, index as usize, value, flags);
     }
     Some(resolved)
@@ -1590,8 +1583,6 @@ pub extern "C" fn js_array_set_f64_extend(
         crate::proxy::js_put_value_set(proxy, index as f64, value, proxy, 0);
         return arr;
     }
-    // Demote a uniquely-owned string source — see `js_array_set_f64`.
-    crate::string::js_string_addref_if_heap_string(value);
     let cleaned = clean_arr_ptr_mut(arr);
     if cleaned.is_null() {
         // An integer-indexed receiver (a typed array or a Uint8Array buffer)

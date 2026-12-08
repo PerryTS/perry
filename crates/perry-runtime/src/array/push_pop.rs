@@ -887,9 +887,6 @@ pub(super) fn proxy_array_fill(
     has_end: i32,
     end: f64,
 ) -> f64 {
-    // #5552: the same source lands in many slots — demote a uniquely-owned
-    // heap string once (no-op for SSO / non-string), mirroring the dense fill.
-    string::js_string_addref_if_heap_string(value);
     let scope = gc::RuntimeHandleScope::new();
     let proxy_handle = scope.root_nanbox_f64(proxy);
     let value_handle = scope.root_nanbox_f64(value);
@@ -922,13 +919,6 @@ pub(super) fn proxy_array_fill(
 /// Returns a pointer to the (possibly reallocated) array
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_f64(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
-    // A uniquely-owned (refcount==1) string pushed into the array aliases an
-    // element slot — demote it to shared so a later `s += x` on the source local
-    // allocates fresh instead of mutating the stored element in place. No-op for
-    // SSO / non-string. Done on the raw value, covering the inline, grow, and
-    // proxy paths below (mirrors the object-field demote in
-    // `runtime_store_jsvalue_slot`).
-    string::js_string_addref_if_heap_string(value);
     if let Some(plain) = direct_plain_push_receiver(arr) {
         return unsafe { js_array_push_f64_resolved(plain, value) };
     }
@@ -1003,8 +993,6 @@ pub unsafe extern "C" fn js_array_fill_values(
     );
     for i in 0..n {
         let value = *values.add(i as usize);
-        // The same demotion `js_array_push_f64` applies before its store.
-        string::js_string_addref_if_heap_string(value);
         // Re-read per element: a pointer store changes the numeric layout
         // flags the next canonicalization reads, as it does across pushes.
         let flags = array_object_flags_resolved(arr);
@@ -1218,7 +1206,6 @@ pub(crate) fn push_spec_if_plain(arr: *mut ArrayHeader, value: f64) -> Option<*m
     {
         throw_non_extensible_array_push(plain);
     }
-    string::js_string_addref_if_heap_string(value);
     Some(unsafe { js_array_push_f64_resolved(plain, value) })
 }
 
@@ -1230,10 +1217,8 @@ pub(crate) fn push_spec_declined(arr: *mut ArrayHeader, value: f64) -> *mut Arra
     }
     // Object-backed Array subclass: the dense append needs neither the tracked
     // resolver nor the exotic probe (both are classification misses for an
-    // OBJECT header); the string demote precedes the store as in
-    // `js_array_push_f64`.
+    // OBJECT header).
     if crate::gc_type_is_object!(crate::array::array_receiver_gc_tag(arr).0) {
-        string::js_string_addref_if_heap_string(value);
         if crate::array::subclass::array_subclass_fast_push_one_raw(arr, value).is_some() {
             return arr;
         }
@@ -1243,7 +1228,6 @@ pub(crate) fn push_spec_declined(arr: *mut ArrayHeader, value: f64) -> *mut Arra
         return js_array_push_f64(arr, value);
     }
     if crate::array::array_iteration_is_exotic(cleaned) {
-        string::js_string_addref_if_heap_string(value);
         return push_array_spec_path(cleaned, value);
     }
     js_array_push_f64(cleaned, value)
@@ -2094,11 +2078,6 @@ fn shift_array_spec_delete(arr_handle: &gc::RuntimeHandle<'_>, index: u32) {
 /// Returns a pointer to the (possibly reallocated) array
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_unshift_f64(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
-    // #5552: a uniquely-owned (refcount==1) string unshifted to the front aliases
-    // the new slot — demote it to shared so a later `s += x` on the source local
-    // allocates fresh instead of mutating the stored element. No-op for SSO /
-    // non-string (mirrors `js_array_push_f64`, #5548).
-    string::js_string_addref_if_heap_string(value);
     let recv = arr;
     let arr = clean_arr_ptr_mut(arr);
     if arr.is_null() {
@@ -2250,7 +2229,6 @@ pub extern "C" fn js_array_unshift_variadic(
         // non-string).
         for (i, value) in item_handles.iter().enumerate() {
             let v = value.get_nanbox_f64();
-            string::js_string_addref_if_heap_string(v);
             let v = canonicalize_array_numeric_store_value_from_flags(flags, v);
             // GC_STORE_AUDIT(BARRIERED): inserted slots are covered by the
             // dense-move finisher below.

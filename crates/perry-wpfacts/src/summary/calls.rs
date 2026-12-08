@@ -167,6 +167,7 @@ impl Model {
                     self.chain_join(c, tg, target, &cs);
                     return c;
                 }
+                let cs = self.own_call_operands(cs);
                 let id = self.solver_call_raw(by, cs);
                 self.chain_calls.insert(k, (id, target));
                 self.chain_root.insert(id, id);
@@ -546,6 +547,7 @@ impl Model {
         let region = cs.region;
         let raise = self.node_l("solver-call-raise");
         self.edge(raise, region);
+        let cs = self.own_call_operands(cs);
         let id = self.solver_call_raw(
             by,
             CallSite {

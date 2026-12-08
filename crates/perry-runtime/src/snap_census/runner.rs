@@ -4882,8 +4882,8 @@ fn env_word_access(st: &mut State, v: u32, word: usize, write: bool, pc: usize) 
     }
     if let Some(o) = st.env_obs.get_mut(v as usize) {
         // The word holding `capacity` and the `refcount` alias hint is the
-        // string's ownership state, not its value: a store barrier demotes
-        // the string to shared there (`js_string_addref`). The value words
+        // string's ownership state, not its value: a read of an append
+        // target marks the string held there (`js_string_addref`). The value words
         // (lengths, flags, bytes) are what an observation reads; the hint is
         // reported with the cell so the startup fill sets it the same way.
         if word == (o.ptr + std::mem::offset_of!(crate::StringHeader, refcount)) & !7 {

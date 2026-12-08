@@ -65,7 +65,7 @@ impl ArgumentsState {
         if let Some(slot) = self.element_slot(index) {
             if *slot != crate::value::TAG_HOLE {
                 if let Some(cell) = box_of_word(*slot) {
-                    store_element_word(self.obj, slot, crate::r#box::js_box_get(cell).to_bits());
+                    store_element_word(self.obj, slot, held_cell_value(cell));
                 }
                 return;
             }
@@ -74,9 +74,19 @@ impl ArgumentsState {
             return;
         };
         if let Some(cell) = box_of_word(key_word(self.obj, position)) {
-            set_key_word(self.obj, position, crate::r#box::js_box_get(cell).to_bits());
+            set_key_word(self.obj, position, held_cell_value(cell));
         }
     }
+}
+
+/// The value of a mapped parameter's cell, for a slot that keeps it after the
+/// alias ends. The cell is the parameter's binding, which a self-append grows
+/// in place; this read is the runtime's, not a compiled read of the binding,
+/// so it marks a sole-owned string held the way that read would.
+unsafe fn held_cell_value(cell: *mut crate::r#box::Box) -> u64 {
+    let bits = crate::r#box::js_box_get(cell).to_bits();
+    crate::string::addref_heap_string_bits(bits);
+    bits
 }
 
 /// The key-list position of `obj`'s own named key `index` (a canonical index
@@ -174,7 +184,6 @@ unsafe fn box_of_word(word: u64) -> Option<*mut crate::r#box::Box> {
 #[inline]
 unsafe fn store_element_word(obj: *mut ObjectHeader, slot: *mut u64, bits: u64) {
     // GC_STORE_AUDIT(BARRIERED): element word of a live object; the slot barrier follows.
-    crate::string::addref_heap_string_bits(bits);
     crate::gc::satb_pre_store(slot as *const u64);
     slot.write(bits);
     crate::gc::runtime_write_barrier_slot(obj as usize, slot as usize, bits);
@@ -507,7 +516,7 @@ unsafe fn arguments_birth_young(
     if len > 1024 {
         return None;
     }
-    let values = crate::array::realm_array_values_addr();
+    let values = crate::array::realm_array_values_addr_inline();
     let callee_bits = if restricted_callee {
         crate::array::realm_restricted_callee_pair_addr() as u64
     } else {
@@ -516,14 +525,39 @@ unsafe fn arguments_birth_young(
     if values == 0 || callee_bits == 0 {
         return None;
     }
-    let desc = arguments_desc(restricted_callee);
-    let word = crate::object::layout_desc::layout_word_if_installed(desc)?;
+    // R-ARGS-CONST: the word and the facts are constants of the kind's
+    // declaration; the one per-agent question is whether its shape is
+    // installed here (the general birth installs it).
+    let (desc, word, facts) = if restricted_callee {
+        (
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::desc(),
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::WORD,
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::BIRTH_FACTS,
+        )
+    } else {
+        (
+            crate::object::runtime_layouts::ARGUMENTS::desc(),
+            crate::object::runtime_layouts::ARGUMENTS::WORD,
+            crate::object::runtime_layouts::ARGUMENTS::BIRTH_FACTS,
+        )
+    };
+    if !crate::object::layout_desc::runtime_layout_installed(word) {
+        return None;
+    }
+    debug_assert_eq!(
+        crate::object::layout_desc::layout_word_if_installed(desc),
+        Some(word)
+    );
+    debug_assert_eq!(
+        crate::object::layout_desc::layout_birth_facts(&*desc),
+        facts,
+        "a runtime layout's birth facts are its declaration's"
+    );
     let slots = 3 + len;
     let mut image = std::mem::transmute::<u64, crate::gc::GcHeader>(
         crate::object::layout_desc::layout_gc_header_word(slots),
     );
-    image._reserved =
-        crate::object::layout_desc::layout_birth_facts(&*desc) | crate::gc::OBJ_FLAG_ARGUMENTS;
+    image._reserved = facts | crate::gc::OBJ_FLAG_ARGUMENTS;
     let image = std::mem::transmute::<crate::gc::GcHeader, u64>(image);
     let obj = crate::arena::try_bump_young_object(image).cast::<ObjectHeader>();
     if obj.is_null() {
@@ -729,8 +763,6 @@ fn arguments_object_birth(
             ArgumentsSource::Handles(values) => {
                 for (i, value) in values.iter().enumerate() {
                     // GC_STORE_AUDIT(INIT): rooted values; stores cannot collect.
-                    // A second holder of a string value ends its sole-owner state.
-                    crate::string::addref_heap_string_bits(value.get_nanbox_f64().to_bits());
                     elements.add(i).write(value.get_nanbox_f64().to_bits());
                 }
             }
@@ -913,6 +945,29 @@ unsafe fn born_arguments_len(obj: *const ObjectHeader) -> Option<u32> {
     }
     birth_word_strict((*obj).parent_class_id)?;
     Some(arguments_element_count(header.size))
+}
+
+/// `obj[index]` in line for an object on an exact birth word
+/// ([`birth_word_strict`]): the element word itself when `index` is below the
+/// element count of `gc_size` (the GcHeader size the caller already read) and
+/// the word is a plain value (neither the hole nor a pointer, which may be a
+/// parameter cell). `None` sends every other case to
+/// [`arguments_object_index_of_flagged`]. Reads only.
+///
+/// # Safety
+/// As [`arguments_object_index_of_flagged`]; `gc_size` is `obj`'s header size.
+#[inline(always)]
+pub(crate) unsafe fn arguments_born_plain_element(
+    obj: *const ObjectHeader,
+    gc_size: u32,
+    index: u32,
+) -> Option<f64> {
+    birth_word_strict((*obj).parent_class_id)?;
+    if index >= arguments_element_count(gc_size) {
+        return None;
+    }
+    let word = *((obj as usize + ARGUMENTS_ELEMENTS_OFFSET) as *const u64).add(index as usize);
+    (word != crate::value::TAG_HOLE && (word >> 48) != 0x7FFD).then_some(f64::from_bits(word))
 }
 
 /// `obj[index]` read by the element path from the object's word alone: the

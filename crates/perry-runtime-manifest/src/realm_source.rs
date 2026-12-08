@@ -466,16 +466,22 @@ fn dispatch_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Optio
 /// (`fn <module>_native_construct`: what `new` of a bound constructor the
 /// module holds runs), within that function's text.
 fn construct_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Option<String> {
-    let head = format!("fn {}_native_construct(", module.replace('/', "_"));
-    let arm = format!("b{key:?} =>");
-    sources.iter().find_map(|(_, s)| {
-        let start = s.find(&head)?;
-        let body = &s[start..];
-        let end = body[head.len()..]
-            .find("\n    }\n")
-            .map_or(body.len(), |e| e + head.len());
-        let at = body[..end].find(&arm)?;
-        arm_text(s, start + at)
+    let module = module.replace('/', "_");
+    let dispatchers = [
+        (format!("fn {module}_native_construct("), format!("b{key:?} =>")),
+        (format!("fn nm_ctor_{module}("), format!("{key:?} =>")),
+    ];
+    dispatchers.iter().find_map(|(head, arm)| {
+        sources.iter().find_map(|(_, source)| {
+            let start = source.find(head)?;
+            let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+            let line = &source[line_start..start];
+            let indent = &line[..line.len() - line.trim_start().len()];
+            let body = &source[start..];
+            let end = body.find(&format!("\n{indent}}}"))?;
+            let at = body[..end].find(arm)?;
+            arm_text(source, start + at)
+        })
     })
 }
 
@@ -1185,7 +1191,6 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         }
     }
     all.extend(layouts);
-    crate::realm_layouts::attach_births(&mut all)?;
     let needed = crate::realm_exports::InfoExports::needed(&all);
     for (source, path, package) in export_sources {
         exports.read(&source, &path, &package, &needed)?;
@@ -1195,6 +1200,9 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         |module, key| dispatch_arm(&sources, module, key),
         |module, key| construct_arm(&sources, module, key),
     )?;
+    // Each effects-only block shares its member's name until the merge.
+    // Layout ownership belongs to the surviving declaration.
+    crate::realm_layouts::attach_births(&mut all)?;
     for declaration in &mut all {
         if let Value::Object(d) = declaration
             && let Some(effects) = d.get_mut("effects")

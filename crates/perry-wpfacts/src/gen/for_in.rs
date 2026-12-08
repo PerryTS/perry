@@ -998,7 +998,7 @@ impl<'a> Gen<'a> {
         {
             return false;
         }
-        self.narrowed_read(mi, s).is_some()
+        self.narrowed_read(mi, s, None).is_some()
     }
 
     /// The module's for-in keys locals (`__keys = ForInKeys(o)`).

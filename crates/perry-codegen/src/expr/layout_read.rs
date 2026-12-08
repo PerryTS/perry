@@ -792,6 +792,13 @@ pub(crate) fn begin(
 /// block. Only on the inline agent-pointer forms: a target that calls an
 /// accessor for the block keeps today's read.
 pub(crate) fn begin_global(ctx: &mut FnCtx<'_>, property: &str) -> Option<LayoutRead> {
+    // Under a native host the entered realm's global is the host's; the agent's
+    // realm-global slots name Perry's own realm, so a load from them would hand
+    // the program Perry's console / intrinsic. The read is the entry call and
+    // its site on the host global.
+    if cfg!(feature = "native-frontend-host") {
+        return None;
+    }
     let position = perry_abi::realm_data_global(property)?;
     let (bit, slot) = admitted(ctx, property)?;
     if slot != position

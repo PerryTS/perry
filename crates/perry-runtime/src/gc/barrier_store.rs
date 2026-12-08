@@ -92,9 +92,6 @@ pub(crate) fn runtime_store_jsvalue_slot_layout_deferred(
         super::barrier::satb_pre_store(slot_addr as *const u64);
         std::ptr::write(slot_addr as *mut u64, value_bits);
     }
-    if value_bits & TAG_MASK == STRING_TAG {
-        crate::string::js_string_addref((value_bits & POINTER_MASK) as *mut crate::StringHeader);
-    }
     // The slot write above already requires a live parent; consume its
     // header proof inline before entering the ordinary barrier.
     unsafe { runtime_write_barrier_resolved_slot(parent_user, slot_addr, value_bits) };
@@ -130,23 +127,6 @@ pub(crate) fn runtime_store_jsvalue_slot(
     unsafe {
         super::barrier::satb_pre_store(slot_addr as *const u64);
         std::ptr::write(slot_addr as *mut u64, value_bits);
-    }
-    // A heap string stored into an object field / array element is now aliased
-    // from the heap, so a later `js_string_append` must NOT mutate its buffer
-    // in place while this slot still references it. Demote it from "uniquely
-    // owned" (refcount==1) to shared (refcount==0). This realizes the
-    // documented `js_string_addref` contract ("stored into an array/object" —
-    // see string/alloc.rs): codegen wires the local-copy alias case (`let y =
-    // x`) but never the heap-store case, so refcount=1 strings leaked into
-    // object/array slots and were corrupted by the in-place append fast path.
-    // Concretely: code that snapshots a string into a heap slot
-    // (`slot = newState`) and later grows the same buffer via `+=` would have
-    // the in-place append silently rewrite the stored slot, so a later equality
-    // check against the snapshot wrongly saw the two as identical. Every dynamic
-    // object-field and array-element write funnels through here, so this is the
-    // single complete choke point.
-    if value_bits & TAG_MASK == STRING_TAG {
-        crate::string::js_string_addref((value_bits & POINTER_MASK) as *mut crate::StringHeader);
     }
     layout_note_slot(parent_user, slot_index, value_bits);
     unsafe { runtime_write_barrier_resolved_slot(parent_user, slot_addr, value_bits) };
@@ -392,12 +372,11 @@ extern "C" fn validated_parent_store_general(parent_user: u64, slot_addr: u64, c
 
 /// The GC obligations of a slot store that compiled code made inline, for a
 /// value whose bits may carry a heap pointer (codegen gates the call on
-/// `emit_may_carry_heap_pointer_check`): a heap string aliased into the slot
-/// is demoted to shared, and the parent takes the slot barrier unless it is
-/// an arena object outside the old generation while no incremental cycle is
-/// live ([`newborn_parent_needs_barrier`], the gate the store site used to
-/// emit inline). Out of line, so a store site carries one call instead of
-/// the tag tests, the addref call and the barrier gate.
+/// `emit_may_carry_heap_pointer_check`): the parent takes the slot barrier
+/// unless it is an arena object outside the old generation while no
+/// incremental cycle is live ([`newborn_parent_needs_barrier`], the gate the
+/// store site used to emit inline). Out of line, so a store site carries one
+/// call instead of the barrier gate.
 ///
 /// GC leaf: no allocation, no collection, no user code.
 ///
@@ -411,9 +390,6 @@ pub unsafe extern "C" fn js_slot_store_obligations(
     slot_addr: u64,
     value_bits: u64,
 ) {
-    if value_bits & TAG_MASK == STRING_TAG {
-        crate::string::js_string_addref((value_bits & POINTER_MASK) as *mut crate::StringHeader);
-    }
     if !newborn_parent_needs_barrier(parent_user as usize) {
         return;
     }

@@ -513,21 +513,6 @@ fn lower_new_impl_inner<'a>(
     } else {
         None
     };
-    // The birth stores its arguments straight into the instance slots, with
-    // no call into the field-store funnel that ends a string's sole-owner
-    // state. Do it here: a refcount-1 string left in a slot would be mutated
-    // in place by the next `+=` on its variable.
-    if let Some(plan) = birth_plan.as_ref() {
-        for store in plan {
-            if store.numeric_addend.is_none()
-                && let Some(arg) = args.get(store.arg_index)
-                && crate::expr::store_may_alias_local_string(ctx, arg)
-            {
-                let value = lowered_args[store.arg_index].clone();
-                crate::expr::emit_string_addref_if_heap_string(ctx, &value);
-            }
-        }
-    }
     // Replace an existing inline prologue, or a literal's constant image.
     // Dynamic boxed arguments in newly admitted literals lengthen live ranges
     // across the cold statepoint and grow each site; retain their shared fill.
@@ -848,16 +833,7 @@ fn lower_new_impl_inner<'a>(
                 let arg = &lowered_args[store.arg_index];
                 let value = match store.numeric_addend {
                     Some(addend) => ctx.block().fadd(arg, &double_literal(addend)),
-                    None => {
-                        // The prologue stores the argument into the slot with
-                        // no field-store funnel: end its sole-owner state here.
-                        if let Some(expr) = args.get(store.arg_index)
-                            && crate::expr::store_may_alias_local_string(ctx, expr)
-                        {
-                            crate::expr::emit_string_addref_if_heap_string(ctx, arg);
-                        }
-                        arg.clone()
-                    }
+                    None => arg.clone(),
                 };
                 prologue_values.push(value);
             }

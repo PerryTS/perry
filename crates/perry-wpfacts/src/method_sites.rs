@@ -65,21 +65,21 @@ use perry_hir::folded_call::Site;
 use std::collections::BTreeMap;
 
 /// The site's receiver holds only typed arrays the realm bore.
-pub const TYPED_ARRAY: u8 = perry_hir::folded_call::SITE_TYPED_ARRAY;
+pub const TYPED_ARRAY: u16 = perry_hir::folded_call::SITE_TYPED_ARRAY;
 
 /// The site's member is the realm's `Array.prototype` built-in on every
 /// receiver value (the `NativeMember` verdict over the Array family).
-pub const ARRAY_MEMBER: u8 = perry_hir::folded_call::SITE_ARRAY_MEMBER;
+pub const ARRAY_MEMBER: u16 = perry_hir::folded_call::SITE_ARRAY_MEMBER;
 
 /// [`ARRAY_MEMBER`] over the receiver values but `null` and `undefined`
 /// (whose member read throws before the arguments are evaluated).
-pub const ARRAY_MEMBER_OR_NULLISH: u8 = perry_hir::folded_call::SITE_ARRAY_MEMBER_OR_NULLISH;
+pub const ARRAY_MEMBER_OR_NULLISH: u16 = perry_hir::folded_call::SITE_ARRAY_MEMBER_OR_NULLISH;
 
 /// The site's receiver holds only Maps the realm bore.
-pub const MAP: u8 = perry_hir::folded_call::SITE_MAP;
+pub const MAP: u16 = perry_hir::folded_call::SITE_MAP;
 
 /// The site's receiver holds only Sets the realm bore.
-pub const SET: u8 = perry_hir::folded_call::SITE_SET;
+pub const SET: u16 = perry_hir::folded_call::SITE_SET;
 
 /// `PERRY_FACTS_COLLECTION_SITES=0` turns the Map / Set receiver facts off.
 pub fn collection_enabled() -> bool {
@@ -245,11 +245,11 @@ pub(crate) fn collect(
     for s in &g.folded_sites {
         add(s.module, s.site, s.key, s.recv);
     }
-    let mut out: BTreeMap<(u32, Site, String), (u8, String)> = BTreeMap::new();
+    let mut out: BTreeMap<(u32, Site, String), (u16, String)> = BTreeMap::new();
     for ((mi, site, key), nodes) in sites {
         let mut flags = 0;
         let mut text = String::new();
-        let mut fact = |name: &str, on: bool, bit: u8, why: Option<String>| {
+        let mut fact = |name: &str, on: bool, bit: u16, why: Option<String>| {
             text.push_str(&match (on, why) {
                 (false, _) => format!(" {name}=-"),
                 (true, None) => {
@@ -291,14 +291,19 @@ pub(crate) fn collect(
             "array_member_or_nullish",
             array,
             ARRAY_MEMBER_OR_NULLISH,
-            not_array_member(m, key, &nodes, crate::model::prim::NULL | crate::model::prim::UNDEF)
-                .filter(|_| !sabotage_array_member),
+            not_array_member(
+                m,
+                key,
+                &nodes,
+                crate::model::prim::NULL | crate::model::prim::UNDEF,
+            )
+            .filter(|_| !sabotage_array_member),
         );
         // Two atoms of one spelling (a private name and a public key) are
         // one key here: the site holds a fact only when both do.
         let slot = out
             .entry((mi, site, m.atoms[key as usize].to_string()))
-            .or_insert((u8::MAX, String::new()));
+            .or_insert((u16::MAX, String::new()));
         slot.0 &= flags;
         slot.1 = text;
     }

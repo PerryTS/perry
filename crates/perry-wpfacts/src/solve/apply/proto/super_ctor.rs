@@ -67,7 +67,7 @@ impl Model {
                         _ if summarized.is_some() => {
                             let name = summarized.expect("guarded");
                             self.with_native(call, |m, call| {
-                                crate::builtins::native_parent_ctor_named(m, name, call, origin)
+                                crate::builtins::native_parent_ctor_named(m, name, Some(parent), call, origin)
                             });
                         }
                         TokKind::ClassObj(tm) => {

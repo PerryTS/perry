@@ -589,9 +589,26 @@ pub fn gc_birth_extra_flags() -> u8 {
 /// malloc birth keeps the header colour its allocator wrote. GC leaf.
 #[inline]
 pub(crate) fn gc_note_cycle_birth(header: *mut GcHeader) {
-    if hot_birth_extra_flags().get() & GC_FLAG_MARKED == 0 {
-        return;
+    gc_note_cycle_birth_of(header, hot_birth_extra_flags().get());
+}
+
+/// [`gc_note_cycle_birth`] for a birth that already read the live birth
+/// colour `birth_flags` (`gc_birth_extra_flags`) into its header image: the
+/// same byte decides, in line, whether a cycle marks; only a birth during a
+/// cycle calls out.
+#[inline(always)]
+pub(crate) fn gc_note_cycle_birth_of(header: *mut GcHeader, birth_flags: u8) {
+    if birth_flags & GC_FLAG_MARKED != 0 {
+        gc_cycle_birth_to_block_bits(header);
     }
+}
+
+/// The marking half of [`gc_note_cycle_birth`]: an arena birth's colour moves
+/// from its header to its block's mark bits. No seed: the snapshot rule needs
+/// no trace of a birth.
+#[cold]
+#[inline(never)]
+fn gc_cycle_birth_to_block_bits(header: *mut GcHeader) {
     unsafe {
         let flags = (*header).gc_flags;
         if flags & GC_FLAG_ARENA != 0 {

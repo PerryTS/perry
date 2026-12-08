@@ -192,16 +192,9 @@ fn store_generator_state_slot(
     capture_idx: u32,
     value: &str,
     pointer_free: bool,
-    string_alias: bool,
 ) -> Result<()> {
     if ctx.private_resume_frame {
-        return super::private_resume_frame::store_slot(
-            ctx,
-            capture_idx,
-            value,
-            pointer_free,
-            string_alias,
-        );
+        return super::private_resume_frame::store_slot(ctx, capture_idx, value, pointer_free);
     }
     let bits = ctx.block().bitcast_double_to_i64(value);
     if pointer_free {
@@ -221,7 +214,6 @@ fn store_generator_state_slot(
             (I64, closure_ptr),
             (I32, &capture_idx.to_string()),
             (I64, &bits),
-            (I32, if string_alias { "1" } else { "0" }),
         ],
     );
     Ok(())
@@ -243,7 +235,7 @@ fn store_generator_state_slot(
 /// string binding; a plain slot can name a sole-owned string only when a
 /// self-append writes it (`StringAppendLocals::is_append_target`), so only
 /// those reads pay the inline tag test.
-fn demote_extracted_string_binding(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
+pub(crate) fn demote_extracted_string_binding(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
     if ctx.non_escaping_read_of != Some(id) && string_read_marks_held(ctx, id) {
         super::helpers::emit_string_addref_if_heap_string(ctx, value);
     }
@@ -1151,7 +1143,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     closure_ptr
                 };
                 if ctx.fixed_generator_state {
-                    store_generator_state_slot(ctx, &closure_ptr, capture_idx, &new, false, false)?;
+                    store_generator_state_slot(ctx, &closure_ptr, capture_idx, &new, false)?;
                 } else {
                     ctx.block().call_void(
                         "js_closure_set_capture_bits",
@@ -1552,26 +1544,6 @@ pub(crate) fn bind_lowered_value_to_local(
 ) -> Result<()> {
     let v = &crate::codegen::facts_number_locals::accept_let_value(ctx, id, value, v.to_string());
     crate::codegen::arguments::note_arguments_assignment(ctx, id);
-    // `target = source` creates the same string-buffer alias as a
-    // `let target = source` initializer. The declaration path has
-    // demoted this shape since #5552, but assignment aliases were
-    // previously missed. Async lowering expresses mid-body snapshot
-    // variables as LocalSet, making that gap observable as the saved
-    // string growing in place with its boxed accumulator (#8432).
-    let string_alias = matches!(value, Expr::LocalGet(source_id) if *source_id != id);
-    let fixed_slot = ctx.fixed_generator_state
-        && ctx.closure_captures.contains_key(&id)
-        && !ctx.boxed_vars.contains(&id);
-    // A guarded scalar lane or the all-writes numeric fixed point proves
-    // this alias cannot share a string buffer. An annotation alone never
-    // satisfies is_numeric_expr for a local read.
-    if string_alias
-        && !fixed_slot
-        && !crate::type_analysis::is_numeric_expr(ctx, value)
-        && !super::literal_strings::alias(ctx, id, value, v)
-    {
-        super::helpers::emit_string_addref_if_heap_string(ctx, v);
-    }
     if crate::array_record_stack::write_local(ctx, id, v, value) {
         return Ok(());
     }
@@ -1629,7 +1601,6 @@ pub(crate) fn bind_lowered_value_to_local(
                     capture_idx,
                     v,
                     pointer_free,
-                    string_alias,
                 )?;
             } else {
                 ctx.block().call_void(

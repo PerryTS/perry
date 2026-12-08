@@ -760,6 +760,98 @@ impl Model {
         self.node_named(label, || label.to_string())
     }
 
+    /// R-CONST-SRC: the one program-wide source node of token `t`, the
+    /// value a builtin model's operand denotes (a born token, a promise, a
+    /// realm namespace or native fn). It holds `t` and never another value
+    /// (it takes no in-edge), so every run that names `t` reads the same
+    /// node, as a string literal's `STRLIT` is: the node is stored on the
+    /// token, made at first use. It is of no run (frame 0) and NATIVE-SITE
+    /// never keys it. `constsrc_off`: a new node per use (the caller's
+    /// NATIVE-SITE key), as before the rule.
+    #[track_caller]
+    pub fn tok_src(&mut self, t: Tok, label: &'static str) -> NodeId {
+        if self.constsrc_off {
+            let n = self.node_l(label);
+            self.add_tok(n, t);
+            return n;
+        }
+        let n = self.toks.src(t);
+        if n != NO_NODE {
+            return n;
+        }
+        let n = self.const_src(label, |m, n| m.add_tok(n, t));
+        self.toks.set_src(t, n);
+        n
+    }
+
+    /// R-CONST-SRC: the one program-wide source node of the primitive kind
+    /// mask `p` a builtin model's operand denotes (`tok_src`).
+    #[track_caller]
+    pub fn prim_src(&mut self, p: u16, label: &'static str) -> NodeId {
+        if self.constsrc_off {
+            let n = self.node_l(label);
+            self.add_prim(n, p);
+            return n;
+        }
+        if let Some(&n) = self.prim_srcs.get(&p) {
+            return n;
+        }
+        let n = self.const_src(label, |m, n| m.add_prim(n, p));
+        self.prim_srcs.insert(p, n);
+        n
+    }
+
+    /// R-LAZY-DST: the program-wide constant source that holds nothing, the
+    /// node of a result no value can reach (a declared accessor whose
+    /// declaration neither returns nor names `result`): it takes no
+    /// in-edge, as every `const_src` node (the checked builds assert it).
+    pub fn no_value(&mut self) -> NodeId {
+        if let Some(n) = self.no_value {
+            return n;
+        }
+        let n = self.const_src("no-value", |_, _| {});
+        self.no_value = Some(n);
+        n
+    }
+
+    /// A constant source node holding what `fill` adds: outside every
+    /// native run's NATIVE-SITE sharing, and (as `STRLIT`) owned by no
+    /// summary packet.
+    fn const_src(&mut self, label: &'static str, fill: impl FnOnce(&mut Self, NodeId)) -> NodeId {
+        #[cfg(test)]
+        let scope = self.packet_scope.take();
+        let n = self.per_token_nodes(|m| m.node_l(label));
+        fill(self, n);
+        #[cfg(test)]
+        {
+            self.packet_scope = scope;
+        }
+        self.nodes[n as usize].const_src = true;
+        n
+    }
+
+    /// R-CONST-SRC: the operands of a call that later callers join (their
+    /// `this`, arguments and spreads flow into this call's): a constant
+    /// source node among them is replaced by a node of the call's own that
+    /// it feeds, so a joining caller's values never reach the source every
+    /// other reader of that value shares.
+    pub(crate) fn own_call_operands(&mut self, mut cs: CallSite) -> CallSite {
+        let own = |m: &mut Self, n: &mut NodeId| {
+            if m.nodes[*n as usize].const_src {
+                let r = m.node_l("call-operand");
+                m.edge(*n, r);
+                *n = r;
+            }
+        };
+        if let crate::model::ThisArg::Node(n) = &mut cs.this {
+            own(self, n);
+        }
+        for n in cs.args.iter_mut().chain(cs.spread.iter_mut()) {
+            own(self, n);
+        }
+        cs
+    }
+
     /// A key as one whitespace-free relation token.
     pub fn key_name(&self, k: Key) -> String {
         match k {
@@ -2141,8 +2233,11 @@ impl Model {
             for (dst, out) in self.beside_arith.remove(&x).unwrap_or_default() {
                 self.add_prim(dst, out);
             }
-            for (from, dst) in self.beside_guard.remove(&x).unwrap_or_default() {
-                self.edge(from, dst);
+            for wake in self.beside_guard.remove(&x).unwrap_or_default() {
+                match wake {
+                    GuardWake::Edge(from, dst) => self.edge(from, dst),
+                    GuardWake::Rule(n, rule) => self.apply(n, &rule, &[x], 0),
+                }
             }
             st.extend(self.beside_up.remove(&x).unwrap_or_default());
             st.extend(self.marker_reach.get(&x).copied());

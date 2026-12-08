@@ -649,9 +649,9 @@ mod lazy_image;
 #[path = "layout_desc/registration.rs"]
 mod registration;
 use registration::binding_symbol_keys;
-use registration::declared_kind;
 pub(crate) use registration::layout_word_for_birth;
 pub(crate) use registration::layout_word_if_installed;
+pub(crate) use registration::runtime_layout_installed;
 
 /// Runtime layouts this agent installed (test builds).
 #[cfg(test)]
@@ -889,23 +889,42 @@ unsafe fn mark_layout_object_facts(obj: *mut ObjectHeader, d: &PerryLayoutDesc) 
 /// # Safety
 /// `d.keys` holds `d.key_count` keys.
 pub(crate) unsafe fn layout_birth_facts(d: &PerryLayoutDesc) -> u16 {
-    let mut facts = match declared_kind(d.kind) {
-        Some(super::shapes::ShapeObjectKind::OrdinaryUnmarked) => 0,
-        Some(super::shapes::ShapeObjectKind::CallableOrdinary) => crate::gc::GC_OBJECT_CALLABLE,
-        _ if d.kind == super::shapes::ShapeObjectKind::Class.code() as u8 => {
-            crate::gc::OBJ_FLAG_PLAIN_ORDINARY | crate::gc::GC_OBJECT_CALLABLE
-        }
-        _ => crate::gc::OBJ_FLAG_PLAIN_ORDINARY,
+    let declared_descriptor = d.key_count != 0
+        && std::slice::from_raw_parts(d.keys, d.key_count as usize)
+            .iter()
+            .any(|key| layout_key_declares_descriptor(key.attrs));
+    layout_birth_facts_of(d.kind, d.integrity, declared_descriptor)
+}
+
+/// [`layout_birth_facts`] from the declaration's parts: the kind code, the
+/// integrity bits and whether a declared key is no default data property.
+/// A `const fn`, so a runtime layout's facts are a constant of its
+/// declaration (`runtime_layout!`'s `BIRTH_FACTS`), from this one rule.
+pub(crate) const fn layout_birth_facts_of(
+    kind: u8,
+    integrity: u8,
+    declared_descriptor: bool,
+) -> u16 {
+    use super::shapes::ShapeObjectKind::{CallableOrdinary, Class, OrdinaryUnmarked};
+    let mut facts = if kind as u64 == OrdinaryUnmarked.code() {
+        0
+    } else if kind as u64 == CallableOrdinary.code() {
+        crate::gc::GC_OBJECT_CALLABLE
+    } else if kind as u64 == Class.code() {
+        crate::gc::OBJ_FLAG_PLAIN_ORDINARY | crate::gc::GC_OBJECT_CALLABLE
+    } else {
+        crate::gc::OBJ_FLAG_PLAIN_ORDINARY
     };
-    if d.integrity != 0
-        || (d.key_count != 0
-            && std::slice::from_raw_parts(d.keys, d.key_count as usize)
-                .iter()
-                .any(|key| key.attrs & LAYOUT_KEY_LATE == 0 && key.attrs != 0))
-    {
+    if integrity != 0 || declared_descriptor {
         facts |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
     }
-    facts | d.integrity as u16
+    facts | integrity as u16
+}
+
+/// Does a declared key with attributes `attrs` make its layout carry
+/// descriptors (not a default data property, and not a late key)?
+pub(crate) const fn layout_key_declares_descriptor(attrs: u8) -> bool {
+    attrs & LAYOUT_KEY_LATE == 0 && attrs != 0
 }
 
 /// An object of `new F` born on instance layout `d`'s keys, every slot the

@@ -121,7 +121,6 @@ const PINNED_LEAF: &[&str] = &[
     "js_nanbox_get_pointer",
     "js_is_truthy",
     "js_string_compare",
-    "js_string_addref",
     "js_gc_temp_root_push",
     "js_write_barrier",
     "js_gc_register_global_root",

@@ -250,6 +250,19 @@ pub(crate) fn realm_array_values_addr() -> usize {
     }
 }
 
+/// [`realm_array_values_addr`] in line, for a birth that stores it on every
+/// call (the arguments object's slot 2): the same cell and the same heal,
+/// with the forwarding resolution out of line.
+#[inline(always)]
+pub(crate) fn realm_array_values_addr_inline() -> usize {
+    let cell = &crate::state::state().realm_intrinsics.array_values;
+    match cell.get() {
+        0 => 0,
+        addr if unforwarded_prototype_addr(addr) => addr,
+        addr => heal_prototype_addr(cell, addr),
+    }
+}
+
 /// Is this realm's %Array.prototype.values% not built yet? (The bare cell
 /// read: no healing, nothing to move.)
 #[inline]
@@ -577,11 +590,7 @@ fn memoized_prototype_addr(cache: &Cell<usize>) -> Option<usize> {
 /// word further into it.
 #[inline]
 fn heal_prototype_addr(cache: &Cell<usize>, cached: usize) -> usize {
-    let forwarded = unsafe {
-        crate::value::addr_class::try_read_gc_header(cached)
-            .is_some_and(|header| header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0)
-    };
-    if !forwarded {
+    if unforwarded_prototype_addr(cached) {
         return cached;
     }
     let resolved = crate::value::resolve_forwarding(cached);
@@ -589,6 +598,16 @@ fn heal_prototype_addr(cache: &Cell<usize>, cached: usize) -> usize {
         cache.set(resolved);
     }
     resolved
+}
+
+/// Does a memoized intrinsic address name an object that has not moved (no
+/// forwarding header, or no readable header at all)?
+#[inline(always)]
+fn unforwarded_prototype_addr(cached: usize) -> bool {
+    unsafe {
+        !crate::value::addr_class::try_read_gc_header(cached)
+            .is_some_and(|header| header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0)
+    }
 }
 
 /// Resolve one row of [`PROTOTYPE_ADDRS`]: the memoized address if this thread

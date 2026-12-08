@@ -1,10 +1,14 @@
 //! Each abstract value keeps its resolved runtime shape with its kind.
 
-use super::{Tok, TokKind};
+use super::{NodeId, Tok, TokKind, NO_NODE};
 
 pub struct TokenValue {
     pub kind: TokKind,
     pub shape: Option<usize>,
+    /// R-CONST-SRC: the value's one program-wide source node, the node a
+    /// builtin model's operand naming it is (`Model::tok_src`); `NO_NODE`
+    /// until first use.
+    pub src: NodeId,
 }
 
 #[derive(Default)]
@@ -24,11 +28,19 @@ impl TokenValues {
     }
 
     pub fn push(&mut self, kind: TokKind, shape: Option<usize>) {
-        self.0.push(TokenValue { kind, shape });
+        self.0.push(TokenValue { kind, shape, src: NO_NODE });
     }
 
     pub fn shape(&self, t: Tok) -> Option<usize> {
         self.0[t as usize].shape
+    }
+
+    pub fn src(&self, t: Tok) -> NodeId {
+        self.0[t as usize].src
+    }
+
+    pub fn set_src(&mut self, t: Tok, n: NodeId) {
+        self.0[t as usize].src = n;
     }
 }
 

@@ -248,7 +248,8 @@ fn join_converts_the_elements_and_the_separator_only() {
 
 /// forEach keeps its hand arm: an array's callback gets a number as its
 /// second argument (the declaration's `prim(num) | elems(this)` would pass
-/// the elements there too).
+/// the elements there too). Primitive receivers are listed, so the index site
+/// holds exactly the number primitive and no object.
 #[test]
 fn for_each_keeps_its_hand_arm() {
     let pf = facts(&format!(
@@ -258,7 +259,7 @@ fn for_each_keeps_its_hand_arm() {
     ));
     let v = sites(&pf, "v");
     assert!(
-        v.iter().any(|s| s.receivers.is_empty()),
+        v.iter().any(|s| !s.top && objects_of(&s.receivers) == ["primitive:number"]),
         "the index holds no element: {}",
         pf.dump_text()
     );

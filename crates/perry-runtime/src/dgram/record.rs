@@ -133,8 +133,6 @@ pub(crate) fn write(socket: f64, slot: Slot, value: f64) {
 
 #[inline(never)]
 fn store(record: *mut ArrayHeader, slot: usize, value: f64) {
-    // The array store: string aliasing, layout note and write barrier.
-    crate::string::js_string_addref_if_heap_string(value);
     // SAFETY: record_of proved this runtime-owned array of the fixed span;
     // no safepoint between record_of and the header flag read.
     unsafe {

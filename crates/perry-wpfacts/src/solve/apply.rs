@@ -73,7 +73,9 @@ impl Model {
             Cons::StoreOut { .. } | Cons::ContractThis { .. } | Cons::OverrideThis { .. } => {
                 self.apply_store_out(c, toks, prim)
             }
-            Cons::Guard { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            | Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::RecordEntry { .. }
             | Cons::SpreadOther { .. }
             | Cons::SpreadForeign { .. }
@@ -121,6 +123,7 @@ impl Model {
             | Cons::StoreTopProto { .. }
             | Cons::Super { .. }
             | Cons::SuperFrom { .. }
+            | Cons::ReflectRecv { .. }
             | Cons::HolderStep { .. }
             | Cons::VisitHolders { .. }
             | Cons::VisitStop { .. } => self.apply_proto_chain(c, toks),

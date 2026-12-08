@@ -66,8 +66,6 @@ unsafe fn spill_store_slot(spill: *mut crate::array::ArrayHeader, index: usize, 
         crate::value::TAG_HOLE
     };
     // GC_STORE_AUDIT(BARRIERED): layout note + slot barrier below.
-    // A second holder of a string ends its sole-owner (in-place append) state.
-    crate::string::addref_heap_string_bits(vbits);
     crate::gc::satb_pre_store(slot as *const u64);
     *slot = vbits;
     // Spill elements are boxed JS values just like ordinary array slots. The

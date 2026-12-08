@@ -402,13 +402,11 @@ fn emit_raw_store(
 
 /// Store into an `Any` lane: the ordinary barriered JSValue slot store.
 /// Returns the label of the block that branches to the join.
-#[allow(clippy::too_many_arguments)]
 fn emit_boxed_store(
     ctx: &mut FnCtx<'_>,
     obj: &str,
     val: &str,
     slot_ptr: &str,
-    addref_needed: bool,
     barrier_needed: bool,
     join_l: &str,
 ) -> String {
@@ -424,7 +422,6 @@ fn emit_boxed_store(
         slot_ptr,
         val,
         &obj_handle,
-        addref_needed,
         &obj_bits,
         &slot_addr,
         barrier_needed,
@@ -461,7 +458,6 @@ pub(super) fn lower_set_operands(
     }
     let cache = emit_private_site_cache(ctx, 1);
     let barrier_needed = !super::expr_produces_non_pointer_bits_by_construction(ctx, value);
-    let addref_needed = super::class_field_store_needs_string_addref(ctx, value);
     let probe = emit_site_probe(ctx, obj, site.class_id, &cache, site.static_final);
     let miss_l = ctx.block_label(probe.miss_idx);
     let join_idx = ctx.new_block("pfield.join");
@@ -481,7 +477,6 @@ pub(super) fn lower_set_operands(
                     obj,
                     val,
                     &slot_ptr,
-                    addref_needed,
                     barrier_needed,
                     &join_l,
                 ));
@@ -507,7 +502,6 @@ pub(super) fn lower_set_operands(
                     obj,
                     val,
                     &slot_ptr,
-                    addref_needed,
                     barrier_needed,
                     &join_l,
                 ));

@@ -149,6 +149,9 @@ fn listener_reopens_the_same_cell_before_its_previous_closed_is_dispatched() {
     let _serial = crate::test_serial();
     std::thread::spawn(|| {
         let agent = perry_runtime::agent::enter_worker_agent();
+        // The compiled node:net entry installs the constructor and its
+        // EventEmitter prototype before a Server can register listeners.
+        unsafe { crate::native_dispatch::js_ext_net_nm_install() };
         assert!(io::enabled());
         CLOSES.with(|closes| closes.set(0));
         let scope = TransientRootScope::enter();

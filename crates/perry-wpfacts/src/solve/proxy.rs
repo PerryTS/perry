@@ -277,6 +277,44 @@ impl Model {
         self.sink_node(t, reason);
     }
 
+    /// Rule PXPUSH: `Array.prototype.push` with `this` = Proxy `p`
+    /// (ECMA-262 23.1.3.23). O = ToObject( this ) is `p` (7.1.18), and the
+    /// method runs only internal methods of O, each its PX arm with
+    /// Receiver `p`: LengthOfArrayLike( O ) is p.[[Get]]( "length", p )
+    /// (10.5.8: the get trap and the forward) and ToLength of what it
+    /// returns (its ToPrimitive); each item is Set( O, ToString( len + i ),
+    /// item, true ), p.[[Set]] under a Number key (10.5.9); then Set( O,
+    /// "length", n, true ). What a trap throws, and the TypeError of a
+    /// false `set` result, completes the call (its region). The result is
+    /// the new length, a Number. `p` reaches no other code.
+    fn proxy_array_push(&mut self, p: u32, call: CallId) {
+        let (args, ret, region) = {
+            let c = &self.calls[call as usize];
+            (c.args.clone(), c.ret, c.region)
+        };
+        let recv = self.tok(TokKind::Proxy(p));
+        let length = Key::Named(self.atom("length"));
+        let len = self.proxy_get_r(p, length, NO_NODE, recv);
+        let r = self.reason("ToPrimitive of the array-like length (ToLength)");
+        self.cons(
+            len,
+            Cons::Implicit {
+                reason: r,
+                proto: Protocol::ToPrimitive,
+                region,
+            },
+        );
+        let site = self.anon_store_site();
+        let index = Key::Any(self.number_key_shape());
+        for a in args {
+            self.proxy_set(p, index, a, site, region, recv);
+        }
+        let n = self.node_l("proxy-push-length");
+        self.add_prim(n, prim::NUM);
+        self.proxy_set(p, length, n, site, region, recv);
+        self.add_prim(ret, prim::NUM);
+    }
+
     /// The key argument a trap receives: ToPropertyKey's result (a String
     /// or a Symbol). Named: that string (or the well-known symbol); else any
     /// string or symbol. A computed key's value is never passed itself: a
@@ -1246,33 +1284,48 @@ impl Model {
         if t == TOP {
             return;
         }
-        let (v, throw) = match self.chain_set_nodes.get(&(origin, t, key)) {
-            Some(&x) => x,
-            None => {
-                let v = self.node_l("chain-set-value");
-                let throw = self.node_l("chain-set-throw");
-                self.chain_set_nodes.insert((origin, t, key), (v, throw));
-                self.chain_set_pending.insert(v, Vec::new());
-                let cp = self.cp(t);
-                self.cons(
-                    cp,
-                    Cons::ChainSet {
-                        origin,
-                        key,
-                        src: v,
-                        region: throw,
-                    },
-                );
-                (v, throw)
-            }
-        };
-        match self.chain_set_pending.get_mut(&v) {
+        let k = (origin, t, key);
+        if !self.chain_set_nodes.contains_key(&k) {
+            // Rule R-LAZY-DST: the value and throw nodes are made when the
+            // first Proxy is met (`chain_set_made`); until then nothing
+            // reaches them. `lazydst_off`: made now.
+            let made = match self.lazydst_off {
+                true => (self.node_l("chain-set-value"), self.node_l("chain-set-throw")),
+                false => (NO_NODE, NO_NODE),
+            };
+            self.chain_set_nodes.insert(k, made);
+            self.chain_set_pending.insert(k, Vec::new());
+            let cp = self.cp(t);
+            self.cons(cp, Cons::ChainSet { origin, key, of: t });
+        }
+        match self.chain_set_pending.get_mut(&k) {
             Some(w) => w.push((src, region)),
             None => {
+                let (v, throw) = self.chain_set_nodes[&k];
                 self.edge(src, v);
                 self.edge(throw, region);
             }
         }
+    }
+
+    /// Rule PXCHAIN: a Proxy is met on the chain of a store of `origin`
+    /// into `t` under `key`: its value and throw nodes, made now if they
+    /// were not (rule R-LAZY-DST), with the stores that waited flowing in.
+    fn chain_set_made(&mut self, origin: Tok, t: Tok, key: Key) -> (NodeId, NodeId) {
+        let k = (origin, t, key);
+        let (mut v, mut throw) = self.chain_set_nodes[&k];
+        if v == NO_NODE {
+            v = self.node_l("chain-set-value");
+            throw = self.node_l("chain-set-throw");
+            self.chain_set_nodes.insert(k, (v, throw));
+        }
+        if let Some(w) = self.chain_set_pending.remove(&k) {
+            for (s, r) in w {
+                self.edge(s, v);
+                self.edge(throw, r);
+            }
+        }
+        (v, throw)
     }
 
     /// Rule PXCHAIN: `t` is a receiver whose chain operations may reach a
@@ -1851,6 +1904,15 @@ impl Model {
                 let t = self.tok(TokKind::Proxy(p));
                 self.native_this(call, f, Tokens::Slice(&[t]), 0);
             }
+            // Rule PXPUSH: `Array.prototype.push` on a Proxy `this`
+            // (`proxy_array_push`).
+            Cons::NativeThis { call, f }
+                if builtins::native_model(self, f)
+                    .is_some_and(|(fam, _, name)| fam == builtins::Family::Array && name == "push")
+                    && self.calls[call as usize].spread.is_empty() =>
+            {
+                self.proxy_array_push(p, call);
+            }
             // Rule PXANNEXB: `p.__defineGetter__( k, f )` /
             // `__defineSetter__` (B.2.2.2 / B.2.2.3): DefinePropertyOrThrow(
             // p, k, { [[Get]] / [[Set]]: f, [[Enumerable]], [[Configurable]] } )
@@ -2130,18 +2192,8 @@ impl Model {
             } => self.proxy_chain_get(p, key, dst, of, builtin),
             Cons::Chain { origin, key, act } => self.proxy_chain_walk(p, origin, key, act),
             Cons::PlainKey { origin, act } => self.proxy_chain_plain(p, origin, act),
-            Cons::ChainSet {
-                origin,
-                key,
-                src,
-                region,
-            } => {
-                if let Some(w) = self.chain_set_pending.remove(&src) {
-                    for (s, r) in w {
-                        self.edge(s, src);
-                        self.edge(region, r);
-                    }
-                }
+            Cons::ChainSet { origin, key, of } => {
+                let (src, region) = self.chain_set_made(origin, of, key);
                 self.proxy_chain_set(p, origin, key, src, region);
             }
             Cons::ChainRecv { origin } => {
@@ -2201,7 +2253,9 @@ impl Model {
             // ToObject of an object (7.1.18). None runs a trap: the Proxy is
             // an object token there like any other, and the ordinary rule
             // decides.
-            Cons::Guard { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            | Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }
             | Cons::NotUndefined { .. }
@@ -2333,6 +2387,10 @@ impl Model {
             // at it, `super_lookup`), or as the `this` of one (the
             // Receiver: the lookup itself is on the home prototype).
             | Cons::SuperFrom { .. }
+            // Rule PXRECV: the Proxy as the Receiver of a computed
+            // `Reflect.get` (28.1.5): only the forward to the target gets
+            // it (`Cons::FwdLoad`), no internal method of it runs here.
+            | Cons::ReflectRecv { .. }
             | Cons::Super { .. } => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.apply_inner(n, c, Tokens::Slice(&[t]), 0);

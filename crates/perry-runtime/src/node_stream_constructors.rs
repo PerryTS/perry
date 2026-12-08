@@ -450,7 +450,7 @@ mod pipeline;
 #[path = "node_stream_constructors/web_adapter.rs"]
 mod web_adapter;
 
-pub(crate) use builders::{ensure_lazy_stream, init_readable_native};
+pub(crate) use builders::{ensure_lazy_stream, event_emitter_init, init_readable_native};
 pub use builders::{
     init_transform_in_place, init_writable_payload_in_place,
     js_event_emitter_async_resource_subclass_init, js_event_emitter_subclass_init,

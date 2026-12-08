@@ -133,8 +133,8 @@ fn emit_static_store_ic_site(
 ///
 /// A value that may carry a heap pointer (the `emit_may_carry_heap_pointer_check`
 /// superset of the runtime's own test) takes ONE out-of-line call,
-/// `js_slot_store_obligations` (string alias demotion, then the write barrier
-/// behind its parent gate, a GC leaf). Any other value can still drop a
+/// `js_slot_store_obligations` (the write barrier behind its parent gate, a GC
+/// leaf). Any other value can still drop a
 /// pointer the snapshot holds, so its arm tests the marking byte
 /// (`<stem>.satb_numeric`, the owner-approved +2 instructions while no cycle
 /// marks). A value proven scalar at compile time (`value_is_scalar`, or an
@@ -152,7 +152,7 @@ fn emit_static_store_ic_site(
 /// instance its `new` just allocated, `layout_read::RunArm::from_birth`)
 /// overwrites the hole its birth wrote: it drops nothing the snapshot holds,
 /// so it has no marking arm. A scalar emits nothing; a value that may carry a
-/// pointer keeps the obligations call (alias demotion, remembering), and its
+/// pointer keeps the obligations call (remembering), and its
 /// non-pointer edge goes straight to the store.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_static_store_ic_bookkeeping(
@@ -172,14 +172,15 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
             .is_some();
     let barriers = crate::codegen::write_barriers_enabled();
     let init = store == crate::expr::SlotStore::Init;
-    if scalar && (!barriers || init) {
+    // `PERRY_WRITE_BARRIERS=0` emits none.
+    if !barriers || (scalar && init) {
         return;
     }
     // A scalar with a site never reaches the out-of-line call.
     let book_idx = (!(scalar && site.is_some()))
         .then(|| ctx.new_block(&format!("{stem}.gc_bookkeeping")));
     let done_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping.done"));
-    let arm_idx = (barriers && !init).then(|| {
+    let arm_idx = (!init).then(|| {
         let arm = if scalar { "satb_scalar" } else { "satb_numeric" };
         ctx.new_block(&format!("{stem}.{arm}"))
     });
@@ -213,19 +214,13 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
     ctx.current_block = book_idx;
     {
         let blk = ctx.block();
-        if barriers {
-            let slot_addr = blk.ptrtoint(slot_ptr, I64);
-            // The caller's layout test proved `handle` a live, non-forwarded
-            // GC_TYPE_OBJECT, the helper's validated-parent contract.
-            blk.call_void(
-                "js_slot_store_obligations",
-                &[(I64, handle), (I64, &slot_addr), (I64, &value_bits)],
-            );
-        } else {
-            // `PERRY_WRITE_BARRIERS=0` exists to A/B the barrier's cost: the
-            // alias demotion stays (tag-checked, a no-op for non-strings).
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-        }
+        let slot_addr = blk.ptrtoint(slot_ptr, I64);
+        // The caller's layout test proved `handle` a live, non-forwarded
+        // GC_TYPE_OBJECT, the helper's validated-parent contract.
+        blk.call_void(
+            "js_slot_store_obligations",
+            &[(I64, handle), (I64, &slot_addr), (I64, &value_bits)],
+        );
         blk.br(&done_label);
     }
     ctx.current_block = done_idx;

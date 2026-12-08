@@ -187,8 +187,6 @@ pub extern "C" fn js_promise_resolved(value: f64) -> *mut Promise {
             return crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut Promise;
         }
         unsafe {
-            // The promise is a second holder of a string value.
-            crate::string::addref_heap_string_bits(value.to_bits());
             (*promise).state = PromiseState::Fulfilled;
             (*promise).value = value;
         }
