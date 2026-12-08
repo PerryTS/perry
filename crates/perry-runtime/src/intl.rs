@@ -1593,7 +1593,9 @@ fn make_instance_this(
             return this_value;
         }
     }
-    instance
+    // The guard can run a Proxy `getPrototypeOf` trap, which can move the
+    // instance; `obj_handle` is the rooted copy.
+    obj_handle.with_mut_ptr(|obj: *mut ObjectHeader| js_nanbox_pointer(obj as i64))
 }
 
 mod constructor_thunks;

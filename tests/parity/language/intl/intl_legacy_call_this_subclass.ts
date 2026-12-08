@@ -89,3 +89,33 @@ class MyCollator extends Intl.Collator {
 }
 const col = new MyCollator();
 console.log("collator-subclass:", col.same, Object.getPrototypeOf(col) === MyCollator.prototype);
+
+// A Proxy receiver's getPrototypeOf trap runs during the chain check. When it
+// allocates enough to move the fresh instance and then answers null, the
+// result is that instance, read back from its root after the trap.
+let trapGarbage: any[] = [];
+let broken = 0;
+const trapResults: any[] = [];
+for (let round = 0; round < 50; round++) {
+  const trapProxy = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        for (let i = 0; i < 20000; i++) trapGarbage.push({ i, s: "x" + i });
+        trapGarbage = [];
+        return null;
+      },
+    },
+  );
+  const r = (Intl.NumberFormat as any).call(trapProxy, "en-US");
+  trapResults.push(r);
+  if (r === trapProxy || !(r instanceof Intl.NumberFormat) || r.format(1234.5) !== "1,234.5") {
+    broken++;
+  }
+}
+console.log(
+  "nf-proxy-trap:",
+  trapResults.length,
+  broken,
+  trapResults.every((r) => r.resolvedOptions().locale === "en-US"),
+);
