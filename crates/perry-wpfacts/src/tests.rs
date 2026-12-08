@@ -275,6 +275,7 @@ mod layout_key;
 mod ledger;
 mod list_caps;
 mod lit_accessor;
+mod lit_pos;
 mod locked_builtins;
 mod locked_delete;
 mod locked_store;
@@ -1499,7 +1500,15 @@ fn cjs_dynamic_lookup_keeps_all_publications() {
     "#,
     );
     let site = pf.sites.iter().find(|s| s.key == "x").expect("site");
-    assert_eq!(site.receivers.len(), 2, "{}", pf.dump_text());
+    // Two object receivers, plus the nullish TypeError arm of a registry miss
+    // (`requirePathModule` may return undefined): the arm is named, not counted.
+    assert_eq!(
+        site.receivers,
+        ["t.ts:Left", "t.ts:Right", "primitive:undefined (TypeError)"],
+        "{}",
+        pf.dump_text()
+    );
+    assert_eq!(site.verdict, Verdict::T0Set, "{}", pf.dump_text());
 }
 
 #[test]

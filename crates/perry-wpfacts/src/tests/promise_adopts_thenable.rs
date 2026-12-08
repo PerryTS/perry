@@ -158,7 +158,7 @@ fn public_result_property_and_fulfilment_reach_separate_methods() {
     calls.sort_by_key(|s| s.byte_offset);
     let [settled, property] = calls.as_slice() else { panic!("{} sites", calls.len()) };
     assert_method_call(settled, Verdict::T0Mono, &["t.ts:T"], "t.ts:T::m#");
-    assert_method_call(property, Verdict::T0Set, &["t.ts:U", "primitive:undefined (TypeError)"], "t.ts:U::m#");
+    assert_method_call(property, Verdict::T0Mono, &["t.ts:U", "primitive:undefined (TypeError)"], "t.ts:U::m#");
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn an_explicitly_fulfilled_undefined_keeps_the_type_error_arm() {
     "#);
     let calls: Vec<_> = pf.sites.iter().filter(|s| s.key == "m" && s.is_call).collect();
     let [site] = calls.as_slice() else { panic!("{} sites", calls.len()) };
-    assert_method_call(site, Verdict::T0Set, &["t.ts:T", "primitive:undefined (TypeError)"], "t.ts:T::m#");
+    assert_method_call(site, Verdict::T0Mono, &["t.ts:T", "primitive:undefined (TypeError)"], "t.ts:T::m#");
 }
 
 #[test]
@@ -204,5 +204,5 @@ fn an_inherited_result_spelling_is_only_an_ordinary_getter() {
         sites[0]
     };
     assert_method_call(call("own"), Verdict::T0Mono, &["t.ts:Holder"], "t.ts:Holder::own#");
-    assert_method_call(call("m"), Verdict::T0Set, &["t.ts:U", "primitive:undefined (TypeError)"], "t.ts:U::m#");
+    assert_method_call(call("m"), Verdict::T0Mono, &["t.ts:U", "primitive:undefined (TypeError)"], "t.ts:U::m#");
 }
