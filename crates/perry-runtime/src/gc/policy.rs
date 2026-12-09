@@ -15,6 +15,7 @@ use budgeted::{
 };
 pub(crate) use budgeted::{
     gc_boundary_safepoint_poll, gc_budgeted_cycle_active, gc_runtime_safepoint_poll,
+    open_full_assist_quantum,
 };
 pub(in crate::gc) use budgeted::{
     gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
@@ -24,7 +25,7 @@ pub(in crate::gc) use budgeted::{
 #[cfg(test)]
 pub(in crate::gc) use budgeted::{
     budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
-    test_full_reading_parts, test_mature_reading,
+    test_full_reading_parts, test_mature_reading, test_open_full_assists,
     test_open_full_goal, test_open_old_full_at_safepoint, test_open_full_pacer, test_set_full_bytes_per_work_unit,
 };
 pub use budgeted::{
@@ -753,29 +754,35 @@ pub(super) fn gc_check_trigger_inlined() {
     gc_check_trigger_evaluate();
 }
 
-#[inline(never)]
-fn gc_check_trigger_evaluate() {
+/// Whether an allocation point may collect now (the guards every allocation
+/// collection point answers first).
+fn allocation_point_may_collect() -> bool {
     #[cfg(feature = "external-gc")]
     if super::host_active() {
-        return;
+        return false;
     }
     if GC_BUDGETED_STEP_ACTIVE.with(Cell::get) {
-        return;
+        return false;
     }
     // Issue #62: single TLS access covers both `in_alloc` and `suppressed`.
     let flags = GC_FLAGS.with(|f| f.get());
     if flags & GC_FLAG_SUPPRESSED != 0 {
         // Owed, not answered: the outermost `GcSuppressScope` runs it on drop.
         GC_FLAGS.with(|f| f.set(flags | GC_FLAG_TRIGGER_OWED));
-        return;
+        return false;
     }
     if !gc_budgeted_cycle_active() && flags & GC_FLAG_IN_ALLOC != 0 {
-        return;
+        return false;
     }
     if gc_blocked_by_unsafe_zone() {
-        return;
+        return false;
     }
-    if defer_gc_request(DeferredGcRequest::CheckTrigger) {
+    !defer_gc_request(DeferredGcRequest::CheckTrigger)
+}
+
+#[inline(never)]
+fn gc_check_trigger_evaluate() {
+    if !allocation_point_may_collect() {
         return;
     }
 
@@ -1068,9 +1075,13 @@ fn gc_check_trigger_evaluate() {
         return;
     }
 
-    // R-LIMIT-ASKED (b): old grows at allocation too (block refill, large and
-    // malloc births); the allocation point asks the open full's limit
-    // (deferred to the precise safepoint, or the valve).
+    open_cycle_assist();
+}
+
+/// R-LIMIT-ASKED (b): old grows at allocation too (block refill, large and
+/// malloc births); the allocation point asks the open full's limit (deferred
+/// to the precise safepoint, or the valve), then pays one assist slice.
+fn open_cycle_assist() {
     if budgeted::ask_open_full_limit(budgeted::LimitAsk::Alloc) {
         return;
     }
@@ -1079,6 +1090,19 @@ fn gc_check_trigger_evaluate() {
     let _ =
         gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
     probe.end(units, super::diag_sites::ChargeKind::Assist);
+}
+
+/// R-ASSIST-QUANTUM: the nursery bump crossed the open full's quantum
+/// (`open_full_assist_quantum`) with room left in its block. The allocation
+/// pays the full as `gc_check_trigger` pays it at a block refill: the limit
+/// ask, then one slice of at most the ceiling `C`. Nothing else
+/// (no minor, no trigger evaluation): the block still has room.
+#[cold]
+#[inline(never)]
+pub(crate) fn gc_assist_quantum_trip() {
+    if gc_budgeted_full_cycle_active() && allocation_point_may_collect() {
+        open_cycle_assist();
+    }
 }
 
 /// Debt-proportional assist pacing (#6180 Stage 2, measured 2026-07-10).

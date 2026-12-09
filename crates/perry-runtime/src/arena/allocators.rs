@@ -49,6 +49,17 @@ fn try_inline_bump(size: usize, align: usize) -> *mut u8 {
     }
 }
 
+/// R-ASSIST-QUANTUM: a slow-path entry is the open full's quantum trip when
+/// the request crossed the inline limit (`limit`, capped at `offset + q` by
+/// `allocation_limit`) while it still fits below the block's end: the block
+/// has room, so `arena_cell_alloc` would not reach its refill
+/// `gc_check_trigger`. A request past the block's end pays there instead.
+#[inline]
+pub(super) fn quantum_tripped(offset: usize, size: usize, limit: usize, bump_end: usize) -> bool {
+    let next = offset.saturating_add(size).saturating_add(7) & !7;
+    limit < bump_end && next > limit && next <= bump_end
+}
+
 #[cold]
 #[inline(never)]
 fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
@@ -72,6 +83,10 @@ fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
             arena.note_allocation(offset.saturating_sub(arena.blocks[current].offset), false);
             super::alloc_sample::note_inline_sync(arena.blocks[current].offset, offset);
             arena.blocks[current].offset = offset;
+            if quantum_tripped(offset, size, (*inline_ptr).size, arena.blocks[current].bump_end)
+            {
+                crate::gc::gc_assist_quantum_trip();
+            }
         }
         let ptr = crate::arena::arena_cell_alloc(arena_ptr, size, align);
         // Initialize/resync the existing state even for runtime-only callers.

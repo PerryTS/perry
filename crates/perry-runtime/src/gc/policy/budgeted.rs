@@ -52,6 +52,9 @@ struct BudgetedGcCycle {
     owed_units: usize,
     /// A step of this cycle ran unbounded (a drain): its work count is short.
     drained: bool,
+    /// R-ASSIST-QUANTUM: the steps allocation paid (`MutatorAssist`), for the
+    /// done line.
+    assists: usize,
     /// A promoted-cohort full (#10182): the cohort, its bound and the reading
     /// before it, read out at completion (`finish_promoted_cohort_full`).
     cohort: Option<(usize, usize, usize)>,
@@ -212,6 +215,55 @@ pub(in crate::gc) fn gc_budgeted_full_holds_young_out() -> bool {
             })
         })
 }
+
+/// R-ASSIST-QUANTUM (TRIGFULL1 assist step): while an old full with a pacer is
+/// open, the inline bump limit is also capped at `offset + q`, so allocation
+/// trips one assist slice every `q` bytes. `q` is the growth of `R*` whose
+/// pacer share is one slice ceiling `C`: `q = C x (goal - R*) / U_rem`
+/// (`paced_share`'s formula solved for a share of `C`), floored at one page.
+/// Past the estimate (`U_rem = 0`) the formula owes nothing per byte, so the
+/// quantum is the whole headroom (no cap below it). Recomputed wherever the
+/// limit is (`allocation_limit`): every slow-path entry and every
+/// `refresh_inline_allocation_limit` (open, each step, close). `None`: no old
+/// full open, the limit is the block's.
+#[inline(always)]
+pub(crate) fn open_full_assist_quantum() -> Option<usize> {
+    // `try_with`: the limit is also refreshed when a dropped cycle finishes
+    // during thread teardown, after this thread's locals are gone.
+    if !GC_BUDGETED_CYCLE_ACTIVE.try_with(TriggerInput::get).unwrap_or(false) {
+        return None;
+    }
+    open_full_assist_quantum_cycle()
+}
+
+#[cold]
+#[inline(never)]
+fn open_full_assist_quantum_cycle() -> Option<usize> {
+    #[cfg(test)]
+    if budgeted_test::ASSIST_QUANTUM_SABOTAGED.with(Cell::get) {
+        return None;
+    }
+    let (opened, done, goal) = GC_BUDGETED_CYCLE
+        .try_with(|slot| {
+            slot.try_borrow().ok().and_then(|slot| {
+                slot.as_ref()
+                    .filter(|c| matches!(c.collection_kind, GcCollectionKind::Full))
+                    .filter(|c| c.opened_old_bytes != 0)
+                    .map(|c| (c.opened_old_bytes, c.work_done, c.goal_old_bytes))
+            })
+        })
+        .ok()
+        .flatten()?;
+    let bytes_per_unit = FULL_BYTES_PER_WORK_UNIT.try_with(Cell::get).unwrap_or(1).max(1);
+    let remaining = (opened / bytes_per_unit).saturating_sub(done).max(1);
+    let headroom = goal.saturating_sub(full_reading().total());
+    let q = (GC_AUTOMATIC_WORK_UNITS_CEILING as u128 * headroom as u128) / remaining as u128;
+    Some((q.min(usize::MAX as u128) as usize).max(ASSIST_QUANTUM_FLOOR_BYTES))
+}
+
+/// One page: v2's existing pacing floor (an allocation stall at most every
+/// page), not a tuning knob.
+const ASSIST_QUANTUM_FLOOR_BYTES: usize = 4096;
 
 /// The mature bytes an old full traces (`R` of R-ARM-OWNS): its work base.
 fn mature_reading() -> usize {
@@ -457,6 +509,11 @@ pub(in crate::gc) fn test_open_old_full_at_safepoint(headroom: usize) -> bool {
 
 /// Fixture: the automatic slice ceiling.
 #[cfg(test)]
+pub(in crate::gc) fn test_open_full_assists() -> Option<usize> {
+    GC_BUDGETED_CYCLE.with(|slot| slot.borrow().as_ref().map(|c| c.assists))
+}
+
+#[cfg(test)]
 pub(in crate::gc) fn test_automatic_work_units_ceiling() -> usize {
     GC_AUTOMATIC_WORK_UNITS_CEILING
 }
@@ -471,6 +528,13 @@ pub(in crate::gc) fn test_set_full_bytes_per_work_unit(bytes: usize) -> usize {
 #[cfg(test)]
 pub(in crate::gc) mod budgeted_test {
     thread_local! {
+        /// Sabotage: no assist quantum (the inline limit is the block's while
+        /// an old full is open, as before R-ASSIST-QUANTUM).
+        pub(in crate::gc) static ASSIST_QUANTUM_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// The largest budget an allocation assist step ran with.
+        pub(in crate::gc) static MAX_ASSIST_UNITS: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
         /// Sabotage: an open full blocks the precise safepoint again.
         pub(in crate::gc) static SAFEPOINT_BLOCK_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
@@ -667,6 +731,7 @@ fn gc_start_budgeted_full_cycle_with(
         work_done: 0,
         owed_units: 0,
         drained: false,
+        assists: 0,
         cohort: None,
     };
     (cycle, minor_outcome)
@@ -752,6 +817,7 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
         work_done: 0,
         owed_units: 0,
         drained: false,
+        assists: 0,
         cohort: None,
     }
 }
@@ -946,6 +1012,9 @@ fn gc_budgeted_skipped_result() -> GcStepReport {
 
 fn gc_finish_budgeted_cycle(mut cycle: BudgetedGcCycle) -> GcStepReport {
     cycle.calibrate_pacer();
+    if matches!(cycle.collection_kind, GcCollectionKind::Full) {
+        super::super::telemetry::note_full_assists(cycle.assists);
+    }
     let outcome = cycle
         .state
         .take_outcome()
@@ -972,6 +1041,8 @@ fn gc_finish_budgeted_cycle(mut cycle: BudgetedGcCycle) -> GcStepReport {
         super::safepoint::finish_promoted_cohort_full(cohort, bound, before);
     }
     GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(false));
+    // R-ASSIST-QUANTUM: no full open, the limit is the block's again.
+    crate::arena::refresh_inline_allocation_limit();
     super::diagnostic_hooks::site_budgeted_completed(freed_for_diag);
     gc_step_result(
         JS_GC_STEP_STATUS_COMPLETED,
@@ -1280,6 +1351,8 @@ fn install_old_full(cycle: BudgetedGcCycle) {
     });
     GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(true));
     super::instruments::note_incremental_cycle_start();
+    // R-ASSIST-QUANTUM: the open full caps the inline limit from here.
+    crate::arena::refresh_inline_allocation_limit();
 }
 
 /// One time slice of the active budgeted cycle for the idle-time reclaim:
@@ -1483,14 +1556,24 @@ fn gc_budgeted_start_or_step(
         // for. `js_gc_step_us` can only consult its clock BETWEEN units, so the
         // only honest statement about pause is a measured maximum.
         let step_started = std::time::Instant::now();
-        let phase_code = cycle.state.phase().ffi_code();
+        let log = super::super::telemetry::gc_log_enabled();
+        let cpu_started = if log { thread_cpu_us() } else { 0 };
+        let phase = cycle.state.phase();
+        let phase_code = phase.ffi_code();
         let paced = if automatic { cycle.paced_share() } else { 0 };
+        if matches!(start_progress_kind, GcProgressKind::MutatorAssist) {
+            cycle.assists += 1;
+        }
         let work_units = if automatic {
             work_units.max(cycle.automatic_work_units).max(paced)
         } else {
             work_units
         };
         cycle.note_step_work(work_units);
+        #[cfg(test)]
+        if matches!(start_progress_kind, GcProgressKind::MutatorAssist) {
+            budgeted_test::MAX_ASSIST_UNITS.with(|c| c.set(c.get().max(work_units)));
+        }
         let mut step = cycle.state.step(GcWorkBudget::bounded(work_units));
         // Conditional edges can require several rounds even with an unlimited
         // work budget. An unlimited request finishes this phase through the
@@ -1526,17 +1609,19 @@ fn gc_budgeted_start_or_step(
         super::diagnostic_hooks::site_budgeted_step_done(phase_code, step_us, work_units);
         // PERRY_GC_LOG (R-ONE-READING arm-hit): one line per step that paid the
         // open full's pacer (who paid, the share, what stays owed, `R*`).
-        if paced > 0 && super::super::telemetry::gc_log_enabled() {
+        if paced > 0 && log {
             let r = full_reading();
             eprintln!(
-                "[gc-log] kind=paid via={} share={paced} units={work_units} owed={} reading={} old={} promote={} goal={} completed={} slice_us={step_us}",
+                "[gc-log] kind=paid via={} phase={} share={paced} units={work_units} owed={} reading={} old={} promote={} goal={} completed={} slice_us={step_us} cpu_us={}",
                 start_progress_kind.as_str(),
+                phase.ffi_code(),
                 cycle.owed_units,
                 r.total(),
                 r.old,
                 r.promote,
                 cycle.goal_old_bytes,
                 step.completed,
+                thread_cpu_us().saturating_sub(cpu_started),
             );
         }
         super::instruments::note_incremental_step();
@@ -1553,9 +1638,27 @@ fn gc_budgeted_start_or_step(
     });
 
     match outcome {
-        BudgetedStepOutcome::Result(result) => result,
+        BudgetedStepOutcome::Result(result) => {
+            // R-ASSIST-QUANTUM: `q` follows `goal - R*` and `U_rem` after
+            // every step (an assist, a park slice, the open).
+            crate::arena::refresh_inline_allocation_limit();
+            result
+        }
         BudgetedStepOutcome::Completed(cycle) => gc_finish_budgeted_cycle(cycle),
     }
+}
+
+/// PERRY_GC_LOG only: this thread's CPU time, to tell a long step from a
+/// preempted one on a loaded host.
+fn thread_cpu_us() -> u64 {
+    #[cfg(unix)]
+    unsafe {
+        let mut ts: libc::timespec = std::mem::zeroed();
+        if libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) == 0 {
+            return ts.tv_sec as u64 * 1_000_000 + ts.tv_nsec as u64 / 1000;
+        }
+    }
+    0
 }
 
 /// Allocation-side mutator assist: a debt-scaled, automatically growing
