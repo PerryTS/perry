@@ -896,6 +896,11 @@ pub struct CallSite {
     /// root program call of a chain of forwards, so a forward that reaches a
     /// Proxy of the chain again joins that call's operation class.
     pub fwd_of: Option<CallId>,
+    /// Rule R-TOP-ARM (owner 2026-12-08 R-TOP-CALLEE, at every call path):
+    /// the receiver of this method call held ⊤, so the call's implicit
+    /// callee (`⊤.k` is ⊤) holds ⊤: from then on no site of the call runs a
+    /// builtin's native model (`Model::top_arm_skips`). Set by `Cons::MCall`.
+    pub top_recv: bool,
 }
 
 impl CallSite {
@@ -2464,6 +2469,10 @@ pub struct Model {
     /// nodes) is made up front again, whether or not a value ever reaches
     /// it.
     pub lazydst_off: bool,
+    /// Rule R-TOP-ARM off (`PERRY_FACTS_TOPCALLEE=0`, negative control
+    /// `PERRY_FACTS_SABOTAGE=topcallee`): a builtin beside ⊤ at a callee
+    /// runs its native model per site again (`top_arm_skips`).
+    pub topcallee_off: bool,
     /// Rule LIT-POS off (`PERRY_FACTS_LITPOS=0`,
     /// `PERRY_FACTS_SABOTAGE=litpos`): an array literal is born without
     /// its index slots, and a read under a canonical index name reads the

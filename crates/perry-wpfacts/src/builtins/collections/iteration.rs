@@ -37,6 +37,7 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
                 site,
                 region: m.calls[call as usize].region,
                 fwd_of: None,
+                top_recv: false,
             },
         ) else {
             return ret;

@@ -81,6 +81,7 @@ fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
                 site,
                 region: m.calls[call as usize].region,
                 fwd_of: None,
+                top_recv: false,
             },
         );
         m.protocol_calls.insert(c2);

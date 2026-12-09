@@ -747,6 +747,7 @@ impl Model {
                 site: c.site,
                 region: self.calls[call as usize].region,
                 fwd_of: None,
+                top_recv: false,
             },
         ) else {
             return;
@@ -797,6 +798,7 @@ impl Model {
             site: 0,
             region: self.thrown,
             fwd_of: None,
+            top_recv: false,
         });
         self.bound_merged.insert((b, k), call);
         self.bound_synth.insert(call);
@@ -900,6 +902,7 @@ impl Model {
                 site: c.site,
                 region: c.region,
                 fwd_of: None,
+                top_recv: false,
             },
         );
         self.spread_view_source.insert(v, call);
@@ -1430,6 +1433,7 @@ impl Model {
                         site: c.site,
                         region: self.calls[call as usize].region,
                         fwd_of: None,
+                        top_recv: false,
                     },
                 ) else {
                     return;
@@ -1502,6 +1506,7 @@ impl Model {
                         site: c.site,
                         region: self.calls[call as usize].region,
                         fwd_of: None,
+                        top_recv: false,
                     },
                 ) else {
                     return;

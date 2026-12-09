@@ -446,6 +446,7 @@ impl Model {
                         site: 0,
                         region,
                         fwd_of: None,
+                        top_recv: false,
                     });
                     self.why_mint(call, None, u32::MAX);
                     self.rel(|| format!("accessorcall {call} {holder} {f} {}", setter as u8));
@@ -491,6 +492,7 @@ impl Model {
             site: 0,
             region: if setter { g.rs } else { g.rg },
             fwd_of: None,
+            top_recv: false,
         });
         self.why_mint(call, None, u32::MAX);
         self.rel(|| format!("accessorcall {call} {holder} {f} {}", setter as u8));

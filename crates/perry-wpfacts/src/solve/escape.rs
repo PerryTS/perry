@@ -1102,6 +1102,7 @@ impl Model {
             site: 0,
             region: self.esc_raise,
             fwd_of: None,
+            top_recv: false,
         });
         self.contract_new.insert(call);
         self.why_mint(call, None, u32::MAX);
@@ -1167,6 +1168,7 @@ impl Model {
             site: 0,
             region: self.esc_raise,
             fwd_of: None,
+            top_recv: false,
         });
         self.why_mint(call, Some(t), reason);
         self.construct(call, t);
@@ -1535,6 +1537,7 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
+                    top_recv: false,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.construct(call, t);
@@ -1592,6 +1595,7 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
+                    top_recv: false,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.call_tok(call, t, None);
