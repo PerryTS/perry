@@ -160,3 +160,67 @@ fn a_synchronous_full_cycle_keeps_the_same_array_without_needing_recovery() {
         "a synchronous full cycle keeps the stub-reached array (unchanged behaviour)"
     );
 }
+
+/// R-HEAL: generated code heals a frame binding that names a growth stub by
+/// storing the live head into the binding's root slot, with no barrier (a
+/// root store; the statepoints record the healed value). Here the heal lands
+/// inside an open budgeted full cycle: one root (slot 0) takes the live head
+/// after the snapshot, another (slot 1) keeps the stub. The cycle must finish
+/// with the array, its element and the stub's target intact, both roots must
+/// name the same Array, and the heap verifier must find no stale slot in
+/// either.
+#[test]
+fn a_root_healed_to_the_live_head_inside_a_budgeted_full_keeps_the_array() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    reset_old_reclaim_pressure();
+    reset_global_roots();
+    let _root_reset = ShadowAndGlobalRootResetGuard;
+
+    let (stub, grown, _first_child) = grow_array_leaving_stub();
+    // The caller's binding and another holder of the same stub.
+    js_shadow_slot_set(0, ptr_bits(stub));
+    js_shadow_slot_set(1, ptr_bits(stub));
+
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+    let mut result = JsGcStepResult::default();
+    assert_eq!(
+        js_gc_step_work_units(1, &mut result),
+        JS_GC_STEP_STATUS_ACTIVE
+    );
+    assert_eq!(result.collection_kind, GcCollectionKind::Full.ffi_code());
+
+    // The heal: resolve what the binding holds now (the opening minor may
+    // have moved it) through the shared resolver, store the head as a root.
+    let held = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::array::ArrayHeader;
+    let head = crate::array::clean_arr_ptr(held);
+    assert!(!head.is_null(), "the stub resolves to a live head");
+    js_shadow_slot_set(0, ptr_bits(head as usize));
+
+    let completed = complete_budgeted_gc_cycle();
+    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+
+    let healed = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::array::ArrayHeader;
+    let stale = (js_shadow_slot_get(1) & POINTER_MASK) as *const crate::array::ArrayHeader;
+    let healed_live = crate::array::clean_arr_ptr(healed);
+    let stale_live = crate::array::clean_arr_ptr(stale);
+    assert!(!healed_live.is_null() && !stale_live.is_null());
+    assert_eq!(
+        healed_live, stale_live,
+        "the healed root and the stub's holder name one Array"
+    );
+    assert_eq!(crate::array::js_array_length(healed_live), 64);
+    let child = crate::array::js_array_get_f64(healed_live, 0).to_bits() & POINTER_MASK;
+    assert_ne!(child, 0, "the element survives");
+    let _ = grown;
+
+    let valid_ptrs = build_valid_pointer_set();
+    let verifier = EvacuationVerifier::all_forwarded(&valid_ptrs);
+    unsafe {
+        for (arr, surface) in [(healed_live, "healed head"), (stale_live, "stub target")] {
+            let header = header_from_user_ptr(arr as *const u8);
+            assert_eq!((*header).gc_flags & GC_FLAG_FORWARDED, 0, "{surface}: live");
+            super::super::verify::verify_heap_object_fields(header, verifier, surface);
+        }
+    }
+}
