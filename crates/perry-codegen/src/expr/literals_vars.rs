@@ -25,6 +25,8 @@ use super::{
 };
 
 mod facts_const_number;
+#[cfg(test)]
+mod postfix_update_root_tests;
 
 /// Only TDZ-capable source bindings need a named accessor. Ordinary boxes
 /// retain their existing ABI; trusted inline loads pass the name only on
@@ -474,37 +476,6 @@ mod target_os_tests {
 
 /// `value_discarded`: the expression is a statement's own expression
 /// (`FnCtx::discard_this_expr`), so its value reaches no one.
-/// `js_numeric_step` of an already-coerced `++`/`--` operand. A postfix
-/// result is that operand, a BigInt pointer for a BigInt local, and it stays
-/// live across the step, which allocates the stepped BigInt (#15566). Hold it
-/// in a function-lifetime root across the call and reload it, as
-/// `member_update.rs` does for fields; a temporary root could be reused
-/// before the reloaded value escapes this lowering. Returns `(old, new)`.
-fn numeric_step_keeping_old(
-    ctx: &mut FnCtx<'_>,
-    old_num: &str,
-    step: &str,
-    keep_old: bool,
-) -> (String, String) {
-    let root = keep_old.then(|| {
-        let root = ctx.func.alloca_entry(DOUBLE);
-        let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-        ctx.func.entry_allocas_push_store(DOUBLE, &undefined, &root);
-        super::root_entry_alloca(ctx, &root);
-        // GC_STORE_AUDIT(STACK): a function-lifetime root alloca.
-        ctx.block().store(DOUBLE, old_num, &root);
-        root
-    });
-    let new = ctx
-        .block()
-        .call(DOUBLE, "js_numeric_step", &[(DOUBLE, old_num), (I32, step)]);
-    let old = match &root {
-        Some(root) => ctx.block().load(DOUBLE, root),
-        None => old_num.to_string(),
-    };
-    (old, new)
-}
-
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
     match expr {
         Expr::Integer(i) => Ok(double_literal(*i as f64)),
@@ -1004,7 +975,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             let keep_old = !*prefix && !value_discarded;
             let step_update = |ctx: &mut FnCtx<'_>, old_num: &str| -> (String, String) {
                 if needs_numeric_coerce {
-                    numeric_step_keeping_old(ctx, old_num, is_increment_arg, keep_old)
+                    super::scalar_slot_root::numeric_step_keeping_old(
+                        ctx,
+                        old_num,
+                        is_increment_arg,
+                        keep_old,
+                    )
                 } else {
                     let new = match op {
                         UpdateOp::Increment => ctx.block().fadd(old_num, "1.0"),
