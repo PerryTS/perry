@@ -223,7 +223,7 @@ pub(in crate::gc) fn pace_open_full_after_minor() {
                 .is_some_and(|cycle| matches!(cycle.collection_kind, GcCollectionKind::Full))
         })
     });
-    if !open || drain_open_full_past_limit() {
+    if !open || ask_open_full_limit(LimitAsk::Minor) {
         return;
     }
     #[cfg(test)]
@@ -263,13 +263,42 @@ fn pacer_reading() -> Option<(usize, usize, usize, usize, usize)> {
     })
 }
 
-/// R-LIMIT-AT-GOAL (TRIGFULL1 v2): an open old full whose reading `R` passed
-/// its limit (= its goal, where the arm that owes it would have run the
-/// synchronous full) is finished now as the reported drain `by=limit`: that
-/// synchronous full, less the work already done. Asked after each in-cycle
-/// minor and at each allocation assist, which is also where the alloc-point
-/// valve asks while a full is open. Returns whether it drained.
-pub(in crate::gc) fn drain_open_full_past_limit() -> bool {
+/// R-LIMIT-AT-GOAL + R-LIMIT-ASKED (TRIGFULL1 v2 step 1b): an open old full
+/// whose reading `R` reached its limit (= its goal, where the arm that owes it
+/// would have run the synchronous full) is finished as the reported drain:
+/// that synchronous full, less the work already done. The limit is asked
+/// wherever `R` can pass it: at the open itself (an arm that opened at its
+/// threshold, `H = 0`, is at it), after each in-cycle minor, at each
+/// allocation-point growth (arena block refill, large birth, malloc birth:
+/// `gc_check_trigger`), and at the external birth that crosses the headroom
+/// left (the birth step counter, re-armed at each ask that finds headroom).
+/// At a declared precise safepoint the drain runs there (`by=limit`).
+/// Elsewhere it is the #11873 deferral, unchanged: the precise safepoint is
+/// armed and asks again first thing; once old has grown the deferral slack
+/// past that point without one, the allocation point drains (`by=valve`).
+/// Draining an open snapshot cycle scans no stack conservatively: its roots
+/// were taken at the open, later births are born marked. Returns whether it
+/// drained.
+/// Where the limit is asked; whether the point is precise follows from it.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::gc) enum LimitAsk {
+    /// At an open whose point is not known to be precise (a minor's
+    /// escalation, a step's pressure start): precise at a declared safepoint.
+    Open,
+    /// After a minor inside the open full: always at a precise safepoint.
+    Minor,
+    /// A precise safepoint: first thing at its poll, or the open of the
+    /// safepoint arm (old reclaim, promoted cohort) there.
+    Safepoint,
+    /// An allocation point (`gc_check_trigger`): not precise.
+    Alloc,
+}
+
+pub(in crate::gc) fn ask_open_full_limit(at: LimitAsk) -> bool {
+    #[cfg(test)]
+    if budgeted_test::LIMIT_ASKED_SABOTAGED.with(Cell::get) && !matches!(at, LimitAsk::Minor) {
+        return false;
+    }
     let limit = GC_BUDGETED_CYCLE.with(|slot| {
         slot.try_borrow().ok().and_then(|slot| {
             slot.as_ref()
@@ -284,12 +313,25 @@ pub(in crate::gc) fn drain_open_full_past_limit() -> bool {
     if budgeted_test::LIMIT_SABOTAGED.with(Cell::get) {
         return false;
     }
-    if mature_reading() <= limit {
+    let reading = mature_reading();
+    if reading < limit {
+        super::external_side::ask_limit_at_external_birth(limit - reading);
+        return false;
+    }
+    let precise = match at {
+        LimitAsk::Minor | LimitAsk::Safepoint => true,
+        LimitAsk::Alloc => false,
+        LimitAsk::Open => GC_AT_DECLARED_SAFEPOINT.with(Cell::get),
+    };
+    if !precise && super::old_reclaim::defer_open_full_limit_to_precise_safepoint() {
         return false;
     }
     #[cfg(test)]
     budgeted_test::LIMIT_DRAINS.with(|c| c.set(c.get() + 1));
-    gc_drain_active_budgeted_cycle("limit");
+    if super::super::telemetry::gc_log_enabled() {
+        eprintln!("[gc-log] kind=limit at={at:?} reading={reading} limit={limit}");
+    }
+    gc_drain_active_budgeted_cycle(if precise { "limit" } else { "valve" });
     true
 }
 
@@ -321,6 +363,14 @@ pub(in crate::gc) fn test_mature_reading() -> usize {
 #[cfg(test)]
 pub(in crate::gc) fn test_assist_step(units: usize) {
     let _ = gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
+}
+
+/// Fixture: the safepoint arm's open (its ask at the open included) at a
+/// declared precise safepoint, for an arm with headroom `headroom`.
+#[cfg(test)]
+pub(in crate::gc) fn test_open_old_full_at_safepoint(headroom: usize) -> bool {
+    let _declared = super::safepoint::DeclaredSafepointGuard::enter();
+    gc_safepoint_try_open_old_reclaim(FullOwed { arm: "fixture", headroom })
 }
 
 /// Fixture: the automatic slice ceiling.
@@ -361,6 +411,10 @@ pub(in crate::gc) mod budgeted_test {
             const { std::cell::Cell::new(false) };
         /// Sabotage: no hard limit.
         pub(in crate::gc) static LIMIT_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the limit is asked only after in-cycle minors (step 1),
+        /// not at the open nor at the growth points between minors.
+        pub(in crate::gc) static LIMIT_ASKED_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
         /// `by=limit` drains on this thread.
         pub(in crate::gc) static LIMIT_DRAINS: std::cell::Cell<u64> =
@@ -861,6 +915,9 @@ pub(in crate::gc) fn gc_drain_active_budgeted_cycle(cause: &'static str) {
     // loop defensively: 8 phases, and a blocked stepper (suppression /
     // unsafe zone / reentrancy guard) returns without progress — bail then
     // rather than spin.
+    let window = GC_BUDGETED_CYCLE.with(|slot| {
+        slot.borrow().as_ref().is_some_and(|cycle| cycle.state.mutator_window_opened())
+    });
     for _ in 0..64 {
         let result = gc_budgeted_step_work_units_inner(usize::MAX);
         steps += 1;
@@ -868,6 +925,11 @@ pub(in crate::gc) fn gc_drain_active_budgeted_cycle(cause: &'static str) {
             log(steps);
             return;
         }
+        GC_BUDGETED_CYCLE.with(|slot| {
+            if let Some(cycle) = slot.borrow_mut().as_mut() {
+                cycle.state.drain_step_opened_no_window(window);
+            }
+        });
         if result.status == JS_GC_STEP_STATUS_SKIPPED {
             break;
         }
@@ -973,7 +1035,13 @@ pub(in crate::gc) fn gc_safepoint_try_open_old_reclaim(owed: FullOwed) -> bool {
     {
         return false;
     }
-    open_old_reclaim_full("safepoint", owed)
+    if !open_old_reclaim_full("safepoint", owed) {
+        return false;
+    }
+    // R-LIMIT-ASKED (a): an arm at its threshold (H = 0) is at the limit: the
+    // sync full runs here, through the cycle just opened.
+    ask_open_full_limit(LimitAsk::Safepoint);
+    true
 }
 
 /// Row 6 of v2 §1a: a minor's escalation (promotion handoff, arena growth)
@@ -1002,6 +1070,8 @@ pub(in crate::gc) fn gc_minor_try_open_escalated_full(
         OpeningMinor::Run { copying, moves },
     );
     install_old_full(cycle);
+    drop(_guard);
+    ask_open_full_limit(LimitAsk::Open);
     outcome
 }
 
@@ -1034,6 +1104,8 @@ pub(in crate::gc) fn gc_safepoint_try_open_cohort_full(
     );
     cycle.cohort = Some((cohort, bound, before));
     install_old_full(cycle);
+    drop(_guard);
+    ask_open_full_limit(LimitAsk::Safepoint);
     true
 }
 
@@ -1191,12 +1263,14 @@ fn gc_budgeted_poll(
         };
         Some(due)
     };
-    BudgetedPoll::Stepped(gc_budgeted_start_or_step(
-        due,
-        work_units,
-        start_progress_kind,
-        automatic,
-    ))
+    let opens = due.is_some();
+    let report = gc_budgeted_start_or_step(due, work_units, start_progress_kind, automatic);
+    drop(_guard);
+    // R-LIMIT-ASKED (a): a full this step opened asks its limit at the open.
+    if opens && ask_open_full_limit(LimitAsk::Open) {
+        return BudgetedPoll::Stepped(gc_budgeted_status_result());
+    }
+    BudgetedPoll::Stepped(report)
 }
 
 /// The part of [`gc_budgeted_step_work_units_inner_with_progress`] that starts

@@ -245,6 +245,14 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     let in_alloc = flags & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) != 0;
     let unsafe_zone = gc_blocked_by_unsafe_zone();
     let root_lock = GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() != 0);
+    // R-LIMIT-ASKED (b): the precise point the allocation points and external
+    // births deferred their limit ask to. Asked first, in any phase of the
+    // open full (one not yet holding the young space out blocks the minor
+    // below, not the drain): past the limit, the full is drained here.
+    if !in_alloc && !unsafe_zone && !root_lock && gc_budgeted_full_cycle_active() {
+        let _declared = DeclaredSafepointGuard::enter();
+        super::budgeted::ask_open_full_limit(super::budgeted::LimitAsk::Safepoint);
+    }
     // R-PACE-OLD (TRIGFULL1): an open full that holds the young space outside
     // itself does not block: the minor runs beside it (`minor_in_cycle`) and
     // pays it one slice (`budgeted::pace_open_full_after_minor`). Any other
@@ -337,9 +345,16 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
             // for the arm that owes it (its opening minor runs at this precise
             // point); the synchronous full below only when none may open. At
             // the pump's outermost boundary the burst arms are asked too.
-            let owed = super::budgeted::FullOwed::now(
+            let mut owed = super::budgeted::FullOwed::now(
                 super::super::allocation_pacing::BurstBoundaryGuard::active(),
             );
+            // R-LIMIT-ASKED (a): an old reclaim an allocation point (or memory
+            // pressure) deferred here is owed NOW: it was due where it was
+            // deferred, so its arm is at its threshold (H = 0) and the open is
+            // the drain, as the synchronous full was.
+            if GC_OLD_RECLAIM_PENDING.with(TriggerInput::get) {
+                owed.headroom = 0;
+            }
             if super::budgeted::gc_safepoint_try_open_old_reclaim(owed) {
                 super::diagnostic_hooks::site_trigger_decision("safepoint", "OldReclaimOpen");
                 super::record_safepoint_drain(super::SafepointDrainKind::OldReclaim);

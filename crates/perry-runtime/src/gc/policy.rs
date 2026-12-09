@@ -24,7 +24,7 @@ pub(in crate::gc) use budgeted::{
 #[cfg(test)]
 pub(in crate::gc) use budgeted::{
     budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_mature_reading,
-    test_open_full_goal, test_open_full_pacer, test_set_full_bytes_per_work_unit,
+    test_open_full_goal, test_open_old_full_at_safepoint, test_open_full_pacer, test_set_full_bytes_per_work_unit,
 };
 pub use budgeted::{
     js_gc_safepoint, js_gc_step_status, js_gc_step_us, js_gc_step_work_units, JsGcStepResult,
@@ -1067,9 +1067,10 @@ fn gc_check_trigger_evaluate() {
         return;
     }
 
-    // R-PACE-OLD (D1): old grows at allocation too (large and old births);
-    // past the open full's hard limit the assist is the reported drain.
-    if budgeted::drain_open_full_past_limit() {
+    // R-LIMIT-ASKED (b): old grows at allocation too (block refill, large and
+    // malloc births); the allocation point asks the open full's limit
+    // (deferred to the precise safepoint, or the valve).
+    if budgeted::ask_open_full_limit(budgeted::LimitAsk::Alloc) {
         return;
     }
     let units = gc_mutator_assist_work_units();
@@ -1117,7 +1118,7 @@ pub(super) fn gc_mutator_assist_scaled_work_units() -> usize {
 /// slice, so at most the automatic slice ceiling
 /// (`budgeted::GC_AUTOMATIC_WORK_UNITS_CEILING`) of the debt-scaled request.
 /// R-ONE-LIMIT (TRIGFULL1 v2): an open old full has one limit, its goal
-/// (`budgeted::drain_open_full_past_limit`, asked before every assist); the
+/// (`budgeted::ask_open_full_limit`, asked before every assist); the
 /// arena-debt drain below is for minor-fallback cycles only.
 /// The pacer's headroom is one trigger step: the cycle opened when the heap
 /// crossed its trigger, and capped assists have until the heap grows by one

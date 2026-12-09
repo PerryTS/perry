@@ -917,6 +917,25 @@ impl GcCycleState {
         full_trace && !self.progress_kind.is_budgeted() && !self.mutator_window_after_snapshot
     }
 
+    /// The promoted-cohort survival probe reads marks only: any full trace
+    /// that completed with no return to the mutator has final marks, also a
+    /// budgeted full drained in the pause that opened it (R-LIMIT-ASKED).
+    fn trace_marks_final_without_window(&self, full_trace: bool) -> bool {
+        full_trace && !self.mutator_window_after_snapshot
+    }
+
+    /// Whether a return to the mutator happened with the snapshot open.
+    pub(super) fn mutator_window_opened(&self) -> bool {
+        self.mutator_window_after_snapshot
+    }
+
+    /// A drain runs its steps back to back in one pause: the step returns
+    /// between them open no mutator window, so the drain restores the answer
+    /// it found (`gc_drain_active_budgeted_cycle`).
+    pub(super) fn drain_step_opened_no_window(&mut self, before: bool) {
+        self.mutator_window_after_snapshot = before;
+    }
+
     /// GCCONC slice 3: no mutator window before the snapshot is complete. A
     /// full cycle's pointer-set build and root scan run in the starting pause
     /// (the snapshot: roots shaded, TAMS recorded, SATB armed); a minor marks
@@ -1390,8 +1409,11 @@ impl GcCycleState {
                 // Charter step 3 (`shape-fact-audit` only; nothing otherwise):
                 // every live object's store facts agree with its shape.
                 crate::object::shapes::store_kind::audit_heap_at_full_sweep_start();
+            }
+            if self.trace_marks_final_without_window(full_trace) {
                 // #10241: same point, for a promoted-cohort full's survival
-                // probe (a no-op unless one is armed).
+                // probe (a no-op unless one is armed). It reads marks and
+                // prunes nothing, so a drained budgeted full qualifies.
                 super::promoted_cohort::survival::check_minor_view_at_full_sweep_start();
             }
 

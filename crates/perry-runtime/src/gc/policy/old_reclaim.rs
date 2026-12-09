@@ -30,6 +30,33 @@ pub(in crate::gc) fn old_reclaim_defer_within_slack(
 /// precise safepoint. Returns false when the slack is spent and the caller must
 /// collect here instead (the valve).
 fn defer_old_reclaim_to_precise_safepoint() -> bool {
+    if !defer_within_slack() {
+        return false;
+    }
+    // Sticky: the safepoint must run the full even if the pressure reading it
+    // makes is answered by an earlier arm first.
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+    // The nursery arm measures ITS slack from the arena base whenever the poll
+    // is armed, so arming without it would hand that arm a stale base.
+    arm_precise_safepoint();
+    true
+}
+
+/// R-LIMIT-ASKED (TRIGFULL1 v2 step 1b): an open old full past its limit at an
+/// allocation point is drained at the next precise safepoint, which asks the
+/// limit first; the same slack and valve as an owed old reclaim (the open full
+/// IS the reclaim, so nothing new is owed). False: drain here.
+pub(super) fn defer_open_full_limit_to_precise_safepoint() -> bool {
+    if !gc_moving_loop_polls_enabled() || !defer_within_slack() {
+        return false;
+    }
+    arm_precise_safepoint();
+    true
+}
+
+/// The #11873 slack both deferrals share: measured from where the first one
+/// started, one growth band.
+fn defer_within_slack() -> bool {
     if GC_OLD_RECLAIM_VALVE_TEST_OVERRIDE.with(|forced| forced.replace(false)) {
         return false;
     }
@@ -43,15 +70,6 @@ fn defer_old_reclaim_to_precise_safepoint() -> bool {
     if deferred_at.is_none() {
         GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(Some(old_in_use)));
         super::diagnostic_hooks::site_trigger_decision("alloc_point_defer", "OldReclaim");
-    }
-    // Sticky: the safepoint must run the full even if the pressure reading it
-    // makes is answered by an earlier arm first.
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-    if !GC_SAFEPOINT_PENDING.with(Cell::get) {
-        // The nursery arm measures ITS slack from this base whenever the poll
-        // is armed, so arming without it would hand that arm a stale base.
-        GC_SAFEPOINT_DEFER_ARENA_BASE.with(|base| base.set(crate::arena::arena_total_bytes()));
-        set_safepoint_pending(true);
     }
     true
 }
