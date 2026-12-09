@@ -25,14 +25,15 @@ pub fn instance_nodes_enabled() -> bool {
 /// layer: it holds every caller's arguments and every call's result, and
 /// runs every read rule, so it alone is the binding, with one exception. A
 /// literal the body bears per instance (`Summary::births`) is one token per
-/// instance, and only the instance's copy holds it; the shared node keeps
-/// the literal's template token, which no effect of a callee ever reaches
-/// (a push through a parameter grows the instance's token). In a body with
-/// such births a fact of a binding (a local, a `this`, a site operand) is
-/// therefore a fact of its shared node AND of every instance copy: every
-/// per-binding fact reads its nodes from `of`, so none can read the shared
-/// node alone. The copies of a body without births add nothing the shared
-/// node lacks, and their intervals are coarser (an instance's loop counter
+/// instance, held by the instance's copy; the shared node holds the
+/// literal's template token, whose state is its birth state (a push through
+/// a parameter grows the instance's token), and, by rule R-OBS-BIRTH
+/// (`summary/fill.rs`), every instance's token too. The shared node alone is
+/// therefore sound; in a body with such births a fact of a binding (a local,
+/// a `this`, a site operand) is still a fact of its shared node AND of every
+/// instance copy, for precision: an instance copy holds its own token
+/// without the template beside it. The copies of a body without births add
+/// nothing the shared node lacks, and their intervals are coarser (an instance's loop counter
 /// widens past the bound the shared body's narrowing keeps), so they are
 /// left out. A binding has a copy only if its slot survives
 /// `summary::compress`, which keeps the slot of every node in
@@ -69,8 +70,9 @@ pub(crate) fn binding_reads(g: &Gen) -> FxHashSet<NodeId> {
 }
 
 impl<'m> BindingNodes<'m> {
-    /// With `Model::instance_nodes` off (the switch, or the negative
-    /// control `instlit`) a binding is its shared node.
+    /// With `Model::instance_nodes` off (the switch, or the sabotage
+    /// `instlit`) a binding is its shared node: sound under R-OBS-BIRTH,
+    /// coarser where an instance copy holds its token alone.
     pub(crate) fn new(m: &'m Model) -> Self {
         BindingNodes {
             reads: &m.binding_reads,

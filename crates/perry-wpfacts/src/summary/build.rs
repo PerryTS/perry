@@ -1637,6 +1637,8 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
     // generation's online copies).
     let mut strip: FxHashSet<Tok> = FxHashSet::default();
     // The template token's own nodes: observation, never an instance's.
+    // The template keeps its birth state; the shared slot also observes
+    // every instance's token (R-OBS-BIRTH, `fill.rs`).
     let mut lit_own: FxHashSet<NodeId> = FxHashSet::default();
     let dset: FxHashSet<NodeId> = d.iter().copied().collect();
     for b in births.get(&f).map(|v| v.as_slice()).unwrap_or(&[]) {

@@ -2161,8 +2161,11 @@ pub struct Model {
     /// A binding's facts are read off its shared node and its summary
     /// instance copies (`bindings::BindingNodes`). Off with
     /// `PERRY_FACTS_INSTANCE_NODES=0` and under the negative control
-    /// `PERRY_FACTS_SABOTAGE=instlit`: the shared node alone, which claims
-    /// an instance-born literal's birth state for the Array a callee grew.
+    /// `PERRY_FACTS_SABOTAGE=instlit`: the shared node alone. With rule
+    /// R-OBS-BIRTH that is sound (the copies are precision only); the
+    /// negative control `sharedalone` turns both off, and the shared node
+    /// then claims an instance-born literal's birth state for the Array a
+    /// callee grew.
     pub instance_nodes: bool,
     /// Every node a per-binding fact reads through `BindingNodes::of`
     /// (`bindings::binding_reads`), set before the summaries are built. In
@@ -2466,6 +2469,12 @@ pub struct Model {
     /// its index slots, and a read under a canonical index name reads the
     /// object's elements (`field_any`), not its slot.
     pub litpos_off: bool,
+    /// Negative control (`PERRY_FACTS_OBS_BIRTH=0`, or
+    /// `PERRY_FACTS_SABOTAGE=obsbirth`, also under `sharedalone`): rule
+    /// R-OBS-BIRTH off, the shared
+    /// node of a birth slot holds the template token alone, so a read in a
+    /// closure's shared body sees the literal's birth state (unsound).
+    pub obsbirth_off: bool,
     /// R-LAZY-DST: the one program-wide constant source that holds no
     /// value (`Model::no_value`), made at first use.
     pub no_value: Option<NodeId>,
@@ -3142,7 +3151,10 @@ pub struct Model {
     /// -> the function whose body makes them.
     pub tmpl_fn: FxHashMap<TmplId, FnIdx>,
     /// Template tokens of literals a summary births per instance: they live
-    /// on observation nodes only, so their own nodes observe too.
+    /// on observation nodes only, so their own nodes observe too. A template
+    /// keeps its birth state; it is never read alone, because the shared
+    /// node of its birth slot also observes every instance's token
+    /// (R-OBS-BIRTH, `summary/fill.rs`).
     pub obs_toks: crate::pts::FxHashSet<Tok>,
     /// Typed-array owner templates born by `TypedArrayNew` with a known
     /// element kind (`perry_hir::TYPED_ARRAY_KIND_*`).
