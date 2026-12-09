@@ -1925,7 +1925,12 @@ function __privateAccessorCall(obj, name, className, isStatic, half, args) {
 // instance method or accessor by an instance of the class.
 function __hasPrivate(obj, name, className, kind, isStatic) {
   if (!__holdsProperties(obj)) return false;
-  if (isStatic) return obj === __classRefs.get(className) || __evaluationOf(obj)?.template === className;
+  if (isStatic) {
+    // A static field is installed when its initializer finishes; a static method or
+    // accessor is held from the start of the class's static initialization.
+    const isClass = obj === __classRefs.get(className) || __evaluationOf(obj)?.template === className;
+    return isClass && (kind !== 0 || __hasOwn(obj, name));
+  }
   if (kind === 0) return __hasOwn(obj, name);
   return __memDispatch.class_instanceof(obj, className) === 1;
 }
