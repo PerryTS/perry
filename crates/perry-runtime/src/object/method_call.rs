@@ -490,7 +490,8 @@ pub unsafe extern "C-unwind" fn js_method_call_split_text(
                 callee_text,
             )
         }
-        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL | 0 => {
+        // Without a text, `js_method_call_value` keeps the untexted entry's message.
+        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL | 0 if !callee_text.is_null() => {
             crate::closure::throw_not_callable_named(callee_text)
         }
         _ => js_method_call_value(value, recv, args_ptr, argc),
