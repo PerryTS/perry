@@ -345,6 +345,50 @@ fn table_non_enumerable_entry_refuses_the_table_copy() {
     }
 }
 
+/// The summary answer of `plain_enumerable_strings` (DYNKEYS R1) holds for a
+/// table written only by the plain append, and each other writer takes it
+/// away: the general insert ORs `TABLE_KEY_HIDDEN` (a runtime-internal name
+/// is not the result's own key), an attribute write ORs its entry summary
+/// (a non-enumerable entry is not copied).
+#[test]
+fn table_summary_answers_only_for_plain_appends() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let obj = js_object_alloc_plain(0);
+        let t = overflow::home::reserve_in::<false>(obj as usize);
+        for (i, name) in ["a", "b", "c"].into_iter().enumerate() {
+            let atom = crate::string::property_atom(key_of(name));
+            let key = crate::JSValue::string_ptr(atom as *mut _).bits();
+            overflow::append_atom(t, key, (i as f64).to_bits());
+        }
+        assert_eq!((*t).summary & key_attrs::TABLE_KEY_HIDDEN, 0);
+        assert_eq!(
+            overflow::plain_enumerable_strings(t),
+            Some((*t).fixed_prefix)
+        );
+        // An attribute write: the scan refuses the non-enumerable entry.
+        overflow::set_entry_attrs(
+            obj,
+            t,
+            (*t).fixed_prefix + 1,
+            key_attrs::ENTRY_NON_ENUMERABLE,
+        );
+        assert!(overflow::plain_enumerable_strings(t).is_none());
+        // The general insert of an internal name.
+        let obj = js_object_alloc_plain(0);
+        let t = overflow::home::reserve_in::<false>(obj as usize);
+        let atom = crate::string::property_atom(key_of("a"));
+        let key = crate::JSValue::string_ptr(atom as *mut _).bits();
+        overflow::append_atom(t, key, 1.0f64.to_bits());
+        assert!(overflow::plain_enumerable_strings(t).is_some());
+        overflow::insert(obj, key_of("__perry_ctor_caps"), 2.0f64.to_bits(), 0);
+        let t = overflow::table(obj);
+        assert_ne!((*t).summary & key_attrs::TABLE_KEY_HIDDEN, 0);
+        assert!(overflow::plain_enumerable_strings(t).is_none());
+    }
+}
+
 /// A table past the hash-index threshold (capacity >= 8) is cloned with its
 /// index: every key of the copy is found by lookup.
 #[test]

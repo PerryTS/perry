@@ -31,7 +31,7 @@ FIXTURES = ROOT / "tests/integration/link_absence"
 NEGATIVES = {
     "hello": None,
     "without_math": ["global_math"],
-    "without_regex": ["regex_engine"],
+    "without_regex": ["regex_engine", "regex_unicode"],
     "without_node_stream": ["node_stream"],
     "named_fs_callee": ["node_stream"],
     "named_fs_value": ["node_stream"],
@@ -62,6 +62,7 @@ NEGATIVES = {
     "without_dgram": ["mod_dgram"],
     "without_wasm": ["wasm_host"],
     "without_segmenter": ["intl_segmenter"],
+    "without_intl_display_names": ["intl_display_names"],
     "without_node_api_host": ["node_api_host"],
     "without_normalize": ["string_normalize"],
     "without_diagnostics": ["diagnostics", "gc_diagnostics"],

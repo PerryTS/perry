@@ -108,12 +108,13 @@ impl<'a> Gen<'a> {
             Expr::ArrayLikeMethod { receiver, args, .. } => {
                 let r = self.expr(fx, receiver);
                 let why = self.m.reason("Array.prototype method on an array-like");
+                let ext = self.sync_region();
                 self.m.cons(
                     r,
                     Cons::Implicit {
                         reason: why,
                         proto: Protocol::Any,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let el = self.load(r, Key::any());
@@ -326,7 +327,11 @@ impl<'a> Gen<'a> {
                 let ret = self.call_value(f, this, vec![it, num], vec![]);
                 self.new_arr_from(mi, "fromMapped", &[ret])
             }
-            Expr::IteratorFrom(x) | Expr::GetIterator(x) | Expr::GetAsyncIterator(x) => {
+            Expr::GetAsyncIterator(x) => {
+                let v = self.expr(fx, x);
+                self.async_iterator_of(mi, v)
+            }
+            Expr::IteratorFrom(x) | Expr::GetIterator(x) => {
                 let v = self.expr(fx, x);
                 // Rule RP2: the GetIterator of a guarded record's protocol
                 // arm never sees an Array the runtime takes the array arm for.
@@ -354,12 +359,25 @@ impl<'a> Gen<'a> {
                 }
                 out
             }
+            // `Object(value)` (ECMA-262 20.1.1.1; perry-runtime
+            // `js_object_coerce`): for `undefined` / `null` a new ordinary
+            // object, else ToObject(value) (7.1.18): the object itself or a
+            // wrapper of the primitive's kind. Never the primitive.
             Expr::ObjectCoerce(x) => {
                 let v = self.expr(fx, x);
-                let (_, b) = self.bobj(mi, "Object(prim)");
+                let ws = ["BoxedNumber", "BoxedString", "BoxedBoolean", "Object(prim)"]
+                    .map(|what| self.bobj(mi, what));
                 let out = self.tmp("objcoerce");
-                self.m.edge(v, out);
-                self.m.edge(b, out);
+                crate::builtins::to_object_into(&mut self.m, v, ws, out);
+                let (_, o) = self.bobj(mi, "Object()");
+                self.m.cons(
+                    v,
+                    crate::model::Cons::Guard {
+                        test: crate::model::guard::NULLISH,
+                        from: o,
+                        dst: out,
+                    },
+                );
                 out
             }
             _ => unreachable!("internal compiler error: expr_rest: not a collections variant"),

@@ -435,7 +435,8 @@ macro_rules! runtime_symbol_atom {
         #[allow(non_snake_case)]
         pub(crate) mod $name {
             use super::*;
-            pub(crate) const HASH: u64 = runtime_symbol_atom_hash($n);
+            pub(crate) const INDEX: u32 = $n;
+            pub(crate) const HASH: u64 = runtime_symbol_atom_hash(INDEX);
             pub(super) static IMAGE: ImageString<{ $desc.len() + 1 }> =
                 image_bytes(concat!($desc, "\0").as_bytes());
         }
@@ -478,9 +479,47 @@ runtime_symbol_atom!(
 // attach fills that slot and the object stays on its layout.
 runtime_symbol_atom!(NP_SYMBOL_NATIVE_PAYLOAD, "[[NativePayload]]", 13);
 
+runtime_symbol_atom!(NP_SYMBOL_SHAPE_MODE, "shapeMode", 14);
+runtime_symbol_atom!(NP_SYMBOL_TRANSFORM_CALLBACK, "kCallback", 15);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_TRANSPORT, "[[HttpServerTransport]]", 16);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_SERVER_STATE, "[[HttpServerState]]", 17);
+
+runtime_symbol_atom!(NP_SYMBOL_HTTP_INCOMING_MESSAGE, "IncomingMessage", 18);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_SERVER_RESPONSE, "ServerResponse", 19);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS, "OptimizeEmptyRequestsOption", 20);
+runtime_symbol_atom!(NP_SYMBOL_NET_ASYNC_ID, "async_id_symbol", 21);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_UNIQUE_HEADERS, "kUniqueHeaders", 22);
+// The private keys of the internal slots of a WeakRef (ECMA-262 26.1.3) and a
+// FinalizationRegistry (26.2.3): runtime-only entries, never a property.
+runtime_symbol_atom!(NP_SYMBOL_WEAK_REF_TARGET, "[[WeakRefTarget]]", 23);
+runtime_symbol_atom!(NP_SYMBOL_CLEANUP_CALLBACK, "[[CleanupCallback]]", 24);
+runtime_symbol_atom!(NP_SYMBOL_FINALIZATION_CELLS, "[[Cells]]", 25);
+// node's `kEmitting` (lib/events.js `Symbol('events.emitting')`): the
+// key `_addListener` writes on a listener list it makes and reads off an
+// existing one before it grows it.
+runtime_symbol_atom!(NP_SYMBOL_K_EMITTING, "events.emitting", 26);
+// The private keys of the internal slots of a DisposableStack /
+// AsyncDisposableStack (ECMA-262 27.3.3 / 27.4.3: [[DisposableState]],
+// [[DisposeCapability]]), of an iterator helper / wrapper of a native host
+// realm (27.1.2.1 [[UnderlyingIterator]], 27.1.3.2.1 the helper's closure
+// state, 27.1.3.1.1 [[Iterated]]) and of a host FinalizationRegistry's token
+// table: runtime-only entries, never a property.
+runtime_symbol_atom!(NP_SYMBOL_DISPOSE_CAPABILITY, "[[DisposeCapability]]", 27);
+runtime_symbol_atom!(NP_SYMBOL_DISPOSABLE_STATE, "[[DisposableState]]", 28);
+runtime_symbol_atom!(NP_SYMBOL_UNDERLYING_ITERATOR, "[[UnderlyingIterator]]", 29);
+runtime_symbol_atom!(NP_SYMBOL_UNDERLYING_NEXT_METHOD, "[[UnderlyingNextMethod]]", 30);
+runtime_symbol_atom!(NP_SYMBOL_HELPER_OPERATION, "[[HelperOperation]]", 31);
+runtime_symbol_atom!(NP_SYMBOL_HELPER_ARGUMENT, "[[HelperArgument]]", 32);
+runtime_symbol_atom!(NP_SYMBOL_HELPER_COUNTER, "[[HelperCounter]]", 33);
+runtime_symbol_atom!(NP_SYMBOL_GENERATOR_STATE, "[[GeneratorState]]", 34);
+runtime_symbol_atom!(NP_SYMBOL_INNER_ITERATOR, "[[InnerIterator]]", 35);
+runtime_symbol_atom!(NP_SYMBOL_INNER_NEXT_METHOD, "[[InnerNextMethod]]", 36);
+runtime_symbol_atom!(NP_SYMBOL_CONCAT_INDEX, "[[ConcatIndex]]", 37);
+runtime_symbol_atom!(NP_SYMBOL_TOKEN_TABLE, "[[TokenTable]]", 38);
+
 /// The runtime symbol atoms by number, and whether each is a registry symbol
 /// (`Symbol.for(description)`) rather than a symbol of its own.
-static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 14] = [
+static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 39] = [
     (&NP_SYMBOL_K_CAPTURE, false),
     (&NP_SYMBOL_NODEJS_REJECTION, true),
     (&NP_SYMBOL_TO_ASYNC_STREAMABLE, true),
@@ -495,9 +534,34 @@ static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 14] = [
     (&NP_SYMBOL_K_ABORT_SIGNAL_LISTENER, false),
     (&NP_SYMBOL_K_ABORT_SIGNAL_DETACHED, false),
     (&NP_SYMBOL_NATIVE_PAYLOAD, false),
+    (&NP_SYMBOL_SHAPE_MODE, false),
+    (&NP_SYMBOL_TRANSFORM_CALLBACK, false),
+    (&NP_SYMBOL_HTTP_TRANSPORT, false),
+    (&NP_SYMBOL_HTTP_SERVER_STATE, false),
+    (&NP_SYMBOL_HTTP_INCOMING_MESSAGE, false),
+    (&NP_SYMBOL_HTTP_SERVER_RESPONSE, false),
+    (&NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS, false),
+    (&NP_SYMBOL_NET_ASYNC_ID, false),
+    (&NP_SYMBOL_HTTP_UNIQUE_HEADERS, false),
+    (&NP_SYMBOL_WEAK_REF_TARGET, false),
+    (&NP_SYMBOL_CLEANUP_CALLBACK, false),
+    (&NP_SYMBOL_FINALIZATION_CELLS, false),
+    (&NP_SYMBOL_K_EMITTING, false),
+    (&NP_SYMBOL_DISPOSE_CAPABILITY, false),
+    (&NP_SYMBOL_DISPOSABLE_STATE, false),
+    (&NP_SYMBOL_UNDERLYING_ITERATOR, false),
+    (&NP_SYMBOL_UNDERLYING_NEXT_METHOD, false),
+    (&NP_SYMBOL_HELPER_OPERATION, false),
+    (&NP_SYMBOL_HELPER_ARGUMENT, false),
+    (&NP_SYMBOL_HELPER_COUNTER, false),
+    (&NP_SYMBOL_GENERATOR_STATE, false),
+    (&NP_SYMBOL_INNER_ITERATOR, false),
+    (&NP_SYMBOL_INNER_NEXT_METHOD, false),
+    (&NP_SYMBOL_CONCAT_INDEX, false),
+    (&NP_SYMBOL_TOKEN_TABLE, false),
 ];
-static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 14] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 14];
+static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 39] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 39];
 
 /// The symbol runtime symbol atom `atom` names: created once per process, the
 /// same symbol in every agent (registration binds every layout key to it),
@@ -562,8 +626,13 @@ pub(crate) fn runtime_symbol_value(atom: &'static StaticAtom) -> f64 {
     }
 }
 
+pub(crate) fn symbol_value_at<const INDEX: u32>() -> f64 {
+    runtime_symbol_value(RUNTIME_SYMBOL_ATOMS[INDEX as usize].0)
+}
+
+
 // `EventEmitter.prototype`: node's own keys, in node's order.
-runtime_layout!(EVENT_EMITTER_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500010, 0,
+runtime_layout!(EVENT_EMITTER_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500010, 0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_U_EVENTS,
@@ -588,7 +657,7 @@ runtime_layout!(EVENT_EMITTER_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500010
 ], realm = ["node:events.EventEmitter.prototype"]);
 
 // `Stream.prototype`: node's own keys, in node's order.
-runtime_layout!(STREAM_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500011, 0,
+runtime_layout!(STREAM_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500011, 0,
     &raw const EVENT_EMITTER_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_PIPE,
@@ -596,7 +665,7 @@ runtime_layout!(STREAM_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500011, 0,
 ], realm = ["node:stream.Stream.prototype"]);
 
 // `Readable.prototype`: node's own keys, in node's order.
-runtime_layout!(READABLE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500012, 0,
+runtime_layout!(READABLE_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500012, 0,
     &raw const STREAM_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_DESTROY,
@@ -651,7 +720,7 @@ runtime_layout!(READABLE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500012, 0,
 ], realm = ["node:stream.Readable.prototype"]);
 
 // `Writable.prototype`: node's own keys, in node's order.
-runtime_layout!(WRITABLE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500013, 0,
+runtime_layout!(WRITABLE_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500013, 0,
     &raw const STREAM_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_PIPE,
@@ -683,7 +752,7 @@ runtime_layout!(WRITABLE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500013, 0,
 ], realm = ["node:stream.Writable.prototype"]);
 
 // `Duplex.prototype`: node's own keys, in node's order.
-runtime_layout!(DUPLEX_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500014, 0,
+runtime_layout!(DUPLEX_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500014, 0,
     &raw const READABLE_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_WRITE,
@@ -707,7 +776,7 @@ runtime_layout!(DUPLEX_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500014, 0,
 ], realm = ["node:stream.Duplex.prototype"]);
 
 // `Transform.prototype`: node's own keys, in node's order.
-runtime_layout!(TRANSFORM_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500015, 0,
+runtime_layout!(TRANSFORM_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500015, 0,
     &raw const DUPLEX_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_U_FINAL,
@@ -716,7 +785,7 @@ runtime_layout!(TRANSFORM_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500015, 0,
     NP_ATOM_U_READ,
 ], realm = ["node:stream.Transform.prototype"]);
 // `OutgoingMessage.prototype`: node's own keys, in node's order.
-runtime_layout!(OUTGOING_MESSAGE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500016, 0,
+runtime_layout!(OUTGOING_MESSAGE_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500016, 0,
     &raw const STREAM_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_U_IS_LENIENT_HEADER_VALIDATION,
@@ -762,7 +831,7 @@ runtime_layout!(OUTGOING_MESSAGE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500
 ], realm = ["node:http.OutgoingMessage.prototype", "node:http2.Http2ServerResponse.prototype"]);
 
 // `ServerResponse.prototype`: node's own keys, in node's order.
-runtime_layout!(SERVER_RESPONSE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500017, 0,
+runtime_layout!(SERVER_RESPONSE_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500017, 0,
     &raw const OUTGOING_MESSAGE_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_U_FINISH,
@@ -779,7 +848,7 @@ runtime_layout!(SERVER_RESPONSE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x535000
 ], realm = ["node:http.ServerResponse.prototype", "node:http2.Http2ServerResponse.prototype"]);
 
 // `IncomingMessage.prototype`: node's own keys, in node's order.
-runtime_layout!(INCOMING_MESSAGE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500018, 0,
+runtime_layout!(INCOMING_MESSAGE_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500018, 0,
     &raw const READABLE_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_CONNECTION => E_ACCESSOR | E_HAS_GET | E_HAS_SET | E_NON_ENUMERABLE | E_NON_CONFIGURABLE,
@@ -801,7 +870,7 @@ runtime_layout!(INCOMING_MESSAGE_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500
 ], realm = ["node:http.IncomingMessage.prototype"]);
 
 // `PassThrough.prototype`: node's own keys, in node's order.
-runtime_layout!(PASSTHROUGH_PROTOTYPE, kind = LAYOUT_KIND_UNMARKED, 0x53500019, 0,
+runtime_layout!(PASSTHROUGH_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500019, 0,
     &raw const TRANSFORM_PROTO_FAMILY, [
     NP_ATOM_CONSTRUCTOR => E_NON_ENUMERABLE,
     NP_ATOM_U_TRANSFORM,

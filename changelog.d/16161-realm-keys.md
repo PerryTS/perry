@@ -1,0 +1,1 @@
+- perry-abi: REALM_GLOBAL_KEYS lists WritableStreamDefaultController, WritableStreamDefaultWriter and TransformStreamDefaultController, so compiler global slot positions match the runtime layout again.

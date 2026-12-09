@@ -1013,6 +1013,27 @@ global_atom!(
     "perry_image_literal_0_4572726f724576656e74",
     "perry_atom_4572726f724576656e74"
 );
+global_atom!(
+    G135,
+    GA135,
+    "WritableStreamDefaultController",
+    "perry_image_literal_0_5772697461626c6553747265616d44656661756c74436f6e74726f6c6c6572",
+    "perry_atom_5772697461626c6553747265616d44656661756c74436f6e74726f6c6c6572"
+);
+global_atom!(
+    G136,
+    GA136,
+    "WritableStreamDefaultWriter",
+    "perry_image_literal_0_5772697461626c6553747265616d44656661756c74577269746572",
+    "perry_atom_5772697461626c6553747265616d44656661756c74577269746572"
+);
+global_atom!(
+    G137,
+    GA137,
+    "TransformStreamDefaultController",
+    "perry_image_literal_0_5472616e73666f726d53747265616d44656661756c74436f6e74726f6c6c6572",
+    "perry_atom_5472616e73666f726d53747265616d44656661756c74436f6e74726f6c6c6572"
+);
 
 // The global object's own builtin keys in their enumeration (populate) order,
 // each with its attribute byte: 2 = writable, configurable (not enumerable);
@@ -1023,7 +1044,7 @@ global_atom!(
 // `[[RegExpPrototype]]` slot (66 = private, not enumerable), which populate
 // stores with the RegExp intrinsic. The global object is born on this layout
 // (`js_get_global_this`) in one publish, and population fills its slots.
-runtime_layout!(GLOBAL_OBJECT, 0x5254_0012, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+runtime_layout!(GLOBAL_OBJECT, untyped, 0x5254_0012, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
     GA0 => 2,
     GA1 => 0,
     GA2 => 2,
@@ -1079,7 +1100,10 @@ runtime_layout!(GLOBAL_OBJECT, 0x5254_0012, 0, crate::object::layout_desc::LAYOU
     GA131 => 2,
     GA132 => 2,
     GA49 => 2,
+    GA135 => 2,
+    GA136 => 2,
     GA50 => 2,
+    GA137 => 2,
     GA51 => 2,
     GA52 => 2,
     GA53 => 2,

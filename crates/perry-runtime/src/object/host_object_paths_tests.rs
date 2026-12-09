@@ -272,6 +272,16 @@ extern "C" fn host_own_keys(_: u64) -> HostObjectResult {
         }
         // No list at all.
         1 => returned(5.0f64.to_bits()),
+        3 => {
+            let symbol = crate::symbol::well_known_symbol("iterator");
+            let list = crate::array::js_array_alloc(2);
+            let list = crate::array::js_array_push_f64(list, f64::from_bits(string(b"key")));
+            let list = crate::array::js_array_push_f64(
+                list,
+                crate::value::js_nanbox_pointer(symbol as i64),
+            );
+            returned(POINTER_TAG | list as u64)
+        }
         // The peer throws its own reason.
         _ => HostObjectResult {
             status: 1,
@@ -303,11 +313,7 @@ unsafe fn host_object() -> u64 {
         crate::object::host_objects::perry_host_object_install_own_keys_v1(Some(host_own_keys))
     );
     let host = crate::object::host_objects::perry_host_object_new_v1();
-    // The runtime under test allocates objects in its own arena (the host
-    // table above serves only gc_malloc kinds), so the test host claims the
-    // host object it was just handed: ownership is the host heap's answer,
-    // the NativeHost shape kind is the runtime's.
-    OWNED.with(|owned| owned.borrow_mut().insert((host & POINTER_MASK) as usize));
+    assert_eq!(owns((host & POINTER_MASK) as usize), 1);
     assert!(crate::object::host_objects::perry_host_object_is_v1(host));
     host
 }
@@ -470,3 +476,11 @@ fn a_host_key_list_error_is_a_type_error_not_a_panic() {
         assert_eq!(thrown, Err(42.0));
     });
 }
+
+#[path = "host_function_source_tests.rs"]
+mod function_source;
+#[path = "host_leaf_tests.rs"]
+mod host_leaf_tests;
+#[cfg(feature = "intl-namespace")]
+#[path = "host_intl_auth_tests.rs"]
+mod intl_auth;

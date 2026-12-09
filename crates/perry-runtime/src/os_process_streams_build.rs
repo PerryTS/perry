@@ -105,7 +105,9 @@ pub(super) fn build_stream_object_with_write(
     let cval = JSValue::pointer(closure as *const u8);
     js_object_set_field(obj, 0, cval);
     js_object_set_field(obj, 1, JSValue::number(fd));
-    let emit = js_closure_alloc(crate::fn_info!(#[realm(realm_decl! { process.stderr.emit, provider = closure_alloc; process.stdin.emit, provider = closure_alloc; process.stdout.emit, provider = closure_alloc; })] export crate::os::process_streams::process_stream_emit_stub, 1), 0);
+    // `emit` is `process_stream_emit_stub`: it calls no listener, keeps no
+    // argument and returns true.
+    let emit = js_closure_alloc(crate::fn_info!(#[realm(realm_decl! { process.stderr.emit, provider = closure_alloc, effects = { stores(fresh); returns(prim(bool)) }; process.stdin.emit, provider = closure_alloc, effects = { stores(fresh); returns(prim(bool)) }; process.stdout.emit, provider = closure_alloc, effects = { stores(fresh); returns(prim(bool)) }; })] export crate::os::process_streams::process_stream_emit_stub, 1), 0);
     js_object_set_field(obj, 2, JSValue::pointer(emit as *const u8));
     if is_tty && fd_i != 0 {
         js_object_set_field(

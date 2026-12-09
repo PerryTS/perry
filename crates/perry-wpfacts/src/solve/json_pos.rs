@@ -132,6 +132,7 @@ impl Model {
         };
         let mut t = self.tmpls[tm as usize].clone();
         t.display = display;
+        t.named_writes = false;
         let ntm = self.tmpls.len() as TmplId;
         self.tmpls.push(t);
         self.tok(TokKind::Obj(ntm, ctx))

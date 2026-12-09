@@ -37,6 +37,7 @@ fn go_body(ir: &str) -> &str {
 }
 
 /// The Perry console / timer intrinsics a call instruction reaches.
+#[cfg(feature = "native-frontend-host")]
 fn intrinsic_calls(ir: &str) -> Vec<&str> {
     ir.lines()
         .filter(|line| line.contains("call ") && !line.trim_start().starts_with("declare"))
@@ -48,7 +49,6 @@ fn intrinsic_calls(ir: &str) -> Vec<&str> {
                 "@js_clear_timeout",
                 "@js_clear_interval",
                 "@js_timer_",
-                "@js_nm_install_console",
                 "@js_install_global_value_surfaces",
             ]
             .iter()
@@ -95,6 +95,73 @@ fn native_host_console_and_timers_are_global_reads() {
     }
 }
 
+/// A world the host has not given its own `console` (an Electron preload's
+/// worker image) reads the runtime's console namespace from the global: the
+/// dispatch bucket its member call needs is installed at the read, and the
+/// call is still the global's member, not a console intrinsic.
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_host_console_read_installs_the_runtime_console_bucket() {
+    let installs = |text: &str| {
+        text.lines()
+            .any(|l| l.contains("call ") && l.contains("@js_nm_install_console"))
+    };
+    for (label, source) in [PROGRAMS[0]] {
+        assert!(installs(&ir(source)), "{label}: no console bucket install");
+    }
+    for (label, source) in [PROGRAMS[1], PROGRAMS[2]] {
+        assert!(
+            !installs(&ir(source)),
+            "{label}: timers install the console bucket"
+        );
+    }
+}
+
+/// A realm data global read (`console`, `Symbol`, `Array`) under a native host
+/// is the entered realm's global object read, never the load from the agent's
+/// own realm global (`layout_read::begin_global`): that object is Perry's
+/// realm, not the host's, so the load would hand the program the runtime's
+/// console / intrinsic where the host global has its own.
+const DATA_GLOBAL_PROGRAMS: [(&str, &str); 3] = [
+    (
+        "console",
+        "export function go(x: any) { console.log(x); return console; }",
+    ),
+    ("Symbol", "export function go() { return Symbol; }"),
+    ("Array", "export function go() { return Array; }"),
+];
+
+fn agent_realm_loads(ir: &str) -> usize {
+    ir.lines()
+        .filter(|l| l.trim_start().starts_with("l2g."))
+        .count()
+}
+
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_host_data_global_reads_are_the_host_globals() {
+    for (label, source) in DATA_GLOBAL_PROGRAMS {
+        let text = ir(source);
+        assert_eq!(
+            agent_realm_loads(&text),
+            0,
+            "{label}: reads the agent realm global"
+        );
+        assert!(reads_global_object(&text), "{label}: no global read");
+    }
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn default_target_data_global_reads_load_the_realm_slot() {
+    for (label, source) in DATA_GLOBAL_PROGRAMS {
+        assert!(
+            agent_realm_loads(&ir(source)) > 0,
+            "{label}: no realm slot load"
+        );
+    }
+}
+
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn default_target_keeps_console_and_timer_intrinsics() {
@@ -107,7 +174,10 @@ fn default_target_keeps_console_and_timer_intrinsics() {
             .any(|l| l.contains("call ") && l.contains("@js_nm_install_console")),
         "console.log lost its intrinsic: {console}"
     );
-    assert!(!reads_global_object(&console), "console.log reads the global: {console}");
+    assert!(
+        !reads_global_object(&console),
+        "console.log reads the global: {console}"
+    );
     let timer = ir(PROGRAMS[1].1);
     assert!(
         timer
@@ -149,4 +219,60 @@ fn native_host_replaced_web_globals_are_global_reads() {
         })
         .collect();
     assert!(by_name.is_empty(), "{by_name:?}");
+}
+
+fn binding_probes(ir: &str) -> usize {
+    ir.lines()
+        .filter(|l| l.contains("call ") && l.contains("@js_global_binding_probe("))
+        .count()
+}
+
+/// A static global read under a native host probes the entered realm's binding
+/// object (the inner Window, an ordinary object) first, one probe per read; its
+/// miss is the read of the global object as before, so that read stays.
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_host_global_reads_probe_the_binding_object_first() {
+    for (label, source, reads) in [
+        (
+            "Math",
+            "export function go(x: any) { return Math.round(Math.min(x, 1)); }",
+            2,
+        ),
+        (
+            "Array",
+            "export function go(x: any) { return Array.isArray(x); }",
+            1,
+        ),
+        (
+            "console",
+            "export function go(x: any) { console.log(x); }",
+            1,
+        ),
+        (
+            "typeof",
+            "export function go() { return typeof setTimeout; }",
+            1,
+        ),
+    ] {
+        let text = ir(source);
+        assert_eq!(binding_probes(&text), reads, "{label}: {text}");
+        assert!(
+            reads_global_object(&text),
+            "{label}: no global object read on the miss"
+        );
+        assert_eq!(
+            agent_realm_loads(&text),
+            0,
+            "{label}: reads the agent realm global"
+        );
+    }
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn default_target_never_probes_the_binding_object() {
+    for (label, source) in DATA_GLOBAL_PROGRAMS {
+        assert_eq!(binding_probes(&ir(source)), 0, "{label}");
+    }
 }

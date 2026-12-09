@@ -38,3 +38,25 @@ for (const [label, fn] of [
     console.log("order", label, "threw", e);
   }
 }
+
+// A `fromIndex` whose `valueOf` shrinks or detaches the buffer ends the scan at
+// the new length: an index past it fails HasProperty, so no 0 byte matches;
+// `includes` reads it with [[Get]], so an `undefined` needle matches.
+const shrinking = (abLen: number, act: (ab: any) => void, run: (u: any, from: any) => unknown) => {
+  const ab: any = new (ArrayBuffer as any)(abLen, { maxByteLength: 8 });
+  const u: any = new Uint8Array(ab);
+  u.set([1, 0, 0, 0].slice(0, abLen));
+  return run(u, { valueOf() { act(ab); return 0; } });
+};
+console.log(
+  "shrink",
+  shrinking(4, (ab) => ab.resize(1), (u, from) => u.indexOf(0, from)),
+  shrinking(4, (ab) => ab.resize(1), (u, from) => u.includes(0, from)),
+  shrinking(4, (ab) => ab.resize(2), (u, from) => u.lastIndexOf(0, { valueOf() { from.valueOf(); return 3; } })),
+  shrinking(4, (ab) => ab.transfer(), (u, from) => u.indexOf(0, from)),
+  shrinking(4, (ab) => ab.resize(1), (u, from) => u.includes(undefined, from)),
+  shrinking(4, (ab) => ab.resize(1), (u, from) => u.indexOf(undefined, from)),
+);
+
+const clamped: any = new Uint8ClampedArray([49, 1, 2]);
+console.log("clamped", clamped.indexOf("1"), clamped.indexOf(257), clamped.includes(1.5), clamped.lastIndexOf(1), clamped.includes(2));

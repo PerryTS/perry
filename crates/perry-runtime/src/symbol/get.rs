@@ -265,8 +265,8 @@ unsafe fn symbol_prototype_word(owner: usize) -> Option<u64> {
         if let Some(proto) = crate::object::global_this::generator_function_proto_of(owner) {
             return Some(proto.to_bits());
         }
-        let proto = crate::closure::shape::function_prototype_ptr_materialized();
-        return (proto != 0).then(|| crate::value::js_nanbox_pointer(proto as i64).to_bits());
+        let proto = crate::object::class_value::base_function_prototype(Some(owner)).to_bits();
+        return (proto & crate::value::POINTER_MASK != 0).then_some(proto);
     }
     crate::object::prototype_chain::object_static_prototype(owner).or_else(|| {
         crate::object::is_class_object_ptr(owner as *const u8)

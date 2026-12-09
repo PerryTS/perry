@@ -414,6 +414,7 @@ pub extern "C" fn js_box_set_bits(ptr: *mut Box, value_bits: i64) {
             return;
         }
         let bits = value_bits as u64;
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*ptr).value) as *const u64);
         (*ptr).value = bits;
         crate::gc::runtime_write_barrier_slot(ptr as usize, ptr as usize, bits);
     }

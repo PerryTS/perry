@@ -6,13 +6,12 @@ use read_file::{read_file_bytes_with_options, read_file_string_with_options};
 mod errors;
 pub(crate) use errors::*;
 
+use crate::agent_state::fs;
 use std::cell::RefCell;
 use std::collections::HashMap as StdHashMap;
-use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::closure::ClosureHeader;
@@ -119,6 +118,16 @@ fn inherited_unix_fds() -> Vec<i32> {
 /// The duplicate shares the open file description, so reads and writes land on
 /// the same terminal/pipe.
 fn std_fd_registry() -> FdTable {
+    // An embedded agent's descriptors 0..N are the handles its host passed
+    // (including fd 3 and up), never the process's.
+    if let Some(seed) = crate::agent_state::stdio::registry_seed() {
+        let mut map = FdTable::default();
+        for (fd, file) in seed {
+            NEXT_FD.fetch_max(fd + 1, Ordering::Relaxed);
+            map.insert(fd, file);
+        }
+        return map;
+    }
     #[allow(unused_mut)] // populated only by the Unix descriptor-duplication arm
     let mut map = FdTable::default();
     // Unix: descriptors above stderr that the process inherited across exec
@@ -523,6 +532,12 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
     }
 }
 
+// node's readFileSync: the options (a string is the encoding) [[Get]]
+// `encoding` (before the path is validated), then `flag` and `flags` for a
+// path (a file descriptor reads from its own position); the path or fd. It
+// keeps nothing of the program's and calls nothing else: the contents are
+// a string for an encoding, a Buffer otherwise.
+crate::realm_decl! { "node:fs.readFileSync", effects = { reads(field(arg(1), encoding)); path(arg(0)); reads(field(arg(1), flag)); reads(field(arg(1), flags)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_dispatch(path_value: f64, options_value: f64) -> f64 {
     // Read the encoding once, before path validation, preserving option getter order.
@@ -653,7 +668,7 @@ fn open_file_for_read_flag(path: &str, flag: &str) -> std::io::Result<fs::File> 
             opts.read(true);
         }
     }
-    opts.open(path)
+    opts.open(crate::agent_state::os_path_str(path))
 }
 
 /// Write content to a file synchronously.
@@ -794,7 +809,7 @@ pub extern "C" fn js_fs_exists_sync(path_value: f64) -> i32 {
             return 0;
         }
 
-        if Path::new(&path_str).exists() {
+        if crate::agent_state::fs::path_exists(&path_str) {
             1
         } else {
             0
@@ -869,9 +884,7 @@ pub(crate) fn write_mode_option_valid(options_value: f64) -> bool {
         return n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n);
     }
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    match unsafe {
-        crate::string::str_bytes_from_jsvalue(f64::from_bits(mode.bits()), &mut scratch)
-    } {
+    match crate::string::str_bytes_from_jsvalue(f64::from_bits(mode.bits()), &mut scratch) {
         Some((ptr, len)) if !ptr.is_null() && len > 0 => {
             let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
             std::str::from_utf8(bytes).is_ok_and(|s| u32::from_str_radix(s, 8).is_ok())
@@ -908,7 +921,7 @@ pub extern "C" fn js_fs_mkdir_sync(path_value: f64) -> i32 {
 /// separator, walking up while the OS parent is missing. None when the path
 /// already exists (node returns undefined then).
 fn mkdirp_first_created(path: &str) -> Option<String> {
-    if Path::new(path).exists() {
+    if fs::path_exists(path) {
         return None;
     }
     #[cfg(windows)]
@@ -917,9 +930,9 @@ fn mkdirp_first_created(path: &str) -> Option<String> {
     let is_sep = |c: char| c == '/';
     let mut cur = path;
     loop {
-        let parent_missing = Path::new(cur)
+        let parent_missing = std::path::Path::new(cur)
             .parent()
-            .is_some_and(|p| !p.as_os_str().is_empty() && !p.exists());
+            .is_some_and(|p| !p.as_os_str().is_empty() && !fs::path_exists(p));
         if !parent_missing {
             return Some(cur.to_string());
         }
@@ -993,7 +1006,7 @@ pub extern "C" fn js_fs_is_directory(path_value: f64) -> i32 {
             None => return 0,
         };
 
-        if Path::new(&path_str).is_dir() {
+        if crate::agent_state::fs::is_dir(&path_str) {
             1
         } else {
             0
@@ -1275,7 +1288,11 @@ pub(crate) unsafe fn js_fs_lchmod_result(
         let Some(path_str) = decode_path_value(path_value) else {
             return Ok(());
         };
-        let Ok(c_path) = std::ffi::CString::new(path_str.clone()) else {
+        let Ok(c_path) = std::ffi::CString::new(
+            crate::agent_state::os_path_str(&path_str)
+                .to_string_lossy()
+                .into_owned(),
+        ) else {
             return Ok(());
         };
         let rc = lchmod(c_path.as_ptr(), mode as libc::mode_t);
@@ -1347,7 +1364,11 @@ pub(crate) unsafe fn js_fs_chown_result(
         let Some(path_str) = decode_path_value(path_value) else {
             return Ok(());
         };
-        let Ok(c_path) = std::ffi::CString::new(path_str.clone()) else {
+        let Ok(c_path) = std::ffi::CString::new(
+            crate::agent_state::os_path_str(&path_str)
+                .to_string_lossy()
+                .into_owned(),
+        ) else {
             return Ok(());
         };
         let uid = uid_value as libc::uid_t;
@@ -1521,7 +1542,7 @@ fn open_file_for_write_flag(
             opts.create(true).truncate(true).write(true);
         }
     }
-    opts.open(path)
+    opts.open(crate::agent_state::os_path_str(path))
 }
 
 /// Core `rename` op. Returns `Ok(())` on success or a NaN-boxed Node-shaped
@@ -1594,7 +1615,7 @@ pub(crate) unsafe fn js_fs_copy_file_result(
         None => return Ok(()),
     };
     let excl = flags_value.is_finite() && (flags_value as i64 & 1) == 1;
-    if excl && Path::new(&to).exists() {
+    if excl && crate::agent_state::fs::path_exists(&to) {
         // Node: `EEXIST: file already exists, copyfile '<src>' -> '<dst>'`.
         let err = std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
@@ -1642,7 +1663,11 @@ pub(crate) unsafe fn js_fs_access_result(
     };
     #[cfg(unix)]
     {
-        let Ok(c_path) = std::ffi::CString::new(path_str.clone()) else {
+        let Ok(c_path) = std::ffi::CString::new(
+            crate::agent_state::os_path_str(&path_str)
+                .to_string_lossy()
+                .into_owned(),
+        ) else {
             return Ok(());
         };
         if libc::access(c_path.as_ptr(), mode) == 0 {
@@ -1658,7 +1683,7 @@ pub(crate) unsafe fn js_fs_access_result(
     #[cfg(not(unix))]
     {
         let _ = mode;
-        if Path::new(&path_str).exists() {
+        if crate::agent_state::fs::path_exists(&path_str) {
             Ok(())
         } else {
             Err(fs_error(
@@ -1857,6 +1882,9 @@ pub extern "C" fn js_fs_mkdtemp_sync_options(prefix_value: f64, options_value: f
     encoded_string_ptr(&bytes, &enc) as i64
 }
 
+// The prefix path; the options (a string is the encoding) [[Get]]
+// `encoding`; the result is a string, or a Buffer for `encoding: "buffer"`.
+crate::realm_decl! { "node:fs.mkdtempSync", effects = { path(arg(0)); reads(field(arg(1), encoding)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_dispatch(prefix_value: f64, options_value: f64) -> f64 {
     validate::validate_path("prefix", prefix_value);
@@ -2024,9 +2052,9 @@ pub(crate) unsafe fn js_fs_symlink_result(
         None => return Ok(()),
     };
     #[cfg(unix)]
-    let res = std::os::unix::fs::symlink(&target, &path);
+    let res = crate::agent_state::fs::symlink(&target, &path);
     #[cfg(windows)]
-    let res = std::os::windows::fs::symlink_file(&target, &path);
+    let res = crate::agent_state::fs::symlink_file(&target, &path);
     #[cfg(target_os = "wasi")]
     let res = std::os::wasi::fs::symlink_path(&target, &path);
     match res {
@@ -2066,6 +2094,9 @@ pub extern "C" fn js_fs_readlink_sync_options(path_value: f64, options_value: f6
     }
 }
 
+// The path; the options (a string is the encoding) [[Get]] `encoding`; the
+// result is a string, or a Buffer for `encoding: "buffer"`.
+crate::realm_decl! { "node:fs.readlinkSync", effects = { path(arg(0)); reads(field(arg(1), encoding)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readlink_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);

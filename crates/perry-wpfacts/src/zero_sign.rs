@@ -119,14 +119,18 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         // numeric part is a copy into the sum's Number half.
         Cons::Plus { num, .. } => Use::To(num),
         Cons::Guard { from, dst, .. } => Use::Between(from, dst),
-        Cons::Defined { dst }
+        Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. } => Use::Absorb,
+        Cons::DeclaredArm { dst, .. }
+        | Cons::Defined { dst }
         | Cons::NotNullish { dst }
         | Cons::FieldTruthy { dst, .. }
         | Cons::Fulfil { dst }
         | Cons::Falsy { dst }
         | Cons::NotBuffer { dst, .. }
+        | Cons::CallableValues { dst }
+        | Cons::StackOverride { dst }
         | Cons::NotObjectProto { dst }
-        | Cons::NotError { dst, .. }
+        | Cons::NotInstance { dst, .. }
         | Cons::NotRegExp { dst }
         | Cons::ProtoObjects { dst }
         | Cons::NotNull { dst }
@@ -134,9 +138,12 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
  | Cons::ArrayRecordEntry { dst }
  | Cons::SpreadOther { dst }
  | Cons::SpreadPosSrc { dst }
+ | Cons::EventsPart { dst, .. }
  | Cons::SpreadForeign { dst, .. }
         | Cons::TypeIs { dst, .. }
         | Cons::Objects { dst }
+        | Cons::TypeofObject { dst, .. }
+        | Cons::Brand { dst, .. }
         | Cons::NotUndefined { dst } => Use::To(dst),
         Cons::RetInto { call, .. } | Cons::ArgInto { call, .. } => {
             let ret = m.calls[call as usize].ret;
@@ -166,18 +173,21 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ElemUndef { .. }
         | Cons::LenIndex { .. }
         | Cons::LenPermuted { .. }
+        | Cons::CopyLen { .. }
         | Cons::ArrayLenArg { .. }
         | Cons::CaseMap { .. }
         | Cons::ConsoleFormat { .. }
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         | Cons::Identity { .. }
         | Cons::Detached
+        | Cons::WalkLive
         | Cons::HasProp { .. }
         | Cons::OwnProp { .. }
         | Cons::DeleteIdx { .. }
         | Cons::Meta { .. }
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. }
+        | Cons::DeleteSym { .. }
         | Cons::TopIfTop { .. }
         | Cons::OwnTest { .. }
         | Cons::OwnGate { .. }
@@ -192,7 +202,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Spread { .. }
         | Cons::SpreadFrom { .. }
         | Cons::OwnComputedKey { .. }
-        | Cons::ProtoKeySet { .. }
+        | Cons::OwnProtoKey { .. }
         | Cons::IterNext { .. }
         | Cons::FromArrayLike { .. }
         | Cons::IndexHole
@@ -231,6 +241,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::SuperCtorParent { .. }
         | Cons::Accessor { .. }
         | Cons::AccessorInstall { .. }
+        | Cons::CaptureStack { .. }
         | Cons::AnnexBDefine { .. }
         | Cons::ProtoFrom { .. }
         | Cons::ProtoOf { .. }
@@ -269,12 +280,12 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ProtoKey { .. }
         | Cons::OwnValues { .. }
         | Cons::MapEntryAt { .. }
-        | Cons::OwnDescValues { .. }
+        | Cons::OwnDescriptor { .. }
         | Cons::Chain { .. }
         | Cons::EnumChain { .. }
         | Cons::EnumLoad { .. }
         | Cons::ForInAcc { .. }
-        | Cons::OwnDescAcc { .. }
+        | Cons::DescriptorKey { .. }
         | Cons::ForInMeet { .. }
         | Cons::IdxLoad { .. }
         | Cons::IdxOwnLoad { .. }
@@ -286,6 +297,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ThisFrom { .. }
         | Cons::Super { .. }
         | Cons::SuperFrom { .. }
+        | Cons::ReflectRecv { .. }
         | Cons::AnnexBLookup { .. }
         | Cons::HasInstance { .. }
         | Cons::BoundCall { .. }
@@ -449,7 +461,7 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
         if nd.param || nd.result {
             known.push(i as NodeId);
         }
-        for c in &nd.cons {
+        for c in nd.cons.iter() {
             match c {
                 Cons::RetInto { .. } => known.push(i as NodeId),
                 Cons::Plus { num, .. } => known.push(*num),
@@ -509,7 +521,7 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
             for &d in &node.succ {
                 f(src, d);
             }
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 match classify(m, src, c) {
                     Use::Absorb => {}
                     Use::Observe => seed[src as usize] = true,

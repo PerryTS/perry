@@ -166,12 +166,44 @@ pub(in crate::derive) fn absent_key(m: &Model, t: Tok, key: &str, a: Atom) -> bo
 /// `%Object.prototype%`, which lacks it. `own`: `t` itself holds nothing
 /// under `a` either.
 pub(crate) fn chain_absent(m: &Model, t: Tok, key: &str, a: Atom, own: bool) -> bool {
-    let _holds_nothing = |n: Option<&NodeId>| {
-        n.is_none_or(|&n| {
-            let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
-        })
-    };
+    chain_to_object_proto(m, t, a, own)
+        && crate::builtins::object_proto_lacks(key)
+        && builtin_protos_unwritten(m, None, a).is_ok()
+}
+
+/// OHOP: a call on program object `t` (template `tf`) under key `a` reads
+/// `%Object.prototype%`'s intrinsic method. No store of the program names
+/// `a` on `tf`'s instances (`key_unwritten`); `t` and every program
+/// prototype on its chain hold nothing under `a` and the chain ends at
+/// `%Object.prototype%` (the `absent_key` walk); its intrinsic description
+/// holds `a` as a method; nothing is stored under `a` on it
+/// (`object_proto_unwritten`) and no builtin prototype is written under it
+/// (`builtin_protos_unwritten`); an unseen module that holds the realm may
+/// replace it unless the read is final (DEC 250, `object_chain_locked`).
+/// OrdinaryGet (10.1.8.1) then climbs to `%Object.prototype%` and reads the
+/// realm's method: the call runs that method with `this = t`.
+pub(in crate::derive) fn object_proto_member(
+    m: &Model,
+    tf: &TemplateFacts,
+    t: Tok,
+    key: &str,
+    a: Atom,
+) -> bool {
+    key_unwritten(m, tf, key, a)
+        && chain_to_object_proto(m, t, a, true)
+        && crate::builtins::object_proto_method(key)
+        && object_proto_unwritten(m, a)
+        && builtin_protos_unwritten(m, None, a).is_ok()
+        && (crate::builtins::object_chain_locked(m, a) || !m.unseen_builtin_writer())
+}
+
+/// The chain walk of [`chain_absent`] and [`object_proto_member`]: every
+/// `[[Prototype]]` of `t` and of the program prototypes past it is a
+/// program prototype holding nothing under `a` (no field value, no any-key
+/// value, no relink, no accessor, no hard operation, no escape) or
+/// `%Object.prototype%`, which ends it; no `null` and no ⊤ in any set.
+/// `own`: `t` itself holds nothing under `a` either.
+fn chain_to_object_proto(m: &Model, t: Tok, a: Atom, own: bool) -> bool {
     let unwritten = |h: Tok| tok_unwritten(m, h, a);
     let Some(&op) = m.tok_index.get(&TokKind::ObjectProto) else {
         return false;
@@ -208,7 +240,7 @@ pub(crate) fn chain_absent(m: &Model, t: Tok, key: &str, a: Atom, own: bool) -> 
             todo.push(p);
         }
     }
-    ends && crate::builtins::object_proto_lacks(key) && builtin_protos_unwritten(m, None, a).is_ok()
+    ends
 }
 
 /// `%Object.prototype%` holds nothing stored under `a` by the program: no

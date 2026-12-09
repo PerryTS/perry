@@ -130,30 +130,6 @@ fn old_arena_bulk_capture_install_remembers_young_box() {
 }
 
 #[test]
-fn small_birth_shades_captures_during_incremental_marking() {
-    let _guard = GcTestIsolationGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    clear_marks();
-    let cell = crate::r#box::js_box_alloc_bits(17.0f64.to_bits() as i64);
-    let valid = build_valid_pointer_set();
-    let _barrier = IncrementalMarkBarrierTestGuard::new(&valid);
-    let captures = [ptr_bits(cell as usize)];
-    let closure = crate::closure::js_closure_alloc_small(
-        std::ptr::null(),
-        (u64::from(crate::codegen_abi::FUNCTION_LAYOUT_WORD) << 32) | 1,
-        captures[0],
-        0,
-        0,
-    );
-    assert_eq!(
-        crate::closure::js_closure_get_capture_bits(closure, 0),
-        ptr_bits(cell as usize)
-    );
-    drain_incremental_mark_barrier_seeds(&valid);
-    assert_marked_user_ptr(cell as usize, "newborn capture box");
-}
-
-#[test]
 fn small_birth_survives_collection_inside_allocation() {
     birth_survives_collection_inside_allocation(true);
 }

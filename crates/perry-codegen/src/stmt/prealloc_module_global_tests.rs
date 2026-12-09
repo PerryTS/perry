@@ -79,6 +79,7 @@ pub(super) fn ir_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -125,7 +126,8 @@ fn emit(m: &Module) -> String {
 /// bound to a closure that both reads and writes the block's `const`, placed
 /// AHEAD of that const's own declaration.
 fn hoisted_writer(fn_local: u32, target: u32) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: fn_local,
         name: "t".to_string(),
@@ -178,7 +180,8 @@ fn module_with_hoisted_block_fn(prealloc: bool) -> Module {
         init.push(Stmt::PreallocateBoxes(vec![1]));
     }
     init.push(hoisted_writer(0, 1));
-    init.push(Stmt::Let { lexical: false,
+    init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "events".to_string(),
@@ -295,7 +298,8 @@ fn a_function_local_prealloc_still_gets_its_box() {
     let inner = vec![
         Stmt::PreallocateBoxes(vec![11]),
         hoisted_writer(10, 11),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 11,
             name: "events".to_string(),

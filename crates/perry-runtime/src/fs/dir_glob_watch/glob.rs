@@ -8,9 +8,9 @@ use super::string_value;
 // helpers are named explicitly so a glob that skips privates can't drop them.
 
 #[cfg(feature = "regex-engine")]
-use std::collections::BTreeMap;
+use crate::agent_state::fs;
 #[cfg(feature = "regex-engine")]
-use std::fs;
+use std::collections::BTreeMap;
 #[cfg(feature = "regex-engine")]
 use std::path::Path;
 #[cfg(feature = "regex-engine")]
@@ -76,7 +76,7 @@ fn pathbuf_to_slashes(path: PathBuf) -> String {
 
 #[cfg(feature = "regex-engine")]
 fn current_dir_slashes() -> String {
-    std::env::current_dir()
+    crate::agent_state::cwd()
         .map(pathbuf_to_slashes)
         .unwrap_or_else(|_| ".".to_string())
 }
@@ -675,7 +675,7 @@ fn walk_paths_for_glob(dir: &Path, follow_symlinks: bool, out: &mut Vec<GlobCand
             actual_path: path.to_string_lossy().replace('\\', "/"),
             kind,
         });
-        if ft.is_dir() || (follow_symlinks && path.is_dir()) {
+        if ft.is_dir() || (follow_symlinks && crate::agent_state::fs::is_dir(&path)) {
             walk_paths_for_glob(&path, follow_symlinks, out);
         }
     }

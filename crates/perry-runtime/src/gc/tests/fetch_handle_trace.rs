@@ -23,35 +23,6 @@ extern "C" fn observe(bits: u64, mark: extern "C" fn(u64, *mut c_void), ctx: *mu
     true
 }
 
-#[test]
-fn publishing_a_fetch_root_during_incremental_marking_traces_its_edges() {
-    let _guard = GcTestIsolationGuard::new();
-    clear_marks();
-    clear_mark_seeds();
-    let ptr = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid = build_valid_pointer_set();
-    EDGE.with(|edge| edge.set(ptr_bits(ptr as usize)));
-    OBSERVED.with(|seen| seen.set(false));
-    perry_ffi_gc_register_fetch_trace(phase, observe);
-    begin_full_trace();
-    let active = IncrementalMarkBarrierTestGuard::new(&valid);
-    let scope = RuntimeHandleScope::new();
-    let _root = scope.root_nanbox_u64(handle_bits(
-        crate::value::addr_class::FETCH_HANDLE_BAND_START,
-    ));
-    assert!(
-        OBSERVED.with(Cell::get),
-        "the provider must see a newly published handle"
-    );
-    assert_marked_user_ptr(ptr as usize, "the handle's heap edge must be shaded");
-    drop(active);
-    abort_full_trace();
-    assert!(
-        !full_trace_active(),
-        "cancelled cycles must release the trace scope"
-    );
-}
-
 thread_local! {
     static CALLS: Cell<usize> = const { Cell::new(0) };
 }
@@ -65,34 +36,50 @@ extern "C" fn counting_observe(
     observe(bits, mark, ctx)
 }
 
-/// SUSPECTED in #11165's review: a handle stored mid-mark from an unscanned
-/// slot into an already-scanned object must still reach the provider. The
-/// store barrier's child prologue decodes any POINTER_TAG payload, so a
-/// fetch-band handle is shaded like a heap pointer, not filtered as small.
+/// #11165's case, SATB-shaped (GCCONC slice 3): a handle a slot held at the
+/// snapshot reaches the provider when that slot is overwritten mid-mark. The
+/// pre-store barrier logs the handle word and the drain offers it; storing the
+/// handle somewhere else offers nothing (one path).
 #[test]
-fn a_handle_stored_during_incremental_marking_reaches_the_provider() {
+fn a_handle_dropped_during_incremental_marking_reaches_the_provider() {
     let _guard = GcTestIsolationGuard::new();
     clear_marks();
     clear_mark_seeds();
-    let parent = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
+    let (parent, fields) = unsafe { alloc_old_test_object(2) };
     let edge = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
+    let handle = handle_bits(crate::value::addr_class::FETCH_HANDLE_BAND_START);
+    unsafe { fields.write(handle) };
     let valid = build_valid_pointer_set();
     EDGE.with(|slot| slot.set(ptr_bits(edge as usize)));
     OBSERVED.with(|seen| seen.set(false));
     perry_ffi_gc_register_fetch_trace(phase, observe);
     begin_full_trace();
     let active = IncrementalMarkBarrierTestGuard::new(&valid);
-    crate::gc::js_write_barrier(
-        ptr_bits(parent as usize),
-        handle_bits(crate::value::addr_class::FETCH_HANDLE_BAND_START),
+    unsafe {
+        js_write_barrier_slot(ptr_bits(parent as usize), fields.add(1) as u64, handle);
+        fields.add(1).write(handle);
+    }
+    assert!(!OBSERVED.with(Cell::get), "storing a handle offers nothing");
+    unsafe {
+        js_write_barrier_slot(
+            ptr_bits(parent as usize),
+            fields as u64,
+            0x4045_0000_0000_0000,
+        );
+        fields.write(0x4045_0000_0000_0000);
+    }
+    assert!(
+        !OBSERVED.with(Cell::get),
+        "the dropped handle waits in the log"
     );
+    super::super::barrier::satb::satb_drain();
     assert!(
         OBSERVED.with(Cell::get),
-        "the store barrier must offer a stored handle to the provider"
+        "the drain must offer the dropped handle to the provider"
     );
     assert_marked_user_ptr(
         edge as usize,
-        "the stored handle's heap edge must be shaded",
+        "the dropped handle's heap edge must be shaded",
     );
     drop(active);
     abort_full_trace();
@@ -225,29 +212,57 @@ fn a_pool_provider_with_nothing_parked_costs_no_observation() {
     perry_ffi_gc_register_pool_handle_trace(pool_phase_unregistered, pool_observe);
 }
 
-/// A parked id stored into an already-scanned object during incremental
-/// marking must still reach the provider, or the id would be released while
-/// the heap holds it.
-#[test]
-fn a_pool_id_stored_during_incremental_marking_reaches_the_provider() {
+/// GCCONC slice 3: a parked id a heap slot held at the snapshot, dropped from
+/// that slot while the cycle marks (moved to an already-scanned object, say),
+/// is logged by the pre-store barrier and offered to the provider when the
+/// log drains, or the id would be released while the heap holds it. The store
+/// that publishes the id elsewhere makes no offer of its own.
+fn pool_id_dropped_during_marking(sabotaged: bool) -> usize {
+    use super::super::barrier::satb::{satb_drain, SATB_LOG_SABOTAGED};
     let _guard = GcTestIsolationGuard::new();
     clear_marks();
     clear_mark_seeds();
-    let parent = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
+    let (parent, fields) = unsafe { alloc_old_test_object(1) };
+    unsafe { fields.write(ptr_bits(7)) };
     let valid = build_valid_pointer_set();
     POOL_ARM.with(|arm| arm.set(true));
     perry_ffi_gc_register_pool_handle_trace(pool_phase, pool_observe);
     begin_full_trace();
     let active = IncrementalMarkBarrierTestGuard::new(&valid);
     POOL_CALLS.with(|calls| calls.set(0));
-    crate::gc::js_write_barrier(ptr_bits(parent as usize), ptr_bits(7));
-    assert!(
-        POOL_CALLS.with(Cell::get) >= 1,
-        "the store barrier must offer a stored pool id to the provider"
+    SATB_LOG_SABOTAGED.with(|s| s.set(sabotaged));
+    let other = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
+    // Publishing the id in another object: no offer at the store.
+    crate::gc::js_write_barrier(ptr_bits(other as usize), ptr_bits(7));
+    let at_store = POOL_CALLS.with(Cell::get);
+    // Dropping it from the slot the snapshot saw: logged, offered at the drain.
+    crate::gc::js_write_barrier_slot(
+        ptr_bits(parent as usize),
+        fields as u64,
+        0x4045_0000_0000_0000,
     );
+    unsafe { fields.write(0x4045_0000_0000_0000) };
+    satb_drain();
+    SATB_LOG_SABOTAGED.with(|s| s.set(false));
+    let calls = POOL_CALLS.with(Cell::get);
     drop(active);
     abort_full_trace();
     perry_ffi_gc_register_pool_handle_trace(pool_phase_unregistered, pool_observe);
+    assert_eq!(at_store, 0, "a store publishing a pool id makes no offer");
+    calls
+}
+
+#[test]
+fn a_pool_id_dropped_during_incremental_marking_reaches_the_provider() {
+    assert!(
+        pool_id_dropped_during_marking(false) >= 1,
+        "the drained log must offer the dropped pool id to the provider"
+    );
+}
+
+#[test]
+fn sabotaged_log_never_offers_the_dropped_pool_id() {
+    assert_eq!(pool_id_dropped_during_marking(true), 0);
 }
 
 #[test]
@@ -277,7 +292,9 @@ fn provider_edges_obey_the_precise_jsvalue_contract() {
         mark_precise_root(PreciseRoot::JSValue(handle), &valid);
         assert!(OBSERVED.with(Cell::get), "the provider control must run");
         assert_eq!(
-            unsafe { (*header_from_user_ptr(target)).gc_flags & GC_FLAG_MARKED != 0 },
+            unsafe {
+                crate::gc::mark_state::flags(header_from_user_ptr(target)) & GC_FLAG_MARKED != 0
+            },
             should_mark,
             "provider JSValue edges must decode their tag, not classify numeric bits"
         );

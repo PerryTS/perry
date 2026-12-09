@@ -329,6 +329,13 @@ pub(super) fn object_proto_methods() -> impl Iterator<Item = &'static str> {
         .map(|(key, _)| *key)
 }
 
+/// `Object.prototype` holds `name` as one of its builtin methods: an own
+/// data property whose value is a builtin function (not `__proto__`'s
+/// accessor, not `constructor`).
+pub(crate) fn object_proto_method(name: &str) -> bool {
+    find(OBJECT, name) == Some(Mem::Fn)
+}
+
 /// `Object.prototype` holds `name` as an intrinsic member.
 pub(crate) fn object_proto_has(name: &str) -> bool {
     find(OBJECT, name).is_some()
@@ -351,14 +358,6 @@ pub(super) fn wrapper_protos(fam: Family, what: Option<&str>) -> Option<&'static
         "Symbol.prototype",
         "BigInt.prototype",
     ];
-    const ANY: [&str; 6] = [
-        "String.prototype",
-        "Number.prototype",
-        "Boolean.prototype",
-        "Symbol.prototype",
-        "BigInt.prototype",
-        "Object.prototype",
-    ];
     Some(match (fam, what) {
         (Family::Str, None) | (Family::Wrapper, Some("BoxedString")) => &PRIMS[0..1],
         (Family::Num, None) | (Family::Wrapper, Some("BoxedNumber")) => &PRIMS[1..2],
@@ -366,7 +365,9 @@ pub(super) fn wrapper_protos(fam: Family, what: Option<&str>) -> Option<&'static
         (Family::Sym, None) | (Family::Wrapper, Some("BoxedSymbol")) => &PRIMS[3..4],
         (Family::BigInt, None) | (Family::Wrapper, Some("BoxedBigInt")) => &PRIMS[4..5],
         (Family::Wrapper, Some("Object(prim)")) => &PRIMS,
-        (Family::Wrapper, Some("Object()")) => &ANY,
+        // `Object()` of no value or of `undefined` / `null`
+        // (`object_ctor_result`): an ordinary object.
+        (Family::Wrapper, Some("Object()")) => &["Object.prototype"],
         _ => return None,
     })
 }
@@ -660,6 +661,14 @@ pub(crate) const SET_ITERATOR: &str = "SetIterator";
 /// `%StringIteratorPrototype%` (22.1.5.1), what `String.prototype[@@iterator]`
 /// (22.1.3.36) gives its iterator.
 pub(crate) const STRING_ITERATOR: &str = "StringIterator";
+/// `%RegExpStringIteratorPrototype%` (22.2.9.2), what
+/// `RegExp.prototype[@@matchAll]` (22.2.6.9) gives its iterator.
+pub(crate) const REGEXP_STRING_ITERATOR: &str = "RegExpStringIterator";
+/// `%AsyncFromSyncIteratorPrototype%` (27.1.6.2), the wrapper
+/// CreateAsyncFromSyncIterator (27.1.6.1) makes for a `for await` over a
+/// sync iterable (perry-runtime `async_from_sync_wrap_iterator`): `next`,
+/// `return` and `throw` settle promises of iterator results.
+pub(crate) const ASYNC_FROM_SYNC_ITERATOR: &str = "AsyncFromSyncIterator";
 
 /// The intrinsic prototype of builtin object kind `what` whose image members
 /// the runtime locks while it takes adds: `%MapIteratorPrototype%`,
@@ -676,6 +685,10 @@ pub(crate) fn image_locked_prototype(what: &str) -> Option<(&'static str, LockHo
         MAP_ITERATOR => Some(("%MapIteratorPrototype%", LockHolder::MapIterator)),
         SET_ITERATOR => Some(("%SetIteratorPrototype%", LockHolder::SetIterator)),
         STRING_ITERATOR => Some(("%StringIteratorPrototype%", LockHolder::StringIterator)),
+        REGEXP_STRING_ITERATOR => Some((
+            "%RegExpStringIteratorPrototype%",
+            LockHolder::RegExpStringIterator,
+        )),
         "RegExp" => Some(("RegExp.prototype", LockHolder::Proto(P::RegExp))),
         "Date" => Some(("Date.prototype", LockHolder::Proto(P::Date))),
         _ => None,
@@ -695,14 +708,22 @@ pub(super) fn collection_iterator(what: &str) -> &'static str {
 pub(super) fn bobj_family(what: &str) -> Family {
     match what {
         "Map" | "Set" | "WeakMap" | "WeakSet" => Family::Collection,
-        ANY_ITERATOR | ARRAY_ITERATOR | MAP_ITERATOR | SET_ITERATOR | STRING_ITERATOR => {
-            Family::Iterator
-        }
+        ANY_ITERATOR
+        | ARRAY_ITERATOR
+        | MAP_ITERATOR
+        | SET_ITERATOR
+        | STRING_ITERATOR
+        | REGEXP_STRING_ITERATOR
+        | ASYNC_FROM_SYNC_ITERATOR => Family::Iterator,
         "Promise" => Family::Promise,
         "Error" => Family::Error,
-        "IterResult" | "settledRecord" | "CjsParent" | "CjsRecord" | "require.cache" | "require.extensions" => {
-            Family::Object
-        }
+        "IterResult"
+        | "settledRecord"
+        | "unresolved namespace"
+        | "CjsParent"
+        | "CjsRecord"
+        | "require.cache"
+        | "require.extensions" => Family::Object,
         "primbox" | "arraybox" | "keys" | "json" | "descriptor" | "descriptors" | "groups"
         | "fromEntries" | "mapGroups" | "hostrecord" | "stringrecord" | "nullrecord" => Family::Box,
         "Object()" | "Object(prim)" | "BoxedNumber" | "BoxedString" | "BoxedBoolean"
@@ -892,6 +913,16 @@ pub(super) fn url_inherited(
     }
 }
 
+/// `{what}.prototype`'s realm declaration when member `name` of an object
+/// of kind `what` that owns no property (`realm_born_without_own_props`)
+/// is not one of that prototype's own, as `regexp_inherited`.
+pub(super) fn ownless_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    proto_inherited(&format!("{what}.prototype"), name)
+}
+
 /// The realm prototype `proto` when `name` is not one of its own members.
 fn proto_inherited(
     proto: &str,
@@ -1035,7 +1066,11 @@ pub(super) fn realm_fn_own_accessor(name: Option<&str>) -> bool {
 /// (`realm_fn_own_accessor` is the union of these).
 pub(super) fn realm_entry_own_accessor(identity: &str) -> Option<bool> {
     let e = realm_entry(identity)?;
-    Some(e.own.iter().any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })))
+    Some(
+        e.own
+            .iter()
+            .any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })),
+    )
 }
 
 /// The own accessors of host object `ns` the realm declares with every own
@@ -1045,7 +1080,10 @@ pub(super) fn realm_entry_own_accessor(identity: &str) -> Option<bool> {
 /// a declared builtin function (`realm_entry_own_accessor`).
 pub(super) fn realm_declared_own_accessor(ns: BuiltinNs) -> Option<bool> {
     let own = realm_declared_own(ns)?;
-    Some(own.iter().any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })))
+    Some(
+        own.iter()
+            .any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })),
+    )
 }
 
 fn returns_receiver(e: &RealmEntry) -> bool {
@@ -1355,6 +1393,7 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         BuiltinNs::Console => return host_statics(host_entry(ns).unwrap_or_default()),
         BuiltinNs::Stdout | BuiltinNs::Stderr => (NsProto::Unknown(Family::Object), Some(STDOUT)),
         BuiltinNs::Stdin => (NsProto::Unknown(Family::Object), Some(STDIN)),
+        BuiltinNs::ReadlineStdinHandle => (NsProto::Unknown(Family::Object), None),
         // `Other`, the HIR global sentinel (what a bare global name is read
         // off), is the global object: an ordinary object, not callable.
         BuiltinNs::GlobalThis | BuiltinNs::Other | BuiltinNs::Process | BuiltinNs::Module(_) => {
@@ -1466,10 +1505,28 @@ pub(crate) fn host_runtime_reads(ns: BuiltinNs, key: Option<&str>) -> bool {
     let Some(entry) = host_entry(ns) else {
         return true;
     };
-    perry_realm_table::RUNTIME_NAMESPACE_READS.iter().any(|&(m, k)| {
-        let m = m.strip_prefix("node:").unwrap_or(m);
-        m.split('.').next() == Some(entry) && (k == "*" || key.is_none_or(|key| key == k))
-    })
+    perry_realm_table::RUNTIME_NAMESPACE_READS
+        .iter()
+        .any(|&(m, k)| {
+            let m = m.strip_prefix("node:").unwrap_or(m);
+            m.split('.').next() == Some(entry) && (k == "*" || key.is_none_or(|key| key == k))
+        })
+}
+
+/// The members of node module `module`'s namespace object perry-runtime
+/// reads by name at run time (`RUNTIME_NAMESPACE_READS`, derived by the
+/// realm table from the runtime's own by-name namespace reads, never written
+/// down; `*`: a key the extraction cannot name).
+pub(crate) fn namespace_runtime_reads(module: &str) -> Vec<&'static str> {
+    let module = module.strip_prefix("node:").unwrap_or(module);
+    perry_realm_table::RUNTIME_NAMESPACE_READS
+        .iter()
+        .filter(|&&(m, _)| {
+            let m = m.strip_prefix("node:").unwrap_or(m);
+            m.split('.').next() == module.split('.').next()
+        })
+        .map(|&(_, k)| k)
+        .collect()
 }
 
 /// The global object's own properties perry-runtime reads by name at run
@@ -1490,7 +1547,125 @@ pub(super) fn global_runtime_reads(name: &str) -> bool {
 /// for a namespace object (`Math`, `JSON`, `Reflect`). Outer `None`: the
 /// namespace is not described (every name may be a member).
 pub(super) fn ns_member(ns: BuiltinNs, name: &str) -> Option<Option<Mem>> {
+    if let Some(described) = stdio_member(ns, name) {
+        return described;
+    }
     described_member(ns_statics(ns), name)
+}
+
+/// STDOUT-CHAIN switch: `PERRY_FACTS_STDOUTCHAIN=0` turns the two-layout
+/// description of `process.stdout` / `process.stderr` off (their listed
+/// own members on an undescribed chain, as before).
+pub(crate) fn stdout_chain() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_STDOUTCHAIN").as_deref() != Ok("0"))
+}
+
+/// The own members of the TTY layout of `process.stdout` / `process.stderr`
+/// (os_process_streams_build.rs `build_stream_object_with_write`, class
+/// `CLASS_ID_TTY_WRITE_STREAM`: its key list, then `columns` and `rows`,
+/// which `tty::refresh_write_stream_size` sets by name). The realm declares
+/// this layout's chain (`TTY_WRITE_PROTO`), not its birth.
+const TTY_WRITE_OWN: &[(&str, Mem)] = &[
+    ("addListener", FN),
+    ("columns", N),
+    ("emit", FN),
+    ("fd", N),
+    ("off", FN),
+    ("on", FN),
+    ("once", FN),
+    ("removeAllListeners", FN),
+    ("removeListener", FN),
+    ("rows", N),
+    ("writable", Mem::Prim(prim::BOOL)),
+    ("write", FN),
+    ("writableHighWaterMark", N),
+    ("writableLength", N),
+    ("writableNeedDrain", Mem::Prim(prim::BOOL)),
+];
+
+/// The [[Prototype]] of the TTY layout (`tty::attach_tty_constructor_prototype`:
+/// the class prototype the realm declares as `node:tty.WriteStream.prototype`,
+/// extending `node:net.Socket.prototype`).
+pub(super) const TTY_WRITE_PROTO: &str = "node:tty.WriteStream.prototype";
+
+/// What one layout of a stdio write stream holds under a key.
+#[derive(Clone, Copy)]
+pub(super) enum StdioHas {
+    /// Neither an own key nor one of its declared chain: [[Get]] gives
+    /// `undefined` (ECMA-262 10.1.8.1 OrdinaryGet).
+    Absent,
+    /// The realm's declaration of the key on the stream itself or on the
+    /// prototype of its chain that holds it.
+    Realm(&'static RealmOwn, &'static RealmEntry),
+    /// An own member of the TTY layout.
+    TtyOwn(Mem),
+    /// A [[Prototype]] the realm names but does not declare.
+    Undescribed,
+}
+
+/// The key `name` on the realm declaration `start` and its declared chain.
+fn realm_layout_find(start: &str, name: &str) -> StdioHas {
+    let Some(mut at) = realm_entry(start) else {
+        return StdioHas::Undescribed;
+    };
+    loop {
+        if let Some(p) = at.own.iter().find(|p| realm_key_is(p, name)) {
+            return StdioHas::Realm(p, at);
+        }
+        match at.proto {
+            None => return StdioHas::Absent,
+            Some(next) => match realm_entry(next) {
+                Some(e) => at = e,
+                None => return StdioHas::Undescribed,
+            },
+        }
+    }
+}
+
+/// STDOUT-CHAIN: `process.stdout` / `process.stderr` is one of the two
+/// objects `build_stream_object_with_write` makes, chosen at run time by
+/// `tty::is_tty_fd`: the realm's `process.stdout` / `process.stderr` birth
+/// (its declared own keys, `Object.prototype`), or the TTY layout
+/// (`TTY_WRITE_OWN` on `TTY_WRITE_PROTO`'s declared chain). The realm name
+/// of the plain birth and what each layout holds under `name`; `None`: not a
+/// stdio write stream, or the rule is off.
+pub(super) fn stdio_layouts(ns: BuiltinNs, name: &str) -> Option<(&'static str, [StdioHas; 2])> {
+    let entry = match ns {
+        BuiltinNs::Stdout => "process.stdout",
+        BuiltinNs::Stderr => "process.stderr",
+        _ => return None,
+    };
+    if !stdout_chain() {
+        return None;
+    }
+    let plain = realm_layout_find(entry, name);
+    let tty = match find(TTY_WRITE_OWN, name) {
+        Some(mem) => StdioHas::TtyOwn(mem),
+        None => realm_layout_find(TTY_WRITE_PROTO, name),
+    };
+    Some((entry, [plain, tty]))
+}
+
+/// `ns_member` of a stdio write stream (`stdio_layouts`): absent from both
+/// layouts reads `undefined`; an own member of both of one kind, or one
+/// declaration both chains reach (`Object.prototype`'s), is that member. A
+/// key the layouts hold apart is no one member (`loads::ns_load` reads each
+/// layout's value).
+fn stdio_member(ns: BuiltinNs, name: &str) -> Option<Option<Option<Mem>>> {
+    let (entry, [plain, tty]) = stdio_layouts(ns, name)?;
+    Some(match (plain, tty) {
+        (StdioHas::Absent, StdioHas::Absent) => Some(None),
+        (StdioHas::Realm(p, holder), StdioHas::TtyOwn(mem))
+            if holder.name == entry && realm_mem(p) == Some(mem) =>
+        {
+            Some(Some(mem))
+        }
+        (StdioHas::Realm(p, _), StdioHas::Realm(q, _)) if std::ptr::eq(p, q) => {
+            realm_mem(p).map(Some)
+        }
+        _ => None,
+    })
 }
 
 /// Does the realm declare `name` on namespace `ns` (MATHB1)?
@@ -1516,6 +1691,12 @@ pub(super) fn ns_own_member(ns: BuiltinNs, name: &str) -> bool {
         .is_some()
 }
 
+/// The own keys of namespace `ns` when its statics are described, spelled
+/// as atoms are (`@@__perry_wk_species`); `None`: undescribed.
+pub(super) fn ns_own_keys(ns: BuiltinNs) -> Option<Vec<String>> {
+    ns_statics(ns).members.map(Own::keys)
+}
+
 fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
     let own = description.members?;
     if let Some(mem) = own.find(name) {
@@ -1526,6 +1707,30 @@ fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
         NsProto::Object => Some(member(Family::Object, name)),
         NsProto::Constructor(parent) => described_member(ns_statics(parent), name),
         NsProto::Unknown(_) => None,
+    }
+}
+
+/// Does constructor namespace `ns` reach `%Function.prototype%` without
+/// listing `name`: neither its own described statics nor those of a parent
+/// constructor on its chain (`NsProto::Constructor`: `TypeError`, then
+/// `Error`) hold it? A host or undescribed namespace, or a chain that ends
+/// elsewhere: false.
+pub(super) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
+    let mut at = ns;
+    loop {
+        if is_host(at) {
+            return false;
+        }
+        let d = ns_statics(at);
+        match d.members {
+            Some(own) if own.find(name).is_none() => {}
+            _ => return false,
+        }
+        match d.prototype {
+            NsProto::Function => return true,
+            NsProto::Constructor(parent) => at = parent,
+            NsProto::Object | NsProto::Unknown(_) => return false,
+        }
     }
 }
 
@@ -1908,4 +2113,33 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
     ] {
         assert!(realm_born(what).is_none(), "{what}");
     }
+}
+
+/// RTOBJ25 S3: does perry-runtime read no member of the realm-born object
+/// `name` on its own? Derived by the realm table from the runtime's holds of
+/// that object (`RUNTIME_UNREAD_BIRTHS`, perry-runtime-manifest
+/// `realm_birth_holds`: its birth's slots and results, walked to every place
+/// they go), never written down. A birth the walk lists may also be the
+/// `prototype` static of a container `X` (`X.prototype`): the runtime reads
+/// that static on its own only where this model says a realm static is read
+/// (`realm_read_statics` of a namespace `X`; no static of a native function
+/// that is not one, the store rule of `Model::store` for builtin functions).
+pub(crate) fn runtime_unread_birth(name: &str) -> bool {
+    let Some(&(_, containers)) = perry_realm_table::RUNTIME_UNREAD_BIRTHS
+        .iter()
+        .find(|(n, _)| *n == name)
+    else {
+        return false;
+    };
+    containers.iter().all(|c| {
+        let Some(x) = c.strip_suffix(".prototype") else {
+            return false;
+        };
+        match super::ns_by_name(x) {
+            Some(ns) => {
+                ns_statics(ns).members.is_some() && !realm_read_statics(ns).contains(&"prototype")
+            }
+            None => true,
+        }
+    })
 }

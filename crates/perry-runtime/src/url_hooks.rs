@@ -255,6 +255,11 @@ pub extern "C" fn url_parse_with_base(
 }
 
 static JS_URL_PATH_TO_FILE_URL: Hook<extern "C" fn(f64, f64) -> f64> = Hook::empty();
+// `url.pathToFileURL(path, options)` (dispatch ("url", "pathToFileURL") and ("bun", "pathToFileURL")):
+// url/node_compat.rs js_url_path_to_file_url: a path that is no string throws; the `windows` option is read by
+// [[Get]] and tested by ToBoolean; the result is a new URL object (`href::new_url_object`), the object
+// `new URL(href)` makes.
+crate::realm_decl! { "node:url.pathToFileURL", effects = { reads(field(arg(1), windows)); returns(fresh(URL.prototype)) } }
 #[inline]
 pub extern "C" fn url_path_to_file_url(path_f64: f64, options_f64: f64) -> f64 {
     JS_URL_PATH_TO_FILE_URL.get().map_or_else(

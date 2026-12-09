@@ -132,6 +132,12 @@ pub struct PerryLayoutImageV1 {
 // The program table is immutable program data every agent reads.
 unsafe impl Send for PerryLayoutImageV1 {}
 unsafe impl Sync for PerryLayoutImageV1 {}
+/// The runtime's exported [`PerryProgramTableV1::EMPTY`]: the program table an
+/// image without static identities names (an image compiled with dynamic
+/// layouts emits no seed unit, so several of them link into one executable
+/// next to the image that owns the program rows).
+pub const EMPTY_PROGRAM_TABLE_SYMBOL: &str = "perry_empty_program_table";
+
 impl PerryLayoutImageV1 {
     pub const RUNTIME: Self = Self {
         abi_version: LAYOUT_WORD_ABI_VERSION,
@@ -466,9 +472,40 @@ pub const fn intrinsic_function_layout_word(index: u32) -> u32 {
     }
 }
 
+/// Inline slots shared by the realm's prototype declarations and named reads.
+pub const OBJECT_PROTO_HAS_OWN_SLOT: u32 = 3;
+pub const FUNCTION_PROTO_APPLY_SLOT: u32 = 5;
+pub const FUNCTION_PROTO_BIND_SLOT: u32 = 6;
+pub const FUNCTION_PROTO_CALL_SLOT: u32 = 7;
+
+/// The inline slot of `prototype` in every builtin constructor's own-property
+/// bag: `length`, `name`, then `prototype` (ECMA-262 lists them in that
+/// order, and so does every engine's `Object.getOwnPropertyNames(C)`), then
+/// the constructor's statics.
+pub const CONSTRUCTOR_BAG_PROTOTYPE_SLOT: u32 = 2;
+
+/// The declared slot of `key` in the realm's builtin constructors' own
+/// bags: the bag-side counterpart of [`realm_own_member_slot`].
+pub fn realm_constructor_member_slot(key: &str) -> Option<u32> {
+    match key {
+        "prototype" => Some(CONSTRUCTOR_BAG_PROTOTYPE_SLOT),
+        _ => None,
+    }
+}
+
+pub fn realm_own_member_slot(key: &str) -> Option<u32> {
+    match key {
+        "hasOwnProperty" => Some(OBJECT_PROTO_HAS_OWN_SLOT),
+        "apply" => Some(FUNCTION_PROTO_APPLY_SLOT),
+        "bind" => Some(FUNCTION_PROTO_BIND_SLOT),
+        "call" => Some(FUNCTION_PROTO_CALL_SLOT),
+        _ => None,
+    }
+}
+
 /// Rows of [`NATIVE_LAYOUT_DESCRIPTORS`] that no runtime layout declares:
 /// kept so that no other runtime word moves (DESIGN §3.2 item 3).
-pub const NATIVE_LAYOUT_RESERVED: &[&str] = &["CJS_MODULE_RECORD"];
+pub const NATIVE_LAYOUT_RESERVED: &[&str] = &["CJS_MODULE_RECORD", "RECORD_F28_0", "RECORD_F3_0"];
 
 /// Union of native descriptor names across target/cfg variants, sorted.
 /// Rows 0..9 are intrinsic functions; rows 9 and 10 are weak collections.
@@ -488,6 +525,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "EVENT_EMITTER_PROTOTYPE",
     "FUNCTION_PROTOTYPE",
     "GLOBAL_OBJECT",
+    "HTTP_SERVER",
     "IMMEDIATE",
     "INCOMING_MESSAGE",
     "INCOMING_MESSAGE_PROTOTYPE",
@@ -753,7 +791,7 @@ mod tests {
     #[test]
     fn catalog_is_sorted_and_image_is_bounded() {
         assert!(NATIVE_LAYOUT_DESCRIPTORS.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(NATIVE_LAYOUT_ROWS, 136);
+        assert_eq!(NATIVE_LAYOUT_ROWS, 137);
         assert!(unsafe { PerryLayoutImageV1::RUNTIME.valid() });
         for (i, name) in NATIVE_LAYOUT_DESCRIPTORS.iter().enumerate() {
             assert_eq!(

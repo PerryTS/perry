@@ -236,7 +236,8 @@ pub(crate) unsafe fn read_stub_lookup_or_absent(
     }
     let terminal = word as u32;
     if terminal != 0 {
-        let proto = crate::array::object_prototype_addr_if_resolved();
+        // The receiver's own default: its creation realm's (one realm off-host).
+        let proto = crate::object::prototype_chain::realm_default_prototype_addr(obj as usize);
         if proto == 0
             || crate::object::shapes::object_shape_stamp(proto as *const ObjectHeader)
                 != LayoutWord(terminal)

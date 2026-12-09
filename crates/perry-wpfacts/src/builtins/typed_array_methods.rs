@@ -6,7 +6,14 @@ use super::*;
 
 fn load(m: &mut Model, recv: NodeId, key: Key) -> NodeId {
     let dst = m.node_l("typed-read");
-    m.cons(recv, Cons::Load { key, dst });
+    m.cons(
+        recv,
+        Cons::Load {
+            key,
+            dst,
+            region: m.thrown,
+        },
+    );
     dst
 }
 
@@ -43,6 +50,7 @@ fn species(m: &mut Model, t: Tok, call: CallId, args: Vec<NodeId>) {
     let made = m.solver_call(
         call,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,
@@ -276,6 +284,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 0,
                 elem,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Node(elem),
@@ -308,6 +317,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 0,
                 recv,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Node(recv),

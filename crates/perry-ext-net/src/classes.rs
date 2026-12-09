@@ -854,11 +854,7 @@ pub extern "C" fn js_net_socket_address_to_json(handle: i64) -> f64 {
         .bits(),
     ));
 
-    let object = scope.root_addr(unsafe {
-        perry_ffi::runtime_layouts::alloc_runtime_record(
-            perry_ffi::runtime_layouts::RECORD_F20_0::desc(),
-        )
-    } as i64);
+    let object = scope.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0::alloc_record() as i64);
     for (i, value) in [
         address.get(),
         state.port as f64,

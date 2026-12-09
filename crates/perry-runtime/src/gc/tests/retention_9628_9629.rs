@@ -114,7 +114,7 @@ fn a_full_trace_marks_nothing_from_the_remembered_set() {
             POINTER_TAG | young as u64,
         );
         assert_eq!(
-            remembered_dirty_page_count(),
+            remembered_coverage_page_count(),
             1,
             "fixture premise: the old->young store must be logged, or this test \
              asserts nothing about the marking it is here to measure"
@@ -136,9 +136,10 @@ fn a_full_trace_marks_nothing_from_the_remembered_set() {
         // The snapshot must still have been taken — that call is what lazily
         // arms the write barrier and reconstructs the log; skipping it would
         // lose old->young stores, which fails in the far worse direction.
-        assert_eq!(
-            remembered["dirty_pages_before"].as_u64(),
-            Some(1),
+        // B1: `dirty_pages_before` counts owner pages only (the fixture's old
+        // slot is a recorded bit), so presence, not the count, proves the run.
+        assert!(
+            remembered["dirty_pages_before"].as_u64().is_some(),
             "the remembered-set snapshot must still run (it arms the barrier)"
         );
     })

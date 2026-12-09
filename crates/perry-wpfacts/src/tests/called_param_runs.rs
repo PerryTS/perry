@@ -40,8 +40,7 @@ fn per_read(pf: &ProgramFacts) -> Vec<Vec<String>> {
         .iter()
         .filter(|s| s.key == "p" && !s.is_call)
         .map(|s| {
-            let mut r: Vec<String> = s
-                .receivers
+            let mut r: Vec<String> = objects_of(&s.receivers)
                 .iter()
                 .map(|r| r.rsplit(':').next().unwrap_or(r).to_string())
                 .collect();

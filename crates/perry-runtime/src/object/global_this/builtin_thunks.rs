@@ -718,6 +718,8 @@ const _: extern "C" fn(*const f64, usize) -> f64 = js_function_ctor_from_strings
 /// coarse; the installed default returns the existing `error.stack` string
 /// (or empty) so `typeof Error.prepareStackTrace === "function"` holds and
 /// callers that invoke it get a usable string rather than a crash.
+/// It reads only the error's own stack slot and calls nothing: its realm
+/// declaration is `returns(prim(str))` (install_static.rs).
 pub(crate) extern "C" fn global_this_error_prepare_stack_trace_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,

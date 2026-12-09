@@ -70,10 +70,22 @@ fn strings_mixed_values_symbols_and_annotations_do_not_prove_a_number_key() {
         "process.argv[2]",
         "String(process.argv[2])",
         "(process.argv.length > 2 ? 'z' : 0) + 1",
-        "(process.argv.length > 2 ? Symbol() : +process.argv[2])",
     ] {
         check(&program(key, "mutate", "'z1'"), false);
     }
+    // A Symbol or a Number key: neither spells the name `z1` (ToPropertyKey,
+    // ECMA-262 7.1.19), so the store is a Symbol store plus a Number store,
+    // kind by kind, never every name (node: `q.x` is 1 for no argument, `5`,
+    // `1.5`, `z1`, `NaN`). It was refused only when both kinds arrived in one
+    // delta, which depended on the worklist order (ORDERFIX3).
+    check(
+        &program(
+            "(process.argv.length > 2 ? Symbol() : +process.argv[2])",
+            "mutate",
+            "'z1'",
+        ),
+        true,
+    );
     check(
         "function mutate(z: any) { Object.defineProperty(z, 'x', { get() { return 2; } }); }
         const j: number = process.argv[2] as any;

@@ -96,8 +96,8 @@ fn perex_lifecycle_reclaims_evicted_programs_when_their_only_receivers_die() {
         old
     );
     for (header, program) in dead_addresses {
-        assert!(!build_valid_pointer_set().contains(&header));
-        assert!(!build_valid_pointer_set().contains(&program));
+        assert!(!heap_objects().contains(&header));
+        assert!(!heap_objects().contains(&program));
     }
     assert!(matches(&survivor, "pre77"));
     assert!(!matches(&survivor, "nope77"));
@@ -352,8 +352,8 @@ fn regexp_literal_site_is_the_only_root_and_rewrites_after_moving_gc() {
     );
     let moved = unsafe { (*site & crate::value::POINTER_MASK) as usize };
     assert_ne!(old, moved, "site root must be rewritten");
-    assert!(!build_valid_pointer_set().contains(&old));
-    assert!(build_valid_pointer_set().contains(&moved));
+    assert!(!heap_objects().contains(&old));
+    assert!(heap_objects().contains(&moved));
     let scope = RuntimeHandleScope::new();
     // Hit must not parse flags or probe the compile cache; null operands are
     // deliberately unusable as source input. The site has all matcher data.

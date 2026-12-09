@@ -61,6 +61,7 @@ fn ir_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -299,7 +300,8 @@ fn element_shape_module(body: Vec<Stmt>, extends_name: Option<&str>) -> Module {
     let mut m = Module::new("element_shape_loop.ts");
     m.classes = vec![node_class(extends_name)];
     m.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: ARRAY_ID,
             name: "keep".to_string(),
@@ -307,7 +309,8 @@ fn element_shape_module(body: Vec<Stmt>, extends_name: Option<&str>) -> Module {
             mutable: false,
             init: Some(Expr::Array(Vec::new(), None)),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: SUM_ID,
             name: "sum".to_string(),
@@ -316,7 +319,8 @@ fn element_shape_module(body: Vec<Stmt>, extends_name: Option<&str>) -> Module {
             init: Some(Expr::Number(0.0)),
         },
         Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: COUNTER_ID,
                 name: "j".to_string(),
@@ -764,7 +768,8 @@ fn a_program_with_no_qualifying_loop_pays_nothing() {
     let mut m = Module::new("element_shape_none.ts");
     m.classes = vec![node_class(None)];
     m.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: SUM_ID,
             name: "sum".to_string(),
@@ -773,7 +778,8 @@ fn a_program_with_no_qualifying_loop_pays_nothing() {
             init: Some(Expr::Number(0.0)),
         },
         Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: COUNTER_ID,
                 name: "j".to_string(),
@@ -1229,7 +1235,8 @@ fn element_shape_versioned_loop_declines_a_foreign_arrays_length_bound() {
     );
     m.init.insert(
         0,
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: OTHER_ARRAY_ID,
             name: "other".to_string(),
@@ -1423,7 +1430,8 @@ const BINDING_ID: u32 = 9;
 
 /// `const r = keep[j];` (or `let r = ...` when `mutable`).
 fn binding_stmt(mutable: bool) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: BINDING_ID,
         name: "r".to_string(),
@@ -1592,7 +1600,8 @@ fn element_binding_declines_a_second_array() {
     const OTHER_ID: u32 = 11;
     let mut m = element_shape_module(
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: BINDING_ID,
                 name: "r".to_string(),
@@ -1610,7 +1619,8 @@ fn element_binding_declines_a_second_array() {
     );
     m.init.insert(
         1,
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: OTHER_ID,
             name: "other".to_string(),
@@ -1664,7 +1674,8 @@ fn an_element_binding_indexed_by_a_non_counter_declines() {
     // argument covers only `arr[counter]`.
     let ir = emit(&element_shape_module(
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: BINDING_ID,
                 name: "r".to_string(),
@@ -1716,7 +1727,8 @@ fn element_binding_form_through_a_parameter_gets_the_clone() {
         }],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: F_SUM_ID,
                 name: "sum".to_string(),
@@ -1725,7 +1737,8 @@ fn element_binding_form_through_a_parameter_gets_the_clone() {
                 init: Some(Expr::Number(0.0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: F_COUNTER_ID,
                     name: "j".to_string(),
@@ -1750,7 +1763,8 @@ fn element_binding_form_through_a_parameter_gets_the_clone() {
                     prefix: false,
                 }),
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: F_BINDING_ID,
                         name: "r".to_string(),

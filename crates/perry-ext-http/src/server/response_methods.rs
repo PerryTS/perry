@@ -101,7 +101,7 @@ extern "C" fn add_header_line_body(
     unsafe { super::request::js_node_http_im_add_header_line(0, field, value, dest) };
     f64::from_bits(TAG_UNDEFINED)
 }
-#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static ADD_HEADER_LINE = crate::server::response_methods::add_header_line_body, 3; with_declared(3)); realm { "node:http.IncomingMessage.prototype._addHeaderLine", capture = property_key, constructible = true; } }
+#[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static ADD_HEADER_LINE = crate::server::response_methods::add_header_line_body, 3; with_declared(3)); realm { "node:http.IncomingMessage.prototype._addHeaderLine", capture = property_key, constructible = true, effects = { stores(arg(1) | prim(str) | fresh(Array.prototype, elems = [arg(1)]) -> strkey(arg(2))); stores(arg(1) -> elems(strkey(arg(2)))); returns(prim(undefined)) }; } }
 
 pub(super) fn info(name: &str) -> f64 {
     let info = match name {

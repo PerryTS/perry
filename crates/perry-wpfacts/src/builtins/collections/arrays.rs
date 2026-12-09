@@ -71,7 +71,9 @@ fn non_array_this(m: &mut Model, t: Tok, name: &str, call: CallId) {
     let recv = match m.array_like_this.get(&(t, a)) {
         Some(&r) => r,
         None => {
-            let r = array_like_model(m, t, name);
+            // Made once per (receiver, method), whatever the call: its
+            // nodes are this receiver's (NATIVE-RUN), not the call's.
+            let r = m.per_token_nodes(|m| array_like_model(m, t, name));
             m.array_like_this.insert((t, a), r);
             r
         }
@@ -93,6 +95,7 @@ fn non_array_this(m: &mut Model, t: Tok, name: &str, call: CallId) {
                     Cons::Load {
                         key: Key::Named(ja),
                         dst: f,
+                        region: m.thrown,
                     },
                 );
                 m.tostring_join_calls.insert(jc);
@@ -128,6 +131,7 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
         Cons::Load {
             key: length,
             dst: len,
+            region: m.thrown,
         },
     );
     to_prim(m, len, "array-like length (ToLength)");
@@ -150,13 +154,25 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
         "pop" | "shift" | "splice" | "unshift" | "reverse" | "copyWithin" | "sort"
     ) {
         let reason = m.reason("E7 delete of an index by an Array.prototype method");
-        m.cons(
-            recv,
-            Cons::Hard {
-                kind: Hard::E7Delete,
-                reason,
-            },
-        );
+        // CASCADE F2: ECMA-262 23.1.3.* (pop, shift, splice, unshift,
+        // reverse, copyWithin, sort) delete `this`'s properties only through
+        // DeletePropertyOrThrow(O, ! ToString(𝔽(k))): index keys, the numeric
+        // range. On an object of the realm (a builtin namespace, function or
+        // prototype) that is a delete of the numeric range (`#num`) and of no
+        // named member, recorded as the element store beside it records its
+        // write (`store_into`). A program object keeps the E7 mark (its
+        // layout and hole facts).
+        if realm_object_token(m, t) {
+            index_delete_on_realm_object(m, t, name);
+        } else {
+            m.cons(
+                recv,
+                Cons::Hard {
+                    kind: Hard::E7Delete,
+                    reason,
+                },
+            );
+        }
         // DeletePropertyOrThrow(O, ToString(index)): an index String.
         let idx = m.node_l("array-method-delete-key");
         m.add_prim(idx, prim::STR);
@@ -165,9 +181,55 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
     if name == "concat" {
         let k = Key::Named(m.atom(&format!("{WK_PREFIX}isConcatSpreadable")));
         let v = m.node_l("array-like-spreadable");
-        m.cons(recv, Cons::Load { key: k, dst: v });
+        m.cons(
+            recv,
+            Cons::Load {
+                key: k,
+                dst: v,
+                region: m.thrown,
+            },
+        );
     }
     recv
+}
+
+/// An object of the realm whose member writes are recorded per key
+/// ([`note_native_write`]): `Object.prototype`, a builtin prototype or a
+/// builtin namespace object, whole program (in unit mode they are shared
+/// objects whose writes other units replay).
+fn realm_object_token(m: &Model, t: Tok) -> bool {
+    t != TOP
+        && !m.unit_mode
+        && matches!(
+            m.toks[t as usize],
+            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
+        )
+}
+
+/// CASCADE F2: Array.prototype `name` deletes index keys of `t`, an object
+/// of the realm (`realm_object_token`): ECMA-262 23.1.3.*
+/// DeletePropertyOrThrow(O, ! ToString(𝔽(k))) -> 10.1.10 OrdinaryDelete of
+/// an index key. What the E7 delete under every key (`mark_hard`) does,
+/// scoped to the numeric range (`#num`): any own index may go (holes, the
+/// length and the enumeration widen, the index slots merge), a lookup that
+/// passes `t` under an index may find it missing (`WriteValue::Absent`),
+/// and a chain through a builtin prototype reshapes under the index key
+/// only. No named member of `t` is written. (`length` is the named store
+/// beside it.)
+fn index_delete_on_realm_object(m: &mut Model, t: Tok, name: &str) {
+    let num = m.atom(crate::model::NUM_KEY);
+    let what = format!("E7 delete of an index by Array.prototype.{name}");
+    m.enum_lose(t);
+    m.arr_len_top(t);
+    m.map_open(t);
+    m.index_slots_merge(t);
+    m.mark_hole(t);
+    m.virt_revoke(t, Some(num));
+    if matches!(m.toks[t as usize], TokKind::NativeProto(..)) {
+        m.reshape(Some(num));
+    }
+    m.note_fnproto_write(t, Some(Key::Named(num)), "E7");
+    note_native_data_write(m, t, Some(Key::Named(num)), &what, WriteValue::Absent);
 }
 
 pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str>, call: CallId) {
@@ -291,8 +353,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
     // [[Get]] and [[Set]] (ECMA-262 23.1.3), hand-modeled or declared: the
     // program's accessors under those keys run.
     m.native_index_access(t, elems);
-    let num = m.node_l("num");
-    m.add_prim(num, prim::NUM);
+    let num = m.prim_src(prim::NUM, "num");
     let recv = m.node_l("arr-recv");
     m.add_tok(recv, t);
     if crate::rest_elems::fused_fill(m, call) {
@@ -364,7 +425,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
             }
             let key = m.elem_key();
             for &s in &c.spread {
-                m.cons(s, Cons::Load { key, dst: put });
+                m.cons(
+                    s,
+                    Cons::Load {
+                        key,
+                        dst: put,
+                        region: m.thrown,
+                    },
+                );
             }
             ret_prim(m, call, prim::NUM);
         }
@@ -423,6 +491,17 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     m.edge(source_holes, out_elems);
                 }
             }
+            // Rule COPY-LEN: `slice()` copies every index below the
+            // receiver's length (`count` = `len`), so the copy is born
+            // with that length.
+            if name == Some("slice")
+                && dense
+                && c.args.is_empty()
+                && c.spread.is_empty()
+                && c.ordered_spreads.is_empty()
+            {
+                m.arr_copy_len(out, t);
+            }
             if matches!(name, Some("slice" | "concat" | "flat")) {
                 species_from(m, out, t, call, None);
             }
@@ -441,7 +520,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     // An array operand gives its elements (`Get(E, ToString(k))`),
                     // never a method an any-key read could name.
                     let key = m.elem_key();
-                    m.cons(a, Cons::Load { key, dst: ofa });
+                    m.cons(
+                        a,
+                        Cons::Load {
+                            key,
+                            dst: ofa,
+                            region: m.thrown,
+                        },
+                    );
                 }
             }
             if name == Some("flat") {
@@ -449,7 +535,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                 // IsArray gives `Get(element, ToString(k))` for its indices,
                 // never a member of its chain; another element is itself.
                 let key = m.elem_key();
-                m.cons(elems, Cons::Load { key, dst: ofa });
+                m.cons(
+                    elems,
+                    Cons::Load {
+                        key,
+                        dst: ofa,
+                        region: m.thrown,
+                    },
+                );
             }
             ret_tok(m, call, out);
         }
@@ -492,7 +585,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     // FlattenIntoArray at depth 1 (23.1.3.12 step 3): the
                     // indices of a returned array, as for `flat`.
                     let key = m.elem_key();
-                    m.cons(r, Cons::Load { key, dst: ofa });
+                    m.cons(
+                        r,
+                        Cons::Load {
+                            key,
+                            dst: ofa,
+                            region: m.thrown,
+                        },
+                    );
                     ret_tok(m, call, out);
                 }
                 Some("findLast") => {

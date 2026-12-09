@@ -37,8 +37,8 @@ mod define_field;
 pub(crate) mod methods;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 use crate::string::StringHeader;
-pub(crate) use define_field::family_define_field;
 use define_field::family_define_own;
+pub(crate) use define_field::{family_define_field, DefinedFill};
 
 /// Bit 30 of the layout word: THE shadow bit (object model §3.6, §6a). One
 /// bit, one meaning, one stamping rule, shared by step 3 and step 4.
@@ -640,7 +640,6 @@ mod atoms;
     all(test, target_os = "windows")
 ))]
 use atoms::atom_bounds;
-#[cfg(test)]
 pub(crate) use atoms::image_atoms;
 pub use atoms::StaticAtom;
 pub(crate) use atoms::{atom_bytes, coloured_atoms, seed_static_atoms, shadow_name_descriptor};
@@ -650,8 +649,9 @@ mod lazy_image;
 #[path = "layout_desc/registration.rs"]
 mod registration;
 use registration::binding_symbol_keys;
-use registration::declared_kind;
 pub(crate) use registration::layout_word_for_birth;
+pub(crate) use registration::layout_word_if_installed;
+pub(crate) use registration::runtime_layout_installed;
 
 /// Runtime layouts this agent installed (test builds).
 #[cfg(test)]
@@ -762,11 +762,14 @@ unsafe fn alloc_layout_object_offering(
 }
 
 /// An arguments object (kinds 13/14) on `desc`: the layout's three named
-/// slots and the elements after them, `physical_slots` in all, every slot the
-/// hole, in one allocation. Can collect.
+/// slots and the elements after them, `physical_slots` in all, in one
+/// allocation. The slots are NOT initialized: the caller writes every one of
+/// them before its next collection point (the birth writes `length`,
+/// `callee`, @@iterator and each element exactly once). Can collect.
 ///
 /// # Safety
-/// `desc` is `runtime_layouts::ARGUMENTS` or `ARGUMENTS_STRICT`.
+/// `desc` is `runtime_layouts::ARGUMENTS` or `ARGUMENTS_STRICT`; the caller
+/// writes all `physical_slots` slots before anything can allocate.
 pub(crate) unsafe fn alloc_arguments_layout(
     desc: *const PerryLayoutDesc,
     physical_slots: usize,
@@ -775,20 +778,17 @@ pub(crate) unsafe fn alloc_arguments_layout(
         eprintln!("Perry internal error: arguments layout is not registered");
         std::process::abort();
     };
-    alloc_layout_object_sized(&*desc, LayoutWord(id), physical_slots)
-}
-
-/// Does `obj` still carry the exact birth layout of `desc`, with no overflow
-/// (no key added, deleted or redefined since birth)?
-///
-/// # Safety
-/// `obj` is a live object.
-pub(crate) unsafe fn is_unchanged_birth_layout(
-    obj: *const ObjectHeader,
-    desc: *const PerryLayoutDesc,
-) -> bool {
-    layout_word_for_birth(desc).is_some_and(|id| (*obj).shape_word() == id)
-        && !super::overflow::has_overflow(obj)
+    let size = super::header::meta_form_alloc_bytes(physical_slots);
+    let obj =
+        crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT).cast::<ObjectHeader>();
+    // No hole fill (`slots` 0): the caller initializes every slot.
+    finish_layout_object(
+        obj,
+        &*desc,
+        LayoutWord(id),
+        super::header::meta_form_alloc_bytes(0) as u32,
+        0,
+    )
 }
 
 /// Function births alone retain the ordinary inline floor. Keep their
@@ -878,27 +878,53 @@ unsafe fn finish_layout_object(
 /// `obj` is a freshly allocated, unpublished `GC_TYPE_OBJECT` born on `d`.
 unsafe fn mark_layout_object_facts(obj: *mut ObjectHeader, d: &PerryLayoutDesc) {
     let gc = crate::gc::header_from_trusted_user_ptr(obj.cast()).cast_mut();
-    match declared_kind(d.kind) {
-        Some(super::shapes::ShapeObjectKind::OrdinaryUnmarked) => {}
-        Some(super::shapes::ShapeObjectKind::CallableOrdinary) => {
-            (*gc)._reserved |= crate::gc::GC_OBJECT_CALLABLE;
-        }
-        _ => {
-            super::shapes::store_kind::premark_plain_ordinary(obj);
-            if d.kind == super::shapes::ShapeObjectKind::Class.code() as u8 {
-                (*gc)._reserved |= crate::gc::GC_OBJECT_CALLABLE;
-            }
-        }
+    (*gc)._reserved |= layout_birth_facts(d);
+}
+
+/// The `GcHeader._reserved` facts a birth on `d` carries, a function of the
+/// descriptor alone: the plain-ordinary premark (or the callable bit) by
+/// kind, the descriptor bit when a declared key is not a default data
+/// property or the layout has integrity, and the integrity bits.
+///
+/// # Safety
+/// `d.keys` holds `d.key_count` keys.
+pub(crate) unsafe fn layout_birth_facts(d: &PerryLayoutDesc) -> u16 {
+    let declared_descriptor = d.key_count != 0
+        && std::slice::from_raw_parts(d.keys, d.key_count as usize)
+            .iter()
+            .any(|key| layout_key_declares_descriptor(key.attrs));
+    layout_birth_facts_of(d.kind, d.integrity, declared_descriptor)
+}
+
+/// [`layout_birth_facts`] from the declaration's parts: the kind code, the
+/// integrity bits and whether a declared key is no default data property.
+/// A `const fn`, so a runtime layout's facts are a constant of its
+/// declaration (`runtime_layout!`'s `BIRTH_FACTS`), from this one rule.
+pub(crate) const fn layout_birth_facts_of(
+    kind: u8,
+    integrity: u8,
+    declared_descriptor: bool,
+) -> u16 {
+    use super::shapes::ShapeObjectKind::{CallableOrdinary, Class, OrdinaryUnmarked};
+    let mut facts = if kind as u64 == OrdinaryUnmarked.code() {
+        0
+    } else if kind as u64 == CallableOrdinary.code() {
+        crate::gc::GC_OBJECT_CALLABLE
+    } else if kind as u64 == Class.code() {
+        crate::gc::OBJ_FLAG_PLAIN_ORDINARY | crate::gc::GC_OBJECT_CALLABLE
+    } else {
+        crate::gc::OBJ_FLAG_PLAIN_ORDINARY
+    };
+    if integrity != 0 || declared_descriptor {
+        facts |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
     }
-    if d.integrity != 0
-        || (d.key_count != 0
-            && std::slice::from_raw_parts(d.keys, d.key_count as usize)
-                .iter()
-                .any(|key| key.attrs & LAYOUT_KEY_LATE == 0 && key.attrs != 0))
-    {
-        (*gc)._reserved |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
-    }
-    (*gc)._reserved |= d.integrity as u16;
+    facts | integrity as u16
+}
+
+/// Does a declared key with attributes `attrs` make its layout carry
+/// descriptors (not a default data property, and not a late key)?
+pub(crate) const fn layout_key_declares_descriptor(attrs: u8) -> bool {
+    attrs & LAYOUT_KEY_LATE == 0 && attrs != 0
 }
 
 /// An object of `new F` born on instance layout `d`'s keys, every slot the
@@ -1645,6 +1671,9 @@ pub(crate) unsafe fn adopt_family_layout(obj: *mut ObjectHeader) -> *mut ObjectH
                 super::MetaReason::AdoptFamilyLayout,
             )
         });
+        crate::gc::satb_pre_store(
+            std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64
+        );
         (*meta).private_evaluation_brand = brand.get_nanbox_u64();
         crate::gc::runtime_write_barrier_slot(
             meta as usize,
@@ -1771,16 +1800,16 @@ pub(crate) fn is_family_layout_word(word: u32) -> bool {
 // key, and a birth writes none: a key is absent while its slot holds the
 // hole and present, at its key position, once written (`key_view`).
 //
-// A family object keeps its layout word for life. Writing a key is an add
+// Writing an absent key to a family object is an add
 // ([`family_store`] at the runtime's store entries; a constructor's stores
 // on a clean chain are plain slot stores in codegen):
 //
 // * In order (no key after it in the list is present yet: a constructor
 //   stores its keys in key order), the write fills the slot in place: the
 //   enumeration order is the key sequence.
-// * Out of order, the object's overflow (§3.4) is installed first. It is the
-//   presence and order authority from then on: the hole slots are its
-//   tombstones, and the write appends the key with a reference to its slot.
+// * Out of order, an eligible plain fill moves to a sibling shape whose
+//   last key names the filled slot. Otherwise the overflow (§3.4) orders
+//   the add and holds a reference to the slot.
 // * A write that is not a plain add (a non-extensible object, a prototype
 //   chain that may intercept it) is the ordinary `[[Set]]`'s: it sees the
 //   unwritten key as absent, and its CreateDataProperty step, when it gets
@@ -1914,7 +1943,7 @@ pub(crate) use store::family_own_key_hashed;
 pub(crate) use store::family_store;
 pub(crate) use store::family_store_str;
 pub(crate) use store::family_store_value;
-pub(crate) use store::later_late_key_present;
+pub(crate) use store::fill_out_of_order;
 
 /// `[[DefineOwnProperty]]` of `key` (a property key) on `receiver`, before the
 /// definition runs: when the key is a layout's optional key whose slot holds
@@ -1922,27 +1951,27 @@ pub(crate) use store::later_late_key_present;
 /// tombstone the hole then is. The definition meets an absent key and adds
 /// it, in definition order, with exactly the descriptor's attributes. A
 /// data definition whose attributes are exactly the ones the layout carries
-/// the key with fills the slot in place instead
+/// the key with fills the slot, moving the key last if necessary
 /// (`define_field::family_define_own`): `true`, the definition is done. May
 /// allocate: the caller holds its operands in handles.
 ///
 /// # Safety
 /// `receiver` is a live value.
 pub(crate) unsafe fn prepare_hole_define(
-    receiver: u64,
+    receiver: &crate::gc::RuntimeHandle<'_>,
     key: u64,
     descriptor: &super::object_ops::DescView<'_>,
 ) -> bool {
-    if receiver & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+    if receiver.get_nanbox_u64() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
         return false;
     }
-    let obj = (receiver & crate::value::POINTER_MASK) as *mut ObjectHeader;
-    if super::key_view::own_key_is_hole(obj, crate::JSValue::from_bits(key)) {
-        if family_define_own(obj, f64::from_bits(key), descriptor) {
+    let obj = || (receiver.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+    if super::key_view::own_key_is_hole(obj(), crate::JSValue::from_bits(key)) {
+        if family_define_own(obj(), f64::from_bits(key), descriptor) {
             return true;
         }
         note_install_cause(install_cause::DEFINE);
-        super::overflow::ensure(obj);
+        super::overflow::ensure(obj());
     }
     false
 }

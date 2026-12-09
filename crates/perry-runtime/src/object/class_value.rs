@@ -471,7 +471,6 @@ fn class_value_mint(class_id: u32) -> *mut ClosureHeader {
     }
     // SAFETY: the slot is this agent's table entry for `class_id`.
     unsafe { *class_value_slot(class_id) = ptr };
-    crate::gc::runtime_write_barrier_root_raw_ptr(ptr as *const u8);
     // Still inside the no-collect scope: the own-property object and its
     // keys allocate.
     for key in INTRINSIC_OWN_DATA_KEYS {
@@ -1128,6 +1127,7 @@ pub(crate) fn class_decl_prototype_link_store(
     // young `proto` for the next minor and shades it for an incremental mark.
     unsafe {
         let slot = prototype_link_slot(closure);
+        crate::gc::satb_pre_store(slot as *const u64);
         *slot = bits;
         crate::gc::runtime_write_barrier_slot(closure as usize, slot as usize, bits);
     }
@@ -1158,6 +1158,55 @@ fn test_clear_band_prototype_links(pages: *mut *mut ClassValuePage, len: usize) 
             }
         }
     }
+}
+
+/// Forget this agent's class function objects of the compiled class ids in
+/// `[begin, end)` (band 0 only): each slot becomes empty, so the next use
+/// mints a fresh class object (and with it a fresh prototype). Returns the
+/// forgotten `(class id, class object, prototype link or null)` triples so
+/// the caller can retire what they named. The objects themselves stay
+/// pinned: a raw-address table of their realm may still name them, and
+/// under an external heap the directory slot was their only root.
+pub(crate) fn forget_class_values_in_range(
+    begin: u32,
+    end: u32,
+) -> Vec<(u32, *mut ClosureHeader, *mut super::ObjectHeader)> {
+    let begin = begin.max(1);
+    let end = end.min(FIRST_RUNTIME_CLASS_ID);
+    let mut forgotten = Vec::new();
+    if begin >= end {
+        return forgotten;
+    }
+    let (pages, len) = class_value_dir(0);
+    let first_page = (begin >> CLASS_VALUE_PAGE_SHIFT) as usize;
+    let last_page = ((end - 1) >> CLASS_VALUE_PAGE_SHIFT) as usize;
+    for page_index in first_page..=last_page.min(len.saturating_sub(1)) {
+        if page_index >= len {
+            break;
+        }
+        // SAFETY: `page_index < len`; the directory holds `len` page
+        // pointers (null or a live leaked page of this agent).
+        let page = unsafe { *pages.add(page_index) };
+        if page.is_null() {
+            continue;
+        }
+        for index in 0..CLASS_VALUE_PAGE_LEN {
+            let class_id = ((page_index as u32) << CLASS_VALUE_PAGE_SHIFT) | index as u32;
+            if class_id < begin || class_id >= end {
+                continue;
+            }
+            // SAFETY: a slot of a live leaked page.
+            let slot = unsafe { &mut (*page)[index] };
+            if slot.is_null() {
+                continue;
+            }
+            let closure = *slot;
+            let proto = class_decl_prototype_link(class_id);
+            forgotten.push((class_id, closure, proto));
+            *slot = std::ptr::null_mut();
+        }
+    }
+    forgotten
 }
 
 /// The VALUE of class `class_id`'s constructor: its function object, NaN-boxed.
@@ -1288,6 +1337,47 @@ pub(crate) fn class_prototype_addr(class_id: u32) -> usize {
 /// legacy static-chain consumers when its current edge equals that definition.
 /// The current edge itself lives solely in the class function's capture word.
 pub(crate) fn definition_parent_value(class_id: u32) -> f64 {
+    definition_parent_value_of(class_id, class_value_cached(class_id).map(|c| c as usize))
+}
+
+/// The %Function.prototype% a base class function `owner` inherits. A native
+/// host realm builds its own Function.prototype and never runs the agent's
+/// realm population that publishes it, so the agent's slot stays empty
+/// there: the realm that allocated `owner` names it (family 1 of the
+/// host's default-prototype provider), as for every other runtime-born
+/// cell. Otherwise the agent's own.
+pub(crate) fn base_function_prototype(owner: Option<usize>) -> f64 {
+    if let Some(proto) = owner.and_then(host_function_prototype) {
+        return proto;
+    }
+    crate::value::js_nanbox_pointer(
+        crate::closure::shape::function_prototype_ptr_materialized() as i64
+    )
+}
+
+/// The %Function.prototype% the native host realm that allocated `owner`
+/// names (family 1 of the host's default-prototype provider); `None` when
+/// no native host realm owns `owner`, so the agent's own applies.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn host_function_prototype(owner: usize) -> Option<f64> {
+    if !crate::gc::host_active() {
+        return None;
+    }
+    super::global_this::host_core_intrinsics::intrinsic_default_prototype(
+        crate::value::js_nanbox_pointer(owner as i64),
+        1,
+    )
+}
+
+#[cfg(not(feature = "native-host-objects"))]
+#[inline(always)]
+pub(crate) fn host_function_prototype(_owner: usize) -> Option<f64> {
+    None
+}
+
+/// [`definition_parent_value`] when the caller holds the class function
+/// object (its allocation realm decides a native host's Function.prototype).
+fn definition_parent_value_of(class_id: u32, owner: Option<usize>) -> f64 {
     if let Some(value) = super::class_registry::stashed_dynamic_parent_value(class_id) {
         let bits = value.to_bits();
         if bits != crate::value::TAG_UNDEFINED && bits != crate::value::TAG_NULL {
@@ -1309,9 +1399,7 @@ pub(crate) fn definition_parent_value(class_id: u32) -> f64 {
     if let Some(parent) = super::class_registry::class_parent_closure(class_id) {
         return crate::value::js_nanbox_pointer(parent as i64);
     }
-    crate::value::js_nanbox_pointer(
-        crate::closure::shape::function_prototype_ptr_materialized() as i64
-    )
+    base_function_prototype(owner)
 }
 
 /// Birth-time resolution from the existing immutable builtin/native image.
@@ -1337,7 +1425,7 @@ pub(crate) unsafe fn constructor_parent_bits(closure: *mut ClosureHeader) -> u64
         .add(crate::codegen_abi::CLASS_CONSTRUCTOR_PARENT_CAPTURE);
     if *slot == crate::value::TAG_UNDEFINED {
         let cid = class_closure_id_unchecked(closure).unwrap();
-        let parent = definition_parent_value(cid);
+        let parent = definition_parent_value_of(cid, Some(closure as usize));
         constructor_parent_store(closure, parent.to_bits());
     }
     *slot
@@ -1361,6 +1449,7 @@ pub(crate) unsafe fn constructor_parent_store(closure: *mut ClosureHeader, bits:
     if *slot == bits {
         return;
     }
+    crate::gc::satb_pre_store(slot as *const u64);
     *slot = bits;
     crate::gc::runtime_write_barrier_slot(closure as usize, slot as usize, bits);
     // An inherited static call's existing proof includes this parent link.
@@ -1375,9 +1464,7 @@ pub(crate) unsafe fn constructor_parent_store(closure: *mut ClosureHeader, bits:
 pub(crate) fn definition_parent_if_minted(class_id: u32, parent: f64) {
     if let Some(closure) = class_value_cached(class_id) {
         let parent = if parent.to_bits() == crate::value::TAG_NULL {
-            crate::value::js_nanbox_pointer(
-                crate::closure::shape::function_prototype_ptr_materialized() as i64,
-            )
+            base_function_prototype(Some(closure as usize))
         } else {
             parent
         };

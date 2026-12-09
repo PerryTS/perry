@@ -1,0 +1,1 @@
+A staticlib or dylib program exports its layout image as perry_program_layout_image_v1 so a host that initializes the runtime before perry_module_init can bind it with js_gc_init_with_layouts; a program static row published before its image is bound now reports that fix.

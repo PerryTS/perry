@@ -123,12 +123,6 @@ pub(crate) fn remember_parse_string(
             token_end: token_end as u32,
             value,
         });
-        crate::gc::runtime_write_barrier_root_nanbox(
-            crate::JSValue::string_ptr(source.cast_mut()).bits(),
-        );
-        crate::gc::runtime_write_barrier_root_nanbox(
-            crate::JSValue::string_ptr(value.cast_mut()).bits(),
-        );
     });
 }
 
@@ -211,20 +205,6 @@ pub(crate) unsafe fn remember_parse_object_template(
         values,
         len: len as u8,
     };
-    crate::gc::runtime_write_barrier_root_nanbox(JSValue::string_ptr(source.cast_mut()).bits());
-    crate::gc::runtime_write_barrier_root_raw_ptr(entry.keys_array);
-    for value in &entry.values[..len] {
-        match *value {
-            ParseTemplateValue::Inline(value) => {
-                crate::gc::runtime_write_barrier_root_nanbox(value.bits());
-            }
-            ParseTemplateValue::Array { values, len } => {
-                for value in &values[..len as usize] {
-                    crate::gc::runtime_write_barrier_root_nanbox(value.bits());
-                }
-            }
-        }
-    }
     PARSE_OBJECT_TEMPLATE.with(|cache| *cache.borrow_mut() = Some(entry));
 }
 

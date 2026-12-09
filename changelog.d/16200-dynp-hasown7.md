@@ -1,0 +1,1 @@
+- perf: a proven `Object.prototype.hasOwnProperty.call(o, k)` site no longer evaluates its receiver path when every read on it is proven pure (an own data property no store reaches). A builtin constructor's own `prototype` is now known present. The has-own entry keeps no frame on its own-slot answer (lit1 hasown 261.5 -> 190.5 Ir/iter, -27%).

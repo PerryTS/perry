@@ -37,10 +37,24 @@ pub(super) const PREFETCH_DISTANCE: usize = 8;
 /// in the slots this is used on; every other value, valid or not, is safe to
 /// hand to the instruction.
 #[inline(always)]
-pub(super) fn prefetch_read(addr: usize) {
+pub(crate) fn prefetch_read(addr: usize) {
     if addr == 0 {
         return;
     }
+    prefetch_line(addr);
+}
+
+/// Prefetch-for-read of the cache line `ahead` bytes past `addr`, for a walk
+/// whose next targets lie at a fixed distance ahead (never the "no entry"
+/// zero of [`prefetch_read`]). On x86-64 the offset folds into the
+/// instruction's address: one instruction per call.
+#[inline(always)]
+pub(crate) fn prefetch_read_ahead(addr: usize, ahead: usize) {
+    prefetch_line(addr.wrapping_add(ahead));
+}
+
+#[inline(always)]
+fn prefetch_line(addr: usize) {
     #[cfg(target_arch = "aarch64")]
     // SAFETY: `prfm` has no architectural memory effect and cannot fault.
     unsafe {

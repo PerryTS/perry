@@ -70,9 +70,14 @@ pub(super) extern "C" fn read_stream_deliver_impl(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let id = stream_id_of(closure);
-    let outcome = read_next_chunk(id);
+    deliver_read_outcome(id, read_next_chunk(id));
+    undefined_value()
+}
+
+/// Pushes one read's outcome into the Readable: the Buffer, EOF, or the error.
+pub(super) fn deliver_read_outcome(id: usize, outcome: Result<Option<Vec<u8>>, FsReadFailure>) {
     let Some(object) = read_stream_object(id) else {
-        return undefined_value();
+        return;
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let object = scope.root_nanbox_f64(object);
@@ -89,7 +94,6 @@ pub(super) extern "C" fn read_stream_deliver_impl(
             call_js_method1(object.get_nanbox_f64(), b"destroy", error.get_nanbox_f64());
         }
     }
-    undefined_value()
 }
 
 /// The Readable's `construct` hook. The fd is already open, so this only

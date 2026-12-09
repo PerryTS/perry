@@ -9,9 +9,9 @@ use super::string_value;
 use crate::fs::{encoded_string_ptr, fs_encoding_option};
 use crate::string::js_string_from_bytes;
 
+use crate::agent_state::fs;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

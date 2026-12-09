@@ -12,11 +12,13 @@ mod accessor_lookup;
 mod accessors;
 mod copy;
 mod define;
+mod forin_copy;
 mod lookup;
 pub(crate) mod map_vals;
 mod not_error;
 mod own_read;
 mod proto_first;
+mod proto_setter;
 mod range_inputs;
 mod record_entry;
 mod shadow;
@@ -41,6 +43,7 @@ pub(crate) mod proxy;
 #[path = "solve/store.rs"]
 mod store;
 
+mod descriptor;
 mod escape;
 mod fields;
 mod has_prop;
@@ -78,8 +81,23 @@ fn index_has_numeric_key(prim: u16) -> bool {
     prim & (prim::NUM | prim::BIGINT) != 0
 }
 
-/// How many times the work bound a widened solve may use before it stops.
-const WIDENED_WORK: u64 = 1000;
+/// Rule KEY-SYM-CHAIN (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol; 6.1.7 a
+/// Symbol key is no String key; 10.1.8.1 OrdinaryGet looks that one key up
+/// on each link): a computed key's Number-key chain walk (`plain_key`, the
+/// number-named fields of every link) is owed only to a key that may hold
+/// a value other than a Symbol: a non-Symbol primitive, an object (its
+/// ToPrimitive runs program code) or ⊤. A key that holds only Symbols reads
+/// the chain under its Symbols alone (rules KEY-SYM-READ, SYM-ID). A key
+/// that grows past Symbols takes the walk then. `PERRY_FACTS_SYMCHAIN=0`:
+/// off (the walk at the read, whatever the key holds).
+pub(crate) fn key_may_be_non_symbol(toks: Tokens<'_>, prim: u16) -> bool {
+    !toks.is_empty() || prim & !prim::SYMBOL != 0
+}
+
+pub(crate) fn sym_chain_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_SYMCHAIN").as_deref() != Ok("0"))
+}
 
 mod fixpoint;
 mod implicit;
@@ -124,22 +142,81 @@ impl Model {
         }
         self.add_tokens_s(n, Tokens::Slice(toks), prim, strs);
     }
-    /// The work bound (`FactsConfig::max_work`, 0 = none). Past it a
-    /// whole-program solve (`Model::widen`) is widened (`bind_layout`: no
-    /// new calling contexts) and goes on to its fixpoint; past `WIDENED_WORK` times it, or past it
-    /// at all per unit, the solve stops and claims nothing.
+
+    /// `add_s` with the Symbol identities `syms` for a Symbol in `prim`
+    /// (`Node::syms`, rule SYM-ID): a copy of another node's value, or a
+    /// Symbol expression's own identity.
+    #[track_caller]
+    #[inline(always)]
+    pub(crate) fn add_sy(
+        &mut self,
+        n: NodeId,
+        toks: &[Tok],
+        prim: u16,
+        strs: StrSet,
+        syms: StrSet,
+    ) {
+        #[cfg(test)]
+        if self.packet_emit(crate::summary::packet::Emission::Seed(
+            n,
+            toks.to_vec(),
+            prim,
+        )) {
+            return;
+        }
+        self.add_tokens_v(n, Tokens::Slice(toks), prim, strs, syms);
+    }
+    /// Past one of the precise solve's deterministic bounds: work, nodes or
+    /// points-to entries. Each selects the finite fallback (the owner of the
+    /// graph regenerates it), instead of a program without facts.
+    pub(crate) fn work_exceeded(&self) -> bool {
+        (self.max_work != 0 && self.work_total() > self.max_work)
+            || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
+            || (self.max_pts != 0 && self.pts_entries > self.max_pts)
+    }
+
+    /// Which of the precise solve's bounds `work_exceeded` found passed,
+    /// with each count against its bound, for the line the driver prints
+    /// when it switches to the finite fallback.
+    pub(crate) fn bound_reason(&self) -> String {
+        let mut r = Vec::new();
+        if self.max_work != 0 && self.work_total() > self.max_work {
+            r.push(format!(
+                "max_work (work {} > {})",
+                self.work_total(),
+                self.max_work
+            ));
+        }
+        if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
+            r.push(format!(
+                "max_nodes (nodes {} > {})",
+                self.nodes.len(),
+                self.max_nodes
+            ));
+        }
+        if self.max_pts != 0 && self.pts_entries > self.max_pts {
+            r.push(format!(
+                "max_pts (pts {} > {})",
+                self.pts_entries, self.max_pts
+            ));
+        }
+        format!(
+            "{}; work {} nodes {} pts {}",
+            r.join(", "),
+            self.work_total(),
+            self.nodes.len(),
+            self.pts_entries
+        )
+    }
+
+    /// Stop the precise graph. Its owner regenerates from the semantic
+    /// inputs after dropping the graph, including pending notifications.
     pub(crate) fn past_work_bound(&mut self) -> bool {
-        if self.max_work == 0 || self.work.get() <= self.max_work {
-            return false;
-        }
-        self.widened = self.widen;
-        if !self.widen {
+        let over = self.work_exceeded();
+        if over {
             self.aborted = true;
-        } else if self.work.get() > self.max_work.saturating_mul(WIDENED_WORK) {
-            self.aborted = true;
-            self.widened_stop = true;
         }
-        self.aborted
+        over
     }
 
     /// A string that is no copy of another node's is any string
@@ -149,8 +226,28 @@ impl Model {
         self.add_tokens_s(n, toks, prim, STRS_TOP);
     }
 
+    /// A Symbol that is no copy of another node's has no known identity
+    /// (`Node::syms`).
     #[track_caller]
     fn add_tokens_s(&mut self, n: NodeId, toks: Tokens<'_>, prim: u16, strs: StrSet) {
+        self.add_tokens_v(n, toks, prim, strs, STRS_TOP);
+    }
+
+    #[track_caller]
+    pub(super) fn add_tokens_v(
+        &mut self,
+        n: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+        strs: StrSet,
+        syms: StrSet,
+    ) {
+        #[cfg(any(test, debug_assertions))]
+        assert!(
+            !self.nodes[n as usize].const_src,
+            "R-CONST-SRC: a value added into constant source node {n} ({})",
+            self.labels[n as usize]
+        );
         if self.ft_check.is_some() {
             self.filter_check(n, toks);
         }
@@ -271,7 +368,12 @@ impl Model {
                     .to_sorted()
                     .into_iter()
                     .filter(|&t| {
-                        escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+                        escaped_beside_top(
+                            &self.esc_writer_bits,
+                            &self.param_marker,
+                            &self.arg_bits,
+                            t,
+                        )
                     })
                     .collect();
                 self.ledger_again_beside_top(n, &gone);
@@ -362,6 +464,11 @@ impl Model {
                 changed |= self.join_strs(n, strs);
             }
         }
+        // Rule SYM-ID: a Symbol brings its identities (none known: any).
+        if prim & prim::SYMBOL != 0 {
+            let syms = if syms == STRS_NONE { STRS_TOP } else { syms };
+            changed |= self.join_syms(n, syms);
+        }
         let node = &mut self.nodes[n as usize];
         if changed && !node.in_wl {
             node.in_wl = true;
@@ -384,8 +491,10 @@ impl Model {
                 | Cons::Fulfil { .. }
                 | Cons::Falsy { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::CallableValues { .. }
+                | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
-                | Cons::NotError { .. }
+                | Cons::NotInstance { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -393,9 +502,12 @@ impl Model {
                 | Cons::ArrayRecordEntry { .. }
                 | Cons::SpreadOther { .. }
                 | Cons::SpreadPosSrc { .. }
+                | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::Objects { .. }
+                | Cons::TypeofObject { .. }
+                | Cons::Brand { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::TopSink { .. }
                 | Cons::RuntimeStore { .. }
@@ -430,6 +542,60 @@ impl Model {
         r
     }
 
+    /// Rule THROW-EXTENT (ECMA-262 14.15.3 TryStatement, 7.4 completion
+    /// records; DECISIONS 150/235): a throw completion travels only up the
+    /// call stack, so interpreted code catches a value only when it is
+    /// thrown inside a call interpreted code made, directly or through the
+    /// compiled callees of that call. Regions model the call stack: a
+    /// callee's RAISE feeds its call's region, and a function unknown code
+    /// calls feeds ESCRAISE (`escape_fn_params`). An operation whose
+    /// callback may throw at a time the model does not know (a declared
+    /// effect's callback, an implicit protocol call of a body) keeps its
+    /// throws program-wide for the program's own catches (`caught`), and
+    /// its synchronous extent is the region `r` it runs in: once
+    /// interpreted code may run, those throws complete in `r` and leave
+    /// through ESCRAISE exactly when `r` lies in the call reach of a call
+    /// interpreted code made. A callback the event loop runs later has no
+    /// frame below it that interpreted code started, so routing it to `r`
+    /// as well only adds. A value interpreted code reads elsewhere (a
+    /// promise it holds, a global) leaves by that escape. With the rule
+    /// off, or without a region: `thrown`, which interpreted code catches
+    /// whole.
+    pub fn extent_region(&mut self, r: NodeId) -> NodeId {
+        let t = self.thrown;
+        if self.caught == t || r == t || r == u32::MAX || r == self.caught {
+            return t;
+        }
+        // Consecutive requests mostly name one region (a body's operations,
+        // one native call's coercions): they share its node.
+        if self.extent_last.0 == r {
+            return self.extent_last.1;
+        }
+        let e = self.node_l("EXTENT");
+        self.extent_last = (r, e);
+        let c = self.caught;
+        self.edge(e, c);
+        if self.interp_runs {
+            self.edge(e, r);
+        } else {
+            self.extent_pending.push((e, r));
+        }
+        e
+    }
+
+    /// THROW-EXTENT: the extent of a throw a native model attributes to no
+    /// region: the native call being dispatched runs it, so it completes in
+    /// that call's region (`extent_region`); outside a dispatch, `thrown`.
+    pub(crate) fn native_extent(&mut self) -> NodeId {
+        match self.cur_native_call {
+            Some(c) => {
+                let r = self.calls[c as usize].region;
+                self.extent_region(r)
+            }
+            None => self.thrown,
+        }
+    }
+
     /// Unknown code may run in `region` (a ⊤ or opaque callee, an operation
     /// on ⊤, a native handing a value to unknown code): it may throw anything
     /// it holds there.
@@ -454,7 +620,10 @@ impl Model {
     /// `n` first.
     fn ledger_again_beside_top(&mut self, n: NodeId, toks: &[Tok]) {
         if let Some(h) = self.k3_held.as_mut() {
-            let fs = toks.iter().copied().filter(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
+            let fs = toks
+                .iter()
+                .copied()
+                .filter(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
             h.entry(n).or_default().extend(fs);
         }
         let sinks: Vec<(u32, Option<Tok>)> = self.nodes[n as usize]
@@ -473,7 +642,12 @@ impl Model {
             let root = l.enter_sink(n);
             for &t in toks {
                 if retained != Some(t)
-                    && escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+                    && escaped_beside_top(
+                        &self.esc_writer_bits,
+                        &self.param_marker,
+                        &self.arg_bits,
+                        t,
+                    )
                 {
                     l.again(t, reason, std::panic::Location::caller());
                 }
@@ -729,12 +903,42 @@ impl Model {
     /// record the clause's reach mask (rule M1, `Model::cons_reach`).
     #[track_caller]
     pub fn cons(&mut self, n: NodeId, c: Cons) {
+        self.attach_constraint(n, c, None);
+    }
+
+    pub(crate) fn declared_arm(
+        &mut self,
+        n: NodeId,
+        kind: perry_hir::realm_manifest::RealmArmKind,
+        dst: NodeId,
+        frame: builtins::DeclaredArm,
+    ) {
+        let index = self.nodes[n as usize].cons.len() as u32;
+        let rule = Cons::DeclaredArm { index, kind, dst };
+        self.attach_constraint(n, rule, Some(Box::new((rule, frame))));
+    }
+
+    #[track_caller]
+    fn attach_constraint(
+        &mut self,
+        n: NodeId,
+        mut c: Cons,
+        frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
+    ) {
+        // THROW-EXTENT: a protocol call a native requests runs during that
+        // native's call (`Model::extent_region`).
+        if let Cons::Implicit { region, .. } = &mut c {
+            if *region == self.thrown {
+                *region = self.native_extent();
+            }
+        }
         let tag = match self.clause {
             Some((f, m)) if self.cur_fn == f => Some(m),
             _ => None,
         };
         let len0 = self.nodes[n as usize].cons.len();
-        self.cons_untagged(n, c);
+        self.charge_step(1);
+        self.cons_untagged(n, c, frame);
         if let Some(m) = tag {
             for i in len0..self.nodes[n as usize].cons.len() {
                 self.cons_reach.insert((n, i as u32), m);
@@ -743,7 +947,12 @@ impl Model {
     }
 
     #[track_caller]
-    fn cons_untagged(&mut self, n: NodeId, c: Cons) {
+    fn cons_untagged(
+        &mut self,
+        n: NodeId,
+        c: Cons,
+        frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
+    ) {
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Rule(n, c)) {
             return;
@@ -758,32 +967,26 @@ impl Model {
         // too; it is a consumer of a watched cell. A rule of an inert
         // body's foreign node waits for the activation, which replays what
         // it recorded.
-        if !self.foreign_rule(n) {
-            let next = self.nodes[n as usize].cons.len() as u32;
-            match self.cons_seen.entry((n, c)) {
-                std::collections::hash_map::Entry::Occupied(e) => {
-                    let ci = *e.get();
-                    match self.clause {
-                        Some((f, m)) if self.cur_fn == f => {
-                            if let Some(r) = self.cons_reach.get_mut(&(n, ci)) {
-                                *r |= m;
-                            }
-                        }
-                        _ => {
-                            self.cons_reach.remove(&(n, ci));
+        let member = !self.foreign_rule(n);
+        if member {
+            if let Some(ci) = self.nodes[n as usize].cons.find(&c) {
+                match self.clause {
+                    Some((f, m)) if self.cur_fn == f => {
+                        if let Some(r) = self.cons_reach.get_mut(&(n, ci)) {
+                            *r |= m;
                         }
                     }
-                    if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
-                        self.cons(n, Cons::Raise { region });
+                    _ => {
+                        self.cons_reach.remove(&(n, ci));
                     }
-                    if !self.cell_watch.is_empty() && self.cell_watch.remove(&n) {
-                        self.cell_woken.push(n);
-                    }
-                    return;
                 }
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(next);
+                if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
+                    self.cons(n, Cons::Raise { region });
                 }
+                if !self.cell_watch.is_empty() && self.cell_watch.remove(&n) {
+                    self.cell_woken.push(n);
+                }
+                return;
             }
         }
         self.stats_cons += 1;
@@ -855,7 +1058,12 @@ impl Model {
         if let Cons::HandRaise { region } = c {
             *self.hand_raise.entry((n, region)).or_default() += 1;
         }
-        self.nodes[n as usize].cons.push(c);
+        let rules = &mut self.nodes[n as usize].cons;
+        if member {
+            rules.insert(c, frame);
+        } else {
+            rules.set_aside(c, frame);
+        }
         let ci = self.nodes[n as usize].cons.len() as u32 - 1;
         if let Some(s) = self.stop_top.as_mut() {
             let p = s.cur_pos();
@@ -886,7 +1094,10 @@ impl Model {
         if self.foreign_rule(n) {
             let f = self.cur_fn;
             let a = self.act.as_mut().unwrap();
-            a.foreign.entry(f).or_default().push(crate::model::Foreign::Cons(n, ci, c, false));
+            a.foreign
+                .entry(f)
+                .or_default()
+                .push(crate::model::Foreign::Cons(n, ci, c, false));
             return;
         }
         self.own_refuted_cons(n, c);
@@ -1047,6 +1258,15 @@ impl Model {
                     self.add_tok(fp, p);
                     self.edge(fp, n);
                 }
+                // Rule CREATE-EXACT: an `Object.create(p)` object is born by
+                // OrdinaryObjectCreate(p) (ECMA-262 20.1.2.2 step 2,
+                // 10.1.12): its [[Prototype]] is what `p` holds and nothing
+                // else (`object_statics::create_proto` edges `p` in; `null`
+                // ends the chain), never an `Object.prototype` seed.
+                // `PERRY_FACTS_CREATE_EXACT=0`: off (seeded as below).
+                TmplKind::ObjCreate { .. }
+                    if !self.virt_protos.contains_key(&t)
+                        && crate::builtins::object_statics::create_exact_rule() => {}
                 // Object.create / literal prototypes are added by gen. A
                 // receiver token or marker has its classes' (DECISIONS 59).
                 _ => match self.virt_protos.get(&t).cloned() {
@@ -1056,9 +1276,7 @@ impl Model {
                             self.add_tok(n, pt);
                         }
                     }
-                    None => {
-                        self.seed_chain(n, t, objproto)
-                    }
+                    None => self.seed_chain(n, t, objproto),
                 },
             },
             TokKind::Proto(tm) => match (
@@ -1151,9 +1369,7 @@ impl Model {
             }
             // Rule OPROTO (M1): a builtin-made receiver's chain starts at
             // its exact intrinsic prototype (`builtins::intrinsic_proto_seeds`).
-            TokKind::Func(_, _)
-            | TokKind::BuiltinFn(_)
-            | TokKind::Builtin(_) => {
+            TokKind::Func(_, _) | TokKind::BuiltinFn(_) | TokKind::Builtin(_) => {
                 self.seed_chain(n, t, objproto)
             }
             TokKind::ClassObj(tm) => match self.tmpls[tm as usize].parent {
@@ -1177,14 +1393,19 @@ impl Model {
                                     let mn = self.node_l("native-parent-module");
                                     self.add_tok(mn, mt);
                                     let key = Key::Named(self.atom(&name));
-                                    self.cons(mn, Cons::Load { key, dst: n });
+                                    self.cons(
+                                        mn,
+                                        Cons::Load {
+                                            key,
+                                            dst: n,
+                                            region: self.read_region(),
+                                        },
+                                    );
                                 }
                                 None => self.add_tok(n, objproto),
                             }
                         }
-                        _ => {
-                            self.seed_chain(n, t, objproto)
-                        }
+                        _ => self.seed_chain(n, t, objproto),
                     },
                 },
             },
@@ -1212,7 +1433,16 @@ impl Model {
     /// the family read a receiver of the builtin's kind makes, which sees
     /// every write of a builtin prototype (`intrinsic_miss`).
     fn native_proto_alias(&mut self, c: &Cons, toks: Tokens<'_>) -> Option<Vec<Tok>> {
-        if matches!(c, Cons::Load { .. } | Cons::MCall { .. }) {
+        if matches!(
+            c,
+            Cons::DeclaredArm { .. }
+                | Cons::SameObject { .. }
+                | Cons::GreaterThan { .. }
+                | Cons::IntegerEqual { .. }
+                | Cons::ProxyArmTarget { .. }
+                | Cons::Load { .. }
+                | Cons::MCall { .. }
+        ) {
             return None;
         }
         let mut native = false;
@@ -1224,6 +1454,10 @@ impl Model {
                 // an operation through it is on it alone, and the lookups
                 // that pass it ask it under its identity
                 // (`builtins::intrinsic_miss_on`).
+                // An own descriptor observes only the declared holder.
+                TokKind::NativeProto(..)
+                    if matches!(c, Cons::OwnDescriptor { .. })
+                        && builtins::descriptor_prototype(self, *t).is_some() => {}
                 TokKind::NativeProto(..) if builtins::realm_proto_of(self, *t).is_some() => {}
                 TokKind::NativeProto(..) => native = true,
                 _ => {}
@@ -1317,13 +1551,14 @@ impl Model {
         }
         if self.profile.is_some() {
             let started = std::time::Instant::now();
-            let w0 = self.work.get();
+            let w0 = self.work_total();
             self.apply_inner(n, c, toks, prim);
             let name = c.kind_name();
+            let wt = self.work_total();
             if let Some(p) = self.prof.as_mut() {
                 let e = p.kind.entry(name).or_default();
                 e.0 += 1;
-                e.1 += self.work.get() - w0;
+                e.1 += wt - w0;
             }
             let e = self.profile.as_mut().unwrap().entry(name).or_default();
             e.0 += 1;

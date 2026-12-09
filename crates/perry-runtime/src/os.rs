@@ -218,7 +218,9 @@ pub extern "C" fn js_os_tmpdir() -> *mut StringHeader {
 }
 
 fn nonempty_env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    crate::agent_state::env::std_var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
 }
 
 fn compute_tmpdir() -> String {
@@ -572,7 +574,7 @@ pub extern "C" fn js_process_cwd() -> *mut StringHeader {
     {
         return crate::snap_census::input_call("cwd", &format!("{:?}", ()), || {
             crate::effect!(host_read, cwd);
-            let cwd = std::env::current_dir()
+            let cwd = crate::agent_state::cwd()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| String::new());
             let bytes = cwd.as_bytes();
@@ -584,7 +586,7 @@ pub extern "C" fn js_process_cwd() -> *mut StringHeader {
         #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
         {
             crate::effect!(host_read, cwd);
-            let cwd = std::env::current_dir()
+            let cwd = crate::agent_state::cwd()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| String::new());
             let bytes = cwd.as_bytes();
@@ -603,7 +605,7 @@ pub unsafe extern "C" fn js_set_process_entry_path(ptr: *const u8, len: u32) {
     }
     let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
     if let Ok(path) = std::str::from_utf8(bytes) {
-        let _ = PROCESS_ENTRY_PATH.set(path.to_owned());
+        let _ = PROCESS_ENTRY_PATH.set(crate::install_root::resolve(path, ptr).into_owned());
     }
 }
 
@@ -683,9 +685,10 @@ fn build_process_argv() -> *mut ArrayHeader {
                 let nanboxed = js_nanbox_string(str_ptr as i64);
                 result = js_array_push_f64(result, nanboxed);
                 // argv[1]: compiler-seeded source entry path.
-                let entry_path = PROCESS_ENTRY_PATH
-                    .get()
-                    .map(String::as_str)
+                let configured_entry = crate::agent_state::entry_path();
+                let entry_path = configured_entry
+                    .as_deref()
+                    .or_else(|| PROCESS_ENTRY_PATH.get().map(String::as_str))
                     .unwrap_or(binary_path);
                 let entry_bytes = entry_path.as_bytes();
                 let str_ptr2 = js_string_from_bytes(entry_bytes.as_ptr(), entry_bytes.len() as u32);
@@ -730,9 +733,10 @@ fn build_process_argv() -> *mut ArrayHeader {
                 let nanboxed = js_nanbox_string(str_ptr as i64);
                 result = js_array_push_f64(result, nanboxed);
                 // argv[1]: compiler-seeded source entry path.
-                let entry_path = PROCESS_ENTRY_PATH
-                    .get()
-                    .map(String::as_str)
+                let configured_entry = crate::agent_state::entry_path();
+                let entry_path = configured_entry
+                    .as_deref()
+                    .or_else(|| PROCESS_ENTRY_PATH.get().map(String::as_str))
                     .unwrap_or(binary_path);
                 let entry_bytes = entry_path.as_bytes();
                 let str_ptr2 = js_string_from_bytes(entry_bytes.as_ptr(), entry_bytes.len() as u32);
@@ -1486,12 +1490,7 @@ pub extern "C" fn js_os_cpus() -> *mut ArrayHeader {
 
     fn build_times_object(times: CpuTimes) -> *mut ObjectHeader {
         let mut values = [times.user, times.nice, times.sys, times.idle, times.irq];
-        unsafe {
-            crate::object::runtime_layouts::perry_build_runtime_record(
-                crate::object::runtime_layouts::RECORD_F412_0::desc(),
-                values.as_mut_ptr(),
-            )
-        }
+        unsafe { crate::object::runtime_layouts::RECORD_F412_0::build_record(&mut values) }
     }
 
     fn build_cpu_object(info: CpuInfo) -> *mut ObjectHeader {
@@ -1600,11 +1599,11 @@ fn js_os_user_info_impl(buffer_encoding: bool) -> *mut ObjectHeader {
     #[cfg(not(unix))]
     let gid = -1.0;
 
-    let username = std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
+    let username = crate::agent_state::env::std_var("USER")
+        .or_else(|_| crate::agent_state::env::std_var("USERNAME"))
         .unwrap_or_default();
-    let homedir = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
+    let homedir = crate::agent_state::env::std_var("HOME")
+        .or_else(|_| crate::agent_state::env::std_var("USERPROFILE"))
         .unwrap_or_else(|_| {
             let ptr = js_os_homedir();
             unsafe {
@@ -1614,7 +1613,7 @@ fn js_os_user_info_impl(buffer_encoding: bool) -> *mut ObjectHeader {
             }
         });
     #[cfg(unix)]
-    let shell = std::env::var("SHELL").unwrap_or_default();
+    let shell = crate::agent_state::env::std_var("SHELL").unwrap_or_default();
 
     let string_value = |s: &str| -> JSValue {
         let ptr = js_string_from_bytes(s.as_ptr(), s.len() as u32);

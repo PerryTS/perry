@@ -10,6 +10,16 @@ pub mod fork;
 pub(crate) mod ipc_transport;
 #[cfg(windows)]
 mod windows_child;
+
+/// Test seam: launch `command` through the Windows child path (host offer,
+/// then the OS) with the given stdio kinds.
+#[cfg(all(test, windows))]
+pub(crate) fn windows_child_spawn_for_test(
+    command: &mut std::process::Command,
+    stdio: &[CpStdio],
+) -> std::io::Result<windows_child::Child> {
+    windows_child::spawn(command, stdio, None, false, false)
+}
 #[cfg(windows)]
 pub(crate) mod windows_fork;
 // #2130: V8 structured-clone codec for `serialization: 'advanced'` IPC.

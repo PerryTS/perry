@@ -1,0 +1,1 @@
+- Native class images (`--native-class-id-start/limit`) accept Apple's `arm64-` target triples (macos, ios, ios-simulator), so an Electron preload image can be compiled for the Mac and iOS apps.

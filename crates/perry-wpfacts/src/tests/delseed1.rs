@@ -33,7 +33,9 @@ fn reads(pf: &ProgramFacts, key: &str) -> Vec<String> {
 }
 
 fn proven(v: &[String]) -> bool {
-    !v.is_empty() && v.iter().all(|v| v.starts_with("T0Mono") || v.starts_with("T0Set"))
+    !v.is_empty()
+        && v.iter()
+            .all(|v| v.starts_with("T0Mono") || v.starts_with("T0Set"))
 }
 
 const CLS: &str = "class A { k = 1; }\nclass B { k = 2; }\nconst g: any = { position: new A(), normal: new B() };\nconst name: string = String(Date.now());\n";

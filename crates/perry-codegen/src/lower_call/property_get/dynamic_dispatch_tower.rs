@@ -283,7 +283,11 @@ pub(super) fn report_call_one(
     if cases == 0 || std::env::var_os("PERRY_FACTS_REPORT").is_none() {
         return;
     }
-    let kind = if dropped > 0 { "call-one" } else { "refused-tower" };
+    let kind = if dropped > 0 {
+        "call-one"
+    } else {
+        "refused-tower"
+    };
     let offset = match member {
         Expr::PropertyGet { byte_offset, .. } => *byte_offset,
         _ => 0,

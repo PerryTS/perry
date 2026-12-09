@@ -37,29 +37,17 @@ pub(in crate::gc) fn next_arena_trigger_base() -> usize {
 /// (near-zero infant mortality), a saturated survivor space, and 1427
 /// collections for a run that allocates ~1.4 GB.
 pub(in crate::gc) fn young_scavenge_cap_due() -> bool {
-    young_scavenge_cap_due_with_old_reclaimable(old_gen_reclaimable_pressure_bytes)
+    young_scavenge_cap_probe().due
 }
 
-/// [`young_scavenge_cap_due`] with the old-gen reclaimable-pressure read
-/// supplied by the caller. `gc_budgeted_due_trigger` has already read that
-/// value for its old-reclaim arm, and nothing between that read and this one
-/// touches old-gen, so it passes a closure returning the value it holds rather
-/// than paying two more thread-local reads. The read happens where it always
-/// did: after the census seed, which changes only the young-side factor.
-fn young_scavenge_cap_due_with_old_reclaimable(old_reclaimable: impl FnOnce() -> usize) -> bool {
-    young_scavenge_cap_probe(old_reclaimable).due
-}
-
-/// [`young_scavenge_cap_due_with_old_reclaimable`]'s answer plus what it read
+/// [`young_scavenge_cap_due`]'s answer plus what it read
 /// to reach it — `None` when the cap is not in force and nothing was read.
 pub(super) struct YoungScavengeCapProbe {
     pub(super) due: bool,
     pub(super) reading: Option<super::trigger_watermark::YoungArmReading>,
 }
 
-pub(super) fn young_scavenge_cap_probe(
-    old_reclaimable: impl FnOnce() -> usize,
-) -> YoungScavengeCapProbe {
+pub(super) fn young_scavenge_cap_probe() -> YoungScavengeCapProbe {
     if !nursery_cap_active() {
         return YoungScavengeCapProbe {
             due: false,
@@ -92,7 +80,7 @@ pub(super) fn young_scavenge_cap_probe(
     {
         super::tenuring::maybe_seed_object_census_from_allocation(from_space_in_use);
     }
-    let cap = scavenge_nursery_cap_dueness_bytes_with(old_reclaimable);
+    let cap = scavenge_nursery_cap_dueness_bytes();
     // #10698: while the census is unseeded, the first reading at or past the
     // seed point seeds it and re-denominates the cap, so "not due" only
     // holds below whichever comes first.
@@ -143,22 +131,11 @@ pub(crate) fn young_generation_holds_a_nursery() -> bool {
 /// NOT feed `effective_next_arena_trigger`: this is about *dueness*, and a test
 /// that also moved the trigger clamp would be changing two things at once.
 pub(super) fn scavenge_nursery_cap_dueness_bytes() -> usize {
-    scavenge_nursery_cap_dueness_bytes_with(old_gen_reclaimable_pressure_bytes)
-}
-
-fn scavenge_nursery_cap_dueness_bytes_with(old_reclaimable: impl FnOnce() -> usize) -> usize {
     #[cfg(test)]
     if let Some(bytes) = GC_NURSERY_CAP_TEST_DUE_BYTES.with(TriggerInput::get) {
         return bytes;
     }
-    let influx_driven = super::tenuring::ladder_nursery_cap_bytes();
-    let old_reclaimable = old_reclaimable();
-    debug_assert_eq!(
-        old_reclaimable,
-        old_gen_reclaimable_pressure_bytes(),
-        "the old-gen pressure a due check reuses must still be the current value"
-    );
-    super::tenuring::scavenge_nursery_cap_from(influx_driven, old_reclaimable)
+    super::tenuring::scavenge_nursery_cap_effective_bytes()
 }
 
 #[cfg(test)]

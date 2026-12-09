@@ -298,7 +298,6 @@ pub(crate) fn lower_add(
     let family = &add.family;
     let slot = add.index;
     let barrier_needed = !crate::expr::expr_produces_non_pointer_bits_by_construction(ctx, value);
-    let addref_needed = crate::expr::class_field_store_needs_string_addref(ctx, value);
     rooting::with_operands_rooted(ctx, &[object, value], |ctx, vals| {
         let (recv_box, val_double) = (vals[0].clone(), vals[1].clone());
         let before = layout_id(ctx, &family.states[slot]);
@@ -372,7 +371,6 @@ pub(crate) fn lower_add(
             &slot_ptr,
             &val_double,
             &obj_handle,
-            addref_needed,
             &obj_bits,
             &slot_addr,
             barrier_needed,
@@ -555,7 +553,6 @@ pub(crate) fn lower_assign(ctx: &mut FnCtx<'_>, site: &Site, expr: &Expr) -> Res
             let value = group.reread(ctx, operands[slot])?;
             let barrier_needed =
                 !crate::expr::expr_produces_non_pointer_bits_by_construction(ctx, arg);
-            let addref_needed = crate::expr::class_field_store_needs_string_addref(ctx, arg);
             let offset = (header + 8 * slot as u64).to_string();
             let (slot_ptr, slot_addr) = {
                 let blk = ctx.block();
@@ -568,7 +565,6 @@ pub(crate) fn lower_assign(ctx: &mut FnCtx<'_>, site: &Site, expr: &Expr) -> Res
                 &slot_ptr,
                 &value,
                 &obj_handle,
-                addref_needed,
                 &obj_bits,
                 &slot_addr,
                 barrier_needed,

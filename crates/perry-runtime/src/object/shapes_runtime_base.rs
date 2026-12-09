@@ -4,13 +4,15 @@
 //! (`INCOMING_MESSAGE`, `SERVER_RESPONSE`: the payload cell, the request's
 //! header view) stays the authority for those slots when the program adds
 //! keys to its object (`req[sym] = meta`, `res.write = ...`). Such an add
-//! moves the object to a dynamic shape whose key list starts with the
-//! layout's keys, each at the same slot: the add appends, it never moves a
-//! key. The shape's record names that layout as its *runtime base*, so a
-//! native reader answers from the fixed slot instead of a key lookup.
+//! moves the object to a dynamic shape whose key list holds the layout's
+//! keys, each at the same slot: the add appends, it never moves a key; an
+//! out-of-order fill of an optional key (`shapes_fill_last`) moves that key
+//! last in the list, still at its slot. The shape's record names that layout
+//! as its *runtime base*, so a native reader answers from the fixed slot
+//! instead of a key lookup. Native readers address slots, never positions.
 //!
 //! The base is a function of the two records' immutable facts: the key list
-//! prefix (key, entry byte, storage slot), the slots' field lanes, the
+//! entries (key, entry byte, storage slot), the slots' field lanes, the
 //! inline width, the kind and no integrity level. Every record states it
 //! from the moment it is published (a two-bit field of its key-prefix facts
 //! byte, `ShapeRecord::runtime_base_code`, derived beside the record's other
@@ -24,7 +26,8 @@
 //! key, in inline slot 0. A record whose immutable key prefix starts so
 //! states code 3, and the payload reader loads slot 0 instead of a key
 //! lookup. The key is private and runtime-only: no program write, delete or
-//! reflection reaches it, so the add-only lineage cannot lose it.
+//! reflection reaches it. An optional fill moves only the filled key,
+//! so the initialized payload stays first on the sibling too.
 
 use super::*;
 
@@ -97,8 +100,8 @@ pub(in crate::object) const PAYLOAD_BIRTH_CODE: u32 = 3;
 
 /// The runtime base code of `record`, published (or republished) under
 /// `word`: 0 none, else the index + 1 of the base layout it descends from.
-/// One compare per base rejects every record whose first key or key count
-/// does not fit, so publication of an unrelated shape reads no key list.
+/// Kind, key count and inline width exclude incompatible records before
+/// comparing any key.
 pub(in crate::object) fn runtime_base_code_of(record: &ShapeRecord, word: u32) -> u32 {
     let mut code = 0;
     for base in bases() {
@@ -159,9 +162,11 @@ unsafe fn payload_birth_prefix(record: &ShapeRecord) -> bool {
         && record.lane(0) == crate::object::field_rep::REP_ANY
 }
 
-/// Does `own` keep every key of `layout` at its position, slot, entry and
+/// Does `own` keep every key of `layout` at its slot with its entry and
 /// lane, inline, with the same kind, both on immutable key prefixes and with
-/// no integrity level?
+/// no integrity level? A key's position is free (a fill-last step moved an
+/// optional key later): a layout key is checked at its own position first,
+/// else found in `own`'s list by its key word.
 ///
 /// # Safety
 /// Both records' key lists are live; nothing allocates while they are read.
@@ -182,8 +187,7 @@ unsafe fn descends_from(own: &ShapeRecord, layout: &ShapeRecord) -> bool {
     );
     let layout_keys =
         crate::object::ObjectKeys::new(layout.keys as usize as *mut crate::ArrayHeader, count);
-    if keys.get(0).bits() != layout_keys.get(0).bits()
-        || own.integrity_flags() != 0
+    if own.integrity_flags() != 0
         || layout.integrity_flags() != 0
         || !keys_prefix_is_immutable(keys.arr())
         || !keys_prefix_is_immutable(layout_keys.arr())
@@ -192,11 +196,17 @@ unsafe fn descends_from(own: &ShapeRecord, layout: &ShapeRecord) -> bool {
     }
     (0..count).all(|i| {
         let slot = layout_keys.storage_slot(i);
-        keys.get(i).bits() == layout_keys.get(i).bits()
-            && keys.storage_slot(i) == slot
-            && crate::object::key_attrs::keys_entry(keys.arr(), i)
-                == crate::object::key_attrs::keys_entry(layout_keys.arr(), i)
-            && slot < layout.live_inline_slot_count
+        let key = layout_keys.get(i).bits();
+        let at = if keys.get(i).bits() == key {
+            Some(i)
+        } else {
+            (0..own.logical_key_count).find(|&j| keys.get(j).bits() == key)
+        };
+        at.is_some_and(|j| {
+            keys.storage_slot(j) == slot
+                && crate::object::key_attrs::keys_entry(keys.arr(), j)
+                    == crate::object::key_attrs::keys_entry(layout_keys.arr(), i)
+        }) && slot < layout.live_inline_slot_count
             && own.lane(slot) == layout.lane(slot)
     })
 }

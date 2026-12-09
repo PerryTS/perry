@@ -123,7 +123,8 @@ fn ensure_prefs_loaded() {
                 let mut prefs = p.borrow_mut();
                 if let Ok(contents) = std::fs::read_to_string(prefs_dir().join("prefs.ini")) {
                     parse_into(&mut prefs, &contents, true);
-                } else if let Ok(contents) = std::fs::read_to_string(legacy_dir().join("prefs.ini")) {
+                } else if let Ok(contents) = std::fs::read_to_string(legacy_dir().join("prefs.ini"))
+                {
                     parse_into(&mut prefs, &contents, false);
                 }
             });
@@ -171,18 +172,38 @@ mod dpapi {
         // SAFETY: crypt32.dll is a system DLL; the symbols have the CryptFn signature.
         unsafe {
             let module = LoadLibraryW(w!("crypt32.dll")).ok()?;
-            let name = if protect { s!("CryptProtectData") } else { s!("CryptUnprotectData") };
+            let name = if protect {
+                s!("CryptProtectData")
+            } else {
+                s!("CryptUnprotectData")
+            };
             GetProcAddress(module, name).map(|f| std::mem::transmute::<_, CryptFn>(f))
         }
     }
 
     fn run(bytes: &[u8], protect: bool) -> Option<Vec<u8>> {
         let f = function(protect)?;
-        let input = Blob { len: bytes.len() as u32, data: bytes.as_ptr() as *mut u8 };
-        let mut out = Blob { len: 0, data: std::ptr::null_mut() };
+        let input = Blob {
+            len: bytes.len() as u32,
+            data: bytes.as_ptr() as *mut u8,
+        };
+        let mut out = Blob {
+            len: 0,
+            data: std::ptr::null_mut(),
+        };
         let null = std::ptr::null_mut();
         // SAFETY: valid input blob; the output blob is LocalAlloc'd by DPAPI and freed below.
-        let ok = unsafe { f(&input, null, std::ptr::null(), null, null, CRYPTPROTECT_UI_FORBIDDEN, &mut out) };
+        let ok = unsafe {
+            f(
+                &input,
+                null,
+                std::ptr::null(),
+                null,
+                null,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        };
         if ok == 0 || out.data.is_null() {
             return None;
         }
@@ -220,7 +241,8 @@ fn ensure_keychain_loaded() {
                     .and_then(|b| String::from_utf8(b).ok());
                 if let Some(contents) = sealed {
                     parse_into(&mut kc, &contents, true);
-                } else if let Ok(contents) = std::fs::read_to_string(legacy_dir().join("keychain")) {
+                } else if let Ok(contents) = std::fs::read_to_string(legacy_dir().join("keychain"))
+                {
                     parse_into(&mut kc, &contents, false);
                 }
             });

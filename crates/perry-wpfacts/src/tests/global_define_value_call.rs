@@ -25,7 +25,7 @@ fn facts(src: &str) -> ProgramFacts {
 
 fn program(key: &str, call_helper: bool) -> String {
     let call = match call_helper {
-        true => "define(String(a.x), () => 1);\n",
+        true => "define(String(process.argv[2]), () => 1);\n",
         false => "",
     };
     format!(

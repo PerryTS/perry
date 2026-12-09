@@ -32,6 +32,8 @@ pub(crate) fn install_dyn_eval() {
     fetch_globals::install_global_eval();
 }
 mod async_generator_state;
+#[cfg(feature = "native-host-jobs")]
+pub(crate) use async_generator_state::native_promise_internal_shape as async_generator_internal_shape;
 mod generator;
 mod generator_state;
 mod install_static;
@@ -43,9 +45,12 @@ mod builtin_namespace;
 mod json_reflect_namespaces;
 mod math_namespace;
 
-mod object_intrinsic;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod browser_constructor;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_array_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_atomics_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_binary_intrinsics;
 #[cfg(feature = "native-host-objects")]
@@ -54,6 +59,16 @@ pub(crate) mod host_collection_intrinsics;
 pub(crate) mod host_core_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_error_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_finalization_registry;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_kind_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_source;
+#[cfg(all(feature = "native-host-objects", feature = "intl-namespace"))]
+pub(crate) mod host_intl_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_iterator_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_language_intrinsics;
 #[cfg(feature = "native-host-objects")]
@@ -64,6 +79,7 @@ pub(crate) mod host_reflect_intrinsics;
 pub(crate) mod host_regexp_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_string_intrinsics;
+mod object_intrinsic;
 pub(super) mod phase_rows;
 mod populate;
 pub(crate) use populate::learn_prototype_lanes;
@@ -126,10 +142,10 @@ pub(crate) use builtin_thunks::{
     global_this_parse_float_thunk, global_this_parse_int_thunk, js_math_round_value,
     ARRAY_CONSTRUCTOR_INFO,
 };
-pub use ctor_thunks::js_webcrypto_illegal_constructor;
 pub use ctor_thunks::builtin_constructor_value;
+pub use ctor_thunks::js_webcrypto_illegal_constructor;
 pub(crate) use ctor_thunks::{
-    builtin_prototype_value, is_array_prototype_method_value,
+    builtin_prototype_value, is_array_prototype_method_value, is_function_prototype_addr,
     is_function_prototype_object_value, normalize_eval_this_body, regexp_constructor_call_thunk,
     subtle_crypto_method_value, typed_array_constructor_call_thunk, webcrypto_method_value,
 };
@@ -139,6 +155,7 @@ pub(crate) use fetch_globals::collect_before_global_this_alloc_for_test;
 pub(crate) use fetch_globals::temporal_subclass_super;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use fetch_globals::thread_realm_global_addr;
+pub(crate) use fetch_globals::forget_module_top_this;
 pub(crate) use fetch_globals::{attach_fetch_handle_to_this, init_fetch_backed_receiver};
 pub(crate) use fetch_globals::{
     global_this_blob_thunk, global_this_builtin_noop_thunk, global_this_file_thunk,
@@ -147,7 +164,7 @@ pub(crate) use fetch_globals::{
     realm_is_complete,
 };
 pub use fetch_globals::{
-    js_fetch_or_value_super, js_get_global_core, js_get_global_this,
+    js_fetch_or_value_super, js_get_global_binding_object, js_get_global_core, js_get_global_this,
     js_global_or_console_property_by_name, js_module_top_this, js_realm_complete,
     js_realm_family_phase, js_request_subclass_init, js_response_subclass_init,
     perry_realm_complete, perry_realm_core_entry, perry_realm_family_phase,
@@ -177,9 +194,10 @@ pub(crate) use install_static::{
     builtin_species_getter_thunk, install_atomics_namespace_members,
     install_builtin_constructor_statics, install_builtin_species_accessor,
     install_constructor_static, install_noop_proto_methods, install_proto_method,
-    install_proto_method_alias, install_proto_method_rest, install_proto_method_rest_with_length,
-    subtle_crypto_decapsulate_bits_thunk, subtle_crypto_decapsulate_key_thunk,
-    subtle_crypto_encapsulate_bits_thunk, subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
+    install_proto_method_alias, install_proto_method_rest, install_proto_method_rest_with_captures,
+    install_proto_method_rest_with_length, subtle_crypto_decapsulate_bits_thunk,
+    subtle_crypto_decapsulate_key_thunk, subtle_crypto_encapsulate_bits_thunk,
+    subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use math_temporal::install_temporal_namespace;
@@ -209,6 +227,7 @@ pub(crate) use typed_array::{
     validate_array_buffer_species_constructor,
 };
 
+pub(crate) use array_error::array_prototype_slice_thunk;
 pub(crate) use array_error::array_prototype_values_thunk;
 
 pub(crate) use install_static::install_proto_method_with_key;

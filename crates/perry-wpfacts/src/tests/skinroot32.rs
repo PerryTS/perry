@@ -48,7 +48,7 @@ fn prog(uuid: &str, name: &str) -> String {
            return uuid.toLowerCase();
          }}
          class Root {{ uuid: string; name: string; constructor(n: string) {{ this.uuid = generateUUID(); this.name = n; }} }}
-         const root = new Root(String(Date.now()));
+         const root = new Root(String(process.argv[2]));
          class Mixer {{
            byRoot: any = {{}};
            add(binding: any, rootUuid: string, trackName: string) {{
@@ -114,7 +114,7 @@ fn k2_chain_member_with_dot_is_seen() {
     let src = "class P { 'x.q'() { return 1; } }
                class B { q = 2; }
                const o: any = new P();
-               const k = String(Date.now()) + '.q';
+               const k = String(process.argv[2]) + '.q';
                const f: any = o[k];
                console.log(f.q);";
     let pf = facts(src);

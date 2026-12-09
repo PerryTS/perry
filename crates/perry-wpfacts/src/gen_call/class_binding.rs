@@ -18,6 +18,20 @@ impl Gen<'_> {
     }
 }
 
+impl Gen<'_> {
+    /// `js_iterator_result_validate(v)` (`perry-runtime` `symbol/iterator.rs`):
+    /// returns `v` when it is an object, else throws a realm TypeError
+    /// (IteratorNext / AsyncIteratorClose, ECMA-262 7.4.2 / 7.4.8). The result
+    /// is the object values of the argument; the argument does not escape.
+    pub(super) fn iterator_result_validate(&mut self, v: NodeId) -> NodeId {
+        let result = self.tmp("iterator-result-validate");
+        self.m.cons(v, Cons::Objects { dst: result });
+        let region = self.region();
+        self.m.add_tok(region, self.runtime_error);
+        result
+    }
+}
+
 impl Model {
     fn class_binding_field(&mut self, class: Tok) -> Option<NodeId> {
         if let TokKind::ClassObj(_) = self.toks[class as usize] {

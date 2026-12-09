@@ -104,7 +104,7 @@ pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Ha
         } else {
             filename.clone()
         };
-        Connection::open(&resolved)
+        Connection::open(perry_runtime::agent_state::os_path_str(&resolved))
     };
 
     match conn {

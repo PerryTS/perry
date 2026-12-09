@@ -807,7 +807,6 @@ pub(crate) fn class_object_value_root_store(class_id: u32, obj_ptr: *mut ObjectH
         }
         guard.as_mut().unwrap().insert(class_id, bits);
     });
-    crate::gc::runtime_write_barrier_root_raw_ptr(obj_ptr);
 }
 
 /// Has a class object of template `class_id` been created? The answer is the
@@ -842,11 +841,10 @@ pub(crate) fn class_object_value_for_cid(class_id: u32) -> Option<f64> {
 /// pointer
 ///
 /// This function holds `proto_ptr` as a bare pointer and re-uses it AFTER the
-/// registry insert, for `class_prototype_object_addr_index_rekey` and for
-/// `runtime_write_barrier_root_raw_ptr`. Anything inserted here that can
-/// allocate — a mark, a hook, a counter that ensures a side record — can
-/// trigger a collection that MOVES the object, and both of those later uses
-/// then run on a stale address.
+/// registry insert, for `class_prototype_object_addr_index_rekey`. Anything
+/// inserted here that can allocate — a mark, a hook, a counter that ensures a
+/// side record — can trigger a collection that MOVES the object, and that
+/// later use then runs on a stale address.
 ///
 /// #10842 learned this by adding one line: marking the registered prototype
 /// with `proto_validity::mark_object_as_prototype`, which calls
@@ -877,7 +875,6 @@ pub(crate) fn class_prototype_object_root_store(class_id: u32, proto_ptr: *mut O
         retire_displaced_decl_prototype(old as *mut ObjectHeader);
     }
     class_prototype_object_addr_index_rekey(old.unwrap_or(0), proto_ptr as usize);
-    crate::gc::runtime_write_barrier_root_raw_ptr(proto_ptr);
     // The effective holder is the CLASS identity's word. A declared
     // holder has precedence over the synthetic input, as on ordinary Get.
     if class_decl_prototype_object(class_id).is_null()
@@ -1014,7 +1011,6 @@ pub(crate) fn class_parent_closure_root_store(class_id: u32, closure_addr: usize
         }
         guard.as_mut().unwrap().insert(class_id, closure_addr);
     });
-    crate::gc::runtime_write_barrier_root_raw_ptr(closure_addr as *const u8);
 }
 
 /// Look up the parent-closure address recorded for a child class_id, if any.
@@ -1840,7 +1836,7 @@ pub(crate) fn static_parent_prototype_bits(class_id: u32) -> Option<u64> {
             // `EventEmitter.prototype`.
             reserved_native_parent_prototype_bits(parent_id)
         });
-    parent_proto.or_else(global_object_prototype_bits)
+    parent_proto.or_else(|| creation_realm_object_prototype_bits(class_realm_owner(class_id)))
 }
 
 pub(crate) fn class_decl_prototype_value_for_instance_class(class_id: u32) -> Option<f64> {
@@ -1853,6 +1849,28 @@ pub(crate) fn class_decl_prototype_value_for_instance_class(class_id: u32) -> Op
 
 pub(crate) fn global_object_prototype_bits() -> Option<u64> {
     crate::object::object_prototype_intrinsic_bits()
+}
+
+/// `%Object.prototype%` of `owner`'s creation realm, as NaN-boxed bits: the
+/// default parent of a class prototype `owner` (or of class `owner`'s
+/// prototype). The thread realm's (`global_object_prototype_bits`) off host
+/// and while one host realm is published; otherwise the host's allocation
+/// metadata names the realm, as for a `PROTO_ID_DEFAULT` link.
+pub(crate) fn creation_realm_object_prototype_bits(owner: usize) -> Option<u64> {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(addr) =
+        crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(owner)
+    {
+        return Some(crate::value::js_nanbox_pointer(addr as i64).to_bits());
+    }
+    let _ = owner;
+    global_object_prototype_bits()
+}
+
+/// The creation-realm owner of class `class_id`'s prototype: its minted class
+/// function (0 while none is minted: the thread realm answers).
+pub(crate) fn class_realm_owner(class_id: u32) -> usize {
+    crate::object::class_value::class_value_if_minted(class_id).map_or(0, |p| p as usize)
 }
 
 #[cfg(test)]

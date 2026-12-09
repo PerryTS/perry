@@ -118,10 +118,12 @@ pub(crate) fn ensure(function: f64) -> *mut ObjectHeader {
         super::host_objects::perry_host_object_is_ordinary_v1(prototype.get_nanbox_u64()),
         "Native ordinary prototype allocator returned an exotic object"
     );
-    // A born null link is a shape fact with no explicit link recorded over it.
+    // A born null link is a shape fact: the cell reads null, and the static
+    // prototype is that null identity (`Some(TAG_NULL)`), not "no link".
     assert!(
         unsafe { super::shapes::cell_prototype_is_null(ptr as usize) }
-            && super::prototype_chain::object_static_prototype(ptr as usize).is_none(),
+            && super::prototype_chain::object_static_prototype(ptr as usize)
+                == Some(crate::value::TAG_NULL),
         "Native ordinary prototype must be born with null prototype"
     );
     super::prototype_chain::object_set_static_prototype(ptr as usize, parent.get_nanbox_u64());

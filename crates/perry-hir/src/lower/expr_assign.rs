@@ -885,19 +885,6 @@ fn lower_assignment_target(
                                 // Issue #2210 — `server.headersTimeout = N` etc.
                                 // route to the `__set_<name>` FFI variants. Phase
                                 // 1 just stores; Phase 2 wires hyper deadlines.
-                                ("HttpServer", "headersTimeout") => Some("__set_headersTimeout"),
-                                ("HttpServer", "keepAliveTimeout") => {
-                                    Some("__set_keepAliveTimeout")
-                                }
-                                ("HttpServer", "keepAliveTimeoutBuffer") => {
-                                    Some("__set_keepAliveTimeoutBuffer")
-                                }
-                                ("HttpServer", "requestTimeout") => Some("__set_requestTimeout"),
-                                ("HttpServer", "timeout") => Some("__set_timeout"),
-                                ("HttpServer", "maxHeadersCount") => Some("__set_maxHeadersCount"),
-                                ("HttpServer", "maxRequestsPerSocket") => {
-                                    Some("__set_maxRequestsPerSocket")
-                                }
                                 ("HttpsServer", "headersTimeout") => Some("__set_headersTimeout"),
                                 ("HttpsServer", "keepAliveTimeout") => {
                                     Some("__set_keepAliveTimeout")
@@ -966,10 +953,11 @@ fn lower_assignment_target(
                 );
                 if url_setter {
                     let is_url_recv = match member.obj.as_ref() {
+                        // NH-NEW-BRAND: a host construction is no Perry URL.
                         ast::Expr::New(new_expr) => matches!(
                             new_expr.callee.as_ref(),
                             ast::Expr::Ident(ident) if ident.sym.as_ref() == "URL"
-                        ),
+                        ) && !super::native_host_constructs(ctx, &new_expr.callee),
                         ast::Expr::Ident(ident) => ctx
                             .lookup_local_type(ident.sym.as_ref())
                             .map(|ty| matches!(ty, Type::Named(n) if n == "URL"))
@@ -1542,7 +1530,8 @@ pub(crate) fn hoist_compound_member_assign(
                 _ => Type::Any,
             };
             let id = ctx.fresh_local();
-            stmts.push(Stmt::Let { lexical: false,
+            stmts.push(Stmt::Let {
+                lexical: false,
                 byte_offset: assign.span.lo.0,
                 id,
                 name: format!("__cmpd_{}_{}", tag, id),

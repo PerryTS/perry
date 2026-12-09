@@ -106,6 +106,7 @@ fn register_boxed_primitive_payload(obj: *mut crate::object::ObjectHeader, paylo
             crate::meta_obj_runtime_born!(obj),
             crate::object::MetaReason::BoxedPrimitive,
         );
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).boxed_primitive) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): private metadata child slot + exact barrier.
         (*meta).boxed_primitive = payload.to_bits();
         crate::gc::runtime_write_barrier_slot(
@@ -306,6 +307,24 @@ pub(crate) fn native_number_object(number: f64, prototype: f64) -> f64 {
     let prototype = scope.root_nanbox_f64(prototype);
     let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_NUMBER, 0));
     register_boxed_primitive_payload(object.get_raw_mut_ptr(), number);
+    crate::object::prototype_chain::object_set_static_prototype(
+        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
+        prototype.get_nanbox_u64(),
+    );
+    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64)
+}
+
+/// Native Boolean birth (`new Boolean(x)` / `%Boolean.prototype%`) after
+/// ToBoolean and the newTarget prototype Get; mirrors `native_number_object`.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_boolean_object(value: bool, prototype: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let prototype = scope.root_nanbox_f64(prototype);
+    let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_BOOLEAN, 0));
+    register_boxed_primitive_payload(
+        object.get_raw_mut_ptr(),
+        f64::from_bits(crate::value::JSValue::bool(value).bits()),
+    );
     crate::object::prototype_chain::object_set_static_prototype(
         object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
         prototype.get_nanbox_u64(),

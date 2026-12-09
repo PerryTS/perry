@@ -583,12 +583,17 @@ pub(super) fn cp_register_windows_live_child(
         stdin,
         stdout,
         stderr,
+        hosted,
     } = child;
     let win_proc_handle = cp_win_dup_raw_proc_handle(process.as_raw_handle());
     let waiter: CpWaiter = Box::new(move || {
         let raw = process.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
         if unsafe { WaitForSingleObject(raw, INFINITE) } == u32::MAX {
             return (Some(-1), None);
+        }
+        // A host-claimed child: the exit code is the host's.
+        if let Some(hosted) = &hosted {
+            return (Some(hosted.exit_code()), None);
         }
         let mut code = 0u32;
         if unsafe { GetExitCodeProcess(raw, &mut code) } == 0 {
@@ -965,6 +970,25 @@ pub fn cp_ipc_send_raw_json(handle: u64, json: &str) -> bool {
     }
 }
 
+/// Serialize the indexed listener reply and its descriptor with child IPC writes.
+#[cfg(unix)]
+pub(crate) fn cp_ipc_listener_reply(
+    handle: u64,
+    request: u64,
+    result: i32,
+    fd: Option<i32>,
+    rr: bool,
+) -> bool {
+    let guard = cp_live_lock();
+    guard
+        .as_ref()
+        .and_then(|map| map.get(&handle))
+        .and_then(|child| child.ipc_send.as_ref())
+        .is_some_and(|socket| {
+            crate::cluster_sched::send_listener_reply(socket, request, result, fd, rr)
+        })
+}
+
 /// Pass a connection fd to a child over its IPC socketpair via `SCM_RIGHTS`
 /// (#4962 SCHED_RR). Holds the live-child lock so the framed send is atomic
 /// against `cp_ipc_send`. Returns false (caller closes the fd) when the child
@@ -1144,7 +1168,10 @@ pub extern "C" fn js_child_process_spawn_streams(
         .map_err(|error| (error, Vec::new()))
         .and_then(|pipes| {
             #[cfg(not(windows))]
-            let launch = command.spawn();
+            let launch = crate::agent_state::spawn::refuse_unclaimed_self(
+                &command.get_program().to_string_lossy(),
+            )
+            .and_then(|()| command.spawn());
             #[cfg(windows)]
             let launch = super::windows_child::spawn(
                 &mut command,
@@ -1212,7 +1239,12 @@ pub extern "C" fn js_child_process_spawn_streams(
             cp_set_field(cp, b"pid", cp_undefined());
             let code = super::cp_io_error_code(&e);
             let syscall = format!("spawn {cmd_str}");
-            let message = format!("{syscall} {code}");
+            // A spawn an embedding host refused names the reason.
+            let message = if code == "ENOTSUP" {
+                format!("{syscall} {code}: {e}")
+            } else {
+                format!("{syscall} {code}")
+            };
             // Node's error `spawnargs` excludes argv0 (internally `slice(1)`
             // of the handle's spawnargs), unlike `child.spawnargs`.
             let mut err_args = crate::array::js_array_alloc(arg_strs.len() as u32);

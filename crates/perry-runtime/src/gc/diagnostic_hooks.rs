@@ -4,7 +4,7 @@ use super::*;
 use crate::feature_hooks::Hook;
 
 pub(super) static MINOR_COLLECTION: Hook<
-    fn(GcTriggerSnapshot, FullEscalation, CopyingFastPath) -> GcCollectOutcome,
+    fn(GcTriggerSnapshot, FullEscalation, CopyingFastPath, FallbackMoves) -> GcCollectOutcome,
 > = Hook::empty();
 
 type CycleStep = fn(&mut GcCycleState, GcWorkBudget) -> GcCycleStepResult;

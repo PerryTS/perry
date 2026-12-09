@@ -1,6 +1,6 @@
 //! `Stats` / bigint-`Stats` object + `statSync` / `lstatSync`.
 
-use std::fs;
+use crate::agent_state::fs;
 #[cfg(unix)]
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 

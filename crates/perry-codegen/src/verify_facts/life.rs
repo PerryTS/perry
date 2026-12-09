@@ -229,9 +229,58 @@ pub(crate) fn watch_call(
     out
 }
 
+/// FRAMECL (gcaudit/DESIGN_frame_closures.md §5, check mode): `expr` is a
+/// call, a `new` or a folded built-in call about to be lowered, and some
+/// argument is a closure literal the whole-program fate places in the frame
+/// (`ElisionFacts::frame_closures`). The check build births it on the heap
+/// (`expr::closure::frame_s1` is off); here each one gets a token slot, the
+/// lowered birth registers it (`birth_lowered`), and `end_call` declares it
+/// dead when the call returns. A collection that still reaches it (a heap
+/// store, a retaining built-in, an escape) exits 86 naming the holder.
+pub(crate) fn watch_frame_args(ctx: &mut FnCtx<'_>, expr: &Expr) -> Vec<(String, String, String)> {
+    if !crate::verify_facts::life_claims_on() || ctx.wpfacts.frame_closures.is_empty() {
+        return Vec::new();
+    }
+    let args: Vec<&Expr> = match expr {
+        Expr::Call { args, .. } | Expr::New { args, .. } => args.iter().collect(),
+        _ => match perry_hir::folded_call::folded_call(expr) {
+            Some(call) => call.args,
+            None => return Vec::new(),
+        },
+    };
+    let mut out = Vec::new();
+    for (i, a) in args.into_iter().enumerate() {
+        let Expr::Closure { func_id, .. } = a else {
+            continue;
+        };
+        let Some((verdict, targets)) = ctx.wpfacts.frame_closures.get(func_id).cloned() else {
+            continue;
+        };
+        if verdict != "frame" {
+            continue;
+        }
+        let b = ClaimBirth {
+            kind: "closure",
+            class: "-".to_string(),
+            offset: format!("fn#{func_id}"),
+            proof: "proven".to_string(),
+            fate: format!("{targets}#{i}"),
+        };
+        let slot = ctx.func.alloca_entry(I64);
+        ctx.func.entry_allocas_push_store(I64, "0", &slot);
+        let (pointer, len) = site(ctx, &b, "call", None);
+        WATCH.with(|w| {
+            w.borrow_mut()
+                .push((a as *const Expr as usize, slot.clone()))
+        });
+        out.push((slot, pointer, len));
+    }
+    out
+}
+
 /// A watched argument birth was lowered to `value`: register it.
 pub(crate) fn birth_lowered(ctx: &mut FnCtx<'_>, e: &Expr, value: &str) {
-    if ctx.life_claims.dropped_args.is_empty() {
+    if ctx.life_claims.dropped_args.is_empty() && WATCH.with(|w| w.borrow().is_empty()) {
         return;
     }
     let at = e as *const Expr as usize;

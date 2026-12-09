@@ -25,6 +25,13 @@ pub(crate) fn object_proto_lacks(name: &str) -> bool {
     members::member(members::Family::Object, name).is_none()
 }
 
+/// OHOP: `%Object.prototype%`'s intrinsic description holds `name` as a
+/// method (`hasOwnProperty`, `toString`, ...; `constructor` and the
+/// `__proto__` accessor are none): `derive::object_proto_member`.
+pub(crate) fn object_proto_method(name: &str) -> bool {
+    members::object_proto_methods().any(|k| k == name)
+}
+
 /// `%Array.prototype%`'s intrinsic description lacks `name`, and so does
 /// `%Object.prototype%`'s, which follows it on an array's chain
 /// (`derive::array_absent`).
@@ -34,6 +41,7 @@ pub(crate) fn family_chain_lacks(fam: NativeFamily, name: &str) -> bool {
         NativeFamily::Str => members::Family::Str,
         NativeFamily::Num => members::Family::Num,
         NativeFamily::Bool => members::Family::Bool,
+        NativeFamily::BigInt => members::Family::BigInt,
         _ => return false,
     };
     members::member(f, name).is_none()
@@ -51,10 +59,7 @@ pub(crate) fn native_chain(holder: &str) -> Vec<String> {
         .strip_suffix(".prototype")
         .unwrap_or(holder)
         .to_string()];
-    let own = loads::view_chain(Some(holder)).or_else(|| match holder.ends_with(".prototype") {
-        true => members::realm_entry(holder),
-        false => members::realm_entry(&format!("{holder}.prototype")),
-    });
+    let own = native_chain_start(holder);
     let mut at = own.and_then(|e| e.proto).and_then(members::realm_entry);
     while let Some(e) = at {
         if e.name == "Object.prototype" {
@@ -69,14 +74,25 @@ pub(crate) fn native_chain(holder: &str) -> Vec<String> {
     out
 }
 
+pub(in crate::builtins) fn native_chain_start(
+    holder: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    loads::view_chain(Some(holder)).or_else(|| match holder.ends_with(".prototype") {
+        true => members::realm_entry(holder),
+        false => members::realm_entry(&format!("{holder}.prototype")),
+    })
+}
+
 /// The own prototype a lookup on builtin receiver `t` passes before
 /// `Object.prototype`, by its kind: a builtin object's (`BObj::what`), an
 /// array's `Array.prototype`.
 pub(crate) fn chain_holder(m: &Model, t: Tok) -> Option<&'static str> {
+    if array_chain(m, t) {
+        return Some(NativeFamily::Array.chain_holder());
+    }
     match &m.toks[t as usize] {
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::BObj { what, .. } => Some(*what),
-            TmplKind::Arr { .. } => Some("Array"),
             _ => None,
         },
         _ => None,
@@ -290,6 +306,7 @@ pub(crate) fn native_locked(m: &Model, fam: NativeFamily, a: Atom) -> bool {
         NativeFamily::Num => members::locked_read(Family::Num, None, name),
         NativeFamily::Promise => members::locked_read(Family::Promise, None, name),
         NativeFamily::Bool => members::locked_read(Family::Bool, None, name),
+        NativeFamily::BigInt => members::locked_read(Family::BigInt, None, name),
         // `%TypedArray%.prototype` is no locked prototype: its writes are
         // obligation 4's (`derive::builtin_protos_unwritten`).
         NativeFamily::TypedArray => false,

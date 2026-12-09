@@ -127,7 +127,10 @@ enum Field {
 unsafe fn record_value_piece(bits: u64) -> Option<Piece> {
     if bits & crate::value::TAG_MASK == STRING_TAG {
         let header = (bits & POINTER_MASK) as *const StringHeader;
-        if !header.is_null() && (*header).flags & crate::string::STRING_FLAG_JSON_ESCAPE_FREE != 0 {
+        if !header.is_null()
+            && (*header).flags & crate::string::STRING_FLAG_JSON_ESCAPE_FREE != 0
+            && crate::string::header_proves_utf8(header)
+        {
             let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
             let (source, len) =
                 crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch)?;
@@ -409,7 +412,14 @@ unsafe fn emit_repeated_output(
         let bytes = cached.bytes as u32;
         let units = cached.units as u32;
         let (result, output) = string_storage_alloc(bytes);
-        init_string_header(result, units, bytes, bytes, 0, 0);
+        init_string_header(
+            result,
+            units,
+            bytes,
+            bytes,
+            0,
+            crate::string::STRING_FLAG_WTF8_VALIDATED,
+        );
         super::stringify_copy::copy_bytes(cached.data.as_ptr(), output, bytes as usize);
         Some(JSValue::string_ptr(result))
     })
@@ -471,7 +481,14 @@ unsafe fn emit_cached_record_uncached(
     }
     let construction = large_output.then(crate::gc::GcSuppressScope::new);
     let (result, output, malloc_tracked) = json_output_storage_alloc(bytes);
-    init_string_header(result, units, bytes, bytes, 0, 0);
+    init_string_header(
+        result,
+        units,
+        bytes,
+        bytes,
+        0,
+        crate::string::STRING_FLAG_WTF8_VALIDATED,
+    );
     let value = input.with_const_ptr(|obj: *const crate::ObjectHeader| {
         let mut at = 0usize;
         for i in 0..fields {
@@ -573,7 +590,14 @@ unsafe fn emit_cached_record_memo(
     let repeated_candidate = bytes as usize <= MAX_REPEATED_OUTPUT_BYTES;
     let construction = large_output.then(crate::gc::GcSuppressScope::new);
     let (result, output, malloc_tracked) = json_output_storage_alloc(bytes);
-    init_string_header(result, units, bytes, bytes, 0, 0);
+    init_string_header(
+        result,
+        units,
+        bytes,
+        bytes,
+        0,
+        crate::string::STRING_FLAG_WTF8_VALIDATED,
+    );
     let value = input.with_const_ptr(|obj: *const crate::ObjectHeader| {
         let mut at = 0usize;
         let mut signature = (*prefix).shape.0 as u64 ^ fields as u64;
@@ -760,7 +784,14 @@ unsafe fn emit_record(obj: *const crate::ObjectHeader, fields: usize) -> Option<
     }
     let construction = large_output.then(crate::gc::GcSuppressScope::new);
     let (result, output, malloc_tracked) = json_output_storage_alloc(bytes);
-    init_string_header(result, units, bytes, bytes, 0, 0);
+    init_string_header(
+        result,
+        units,
+        bytes,
+        bytes,
+        0,
+        crate::string::STRING_FLAG_WTF8_VALIDATED,
+    );
     let value = input.with_const_ptr(|obj: *const crate::ObjectHeader| {
         let keys_view = crate::object::object_keys(obj);
         if crate::object::overflow::is_table(keys_view.arr()) {

@@ -51,7 +51,7 @@ fn test_trace_closure_uses_pointer_layout_mask() {
     trace_marked_objects::<{ cfg!(test) }>(&valid_ptrs);
     assert_eq!(test_trace_slot_reads(), 8);
     unsafe {
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
 
     clear_marks();

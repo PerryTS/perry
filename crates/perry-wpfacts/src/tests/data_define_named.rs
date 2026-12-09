@@ -66,17 +66,22 @@ const NAMED: &str = "Object.defineProperty(this, \"id\", { value: n++ })";
 #[test]
 fn named_data_define_reads_no_builtin_member() {
     let v = recv(&facts(&prog("", NAMED, "")));
-    assert_eq!(v, vec!["B"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["B"], "{v:?}");
 }
 
 #[test]
 fn named_data_define_keeps_field_values() {
     let pf = facts(&prog("", NAMED, ""));
-    // `uuid: string;` is a class field: undefined from birth until the
-    // constructor's store.
-    assert_eq!(prims(&pf, "length"), prim::STR | prim::UNDEF, "uuid");
-    // `id` is no birth key: a read may miss it (undefined), never more.
-    assert_eq!(prims(&pf, "toFixed"), prim::NUM | prim::UNDEF, "id");
+    // `uuid: string;` is a class field, undefined from birth until the
+    // constructor's store; no read sees the instance before that store
+    // (the constructor writes `uuid` before `this` leaves it: a definite
+    // birth key), so `a.uuid` is a String.
+    assert_eq!(prims(&pf, "length"), prim::STR, "uuid");
+    // `id` is defined the same way: `Object.defineProperty(this, "id", ..)`
+    // is the constructor's first step (ECMA-262 20.1.2.4, 10.1.6.3: an own
+    // data property), before `this` leaves it, so every read of `a.id`
+    // finds it (10.1.8.1 OrdinaryGet of a present key) and sees a Number.
+    assert_eq!(prims(&pf, "toFixed"), prim::NUM, "id");
 }
 
 #[test]
@@ -109,8 +114,33 @@ fn earlier_hard_mark_seeds() {
 #[test]
 fn unknown_descriptor_seeds() {
     let def = "Object.defineProperty(this, \"id\", (globalThis as any).desc)";
-    let v = recv(&facts(&unseen(&prog("", def, ""))));
-    assert!(v.len() > 1, "{v:?}");
+    let pf = facts(&unseen(&prog("", def, "")));
+    // Reading id can call a foreign getter with A as its receiver.
+    let a = tmpl(&pf, "A");
+    assert!(a.escape.is_some(), "{a:?}");
+    for key in ["id", "uuid"] {
+        let kind = &field(a, key).kind;
+        assert!(kind.top, "{key}: {kind:?}");
+        assert_eq!(kind.prims, prim::ALL, "{key}");
+    }
+
+    // byRoot[a.uuid] can read the writable Object.prototype.constructor
+    // (DEC 250). Its replacement in the unseen module can be any value.
+    let reads: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "p" && !s.is_call)
+        .collect();
+    assert_eq!(reads.len(), 2);
+    for s in reads {
+        assert!(s.top, "p at {}", s.byte_offset);
+        assert_eq!(s.receiver_prims, prim::ALL, "p at {}", s.byte_offset);
+        assert!(
+            s.receivers.iter().any(|r| r == "t.ts:B"),
+            "{:?}",
+            s.receivers
+        );
+    }
 }
 
 /// A descriptor from `JSON.parse` holds no function: a get/set it names
@@ -119,7 +149,7 @@ fn unknown_descriptor_seeds() {
 fn json_descriptor_defines_data() {
     let def = "Object.defineProperty(this, \"id\", JSON.parse(process.argv[2]))";
     let v = recv(&facts(&prog("", def, "")));
-    assert_eq!(v, vec!["B"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["B"], "{v:?}");
 }
 
 #[test]

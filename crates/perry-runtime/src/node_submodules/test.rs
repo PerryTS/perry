@@ -694,7 +694,6 @@ fn schedule_mock_implementation_once(state: &mut MockState, call: usize, impleme
     } else {
         state.once.push((call, implementation));
     }
-    crate::gc::runtime_write_barrier_root_nanbox(implementation.to_bits());
 }
 
 fn take_mock_implementation(state: &mut MockState) -> f64 {

@@ -203,7 +203,10 @@ pub(crate) unsafe fn nm_dispatch_events(ctx: &NmCtx, module_name: &str, method_n
         typed_kind
     );
     match (module_name, method_name) {
-        ("events", "init") => f64::from_bits(crate::value::TAG_UNDEFINED),
+        ("events", "init") => crate::node_stream::event_emitter_init(
+            crate::value::js_nanbox_pointer(obj as i64),
+            arg(0),
+        ),
         ("events", "EventEmitterAsyncResource") => {
             let message =
                 b"Class constructor EventEmitterAsyncResource cannot be invoked without 'new'";

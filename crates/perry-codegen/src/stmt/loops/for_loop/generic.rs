@@ -662,6 +662,8 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
                 emit_overflow_exit_step(ctx, state, update_expr, guard)?
             }
             None => {
+                // The update's value is discarded (`FnCtx::discard_this_expr`).
+                ctx.discard_this_expr = true;
                 let _ = lower_expr(ctx, update_expr)?;
             }
         }

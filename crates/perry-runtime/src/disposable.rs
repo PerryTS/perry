@@ -135,9 +135,19 @@ pub const CLASS_ID_ASYNC_DISPOSABLE_STACK: u32 = 0xFFFF_003D;
 /// free id after the DisposableStack/AsyncDisposableStack block below.
 pub const CLASS_ID_SUPPRESSED_ERROR: u32 = 0xFFFF_003E;
 
+// The internal slots of a stack (ECMA-262 27.3.3 / 27.4.3):
+// [[DisposeCapability]] (the disposers array) and [[DisposableState]] (the
+// disposed flag). They are private runtime-symbol keys of the instance's own
+// layout, its first two keys: never a property, so a program property added
+// later (`stack.x = 1`) takes a slot after them instead of replacing the
+// disposers, and they are read and written by storage slot.
 const FIELD_DISPOSERS: u32 = 0;
 const FIELD_DISPOSED: u32 = 1;
 const STACK_FIELD_COUNT: u32 = 2;
+const STACK_SLOTS: [&crate::object::layout_desc::StaticAtom; STACK_FIELD_COUNT as usize] = [
+    &crate::object::runtime_layouts::NP_SYMBOL_DISPOSE_CAPABILITY,
+    &crate::object::runtime_layouts::NP_SYMBOL_DISPOSABLE_STATE,
+];
 
 #[inline]
 fn undefined() -> f64 {
@@ -161,6 +171,7 @@ fn alloc_stack(class_id: u32) -> *mut ObjectHeader {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
+    crate::object::shaped_symbols::define_internal_slots(&obj, &STACK_SLOTS);
     let name = if class_id == CLASS_ID_ASYNC_DISPOSABLE_STACK {
         "AsyncDisposableStack"
     } else {
@@ -640,6 +651,87 @@ mod tests {
             let moved = js_disposable_stack_move(stack);
             let proto = crate::object::js_object_get_prototype_of(moved);
             assert_eq!(proto.to_bits(), want.to_bits(), "{name}.prototype.move()");
+        }
+    }
+
+    static RAN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    extern "C" fn count_disposal(_: *const ClosureHeader, _: JsThis) -> f64 {
+        RAN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        undefined()
+    }
+
+    fn json(value: f64) -> String {
+        // SAFETY: a value of a live test object.
+        let text = unsafe { crate::json::js_json_stringify(value, 0) };
+        crate::validators::received::read_js_string_pub(js_nanbox_string(text as i64))
+    }
+
+    fn own_names(stack: *mut ObjectHeader) -> String {
+        json(crate::object::js_object_get_own_property_names(
+            js_nanbox_pointer(stack as i64),
+        ))
+    }
+
+    fn set_named(stack: *mut ObjectHeader, name: &str, value: f64) {
+        let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        crate::object::js_object_set_field_by_name(stack, key, value);
+    }
+
+    /// The disposers and the disposed flag are internal slots (ECMA-262
+    /// 27.3.3 [[DisposeCapability]] / [[DisposableState]]): a stack owns no
+    /// property, and program properties added before and after `defer` take
+    /// their own slots, so `dispose()` still runs every disposer and `move()`
+    /// hands them over (they used to land in field 0 and replace the
+    /// disposers).
+    #[test]
+    fn program_properties_leave_the_stack_slots_intact() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _ = crate::state::state();
+        let births: [extern "C" fn() -> *mut ObjectHeader; 2] =
+            [js_disposable_stack_new, js_async_disposable_stack_new];
+        for birth in births {
+            RAN.store(0, std::sync::atomic::Ordering::SeqCst);
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let stack = scope.root_raw_mut_ptr(birth());
+            let ptr = || stack.get_raw_mut_ptr::<ObjectHeader>();
+            assert_eq!(own_names(ptr()), "[]");
+            assert_eq!(json(js_nanbox_pointer(ptr() as i64)), "{}");
+
+            set_named(ptr(), "x", 1.0);
+            let disposer = scope.root_nanbox_f64(js_nanbox_pointer(js_closure_alloc(
+                crate::fn_info!(count_disposal, 0),
+                0,
+            ) as i64));
+            js_disposable_stack_defer(ptr(), disposer.get_nanbox_f64());
+            // Enough program keys to leave the inline slots behind.
+            for i in 0..40 {
+                set_named(ptr(), &format!("k{i}"), i as f64);
+            }
+            js_disposable_stack_defer(ptr(), disposer.get_nanbox_f64());
+            assert!(own_names(ptr()).starts_with("[\"x\",\"k0\","));
+            assert!(json(js_nanbox_pointer(ptr() as i64)).starts_with("{\"x\":1,\"k0\":0,"));
+            assert_eq!(js_disposable_stack_disposed(ptr()).to_bits(), TAG_FALSE);
+
+            // move() hands both disposers to a fresh stack with its own slots.
+            let moved = scope.root_nanbox_f64(js_disposable_stack_move(ptr()));
+            let moved_ptr = || js_nanbox_get_pointer(moved.get_nanbox_f64()) as *mut ObjectHeader;
+            assert_eq!(js_disposable_stack_disposed(ptr()).to_bits(), TAG_TRUE);
+            assert_eq!(own_names(moved_ptr()), "[]");
+            set_named(moved_ptr(), "y", 2.0);
+            js_disposable_stack_dispose(moved_ptr());
+            assert_eq!(RAN.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert_eq!(
+                js_disposable_stack_disposed(moved_ptr()).to_bits(),
+                TAG_TRUE
+            );
+            assert_eq!(own_names(moved_ptr()), "[\"y\"]");
+            // The program values stayed where the program put them.
+            let x = js_string_from_bytes(b"x".as_ptr(), 1);
+            assert_eq!(
+                crate::object::js_object_get_field_by_name(ptr(), x).to_number(),
+                1.0
+            );
         }
     }
 }

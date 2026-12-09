@@ -44,7 +44,7 @@ fn a_composed_spread_of_an_unknown_value_still_supplies_unknown_functions() {
     let src = SRC
         .replace(
             "return inner(...q);",
-            "return inner(...(globalThis as any)[String(q.length)]);",
+            "return inner(...(globalThis as any)[String(process.argv[2])]);",
         )
         .replace("ARGS", "\"a\", 1");
     let pf = facts(&src);

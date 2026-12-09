@@ -83,7 +83,14 @@ pub(crate) fn error_to_string(m: &mut Model, r: Tok, call: CallId) {
     for k in ["name", "message"] {
         let key = Key::Named(m.atom(k));
         let dst = m.node_l("error-tostring-read");
-        m.cons(recv, Cons::Load { key, dst });
+        m.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst,
+                region: m.thrown,
+            },
+        );
         m.cons(
             dst,
             Cons::Implicit {

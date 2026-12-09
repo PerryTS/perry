@@ -39,7 +39,9 @@ fn siteb1_declared_global_read_decided() {
         ));
         let v = at(&pf, k);
         assert!(
-            !v.is_empty() && v.iter().all(|v| v.starts_with("PerKind") && v.contains("GlobalThis")),
+            !v.is_empty()
+                && v.iter()
+                    .all(|v| v.starts_with("PerKind") && v.contains("GlobalThis")),
             "{k}: {v:?}"
         );
     }
@@ -51,8 +53,8 @@ fn siteb1_written_global_not_decided() {
         "(globalThis as any).Math = { abs: (x: number) => x };\n",
         "delete (globalThis as any).Math;\n",
         "Object.defineProperty(globalThis, \"Math\", { value: 1 });\n",
-        "const k: string = String(Date.now());\n(globalThis as any)[k] = 1;\n",
-        "const k: string = String(Date.now());\nObject.defineProperty(globalThis, k, { value: 1 });\n",
+        "const k: string = String(process.argv[2]);\n(globalThis as any)[k] = 1;\n",
+        "const k: string = String(process.argv[2]);\nObject.defineProperty(globalThis, k, { value: 1 });\n",
         "(globalThis as any)[\"Ma\" + \"th\"] = { abs: (x: number) => x };\n",
     ] {
         let pf = one(&format!(
@@ -88,7 +90,9 @@ fn siteb1_number_key_store_not_a_write() {
     );
     let v = at(&pf, "Math");
     assert!(
-        !v.is_empty() && v.iter().all(|v| v.starts_with("PerKind") && v.contains("GlobalThis")),
+        !v.is_empty()
+            && v.iter()
+                .all(|v| v.starts_with("PerKind") && v.contains("GlobalThis")),
         "{v:?}"
     );
 }

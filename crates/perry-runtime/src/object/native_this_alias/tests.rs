@@ -164,8 +164,9 @@ fn armed() -> bool {
     HTTP_ARMED.with(std::cell::Cell::get)
 }
 
-/// Mock of perry-ext-http's export dispatcher: `http.Server` constructs the
-/// test handle. Answers only on the thread that armed it.
+/// Mock of perry-ext-http's export dispatcher: `https.Server` constructs the
+/// test handle. (`http.Server.call(this)` no longer aliases: it constructs on
+/// its receiver, cc514a0bbc; `https.Server` is the aliased native class.) Answers only on the thread that armed it.
 unsafe extern "C" fn http_dispatch(
     module: *const u8,
     module_len: usize,
@@ -175,7 +176,7 @@ unsafe extern "C" fn http_dispatch(
     _args_len: usize,
 ) -> f64 {
     if armed()
-        && std::slice::from_raw_parts(module, module_len) == b"http"
+        && std::slice::from_raw_parts(module, module_len) == b"https"
         && std::slice::from_raw_parts(method, method_len) == b"Server"
     {
         return crate::value::js_nanbox_pointer(HANDLE);
@@ -193,7 +194,7 @@ unsafe extern "C" fn server_property(handle: i64, name: *const u8, len: usize) -
 }
 
 /// The production route of the TypeScript repro: `const r = Object();
-/// http.Server.call(r); r.timeout` reads the server's `timeout` (0), not
+/// https.Server.call(r); r.timeout` reads the server's `timeout` (0), not
 /// undefined.
 #[test]
 fn object_coerce_receiver_reads_server_state_after_server_call() {
@@ -220,7 +221,7 @@ fn object_coerce_receiver_reads_server_state_after_server_call() {
         crate::value::TAG_UNDEFINED
     );
     unsafe {
-        js_http_server_construct_with_this(receiver.get_nanbox_f64(), undefined, undefined);
+        js_https_server_construct_with_this(receiver.get_nanbox_f64(), undefined, undefined);
     }
     let (_, kind, admitted) = kind_of(&object);
     assert_eq!(kind, Some(ShapeObjectKind::OrdinaryUnmarkedNativeAlias));

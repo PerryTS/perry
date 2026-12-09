@@ -1,0 +1,1 @@
+- wpfacts: JSON.stringify reads a platform object's own keys only (no inherited getters) and an Array's indices through its chain (ECMA-262 25.5.2)

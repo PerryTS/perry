@@ -50,12 +50,13 @@ pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
     let id = alloc_writable_with_strategy(write_cb, close_cb, abort_cb, hwm, size_cb);
     // #1545: WritableStream `start(controller)` fires synchronously at
     // construction (before any write), matching the WHATWG order
-    // start → write → close. The controller arg is the stream handle.
+    // start → write → close. The controller arg is the stream's
+    // WritableStreamDefaultController (`id | STREAM_CONTROLLER_BIT`).
     if start_cb != 0 {
         js_closure_call1(
             start_cb as *const ClosureHeader,
             perry_runtime::closure::plain_call_receiver(),
-            stream_value(id),
+            state::writable_controller_value(id),
         );
     }
     stream_value(id)
@@ -101,7 +102,7 @@ pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm:
         js_closure_call1(
             start_cb as *const ClosureHeader,
             perry_runtime::closure::plain_call_receiver(),
-            stream_value(id),
+            state::writable_controller_value(id),
         );
     }
     stream_value(id)
@@ -118,7 +119,10 @@ pub unsafe extern "C" fn js_writable_stream_get_writer(stream_handle: f64) -> f6
     let id = stream_id(stream_handle);
     match acquire_writer(WsRef(id)) {
         Ok(writer) => writer.value(),
-        Err(AcquireError::Locked) => throw_type_error("WritableStream is locked"),
+        Err(AcquireError::Locked) => throw_type_error_with_code(
+            "Invalid state: WritableStream is locked",
+            "ERR_INVALID_STATE",
+        ),
         Err(AcquireError::Missing) => f64::from_bits(TAG_UNDEFINED),
     }
 }
@@ -208,6 +212,7 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     let reason_bits = reason.to_bits();
     let mut locked_reject = false;
     let mut already_terminal = false;
+    let mut abort_controller = 0u64;
     let (cb, closed_p, close_request) = {
         match ws_rec(WsRef(id)).as_deref_mut() {
             Some(s) => {
@@ -223,6 +228,9 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
                 } else {
                     s.state = WritableState::Errored;
                     s.error_value = reason_bits;
+                    s.aborted = true;
+                    s.pending_error = None;
+                    abort_controller = s.abort_controller;
                     let close_request = s.close_request_promise;
                     s.close_request_promise = std::ptr::null_mut();
                     s.close_started = false;
@@ -246,6 +254,17 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     let held_closed = scope.root_raw_mut_ptr(closed_p);
     let held_close_request = scope.root_raw_mut_ptr(close_request);
     let held_reason = scope.root_nanbox_f64(reason);
+    let held_cb = scope.root_raw_mut_ptr(cb as *mut ClosureHeader);
+    // WritableStreamAbort: signal abort on the controller's [[abortController]]
+    // with the reason (its listeners run before the sink's abort()).
+    if abort_controller != 0 {
+        js_abort_controller_abort_reason(
+            js_nanbox_get_pointer(f64::from_bits(abort_controller)) as *mut ObjectHeader,
+            reason,
+        );
+    }
+    let reason = held_reason.get_nanbox_f64();
+    let cb = held_cb.get_raw_mut_ptr::<ClosureHeader>() as i64;
     let called = if cb != 0 {
         Some(try_call_stream_action(cb, reason))
     } else {
@@ -286,6 +305,86 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
         }
     }
     promise
+}
+
+#[allow(improper_ctypes)]
+unsafe extern "C" {
+    fn js_abort_controller_new() -> *mut ObjectHeader;
+    fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader;
+    fn js_abort_controller_abort_reason(controller: *mut ObjectHeader, reason: f64);
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// WritableStreamDefaultController FFI
+// ─────────────────────────────────────────────────────────────────────
+
+/// `controller.error(e)` (WritableStreamDefaultControllerError): only a
+/// writable stream errors; its algorithms are cleared, and with a write in
+/// flight it finishes erroring once that write settles. An in-flight close
+/// completes the stream instead (WritableStreamFinishInFlightClose).
+pub(crate) unsafe fn writable_controller_error(stream_id: usize, error: f64) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let (in_flight, ready) = match ws_rec(WsRef(stream_id)).as_deref_mut() {
+        Some(s)
+            if matches!(s.state, WritableState::Writable | WritableState::Closing)
+                && !s.close_started
+                && s.pending_error.is_none() =>
+        {
+            if s.in_flight {
+                s.pending_error = Some(error.to_bits());
+            }
+            (s.in_flight, s.ready_promise)
+        }
+        _ => return undefined,
+    };
+    writable_clear_algorithms(stream_id);
+    if in_flight {
+        // WritableStreamStartErroring: the writer's ready rejects now; later
+        // writes reject with `error` (writable_stream_write).
+        if !ready.is_null() {
+            js_promise_reject(ready, error);
+        }
+    } else {
+        finish_writable_write_error(stream_id, std::ptr::null_mut(), error);
+    }
+    undefined
+}
+
+/// `controller.signal`: the controller's [[abortController]]'s signal, born
+/// on first read (aborted with the stored reason when `abort()` came first).
+pub(crate) unsafe fn writable_controller_signal(stream_id: usize) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let Some((existing, aborted, reason)) = with_ws(WsRef(stream_id), |s| {
+        (s.abort_controller, s.aborted, s.error_value)
+    }) else {
+        return undefined;
+    };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let controller = if existing != 0 {
+        scope.root_nanbox_u64(existing)
+    } else {
+        let born = js_abort_controller_new();
+        if born.is_null() {
+            return undefined;
+        }
+        let held = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(born as i64));
+        let bits = held.get_nanbox_u64();
+        with_ws(WsRef(stream_id), |s| s.abort_controller = bits);
+        if aborted {
+            js_abort_controller_abort_reason(
+                js_nanbox_get_pointer(held.get_nanbox_f64()) as *mut ObjectHeader,
+                f64::from_bits(reason),
+            );
+        }
+        held
+    };
+    let signal = js_abort_controller_signal(
+        js_nanbox_get_pointer(controller.get_nanbox_f64()) as *mut ObjectHeader
+    );
+    if signal.is_null() {
+        return undefined;
+    }
+    perry_runtime::value::js_nanbox_pointer(signal as i64)
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -411,12 +510,14 @@ unsafe fn attach_writable_write_handlers(
     let _ = perry_runtime::promise::js_promise_then(sink_promise, on_fulfilled, on_rejected);
 }
 
-unsafe fn try_call_writable_write(cb: i64, chunk: f64) -> Result<f64, u64> {
+/// The sink's `write(chunk, controller)`.
+unsafe fn try_call_writable_write(stream_id: usize, cb: i64, chunk: f64) -> Result<f64, u64> {
     perry_runtime::exception::catch_js_throw(|| {
-        js_closure_call1(
+        js_closure_call2(
             cb as *const ClosureHeader,
             perry_runtime::closure::plain_call_receiver(),
             chunk,
+            state::writable_controller_value(stream_id),
         )
     })
     .map_err(f64::to_bits)
@@ -598,7 +699,7 @@ pub(super) unsafe fn run_writable_write(
     // the write request promise, so the frame roots it across the call.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held_promise = scope.root_raw_mut_ptr(promise);
-    let called = try_call_writable_write(cb, chunk);
+    let called = try_call_writable_write(stream_id, cb, chunk);
     let promise = held_promise.get_raw_mut_ptr::<Promise>();
     let result = match called {
         Ok(result) => result,
@@ -657,6 +758,13 @@ pub(super) unsafe fn writable_stream_write(
     {
         let mut rec = ws_rec(WsRef(stream_id));
         let s = match rec.as_deref_mut() {
+            Some(s) if s.pending_error.is_some() => {
+                js_promise_reject(
+                    promise,
+                    f64::from_bits(s.pending_error.unwrap_or(TAG_UNDEFINED)),
+                );
+                return promise;
+            }
             Some(s) if s.state == WritableState::Writable => s,
             Some(s) if s.state == WritableState::Errored => {
                 let e = s.error_value;
@@ -710,6 +818,15 @@ unsafe fn finish_writable_write_success(stream_id: usize, writer_id: usize, prom
     if !promise.is_null() {
         js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
     }
+    // `controller.error(e)` arrived while this write was in flight: nothing
+    // is in flight now, so the stream finishes erroring with `e`.
+    let pending_error = ws_rec(WsRef(stream_id))
+        .as_deref_mut()
+        .and_then(|s| s.pending_error.take());
+    if let Some(error) = pending_error {
+        finish_writable_write_error(stream_id, std::ptr::null_mut(), f64::from_bits(error));
+        return;
+    }
 
     let (next, ready, close_now) = {
         match ws_rec(WsRef(stream_id)).as_deref_mut() {
@@ -752,14 +869,23 @@ unsafe fn finish_writable_write_success(stream_id: usize, writer_id: usize, prom
     }
 }
 
+/// `promise` (the settled write, when any) rejects with `reason`; the stream
+/// errors with its first stored error: a pending `controller.error(e)`, an
+/// earlier `abort(reason)`, else `reason` (WritableStreamDealWithRejection).
 unsafe fn finish_writable_write_error(stream_id: usize, promise: *mut Promise, reason: f64) {
+    let mut stream_error = reason;
     let (ready, closed, close_request, queued) = {
         match ws_rec(WsRef(stream_id)).as_deref_mut() {
             Some(s) => {
                 s.in_flight = false;
                 s.in_flight_size = 0.0;
+                if let Some(pending) = s.pending_error.take() {
+                    s.error_value = pending;
+                } else if s.state != WritableState::Errored {
+                    s.error_value = reason.to_bits();
+                }
+                stream_error = f64::from_bits(s.error_value);
                 s.state = WritableState::Errored;
-                s.error_value = reason.to_bits();
                 let close_request = s.close_request_promise;
                 s.close_request_promise = std::ptr::null_mut();
                 s.close_started = false;
@@ -781,17 +907,17 @@ unsafe fn finish_writable_write_error(stream_id: usize, promise: *mut Promise, r
     }
     for queued_promise in queued {
         if !queued_promise.is_null() {
-            js_promise_reject(queued_promise, reason);
+            js_promise_reject(queued_promise, stream_error);
         }
     }
     if !ready.is_null() {
-        js_promise_reject(ready, reason);
+        js_promise_reject(ready, stream_error);
     }
     if !close_request.is_null() {
-        js_promise_reject(close_request, reason);
+        js_promise_reject(close_request, stream_error);
     }
     if !closed.is_null() {
-        js_promise_reject(closed, reason);
+        js_promise_reject(closed, stream_error);
     }
     super::idalloc::retire_writable_terminal(stream_id);
 }

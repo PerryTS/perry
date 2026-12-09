@@ -68,12 +68,25 @@ fn a_locked_object_prototype_member_read_is_final() {
     assert!(!opaque, "{r}");
 }
 
-/// Controls: a key `String.prototype` may gain, and the exempt
-/// `constructor`, may be what the store wrote: the read is ⊤.
+/// DEC 250 and owner 2026-11-24 #1 (the runtime reads by name only): the
+/// store target `u` is what unknown code returned, never `String.prototype`
+/// (P-N1), so `"abc".zzq` is absent: the read gives `undefined`, and
+/// `x.size` has the `Svc` arm and the TypeError arm, no ⊤.
+/// The exempt `constructor` is no image member the lock refuses, but the
+/// store target is not `Object.prototype` either: the read is the `Object`
+/// constructor or absent (OwnDataOrAbsent), no ⊤.
 #[test]
 fn unlocked_member_reads_stay_open() {
-    for member in ["\"abc\".zzq", "Object.prototype.constructor"] {
-        let (_, top, r) = reads_top(member);
-        assert!(top, "{member}: {r}");
-    }
+    let (opaque, top, r) = reads_top("\"abc\".zzq");
+    assert!(!opaque && !top, "\"abc\".zzq: {r}");
+    assert!(
+        r.starts_with("[\"t.ts:Svc\", \"primitive:undefined (TypeError)\"] 0x10 T0Set"),
+        "{r}"
+    );
+    let (_, top, r) = reads_top("Object.prototype.constructor");
+    assert!(!top, "Object.prototype.constructor: {r}");
+    assert_eq!(
+        r, "[\"builtin:Object\", \"t.ts:Svc\"] 0x0 OwnDataOrAbsent",
+        "Object.prototype.constructor"
+    );
 }

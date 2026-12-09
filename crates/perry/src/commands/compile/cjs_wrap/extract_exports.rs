@@ -477,6 +477,37 @@ pub fn extract_stored_exports_from_source(source: &str) -> Vec<String> {
     names
 }
 
+/// The keys the born `exports` object declares: those the module stores on
+/// that object. A module that replaces `module.exports` publishes what it
+/// assigned instead; its initial object holds only what is written through
+/// the bare `exports` binding (`exports.X = …`, `exports["X"] = …`), not the
+/// keys of the replacement or of `module.exports.X = …` writes after it.
+pub fn extract_initial_object_exports(source: &str) -> Vec<String> {
+    let stored = extract_stored_exports_from_source(source);
+    let replace_re =
+        perry_perex::tooling::Regex::new(r"(?:^|[^A-Za-z0-9_$.])module\.exports\s*=(?:[^=]|$)")
+            .expect("module.exports replacement regex");
+    if !source.contains("module.exports") || !replace_re.is_match(source) {
+        return stored;
+    }
+    let alias_re = perry_perex::tooling::Regex::new(
+        r#"(?:^|[^A-Za-z0-9_$.])exports(?:\.([A-Za-z_$][A-Za-z0-9_$]*)|\[\s*['"]([A-Za-z_$][A-Za-z0-9_$]*)['"]\s*\])\s*=(?:[^=]|$)"#,
+    )
+    .expect("exports alias write regex");
+    let alias: Vec<String> = alias_re
+        .captures_iter(source)
+        .filter_map(|c| {
+            c.get(1)
+                .or_else(|| c.get(2))
+                .map(|m| m.as_str().to_string())
+        })
+        .collect();
+    stored
+        .into_iter()
+        .filter(|name| alias.contains(name))
+        .collect()
+}
+
 /// True when this module provably puts its own top-level binding `name` on
 /// `exports` under the key `name`: at least one recognized export write of
 /// that key exists, and every one of them stores exactly the bare identifier

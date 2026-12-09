@@ -785,7 +785,7 @@ pub unsafe extern "C-unwind" fn js_bm_get1(
     a0: f64,
 ) -> f64 {
     if map_ok(recv) {
-        return crate::map::js_map_get(raw(recv).cast(), a0);
+        return crate::map::js_map_get_proven(raw(recv).cast(), a0);
     }
     if weak_ok(recv, WEAKMAP) {
         // `weak_ok` read the receiver's birth-layout word: its brand.
@@ -805,7 +805,7 @@ pub unsafe extern "C-unwind" fn js_bm_has1(
     a0: f64,
 ) -> f64 {
     if map_ok(recv) {
-        return boolean(crate::map::js_map_has(raw(recv).cast(), a0) != 0);
+        return boolean(crate::map::js_map_has_proven(raw(recv).cast(), a0));
     }
     if set_ok(recv) {
         return boolean(crate::set::js_set_has(raw(recv).cast(), a0) != 0);
@@ -1478,7 +1478,7 @@ pub unsafe extern "C-unwind" fn js_bm_set2(
     a1: f64,
 ) -> f64 {
     if map_ok(recv) {
-        return boxed_ptr(crate::map::js_map_set(raw(recv).cast(), a0, a1).cast());
+        return boxed_ptr(crate::map::js_map_set_proven(raw(recv).cast(), a0, a1).cast());
     }
     if weak_ok(recv, WEAKMAP) {
         return crate::weakref::operations::set(

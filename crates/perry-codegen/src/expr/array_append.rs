@@ -139,51 +139,7 @@ pub(super) fn try_lower(
                 (length, admitted)
             };
             let (length, admitted) = length;
-            if scalar {
-                ctx.block().cond_br(&admitted, &fast, &slow);
-            } else {
-                // A heap string's refcount is read only once the header test
-                // admitted it (payload >= 4096).
-                let pick_idx = ctx.new_block("append.pick");
-                let string_idx = ctx.new_block("append.string");
-                let pick = ctx.block_label(pick_idx);
-                let string = ctx.block_label(string_idx);
-                ctx.block().cond_br(&admitted, &pick, &slow);
-                ctx.current_block = pick_idx;
-                {
-                    let blk = ctx.block();
-                    let value_bits = blk.bitcast_double_to_i64(stored);
-                    let top16 = blk.lshr(I64, &value_bits, "48");
-                    let is_string = blk.icmp_eq(I64, &top16, crate::nanbox::STRING_TAG_TOP16_I64);
-                    let payload = blk.and(I64, &value_bits, crate::nanbox::POINTER_MASK_I64);
-                    let heap = blk.icmp_uge(I64, &payload, "4096");
-                    let heap_string = blk.and(I1, &is_string, &heap);
-                    blk.cond_br(&heap_string, &string, &fast);
-                }
-                ctx.current_block = string_idx;
-                let share_idx = ctx.new_block("append.share");
-                let share = ctx.block_label(share_idx);
-                let refcount_ptr = {
-                    let blk = ctx.block();
-                    let value_bits = blk.bitcast_double_to_i64(stored);
-                    let payload = blk.and(I64, &value_bits, crate::nanbox::POINTER_MASK_I64);
-                    let string_ptr = blk.inttoptr(I64, &payload);
-                    // Shared image strings are read-only. Only a unique
-                    // heap string needs the runtime addref's demotion.
-                    let ptr = blk.gep(I8, &string_ptr, &[(I64, "12")]);
-                    let refcount = blk.load(I32, &ptr);
-                    let unique = blk.icmp_eq(I32, &refcount, "1");
-                    blk.cond_br(&unique, &share, &fast);
-                    ptr
-                };
-                ctx.current_block = share_idx;
-                {
-                    let blk = ctx.block();
-                    // GC_STORE_AUDIT(POINTER_FREE): string ownership hint.
-                    blk.store(I32, "0", &refcount_ptr);
-                    blk.br(&fast);
-                }
-            }
+            ctx.block().cond_br(&admitted, &fast, &slow);
             ctx.current_block = fast_idx;
             super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
             if scalar {
@@ -228,6 +184,7 @@ pub(super) fn try_lower(
                         &slot_addr,
                         &value_bits,
                         "append",
+                        crate::expr::SlotStore::Init,
                     );
                 }
                 let blk = ctx.block();

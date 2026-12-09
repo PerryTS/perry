@@ -101,6 +101,7 @@ impl<'a> Gen<'a> {
                                     shape,
                                     enumerable: false,
                                     kept: false,
+                                    region: self.region(),
                                 },
                             );
                         }
@@ -114,6 +115,7 @@ impl<'a> Gen<'a> {
                                         dst,
                                         shape,
                                         enumerable,
+                                        region: self.region(),
                                     },
                                 );
                                 self.m.cons(
@@ -124,6 +126,7 @@ impl<'a> Gen<'a> {
                                         dst,
                                         shape,
                                         enumerable,
+                                        region: self.region(),
                                     },
                                 );
                             }
@@ -137,6 +140,7 @@ impl<'a> Gen<'a> {
                                         dst,
                                         shape,
                                         enumerable,
+                                        region: self.region(),
                                     },
                                 )
                             }
@@ -148,6 +152,7 @@ impl<'a> Gen<'a> {
                                     shape,
                                     enumerable,
                                     kept,
+                                    region: self.region(),
                                 };
                                 self.m.cons(o, c)
                             }
@@ -199,6 +204,7 @@ impl<'a> Gen<'a> {
                         );
                     }
                     let subj = self.enum_key_subject(fx, index);
+                    let copy = self.same_key_copy(fx, index, value);
                     self.m.cons(
                         kp,
                         Cons::StoreKeyed {
@@ -207,6 +213,7 @@ impl<'a> Gen<'a> {
                             site,
                             subj,
                             region: self.region(),
+                            copy,
                         },
                     );
                 } else if let Some(ks) = self.const_key_set(fx.module, index) {
@@ -263,12 +270,13 @@ impl<'a> Gen<'a> {
                 self.element_site(fx, e, o, i, key, crate::derive::ElementOp::Write);
                 let cur = self.load(o, key);
                 let r2 = self.m.reason("ToNumeric");
+                let ext = self.sync_region();
                 self.m.cons(
                     cur,
                     Cons::Implicit {
                         reason: r2,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let nv = self.tmp("update-val");

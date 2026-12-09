@@ -245,7 +245,9 @@ fn test_buffer_property_bags_die_with_their_owners() {
     let valid = build_valid_pointer_set();
     mark_mutable_registered_roots(&valid);
     assert_eq!(
-        unsafe { (*header_from_user_ptr(bag as *const u8)).gc_flags & GC_FLAG_MARKED },
+        unsafe {
+            crate::gc::mark_state::flags(header_from_user_ptr(bag as *const u8)) & GC_FLAG_MARKED
+        },
         0,
         "no root may retain the property bag after its owner dies"
     );

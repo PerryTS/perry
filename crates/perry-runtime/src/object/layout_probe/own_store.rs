@@ -7,6 +7,10 @@ use super::*;
 mod unborn;
 pub(super) use unborn::Past;
 
+#[cfg(test)]
+#[path = "class_store_tests.rs"]
+mod class_store_tests;
+
 /// The own-key store [`bag_own`]'s one tail reads, once the
 /// receiver kind named it: an array's named bag, or a function's store as
 /// `closure::props::own_store_in` hands it over (also to [`exotic_get`]).
@@ -173,7 +177,7 @@ pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
                     return v;
                 }
             }
-            let plain = crate::closure::shape::closure_on_plain_function_shape(c);
+            let mut plain = crate::closure::shape::closure_on_plain_function_shape(c);
             // The function's own store, read first (`BAG`) by [`exotic_rest`]
             // as it reads an array's bag.
             let named = crate::closure::props::own_store_in(c as usize).0;
@@ -190,6 +194,12 @@ pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
                 crate::object::shapes::shape_proto_id((*c).shape_id)
             } else if dictionary_function_reads_through(c, hash) {
                 Some(crate::closure::shape::INTRINSIC_SERIAL_FUNCTION)
+            } else if !named.is_null() && async_or_generator_store_body(c) {
+                // A compiled async or generator body with a store reads as
+                // a plain one: its described shape names its kind's
+                // prototype.
+                plain = true;
+                crate::object::shapes::shape_proto_id((*c).shape_id)
             } else {
                 None
             };
@@ -582,6 +592,381 @@ pub(super) unsafe fn family_past_unborn(
     unborn::past_function_prototype(dir, (*r).proto_id, key_bits, hash)
 }
 
+/// Does the family `c` is born on list `prototype` (a constructing plain,
+/// generator or async generator body; not an async one or a
+/// non-constructor)?
+///
+/// # Safety
+/// `c` is a live closure cell.
+#[inline(always)]
+unsafe fn base_lists_prototype(c: *const crate::closure::ClosureHeader) -> bool {
+    let row = crate::closure::shape::closure_base_shape(c)
+        .0
+        .wrapping_sub(crate::codegen_abi::FUNCTION_LAYOUT_WORD);
+    crate::closure::shape::family_lists_prototype(row)
+}
+
+/// Is `c` a compiled body's function object (any body kind; not a bound
+/// one, not a class) on a described Function shape? Its store is born by
+/// `closure::props` with the intrinsic `length` and `name` (a generator's
+/// `prototype` too), the slot holds a constructing body's `prototype`, and
+/// its shape names its [[Prototype]]: its kind's intrinsic, or a link.
+///
+/// # Safety
+/// `c` is a live closure cell.
+#[inline(always)]
+unsafe fn compiled_store_body(c: *const crate::closure::ClosureHeader) -> bool {
+    let info = (*c).info;
+    !info.is_null()
+        && (*info).flags & crate::codegen_abi::FN_COMPILED_BODY != 0
+        && (*info).code != crate::closure::BOUND_FUNCTION_FUNC_PTR
+        && (*info).code != crate::closure::BOUND_METHOD_FUNC_PTR
+        && crate::closure::shape::closure_on_base_shape(c)
+}
+
+/// Is `c` a compiled async, generator or async generator body on a
+/// described Function shape ([`compiled_store_body`])? The kind bits come
+/// first: a class or a plain body leaves at one flag test.
+///
+/// # Safety
+/// `c` is a live closure cell.
+#[inline(always)]
+unsafe fn async_or_generator_store_body(c: *const crate::closure::ClosureHeader) -> bool {
+    let info = (*c).info;
+    !info.is_null()
+        && (*info).flags
+            & (crate::closure::FN_ASYNC
+                | crate::closure::FN_GENERATOR
+                | crate::closure::FN_ASYNC_GENERATOR)
+            != 0
+        && compiled_store_body(c)
+}
+
+/// Can `obj`, a receiver with no ordinary record off a family word, be a
+/// store closure ([`described_store_closure`], [`builtin_store_closure`],
+/// [`class_store_closure`])? A closure with a body: the presence walk's only
+/// test before its out-of-line arm.
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor.
+#[inline(always)]
+pub(super) unsafe fn maybe_store_closure(obj: *const ObjectHeader) -> bool {
+    let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE {
+        return false;
+    }
+    !(*(obj as *const crate::closure::ClosureHeader))
+        .info
+        .is_null()
+}
+
+/// `obj` as a compiled body's function object on a described Function shape
+/// with a store ([`compiled_store_body`]), its cell not forwarded: the
+/// receiver of the store presence arm.
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor.
+#[inline(always)]
+pub(super) unsafe fn described_store_closure(
+    obj: *const ObjectHeader,
+) -> Option<*const crate::closure::ClosureHeader> {
+    let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
+        || (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+    {
+        return None;
+    }
+    let c = obj as *const crate::closure::ClosureHeader;
+    (!crate::closure::props::own_store_in(c as usize).0.is_null() && compiled_store_body(c))
+        .then_some(c)
+}
+
+/// [`probe_has_walk`]'s arm for store closure `c`
+/// ([`described_store_closure`]): `Ok(true)` key `key_bits` is an own key
+/// (a data entry of its store, or the `prototype` its slot holds, made or
+/// not), `Ok(false)` it is none, `Err(())` the store cannot say (an
+/// accessor or private entry, an overflow, no record, an intrinsic `name`
+/// or `length` its store lacks).
+///
+/// # Safety
+/// `c` is a store closure ([`described_store_closure`]).
+#[inline(always)]
+pub(super) unsafe fn store_has_own(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Result<bool, ()> {
+    use crate::object::runtime_layouts::atom_hash as h;
+    let bag = crate::closure::props::own_store_in(c as usize).0;
+    let word = (*bag).parent_class_id;
+    if word & crate::object::overflow::SHADOW_BIT != 0 {
+        return Err(());
+    }
+    let r = record_of(dir, LayoutWord(word));
+    if r.is_null() {
+        return Err(());
+    }
+    match own_position(r, key_bits, hash) {
+        // A hole here is an accessor, a private entry or an absent slot:
+        // the complete operation tells them apart.
+        Ok(pos) => {
+            return if value_at(bag, r, pos).to_bits() == TAG_HOLE {
+                Err(())
+            } else {
+                Ok(true)
+            };
+        }
+        Err(true) => {}
+        Err(false) => return Err(()),
+    }
+    if hash == h(b"name") || hash == h(b"length") {
+        return Err(());
+    }
+    if hash != h(b"prototype") {
+        return Ok(false);
+    }
+    if key_bits & TAG_MASK != STRING_TAG {
+        return Err(());
+    }
+    let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
+    if (*key).byte_len != 9
+        || std::slice::from_raw_parts(crate::string::string_data(key), 9) != b"prototype"
+    {
+        return Ok(false);
+    }
+    // Not in the store: a constructing family's slot holds it.
+    Ok(base_lists_prototype(c) && !crate::closure::props::prototype_slot(c as usize).is_null())
+}
+
+/// Where the walk for key `key_bits` (hash `hash`) continues past store
+/// closure `c` ([`described_store_closure`]): its shape's [[Prototype]]
+/// identity once the realm named the intrinsic, past it by its declared
+/// layout before then ([`unborn::past_function_prototype`]), else `None`
+/// (a link to a program object, an identity that cannot say).
+///
+/// # Safety
+/// `c` is a store closure.
+#[inline(always)]
+pub(super) unsafe fn store_next(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Option<unborn::Past> {
+    let serial = crate::object::shapes::shape_proto_id((*c).shape_id)?;
+    match intrinsic_prototype(dir, serial) {
+        Some(p) => Some(unborn::Past::At(p)),
+        None => unborn::past_function_prototype(dir, serial, key_bits, hash),
+    }
+}
+
+/// `obj` as a built-in function object whose store is its whole own shape,
+/// its cell not forwarded: the receiver of the built-in store presence arm.
+/// A built-in function object (ECMA-262 clause 18, 10.3
+/// CreateBuiltinFunction) is a runtime body: not compiled, bound or a class.
+/// Its birth puts `length`, `name`, a constructor's `prototype` and its
+/// statics in its store. On a described Function shape that shape names its
+/// [[Prototype]]; on FunctionDictionary (an accessor or a symbol key in its
+/// store, such as `[Symbol.species]`) without a state record it has no
+/// recorded [[Prototype]] or delete marker, and its [[Prototype]] is its
+/// base identity ([`builtin_next`]).
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor.
+#[inline(always)]
+pub(super) unsafe fn builtin_store_closure(
+    obj: *const ObjectHeader,
+) -> Option<*const crate::closure::ClosureHeader> {
+    let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
+        || (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+    {
+        return None;
+    }
+    let c = obj as *const crate::closure::ClosureHeader;
+    let info = (*c).info;
+    (!info.is_null()
+        && (*info).flags & crate::codegen_abi::FN_COMPILED_BODY == 0
+        && (*info).code != crate::closure::BOUND_FUNCTION_FUNC_PTR
+        && (*info).code != crate::closure::BOUND_METHOD_FUNC_PTR
+        && !crate::closure::shape::is_class_info(info)
+        && !crate::closure::props::own_store_in(c as usize).0.is_null()
+        && ((*c).shape_id != crate::closure::shape::function_dictionary_shape()
+            || !crate::closure::props::has_state(c as usize)))
+    .then_some(c)
+}
+
+/// After [`store_has_own`] found key `hash` absent from built-in `c`'s
+/// store ([`builtin_store_closure`]): is that key a `prototype` its store
+/// alone cannot rule out? A built-in whose declaration cannot construct
+/// (its base family lists no `prototype`) has none, and a built-in
+/// constructor holds its `prototype` in its store; one born on a family
+/// that lists it but whose store lacks it (the Proxy constructor, ECMA-262
+/// 28.2; a host function the realm does not mark) is left to the complete
+/// operation.
+///
+/// # Safety
+/// `c` is a built-in store closure.
+#[inline(always)]
+pub(super) unsafe fn builtin_prototype_undecided(
+    c: *const crate::closure::ClosureHeader,
+    hash: u64,
+) -> bool {
+    hash == crate::object::runtime_layouts::atom_hash(b"prototype") && base_lists_prototype(c)
+}
+
+/// [`store_next`] for built-in store closure `c` ([`builtin_store_closure`]):
+/// on FunctionDictionary its base identity (`%Function.prototype%`), else
+/// its shape's.
+///
+/// # Safety
+/// `c` is a built-in store closure.
+#[inline(always)]
+pub(super) unsafe fn builtin_next(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Option<unborn::Past> {
+    let serial = if (*c).shape_id == crate::closure::shape::function_dictionary_shape() {
+        crate::closure::shape::base_identity(c)
+    } else {
+        crate::object::shapes::shape_proto_id((*c).shape_id)?
+    };
+    match intrinsic_prototype(dir, serial) {
+        Some(p) => Some(unborn::Past::At(p)),
+        None => unborn::past_function_prototype(dir, serial, key_bits, hash),
+    }
+}
+
+/// `c`, a class function object (its info is the class constructor info),
+/// as the receiver of the class store presence arm: a compiled class whose
+/// mint finished. Its sticky class word says "ask the object", and the
+/// object's own string keys are its store's (ECMA-262 15.7.14
+/// ClassDefinitionEvaluation, 10.2.5 MakeConstructor): the mint
+/// (`class_value_mint`) puts `length`, `name`, `prototype` and every
+/// ClassBody static method and accessor in the store, a static field is a
+/// store define, `defineProperty` a store edit and `delete` removes the
+/// store key. A runtime-native class id (its statics may live in the native
+/// tables) and a class during its mint (its parent link not resolved yet)
+/// are left to the complete operation.
+///
+/// # Safety
+/// `c` is a live closure cell whose info is the class constructor info.
+#[inline(always)]
+pub(super) unsafe fn class_store_closure(
+    c: *const crate::closure::ClosureHeader,
+) -> Option<*const crate::closure::ClosureHeader> {
+    // Born old and pinned (`class_value_mint`): a class function object
+    // never moves, so its cell is never a forwarding stub.
+    debug_assert!(
+        (*crate::gc::header_from_trusted_user_ptr(c.cast())).gc_flags
+            & crate::gc::GC_FLAG_FORWARDED
+            == 0
+    );
+    let id = crate::object::class_value::class_closure_id_unchecked(c)?;
+    if id.wrapping_sub(1) >= crate::object::class_value::FIRST_RUNTIME_CLASS_ID - 1
+        || class_parent_bits(c) == crate::value::TAG_UNDEFINED
+        || crate::closure::props::own_store_in(c as usize).0.is_null()
+    {
+        return None;
+    }
+    Some(c)
+}
+
+/// Class function object `c`'s [[Prototype]]: its parent capture
+/// (`class_value::constructor_parent_bits`, set at mint and by
+/// `Object.setPrototypeOf`), `undefined` only while its mint runs.
+#[inline(always)]
+unsafe fn class_parent_bits(c: *const crate::closure::ClosureHeader) -> u64 {
+    *crate::closure::closure_capture_slots_mut(c as *mut crate::closure::ClosureHeader)
+        .add(crate::codegen_abi::CLASS_CONSTRUCTOR_PARENT_CAPTURE)
+}
+
+/// The class store presence arm for class function object `c`
+/// ([`class_store_closure`]): `Ok(true)` string key `key_bits` is a data
+/// entry of its store, `Ok(false)` its store lists no such key, `Err(())` the
+/// store cannot say: a symbol key (a static symbol member lives in the class
+/// symbol tables), a private entry, an overflow, no record, or a missing
+/// `length` (a class whose length was never registered) or `prototype` (a
+/// class whose prototype object was not born at its mint), which the
+/// complete operation answers.
+///
+/// The shadow bit is the one test for a removed key: `delete` (its one
+/// funnel, `closure::props::bag_remove_bytes`) of a present store key
+/// establishes the store's overflow (`overflow::delete_untabled`), which
+/// sets the bit for the store's life, and the key's fixed slot becomes the
+/// hole there. An unshadowed class store is grown by key adds only (no
+/// birth placeholders: it is no family object), so every key its record
+/// lists holds a value.
+///
+/// # Safety
+/// `c` is a class store closure ([`class_store_closure`]).
+#[inline(always)]
+pub(super) unsafe fn class_has_own(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Result<bool, ()> {
+    use crate::object::runtime_layouts::atom_hash as h;
+    if key_bits & TAG_MASK != STRING_TAG {
+        return Err(());
+    }
+    let bag = crate::closure::props::own_store_in(c as usize).0;
+    let word = (*bag).parent_class_id;
+    if word & crate::object::overflow::SHADOW_BIT != 0 {
+        return Err(());
+    }
+    let r = record_of(dir, LayoutWord(word));
+    if r.is_null() {
+        return Err(());
+    }
+    match own_position(r, key_bits, hash) {
+        Ok(pos) => {
+            let keys = (*r).keys as usize as *const crate::array::ArrayHeader;
+            let entry = crate::object::key_attrs::keys_entry(keys, pos);
+            debug_assert!(value_at(bag, r, pos).to_bits() != TAG_HOLE);
+            return if entry & crate::object::key_attrs::ENTRY_PRIVATE != 0 {
+                Err(())
+            } else {
+                Ok(true)
+            };
+        }
+        Err(true) => {}
+        Err(false) => return Err(()),
+    }
+    if hash == h(b"length") || hash == h(b"prototype") {
+        return Err(());
+    }
+    Ok(false)
+}
+
+/// Where the walk continues past class function object `c`
+/// ([`class_store_closure`]): its [[Prototype]], the parent capture's
+/// object (a parent class, a built-in constructor, `%Function.prototype%`,
+/// any object `Object.setPrototypeOf` gave it); `null` ends the chain; a
+/// word that names no heap object leaves it to the complete operation.
+///
+/// # Safety
+/// `c` is a class store closure.
+#[inline(always)]
+pub(super) unsafe fn class_next(c: *const crate::closure::ClosureHeader) -> Option<unborn::Past> {
+    let bits = class_parent_bits(c);
+    if bits == crate::value::TAG_NULL {
+        return Some(unborn::Past::End);
+    }
+    if bits & TAG_MASK != POINTER_TAG
+        || ((bits & POINTER_MASK) as usize) < perry_abi::RECEIVER_HANDLE_FLOOR
+    {
+        return None;
+    }
+    Some(unborn::Past::At(
+        (bits & POINTER_MASK) as *const ObjectHeader,
+    ))
+}
+
 /// The family record of function layout word `word` (the rows below
 /// `flat_base`, as `ShapeSlab::receiver_row_record_banded`), or null.
 #[inline(always)]
@@ -706,10 +1091,7 @@ unsafe fn function_own_intrinsic_keyed(
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
     if (*key).byte_len as usize != text.len()
-        || std::slice::from_raw_parts(
-            (key as *const u8).add(std::mem::size_of::<crate::StringHeader>()),
-            text.len(),
-        ) != text
+        || std::slice::from_raw_parts(crate::string::string_data(key), text.len()) != text
     {
         return None;
     }
@@ -721,16 +1103,32 @@ unsafe fn function_own_intrinsic_keyed(
             None => hole(),
         },
         _ => {
-            // Arrows and non-constructors have no own `prototype`.
+            // Arrows, non-constructors and async bodies have no own
+            // `prototype`.
             let header = crate::gc::header_from_trusted_user_ptr(c.cast());
             if (*info).flags & (crate::closure::FN_ARROW | crate::closure::FN_NON_CONSTRUCTOR) != 0
                 || (*header)._reserved & crate::gc::GC_CLOSURE_NON_CONSTRUCTABLE != 0
             {
                 return None;
             }
-            hole()
+            return constructing_own_prototype(c);
         }
     })
+}
+
+/// [`function_own_intrinsic_keyed`]'s `prototype` of constructor `c`, out
+/// of line so the other keys keep their frame: none for a family that lists
+/// no `prototype` (an async body); else, its bag having missed it, the
+/// value its slot holds once made, or the hole (the complete read makes it).
+///
+/// # Safety
+/// `c` is a live closure cell.
+#[inline(never)]
+unsafe fn constructing_own_prototype(c: *const crate::closure::ClosureHeader) -> Option<f64> {
+    if !base_lists_prototype(c) {
+        return None;
+    }
+    Some(crate::closure::props::prototype_slot_value(c as usize).unwrap_or_else(hole))
 }
 
 /// The builtin prototype object a reserved intrinsic `serial` names, read

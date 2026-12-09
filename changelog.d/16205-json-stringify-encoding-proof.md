@@ -1,0 +1,1 @@
+- fix(runtime): JSON.stringify results of 512 KiB and more now carry the string encoding proof, so charCodeAt over them no longer rescans the whole string on every call (a hash loop over a 68 MB result: over 30 min to 2.3 s).

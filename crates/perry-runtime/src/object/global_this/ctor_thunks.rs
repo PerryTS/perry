@@ -221,8 +221,19 @@ pub(crate) fn is_function_prototype_object_value(value: f64) -> bool {
     if !jv.is_pointer() {
         return false;
     }
-    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-    addr != 0 && addr == crate::array::function_prototype_addr()
+    is_function_prototype_addr((value.to_bits() & crate::value::POINTER_MASK) as usize)
+}
+
+/// Whether the object at `addr` is the %Function.prototype% of its own realm:
+/// the agent realm's memoized intrinsic, or the one a native host realm that
+/// owns `addr` names (the agent's slot is empty or another realm's there, so
+/// it alone would call a host realm's Function.prototype an ordinary object).
+#[inline]
+pub(crate) fn is_function_prototype_addr(addr: usize) -> bool {
+    addr != 0
+        && (addr == crate::array::function_prototype_addr()
+            || crate::object::class_value::host_function_prototype(addr)
+                .is_some_and(|proto| crate::value::js_nanbox_get_pointer(proto) as usize == addr))
 }
 
 /// This realm's intrinsic `%<name>.prototype%`, or `undefined` when `name`

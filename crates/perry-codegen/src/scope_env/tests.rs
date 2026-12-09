@@ -6,7 +6,8 @@ use perry_hir::{Expr, Function, Module, Stmt};
 use super::{group_scope_boxes, ScopeMap};
 
 fn let_num(id: u32, v: f64) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -95,7 +96,8 @@ fn preallocs(stmts: &[Stmt]) -> Vec<Vec<u32>> {
 fn wide_body(n: u32) -> Vec<Stmt> {
     let ids: Vec<u32> = (10..10 + n).collect();
     let mut body: Vec<Stmt> = ids.iter().map(|&id| let_num(id, id as f64)).collect();
-    body.push(Stmt::Let { lexical: false,
+    body.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 9,
         name: "f".to_string(),
@@ -346,7 +348,8 @@ fn a_reassigned_scoped_array_keeps_only_a_guarded_read_claim() {
         ];
     }
     let mut module = module_with(vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "items".into(),
@@ -521,7 +524,8 @@ fn group_root_clears_around_write(late: u32) -> (usize, usize) {
     let mut module = module_with(vec![
         let_num(10, 1.0),
         let_num(11, 2.0),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 9,
             name: "f".to_string(),

@@ -86,12 +86,12 @@ fn root_walk_marks(
 ) -> bool {
     unsafe {
         let header = header_from_user_ptr(target as *const u8);
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
         let (_, _) = with_staged_slot(kind, bits, || {
             mark_mutable_root_slots(valid_ptrs, None, None);
         });
-        let marked = (*header).gc_flags & GC_FLAG_MARKED != 0;
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        let marked = crate::gc::mark_state::is_marked(header);
+        crate::gc::mark_state::clear_marked(header);
         clear_mark_seeds();
         marked
     }

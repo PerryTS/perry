@@ -80,39 +80,11 @@ fn ensure_function_prototype(value: f64) -> f64 {
             return crate::value::js_nanbox_pointer(proto as i64);
         }
     }
-    // A constructor with no `.prototype` used as a `util.inherits` base — most
-    // importantly Perry's native `require('stream')` Stream, which is a callable
-    // native-module object (NOT a CLOSURE_MAGIC closure) with `.Readable` etc.
-    // but no prototype. Node exposes a real `.prototype` on these so
-    // `util.inherits(MyStream, Stream)` can chain `MyStream.prototype.__proto__
-    // = Stream.prototype`. Synthesize a plain object once and cache it on the
-    // value (closure dynamic-prop or object field) so later reads + the
-    // `Object.setPrototypeOf` below see it.
-    let proto = crate::object::js_object_alloc(0, 0);
-    if proto.is_null() {
-        return current;
-    }
-    let proto_val = crate::value::js_nanbox_pointer(proto as i64);
-    if cptr != 0 {
-        crate::closure::closure_set_dynamic_prop(cptr, "prototype", proto_val);
-        return proto_val;
-    }
-    // Restrict the object-backed synthesis to CALLABLE native-module exports
-    // (the `require('stream')` Stream case — a native-module object that acts as
-    // a legacy constructor). A plain non-callable object must NOT gain a
-    // synthesized `.prototype` here: that would let it slip past
-    // `js_util_inherits`'s "superCtor.prototype must be of type object"
-    // validation instead of failing as Node does. (Closures already returned
-    // above via the `cptr != 0` path.)
-    let obj = object_ptr(value);
-    if !obj.is_null()
-        && crate::object::js_object_get_class_id(obj as *const crate::object::ObjectHeader)
-            == crate::object::NATIVE_MODULE_CLASS_ID
-    {
-        let key = named_key(b"prototype");
-        crate::object::js_object_set_field_by_name(obj, key, proto_val);
-        return proto_val;
-    }
+    // Anything else keeps what its `prototype` read gave: Node's
+    // `util.inherits` reads `superCtor.prototype` and throws when it is
+    // undefined. A callable module export such as `require('stream')` is the
+    // constructor itself and has its realm prototype; a module namespace
+    // object (`require('util')`) has none and gains none here.
     current
 }
 
@@ -143,6 +115,12 @@ fn set_super_property(ctor: f64, super_ctor: f64) {
 }
 
 /// `util.inherits(constructor, superConstructor)` -> undefined.
+///
+/// Node lib/util.js `inherits`: reads both `prototype`s, keeps `superCtor`
+/// in `ctor.super_` and sets the [[Prototype]] of `ctor.prototype` to
+/// `superCtor.prototype` (Object.setPrototypeOf); it calls nothing of the
+/// program's.
+crate::realm_decl! { "node:sys.inherits", effects = { reads(field(arg(0), prototype), field(arg(1), prototype)); stores(arg(1) -> field(arg(0), super_)); sets_proto(field(arg(0), prototype), field(arg(1), prototype)); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_util_inherits(ctor: f64, super_ctor: f64) -> f64 {
     if is_nullish(ctor) {

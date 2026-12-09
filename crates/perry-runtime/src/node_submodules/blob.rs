@@ -583,7 +583,7 @@ fn validate_file_blob_state(state: &FileBlobState) -> Result<(), f64> {
     if !metadata.is_file() {
         return Err(not_readable_error_value());
     }
-    if fs::File::open(&state.path).is_err() {
+    if crate::agent_state::fs::open_file(&state.path).is_err() {
         return Err(not_readable_error_value());
     }
     Ok(())
@@ -593,7 +593,8 @@ fn read_file_blob_bytes(id: usize) -> Result<Vec<u8>, f64> {
     let state = file_blob_state(id).ok_or_else(not_readable_error_value)?;
     validate_file_blob_state(&state)?;
     let len = usize::try_from(state.length).map_err(|_| not_readable_error_value())?;
-    let mut file = fs::File::open(&state.path).map_err(|_| not_readable_error_value())?;
+    let mut file =
+        crate::agent_state::fs::open_file(&state.path).map_err(|_| not_readable_error_value())?;
     file.seek(SeekFrom::Start(state.offset))
         .map_err(|_| not_readable_error_value())?;
     let mut bytes = vec![0u8; len];

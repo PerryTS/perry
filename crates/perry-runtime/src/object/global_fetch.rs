@@ -506,6 +506,16 @@ pub extern "C" fn js_register_global_headers_prototype(f: HeadersPrototypeInstal
     GLOBAL_HEADERS_PROTOTYPE_INSTALL.store(f as *mut (), Ordering::Release);
 }
 
+/// Is a provider's `Headers.prototype` installer registered? (The declared
+/// members are the provider's own: perry-stdlib's `headers_prototype_holds_the_declared_keys`
+/// checks them.)
+#[cfg(test)]
+pub(crate) fn headers_prototype_provider_linked() -> bool {
+    !GLOBAL_HEADERS_PROTOTYPE_INSTALL
+        .load(Ordering::Acquire)
+        .is_null()
+}
+
 /// Install the provider's `Headers.prototype` members on `proto`.
 pub(crate) fn install_headers_prototype_members(proto: *mut crate::object::ObjectHeader) {
     let f = GLOBAL_HEADERS_PROTOTYPE_INSTALL.load(Ordering::Acquire);

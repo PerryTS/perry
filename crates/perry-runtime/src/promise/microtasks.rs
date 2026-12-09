@@ -420,6 +420,12 @@ pub extern "C" fn js_promise_run_microtasks() -> i32 {
 /// same synchronous stretch has simply not run yet.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_microtasks_event_loop() -> i32 {
+    // An embedded agent's host-requested termination (a signal with no
+    // listener, the soft heap limit) lands at the next event-loop turn even
+    // in a program whose loops carry no interrupt polls.
+    if crate::agent_state::active() {
+        crate::loop_interrupt::js_loop_interrupt();
+    }
     // `nodeTiming.loopStart` stops being the "not started" sentinel at the
     // first event-loop turn. The callback-timer tick used to stamp it, which
     // this pump reached through its timer phase; turnloop P3 moved that phase
@@ -485,7 +491,7 @@ pub fn js_promise_run_microtasks_checkpoint() -> i32 {
 /// the microtasks and the rejection report, when one of them is queued, and
 /// nothing otherwise (`empty::poll_checkpoint_has_work`). See
 /// `MicrotaskDrainMode::PollCallback`.
-pub(crate) fn run_poll_callback_checkpoint() {
+pub fn run_poll_callback_checkpoint() {
     if empty::poll_checkpoint_has_work() {
         run_microtasks(MicrotaskDrainMode::PollCallback);
     }

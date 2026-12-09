@@ -104,8 +104,40 @@ pub mod agent;
 #[cfg(test)]
 mod agent_dispatch_tests;
 pub mod agent_ptrs;
+pub mod agent_state;
 #[cfg(feature = "alloc-census")]
 pub mod alloc_census;
+#[cfg(all(
+    test,
+    target_vendor = "apple",
+    target_pointer_width = "64",
+    feature = "alloc-mimalloc",
+    not(feature = "alloc-census")
+))]
+mod alloc_tls_tests;
+/// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
+/// under an external GC host, Perry's own GC census (which dumps it) never runs.
+/// Returns 1 when the census is compiled in (it then appends one document if
+/// `PERRY_ALLOC_CENSUS` is set), 0 when this build has no `alloc-census`.
+#[cfg(feature = "external-gc")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn perry_alloc_census_dump_v1(label: *const u8, len: usize) -> u32 {
+    #[cfg(feature = "alloc-census")]
+    {
+        let label = if label.is_null() {
+            ""
+        } else {
+            std::str::from_utf8(std::slice::from_raw_parts(label, len)).unwrap_or("")
+        };
+        alloc_census::alloc_census_dump(label);
+        1
+    }
+    #[cfg(not(feature = "alloc-census"))]
+    {
+        let _ = (label, len);
+        0
+    }
+}
 pub mod app_group;
 pub mod arena;
 pub mod array;
@@ -149,13 +181,18 @@ pub mod collection_receiver;
 pub mod color_parse;
 #[cfg(perry_contract_checks)]
 pub(crate) mod contracts;
+// The install root of a program compiled with --source-root-target @entry.
+pub mod install_root;
+// The Mach-O image this runtime copy is linked into (stack maps, facts).
 pub mod date;
-#[cfg(feature = "native-host-objects")]
-pub mod host_timezone;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 pub mod dgram;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dgram_reactor;
+#[cfg(feature = "native-host-objects")]
+pub mod host_timezone;
+#[cfg(target_vendor = "apple")]
+pub(crate) mod own_image;
 // A WASI guest has no turnloop: its dgram sockets are polled by the pump.
 pub mod async_module;
 #[cfg(target_os = "wasi")]
@@ -171,12 +208,13 @@ pub mod eh;
 pub mod eh;
 /// The GCC-format LSDA decoder both personalities share (#7354).
 pub(crate) mod eh_lsda;
-#[cfg(not(windows))]
-pub(crate) mod eh_walker;
 /// Mach-O `__unwind_info` searched in place (the walker's Apple index).
 #[cfg(not(windows))]
 pub(crate) mod eh_unwind_info;
+#[cfg(not(windows))]
+pub(crate) mod eh_walker;
 pub mod embedded;
+pub mod embedded_agent;
 pub mod entry_contracts;
 pub mod error;
 pub mod event_pump;
@@ -201,10 +239,15 @@ pub mod math;
 pub mod messaging;
 pub mod mimalloc_os_tag;
 pub mod module_hooks;
+pub mod image_restart;
 pub mod module_require;
 pub mod native_abi;
 pub mod native_arena;
 pub mod native_handle;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) mod native_wasm_v2;
+#[cfg(all(test, feature = "native-host-wasm"))]
+extern crate perry_wasm_host_native;
 pub mod native_payload;
 pub mod native_payload_abi;
 pub mod native_payload_buffer;
@@ -249,6 +292,8 @@ pub mod dyn_eval;
 pub use node_submodules::{
     js_zlib_resolve_level, js_zlib_validate_buffer_arg, js_zlib_validate_options,
 };
+#[cfg(feature = "external-gc")]
+pub mod frontend_module;
 pub mod object;
 pub mod os;
 pub mod path;
@@ -581,8 +626,7 @@ pub(crate) mod stdlib_pump {
         fn drop(&mut self) {
             // A landing pad may already have popped this level (its frame was
             // abandoned and a later system-unwinder cleanup runs this drop):
-            // then it must not pop an enclosing level a second time. This
-            // mirrors CallMethodDepthGuard.
+            // then it must not pop an enclosing level a second time.
             let popped = PUMP_DEPTH.with(|depth| {
                 let mut depth = depth.borrow_mut();
                 let popped = depth.len() > self.depth_before;
@@ -1405,7 +1449,7 @@ pub extern "C" fn perry_runtime_widget_init() {
         // Write to stderr (may not be visible on iOS)
         eprintln!("{}", full);
         // Write to a file in the app's Documents directory
-        if let Ok(home) = std::env::var("HOME") {
+        if let Ok(home) = crate::agent_state::env::std_var("HOME") {
             let path = format!("{}/Documents/perry-crash.log", home);
             let _ = std::fs::write(&path, full.as_bytes());
         }

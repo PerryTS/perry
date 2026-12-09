@@ -120,6 +120,9 @@ pub(crate) unsafe fn stamp_evaluation_holder(obj: *mut crate::object::ObjectHead
                 crate::object::MetaReason::EvalBrand,
             )
         });
+        crate::gc::satb_pre_store(
+            std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64
+        );
         (*meta).private_evaluation_brand = holder.get_nanbox_u64();
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

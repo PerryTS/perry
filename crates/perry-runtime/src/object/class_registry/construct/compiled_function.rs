@@ -328,6 +328,7 @@ pub(super) unsafe fn run_constructor_body(
         CURRENT_NEW_TARGET.with(|value| value.replace(func_value.to_bits()));
     let prev_current_new_target_handle = scope.root_nanbox_u64(prev_current_new_target);
     let this = crate::closure::JsThis::from_f64(inst_handle.get_nanbox_f64());
+    crate::object::set_construct_callee(func_value);
     let result = if compiled {
         let closure = (func_value.to_bits() & crate::value::POINTER_MASK) as *const ClosureHeader;
         crate::closure::call_compiled_body_this(

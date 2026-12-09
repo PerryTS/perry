@@ -108,7 +108,7 @@ pub(super) unsafe fn rewrite_heap_object_fields<const DIAGNOSTICS: bool>(
 pub(super) fn rewrite_heap_objects<const DIAGNOSTICS: bool>(valid_ptrs: &ValidPointerSet) {
     let rewrite_one = |header: *mut GcHeader| {
         unsafe {
-            let flags = (*header).gc_flags;
+            let flags = crate::gc::mark_state::flags(header);
             // FORWARDED originals are stale — first 8 bytes of
             // payload now holds the forwarding address, not real
             // field data. Skip them entirely.

@@ -15,15 +15,15 @@
 //! all along (`ARENA_FREE_LIST`): swept holes become reusable. Shape
 //! differences are deliberate:
 //!
-//! - **Exact fit only, keyed by total (header-inclusive, padded) size.**
-//!   The general list best-fits into larger slots and keeps the slot's
-//!   original `GcHeader::size`, which is fine there because nothing else
-//!   accounts those bytes. Old-gen promotion *does* account per-object
-//!   sizes (`old_page_account_promoted_object`), so a reused slot must
-//!   have exactly the size the caller asked for or the page live-byte
-//!   accounting diverges from the header. Promoted cohorts are dominated
-//!   by uniform class-instance sizes, so exact fit hits where the
-//!   pathology lives.
+//! - **Segregated fit with split, keyed by total (header-inclusive,
+//!   padded) size.** A take uses the smallest listed size that holds the
+//!   request: the object gets exactly the size it asked for at the hole's
+//!   head and the rest is listed again as a hole. A hole whose rest would be
+//!   too small to carry a link (8 bytes) is passed over, so `GcHeader::size`
+//!   always equals what per-object promotion accounting
+//!   (`old_page_account_promoted_object`) records. The rebuild walk merges
+//!   adjacent dead cells into one hole, so a run of small deaths can take a
+//!   larger object.
 //! - **One chain per size, not one scanned list.** The pathological case
 //!   has hundreds of thousands of holes; a per-allocation linear scan would
 //!   put an O(holes) tax on every promotion. A take pops its size's head.
@@ -90,17 +90,27 @@ const OLD_FREE_SMALL_CLASSES: usize = OLD_FREE_SMALL_MAX / 8 + 1;
 // Collecting-holder holes use an allocation-class component in the existing
 // head index. No second free list or per-owner storage is needed.
 /// Per-size chain heads. A head is the user pointer of the most recently
-/// listed hole of that size, `0` when none is listed.
+/// listed hole of that size, `0` when none is listed. Every hole on a chain
+/// has exactly the chain's size; a take finds the smallest listed size that
+/// fits and splits it (segregated fit).
 struct OldFreeHeads {
     small: [usize; OLD_FREE_SMALL_CLASSES],
-    large: crate::fast_hash::PtrHashMap<(usize, bool), usize>,
+    /// Bit `c` is set exactly when `small[c]` is non-zero, so a take finds
+    /// the smallest fitting class without loading every head.
+    small_nonempty: [u64; OLD_FREE_SMALL_WORDS],
+    /// `(collecting holder, size)` -> head, ordered so a take can ask for the
+    /// smallest size at or above its request.
+    large: std::collections::BTreeMap<(bool, usize), usize>,
 }
+
+const OLD_FREE_SMALL_WORDS: usize = OLD_FREE_SMALL_CLASSES.div_ceil(64);
 
 impl OldFreeHeads {
     fn new() -> Self {
         Self {
             small: [0; OLD_FREE_SMALL_CLASSES],
-            large: crate::fast_hash::new_ptr_hash_map(),
+            small_nonempty: [0; OLD_FREE_SMALL_WORDS],
+            large: std::collections::BTreeMap::new(),
         }
     }
 
@@ -109,44 +119,176 @@ impl OldFreeHeads {
         (total_size <= OLD_FREE_SMALL_MAX && total_size.is_multiple_of(8)).then_some(total_size / 8)
     }
 
-    /// The head for `total_size`, if one exists. `0` means an empty chain.
-    #[inline]
-    fn head_mut(&mut self, total_size: usize, collecting_holder: bool) -> Option<&mut usize> {
-        match Self::small_class(total_size).filter(|_| !collecting_holder) {
-            Some(class) => Some(&mut self.small[class]),
-            None => self.large.get_mut(&(total_size, collecting_holder)),
-        }
-    }
-
-    fn head_mut_or_insert(&mut self, total_size: usize, collecting_holder: bool) -> &mut usize {
-        match Self::small_class(total_size).filter(|_| !collecting_holder) {
-            Some(class) => &mut self.small[class],
+    /// List `hole` (a user pointer) on the chain of `total_size`.
+    ///
+    /// # Safety
+    /// `hole` satisfies [`old_free_set_link`]'s contract.
+    unsafe fn push(&mut self, hole: usize, total_size: usize, collecting_holder: bool) {
+        let head = match Self::small_class(total_size).filter(|_| !collecting_holder) {
+            Some(class) => {
+                self.small_nonempty[class / 64] |= 1u64 << (class % 64);
+                &mut self.small[class]
+            }
             None => self
                 .large
-                .entry((total_size, collecting_holder))
+                .entry((collecting_holder, total_size))
                 .or_insert(0),
-        }
+        };
+        old_free_set_link(hole, *head);
+        *head = hole;
     }
 
-    /// Forget every chain. The map keeps its capacity, so a rebuild after
-    /// warm-up allocates nothing.
+    /// Forget every chain. The small heads are a fixed array, so a rebuild
+    /// after warm-up allocates only for the large sizes it lists.
     fn clear(&mut self) {
         self.small.fill(0);
+        self.small_nonempty.fill(0);
         self.large.clear();
     }
 
-    /// Call `f(total_size, head)` for every non-empty chain.
+    /// Call `f(total_size, head)` for every non-empty chain, then forget the
+    /// chains `f` emptied.
     fn for_each_chain(&mut self, mut f: impl FnMut(usize, &mut usize)) {
         for (class, head) in self.small.iter_mut().enumerate() {
             if *head != 0 {
                 f(class * 8, head);
+                if *head == 0 {
+                    self.small_nonempty[class / 64] &= !(1u64 << (class % 64));
+                }
             }
         }
-        for (&(total_size, _), head) in self.large.iter_mut() {
+        for (&(_, total_size), head) in self.large.iter_mut() {
             if *head != 0 {
                 f(total_size, head);
             }
         }
+        self.large.retain(|_, head| *head != 0);
+    }
+
+    /// Unlink the first hole `usable(header, size)` accepts from the smallest
+    /// listed size that holds `total_size` and either fits it exactly or
+    /// leaves a remainder that can be listed again. Returns `(hole, size)`.
+    ///
+    /// # Safety
+    /// Every listed hole satisfies [`old_free_link`]'s contract.
+    unsafe fn take_fit(
+        &mut self,
+        total_size: usize,
+        collecting_holder: bool,
+        mut usable: impl FnMut(usize, usize) -> bool,
+    ) -> Option<(usize, usize)> {
+        let fits = |size: usize| size == total_size || size >= total_size + OLD_FREE_MIN_HOLE;
+        if let Some(first) = Self::small_class(total_size).filter(|_| !collecting_holder) {
+            let mut word = first / 64;
+            let mut bits = self.small_nonempty[word] & (u64::MAX << (first % 64));
+            loop {
+                while bits != 0 {
+                    let class = word * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let size = class * 8;
+                    if !fits(size) {
+                        continue;
+                    }
+                    if let Some(hole) = take_from_chain(&mut self.small[class], size, &mut usable) {
+                        if self.small[class] == 0 {
+                            self.small_nonempty[word] &= !(1u64 << (class % 64));
+                        }
+                        return Some((hole, size));
+                    }
+                }
+                word += 1;
+                if word == OLD_FREE_SMALL_WORDS {
+                    break;
+                }
+                bits = self.small_nonempty[word];
+            }
+        }
+        let mut found = None;
+        for (&(_, size), head) in self
+            .large
+            .range_mut((collecting_holder, total_size)..=(collecting_holder, usize::MAX))
+        {
+            if !fits(size) {
+                continue;
+            }
+            if let Some(hole) = take_from_chain(head, size, &mut usable) {
+                found = Some((hole, size));
+                break;
+            }
+        }
+        let (hole, size) = found?;
+        if self.large.get(&(collecting_holder, size)) == Some(&0) {
+            self.large.remove(&(collecting_holder, size));
+        }
+        Some((hole, size))
+    }
+
+    /// Unlink one hole of the largest listed (ordinary, not collecting-holder)
+    /// size, if `fits(size)`. Returns `(hole, size)`. One chain pop: this is
+    /// what a promotion extent costs, once per extent rather than per object.
+    ///
+    /// # Safety
+    /// Every listed hole satisfies [`old_free_link`]'s contract.
+    unsafe fn take_largest(&mut self, fits: impl Fn(usize) -> bool) -> Option<(usize, usize)> {
+        let large = self
+            .large
+            .range((false, 0)..=(false, usize::MAX))
+            .rev()
+            .find(|(_, head)| **head != 0)
+            .map(|(&(_, size), _)| size);
+        let small = (0..OLD_FREE_SMALL_WORDS).rev().find_map(|word| {
+            let bits = self.small_nonempty[word];
+            (bits != 0).then(|| (word * 64 + 63 - bits.leading_zeros() as usize) * 8)
+        });
+        let mut any = |_: usize, _: usize| true;
+        match (large, small) {
+            (Some(size), small) if small.is_none_or(|small| size >= small) => {
+                if !fits(size) {
+                    return None;
+                }
+                let head = self.large.get_mut(&(false, size))?;
+                let hole = take_from_chain(head, size, &mut any)?;
+                if *head == 0 {
+                    self.large.remove(&(false, size));
+                }
+                Some((hole, size))
+            }
+            (_, Some(size)) => {
+                if !fits(size) {
+                    return None;
+                }
+                let class = size / 8;
+                let hole = take_from_chain(&mut self.small[class], size, &mut any)?;
+                if self.small[class] == 0 {
+                    self.small_nonempty[class / 64] &= !(1u64 << (class % 64));
+                }
+                Some((hole, size))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Unlink the first hole of the chain at `head` that `usable` accepts.
+///
+/// # Safety
+/// Every hole on the chain satisfies [`old_free_link`]'s contract.
+unsafe fn take_from_chain(
+    head: &mut usize,
+    size: usize,
+    usable: &mut impl FnMut(usize, usize) -> bool,
+) -> Option<usize> {
+    let mut link: *mut usize = head;
+    loop {
+        let hole = *link;
+        if hole == 0 {
+            return None;
+        }
+        if usable(hole - GC_HEADER_SIZE, size) {
+            *link = old_free_link(hole);
+            return Some(hole);
+        }
+        link = hole as *mut usize;
     }
 }
 
@@ -156,6 +298,129 @@ crate::perry_thread_local! {
     static OLD_FREE_MAP: RefCell<OldFreeHeads> = RefCell::new(OldFreeHeads::new());
     static OLD_FREE_BYTES: super::TriggerInput<usize> = const { super::TriggerInput::new(0) };
     static OLD_FREE_NONEMPTY: Cell<bool> = const { Cell::new(false) };
+    /// The copying minor's promotion extent `[cursor, end)`: one listed hole
+    /// taken whole, which promotion bumps through (MINORPAUSE1 R3). Empty
+    /// (`cursor == end`) outside a copying minor; see [`PromotionExtentScope`].
+    static PROMOTION_EXTENT: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+}
+
+/// Make `[header, header + size)` a dead hole to every header walker: the
+/// shape `invalidate_dead_old_arena_header` leaves, with the size word set.
+///
+/// # Safety
+/// The range lies inside a mapped old block and holds no live object.
+#[inline]
+unsafe fn write_hole_header(header: usize, size: usize) {
+    let header = header as *mut GcHeader;
+    (*header).obj_type = 0;
+    (*header).gc_flags = 0;
+    (*header)._reserved = 0;
+    (*header).size = size as u32;
+}
+
+/// Can an extent with `room` bytes left take an object of `total_size`? The
+/// split rule of [`OldFreeHeads::take_fit`]: exact, or a rest that can carry a
+/// link, so the rest is always a listable hole.
+#[inline]
+fn extent_fits(room: usize, total_size: usize) -> bool {
+    room == total_size || room >= total_size + OLD_FREE_MIN_HOLE
+}
+
+/// Place one promoted object of `total_size` (header-inclusive) bytes: a bump
+/// in the promotion extent (MINORPAUSE1 R3).
+///
+/// A copying minor that evacuates into the holes a full left used to take a
+/// hole per object (`old_free_take`): a smallest-fit search, a chain pop and a
+/// split whose rest moved to another size's chain, per object, with
+/// consecutive survivors scattered over the heap by smallest-fit and LIFO
+/// chains. Here the holes only feed extents: the largest listed hole is taken
+/// whole, survivors are laid out in it in copy order, and its rest goes back
+/// on the list when it can no longer take the next survivor or the minor
+/// ends. `None` when no listed hole holds the object: the caller bumps the old
+/// arena, as before.
+///
+/// The rest of the extent carries a dead header after every bump, so the block
+/// parses as objects plus holes at every point, exactly as after a split.
+#[inline]
+pub(crate) fn old_free_take_promoted(total_size: usize) -> Option<usize> {
+    let (mut cursor, mut end) = PROMOTION_EXTENT.with(Cell::get);
+    if !extent_fits(end - cursor, total_size) {
+        (cursor, end) = promotion_extent_next(cursor, end, total_size)?;
+    }
+    let next = cursor + total_size;
+    if next != end {
+        // SAFETY: `[next, end)` is the unused rest of a hole this extent owns.
+        unsafe { write_hole_header(next, end - next) };
+    }
+    PROMOTION_EXTENT.with(|c| c.set((next, end)));
+    let user = cursor + GC_HEADER_SIZE;
+    crate::snap_census::birth_user(user, total_size);
+    Some(user)
+}
+
+/// Take the largest listed hole as the next extent if it holds `total_size`,
+/// and list the current extent's rest. The current extent stays when no
+/// listed hole holds the object (the object then bumps the old arena).
+#[cold]
+#[inline(never)]
+fn promotion_extent_next(cursor: usize, end: usize, total_size: usize) -> Option<(usize, usize)> {
+    if !OLD_FREE_NONEMPTY.with(Cell::get) {
+        return None;
+    }
+    let (hole, size) = OLD_FREE_MAP.with(|m| {
+        // SAFETY: every listed hole is in a mapped old block.
+        unsafe {
+            m.borrow_mut()
+                .take_largest(|size| extent_fits(size, total_size))
+        }
+    })?;
+    OLD_FREE_BYTES.with(|c| c.set(c.get().saturating_sub(size)));
+    // After the take, so the rest is not handed straight back as the extent.
+    promotion_extent_list_rest(cursor, end);
+    old_free_sync_nonempty();
+    let start = hole - GC_HEADER_SIZE;
+    Some((start, start + size))
+}
+
+/// List an extent's unused rest `[cursor, end)` as a hole. Its dead header was
+/// written by the last bump.
+fn promotion_extent_list_rest(cursor: usize, end: usize) {
+    if end > cursor {
+        old_free_push(cursor + GC_HEADER_SIZE, end - cursor, false);
+    }
+}
+
+/// Close the promotion extent: its rest goes back on the hole list.
+pub(crate) fn old_free_close_promotion_extent() {
+    let (cursor, end) = PROMOTION_EXTENT.with(|c| c.replace((0, 0)));
+    promotion_extent_list_rest(cursor, end);
+}
+
+/// Forget the promotion extent if `drop(header, size)` selects its rest (a
+/// block reset or defrag filter over its range). The rest was not counted in
+/// [`old_free_bytes`], so nothing is subtracted.
+fn promotion_extent_drop_where(drop: &mut impl FnMut(usize, usize) -> bool) {
+    let (cursor, end) = PROMOTION_EXTENT.with(Cell::get);
+    if end > cursor && drop(cursor, end - cursor) {
+        PROMOTION_EXTENT.with(|c| c.set((0, 0)));
+    }
+}
+
+/// The lifetime of the promotion extent: one copying minor. The extent never
+/// lives across mutator time, so no sweep can merge or recycle its rest while
+/// it is open; dropping the scope lists the rest.
+pub(crate) struct PromotionExtentScope(());
+
+impl PromotionExtentScope {
+    pub(crate) fn open() -> Self {
+        Self(())
+    }
+}
+
+impl Drop for PromotionExtentScope {
+    fn drop(&mut self) {
+        old_free_close_promotion_extent();
+    }
 }
 
 /// Read a listed hole's link.
@@ -231,17 +496,20 @@ fn old_free_push(user_ptr: usize, total_size: usize, collecting_holder: bool) ->
     {
         return false;
     }
+    old_free_list(user_ptr, total_size, collecting_holder);
+    true
+}
+
+/// List a hole of at least [`OLD_FREE_MIN_HOLE`] bytes inside a mapped old
+/// block.
+fn old_free_list(user_ptr: usize, total_size: usize, collecting_holder: bool) {
     OLD_FREE_MAP.with(|m| {
-        let mut heads = m.borrow_mut();
-        let head = heads.head_mut_or_insert(total_size, collecting_holder);
         // SAFETY: the caller hands a hole inside a mapped old block, at
         // least OLD_FREE_MIN_HOLE bytes long.
-        unsafe { old_free_set_link(user_ptr, *head) };
-        *head = user_ptr;
+        unsafe { m.borrow_mut().push(user_ptr, total_size, collecting_holder) };
     });
     OLD_FREE_BYTES.with(|c| c.set(c.get().saturating_add(total_size)));
     OLD_FREE_NONEMPTY.with(|c| c.set(true));
-    true
 }
 
 /// Rebuild the hole list from the heap itself: every invalidated dead
@@ -317,35 +585,39 @@ pub(super) fn old_free_forget_until_rebuild() {
 /// Drop every listed hole. The holes stay invalidated in the heap, so the
 /// next rebuild finds them again.
 fn old_free_clear() {
+    // The extent's rest is a dead header in the heap: the next rebuild lists
+    // it once, so the extent must not list it again.
+    PROMOTION_EXTENT.with(|c| c.set((0, 0)));
     OLD_FREE_MAP.with(|m| m.borrow_mut().clear());
     OLD_FREE_BYTES.with(|c| c.set(0));
     OLD_FREE_NONEMPTY.with(|c| c.set(false));
 }
 
-/// Take a hole of exactly `total_size` bytes, if one exists. When
+/// Take `total_size` bytes from the smallest listed hole that holds them,
+/// splitting off the rest, if one exists. When
 /// `excluded_pages` is non-empty the caller is mid-defrag and must not
 /// allocate on the pages it is evacuating; holes on those pages are
 /// skipped (and retained).
-pub(crate) fn old_free_take_exact(
+pub(crate) fn old_free_take(
     total_size: usize,
     excluded_pages: Option<&crate::fast_hash::PtrHashSet<usize>>,
 ) -> Option<usize> {
-    let user = old_free_take_exact_class(total_size, excluded_pages, false);
+    let user = old_free_take_class(total_size, excluded_pages, false);
     if let Some(user) = user {
         crate::snap_census::birth_user(user, total_size);
     }
     user
 }
 
-pub(crate) fn old_free_take_exact_collecting_holder(total_size: usize) -> Option<usize> {
-    let user = old_free_take_exact_class(total_size, None, true);
+pub(crate) fn old_free_take_collecting_holder(total_size: usize) -> Option<usize> {
+    let user = old_free_take_class(total_size, None, true);
     if let Some(user) = user {
         crate::snap_census::birth_user(user, total_size);
     }
     user
 }
 
-fn old_free_take_exact_class(
+fn old_free_take_class(
     total_size: usize,
     excluded_pages: Option<&crate::fast_hash::PtrHashSet<usize>>,
     collecting_holder: bool,
@@ -353,46 +625,41 @@ fn old_free_take_exact_class(
     if !OLD_FREE_NONEMPTY.with(Cell::get) {
         return None;
     }
-    let taken = OLD_FREE_MAP.with(|m| {
-        let mut heads = m.borrow_mut();
-        let head = heads.head_mut(total_size, collecting_holder)?;
-        match excluded_pages {
-            None => {
-                let hole = *head;
-                if hole == 0 {
-                    return None;
-                }
-                // SAFETY: `hole` is listed.
-                *head = unsafe { old_free_link(hole) };
-                Some(hole)
-            }
-            Some(excluded) => {
-                // Unlink the first hole wholly off the excluded pages and
-                // stop: the rest of the chain is not walked.
-                let mut link: *mut usize = head;
-                // SAFETY: every hole on the chain is listed.
-                unsafe {
-                    loop {
-                        let hole = *link;
-                        if hole == 0 {
-                            return None;
+    let (hole, hole_size) = OLD_FREE_MAP.with(|m| {
+        // SAFETY: every listed hole is in a mapped old block.
+        unsafe {
+            m.borrow_mut()
+                .take_fit(
+                    total_size,
+                    collecting_holder,
+                    |header, size| match excluded_pages {
+                        None => true,
+                        // Mid-defrag: never a hole that touches a page being
+                        // evacuated (its remainder stays listed for this pass).
+                        Some(excluded) => {
+                            let first = crate::arena::generation_page_for_addr(header);
+                            let last = crate::arena::generation_page_for_addr(header + size - 1);
+                            !(first..=last).any(|page| excluded.contains(&page))
                         }
-                        let header = hole - GC_HEADER_SIZE;
-                        let first = crate::arena::generation_page_for_addr(header);
-                        let last = crate::arena::generation_page_for_addr(header + total_size - 1);
-                        if !(first..=last).any(|page| excluded.contains(&page)) {
-                            *link = old_free_link(hole);
-                            return Some(hole);
-                        }
-                        link = hole as *mut usize;
-                    }
-                }
-            }
+                    },
+                )
         }
     })?;
-    OLD_FREE_BYTES.with(|c| c.set(c.get().saturating_sub(total_size)));
+    OLD_FREE_BYTES.with(|c| c.set(c.get().saturating_sub(hole_size)));
+    if hole_size > total_size {
+        // Split: the object takes the hole's head, the rest stays a hole
+        // (`take_fit` only splits when the rest can carry its link).
+        let rest = hole - GC_HEADER_SIZE + total_size;
+        // SAFETY: the rest of a hole just unlinked.
+        unsafe { write_hole_header(rest, hole_size - total_size) };
+        old_free_list(
+            rest + GC_HEADER_SIZE,
+            hole_size - total_size,
+            collecting_holder,
+        );
+    }
     old_free_sync_nonempty();
-    Some(taken)
+    Some(hole)
 }
 
 /// Unlink every listed hole whose header `unlink(header, total_size)` selects,
@@ -420,18 +687,23 @@ fn old_free_unlink_where(mut unlink: impl FnMut(usize, usize) -> bool) -> usize 
 /// longer there. The sites call it only for a block whose
 /// `old_free_holes` bit is set; see the module docs.
 pub(crate) fn old_free_filter_range(base: usize, size: usize) {
-    if !OLD_FREE_NONEMPTY.with(Cell::get) || size == 0 {
+    if size == 0 {
         return;
     }
     let end = base.saturating_add(size);
-    old_free_unlink_where(|header, _| header >= base && header < end);
+    let mut inside = |header: usize, _: usize| header >= base && header < end;
+    promotion_extent_drop_where(&mut inside);
+    if !OLD_FREE_NONEMPTY.with(Cell::get) {
+        return;
+    }
+    old_free_unlink_where(inside);
 }
 
 /// Drop every hole that lies on one of `excluded_pages`, returning the bytes
 /// removed.
 ///
 /// An evacuation pass may not reuse a hole on a page it is evacuating, and
-/// `old_free_take_exact` enforces that per allocation by scanning the size
+/// `old_free_take` enforces that per allocation by scanning the size
 /// chain for the first entry that is not excluded. When the excluded pages
 /// are exactly the fragmented ones — which is the whole point of a defrag
 /// pass — essentially every hole in the list is excluded, so that scan walks
@@ -444,14 +716,19 @@ pub(crate) fn old_free_filter_range(base: usize, size: usize) {
 /// block is released at the end of it, so drop them once here — an O(free
 /// list) pass instead of O(moved objects x free list).
 pub(crate) fn old_free_filter_pages(excluded_pages: &crate::fast_hash::PtrHashSet<usize>) -> usize {
-    if !OLD_FREE_NONEMPTY.with(Cell::get) || excluded_pages.is_empty() {
+    if excluded_pages.is_empty() {
         return 0;
     }
-    old_free_unlink_where(|header, total_size| {
+    let mut excluded = |header: usize, total_size: usize| {
         let first = crate::arena::generation_page_for_addr(header);
         let last = crate::arena::generation_page_for_addr(header + total_size - 1);
         (first..=last).any(|page| excluded_pages.contains(&page))
-    })
+    };
+    promotion_extent_drop_where(&mut excluded);
+    if !OLD_FREE_NONEMPTY.with(Cell::get) {
+        return 0;
+    }
+    old_free_unlink_where(excluded)
 }
 
 #[cfg(test)]
@@ -469,6 +746,12 @@ pub(super) fn old_free_push_for_test(user_ptr: usize, total_size: usize) {
 #[cfg(test)]
 pub(super) fn old_free_reset_for_test() {
     old_free_clear();
+}
+
+/// The open promotion extent `[cursor, end)`.
+#[cfg(test)]
+pub(super) fn promotion_extent_for_test() -> (usize, usize) {
+    PROMOTION_EXTENT.with(Cell::get)
 }
 
 /// Every listed hole's user pointer, chain by chain (each chain head first),

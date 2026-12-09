@@ -5,7 +5,7 @@ use super::arrays::array_method;
 use super::calls::{cb_call, cb_call_in, maybe_absent, method_call, to_prim};
 use super::iteration::{entry_pairs, iter_over, iterator_method, WK_ITERATOR};
 use super::species::{
-    capability_executor, promise_species, regexp_species, regexp_species_constructor,
+    capability_executor, promise_species, regexp_species, regexp_species_constructor, then_finally,
 };
 use crate::builtins::effects;
 use crate::builtins::*;
@@ -185,11 +185,21 @@ pub(in crate::builtins) fn bobj_method(
             let v = promise_value(m, t);
             let out = site_tmpl(m, call, "Promise");
             let ov = promise_value(m, out);
-            let exec = capability_executor(m, call, ov, name == Some("finally"));
-            promise_species(m, t, call, exec);
-            let thrown = m.thrown;
+            // `finally` resolves its capability with what thenFinally or
+            // catchFinally returns (`then_finally`), kept in an internal
+            // slot of the derived promise.
+            let settled = match name {
+                Some("finally") => {
+                    let fa = effects::internal_atom(m, "FinallyResolution");
+                    m.field(out, fa)
+                }
+                _ => ov,
+            };
+            let exec = capability_executor(m, call, settled);
+            let sp = promise_species(m, t, call, exec);
+            let mut fin_r = None;
             // R-JOBTHROW (27.2.5.4, 27.2.2.1 NewPromiseReactionJob): the
-            // rejection handler reads this promise's reason (and `thrown`,
+            // rejection handler reads this promise's reason (and `caught`,
             // the rejections no promise holds); a handler's abrupt
             // completion rejects the derived promise `out`.
             let tr = crate::builtins::promise_reason(m, t);
@@ -213,19 +223,21 @@ pub(in crate::builtins) fn bobj_method(
                 } else {
                     // thenFinally / catchFinally (27.2.5.3.1-2): a rejected
                     // result of the handler rejects the derived promise.
+                    fin_r = Some(r);
                     let ra = crate::builtins::promise_reason_atom(m);
                     m.cons(
                         r,
                         Cons::Load {
                             key: Key::Named(ra),
                             dst: or,
+                            region: m.thrown,
                         },
                     );
                 }
             }
             if let Some(f) = on_err {
                 let ej = m.node_l("rejection");
-                m.edge(thrown, ej);
+                m.edge(m.caught, ej);
                 m.edge(tr, ej);
                 let r = cb_call_in(m, call, f, ThisArg::Undef, vec![ej], or);
                 if name != Some("finally") {
@@ -237,6 +249,12 @@ pub(in crate::builtins) fn bobj_method(
             }
             if name == Some("finally") || on_err.is_none() || !c.spread.is_empty() {
                 m.edge(tr, or);
+            }
+            if name == Some("finally") {
+                let ej = m.node_l("rejection");
+                m.edge(m.caught, ej);
+                m.edge(tr, ej);
+                then_finally(m, call, sp, settled, fin_r, v, ej);
             }
             ret_tok(m, call, out);
         }
@@ -296,6 +314,7 @@ pub(in crate::builtins) fn bobj_method(
                 0,
                 recv,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Node(recv),
@@ -621,8 +640,8 @@ pub(in crate::builtins) fn bobj_method(
 /// `js_finreg_unregister`, the bodies the prototype methods call too): what
 /// the realm declares of the prototype method of that name, when it does
 /// (`FinalizationRegistry.prototype.register` keeps the held value in
-/// `[[held]]`); else the fold's own operands are its whole model
-/// (`WeakRef.prototype.deref`: the `#target` load).
+/// `[[held]]`, `WeakRef.prototype.deref` reads `[[target]]` or gives
+/// `undefined`); else the fold's own operands are its whole model.
 pub(crate) fn name_fold_own(m: &mut Model, t: Tok, brand: &str, key: Key, call: CallId) {
     let Key::Named(a) = key else { return };
     let n = m.atoms[a as usize].to_string();
@@ -672,6 +691,7 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
             Cons::Load {
                 key: Key::any(),
                 dst: inner,
+                region: m.thrown,
             },
         );
         let ta = m.atom("transfer");
@@ -680,6 +700,7 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
             Cons::Load {
                 key: Key::Named(ta),
                 dst: inner,
+                region: m.thrown,
             },
         );
         let items = m.node_l("worker-transfer-item");
@@ -689,6 +710,7 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
             Cons::Load {
                 key: Key::any(),
                 dst: items,
+                region: m.thrown,
             },
         );
         m.cons(

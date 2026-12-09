@@ -145,20 +145,41 @@ pub(crate) fn factory_function(
     constructable: bool,
     function_proto: u64,
 ) -> f64 {
+    factory_function_with_capture(name, info, length, constructable, function_proto, None)
+}
+
+pub(crate) fn factory_function_with_capture(
+    name: &str,
+    info: &'static JsFunctionInfo,
+    length: u32,
+    constructable: bool,
+    function_proto: u64,
+    capture: Option<u64>,
+) -> f64 {
     let scope = RuntimeHandleScope::new();
     let proto = scope.root_nanbox_u64(function_proto);
-    let function = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(info, 0));
-    let raw = function.get_raw_mut_ptr::<ClosureHeader>();
-    crate::closure::closure_set_static_prototype(raw as usize, proto.get_nanbox_u64());
-    crate::object::native_module::set_bound_native_closure_metadata(raw, name, length);
-    if !constructable {
-        crate::object::native_module::set_builtin_closure_non_constructable(raw as usize);
+    let capture = capture.map(|v| scope.root_nanbox_u64(v));
+    let function = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+        info,
+        u32::from(capture.is_some()),
+    ));
+    if let Some(value) = capture {
+        crate::closure::js_closure_set_capture_bits(
+            function.get_raw_mut_ptr(),
+            0,
+            value.get_nanbox_u64(),
+        );
     }
-    let result =
-        crate::value::js_nanbox_pointer(function.get_raw_mut_ptr::<ClosureHeader>() as i64);
+    let raw = || function.get_raw_mut_ptr::<ClosureHeader>();
+    crate::closure::closure_set_static_prototype(raw() as usize, proto.get_nanbox_u64());
+    crate::object::native_module::set_bound_native_closure_metadata(raw(), name, length);
+    if !constructable {
+        crate::object::native_module::set_builtin_closure_non_constructable(raw() as usize);
+    }
+    let result = || crate::value::js_nanbox_pointer(raw() as i64);
     let text = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     define_data(
-        result.to_bits(),
+        result().to_bits(),
         "name",
         crate::value::js_nanbox_string(text as i64).to_bits(),
         false,
@@ -166,14 +187,14 @@ pub(crate) fn factory_function(
         true,
     );
     define_data(
-        result.to_bits(),
+        result().to_bits(),
         "length",
         (length as f64).to_bits(),
         false,
         false,
         true,
     );
-    result
+    result()
 }
 fn native_regexp_identity(id: Identity) -> bool {
     #[cfg(feature = "regex-engine")]
@@ -187,16 +208,25 @@ fn native_regexp_identity(id: Identity) -> bool {
     }
 }
 fn identity(value: f64) -> Option<Identity> {
-    if !crate::gc::host_active() {
+    if !is_host_payload(value) {
         return None;
     }
+    owned_identity(value)
+}
+
+fn is_host_payload(value: f64) -> bool {
     let bits = value.to_bits();
-    if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG
-        || !crate::gc::host_owns_payload((bits & crate::value::POINTER_MASK) as usize)
-    {
-        return None;
-    }
+    let raw = (bits & crate::value::POINTER_MASK) as usize;
+    bits & crate::value::TAG_MASK == crate::value::POINTER_TAG && crate::gc::host_owns_payload(raw)
+}
+
+fn owned_identity(value: f64) -> Option<Identity> {
     let id = global_this_tables::constructor_identity(value)?;
+    #[cfg(feature = "native-host-wasm")]
+    if crate::native_wasm_v2::constructors::is_constructor_identity(id) {
+        let closure = crate::JSValue::from_bits(value.to_bits()).as_pointer::<ClosureHeader>();
+        return crate::native_wasm_v2::constructor_facts::is_intrinsic_code(closure).then_some(id);
+    }
     (matches!(id, Identity::Object | Identity::Array)
         || super::host_error_intrinsics::is_constructor_identity(id)
         || super::host_language_intrinsics::is_constructor_identity(id)
@@ -218,7 +248,12 @@ pub(crate) unsafe fn try_construct(
     len: usize,
     new_target: f64,
 ) -> Option<f64> {
-    identity(function)?;
+    if !is_host_payload(function) {
+        return None;
+    }
+    if owned_identity(function).is_none() {
+        return super::browser_constructor::try_construct(function, args, len, new_target);
+    }
     let scope = RuntimeHandleScope::new();
     let function = scope.root_nanbox_f64(function);
     let target = scope.root_nanbox_f64(new_target);
@@ -336,6 +371,14 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
                 target.get_nanbox_f64(),
             )
         }
+        #[cfg(feature = "native-host-wasm")]
+        _ if crate::native_wasm_v2::constructors::is_constructor_identity(id) => {
+            crate::native_wasm_v2::constructors::construct_direct(
+                function.get_nanbox_f64(),
+                &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+                target.get_nanbox_f64(),
+            )
+        }
         _ if super::host_error_intrinsics::is_constructor_identity(id) => {
             super::host_error_intrinsics::construct_direct(
                 function.get_nanbox_f64(),
@@ -402,6 +445,7 @@ pub extern "C" fn perry_host_function_intrinsic_new_v1(
                 },
                 1,
             ),
+            3 => ("toString", super::host_function_source::TO_STRING, 0),
             _ => crate::object::throw_object_type_error(b"Unknown native Function intrinsic"),
         };
         factory_function(name, info, length, false, function_proto)
@@ -604,6 +648,39 @@ pub(crate) fn is_intrinsic_code(code: *const u8) -> bool {
             super::builtin_species_getter_thunk as *const u8,
         ]
         .contains(&code)
+}
+
+/// `%Object.prototype%` of a host-owned object's creation realm (the host's
+/// immutable allocation metadata), for a shape's `PROTO_ID_DEFAULT`. `None`
+/// while the thread realm's cell names it ([`default_link_is_the_cell`]: off
+/// host, and under a host while one realm is published), without a provider,
+/// for a payload the host does not own, and for one born outside any realm:
+/// the thread realm's cell answers those.
+#[inline(always)]
+pub(crate) fn creation_realm_object_prototype(owner: usize) -> Option<usize> {
+    if default_link_is_the_cell() {
+        return None;
+    }
+    creation_realm_object_prototype_called(owner)
+}
+
+#[inline(never)]
+fn creation_realm_object_prototype_called(owner: usize) -> Option<usize> {
+    if owner == 0 || PROTOTYPE_PROVIDER.load(Ordering::Acquire).is_null() {
+        return None;
+    }
+    let value = intrinsic_default_prototype(crate::value::js_nanbox_pointer(owner as i64), 0)?;
+    Some((value.to_bits() & crate::value::POINTER_MASK) as usize)
+}
+
+/// Whether a `PROTO_ID_DEFAULT` link is the thread realm's
+/// `%Object.prototype%` cell: off host, and under a host while exactly one
+/// realm is published (state 1, the cells bound to it). One per-thread byte;
+/// it is also when a shape-keyed cache may pin the object a DEFAULT hop
+/// reaches (every object reaching it was born in that realm).
+#[inline(always)]
+pub(crate) fn default_link_is_the_cell() -> bool {
+    crate::object::builtin_proto_host::host_realm_cells_bound() || !crate::gc::host_active()
 }
 
 /// Host default selection reads immutable allocation creation-realm metadata.

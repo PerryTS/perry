@@ -119,6 +119,13 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         modules: &[],
     },
     RuntimeFamily {
+        id: "intl_display_names",
+        requires: &[],
+        holders: &[],
+        members: &["Intl.DisplayNames"],
+        modules: &[],
+    },
+    RuntimeFamily {
         id: "regex_engine",
         requires: &[],
         holders: &["RegExp"],
@@ -202,7 +209,9 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
     RuntimeFamily {
         id: "turnloop",
         requires: &[],
-        holders: &[],
+        // node:http creates the response's _onPendingData no-op and the
+        // server's default shouldUpgradeCallback.
+        holders: &["%HttpNop%", "%HttpServerShouldUpgrade%"],
         members: &[],
         modules: &[
             "child_process",
@@ -264,7 +273,26 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
     RuntimeFamily {
         id: "thread",
         requires: &["event_target", "typedarray"],
-        holders: &["structuredClone"],
+        // The channel and tracing-channel method intrinsics are born only by
+        // `node:diagnostics_channel` (a module of this family).
+        holders: &[
+            "%DiagChannelBindStore%",
+            "%DiagChannelPublish%",
+            "%DiagChannelRunStores%",
+            "%DiagChannelSubscribe%",
+            "%DiagChannelUnbindStore%",
+            "%DiagChannelUnsubscribe%",
+            "%DiagChannelWithStoreScope%",
+            "%DiagTraceCallback%",
+            "%DiagTracePromise%",
+            "%DiagTraceSubscribe%",
+            "%DiagTraceSync%",
+            "%DiagTraceUnsubscribe%",
+            // A worker's global object (WorkerGlobalScope): a worker exists
+            // only through this family's modules.
+            "%WorkerGlobal%",
+            "structuredClone",
+        ],
         members: &["Atomics.waitAsync"],
         modules: &[
             "child_process",
@@ -340,7 +368,12 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
     RuntimeFamily {
         id: "messaging",
         requires: &["event_target", "thread"],
-        holders: &["BroadcastChannel", "MessageChannel", "MessagePort"],
+        holders: &[
+            "%NodeEventTarget.prototype%",
+            "BroadcastChannel",
+            "MessageChannel",
+            "MessagePort",
+        ],
         members: &[],
         modules: &["worker_threads"],
     },
@@ -506,7 +539,10 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
             "Request",
             "Response",
             "TransformStream",
+            "TransformStreamDefaultController",
             "WritableStream",
+            "WritableStreamDefaultController",
+            "WritableStreamDefaultWriter",
             "fetch",
         ],
         members: &[],
@@ -571,6 +607,7 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
 
 /// Realm holders (root names) of core: in no family, always linked.
 pub const CORE_HOLDERS: &[&str] = &[
+    "%ArgumentsBirth%",
     "%ArrayIteratorPrototype%",
     "%AsyncFunctionPrototype%",
     "%AsyncGeneratorFunctionPrototype%",
@@ -588,6 +625,9 @@ pub const CORE_HOLDERS: &[&str] = &[
     "%Global%",
     "%IteratorPrototype%",
     "%MapIteratorPrototype%",
+    "%ReadableStatePrototype%",
+    "%RegExpStringIteratorPrototype%",
+    "%RequireResolve%",
     "%SetIteratorPrototype%",
     "%StatWatcherOff%",
     "%StatWatcherOn%",
@@ -595,6 +635,8 @@ pub const CORE_HOLDERS: &[&str] = &[
     "%StatWatcherRef%",
     "%StatWatcherUnref%",
     "%StringIteratorPrototype%",
+    "%ThrowTypeError%",
+    "%WritableStatePrototype%",
     "AggregateError",
     "Array",
     "AsyncDisposableStack",

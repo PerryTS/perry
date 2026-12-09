@@ -55,7 +55,8 @@ pub(crate) fn cp_apply_options(command: &mut Command, opts_val: f64) {
     if let Some(dir) = cp_value_to_string(cp_get_field(opts_val, b"cwd")) {
         validate::cp_validate_path_no_null_bytes("options.cwd", &dir);
         if !dir.is_empty() {
-            command.current_dir(dir);
+            // A relative `cwd` is relative to this agent's directory.
+            command.current_dir(crate::agent_state::os_path_str(&dir).into_owned());
         }
     }
 
@@ -333,6 +334,12 @@ pub(crate) fn cp_apply_live_stdio(
                         Stdio::from(child)
                     }
                     CpStdio::Ignore => Stdio::null(),
+                    // `inherit` in an embedded agent is the agent's
+                    // descriptor, not the process's.
+                    CpStdio::Inherit if crate::agent_state::active() => {
+                        crate::agent_state::stdio::clone_fd(fd as i32)
+                            .map_or_else(Stdio::null, Stdio::from)
+                    }
                     CpStdio::Inherit => Stdio::inherit(),
                     CpStdio::Fd(source) => cp_stdio_from_fd(source),
                 };
@@ -360,6 +367,15 @@ pub(crate) fn cp_apply_live_stdio(
                     Some((null.as_raw_fd(), Some(null)))
                 }
                 CpStdio::Fd(source) => Some((source, None)),
+                CpStdio::Inherit if crate::agent_state::active() => {
+                    match crate::agent_state::stdio::clone_fd(fd as i32) {
+                        Some(file) => {
+                            let owned = std::os::fd::OwnedFd::from(file);
+                            Some((owned.as_raw_fd(), Some(owned)))
+                        }
+                        None => None,
+                    }
+                }
                 CpStdio::Inherit => None,
             };
             if let Some((source, owned)) = source {
@@ -382,15 +398,19 @@ pub(crate) fn cp_apply_live_stdio(
 
     #[cfg(not(unix))]
     {
-        let to_stdio = |kind: CpStdio| match kind {
+        // `inherit` in an embedded agent is the agent's descriptor.
+        let to_stdio = |kind: CpStdio, fd: i32| match kind {
             CpStdio::Pipe => Stdio::piped(),
             CpStdio::Ignore => Stdio::null(),
+            CpStdio::Inherit if crate::agent_state::active() => {
+                crate::agent_state::stdio::clone_fd(fd).map_or_else(Stdio::null, Stdio::from)
+            }
             CpStdio::Inherit => Stdio::inherit(),
             CpStdio::Fd(fd) => cp_stdio_from_fd(fd),
         };
-        command.stdin(to_stdio(slot(0)));
-        command.stdout(to_stdio(slot(1)));
-        command.stderr(to_stdio(slot(2)));
+        command.stdin(to_stdio(slot(0), 0));
+        command.stdout(to_stdio(slot(1), 1));
+        command.stderr(to_stdio(slot(2), 2));
     }
 
     #[cfg(not(unix))]
@@ -423,7 +443,7 @@ pub(crate) fn cp_stdio_from_fd(_fd: i32) -> Stdio {
 fn cp_default_shell() -> String {
     #[cfg(windows)]
     {
-        std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".to_string())
+        crate::agent_state::env::var("ComSpec").unwrap_or_else(|| "cmd.exe".to_string())
     }
     #[cfg(not(windows))]
     {
@@ -504,7 +524,22 @@ pub(crate) fn cp_resolve_program_path(program: &str, path: &str) -> Option<Strin
 /// `exec`s a real image, so it cannot hit the dyld hang, and the error surface
 /// stays identical.
 pub(crate) fn cp_command_for_program(program: &str, opts_val: f64) -> Command {
+    let mut command = cp_command_for_program_os(program, opts_val);
+    crate::agent_state::apply_command_defaults(&mut command);
+    command
+}
+
+fn cp_command_for_program_os(program: &str, opts_val: f64) -> Command {
     cp_require_process_support();
+    // A program named by a relative path is relative to this agent's
+    // directory (the OS would resolve it against the process's).
+    let resolved = crate::agent_state::os_path_str(program);
+    let program_path = if program.contains('/') || (cfg!(windows) && program.contains('\\')) {
+        resolved.to_string_lossy().into_owned()
+    } else {
+        program.to_string()
+    };
+    let program = program_path.as_str();
     #[cfg(unix)]
     {
         if !program.is_empty() && !program.contains('/') {

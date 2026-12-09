@@ -1,0 +1,1 @@
+- perf(codegen): a callback closure that the whole program proves is only called by its callee, and that captures no pointers, is born in the caller's frame instead of on the GC heap (nbody peak RSS -23.8%; deltablue -2.5% instructions, -0.8% peak RSS).

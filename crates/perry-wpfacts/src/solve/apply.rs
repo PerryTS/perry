@@ -15,6 +15,14 @@ mod strings;
 
 impl Model {
     pub(super) fn apply_inner(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+        // A read runs in its access's region (ACCREGION); any other rule in
+        // none of its own (`Model::read_region`: THROWN).
+        let outer = std::mem::replace(&mut self.load_region, c.read_region());
+        self.apply_rule(n, c, toks, prim);
+        self.load_region = outer;
+    }
+
+    fn apply_rule(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
         match *c {
             Cons::ClassBindingGet { dst } => self.read_class_binding(toks, dst),
             Cons::ClassBindingSet { src } => self.write_class_binding(toks, src),
@@ -34,6 +42,7 @@ impl Model {
             | Cons::CjsPublish { .. }
             | Cons::LenIndex { .. }
             | Cons::LenPermuted { .. }
+            | Cons::CopyLen { .. }
             | Cons::IndexHole { .. }
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept { .. }
@@ -41,7 +50,7 @@ impl Model {
             | Cons::OwnValues { .. }
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
-            | Cons::OwnDescValues { .. }
+            | Cons::OwnDescriptor { .. }
             | Cons::Store { .. } => self.apply_loads(n, c, toks, prim),
             Cons::Call { .. }
             | Cons::CallThis { .. }
@@ -64,11 +73,17 @@ impl Model {
             Cons::StoreOut { .. } | Cons::ContractThis { .. } | Cons::OverrideThis { .. } => {
                 self.apply_store_out(c, toks, prim)
             }
-            Cons::Guard { .. }
+            Cons::GreaterThan { .. }
+            | Cons::IntegerEqual { .. }
+            | Cons::SameObject { .. }
+            | Cons::ProxyArmTarget { .. }
+            | Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::RecordEntry { .. }
             | Cons::SpreadOther { .. }
             | Cons::SpreadForeign { .. }
             | Cons::SpreadPosSrc { .. }
+            | Cons::EventsPart { .. }
             | Cons::ArrayRecordEntry { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }
@@ -77,11 +92,15 @@ impl Model {
             | Cons::TypeIs { .. }
             | Cons::ProtoObjects { .. }
             | Cons::NotBuffer { .. }
+            | Cons::Brand { .. }
+            | Cons::CallableValues { .. }
+            | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
-            | Cons::NotError { .. }
+            | Cons::NotInstance { .. }
             | Cons::NotRegExp { .. } => self.apply_narrow(n, c, toks, prim),
             Cons::FieldTruthy { .. }
             | Cons::Objects { .. }
+            | Cons::TypeofObject { .. }
             | Cons::Fulfil { .. }
             | Cons::Falsy { .. }
             | Cons::TopIfAny { .. }
@@ -107,6 +126,7 @@ impl Model {
             | Cons::StoreTopProto { .. }
             | Cons::Super { .. }
             | Cons::SuperFrom { .. }
+            | Cons::ReflectRecv { .. }
             | Cons::HolderStep { .. }
             | Cons::VisitHolders { .. }
             | Cons::VisitStop { .. } => self.apply_proto_chain(c, toks),
@@ -115,6 +135,7 @@ impl Model {
             | Cons::BirthField { .. }
             | Cons::ThisFrom { .. } => self.apply_super_ctor(c, toks),
             Cons::Accessor { .. }
+            | Cons::CaptureStack { .. }
             | Cons::AnnexBDefine { .. }
             | Cons::AnnexBLookup { .. }
             | Cons::AccessorInstall { .. } => self.apply_accessor(n, c, toks, prim),
@@ -129,7 +150,7 @@ impl Model {
             | Cons::EnumLoad { .. }
             | Cons::EnumChain { .. }
             | Cons::ForInAcc { .. }
-            | Cons::OwnDescAcc { .. }
+            | Cons::DescriptorKey { .. }
             | Cons::ForInMeet { .. }
             | Cons::ElemUndef { .. }
             | Cons::IdxOwnLoad { .. }
@@ -145,6 +166,7 @@ impl Model {
             | Cons::DefineKeyed { .. }
             | Cons::DeleteKeyed { .. }
             | Cons::DeleteEnum { .. }
+            | Cons::DeleteSym { .. }
             | Cons::DeleteEnumWhen { .. }
             | Cons::StoreKeyed { .. }
             | Cons::EnumKeyStore { .. }
@@ -175,8 +197,9 @@ impl Model {
             | Cons::JsonCopy { .. }
             | Cons::SpreadFrom { .. }
             | Cons::OwnComputedKey { .. }
-            | Cons::ProtoKeySet { .. }
+            | Cons::OwnProtoKey { .. }
             | Cons::NativeThis { .. } => self.apply_args(n, c, toks, prim),
+            Cons::WalkLive => self.walk_live(n),
             Cons::ThisInst { .. }
             | Cons::ProxyCallee { .. }
             | Cons::BuiltinCallee { .. }

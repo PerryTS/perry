@@ -165,7 +165,9 @@ fn an_unknown_value_keeps_the_fact_open() {
     // The result of a body-less `declare function`: an unknown value. (A
     // member of `process` the realm does not declare reads undefined under
     // REALMVAL, cliff 285e2f45a5.)
-    let why = open_reason("declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n");
+    let why = open_reason(
+        "declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n",
+    );
     assert!(why.starts_with("O1:L1:"), "{why}");
 }
 

@@ -15,8 +15,10 @@
 //! The same holds for an ordinary object a builtin makes: a `JSON.parse`
 //! object is `OrdinaryObjectCreate(%Object.prototype%)` (25.5.1), with no
 //! element storage and no own symbol-keyed property, so the String-keyed
-//! [[Set]] (10.1.9) of the copy leaves its `@@iterator` alone; a named read
-//! (`ext.foo`) may still see the copy, the run's key may be "foo".
+//! [[Set]] (10.1.9) of the copy leaves its `@@iterator` alone; a read under
+//! a String key the run may have written (`ext[k]`, `k` unknown) may still
+//! see the copy. (A named read `ext.foo` sees only what the copy stored
+//! under keys no name lists, FORIN-SAMEKEY: `src`'s value 2, not `src.p`.)
 
 use super::call_shadow::{call_of, proven};
 use super::*;
@@ -93,7 +95,7 @@ fn control_a_symbol_keyed_store_writes_the_iterator_of_a_json_object() {
 fn control_a_named_read_of_a_json_object_may_see_the_for_in_keyed_store() {
     assert!(!len_proven(&fixture_with(
         JSON_EXT,
-        "try { ext.foo(); } catch (e) {}"
+        "try { ext[process.argv[7]](); } catch (e) {}"
     )));
 }
 

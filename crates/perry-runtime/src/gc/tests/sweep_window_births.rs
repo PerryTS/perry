@@ -31,7 +31,7 @@ fn old_string() -> usize {
 fn mark(users: &[usize]) {
     for &user in users {
         let (header, _) = old_test_header_and_size(user);
-        unsafe { (*header).gc_flags |= GC_FLAG_MARKED };
+        unsafe { crate::gc::mark_state::set_marked(header as *mut GcHeader) };
     }
 }
 
@@ -93,7 +93,7 @@ fn an_old_object_born_while_a_full_sweep_walks_is_not_freed_by_it() {
     let born = old_string();
     let (born_header, _) = old_test_header_and_size(born);
     assert_eq!(
-        unsafe { (*born_header).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(born_header) } & GC_FLAG_MARKED,
         0,
         "SUBJECT-LIVE CHECK: a birth outside a mark phase carries no mark"
     );

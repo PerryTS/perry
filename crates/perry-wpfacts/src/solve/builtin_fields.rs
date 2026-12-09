@@ -27,9 +27,12 @@ impl Model {
         if !builtins::builtin_function(self, t) {
             return;
         }
-        if !self.visits.entry(t).or_default().insert((t, key, act)) {
+        if !self.visit_insert(t, (t, key, act)) {
             return;
         }
+        // Rule R-FAM: a read of a family summary is the join of its
+        // members' reads: each member a value, so it is one of the holders.
+        crate::builtins::family_member_toks(self, t);
         let holders = self.native_holders(t);
         for h in holders {
             self.native_field_at(t, h, key, act);
@@ -51,10 +54,19 @@ impl Model {
             return;
         }
         let e = self.own_copies.entry(t).or_default();
+        self.work.set(
+            self.work.get()
+                + if self.work_sabotage {
+                    0
+                } else {
+                    e.len() as u64 + 1
+                },
+        );
         if e.contains(&dst) {
             return;
         }
         e.push(dst);
+        crate::builtins::family_member_toks(self, t);
         for h in self.native_holders(t) {
             self.native_own_copy_at(t, h, dst);
         }
@@ -73,13 +85,15 @@ impl Model {
             self.accessor_walk(origin, holder, key, act);
             return;
         }
+        // A lookup subscribes to the field. Only a store or an enumerable
+        // definition gives the holder an enumerable own key.
         match act {
             ChainAct::Load(dst, _) => {
                 let n = if self.is_elem_key(key) {
                     self.num_fields(holder)
                 } else {
                     match key {
-                        Key::Named(a) => self.field(holder, a),
+                        Key::Named(a) => self.field_r(holder, a),
                         Key::Any(_) => self.key_fields(holder, key),
                     }
                 };
@@ -90,7 +104,7 @@ impl Model {
                     self.num_fields(holder)
                 } else {
                     match key {
-                        Key::Named(a) => self.field(holder, a),
+                        Key::Named(a) => self.field_r(holder, a),
                         Key::Any(_) => self.key_fields(holder, key),
                     }
                 };
@@ -134,6 +148,60 @@ impl Model {
         self.accessor_walk(origin, holder, key, act);
     }
 
+    pub(super) fn descriptor_holder(&mut self, t: Tok, key: Key, fields: [NodeId; 3]) {
+        if builtins::builtin_function(self, t) {
+            let uses = self.native_descriptor_uses.entry(t).or_default();
+            if uses.contains(&(key, fields)) {
+                return;
+            }
+            uses.push((key, fields));
+            crate::builtins::family_member_toks(self, t);
+            for h in self.native_holders(t) {
+                if h != t && self.shared_field_holder(h) {
+                    self.descriptor_shared(h, key, fields);
+                } else {
+                    self.descriptor_at(h, key, fields);
+                }
+            }
+        } else {
+            self.descriptor_at(t, key, fields);
+        }
+    }
+
+    /// The holder `native_holders` adds beside a builtin function value: the
+    /// one object holding the program's own fields of every builtin
+    /// function (`Shared::BuiltinFn`) or of every `Object.prototype` method.
+    fn shared_field_holder(&self, h: Tok) -> bool {
+        matches!(
+            self.toks[h as usize],
+            TokKind::BuiltinFn(Native::Any) | TokKind::Builtin(BuiltinNs::ObjectProtoMethod)
+        )
+    }
+
+    /// `t`'s descriptor through the shared field holder `h` of a builtin
+    /// function value `t` (`descriptor_holder`): the fields the program
+    /// wrote there and its accessors, as a load through it takes the field
+    /// (`native_field_at`). `t`'s own realm properties are `t`'s
+    /// (`descriptor_at(t)`); `h` stands for no function of its own here.
+    fn descriptor_shared(&mut self, h: Tok, key: Key, [value, get, set]: [NodeId; 3]) {
+        self.rest_used(h);
+        let field = self.key_fields(h, key);
+        self.edge(field, value);
+        self.own_accessor_lookup(h, key, get, false);
+        self.own_accessor_lookup(h, key, set, true);
+    }
+
+    fn descriptor_at(&mut self, t: Tok, key: Key, [value, get, set]: [NodeId; 3]) {
+        self.descriptor_data(t, key, value);
+        if t == TOP {
+            self.add_tok(get, TOP);
+            self.add_tok(set, TOP);
+        } else {
+            self.own_accessor_lookup(t, key, get, false);
+            self.own_accessor_lookup(t, key, set, true);
+        }
+    }
+
     /// A newly minted native joins the reads already registered on tokens
     /// whose denotations overlap it. Reuse the ordinary holder visits rather
     /// than recording a separate native-field registry.
@@ -159,6 +227,15 @@ impl Model {
         }
         for (origin, key, act) in uses {
             self.native_field_at(origin, t, key, act);
+        }
+        let mut descriptors = Vec::new();
+        for h in self.native_holders(t) {
+            if let Some(uses) = self.native_descriptor_uses.get(&h) {
+                descriptors.extend_from_slice(uses);
+            }
+        }
+        for (key, fields) in descriptors {
+            self.descriptor_at(t, key, fields);
         }
         let mut copies = Vec::new();
         for holder in self.native_holders(t) {
@@ -207,6 +284,14 @@ impl Model {
             TokKind::Builtin(BuiltinNs::ObjectProtoMethod),
         ] {
             if let Some(&h) = self.tok_index.get(&kind) {
+                candidates.push(h);
+            }
+        }
+        // Rule R-FAM: the family summaries (≤ families × shapes) and, for a
+        // summary, the members it denotes that exist as values.
+        candidates.extend_from_slice(self.tok_index.family_values());
+        for n in builtins::summary_natives(self, t) {
+            if let Some(&h) = self.tok_index.get(&TokKind::BuiltinFn(*n)) {
                 candidates.push(h);
             }
         }
@@ -308,7 +393,7 @@ impl Model {
     /// not (rule M9's exclusion entries; `realm_str_dsts`) is any string.
     pub(crate) fn realm_widen_strs(&mut self) {
         for d in std::mem::take(&mut self.realm_str_dsts) {
-            self.add_s(d, &[], prim::STR, STRS_TOP);
+            self.add_s(d, &[], prim::STR, STRS_ALL);
         }
     }
 

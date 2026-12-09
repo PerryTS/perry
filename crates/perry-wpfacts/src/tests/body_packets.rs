@@ -387,6 +387,7 @@ fn another_body_interning_key_shapes_does_not_change_transfer() {
                 shape,
                 enumerable: false,
                 kept: false,
+                region: m.thrown,
             },
         );
         m.packet_end(None, true);
@@ -456,6 +457,7 @@ fn token_receiver_remains_an_explicit_call_input() {
         let callee = m.node_l("callee");
         let ret = m.funcs[0].ret;
         m.calls.push(crate::model::CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: crate::model::ThisArg::Tok(value),

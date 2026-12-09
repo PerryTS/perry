@@ -1751,11 +1751,20 @@ fn lower_expr_native_js_value_bits(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Lowe
         _ => None,
     };
     let bits = if let Some(id) = boxed_local_id {
-        if let Some(bits) = crate::scope_env::access::read_scoped(ctx, id)? {
-            bits
+        let cell_bits = if let Some(bits) = crate::scope_env::access::read_scoped(ctx, id)? {
+            Some(bits)
         } else if let Some(slot) = ctx.locals.get(&id).cloned() {
             let box_ptr = ctx.block().load(I64, &slot);
-            ctx.block().call(I64, "js_box_get_bits", &[(I64, &box_ptr)])
+            Some(ctx.block().call(I64, "js_box_get_bits", &[(I64, &box_ptr)]))
+        } else {
+            None
+        };
+        if let Some(bits) = cell_bits {
+            // A read of the binding like the `LocalGet` arm's: an append
+            // target's sole-owned string is marked held before it is handed on.
+            let value = ctx.block().bitcast_i64_to_double(&bits);
+            crate::expr::demote_extracted_string_binding(ctx, id, &value);
+            bits
         } else {
             let value = lower_expr(ctx, e)?;
             materialize_js_value_bits(

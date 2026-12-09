@@ -40,6 +40,38 @@ fn call_throws(ns: BuiltinNs) -> bool {
     )
 }
 
+/// The realm's `Module.prototype.require` native.
+pub const MODULE_INSTANCE_REQUIRE: &str = "node:module.Module.prototype.require";
+
+/// A call of `node:module.Module.prototype.require(id)` with receiver
+/// `recv` (perry-runtime process/node_module.rs `js_module_instance_require`,
+/// the native's thunk in module_cjs.rs): a receiver that is no object throws
+/// a TypeError; `Get(this, "filename")` and, unless that is a string,
+/// `Get(this, "id")` (`module_get_named_field`: a getter there runs with
+/// `this` = the receiver; neither value is converted); then
+/// `js_module_create_require(base)`, which throws unless the base is a
+/// string or a URL object (`validate_create_require_base`, no conversion
+/// protocol), and a call of the require it makes with `id`: the program's
+/// require (`BuiltinNs::Require`, as `createRequire`'s result in
+/// statics.rs), which resolves per specifier.
+pub fn module_instance_require(m: &mut Model, call: CallId, recv: NodeId) {
+    for k in ["filename", "id"] {
+        let key = Key::Named(m.atom(k));
+        let dst = m.node_l("module-require-base");
+        m.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst,
+                region: m.thrown,
+            },
+        );
+    }
+    let err = m.runtime_error();
+    m.add_tok(m.calls[call as usize].region, err);
+    call_builtin_ns(m, BuiltinNs::Require, call);
+}
+
 pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
     crate::family_reach::namespace(m, ns, None);
     m.diagnostic_builtin(call, |_| format!("{ns:?}"));
@@ -70,8 +102,10 @@ pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             if !function_ctor_runs_code(m, call, 0, false) {
                 return;
             }
-            set_dyn_eval(m, "E14 Function(...) call");
-            unknown_method(m, call, "E14 dynamic code");
+            if !dynamic_function(m, call, 0, "E14 Function(...) call") {
+                set_dyn_eval(m, "E14 Function(...) call");
+                unknown_method(m, call, "E14 dynamic code");
+            }
         }
         BuiltinNs::ObjectProtoMethod => object_proto_method_call(m, call),
         BuiltinNs::ObjectProtoOwn(own) => object_proto_own_call(m, own, call),
@@ -107,10 +141,15 @@ pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             ret_prim(m, call, p);
         }
         BuiltinNs::Object => {
-            let c = m.calls[call as usize].clone();
-            for &a in &c.args {
-                m.edge(a, c.ret);
+            if object_ctor_result(m, call).is_some() {
+                return;
             }
+            // Spread arguments: the first is any of them; ToObject of each
+            // value, and an ordinary object for a nullish or missing one.
+            let c = m.calls[call as usize].clone();
+            let vals = all_arg_values(m, call);
+            let to = to_object(m, vals, call);
+            m.edge(to, c.ret);
             let o = site_tmpl(m, call, "Object()");
             ret_tok(m, call, o);
         }
@@ -132,11 +171,15 @@ pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
     }
 }
 
-pub(in crate::builtins) fn error_tok(m: &mut Model, call: CallId) -> Tok {
-    let e = site_tmpl(m, call, "Error");
+/// `need`: the call operands the Error keeps (bit 1 + i argument i; the
+/// message is only converted, ToString, so never one): a `new Error(msg)` in
+/// a per-site run keeps none, and is born once per birth site (rule
+/// R-RUN-IMAGE, `Model::birth_ctx_image`).
+pub(in crate::builtins) fn error_tok(m: &mut Model, call: CallId, need: u32) -> Tok {
+    let e = site_tmpl_image(m, call, "Error", need);
     for k in ["message", "stack", "name"] {
         let a = m.atom(k);
-        let f = m.field(e, a);
+        let f = m.error_birth_field(e, a);
         m.add_prim(f, prim::STR);
     }
     e

@@ -55,6 +55,11 @@ pub enum Maker {
     /// No maker object: a run keyed by a value (`Inst::vc`), the run's
     /// own lexical context.
     Val,
+    /// Rule R-ARGS-RUN: the run no site, object or value keys (the
+    /// no-context run) of function value `Tok` (`Inst::tok`): its rest array
+    /// or `arguments` object is born per (template, function value), a real
+    /// join token, never shared with another function value's run.
+    Run(Tok),
 }
 /// No value chain: the lexical context is the layout's alone (`Inst::vc`).
 pub const NO_VC: u32 = u32::MAX;
@@ -71,6 +76,12 @@ pub const MK_FN_APPLY: u8 = 9;
 pub const MK_WRITTEN_PRIM: u8 = 10;
 /// `super(...)` into a realm constructor (`Cons::SuperCtorParent`).
 pub const MK_SUPER_BUILTIN: u8 = 11;
+/// `new` of a constructible native function: its body's run (rule NEWNATIVE).
+pub const MK_NATIVE_NEW: u8 = 12;
+/// A call of `Reflect.apply` / `Reflect.construct` as a value
+/// (`builtins::reflect_statics`).
+pub const MK_REFLECT_APPLY: u8 = 13;
+pub const MK_REFLECT_CONSTRUCT: u8 = 14;
 /// A closure context key for a closure whose captured cells are its
 /// creator's context's (`CAP_OUTER`): the creator's context id with this
 /// bit. Lexical contexts never set it (kinds stop at 7 << 28).
@@ -293,6 +304,9 @@ pub struct SumState {
     pub inst_key: FxHashMap<(u8, u32, Tok, u32), u32>,
     /// Calls that exist when summaries are built: the program's calls.
     pub n_prog: usize,
+    /// Templates already allocated when summaries begin. A constructor's
+    /// receiver from one of these templates at a text birth is a finite key.
+    pub n_prog_tmpls: usize,
     /// Atoms that exist when summaries are built: the program's strings
     /// and keys (`Model::text_key`: a value the program text names).
     pub n_prog_atoms: usize,
@@ -391,8 +405,9 @@ pub struct SumState {
     /// such a copy returns from those operands alone is born as the
     /// template run's (`Model::birth_ctx_result`).
     pub sink_calls: FxHashMap<CallId, u32>,
-    /// `sink_calls` of each summary, with the summary it was read from.
-    pub(crate) sink_of: FxHashMap<FnIdx, (Rc<Summary>, Rc<Vec<SinkCall>>)>,
+    /// `sink_calls` and `free_births` of each summary, with the summary
+    /// they were read from.
+    pub(crate) sink_of: FxHashMap<FnIdx, (Rc<Summary>, Rc<Vec<SinkCall>>, Rc<Vec<u8>>)>,
 }
 
 /// One `sink_calls` entry: the call's index in `Summary::calls`, whether
@@ -416,6 +431,72 @@ pub(crate) struct SinkCall {
 /// operands every run shares: an absolute node, or an outer slot (shared
 /// only by the runs with no closure context); with a spread argument no
 /// argument is (its positions come from a run's array).
+/// Rule R-RUN-IMAGE: a literal birth (`Summary::births`, same index) whose
+/// contents at birth are run-free: every value generation writes into it at
+/// the birth (`Cons::BirthField` on its slot) is an absolute node or a
+/// constant (a seed slot of primitives nothing else writes or reads).
+pub(crate) const RUN_FREE: u8 = 1;
+/// As `RUN_FREE`, with an outer slot among the values: shared only by the
+/// runs with no closure context (it is then the template's own node).
+pub(crate) const RUN_FREE_OUTER: u8 = 2;
+
+/// Per literal birth of `s`: `RUN_FREE`, `RUN_FREE_OUTER` or 0 (a value of
+/// the run's own frame). Decided from the summary alone, so the same for
+/// every run of it. A rest array or an `arguments` object is written by the
+/// call's binding, not at its birth: `fill_instance` never takes it for
+/// run-free (8.6.3, 10.4.4.6/10.4.4.7; `call_filled`).
+pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
+    let n = s.nslots as usize;
+    let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
+    let mut outer = vec![false; n];
+    for &o in &s.outer {
+        outer[o as usize] = true;
+    }
+    let mut konst = vec![false; n];
+    for (sl, toks, _, _) in &s.seeds {
+        if toks.is_empty() {
+            konst[*sl as usize] = true;
+        }
+    }
+    // A constant seed slot stays one only while nothing else touches it:
+    // no edge into it, no call result, no rule but a birth field's read.
+    for &(_, b) in &s.edges {
+        if let Some(i) = ix(b) {
+            konst[i] = false;
+        }
+    }
+    for (_, cs) in &s.calls {
+        if let Some(i) = ix(cs.ret) {
+            konst[i] = false;
+        }
+    }
+    for (h, c) in &s.cons {
+        if matches!(c, Cons::BirthField { .. }) {
+            continue;
+        }
+        for x in std::iter::once(*h).chain(cons_fields(c).0) {
+            if let Some(i) = ix(x) {
+                konst[i] = false;
+            }
+        }
+    }
+    let mut st = vec![RUN_FREE; n];
+    for (h, c) in &s.cons {
+        let Cons::BirthField { src, .. } = *c else {
+            continue;
+        };
+        let Some(h) = ix(*h) else { continue };
+        st[h] = match ix(src) {
+            _ if st[h] == 0 => 0,
+            None => st[h],
+            Some(j) if konst[j] => st[h],
+            Some(j) if outer[j] => RUN_FREE_OUTER,
+            Some(_) => 0,
+        };
+    }
+    s.births.iter().map(|&(sl, _)| st[sl as usize]).collect()
+}
+
 pub(crate) fn sink_calls(s: &Summary) -> Vec<SinkCall> {
     let n = s.nslots as usize;
     let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
@@ -542,17 +623,22 @@ impl Model {
                 | Cons::Fulfil { dst }
                 | Cons::Falsy { dst }
                 | Cons::NotBuffer { dst, .. }
+                | Cons::CallableValues { dst }
+                | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
-                | Cons::NotError { dst, .. }
+                | Cons::NotInstance { dst, .. }
                 | Cons::NotRegExp { dst }
                 | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }
  | Cons::ArrayRecordEntry { dst }
  | Cons::SpreadOther { dst }
  | Cons::SpreadPosSrc { dst }
+ | Cons::EventsPart { dst, .. }
  | Cons::SpreadForeign { dst, .. }
                 | Cons::TypeIs { dst, .. }
                 | Cons::Objects { dst }
+                | Cons::TypeofObject { dst, .. }
+                | Cons::Brand { dst, .. }
                 | Cons::NotUndefined { dst }
                 // The gate of an own-only read runs where the read does.
                 | Cons::OwnGate { dst, .. } => Some(dst),
@@ -844,13 +930,14 @@ impl Model {
     pub fn summarize_and_replay(&mut self) {
         let t0 = std::time::Instant::now();
         self.sum.n_prog = self.calls.len();
+        self.sum.n_prog_tmpls = self.tmpls.len();
         self.sum.n_prog_atoms = self.atoms.len();
         build_summaries(self);
         for n in 0..self.nodes.len() {
             if self.nodes[n].obs {
                 continue;
             }
-            for c in &self.nodes[n].cons {
+            for c in self.nodes[n].cons.iter() {
                 if let Cons::Call { call } = *c {
                     if (call as usize) < self.sum.n_prog && !self.sum.templates.contains(&call) {
                         self.sum.site_calls.insert(call);

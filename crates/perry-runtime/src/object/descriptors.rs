@@ -1336,6 +1336,9 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
         if let Some((addr, kind)) = super::exotic_expando::exotic_expando_kind_of_value(obj_value) {
             use super::exotic_expando::ExoticKind;
             let mut names = match kind {
+                // The host Error key walk below includes the surviving builtin slots.
+                #[cfg(feature = "native-host-objects")]
+                ExoticKind::Error if crate::gc::host_active() => Vec::new(),
                 ExoticKind::Error => {
                     // Constructor diagnostics precede later expando keys;
                     // assigned causes must keep their own insertion position.

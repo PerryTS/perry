@@ -58,8 +58,13 @@ pub(super) fn decl_self_binding_owner(
         .map(<[_]>::to_vec)
         .unwrap_or_default();
     let env_class = ctx.is_class_env(class_name).then(|| class_name.to_string());
-    ctx.body_class_expr_captures
-        .push((self_id, ids, class_name.to_string(), env_class, byte_offset));
+    ctx.body_class_expr_captures.push((
+        self_id,
+        ids,
+        class_name.to_string(),
+        env_class,
+        byte_offset,
+    ));
     Some(self_id)
 }
 

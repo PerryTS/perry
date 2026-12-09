@@ -1,0 +1,1 @@
+- gc: the copying minor separates heap context from worker state (first step of the parallel minor) and Linux returns freed allocator pages when the heap maps a region. Peak RSS: gcstress -6.0%, pipeline -9.6%, string_build -12.4%, deltablue -5.9%, havlak -4.1%; instructions at most +0.42%; minor pauses level with main. (#16278)
