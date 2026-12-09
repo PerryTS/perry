@@ -1220,6 +1220,11 @@ fn elision_for(
         if b.length_number {
             out.length_number_inputs.insert(*id);
         }
+        // R-ARGS-REP: the facts pick the birth-word read arm. The negative
+        // control `argsrep` drops the pick (the code is the generic site).
+        if b.args_only && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() != Ok("argsrep") {
+            out.arguments_locals.insert(*id);
+        }
         if let Some(n) = b.const_length {
             out.const_length_inputs.insert(*id, n);
         }
