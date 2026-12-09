@@ -1185,31 +1185,34 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // -------- path.join(a, b, ...) / path.win32.join(a, b, ...) -> string --------
-        Expr::PathJoin(args) => {
+        Expr::PathJoin(args) | Expr::PathWin32Join(args) => {
+            let entry = if matches!(expr, Expr::PathJoin(_)) {
+                "js_path_join_values"
+            } else {
+                "js_path_win32_join_values"
+            };
             let operands: Vec<&Expr> = args.iter().collect();
-            lower_path_values_call(ctx, "js_path_join_values", &operands)
-        }
-        Expr::PathWin32Join(args) => {
-            let operands: Vec<&Expr> = args.iter().collect();
-            lower_path_values_call(ctx, "js_path_win32_join_values", &operands)
+            lower_path_values_call(ctx, entry, &operands)
         }
 
         // -------- path.resolve(a, b, ...) / path.win32.resolve(a, b, ...) -> string --------
         // `PathResolve` over a left-leaning `PathResolveJoin` chain is one
         // call over all the arguments: the runtime reads them last to first
         // and stops at the one that roots the path.
-        Expr::PathResolve(_) | Expr::PathResolveJoin(..) => {
-            let mut operands = Vec::new();
-            path_resolve_operands(expr, &mut operands);
-            lower_path_values_call(ctx, "js_path_resolve_values", &operands)
-        }
-        Expr::PathWin32 {
+        Expr::PathResolve(_)
+        | Expr::PathResolveJoin(..)
+        | Expr::PathWin32 {
             method: perry_hir::PathWin32Method::Resolve | perry_hir::PathWin32Method::ResolveJoin,
             ..
         } => {
+            let entry = if matches!(expr, Expr::PathWin32 { .. }) {
+                "js_path_win32_resolve_values"
+            } else {
+                "js_path_resolve_values"
+            };
             let mut operands = Vec::new();
             path_resolve_operands(expr, &mut operands);
-            lower_path_values_call(ctx, "js_path_win32_resolve_values", &operands)
+            lower_path_values_call(ctx, entry, &operands)
         }
 
         // -------- path.win32.<method>(...) (issue #1162) --------

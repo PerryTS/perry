@@ -79,7 +79,10 @@ fn parse_posix_components(path_str: &str) -> (String, String, String, String, St
 }
 
 pub(crate) fn throw_invalid_path_arg_type() -> ! {
-    let msg = b"The \"path\" argument must be of type string.";
+    throw_invalid_arg_type(b"The \"path\" argument must be of type string.")
+}
+
+fn throw_invalid_arg_type(msg: &[u8]) -> ! {
     let s = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_TYPE");
     crate::exception::throw_core(crate::error::CoreError::type_error(s))
@@ -97,19 +100,17 @@ pub(crate) fn throw_invalid_paths_arg_type(index: usize) -> ! {
         "The \"paths[{index}]\" argument must be of type string."
     );
     let len = cursor.position() as usize;
-    let s = js_string_from_bytes(buf.as_ptr(), len as u32);
-    crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_TYPE");
-    crate::exception::throw_core(crate::error::CoreError::type_error(s))
+    throw_invalid_arg_type(&buf[..len])
 }
 
 // The operands of a `path` method call (the dispatch arms of
 // native_module_dispatch/dispatch_m_p.rs). A string operand is read as its
 // text only (`js_string_materialize_to_heap`, `join::with_string_value_bytes`);
-// another value throws a fresh TypeError ERR_INVALID_ARG_TYPE whose message
-// names no operand (`throw_invalid_path_arg_type`; `resolve` names its index,
-// `paths[i]`, as Node does): no property of an operand is read and none is
-// coerced. Nothing is kept, nothing else is called, `this`
-// is not read; `resolve` also reads the host's working directory.
+// another value throws a fresh TypeError ERR_INVALID_ARG_TYPE that names the
+// operand only by position (`"path"`, or `"paths[i]"` for `resolve`), because
+// no property of an operand is read and none is coerced. Nothing is kept,
+// nothing else is called and `this` is not read; `resolve` also reads the
+// host's working directory.
 
 /// Operand `n` as a string header; a missing or non-string one throws.
 pub(crate) fn path_arg_str(args: &[f64], n: usize) -> *const StringHeader {
@@ -166,7 +167,9 @@ pub(crate) fn path_basename_args(args: &[f64], win32: bool) -> *mut StringHeader
     let path = path_arg_str(args, 0);
     let ext = match args.get(1) {
         None => std::ptr::null(),
-        Some(&v) if crate::value::JSValue::from_bits(v.to_bits()).is_undefined() => std::ptr::null(),
+        Some(&v) if crate::value::JSValue::from_bits(v.to_bits()).is_undefined() => {
+            std::ptr::null()
+        }
         Some(_) => path_arg_str(args, 1),
     };
     match (win32, ext.is_null()) {

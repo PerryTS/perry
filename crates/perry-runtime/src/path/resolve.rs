@@ -10,8 +10,9 @@
 //! arguments pairwise from the left, so the compiled call and the dynamic
 //! dispatch both land here with the NaN-boxed arguments as one slice.
 //!
-//! Like [`super::join`], this reads each argument's bytes in place and
-//! allocates nothing on the GC heap until the result string.
+//! Like [`super::join`], this allocates nothing on the GC heap until the
+//! result string. POSIX reads each argument's bytes in place; win32 copies
+//! the parts it keeps.
 
 use super::join::{args_slice, is_win32_sep, with_out, Normalizer};
 use crate::string::{with_string_value_bytes, StringHeader};
@@ -136,7 +137,11 @@ pub(crate) fn win32_resolve_values(args: &[f64]) -> *mut StringHeader {
     // The parts are collected by a function that reports a non-string operand
     // instead of throwing, so its buffers are dropped before the TypeError:
     // a throw does not run destructors, and would leak what was collected.
-    let (device, tail, absolute) = match win32_resolve_parts(args) {
+    let Win32Parts {
+        device,
+        tail,
+        absolute,
+    } = match win32_resolve_parts(args) {
         Ok(parts) => parts,
         Err(index) => super::throw_invalid_paths_arg_type(index),
     };
@@ -166,13 +171,17 @@ pub(crate) fn win32_resolve_values(args: &[f64]) -> *mut StringHeader {
     })
 }
 
-/// The device, the tail parts (last one first) and whether the path is
-/// absolute, or the index of the first operand read that is not a string.
-type Win32Parts = (Vec<u8>, Vec<Vec<u8>>, bool);
+struct Win32Parts {
+    device: Vec<u8>,
+    /// Last one first.
+    tail: Vec<Vec<u8>>,
+    absolute: bool,
+}
 
+/// The parts of the resolved path, or the index of the first operand read
+/// that is not a string.
 fn win32_resolve_parts(args: &[f64]) -> Result<Win32Parts, usize> {
     let mut device: Vec<u8> = Vec::new();
-    // The parts of the tail, last one first.
     let mut tail: Vec<Vec<u8>> = Vec::new();
     let mut absolute = false;
     // Returns whether the path is fully resolved.
@@ -206,7 +215,11 @@ fn win32_resolve_parts(args: &[f64]) -> Result<Win32Parts, usize> {
         let cwd = win32_cwd(&device);
         take(&mut device, &cwd);
     }
-    Ok((device, tail, absolute))
+    Ok(Win32Parts {
+        device,
+        tail,
+        absolute,
+    })
 }
 
 /// `path.resolve(...)` with the platform's semantics (win32 on Windows
@@ -386,6 +399,18 @@ mod tests {
             expected(1)
         );
         // An operand the walk does not reach is not validated.
-        assert_eq!(resolve(false, &["/b"]), "/b");
+        for win32 in [false, true] {
+            let args = [undefined, text(if win32 { r"C:\b" } else { "/b" })];
+            let ptr = if win32 {
+                win32_resolve_values(&args)
+            } else {
+                posix_resolve_values(&args)
+            };
+            let got =
+                with_string_value_bytes(f64::from_bits(JSValue::string_ptr(ptr).bits()), |b| {
+                    String::from_utf8(b.to_vec()).unwrap()
+                });
+            assert_eq!(got.as_deref(), Some(if win32 { r"C:\b" } else { "/b" }));
+        }
     }
 }
