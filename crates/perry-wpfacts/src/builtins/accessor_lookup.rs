@@ -92,8 +92,8 @@ pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Opt
     // getters run on it) and only applies ToBoolean to them (22.2.6.4): the
     // values reach no result.
     // The read meets a `__proto__` getter again (any key may name it), whose
-    // call reads again: once per receiver, its result reaches nothing.
-    if m.bind_done.insert((u32::MAX, r, u32::MAX - 6)) {
+    // call reads again: once, its result reaches nothing.
+    if m.bind_done.insert((u32::MAX, u32::MAX, u32::MAX - 6)) {
         let got = m.node_l("realm-accessor-get");
         m.cons(
             n,
@@ -114,8 +114,8 @@ pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Opt
         // call and a store without end.
         let src = match (c.arg(0), c.spread.is_empty()) {
             (Some(&a), true) => {
-                if !m.bind_done.insert((a, r, u32::MAX - 7)) {
-                    return;
+                if !m.bind_done.insert((a, u32::MAX, u32::MAX - 7)) {
+                    return Some(n);
                 }
                 a
             }
