@@ -1491,4 +1491,23 @@ mod private_evaluation_brand_tests {
             );
         }
     }
+
+    /// A frame entered at the template's own class value (a closure cell, not
+    /// an evaluation object) names the first evaluation, whose private storage
+    /// is the template's: the identity lookup must not read it as an object.
+    #[test]
+    fn the_templates_own_class_value_names_template_storage() {
+        const CID: u32 = 62_442;
+        {
+            let mut guard = crate::object::REGISTERED_CLASS_IDS.write().unwrap();
+            guard
+                .get_or_insert_with(crate::fast_hash::new_ptr_hash_set)
+                .insert(CID);
+        }
+        let first = crate::object::class_constructor_ref_value(CID);
+        private_lexical_brand_push(first);
+        let id = private_storage_evaluation_id(CID, None, None);
+        private_lexical_brand_pop();
+        assert_eq!(id, PRIVATE_TEMPLATE_EVALUATION_ID);
+    }
 }

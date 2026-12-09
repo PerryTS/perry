@@ -126,3 +126,41 @@ fn a_static_dispatch_naming_the_template_keeps_the_receivers_evaluation() {
     crate::object::static_private_owner_pop();
     assert_eq!(current.to_bits(), later.to_bits());
 }
+
+extern "C" fn home_method(
+    _: *const crate::closure::ClosureHeader,
+    _: crate::closure::JsThis,
+) -> f64 {
+    0.0
+}
+
+/// A method whose home is the template's own class, entered on an instance a
+/// later evaluation built, runs in the first evaluation: its lexical brand is
+/// the template's class value, not the receiver's evaluation.
+#[test]
+fn entering_a_first_evaluation_method_on_a_later_instance_brands_the_first() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let cid = 0x6F44;
+    register(cid, b"Expr");
+    let first = crate::object::class_constructor_ref_value(cid);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    unsafe { crate::object::js_class_env_evaluate(cid, first, undefined) };
+    let later = evaluation(cid);
+    let instance = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(cid, 0) as i64);
+    let instance = unsafe { crate::object::js_class_env_stamp(instance, cid, later) };
+    let info = crate::fn_info!(home_method, 0);
+    let callee = crate::closure::js_closure_alloc(info, 1);
+    crate::closure::js_closure_set_capture_f64(
+        callee,
+        0,
+        crate::object::class_method_home_word(cid),
+    );
+    let depth = crate::object::this_binding::js_class_method_entry_enter_home(
+        cid,
+        instance.to_bits(),
+        callee as i64,
+    );
+    let brand = crate::object::current_private_lexical_brand_value(cid);
+    crate::object::this_binding::js_class_method_entry_leave(depth);
+    assert_eq!(brand.map(f64::to_bits), Some(first.to_bits()));
+}
