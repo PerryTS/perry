@@ -262,25 +262,44 @@ fn listeners_changed(port_id: u64, et_count: usize) {
     });
 }
 
-pub(super) fn observe_closed_ports() {
-    MESSAGE_PORTS.with(|ports| {
-        for state in ports.borrow_mut().values_mut() {
-            if !state.close_seen && port_transport::closed(state.lease) {
-                state.close_seen = true;
-                state.close_pending = true;
-                state.refed = false;
-            }
-        }
-    });
+fn queue_close_event(port_id: u64, state: &mut MessagePortState) {
+    state.close_seen = true;
+    state.close_pending = true;
+    state.refed = false;
+    CLOSING_PORTS.with(|closing| closing.borrow_mut().push((port_id, state.lease)));
 }
 
-/// port.close() — mark closed and queue `close` events on both ends (#3157).
+/// Queue the port's `close` event if its peer closed and its inbox is drained.
+/// The pump calls this as it visits each port, so peers of one batch of closes
+/// queue in creation order, after any close a listener made earlier in the visit.
+pub(super) fn observe_peer_close(port_id: u64) -> bool {
+    MESSAGE_PORTS.with(|ports| {
+        let mut ports = ports.borrow_mut();
+        let Some(state) = ports.get_mut(&port_id) else {
+            return false;
+        };
+        let observed = state.peer_closed();
+        if observed {
+            queue_close_event(port_id, state);
+        }
+        observed
+    })
+}
+
+/// port.close() — stop sending and queue this port's `close` event (#3157). The
+/// peer's is queued after this one fires.
 pub(super) fn close_port(port_id: u64) -> f64 {
-    let lease = MESSAGE_PORTS.with(|ports| ports.borrow().get(&port_id).map(|state| state.lease));
-    if let Some(lease) = lease.filter(|lease| port_transport::alive(*lease)) {
-        port_transport::close(lease);
-        observe_closed_ports();
-    }
+    MESSAGE_PORTS.with(|ports| {
+        let mut ports = ports.borrow_mut();
+        let Some(state) = ports.get_mut(&port_id) else {
+            return;
+        };
+        // The endpoint stops sending even when the peer's close already queued
+        // this port's event.
+        if port_transport::begin_close(state.lease) && !state.close_seen {
+            queue_close_event(port_id, state);
+        }
+    });
     perry_runtime::event_pump::js_notify_main_thread();
     js_undefined()
 }

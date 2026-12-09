@@ -2,9 +2,24 @@
 //!
 use super::{
     call_callback1, call_message_callback1, deserialize_nanbox_on_current_thread, event_object,
-    EventListener, SerializedValue, BROADCAST_CHANNELS, MESSAGE_PORTS,
+    EventListener, SerializedValue, BROADCAST_CHANNELS, CLOSING_PORTS, MESSAGE_PORTS,
 };
 
+/// While a port dispatches, only its own queue drains; otherwise a port is due
+/// if it has messages to deliver or its peer's close to observe.
+fn deliverable(
+    port_id: u64,
+    state: &super::MessagePortState,
+    active: &Option<(u64, super::port_transport::DispatchGuard)>,
+) -> bool {
+    match active {
+        Some((id, _)) => *id == port_id && state.pending(),
+        None => (state.pending() && !state.closed()) || state.peer_closed(),
+    }
+}
+
+/// Visit each port once, in creation order: deliver its queued messages, then
+/// queue its `close` event if its peer closed.
 fn process_message_ports(active: &mut Option<(u64, super::port_transport::DispatchGuard)>) -> i32 {
     let mut dispatched = 0;
     // Snapshot deliverable (port_id, callback, message) tuples, then invoke the
@@ -20,25 +35,25 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
         async_ids: Option<perry_runtime::async_hook_slots::AsyncResourceIds>,
     }
 
+    let mut visited = 0;
+    // A port a listener creates is visited by the next pump.
+    let last = MESSAGE_PORTS.with(|ports| ports.borrow().keys().next_back().copied());
     loop {
         let candidates: Vec<(u64, u64)> = MESSAGE_PORTS.with(|ports| {
             ports
                 .borrow()
-                .iter()
-                .filter_map(|(port_id, state)| {
-                    let selected = active.as_ref().is_some_and(|(id, _)| id == port_id);
-                    (state.pending()
-                        && if active.is_some() {
-                            selected
-                        } else {
-                            !state.closed()
-                        })
-                    .then_some((*port_id, state.object_bits))
-                })
+                .range(visited + 1..)
+                .take_while(|(port_id, _)| last.is_some_and(|last| **port_id <= last))
+                .filter(|(port_id, state)| deliverable(**port_id, state, active))
+                .map(|(port_id, state)| (*port_id, state.object_bits))
                 .collect()
         });
         let mut next: Option<MessageDispatch> = None;
         for (port_id, target_bits) in candidates {
+            if active.is_none() && super::message_port::observe_peer_close(port_id) {
+                visited = port_id;
+                continue;
+            }
             let dispatch_et = super::message_port::et_message_listeners(target_bits) > 0;
             let global_handler = (port_id == super::parent_port::id())
                 .then(|| super::worker_surface::web_worker_global_handler("onmessage"))
@@ -170,8 +185,14 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                 // Node runs a microtask checkpoint after each message callback.
                 perry_runtime::promise::microtasks::run_poll_callback_checkpoint();
             }
-            None if active.take().is_some() => continue,
-            None => break,
+            None => match active.take() {
+                Some((port_id, guard)) => {
+                    drop(guard);
+                    super::message_port::observe_peer_close(port_id);
+                    visited = port_id;
+                }
+                None => break,
+            },
         }
     }
     dispatched
@@ -188,7 +209,6 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
     if !perry_runtime::timer::timers_phase_has_run() {
         return 0;
     }
-    super::message_port::observe_closed_ports();
     // Keep the lease outside the JS trap so a thrown callback also ends its drain.
     let mut active = None;
     let outcome = perry_runtime::exception::catch_thrown(|| process_message_ports(&mut active));
@@ -197,7 +217,6 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
         Ok(count) => count,
         Err(caught) => perry_runtime::exception::rethrow_caught(caught),
     };
-    super::message_port::observe_closed_ports();
 
     loop {
         let next = BROADCAST_CHANNELS.with(|channels| {
@@ -224,41 +243,44 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
         dispatched += 1;
     }
 
-    // Fire `close` callbacks once for newly-closed ports.
-    struct CloseDispatch {
-        lease: super::Lease,
-        target_bits: u64,
-        event_cbs: Vec<EventListener>,
-    }
-
-    let close_events: Vec<CloseDispatch> = MESSAGE_PORTS.with(|ports| {
-        let mut events = Vec::new();
-        for state in ports.borrow_mut().values_mut() {
-            if state.close_pending {
-                state.close_pending = false;
-                if let Some(ids) = state.async_ids.take() {
-                    perry_runtime::async_hook_slots::destroy(ids.async_id);
-                }
-                let event_cbs = state.close_event_cbs.clone();
-                state.close_event_cbs.retain(|listener| !listener.once);
-                events.push(CloseDispatch {
-                    lease: state.lease,
-                    target_bits: state.object_bits,
-                    event_cbs,
-                });
-            }
+    // Fire `close` callbacks for the ports that began closing before this batch,
+    // last one first. A port that closes during the batch waits for the next.
+    let mut remaining = CLOSING_PORTS.with(|closing| closing.borrow().len());
+    while remaining > 0 {
+        remaining -= 1;
+        let next = CLOSING_PORTS.with(|closing| {
+            let mut closing = closing.borrow_mut();
+            (remaining < closing.len()).then(|| closing.remove(remaining))
+        });
+        let Some((port_id, lease)) = next else {
+            continue;
+        };
+        if !super::port_transport::close(lease) {
+            // A callback of this port is still running: it closes after that.
+            CLOSING_PORTS.with(|closing| closing.borrow_mut().push((port_id, lease)));
+            continue;
         }
-        events
-    });
-    for event in close_events {
+        let Some((target_bits, async_ids, event_cbs)) = MESSAGE_PORTS.with(|ports| {
+            let mut ports = ports.borrow_mut();
+            let state = ports.get_mut(&port_id)?;
+            state.close_pending = false;
+            let event_cbs = state.close_event_cbs.clone();
+            state.close_event_cbs.retain(|listener| !listener.once);
+            Some((state.object_bits, state.async_ids.take(), event_cbs))
+        }) else {
+            continue;
+        };
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let target = scope.root_nanbox_f64(f64::from_bits(event.target_bits));
-        let event_cbs = event
-            .event_cbs
+        let target = scope.root_nanbox_f64(f64::from_bits(target_bits));
+        let event_cbs = event_cbs
             .into_iter()
             .map(|listener| scope.root_nanbox_f64(f64::from_bits(listener.callback_bits)))
             .collect::<Vec<_>>();
-        super::port_transport::close(event.lease);
+        // A destroy hook runs JavaScript, which can collect: the port and its
+        // listeners, `once` ones already out of the port table, are rooted first.
+        if let Some(ids) = async_ids {
+            perry_runtime::async_hook_slots::destroy(ids.async_id);
+        }
         let close_name = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_string(
             perry_runtime::string::js_string_from_bytes(b"close".as_ptr(), 5) as i64,
         ));
@@ -309,7 +331,6 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
 /// `message` listener with queued or potentially-incoming messages (#3157).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_channels_has_pending() -> i32 {
-    super::message_port::observe_closed_ports();
     // Runs after every worker callback (#12448): no allocation for the usual
     // handful of ports. `port_is_refed` may run an `onmessage` getter, so the
     // ids are copied out of the borrow first.
@@ -343,7 +364,9 @@ pub extern "C" fn js_worker_threads_channels_has_pending() -> i32 {
             let has_event_target = state.started
                 && (!state.message_event_cbs.is_empty()
                     || super::message_port::et_message_listeners(state.object_bits) > 0);
-            (!state.closed() && state.pending() && has_event_target) || state.close_pending
+            (!state.closed() && state.pending() && has_event_target)
+                || state.close_pending
+                || state.peer_closed()
         })
     });
     if pending_without_onmessage {
