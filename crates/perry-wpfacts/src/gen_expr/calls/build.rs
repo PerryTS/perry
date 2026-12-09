@@ -34,9 +34,11 @@ impl<'a> Gen<'a> {
             _ => None,
         };
         self.m.calls.push(CallSite {
-            ordered_spreads: spread.iter()
+            ordered_spreads: spread
+                .iter()
                 .map(|s| self.spread_operand.get(s).cloned())
-                .collect::<Option<Vec<_>>>().unwrap_or_default(),
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default(),
             first_arg_fixed,
             spread_pos,
             this,
@@ -128,11 +130,14 @@ impl<'a> Gen<'a> {
                         self.spread_pos_of.insert(sn, sp);
                     }
                     let literal = self.m.arr_lit_elems.get(&v).cloned();
-                    self.spread_operand.insert(sn, crate::model::SpreadOperand {
-                        before: a.len(),
-                        source: v,
-                        literal,
-                    });
+                    self.spread_operand.insert(
+                        sn,
+                        crate::model::SpreadOperand {
+                            before: a.len(),
+                            source: v,
+                            literal,
+                        },
+                    );
                     s.push(sn);
                 }
             }

@@ -284,9 +284,7 @@ fn finish(
             }
             let header = block.data.cast::<crate::gc::GcHeader>();
             let alive = live.map_or_else(
-                || {
-                    crate::gc::mark_state::is_marked_or_pinned(header)
-                },
+                || crate::gc::mark_state::is_marked_or_pinned(header),
                 |v| v.get(index).copied().unwrap_or(false),
             );
             let mut block = std::mem::replace(

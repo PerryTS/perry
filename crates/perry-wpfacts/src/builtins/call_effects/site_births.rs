@@ -193,7 +193,13 @@ pub(crate) fn site_tmpl_born(
 
 /// Array literal allocated by a realm declaration. Several literal expressions
 /// in one native call have distinct source locations and allocation templates.
-pub(in crate::builtins) fn declared_array(m: &mut Model, call: CallId, entry: &'static str, offset: usize, len: usize) -> Tok {
+pub(in crate::builtins) fn declared_array(
+    m: &mut Model,
+    call: CallId,
+    entry: &'static str,
+    offset: usize,
+    len: usize,
+) -> Tok {
     let site = m.calls[call as usize].site;
     let tm = site_template(m, site, "Array", true, false, Some((entry, offset)));
     m.ordinary_arrays.insert(tm);
@@ -211,7 +217,11 @@ fn site_template(
     plain: bool,
     literal: Option<(&'static str, usize)>,
 ) -> TmplId {
-    let site = if m.finite_fallback { m.fallback_origin(site) } else { site };
+    let site = if m.finite_fallback {
+        m.fallback_origin(site)
+    } else {
+        site
+    };
     let key = (site, what, plain, literal);
     if let Some(&t) = m.site_tmpls.get(&key) {
         return m.tmpl_of(t).expect("site template");
@@ -245,6 +255,7 @@ fn site_template(
         native_parent: None,
         accessor_keys: vec![],
         has_computed_members: false,
+        named_writes: false,
         field_init: None,
         proto_members: vec![],
         parent_value: None,
@@ -405,8 +416,16 @@ pub(crate) fn clone_site(m: &mut Model, call: CallId) -> (Tok, Tok) {
 /// 2.7.6: Map, Set, Date, RegExp, Error, ArrayBuffer, a view), as the
 /// worker message tree has them (`Gen::message_clone_tree`).
 pub(crate) fn clone_kinds(m: &mut Model, call: CallId) -> Vec<Tok> {
-    ["Map", "Set", "Date", "RegExp", "Error", "ArrayBuffer", "TypedArray"]
-        .into_iter()
-        .map(|what| site_tmpl(m, call, what))
-        .collect()
+    [
+        "Map",
+        "Set",
+        "Date",
+        "RegExp",
+        "Error",
+        "ArrayBuffer",
+        "TypedArray",
+    ]
+    .into_iter()
+    .map(|what| site_tmpl(m, call, what))
+    .collect()
 }

@@ -1,31 +1,11 @@
 //! ArrayHeader struct, pointer-cleaning / GC-layout helpers, and the
-//! tagged-template `.raw` side-table. Every other `array::*` sub-module
+//! tagged-template object of a call site. Every other `array::*` sub-module
 //! pulls these basics in via `use super::*;`.
 
 pub(crate) use super::header_gc_slots::*;
 pub(super) use super::storage::array_elements_ptr;
 
 use crate::codegen_abi::LayoutWord;
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-crate::perry_thread_local! {
-    /// Tagged-template `.raw` side-table — maps a cooked-strings array
-    /// pointer to its corresponding raw-strings array pointer. Populated
-    /// by `js_tagged_template_register_raw` at the tagged-call site; read
-    /// by `js_template_raw` (HIR-folded from `<arg>.raw` on array
-    /// receivers). Untagged arrays naturally miss the map and surface
-    /// `undefined`, matching the JS semantics `[].raw === undefined`.
-    /// Both pointers are GC-rooted via `scan_template_raw_roots`.
-    static TEMPLATE_RAW_MAP: RefCell<HashMap<usize, *mut ArrayHeader>> =
-        RefCell::new(HashMap::new());
-
-    /// Tagged-template template-object cache — maps a stable compile-time
-    /// call-site id to the frozen cooked/raw array pair for that site.
-    static TEMPLATE_OBJECT_CACHE: RefCell<HashMap<u64, (*mut ArrayHeader, *mut ArrayHeader)>> =
-        RefCell::new(HashMap::new());
-
-}
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -254,18 +234,9 @@ unsafe fn mark_template_array_frozen(arr: *mut ArrayHeader) {
     }
 }
 
-unsafe fn register_template_raw_pair(cooked: *mut ArrayHeader, raw: *mut ArrayHeader) {
-    if cooked.is_null() || raw.is_null() {
-        return;
-    }
-    TEMPLATE_RAW_MAP.with(|m| {
-        m.borrow_mut().insert(cooked as usize, raw);
-    });
-}
-
 /// Returns the live cooked head: installing the first named property on a
 /// full literal array grows it (`array/named_props.rs`), so the caller must
-/// freeze, register and cache the RETURNED pointer, not the pre-install one.
+/// freeze and publish the RETURNED pointer, not the pre-install one.
 unsafe fn install_template_raw_property(
     cooked_handle: &crate::gc::RuntimeHandle<'_>,
     raw_handle: &crate::gc::RuntimeHandle<'_>,
@@ -301,35 +272,24 @@ unsafe fn install_template_raw_property(
     clean_arr_ptr_mut(cooked)
 }
 
-/// Register the (cooked, raw) pair for a tagged-template call. Returns
-/// `cooked` (so the codegen can chain it inline into the call args).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_tagged_template_register_raw(
-    cooked: *mut ArrayHeader,
-    raw: *mut ArrayHeader,
-) -> *mut ArrayHeader {
-    let cooked = clean_arr_ptr_mut(cooked);
-    let raw = clean_arr_ptr_mut(raw);
-    unsafe {
-        register_template_raw_pair(cooked, raw);
-    }
-    cooked
-}
-
-/// Return the frozen template-strings object for a tagged-template call site,
-/// initializing the per-site cooked/raw pair on first evaluation.
+/// Return the frozen template object of a tagged-template call site,
+/// building it on the site's first evaluation in this realm.
+///
+/// A template object belongs to its site in its realm ([[TemplateMap]] is per
+/// realm). `site_word` is the site's own zero-initialized word in the image's
+/// writable data (thread-local when the program starts workers), registered
+/// as a global root when it is filled: an image restore resets it with the
+/// rest of the image, so the next document's realm builds its own object and
+/// the runtime keeps no map. `.raw` is an own property of the cooked array.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tagged_template_get_or_init(
-    site_id: u64,
+    site_word: *mut u64,
     cooked: *mut ArrayHeader,
     raw: *mut ArrayHeader,
 ) -> *mut ArrayHeader {
-    if let Some(cached) = TEMPLATE_OBJECT_CACHE.with(|m| {
-        m.borrow()
-            .get(&site_id)
-            .map(|&(cached_cooked, _)| cached_cooked)
-    }) {
-        return cached;
+    let cached = unsafe { site_word.read() };
+    if cached != 0 {
+        return (cached & crate::value::POINTER_MASK) as *mut ArrayHeader;
     }
 
     let cooked = clean_arr_ptr_mut(cooked);
@@ -346,80 +306,57 @@ pub extern "C" fn js_tagged_template_get_or_init(
         if cooked.is_null() {
             return cooked_handle.get_raw_mut_ptr::<ArrayHeader>();
         }
-        // The install may have grown the literal into a new allocation: root
-        // the live head so the raw-pair registration, the freeze and the
-        // per-site cache all name the array `.raw` reads will resolve to.
-        let cooked_handle = scope.root_raw_mut_ptr(cooked);
+        // The install may have grown the literal into a new allocation: the
+        // live head is what the freeze and the site word name.
         let raw = raw_handle.get_raw_mut_ptr::<ArrayHeader>();
         mark_template_array_frozen(raw);
         mark_template_array_frozen(cooked);
-        register_template_raw_pair(cooked, raw);
-        TEMPLATE_OBJECT_CACHE.with(|m| {
-            m.borrow_mut().insert(site_id, (cooked, raw));
-        });
-        cooked_handle.get_raw_mut_ptr::<ArrayHeader>()
+        // The existing root-store barrier admits publication during an
+        // incremental cycle; registration exposes the word to marking and
+        // evacuation rewriting. Neither collects here.
+        crate::gc::runtime_store_root_nanbox_f64_raw_slot(
+            site_word.cast(),
+            crate::value::js_nanbox_pointer(cooked as i64),
+        );
+        crate::gc::js_gc_register_global_root(site_word as i64);
+        cooked
     }
 }
 
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_TAGGED_TEMPLATE_GET_OR_INIT: extern "C" fn(
-    u64,
+    *mut u64,
     *mut ArrayHeader,
     *mut ArrayHeader,
 ) -> *mut ArrayHeader = js_tagged_template_get_or_init;
 
-/// Read the raw-strings array for a cooked array, or 0 if not a
-/// tagged-template strings array.
+/// `strings.raw` on an array receiver: the array's `raw` property when it
+/// holds an array (a template object's own `raw`), else 0 (`undefined`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_template_raw(cooked: *const ArrayHeader) -> i64 {
     let cleaned = clean_arr_ptr(cooked);
     if cleaned.is_null() {
         return 0;
     }
-    TEMPLATE_RAW_MAP.with(|m| {
-        m.borrow()
-            .get(&(cleaned as usize))
-            .map(|&p| p as i64)
-            .unwrap_or(0)
-    })
-}
-
-/// GC root scanner — keeps both cooked and raw arrays in template
-/// pairs reachable. Pruning of dead-cooked entries happens lazily on
-/// next read miss; for now the map grows unbounded but it's tiny in
-/// practice (one entry per distinct tagged-template call site).
-pub fn scan_template_raw_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_template_raw_roots_mut(&mut visitor);
-}
-
-pub fn scan_template_raw_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    TEMPLATE_OBJECT_CACHE.with(|m| {
-        let mut map = m.borrow_mut();
-        for (_, (cooked_ptr, raw_ptr)) in map.iter_mut() {
-            visitor.visit_raw_mut_ptr_slot(cooked_ptr);
-            visitor.visit_raw_mut_ptr_slot(raw_ptr);
-        }
-    });
-    TEMPLATE_RAW_MAP.with(|m| {
-        let mut map = m.borrow_mut();
-        let mut moved = Vec::new();
-        for (&cooked_addr, raw_ptr) in map.iter_mut() {
-            let mut new_cooked_addr = cooked_addr;
-            if visitor.visit_usize_slot(&mut new_cooked_addr) {
-                moved.push((cooked_addr, new_cooked_addr));
-            }
-            visitor.visit_raw_mut_ptr_slot(raw_ptr);
-        }
-        for (old_addr, new_addr) in moved {
-            if let Some(raw_ptr) = map.remove(&old_addr) {
-                map.insert(new_addr, raw_ptr);
-            }
-        }
-    });
-    // Named properties of arrays that were full when they gained their first
-    // one (`array/named_props.rs`, `FULL_ARRAY_NAMED_PROPS`).
+    let receiver = crate::value::js_nanbox_pointer(cleaned as i64);
+    let raw_key = crate::string::static_key_atom(b"raw");
+    let value = crate::proxy::js_reflect_get_with_explicit_receiver(
+        receiver,
+        crate::value::js_nanbox_string(raw_key as i64),
+        receiver,
+    );
+    let value = crate::value::JSValue::from_bits(value.to_bits());
+    if !value.is_pointer() {
+        return 0;
+    }
+    let addr = value.as_pointer::<u8>() as usize;
+    // SAFETY: `addr` is the pointer the property read just returned, a live
+    // value of this thread.
+    match unsafe { crate::value::addr_class::try_read_gc_header(addr) } {
+        Some(header) if crate::gc_type_is_array!(header.obj_type) => addr as i64,
+        _ => 0,
+    }
 }
 
 /// The payload bytes of a heap string, or `None` for a null pointer.
@@ -443,26 +380,6 @@ pub(super) unsafe fn string_header_bytes<'a>(key: *const crate::StringHeader) ->
 #[inline]
 pub(super) unsafe fn string_header_as_str<'a>(key: *const crate::StringHeader) -> Option<&'a str> {
     std::str::from_utf8(string_header_bytes(key)?).ok()
-}
-
-#[cfg(test)]
-pub(crate) fn test_seed_template_raw_roots(cooked: *mut ArrayHeader, raw: *mut ArrayHeader) {
-    TEMPLATE_RAW_MAP.with(|m| {
-        let mut m = m.borrow_mut();
-        m.clear();
-        m.insert(cooked as usize, raw);
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn test_template_raw_roots() -> (usize, usize) {
-    TEMPLATE_RAW_MAP.with(|m| {
-        let m = m.borrow();
-        let Some((&cooked, raw)) = m.iter().next() else {
-            return (0, 0);
-        };
-        (cooked, *raw as usize)
-    })
 }
 
 /// Strip NaN-boxing tags from an array pointer and guard against invalid values.

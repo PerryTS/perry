@@ -1005,7 +1005,8 @@ mod tests {
             2,
             "forward",
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 99,
                     name: "result".to_string(),
@@ -1017,6 +1018,7 @@ mod tests {
                         args: vec![Expr::LocalGet(20)],
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                 },
                 Stmt::Return(Some(Expr::LocalGet(99)), 0),
@@ -1043,6 +1045,7 @@ mod tests {
                     args: vec![Expr::LocalGet(40)],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 Stmt::Return(Some(Expr::LocalGet(40)), 0),
             ],
@@ -1065,7 +1068,8 @@ mod tests {
             }],
             return_type: Type::Number,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 51,
                     name: "number".to_string(),

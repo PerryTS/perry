@@ -53,8 +53,12 @@ impl Model {
             // disjoint from all string data properties. Keep their stores
             // and reads in the same shaped fields as ordinary objects.
             Key::Any(s)
-                if !self.unit_mode && self.symbol_only_shape(s)
-                    && matches!(self.toks[t as usize], TokKind::NativeProto(..)) => Some(s),
+                if !self.unit_mode
+                    && self.symbol_only_shape(s)
+                    && matches!(self.toks[t as usize], TokKind::NativeProto(..)) =>
+            {
+                Some(s)
+            }
             // A class prototype is an ordinary object (ECMA-262 15.7.14
             // ClassDefinitionEvaluation: OrdinaryObjectCreate) whose own
             // properties are String-keyed data members and accessors: a key
@@ -181,7 +185,9 @@ impl Model {
             // A prototype lookup reaching this link has already found the
             // excluded names on a nearer holder. Read named fields separately.
             Key::Any(s) if s != 0 && !self.key_shapes[s as usize].except.is_empty() => Some(s),
-            _ => self.shape_splits(t, key).or_else(|| self.global_read_split(t, key)),
+            _ => self
+                .shape_splits(t, key)
+                .or_else(|| self.global_read_split(t, key)),
         };
         let Some(s) = split else {
             return match key {

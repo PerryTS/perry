@@ -43,6 +43,7 @@ fn function_ir(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> String {
         args: params.iter().map(|_| Expr::Undefined).collect(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module.functions.push(Function {
         byte_offset: 0,
@@ -86,7 +87,8 @@ fn function_ir(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> String {
 /// `const x = <init>; return x;`
 fn const_then_return(init: Expr, ty: Type) -> Vec<Stmt> {
     vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: X,
             name: "x".to_string(),

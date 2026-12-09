@@ -52,7 +52,8 @@ fn assert_decoded_by_tag(ir: &str, callee: &str) {
 
 fn module_with(name: &str, value: Expr) -> Module {
     let mut m = Module::new(name);
-    m.init.push(Stmt::Let { lexical: false,
+    m.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 0,
         name: "callable_arg".into(),
@@ -60,7 +61,8 @@ fn module_with(name: &str, value: Expr) -> Module {
         mutable: true,
         init: Some(Expr::Number(1.1)),
     });
-    m.init.push(Stmt::Let { lexical: false,
+    m.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "callable_result".into(),

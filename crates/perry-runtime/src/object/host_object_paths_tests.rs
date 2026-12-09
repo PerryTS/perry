@@ -276,7 +276,10 @@ extern "C" fn host_own_keys(_: u64) -> HostObjectResult {
             let symbol = crate::symbol::well_known_symbol("iterator");
             let list = crate::array::js_array_alloc(2);
             let list = crate::array::js_array_push_f64(list, f64::from_bits(string(b"key")));
-            let list = crate::array::js_array_push_f64(list, crate::value::js_nanbox_pointer(symbol as i64));
+            let list = crate::array::js_array_push_f64(
+                list,
+                crate::value::js_nanbox_pointer(symbol as i64),
+            );
             returned(POINTER_TAG | list as u64)
         }
         // The peer throws its own reason.
@@ -476,8 +479,8 @@ fn a_host_key_list_error_is_a_type_error_not_a_panic() {
 
 #[path = "host_function_source_tests.rs"]
 mod function_source;
+#[path = "host_leaf_tests.rs"]
+mod host_leaf_tests;
 #[cfg(feature = "intl-namespace")]
 #[path = "host_intl_auth_tests.rs"]
 mod intl_auth;
-#[path = "host_leaf_tests.rs"]
-mod host_leaf_tests;

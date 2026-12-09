@@ -90,6 +90,7 @@ pub(super) fn try_module_class_static(
                                 args: call_args,
                                 type_args: Vec::new(),
                                 byte_offset: crate::lower::call_token(call),
+                                callee_text: None,
                             }));
                         }
                         // Unimplemented-API gate (#463) for the chained

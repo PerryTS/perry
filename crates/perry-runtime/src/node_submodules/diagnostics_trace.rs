@@ -146,7 +146,10 @@ pub(crate) extern "C" fn diag_trace_sync(
     // end / error publishes run inside them too.
     if channel_has_stores(events[0]) {
         let args_arr = unsafe { build_arg_array(&args) };
-        let body = js_closure_alloc(crate::fn_info!(diag_trace_sync_body, 0; with_declared(0)), 6);
+        let body = js_closure_alloc(
+            crate::fn_info!(diag_trace_sync_body, 0; with_declared(0)),
+            6,
+        );
         crate::closure::closure_set_capture_word(body, 0, events[1]);
         crate::closure::closure_set_capture_word(body, 1, events[4]);
         js_closure_set_capture_ptr(body, 2, context.to_bits() as i64);
@@ -163,7 +166,14 @@ pub(crate) extern "C" fn diag_trace_sync(
 /// `thisArg` and `args`; its result goes to `context.result` and `end` is
 /// published, or what it threw to `context.error`, `error` and `end` are
 /// published and the throw goes on.
-fn trace_sync_call(end: i64, error: i64, context: f64, fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
+fn trace_sync_call(
+    end: i64,
+    error: i64,
+    context: f64,
+    fn_value: f64,
+    this_arg: f64,
+    args: &[f64],
+) -> f64 {
     match catch_js(|| call_fn_value(fn_value, this_arg, args)) {
         Ok(result) => {
             set_field_value(

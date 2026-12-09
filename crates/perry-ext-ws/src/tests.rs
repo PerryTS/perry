@@ -156,7 +156,9 @@ fn gc_mutable_scanner_rewrites_client_and_server_listener_roots() {
 
     let server_callback = _guard.scope.root_raw_mut_ptr(young_gc_root() as *mut u64);
     let server_callback_before = server_callback.get_raw_mut_ptr::<u64>() as i64;
-    let host = _guard.scope.root_nanbox_u64(perry_ffi::alloc_object().bits());
+    let host = _guard
+        .scope
+        .root_nanbox_u64(perry_ffi::alloc_object().bits());
     let clients_before = alloc_set(4).bits();
     let attached_before = host.get_nanbox_u64();
     let server_handle = register_handle(WsServerHandle {

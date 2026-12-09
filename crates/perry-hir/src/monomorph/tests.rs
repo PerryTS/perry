@@ -90,6 +90,7 @@ fn test_monomorphize_substitutes_pod_layout_type_vars() {
         args: vec![],
         type_args: vec![packet_ty.clone()],
         byte_offset: 0,
+        callee_text: None,
     }));
 
     monomorphize_module(&mut module);
@@ -174,6 +175,7 @@ fn test_monomorphize_substitutes_native_pod_view_type_vars() {
         args: vec![Expr::NativeArenaAlloc(Box::new(Expr::Integer(64)))],
         type_args: vec![packet_ty],
         byte_offset: 0,
+        callee_text: None,
     }));
 
     monomorphize_module(&mut module);
@@ -238,6 +240,7 @@ fn test_monomorphize_generic_function() {
         args: vec![Expr::Number(42.0)],
         type_args: vec![Type::Number],
         byte_offset: 0,
+        callee_text: None,
     }));
 
     // Run monomorphization
@@ -319,6 +322,7 @@ fn test_monomorphize_updates_call_sites() {
         args: vec![Expr::String("hello".to_string())],
         type_args: vec![Type::String],
         byte_offset: 0,
+        callee_text: None,
     }));
 
     // Run monomorphization
@@ -401,6 +405,7 @@ fn test_monomorphize_instantiates_generic_calls_inside_native_method_calls() {
             args: vec![Expr::String("hello".to_string())],
             type_args: vec![Type::String],
             byte_offset: 0,
+            callee_text: None,
         }],
     }));
 
@@ -445,6 +450,7 @@ fn test_monomorphize_updates_native_memory_copy_operand_generic_calls() {
             args: vec![],
             type_args: vec![packet_ty.clone()],
             byte_offset: 0,
+            callee_text: None,
         }),
         src: Box::new(Expr::Call {
             byte_end: 0,
@@ -452,6 +458,7 @@ fn test_monomorphize_updates_native_memory_copy_operand_generic_calls() {
             args: vec![],
             type_args: vec![packet_ty],
             byte_offset: 0,
+            callee_text: None,
         }),
     }));
 
@@ -482,6 +489,7 @@ fn test_monomorphize_updates_native_memory_fill_u32_operand_generic_calls() {
             args: vec![],
             type_args: vec![packet_ty.clone()],
             byte_offset: 0,
+            callee_text: None,
         }),
         value: Box::new(Expr::Call {
             byte_end: 0,
@@ -489,6 +497,7 @@ fn test_monomorphize_updates_native_memory_fill_u32_operand_generic_calls() {
             args: vec![],
             type_args: vec![packet_ty],
             byte_offset: 0,
+            callee_text: None,
         }),
     }));
 
@@ -689,6 +698,7 @@ fn test_type_inference_from_arguments() {
         args: vec![Expr::Number(42.0)],
         type_args: vec![], // Empty - should be inferred!
         byte_offset: 0,
+        callee_text: None,
     }));
 
     // Run monomorphization
@@ -791,6 +801,7 @@ fn test_type_inference_string() {
         args: vec![Expr::String("hello".to_string())],
         type_args: vec![], // Empty - should be inferred!
         byte_offset: 0,
+        callee_text: None,
     }));
 
     // Run monomorphization
@@ -865,6 +876,7 @@ fn test_type_inference_rest_type_var_binds_tuple() {
         ],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
 
     monomorphize_module(&mut module);
@@ -924,6 +936,7 @@ fn test_type_inference_rest_array_binds_element_type() {
         args: vec![Expr::String("a".to_string()), Expr::String("b".to_string())],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
 
     monomorphize_module(&mut module);
@@ -1039,6 +1052,7 @@ fn generic_call(func_id: FuncId, ty: &Type) -> Expr {
         args: vec![],
         type_args: vec![ty.clone()],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

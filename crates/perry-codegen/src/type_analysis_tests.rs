@@ -202,6 +202,7 @@ fn hir_inferred_types_reuse_imported_function_return_facts() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
 
     assert_eq!(
@@ -462,6 +463,7 @@ fn hir_inferred_types_reuse_codegen_contextual_class_facts() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
             &facts,
         ),

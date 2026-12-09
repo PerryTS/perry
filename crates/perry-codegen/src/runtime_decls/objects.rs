@@ -251,6 +251,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         &[I64, DOUBLE, I64, PTR, I64],
     );
     module.declare_function(
+        "js_typed_feedback_native_call_method_by_id_text",
+        DOUBLE,
+        &[I64, DOUBLE, I64, PTR, I64, PTR],
+    );
+    module.declare_function(
         "js_typed_feedback_native_call_method_apply",
         DOUBLE,
         &[I64, DOUBLE, PTR, I64, I64],
@@ -699,6 +704,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         DOUBLE,
         &[I64, DOUBLE, I64, I64, PTR, I64],
     );
+    module.declare_function(
+        "js_method_call_slow_text",
+        DOUBLE,
+        &[I64, DOUBLE, I64, I64, PTR, I64, PTR],
+    );
     module.declare_function("js_method_lookup", DOUBLE, &[PTR, DOUBLE, I64, I64, I64]);
     module.declare_function(
         "js_function_member_lookup",
@@ -733,6 +743,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         "js_method_call_split",
         DOUBLE,
         &[DOUBLE, I64, DOUBLE, I64, PTR, I64],
+    );
+    module.declare_function(
+        "js_method_call_split_text",
+        DOUBLE,
+        &[DOUBLE, I64, DOUBLE, I64, PTR, I64, PTR],
     );
     module.declare_function("js_method_call_value", DOUBLE, &[DOUBLE, DOUBLE, PTR, I64]);
     module.declare_function("js_method_call_value_apply", DOUBLE, &[DOUBLE, DOUBLE, I64]);

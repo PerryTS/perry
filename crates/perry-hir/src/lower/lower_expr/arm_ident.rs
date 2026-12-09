@@ -34,6 +34,7 @@ pub(crate) fn class_binding_read(
         args: vec![Expr::ClassRef(class_name)],
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -187,6 +188,7 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
                 args: vec![Expr::LocalGet(id), Expr::String(n.clone())],
                 type_args: vec![],
                 byte_offset: ident.span.lo.0,
+                callee_text: None,
             });
         }
         Ok(Expr::LocalGet(id))
@@ -330,6 +332,7 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
             args: vec![Expr::String(ctx.baked_source_path().replace('\\', "/"))],
             type_args: Vec::new(),
             byte_offset: ident.span.lo.0,
+            callee_text: None,
         })
     } else {
         // GlobalGet(0) is a sentinel: codegen routes by name from the

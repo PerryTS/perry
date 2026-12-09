@@ -163,8 +163,16 @@ pub fn native_parent_ctor(m: &mut Model, tm: TmplId, call: CallId, inst: Tok) {
 }
 
 /// `super(...)` into the realm constructor of native parent `name`.
-pub fn native_parent_ctor_named(m: &mut Model, name: &str, parent: Option<Tok>, call: CallId, inst: Tok) {
-    if let Some(TokKind::BuiltinFn(Native::Member { identity, .. })) = parent.map(|t| &m.toks[t as usize]) {
+pub fn native_parent_ctor_named(
+    m: &mut Model,
+    name: &str,
+    parent: Option<Tok>,
+    call: CallId,
+    inst: Tok,
+) {
+    if let Some(TokKind::BuiltinFn(Native::Member { identity, .. })) =
+        parent.map(|t| &m.toks[t as usize])
+    {
         if let Some(body) = super::effects::declared_initializer(identity) {
             super::effects::run_initializer(m, body, call, inst);
             return;
@@ -294,7 +302,14 @@ fn error_parent_args(m: &mut Model, call: CallId, inst: Tok, site: SiteId) {
         let ek = m.elem_key();
         for &s in &c.spread {
             let e = m.node_l("error-arg-spread");
-            m.cons(s, Cons::Load { key: ek, dst: e, region: m.thrown });
+            m.cons(
+                s,
+                Cons::Load {
+                    key: ek,
+                    dst: e,
+                    region: m.thrown,
+                },
+            );
             message.push(e);
             options.push(e);
         }
@@ -377,6 +392,21 @@ pub fn native_proto_keys(name: &str) -> &'static [&'static str] {
 /// May native prototype `np`'s key `a` be written ([`Model::native_writes`])?
 pub fn native_written(m: &Model, np: Tok, a: Atom) -> bool {
     let (top, own) = native_written_by(m, np, a);
+    top || own
+}
+
+/// [`native_written`] past the program's own accessors under a program
+/// global key (PROCON3, [`note_native_accessor`]: `WriteValue::Accessor`,
+/// known getter / setter, no value): such an accessor replaces the own
+/// property, its reads run the getter (10.1.8.1), and a later [[Set]] runs
+/// its setter (`symbol_access`). It stores no value the global's field does
+/// not carry, so a program store of the key keeps writing that field
+/// whether it is solved before or after the definition (ORDERFIX3: the
+/// worklist order decided it).
+pub fn native_written_but_program_accessor(m: &Model, np: Tok, a: Atom) -> bool {
+    let (top, own) = written_by(m, np, a, false, &|w| {
+        w.opaque || w.accessor || w.absent || !w.stored.is_empty()
+    });
     top || own
 }
 
@@ -466,20 +496,32 @@ pub fn native_accessor_known(m: &mut Model, np: Tok, a: Atom, dst: NodeId, sette
 /// Native replay is indexed by the wildcard atom. Inspect only write
 /// entries whose keys can reach this particular computed lookup.
 pub(super) fn shaped_accessor_writes(
-    m: &mut Model, holder: Tok, star: Atom, shape: KeyShapeId, dst: NodeId, setter: bool,
+    m: &mut Model,
+    holder: Tok,
+    star: Atom,
+    shape: KeyShapeId,
+    dst: NodeId,
+    setter: bool,
 ) -> bool {
     if realm_replaced(m, holder, star) {
         return true;
     }
     for entry in written_entries(m, holder, star, false) {
-        if entry.1.is_some_and(|a| a != star && !m.key_may_name(Key::Any(shape), a)) {
+        if entry
+            .1
+            .is_some_and(|a| a != star && !m.key_may_name(Key::Any(shape), a))
+        {
             continue;
         }
         let write = &m.native_writes[&entry];
         if write.accessor {
             return true;
         }
-        let functions = if setter { write.setters.clone() } else { write.getters.clone() };
+        let functions = if setter {
+            write.setters.clone()
+        } else {
+            write.getters.clone()
+        };
         for f in functions {
             m.add_tok(dst, f);
         }
@@ -491,7 +533,12 @@ pub(super) fn shaped_accessor_writes(
 /// receiver that may alias it. A native prototype's parent is a different
 /// holder even when ordinary member lookup would observe its writes.
 fn descriptor_writes(
-    m: &mut Model, t: Tok, a: Atom, key: Key, dst: NodeId, part: DescriptorPart,
+    m: &mut Model,
+    t: Tok,
+    a: Atom,
+    key: Key,
+    dst: NodeId,
+    part: DescriptorPart,
 ) -> bool {
     if realm_replaced(m, t, a) {
         return true;
@@ -500,29 +547,48 @@ fn descriptor_writes(
         if matches!(m.toks[t as usize], TokKind::NativeProto(..)) && holder != t && holder != TOP {
             continue;
         }
-        if written.is_some_and(|k| m.atoms[k as usize] != crate::STAR_KEY && !m.key_may_name(key, k)
-            && m.atoms[k as usize] != crate::PROGRAM_GLOBAL_KEY && m.atoms[k as usize] != crate::model::NUM_KEY) {
+        if written.is_some_and(|k| {
+            m.atoms[k as usize] != crate::STAR_KEY
+                && !m.key_may_name(key, k)
+                && m.atoms[k as usize] != crate::PROGRAM_GLOBAL_KEY
+                && m.atoms[k as usize] != crate::model::NUM_KEY
+        }) {
             continue;
         }
         let write = &m.native_writes[&(holder, written)];
         match part {
             DescriptorPart::Value => {
-                if write.opaque_data { return true; }
+                if write.opaque_data {
+                    return true;
+                }
                 let values = if let Some(values) = write.descriptor_value {
                     values
                 } else {
                     let stored = write.stored.clone();
                     let values = m.node_l("native descriptor data");
-                    m.native_writes.get_mut(&(holder, written)).unwrap().descriptor_value = Some(values);
-                    for src in stored { m.edge(src, values); }
+                    m.native_writes
+                        .get_mut(&(holder, written))
+                        .unwrap()
+                        .descriptor_value = Some(values);
+                    for src in stored {
+                        m.edge(src, values);
+                    }
                     values
                 };
                 m.edge(values, dst);
             }
             DescriptorPart::Getter | DescriptorPart::Setter => {
-                if write.accessor { return true; }
-                let functions = if part == DescriptorPart::Getter { &write.getters } else { &write.setters };
-                for f in functions.clone() { m.add_tok(dst, f); }
+                if write.accessor {
+                    return true;
+                }
+                let functions = if part == DescriptorPart::Getter {
+                    &write.getters
+                } else {
+                    &write.setters
+                };
+                for f in functions.clone() {
+                    m.add_tok(dst, f);
+                }
             }
         }
     }
@@ -581,9 +647,16 @@ pub(super) fn global_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeI
 }
 
 pub(super) fn observe_descriptor_writes(
-    m: &mut Model, t: Tok, key: Key, dst: NodeId, part: DescriptorPart,
+    m: &mut Model,
+    t: Tok,
+    key: Key,
+    dst: NodeId,
+    part: DescriptorPart,
 ) {
-    let a = match key { Key::Named(a) => a, Key::Any(_) => m.atom(crate::STAR_KEY) };
+    let a = match key {
+        Key::Named(a) => a,
+        Key::Any(_) => m.atom(crate::STAR_KEY),
+    };
     let miss = NativeMiss::OwnField(dst, key, part);
     if descriptor_writes(m, t, a, key, dst, part) {
         answer_opaque(m, t, a, miss);
@@ -1122,9 +1195,9 @@ pub enum WriteValue {
 /// accessor, and what the realm held stays for a read made before the
 /// definition.
 pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, setter: bool) {
-    let value = if let Some(Key::Named(a)) = key.filter(|k| {
-        matches!(k, Key::Named(a) if super::program_global_key(m, t, *a))
-    }) {
+    let value = if let Some(Key::Named(a)) =
+        key.filter(|k| matches!(k, Key::Named(a) if super::program_global_key(m, t, *a)))
+    {
         // PROCON8: the key's field, so a computed read of the global object
         // that may name the key reads it by name (`global_field` replays the
         // shaped reads made before; `written_by`'s `program_accessor`).
@@ -1268,7 +1341,9 @@ fn note_write(
     w.accessor |= accessor;
     // A global read only deletes reached stays parked
     // (`global_maybe_deleted`): this entry's first stored value replays it.
-    let first_value = matches!(value, WriteValue::Value(_) | WriteValue::NonEnumerable(_)) && w.stored.is_empty() && w.absent;
+    let first_value = matches!(value, WriteValue::Value(_) | WriteValue::NonEnumerable(_))
+        && w.stored.is_empty()
+        && w.absent;
     // A parked global read (`NativeMiss::Global`) the entry's stored values
     // reached took no `undefined`: its first delete replays it (a delete
     // made after the read, ECMA-262 10.1.10, is one of its writers too).
@@ -1306,7 +1381,9 @@ fn note_write(
         m.edge(n, to);
     }
     // An own descriptor sees every data value, enumerable or not.
-    if let (Some(dst), WriteValue::Value(src) | WriteValue::NonEnumerable(src)) = (descriptor_value, value) {
+    if let (Some(dst), WriteValue::Value(src) | WriteValue::NonEnumerable(src)) =
+        (descriptor_value, value)
+    {
         m.edge(src, dst);
     }
     // ENUM-DEL: a write of a global object a for-in delete reaches
@@ -1358,7 +1435,14 @@ pub fn settle_native_given(m: &mut Model) -> bool {
             more = true;
             let members = m.node_l("given-prototype-members");
             let key = Key::Any(0);
-            m.cons(src, crate::model::Cons::Load { key, dst: members, region: m.thrown });
+            m.cons(
+                src,
+                crate::model::Cons::Load {
+                    key,
+                    dst: members,
+                    region: m.thrown,
+                },
+            );
             let r = m.reason("E6 member of a prototype given to a runtime object");
             m.sink_node(members, r);
         }
@@ -1724,7 +1808,9 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
                 NativeMiss::New(_) => native_value_written(m, np, a),
                 NativeMiss::Enumerable(dst) => enumerable_writes(m, np, a, dst),
                 NativeMiss::OwnField(dst, key, part) => descriptor_writes(m, np, a, key, dst, part),
-                NativeMiss::ShapedLookup(dst, setter, shape) => shaped_accessor_writes(m, np, a, shape, dst, setter),
+                NativeMiss::ShapedLookup(dst, setter, shape) => {
+                    shaped_accessor_writes(m, np, a, shape, dst, setter)
+                }
                 NativeMiss::Lookup(dst, setter) => {
                     let unknown = native_accessor_written(m, np, a);
                     if !unknown {
@@ -1928,14 +2014,17 @@ fn answer_opaque(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) {
             old
         });
     match miss {
-        NativeMiss::Lookup(dst, _) | NativeMiss::ShapedLookup(dst, _, _)
+        NativeMiss::Lookup(dst, _)
+        | NativeMiss::ShapedLookup(dst, _, _)
         | NativeMiss::OwnField(dst, _, DescriptorPart::Getter | DescriptorPart::Setter) => {
             m.add_top(dst, |_| {
                 "accessor descriptor of a written intrinsic key".into()
             });
         }
         NativeMiss::OwnField(dst, _, DescriptorPart::Value) => {
-            m.add_top(dst, |_| "own descriptor value of a written intrinsic key".into());
+            m.add_top(dst, |_| {
+                "own descriptor value of a written intrinsic key".into()
+            });
             m.add_prim(dst, prim::ALL);
         }
         NativeMiss::Load(dst) | NativeMiss::Enumerable(dst) => {
@@ -2208,6 +2297,7 @@ fn anon_tmpl_kind(m: &mut Model, what: &'static str, arr: bool) -> Tok {
         native_parent: None,
         accessor_keys: vec![],
         has_computed_members: false,
+        named_writes: false,
         field_init: None,
         proto_members: vec![],
         parent_value: None,
@@ -2323,4 +2413,3 @@ pub(crate) const NATIVE_READ_GLOBALS: &[&str] = &[
     "DecompressionStream",
     "Navigator",
 ];
-

@@ -2,7 +2,8 @@ use super::*;
 use perry_hir::types::Type as HirType;
 
 fn let_(id: u32, init: Option<Expr>) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -32,6 +33,7 @@ fn method(recv: Expr, name: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -60,6 +62,7 @@ fn opaque_call() -> Expr {
         args: vec![get(1)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -302,6 +305,7 @@ fn iife(func_id: u32, body: Vec<Stmt>) -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

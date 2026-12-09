@@ -86,6 +86,7 @@ impl DelegationRoute {
             args: call_args,
             type_args: vec![],
             byte_offset: self.byte_offset,
+            callee_text: None,
         };
         self.await_result(call)
     }
@@ -119,6 +120,7 @@ fn passthrough_yield(result_id: LocalId, kind_id: LocalId, byte_offset: u32) -> 
             args: vec![Expr::LocalGet(result_id), Expr::LocalGet(kind_id)],
             type_args: vec![],
             byte_offset: byte_offset,
+            callee_text: None,
         })),
         delegate: false,
     }
@@ -265,6 +267,7 @@ fn delegate_next_call(
             args: call_args,
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }
     } else {
         Expr::Call {
@@ -281,6 +284,7 @@ fn delegate_next_call(
             ],
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }
     };
     Expr::Conditional {
@@ -303,6 +307,7 @@ fn delegate_next_call(
             args: method_args,
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }),
     }
 }
@@ -328,6 +333,7 @@ fn delegate_kind_set(
             args: vec![Expr::LocalGet(del_iter_id), Expr::LocalGet(del_next_id)],
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }),
     ))
 }
@@ -832,7 +838,8 @@ pub fn linearize_body(
                     },
                 });
                 // Resumed value (the settled await result) arrives via __sent.
-                current.push(Stmt::Let { lexical: false,
+                current.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
                     init: Some(Expr::LocalGet(sent_id)),
@@ -1012,7 +1019,8 @@ pub fn linearize_body(
                 if super::hoist_yields::expr_contains_yield(condition) =>
             {
                 let t = alloc_local(next_local_id);
-                let mut prefix = vec![Stmt::Let { lexical: false,
+                let mut prefix = vec![Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: t,
                     name: format!("__loop_cond_yield_{}", t),
@@ -1119,7 +1127,8 @@ pub fn linearize_body(
                 let mut new_body = Vec::with_capacity(body.len() + 3);
                 if cond_yields {
                     let t = alloc_local(next_local_id);
-                    let mut prefix = vec![Stmt::Let { lexical: false,
+                    let mut prefix = vec![Stmt::Let {
+                        lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: t,
                         name: format!("__loop_cond_yield_{}", t),
@@ -1858,7 +1867,8 @@ pub fn linearize_body(
 
                 // The iterator's final `value` (read once by `emit_yield_star_loop`
                 // as spec `IteratorValue`) becomes the value of `yield* expr`.
-                current.push(Stmt::Let { lexical: false,
+                current.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
                     init: Some(Expr::LocalGet(del_value_id)),
@@ -1899,7 +1909,8 @@ pub fn linearize_body(
                     },
                 });
                 // Assign __sent (the value from next(val)) to the target local
-                current.push(Stmt::Let { lexical: false,
+                current.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
                     init: Some(Expr::LocalGet(sent_id)),

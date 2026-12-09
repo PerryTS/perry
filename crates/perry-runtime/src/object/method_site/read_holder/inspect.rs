@@ -99,7 +99,10 @@ unsafe fn accessor_holder(recv: *const ObjectHeader) -> Option<(*const ObjectHea
     let (pid, word) = admitted_link(recv)?;
     let holder = match pid {
         PROTO_ID_NULL => return None,
-        PROTO_ID_DEFAULT => crate::object::prototype_chain::realm_default_prototype_addr(recv as usize) as *const ObjectHeader,
+        PROTO_ID_DEFAULT => {
+            crate::object::prototype_chain::realm_default_prototype_addr(recv as usize)
+                as *const ObjectHeader
+        }
         _ => next_from_word(recv, word),
     };
     (!holder.is_null() && holder != recv).then_some((holder, false))

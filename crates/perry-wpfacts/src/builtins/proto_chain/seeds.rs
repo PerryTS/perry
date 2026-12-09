@@ -71,7 +71,10 @@ pub(crate) fn stand_in_proto_value(m: &mut Model, t: Tok, dst: NodeId) {
             m.add_tok(dst, p);
         }
         TokKind::Builtin(ns)
-            if matches!(members::ns_statics(ns).prototype, members::NsProto::Unknown(_)) =>
+            if matches!(
+                members::ns_statics(ns).prototype,
+                members::NsProto::Unknown(_)
+            ) =>
         {
             let p = native_proto(m, &format!("{ns:?}"));
             m.add_tok(dst, p);

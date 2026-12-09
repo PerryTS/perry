@@ -407,7 +407,10 @@ class C {
 const o = { k: 1, m() { return hit(); } };
 console.log(C.x, o.k);
 "#;
-    assert!(!hit_runs(src, None), "hit active through an uncalled method");
+    assert!(
+        !hit_runs(src, None),
+        "hit active through an uncalled method"
+    );
 }
 
 /// ACT3 (D2), the control: the static block calls the static method.
@@ -422,7 +425,10 @@ class C {
 }
 console.log(C.x);
 "#;
-    assert!(hit_runs(src, None), "hit inactive through a static block call");
+    assert!(
+        hit_runs(src, None),
+        "hit inactive through a static block call"
+    );
 }
 
 /// ACT3 (D2): an inert closure's edge out of its live parent's local
@@ -440,7 +446,10 @@ function live() {
 }
 console.log(live(), box.f());
 "#;
-    assert!(!hit_runs(src, None), "hit active through a dead closure's store");
+    assert!(
+        !hit_runs(src, None),
+        "hit active through a dead closure's store"
+    );
 }
 
 /// ACT3 (D2), the control: the same closure called.
@@ -457,5 +466,8 @@ function live() {
 }
 console.log(live(), box.f());
 "#;
-    assert!(hit_runs(src, None), "hit inactive through a live closure's store");
+    assert!(
+        hit_runs(src, None),
+        "hit inactive through a live closure's store"
+    );
 }

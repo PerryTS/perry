@@ -259,7 +259,8 @@ fn for_each_keeps_its_hand_arm() {
     ));
     let v = sites(&pf, "v");
     assert!(
-        v.iter().any(|s| !s.top && objects_of(&s.receivers) == ["primitive:number"]),
+        v.iter()
+            .any(|s| !s.top && objects_of(&s.receivers) == ["primitive:number"]),
         "the index holds no element: {}",
         pf.dump_text()
     );
@@ -306,7 +307,8 @@ fn sort_default_coerces_elements() {
 #[test]
 fn set_difference_calls_the_captured_set_record_on_direct_and_extracted_calls() {
     for call in ["s.difference(other)", "f.call(s, other)"] {
-        let pf = facts(&format!(r#"
+        let pf = facts(&format!(
+            r#"
             class Entry {{ mark = 0; }}
             class Trace {{ readSize = 1; readHas = 2; readKeys = 3; }}
             const trace = new Trace();
@@ -324,7 +326,8 @@ fn set_difference_calls_the_captured_set_record_on_direct_and_extracted_calls() 
             const f = s.difference;
             const result = {call};
             result.forEach((v: any) => console.log(v.mark));
-        "#));
+        "#
+        ));
         for key in ["readSize", "readHas", "readKeys"] {
             holds(&pf, key, &["Trace"]);
         }
@@ -341,7 +344,8 @@ fn set_difference_calls_the_captured_set_record_on_direct_and_extracted_calls() 
 
 #[test]
 fn set_union_steps_the_iterator_returned_by_keys() {
-    let pf = facts(r#"
+    let pf = facts(
+        r#"
         class Entry { mark = 0; }
         class Step {
             value = new Entry();
@@ -365,7 +369,8 @@ fn set_union_steps_the_iterator_returned_by_keys() {
         const s: any = new Set();
         const result = s.union(new Other());
         result.forEach((v: any) => console.log(v.mark));
-    "#);
+    "#,
+    );
     holds(&pf, "owner", &["Other"]);
     holds(&pf, "cursor", &["Iter"]);
     holds(&pf, "finished", &["Step"]);

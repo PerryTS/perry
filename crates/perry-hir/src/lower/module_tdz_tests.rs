@@ -9,7 +9,8 @@ const X: LocalId = 7;
 const Y: LocalId = 8;
 
 fn let_stmt(id: LocalId, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -68,6 +69,7 @@ fn call(callee: Expr) -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -125,6 +127,7 @@ fn call_spread(callee: Expr, spread: Expr) -> Expr {
         callee: Box::new(callee),
         args: vec![CallArg::Spread(spread)],
         type_args: Vec::new(),
+        callee_text: None,
     }
 }
 
@@ -387,7 +390,8 @@ fn a_var_binding_is_never_touched() {
 }
 
 fn var_stmt(id: LocalId, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

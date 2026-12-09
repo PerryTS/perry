@@ -27,7 +27,11 @@ fn stats(sabotage: Option<&str>, max_work: Option<u64>) -> Stats {
     let module = perry_parser::parse_typescript(&src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
     let cfg = FactsConfig {
-        sabotage: sabotage.map(str::to_string).or_else(|| std::env::var("WPFACTS_TEST_SABOTAGE").ok().filter(|s| !s.is_empty())),
+        sabotage: sabotage.map(str::to_string).or_else(|| {
+            std::env::var("WPFACTS_TEST_SABOTAGE")
+                .ok()
+                .filter(|s| !s.is_empty())
+        }),
         max_work,
         ..FactsConfig::default()
     };
@@ -54,7 +58,15 @@ fn work_charge_moves_the_bound() {
     assert!(new > old, "{new} vs {old}");
     let bound = old + (new - old) / 2;
     let charged = stats(None, Some(bound));
-    assert!(charged.widened, "precise solve past the bound {bound}: work {}", charged.work);
+    assert!(
+        charged.widened,
+        "precise solve past the bound {bound}: work {}",
+        charged.work
+    );
     let uncharged = stats(Some("work"), Some(bound));
-    assert!(!uncharged.widened, "old accounting stays under {bound}: work {}", uncharged.work);
+    assert!(
+        !uncharged.widened,
+        "old accounting stays under {bound}: work {}",
+        uncharged.work
+    );
 }

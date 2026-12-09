@@ -43,6 +43,7 @@ fn extern_call(name: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -68,7 +69,8 @@ pub(crate) fn lower_destructuring_assignment_stmt(
     let rhs_expr = lower_expr(ctx, rhs)?;
     let (tmp_id, tmp_name) = fresh_destruct_local(ctx, "destruct", Type::Any);
 
-    let mut result = vec![Stmt::Let { lexical: false,
+    let mut result = vec![Stmt::Let {
+        lexical: false,
         byte_offset: pat.span().lo.0,
         id: tmp_id,
         name: tmp_name,
@@ -112,7 +114,8 @@ fn lower_array_assignment_from_expr(
     let (done_id, done_name) = fresh_destruct_local(ctx, "destruct_done", Type::Boolean);
 
     let mut result = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: arr_pat.span.lo.0,
             id: iter_id,
             name: iter_name,
@@ -120,7 +123,8 @@ fn lower_array_assignment_from_expr(
             mutable: false,
             init: Some(source.iter_init(iter_id)),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: arr_pat.span.lo.0,
             id: next_id,
             name: next_name,
@@ -128,7 +132,8 @@ fn lower_array_assignment_from_expr(
             mutable: false,
             init: Some(source.next_init(iter_id, arr_pat.span.lo.0)),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: arr_pat.span.lo.0,
             id: done_id,
             name: done_name,
@@ -152,7 +157,8 @@ fn lower_array_assignment_from_expr(
             let (rest_id, rest_name) = fresh_destruct_local(ctx, "destruct_rest", Type::Any);
             let (rest_done_id, rest_done_name) =
                 fresh_destruct_local(ctx, "destruct_rest_done", Type::Boolean);
-            body.push(Stmt::Let { lexical: false,
+            body.push(Stmt::Let {
+                lexical: false,
                 byte_offset: arr_pat.span.lo.0,
                 id: rest_done_id,
                 name: rest_done_name,
@@ -186,7 +192,8 @@ fn lower_array_assignment_from_expr(
         }
 
         let (value_id, value_name) = fresh_destruct_local(ctx, "destruct_value", Type::Any);
-        body.push(Stmt::Let { lexical: false,
+        body.push(Stmt::Let {
+            lexical: false,
             byte_offset: arr_pat.span.lo.0,
             id: value_id,
             name: value_name,
@@ -268,7 +275,8 @@ fn iterator_next_value_stmts(
 ) -> Vec<Stmt> {
     let (step_id, step_name) = fresh_destruct_local(ctx, "destruct_step", Type::Boolean);
     let mut pull_next = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset,
             id: step_id,
             name: step_name,
@@ -366,7 +374,8 @@ fn lower_object_assignment_from_expr(
                 result.extend(prepare);
 
                 let (value_id, value_name) = fresh_destruct_local(ctx, "destruct_value", Type::Any);
-                result.push(Stmt::Let { lexical: false,
+                result.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: obj_pat.span.lo.0,
                     id: value_id,
                     name: value_name,
@@ -380,7 +389,8 @@ fn lower_object_assignment_from_expr(
             ast::ObjectPatProp::Assign(assign) => {
                 let name = assign.key.sym.to_string();
                 let (value_id, value_name) = fresh_destruct_local(ctx, "destruct_value", Type::Any);
-                result.push(Stmt::Let { lexical: false,
+                result.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: obj_pat.span.lo.0,
                     id: value_id,
                     name: value_name,
@@ -448,7 +458,8 @@ fn lower_object_assignment_from_expr(
                     // freshly-cloned rest never touches the source.
                     let (rest_id, rest_name) =
                         fresh_destruct_local(ctx, "destruct_rest", Type::Any);
-                    result.push(Stmt::Let { lexical: false,
+                    result.push(Stmt::Let {
+                        lexical: false,
                         byte_offset: obj_pat.span.lo.0,
                         id: rest_id,
                         name: rest_name,
@@ -523,7 +534,8 @@ fn object_property_get_expr(
             let (key_id, key_name) = fresh_destruct_local(ctx, "destruct_key", Type::Any);
             computed_key_temps.push(key_id);
             Ok((
-                vec![Stmt::Let { lexical: false,
+                vec![Stmt::Let {
+                    lexical: false,
                     byte_offset: key.span().lo.0,
                     id: key_id,
                     name: key_name,
@@ -585,7 +597,8 @@ fn prepare_assignment_target(
                 let mut prepare = Vec::new();
                 let (object_id, object_name) =
                     fresh_destruct_local(ctx, "destruct_target", Type::Any);
-                prepare.push(Stmt::Let { lexical: false,
+                prepare.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: pat.span().lo.0,
                     id: object_id,
                     name: object_name,
@@ -605,7 +618,8 @@ fn prepare_assignment_target(
                     ast::MemberProp::Computed(computed) => {
                         let (key_id, key_name) =
                             fresh_destruct_local(ctx, "destruct_target_key", Type::Any);
-                        prepare.push(Stmt::Let { lexical: false,
+                        prepare.push(Stmt::Let {
+                            lexical: false,
                             byte_offset: pat.span().lo.0,
                             id: key_id,
                             name: key_name,

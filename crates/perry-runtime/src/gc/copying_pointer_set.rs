@@ -30,6 +30,10 @@ pub(crate) struct CopyingPointer {
 }
 
 pub(crate) struct CopyingPointerSet {
+    /// R-HEAP-CONTEXT: the identity of the heap's owner (the mutator thread
+    /// that runs the minor), captured once. Classification compares region
+    /// ownership with it instead of with the classifying thread.
+    pub(super) owner: usize,
     pub(super) malloc_registry_available: Cell<bool>,
     pub(super) malloc_registry_empty_at_start: bool,
     pub(super) malloc_validation_lookups: Cell<usize>,
@@ -56,6 +60,7 @@ impl CopyingPointerSet {
         });
         let malloc_registry_rebuild_count_start = MALLOC_REGISTRY_REBUILD_COUNT.with(|c| c.get());
         Self {
+            owner: crate::tls_hot::thread_identity(),
             malloc_registry_available: Cell::new(malloc_registry_available),
             malloc_registry_empty_at_start,
             malloc_validation_lookups: Cell::new(0),
@@ -118,7 +123,7 @@ impl CopyingPointerSet {
         // two `classify_heap_space` calls for addresses 8 bytes apart, on
         // EVERY visited slot.
         let Some((space, range_base, object_starts, large_storage)) =
-            crate::arena::classify_heap_storage_in_range(addr)
+            crate::arena::classify_heap_storage_in_range_by(addr, self.owner)
         else {
             return None;
         };

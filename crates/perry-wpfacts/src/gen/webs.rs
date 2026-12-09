@@ -1332,7 +1332,10 @@ impl Builder {
                 let mut prev: Option<Blk> = None;
                 let mut has_default = false;
                 for (c, te) in cases.iter().zip(test_end) {
-                    let mut preds: Vec<Blk> = prev.into_iter().filter(|_| !sabotage("fallthrough")).collect();
+                    let mut preds: Vec<Blk> = prev
+                        .into_iter()
+                        .filter(|_| !sabotage("fallthrough"))
+                        .collect();
                     match te {
                         Some(t) => preds.push(t),
                         None => {
@@ -1898,7 +1901,10 @@ fn lexical_locals(body: &[Stmt]) -> FxHashSet<Local> {
     for s in body {
         walk(s, &mut m);
     }
-    m.into_iter().filter(|&(_, l)| l).map(|(id, _)| id).collect()
+    m.into_iter()
+        .filter(|&(_, l)| l)
+        .map(|(id, _)| id)
+        .collect()
 }
 
 impl<'a> super::Gen<'a> {
@@ -2010,7 +2016,11 @@ impl<'a> super::Gen<'a> {
             (false, Role::Use) => tot.use_miss += 1,
         }
         if !found && c.print_miss {
-            let fname = self.m.funcs.get(self.m.cur_fn as usize).map(|f| f.name.clone());
+            let fname = self
+                .m
+                .funcs
+                .get(self.m.cur_fn as usize)
+                .map(|f| f.name.clone());
             let bt = std::backtrace::Backtrace::force_capture().to_string();
             let frames: Vec<&str> = bt
                 .lines()
@@ -2055,7 +2065,9 @@ impl<'a> super::Gen<'a> {
             return None;
         }
         let ws = f.split.get(&id)?.clone();
-        if self.view.is_some_and(|v| v.foreign_locals.contains_key(&id))
+        if self
+            .view
+            .is_some_and(|v| v.foreign_locals.contains_key(&id))
             || self.for_in_key_param(mi, id).is_some()
         {
             return None;
@@ -2149,7 +2161,12 @@ impl<'a> super::Gen<'a> {
     /// temporary): as `local_def`, but a local no web splits gets its own
     /// node, not a unit's written-binding node (`Gen::local_write`, which
     /// assignments take): the declaration initializes the binding itself.
-    pub(crate) fn local_decl_def(&mut self, mi: u32, site: Site, id: u32) -> Vec<crate::model::NodeId> {
+    pub(crate) fn local_decl_def(
+        &mut self,
+        mi: u32,
+        site: Site,
+        id: u32,
+    ) -> Vec<crate::model::NodeId> {
         match self.local_def_to(mi, site, id) {
             DefTo::Local => vec![self.local(mi, id)],
             _ => self.local_def(mi, site, id),
@@ -2251,8 +2268,11 @@ impl<'a> super::Gen<'a> {
     /// `PERRY_FACTS_REPORT=1` or `PERRY_FACTS_WEBS_REPORT=1`.
     pub(crate) fn webs_report(&self) {
         let Some(c) = self.webs.as_ref() else { return };
-        let on = |k: &str| std::env::var(k).is_ok_and(|v| v == "1");
-        if c.split && !on("PERRY_FACTS_REPORT") && !on("PERRY_FACTS_WEBS_REPORT") {
+        let on = |v: Result<String, std::env::VarError>| v.is_ok_and(|v| v == "1");
+        if c.split
+            && !on(std::env::var("PERRY_FACTS_REPORT"))
+            && !on(std::env::var("PERRY_FACTS_WEBS_REPORT"))
+        {
             return;
         }
         let mut all = Tot::default();

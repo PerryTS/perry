@@ -66,6 +66,7 @@ pub(super) fn try_sequence_member_callee(
             type_args,
             byte_offset,
             byte_end,
+            callee_text,
         } => {
             return Ok(Some(Expr::Call {
                 callee: Box::new(comma_callee(prefix_lowered, *callee)),
@@ -73,6 +74,7 @@ pub(super) fn try_sequence_member_callee(
                 type_args,
                 byte_offset,
                 byte_end,
+                callee_text,
             }))
         }
         Expr::CallSpread {
@@ -81,6 +83,7 @@ pub(super) fn try_sequence_member_callee(
             type_args,
             byte_offset,
             byte_end,
+            callee_text,
         } => {
             return Ok(Some(Expr::CallSpread {
                 callee: Box::new(comma_callee(prefix_lowered, *callee)),
@@ -88,6 +91,7 @@ pub(super) fn try_sequence_member_callee(
                 type_args,
                 byte_offset,
                 byte_end,
+                callee_text,
             }))
         }
         native => native,

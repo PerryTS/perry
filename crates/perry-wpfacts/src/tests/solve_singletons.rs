@@ -23,7 +23,11 @@ console.log(t);
 "#,
     );
     assert!(!pf.stats.aborted, "the solve finishes: {:?}", pf.stats);
-    assert!(!pf.stats.widened, "the precise solve finishes: {:?}", pf.stats);
+    assert!(
+        !pf.stats.widened,
+        "the precise solve finishes: {:?}",
+        pf.stats
+    );
 }
 
 /// B: a runtime touch (`Protocol::Any`: a builtin method's argument, a
@@ -97,7 +101,10 @@ fn one_stack_hook_per_program() {
     };
     let (c1, c4) = (calls(1), calls(4));
     eprintln!("SH4C {c1:?} {c4:?}");
-    assert_eq!(c1.0, c4.0, "solver calls: {c1:?} for 1 receiver, {c4:?} for 4");
+    assert_eq!(
+        c1.0, c4.0,
+        "solver calls: {c1:?} for 1 receiver, {c4:?} for 4"
+    );
 }
 
 /// C: a hook whose result is captured and read again. One hook node: the
@@ -114,7 +121,10 @@ for (let i = 0; i < 3; i++) { Error.captureStackTrace(x); x = x.stack; }
 console.log(x);
 "#,
     );
-    eprintln!("SH4L {:?} {} {}", pf.stats.widened, pf.stats.nodes, pf.stats.work);
+    eprintln!(
+        "SH4L {:?} {} {}",
+        pf.stats.widened, pf.stats.nodes, pf.stats.work
+    );
     assert!(!pf.stats.aborted, "the solve finishes: {:?}", pf.stats);
 }
 
@@ -126,8 +136,7 @@ console.log(x);
 fn one_proto_filter_per_given_node() {
     let pre = "class P {}\nconst p: any = process.argv.length > 9 ? null : P.prototype;";
     let cost = |n| {
-        nodes(&receivers(n, pre, "Object.setPrototypeOf(o, p);"))
-            - nodes(&receivers(n, pre, ""))
+        nodes(&receivers(n, pre, "Object.setPrototypeOf(o, p);")) - nodes(&receivers(n, pre, ""))
     };
     let (c1, c4) = (cost(1), cost(4));
     eprintln!("SH4D {c1} {c4}");

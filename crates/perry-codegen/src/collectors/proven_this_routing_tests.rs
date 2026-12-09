@@ -227,6 +227,7 @@ fn call(recv: Expr, method: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -417,7 +418,8 @@ fn ptr_shape_local_module() -> Module {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "total".to_string(),
@@ -425,7 +427,8 @@ fn ptr_shape_local_module() -> Module {
                 mutable: true,
                 init: Some(Expr::Number(0.0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "p".to_string(),
@@ -491,7 +494,8 @@ fn array_registry_class() -> Class {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 111,
                 name: "sum".to_string(),
@@ -500,7 +504,8 @@ fn array_registry_class() -> Class {
                 init: Some(Expr::Number(0.0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 112,
                     name: "i".to_string(),
@@ -563,7 +568,8 @@ fn ptr_array_cache_module() -> Module {
             Vec::new(),
             Type::Number,
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 121,
                     name: "result".to_string(),
@@ -571,7 +577,8 @@ fn ptr_array_cache_module() -> Module {
                     mutable: true,
                     init: Some(Expr::Number(0.0)),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 122,
                     name: "registry".to_string(),
@@ -1862,7 +1869,8 @@ fn unproven_method_site_join<'a>(
     {
         return None;
     }
-    bs.iter().find(|(label, _)| label.starts_with("msite.merge"))
+    bs.iter()
+        .find(|(label, _)| label.starts_with("msite.merge"))
 }
 
 fn polymorphic_array_site_module() -> Module {
@@ -2084,6 +2092,7 @@ fn class_array_subclass_callback_keeps_its_public_body() {
             args: Vec::new(),
             byte_offset: 0,
             type_args: Vec::new(),
+            callee_text: None,
         }),
     );
     let ir = emit_static(&m, false);

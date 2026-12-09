@@ -297,7 +297,8 @@ fn lower_declarator(
             // a WithSet for the assignment.
             if is_var_decl && init.is_some() {
                 if let Some(env_id) = ctx.active_with_envs_for_ident(&name).into_iter().next() {
-                    result.push(Stmt::Let { lexical: false,
+                    result.push(Stmt::Let {
+                        lexical: false,
                         byte_offset: decl.span.lo.0,
                         id,
                         name: name.clone(),
@@ -335,7 +336,8 @@ fn lower_declarator(
                     ..
                 }) if matches!(value.as_ref(), Expr::New { .. } | Expr::Object(_)) => {
                     let tmp_id = ctx.define_local("__nx_member_init".to_string(), Type::Any);
-                    result.push(Stmt::Let { lexical: false,
+                    result.push(Stmt::Let {
+                        lexical: false,
                         byte_offset: decl.span.lo.0,
                         id: tmp_id,
                         name: "__nx_member_init".to_string(),
@@ -353,7 +355,8 @@ fn lower_declarator(
                         byte_offset: 0,
                         byte_end: 0,
                     }));
-                    result.push(Stmt::Let { lexical: false,
+                    result.push(Stmt::Let {
+                        lexical: false,
                         byte_offset: decl.span.lo.0,
                         id,
                         name,
@@ -415,7 +418,8 @@ fn lower_declarator(
                     _ => {}
                 }
             }
-            result.push(Stmt::Let { lexical: false,
+            result.push(Stmt::Let {
+                lexical: false,
                 byte_offset: decl.span.lo.0,
                 id,
                 name,
@@ -568,7 +572,8 @@ fn lower_declarator(
             if !mutable {
                 ctx.mark_local_immutable(id);
             }
-            result.push(Stmt::Let { lexical: false,
+            result.push(Stmt::Let {
+                lexical: false,
                 byte_offset: decl.span.lo.0,
                 id,
                 name,

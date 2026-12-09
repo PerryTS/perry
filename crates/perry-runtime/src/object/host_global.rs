@@ -2,20 +2,22 @@
 mod binding_read;
 mod call;
 pub use binding_read::js_global_binding_probe;
-pub(crate) use call::{call_enters_provider, call_function, initialize_native_binding, try_call_function};
-#[cfg(test)]
-#[path = "host_global_hostcall_tests.rs"]
-mod hostcall_tests;
+pub(crate) use call::{
+    call_enters_provider, call_function, initialize_native_binding, try_call_function,
+};
 #[cfg(test)]
 #[path = "host_global_binding_tests.rs"]
 mod binding_tests;
+#[cfg(test)]
+#[path = "host_global_hostcall_tests.rs"]
+mod hostcall_tests;
 
 use super::host_objects::HostObjectResult;
 use crate::gc::RuntimeHandleScope;
 type Provider = extern "C" fn() -> HostObjectResult;
 type Invocation = extern "C" fn(u64, u64, *const u64, u32) -> HostObjectResult;
 type CodeGeneration = extern "C" fn(u32, u64) -> HostObjectResult;
-thread_local! {
+crate::perry_thread_local! {
     static GLOBAL: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
     static GLOBAL_OBJECT: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
     static INVOCATION: std::cell::Cell<Option<Invocation>> = const { std::cell::Cell::new(None) };

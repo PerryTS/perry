@@ -184,6 +184,7 @@ fn call(recv: Expr, method: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -233,7 +234,8 @@ fn hash_chain_lowers_to_frame_state_calls() {
 #[test]
 fn block_local_hmac_lowers_to_frame_state_calls() {
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "h".to_string(),

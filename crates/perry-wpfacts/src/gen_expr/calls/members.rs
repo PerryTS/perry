@@ -78,7 +78,8 @@ impl<'a> Gen<'a> {
     /// declaration.
     pub(crate) fn native_getter_callee(&mut self, module: &str, method: &str) -> Option<Tok> {
         let class = perry_hir::folded_call::native_getter_fold(module, method)?;
-        let e = crate::builtins::declared_proto_getter(&format!("{class}.prototype.{method}.<get>"))?;
+        let e =
+            crate::builtins::declared_proto_getter(&format!("{class}.prototype.{method}.<get>"))?;
         Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
             identity: e.name,
             holder: None,

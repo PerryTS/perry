@@ -52,6 +52,7 @@ pub(crate) fn lower_member_tail(
                     args: vec![],
                     type_args: vec![],
                     byte_offset: crate::lower::member_token(member),
+                    callee_text: None,
                 });
             }
         }
@@ -994,6 +995,7 @@ pub(crate) fn lower_member_tail(
                     args: vec![*index],
                     type_args: Vec::new(),
                     byte_offset: crate::lower::member_token(member),
+                    callee_text: None,
                 });
             }
             Ok(Expr::IndexGet {

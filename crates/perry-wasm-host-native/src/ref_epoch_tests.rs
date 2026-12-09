@@ -162,8 +162,16 @@ impl Fixture {
         let ok = unsafe {
             entry(
                 function,
-                if kinds.is_empty() { [0u8].as_ptr() } else { kinds.as_ptr() },
-                if bits.is_empty() { [0u64].as_ptr() } else { bits.as_ptr() },
+                if kinds.is_empty() {
+                    [0u8].as_ptr()
+                } else {
+                    kinds.as_ptr()
+                },
+                if bits.is_empty() {
+                    [0u64].as_ptr()
+                } else {
+                    bits.as_ptr()
+                },
                 args.len(),
                 out_kinds.as_mut_ptr(),
                 out_bits.as_mut_ptr(),
@@ -260,7 +268,11 @@ fn owned_calls_do_not_walk_the_store_graph() {
         for value in 0..200u64 {
             fixture.call("numeric", &[(WASM_VAL_KIND_I32, value)], true);
         }
-        assert_eq!(visits(), walked, "owned call walked the graph ({functions})");
+        assert_eq!(
+            visits(),
+            walked,
+            "owned call walked the graph ({functions})"
+        );
         assert_eq!(BEGIN_WORDS.with(Cell::get), words);
         // The snapshotting entry walks the whole instance graph per call: the
         // cost the owned entry removes, and proof that the counter is live.
@@ -311,7 +323,10 @@ fn snapshot_words_are_unique() {
     })
     .unwrap()
     .unwrap();
-    let objects = words.iter().filter(|w| w.kind == 1 && w.bits == JS_OBJECT).count();
+    let objects = words
+        .iter()
+        .filter(|w| w.kind == 1 && w.bits == JS_OBJECT)
+        .count();
     assert_eq!(objects, 1, "one externref held twice must be one root word");
     assert!(words.iter().any(|w| w.kind == 2 && w.bits == 0x1000));
     perry_wasm_host_extern_drop(function);

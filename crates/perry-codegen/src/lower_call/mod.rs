@@ -49,8 +49,8 @@ mod closure_call_arity_tests;
 mod console_promise;
 pub(crate) mod field_read_call;
 pub(crate) use console_promise::{
-    emit_method_args_buffer, emit_native_method_str_dispatch, lower_split_method_call,
-    try_lower_optional_method_call,
+    call_naming_callee, emit_method_args_buffer, emit_native_method_str_dispatch,
+    lower_split_method_call, try_lower_optional_method_call,
 };
 /// Rooting and evaluation-order coverage for the `console.*` arms slice 6
 /// repaired (#7649) — see the module header for why these assert on IR.

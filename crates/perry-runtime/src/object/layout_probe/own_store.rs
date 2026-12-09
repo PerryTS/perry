@@ -7,6 +7,10 @@ use super::*;
 mod unborn;
 pub(super) use unborn::Past;
 
+#[cfg(test)]
+#[path = "class_store_tests.rs"]
+mod class_store_tests;
+
 /// The own-key store [`bag_own`]'s one tail reads, once the
 /// receiver kind named it: an array's named bag, or a function's store as
 /// `closure::props::own_store_in` hands it over (also to [`exotic_get`]).
@@ -441,6 +445,22 @@ pub(super) unsafe fn own_family_closure(
     if !crate::closure::shape::is_own_family_word((*obj).parent_class_id) {
         return None;
     }
+    own_family_closure_on_word(obj)
+}
+
+/// [`own_family_closure`] for `obj` whose word the caller found to be an
+/// own family word ([`crate::closure::shape::is_own_family_word`]).
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor, on an own family
+/// word.
+#[inline(always)]
+unsafe fn own_family_closure_on_word(
+    obj: *const ObjectHeader,
+) -> Option<*const crate::closure::ClosureHeader> {
+    debug_assert!(crate::closure::shape::is_own_family_word(
+        (*obj).parent_class_id
+    ));
     let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
     if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
         || (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
@@ -639,9 +659,9 @@ unsafe fn async_or_generator_store_body(c: *const crate::closure::ClosureHeader)
 }
 
 /// Can `obj`, a receiver with no ordinary record off a family word, be a
-/// store closure ([`described_store_closure`], [`builtin_store_closure`])?
-/// A closure with a body that is no class: the presence walk's only test
-/// before its out-of-line arm, so a class declines at once.
+/// store closure ([`described_store_closure`], [`builtin_store_closure`],
+/// [`class_store_closure`])? A closure with a body: the presence walk's only
+/// test before its out-of-line arm.
 ///
 /// # Safety
 /// `obj` is a live heap payload above the handle floor.
@@ -651,8 +671,9 @@ pub(super) unsafe fn maybe_store_closure(obj: *const ObjectHeader) -> bool {
     if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE {
         return false;
     }
-    let info = (*(obj as *const crate::closure::ClosureHeader)).info;
-    !info.is_null() && !crate::closure::shape::is_class_info(info)
+    !(*(obj as *const crate::closure::ClosureHeader))
+        .info
+        .is_null()
 }
 
 /// `obj` as a compiled body's function object on a described Function shape
@@ -726,10 +747,7 @@ pub(super) unsafe fn store_has_own(
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
     if (*key).byte_len != 9
-        || std::slice::from_raw_parts(
-            (key as *const u8).add(std::mem::size_of::<crate::StringHeader>()),
-            9,
-        ) != b"prototype"
+        || std::slice::from_raw_parts(crate::string::string_data(key), 9) != b"prototype"
     {
         return Ok(false);
     }
@@ -838,6 +856,133 @@ pub(super) unsafe fn builtin_next(
     }
 }
 
+/// `c`, a class function object (its info is the class constructor info),
+/// as the receiver of the class store presence arm: a compiled class whose
+/// mint finished. Its sticky class word says "ask the object", and the
+/// object's own string keys are its store's (ECMA-262 15.7.14
+/// ClassDefinitionEvaluation, 10.2.5 MakeConstructor): the mint
+/// (`class_value_mint`) puts `length`, `name`, `prototype` and every
+/// ClassBody static method and accessor in the store, a static field is a
+/// store define, `defineProperty` a store edit and `delete` removes the
+/// store key. A runtime-native class id (its statics may live in the native
+/// tables) and a class during its mint (its parent link not resolved yet)
+/// are left to the complete operation.
+///
+/// # Safety
+/// `c` is a live closure cell whose info is the class constructor info.
+#[inline(always)]
+pub(super) unsafe fn class_store_closure(
+    c: *const crate::closure::ClosureHeader,
+) -> Option<*const crate::closure::ClosureHeader> {
+    // Born old and pinned (`class_value_mint`): a class function object
+    // never moves, so its cell is never a forwarding stub.
+    debug_assert!(
+        (*crate::gc::header_from_trusted_user_ptr(c.cast())).gc_flags
+            & crate::gc::GC_FLAG_FORWARDED
+            == 0
+    );
+    let id = crate::object::class_value::class_closure_id_unchecked(c)?;
+    if id.wrapping_sub(1) >= crate::object::class_value::FIRST_RUNTIME_CLASS_ID - 1
+        || class_parent_bits(c) == crate::value::TAG_UNDEFINED
+        || crate::closure::props::own_store_in(c as usize).0.is_null()
+    {
+        return None;
+    }
+    Some(c)
+}
+
+/// Class function object `c`'s [[Prototype]]: its parent capture
+/// (`class_value::constructor_parent_bits`, set at mint and by
+/// `Object.setPrototypeOf`), `undefined` only while its mint runs.
+#[inline(always)]
+unsafe fn class_parent_bits(c: *const crate::closure::ClosureHeader) -> u64 {
+    *crate::closure::closure_capture_slots_mut(c as *mut crate::closure::ClosureHeader)
+        .add(crate::codegen_abi::CLASS_CONSTRUCTOR_PARENT_CAPTURE)
+}
+
+/// The class store presence arm for class function object `c`
+/// ([`class_store_closure`]): `Ok(true)` string key `key_bits` is a data
+/// entry of its store, `Ok(false)` its store lists no such key, `Err(())` the
+/// store cannot say: a symbol key (a static symbol member lives in the class
+/// symbol tables), a private entry, an overflow, no record, or a missing
+/// `length` (a class whose length was never registered) or `prototype` (a
+/// class whose prototype object was not born at its mint), which the
+/// complete operation answers.
+///
+/// The shadow bit is the one test for a removed key: `delete` (its one
+/// funnel, `closure::props::bag_remove_bytes`) of a present store key
+/// establishes the store's overflow (`overflow::delete_untabled`), which
+/// sets the bit for the store's life, and the key's fixed slot becomes the
+/// hole there. An unshadowed class store is grown by key adds only (no
+/// birth placeholders: it is no family object), so every key its record
+/// lists holds a value.
+///
+/// # Safety
+/// `c` is a class store closure ([`class_store_closure`]).
+#[inline(always)]
+pub(super) unsafe fn class_has_own(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Result<bool, ()> {
+    use crate::object::runtime_layouts::atom_hash as h;
+    if key_bits & TAG_MASK != STRING_TAG {
+        return Err(());
+    }
+    let bag = crate::closure::props::own_store_in(c as usize).0;
+    let word = (*bag).parent_class_id;
+    if word & crate::object::overflow::SHADOW_BIT != 0 {
+        return Err(());
+    }
+    let r = record_of(dir, LayoutWord(word));
+    if r.is_null() {
+        return Err(());
+    }
+    match own_position(r, key_bits, hash) {
+        Ok(pos) => {
+            let keys = (*r).keys as usize as *const crate::array::ArrayHeader;
+            let entry = crate::object::key_attrs::keys_entry(keys, pos);
+            debug_assert!(value_at(bag, r, pos).to_bits() != TAG_HOLE);
+            return if entry & crate::object::key_attrs::ENTRY_PRIVATE != 0 {
+                Err(())
+            } else {
+                Ok(true)
+            };
+        }
+        Err(true) => {}
+        Err(false) => return Err(()),
+    }
+    if hash == h(b"length") || hash == h(b"prototype") {
+        return Err(());
+    }
+    Ok(false)
+}
+
+/// Where the walk continues past class function object `c`
+/// ([`class_store_closure`]): its [[Prototype]], the parent capture's
+/// object (a parent class, a built-in constructor, `%Function.prototype%`,
+/// any object `Object.setPrototypeOf` gave it); `null` ends the chain; a
+/// word that names no heap object leaves it to the complete operation.
+///
+/// # Safety
+/// `c` is a class store closure.
+#[inline(always)]
+pub(super) unsafe fn class_next(c: *const crate::closure::ClosureHeader) -> Option<unborn::Past> {
+    let bits = class_parent_bits(c);
+    if bits == crate::value::TAG_NULL {
+        return Some(unborn::Past::End);
+    }
+    if bits & TAG_MASK != POINTER_TAG
+        || ((bits & POINTER_MASK) as usize) < perry_abi::RECEIVER_HANDLE_FLOOR
+    {
+        return None;
+    }
+    Some(unborn::Past::At(
+        (bits & POINTER_MASK) as *const ObjectHeader,
+    ))
+}
+
 /// The family record of function layout word `word` (the rows below
 /// `flat_base`, as `ShapeSlab::receiver_row_record_banded`), or null.
 #[inline(always)]
@@ -884,6 +1029,142 @@ unsafe fn family_own(
         // non-constructing family; a hash collision with `length`/`name`).
         Err(true) => None,
         Err(false) => function_own_intrinsic(c, key_bits, hash),
+    }
+}
+
+/// [`computed::own_slot_holds`]'s [`computed::OwnSlot::NoRecord`] answered
+/// for `obj`, whose word names no ordinary record and is an own family word:
+/// a function object whose family record is its whole own shape
+/// ([`own_family_closure`]) holds exactly the record's keys (`length`,
+/// `name`, a constructing family's `prototype`, made or not), so a resolved
+/// key `key` (an atom or symbol, hash `hash`) the list holds is present and
+/// any other is absent ([`list_position`], the record's index). A GC leaf:
+/// the record's probe word read as it is (never derived); a record not yet
+/// derived, declined, checked or unkeyed is
+/// [`computed::Presence::Unknown`], as is any other receiver on the word.
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor, on an own family
+/// word; `dir` is this agent's shape directory or the empty one.
+#[inline(always)]
+pub(super) unsafe fn family_own_presence(
+    dir: *const u8,
+    obj: *const ObjectHeader,
+    key: u64,
+    hash: u64,
+) -> super::computed::Presence {
+    use super::computed::Presence;
+    let Some(c) = own_family_closure_on_word(obj) else {
+        return Presence::Unknown;
+    };
+    let r = family_record_of(dir, (*c).shape_id);
+    if r.is_null() {
+        return Presence::Unknown;
+    }
+    let probe = (*r).probe;
+    if probe & (PROBE_READY | PROBE_ATOMS | PROBE_DECLINE | PROBE_CHECKED)
+        != PROBE_READY | PROBE_ATOMS
+        || (*r).logical_key_count == 0
+    {
+        return Presence::Unknown;
+    }
+    match list_position(r, probe, key, hash) {
+        Ok(_) => Presence::Present,
+        Err(true) => Presence::Absent,
+        Err(false) => Presence::Unknown,
+    }
+}
+
+/// The named read of key `key_bits` (hash `hash`) of bagless compiled-body
+/// closure `c` (not forwarded): [`family_get`] out of line, one tail call
+/// from the frame-free front (`bag_first_get`), so no other receiver
+/// carries its frame. Its word is the authority: a bagless compiled body
+/// sits on a compiled family row (its record) or, linked off it, on a
+/// described word outside the family rows (no record: past the bag); the
+/// dictionary row always has a bag, and bound and class cells carry no
+/// compiled body. `prototype` is its slot (the hole: not
+/// made yet, the site's slow operation makes it); `length` and `name` read
+/// their info out of line ([`family_info_get`]); a key the record does not
+/// list continues at the record's [[Prototype]] ([`family_chain_get`]); a
+/// record not derived yet, declined or unkeyed leaves the read to the exotic continuation
+/// (`array_named_get_past_bag`), as before. Each answer passes the verify
+/// hook.
+///
+/// # Safety
+/// `c` is a live, bagless compiled-body closure cell, not forwarded;
+/// `dir` is this agent's shape directory.
+#[inline(never)]
+pub(super) unsafe fn family_leaf_get<const ABSENT: bool>(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    let r = family_record_of(dir, (*c).shape_id);
+    // The record's probe word as it is (never derived here): a record not
+    // named, not derived yet, declined or unkeyed leaves the read to the
+    // continuation.
+    if r.is_null() {
+        return super::array_named_get_past_bag::<ABSENT>(dir, c.cast(), key_bits, hash);
+    }
+    let probe = (*r).probe;
+    if probe & (PROBE_READY | PROBE_ATOMS | PROBE_DECLINE) != PROBE_READY | PROBE_ATOMS
+        || (*r).logical_key_count == 0
+    {
+        return super::array_named_get_past_bag::<ABSENT>(dir, c.cast(), key_bits, hash);
+    }
+    match list_position(r, probe, key_bits, hash) {
+        Ok((crate::closure::shape::FAMILY_PROTOTYPE_POS, _)) => {
+            let v = crate::closure::props::prototype_slot_value(c as usize).unwrap_or_else(hole);
+            if ABSENT {
+                verify::answer(c as usize, key_bits, v)
+            } else {
+                v
+            }
+        }
+        Ok((pos, _)) => family_info_get::<ABSENT>(c, key_bits, pos),
+        Err(true) => family_chain_get::<ABSENT>(dir, r, c, key_bits, hash),
+        Err(false) => super::array_named_get_past_bag::<ABSENT>(dir, c.cast(), key_bits, hash),
+    }
+}
+
+/// [`family_leaf_get`]'s `length` or `name` (position `pos`): the info's
+/// value ([`compiled_family_value`]).
+#[cold]
+#[inline(never)]
+unsafe fn family_info_get<const ABSENT: bool>(
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    pos: u32,
+) -> f64 {
+    let v = compiled_family_value(c, pos);
+    if ABSENT {
+        verify::answer(c as usize, key_bits, v)
+    } else {
+        v
+    }
+}
+
+/// [`family_leaf_get`] for a key family record `r` does not list: the read
+/// continues at the record's [[Prototype]], born ([`exotic_chain`]) or not
+/// yet ([`unborn::read`]), as [`family_get`]'s.
+#[cold]
+#[inline(never)]
+unsafe fn family_chain_get<const ABSENT: bool>(
+    dir: *const u8,
+    r: *mut ShapeRecord,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    let v = match intrinsic_prototype(dir, (*r).proto_id) {
+        Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
+        None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
+    };
+    if ABSENT {
+        verify::answer(c as usize, key_bits, v)
+    } else {
+        v
     }
 }
 
@@ -962,10 +1243,7 @@ unsafe fn function_own_intrinsic_keyed(
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
     if (*key).byte_len as usize != text.len()
-        || std::slice::from_raw_parts(
-            (key as *const u8).add(std::mem::size_of::<crate::StringHeader>()),
-            text.len(),
-        ) != text
+        || std::slice::from_raw_parts(crate::string::string_data(key), text.len()) != text
     {
         return None;
     }

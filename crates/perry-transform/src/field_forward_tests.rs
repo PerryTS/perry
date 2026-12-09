@@ -71,7 +71,8 @@ fn boxed() -> Class {
 }
 
 fn bind(id: u32, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -83,7 +84,8 @@ fn bind(id: u32, init: Expr) -> Stmt {
 
 /// `let b = new Box()`
 fn owner() -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: B,
         name: "b".into(),
@@ -293,6 +295,7 @@ fn an_open_construction_keeps_everything() {
             type_args: vec![],
             byte_offset: 0,
             byte_end: 0,
+            callee_text: None,
         })],
     ));
     unchanged_in(class, vec![owner(), value(), store(), read()], vec![]);
@@ -316,6 +319,7 @@ fn a_method_call_on_the_field_keeps_everything() {
         type_args: vec![],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     };
     unchanged(vec![owner(), value(), store(), read(), Stmt::Expr(call)]);
 }

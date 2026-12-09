@@ -47,7 +47,8 @@ fn pre_stores(tag: &str, pf: &crate::ProgramFacts) -> Vec<String> {
     let mut out = Vec::new();
     for s in &pf.sites {
         let m = &pf.module_paths[s.module as usize];
-        if s.key == "pre" && s.access.is_store() && (m.ends_with("a.ts") || m.ends_with("main.ts")) {
+        if s.key == "pre" && s.access.is_store() && (m.ends_with("a.ts") || m.ends_with("main.ts"))
+        {
             out.push(format!("{:?}", s.verdict));
         }
     }
@@ -67,21 +68,39 @@ const MEDIA: &str = "export class Media extends Root { get pre() { return this.a
 export class Au extends Media { constructor() { super(); this.pre = 3; this.z = 2; } }\n";
 const KID: &str = "export const seen = [];\nexport class Kid extends Au { get pre() { return 0; } set pre(v) { seen.push(this); } }\n";
 const MAIN_A: &str = "const a = new Au(); a.pre = 5; console.log(a.pre, a.r);\n";
-const MAIN_B: &str = "const a = new Au(); a.pre = 5; const k = new Kid(); console.log(a.pre, k.pre, seen.length);\n";
+const MAIN_B: &str =
+    "const a = new Au(); a.pre = 5; const k = new Kid(); console.log(a.pre, k.pre, seen.length);\n";
 
 #[test]
 fn siteb6_a_own_chain_value_parent_precise() {
-    let one = facts_at("a.ts", &format!("const reg = [];\n{ROOT}{}{MAIN_A}", MEDIA.replace("export ", "")));
+    let one = facts_at(
+        "a.ts",
+        &format!(
+            "const reg = [];\n{ROOT}{}{MAIN_A}",
+            MEDIA.replace("export ", "")
+        ),
+    );
     let mods = vec![
         ("main", format!("import {{ Au }} from './media';\n{MAIN_A}")),
-        ("media", format!("import {{ Root }} from './core';\n{MEDIA}")),
+        (
+            "media",
+            format!("import {{ Root }} from './core';\n{MEDIA}"),
+        ),
         ("core", format!("export const reg = [];\nexport {ROOT}")),
     ];
     let pf = whole(&mods);
     let n = pre_stores("name", &one);
     let v = pre_stores("value", &pf);
-    assert_eq!(v.last(), n.last(), "main's a.pre store: by value equals by name");
-    assert_eq!(v.last().map(String::as_str), Some("AccessorSet"), "a.pre finds Media's setter");
+    assert_eq!(
+        v.last(),
+        n.last(),
+        "main's a.pre store: by value equals by name"
+    );
+    assert_eq!(
+        v.last().map(String::as_str),
+        Some("AccessorSet"),
+        "a.pre finds Media's setter"
+    );
 }
 
 // Kid's parent is the imported Au and Kid overrides `pre`: before the solve
@@ -91,17 +110,36 @@ fn siteb6_a_own_chain_value_parent_precise() {
 fn siteb6_b_value_linked_override_refused() {
     let one = facts_at(
         "a.ts",
-        &format!("const reg = [];\n{ROOT}{}{}{MAIN_B}", MEDIA.replace("export ", ""), KID.replace("export ", "")),
+        &format!(
+            "const reg = [];\n{ROOT}{}{}{MAIN_B}",
+            MEDIA.replace("export ", ""),
+            KID.replace("export ", "")
+        ),
     );
     let mods = vec![
-        ("main", format!("import {{ Au }} from './media';\nimport {{ Kid, seen }} from './kid';\n{MAIN_B}")),
+        (
+            "main",
+            format!(
+                "import {{ Au }} from './media';\nimport {{ Kid, seen }} from './kid';\n{MAIN_B}"
+            ),
+        ),
         ("kid", format!("import {{ Au }} from './media';\n{KID}")),
-        ("media", format!("import {{ Root }} from './core';\n{MEDIA}")),
+        (
+            "media",
+            format!("import {{ Root }} from './core';\n{MEDIA}"),
+        ),
         ("core", format!("export const reg = [];\nexport {ROOT}")),
     ];
     let pf = whole(&mods);
     let n = pre_stores("name", &one);
     let v = pre_stores("value", &pf);
-    assert_eq!(v.last(), n.last(), "main's a.pre store: by value equals by name");
-    assert!(v.last().is_some_and(|l| l.starts_with("No(")), "a.pre stays refused: {v:?}");
+    assert_eq!(
+        v.last(),
+        n.last(),
+        "main's a.pre store: by value equals by name"
+    );
+    assert!(
+        v.last().is_some_and(|l| l.starts_with("No(")),
+        "a.pre stays refused: {v:?}"
+    );
 }

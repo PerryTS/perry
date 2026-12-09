@@ -75,11 +75,11 @@ pub(super) use link_cache::{write_link_cache_manifest, LinkCacheStatus};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;
 pub use platform_cmd::select_linker_command;
 pub(super) use staticlib::staticlib_link_args;
-pub(super) use wrapper_hooks::absent_hook_object;
 #[cfg(test)]
 pub(super) use windows_link::WINDOWS_APP_MANIFEST; // consumed only by windows_link_tests
 #[cfg(test)]
-pub(super) use windows_link::{embed_app_manifest, linker_is_msvc_link_exe}; // windows_link_tests (#6023)
+pub(super) use windows_link::{embed_app_manifest, linker_is_msvc_link_exe};
+pub(super) use wrapper_hooks::absent_hook_object; // windows_link_tests (#6023)
 
 /// Whether the final link takes perry-runtime from the UI library instead of
 /// `libperry_runtime`: Android, watchOS and visionOS link the UI staticlib,
@@ -564,16 +564,21 @@ pub(super) fn extra_link_args_link_a_library() -> bool {
 }
 
 fn links_a_library(args: &[String]) -> bool {
-    args.iter().any(|arg| arg == "-dynamiclib" || arg == "-shared")
+    args.iter()
+        .any(|arg| arg == "-dynamiclib" || arg == "-shared")
 }
 
 #[cfg(test)]
 #[test]
 fn a_dynamiclib_or_shared_link_arg_links_a_library() {
     let args = |s: &str| s.split_whitespace().map(str::to_string).collect::<Vec<_>>();
-    assert!(links_a_library(&args("-dynamiclib -Wl,-install_name,@rpath/A.framework/A")));
+    assert!(links_a_library(&args(
+        "-dynamiclib -Wl,-install_name,@rpath/A.framework/A"
+    )));
     assert!(links_a_library(&args("-shared")));
-    assert!(!links_a_library(&args("-Wl,-why_live,_js_fs_open -Wl,-shared_region")));
+    assert!(!links_a_library(&args(
+        "-Wl,-why_live,_js_fs_open -Wl,-shared_region"
+    )));
     assert!(!links_a_library(&[]));
 }
 

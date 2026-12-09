@@ -295,7 +295,9 @@ fn install_object_prototype_dunder_proto(proto_obj: *mut ObjectHeader) {
     // never as a default data key whose value is the pair.
     // SAFETY: the fresh intrinsic, under the bootstrap's no-move scope.
     if !unsafe { crate::object::key_attrs::object_key_is_accessor(proto_obj, b"__proto__") } {
-        unsafe { crate::object::install_builtin_accessor(proto_obj, "__proto__", get_bits, set_bits) };
+        unsafe {
+            crate::object::install_builtin_accessor(proto_obj, "__proto__", get_bits, set_bits)
+        };
         return;
     }
     unsafe {

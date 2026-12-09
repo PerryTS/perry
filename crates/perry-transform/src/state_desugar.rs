@@ -398,7 +398,8 @@ fn rewrite_init_decls(init: &mut Vec<Stmt>, bindings: &HashMap<LocalId, StateBin
                 ..
             } if bindings.contains_key(&id) => {
                 let binding = &bindings[&id];
-                new_stmts.push(Stmt::Let { lexical: false,
+                new_stmts.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id,
                     name: name.clone(),
@@ -632,7 +633,8 @@ fn try_rewrite_foreach(
     let mut body_stmts: Vec<Stmt> = Vec::with_capacity(4);
 
     // let __fe_host = VStack(0);
-    body_stmts.push(Stmt::Let { lexical: false,
+    body_stmts.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id: host_id,
         name: format!("__fe_host_{}", host_id),
@@ -650,7 +652,8 @@ fn try_rewrite_foreach(
     // let __fe_render = <render>; — hoist into a let so the
     // __foreach_register call site sees the same SSA name as we'd want
     // to capture (avoids re-evaluating the closure construction expr).
-    body_stmts.push(Stmt::Let { lexical: false,
+    body_stmts.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id: render_id,
         name: format!("__fe_render_{}", render_id),
@@ -698,6 +701,7 @@ fn try_rewrite_foreach(
         args: vec![],
         type_args: vec![],
         byte_offset: call_offset,
+        callee_text: None,
     })
 }
 
@@ -835,7 +839,8 @@ fn try_rewrite_navstack(
     let mut body_stmts: Vec<Stmt> = Vec::with_capacity(2 + 3 * routes.len());
 
     // let __nav_host = NavStack();
-    body_stmts.push(Stmt::Let { lexical: false,
+    body_stmts.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id: host_id,
         name: format!("__nav_host_{}", host_id),
@@ -854,7 +859,8 @@ fn try_rewrite_navstack(
     for (route_name, route_body) in routes {
         let route_id = fresh.fresh_local();
         // let __nav_route_N = <body>;
-        body_stmts.push(Stmt::Let { lexical: false,
+        body_stmts.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: route_id,
             name: format!("__nav_route_{}", route_id),
@@ -912,6 +918,7 @@ fn try_rewrite_navstack(
         args: vec![],
         type_args: vec![],
         byte_offset: call_offset,
+        callee_text: None,
     })
 }
 
@@ -1135,7 +1142,8 @@ mod tests {
     use super::*;
 
     fn state_let(id: LocalId, method: &str, initial: Expr) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: format!("cell_{}", id),

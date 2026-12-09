@@ -69,7 +69,10 @@ pub(super) fn global_num_hits(m: &Model, r: &GlobalAnyRead) -> bool {
 /// numeric range, a Number-or-BigInt key).
 pub(super) fn global_num_name(n: &str) -> bool {
     crate::solve::numeric_key(n)
-        || matches!(n, crate::model::ELEM | crate::model::NUM_KEY | crate::model::DIGITS)
+        || matches!(
+            n,
+            crate::model::ELEM | crate::model::NUM_KEY | crate::model::DIGITS
+        )
 }
 
 /// Rule W10-IDX: the global object's field under Number keys (an element
@@ -283,7 +286,14 @@ pub fn global_any_navigator(m: &mut Model) {
     let r = m.node_l("global-any-Navigator");
     let p = m.node_l("global-any-Navigator.prototype");
     let key = Key::Named(m.atom("prototype"));
-    m.cons(r, Cons::Load { key, dst: p, region: m.thrown });
+    m.cons(
+        r,
+        Cons::Load {
+            key,
+            dst: p,
+            region: m.thrown,
+        },
+    );
     m.given_prototype(nav, p);
     global_any_read(m, "Navigator", r);
 }
@@ -361,12 +371,17 @@ pub(super) fn iterator_proto_name(n: &str) -> bool {
 /// The realm declaration of primitive prototype `native` (`String`,
 /// `Number`, `Boolean`, `Symbol`, `BigInt`: its constructor's name) under
 /// rule WRAP-PROTO (`PERRY_FACTS_WRAPPROTO=0`: off).
-pub(super) fn prim_proto_entry(native: &str) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+pub(super) fn prim_proto_entry(
+    native: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*ON.get_or_init(|| std::env::var("PERRY_FACTS_WRAPPROTO").as_deref() != Ok("0")) {
         return None;
     }
-    if !matches!(native, "String" | "Number" | "Boolean" | "Symbol" | "BigInt") {
+    if !matches!(
+        native,
+        "String" | "Number" | "Boolean" | "Symbol" | "BigInt"
+    ) {
         return None;
     }
     members::realm_entry(&format!("{native}.prototype"))
@@ -396,7 +411,11 @@ pub(in super::super) fn native_method(
     let mut declared_ran = false;
     if let Some(proto) = merged_realm_proto(native) {
         if let Some(identity) = proto.own.iter().find_map(|prop| match prop.value {
-            perry_hir::realm_manifest::RealmOwnValue::Reference(id) if !prop.symbol && prop.key == name => Some(id),
+            perry_hir::realm_manifest::RealmOwnValue::Reference(id)
+                if !prop.symbol && prop.key == name =>
+            {
+                Some(id)
+            }
             _ => None,
         }) {
             // A realm-born emitter (EE-BORN, `ee_born_member`) runs C5 below
@@ -404,7 +423,10 @@ pub(in super::super) fn native_method(
             if super::effects::declared_receiver_method(identity).is_some()
                 && super::ee_born_member(m, identity, origin).is_none()
             {
-                let function = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                let function = m.tok(TokKind::BuiltinFn(Native::Member {
+                    identity,
+                    holder: None,
+                }));
                 declared_ran = m.declared_proto_call(call, function, identity, Some(origin));
             }
         }
@@ -418,7 +440,15 @@ pub(in super::super) fn native_method(
     // receiver and member keeps EE-ADD.
     let events_map = !(declared_ran && ee_declared_on());
     if native == "EventEmitter"
-        && event_emitter_method(m, origin, ThisArg::Tok(origin), event_may_be_error, events_map, name, call)
+        && event_emitter_method(
+            m,
+            origin,
+            ThisArg::Tok(origin),
+            event_may_be_error,
+            events_map,
+            name,
+            call,
+        )
     {
         return;
     }
@@ -451,7 +481,11 @@ pub(in super::super) fn native_method(
         (f @ ("Array" | "Function"), n)
             if (f == "Array" || fnproto_on())
                 && members::own(
-                    if f == "Array" { Family::Array } else { Family::Function },
+                    if f == "Array" {
+                        Family::Array
+                    } else {
+                        Family::Function
+                    },
                     n,
                 )
                 .is_none()
@@ -480,7 +514,9 @@ pub(in super::super) fn native_method(
         // builtin's). Parked as for `Array`: a later write replays the call.
         // A `Symbol.for` key is not one: Node's intrinsics own registered
         // Symbols (`nodejs.util.inspect.custom`).
-        (_, n) if psym_on() && n.starts_with(crate::model::SY_PREFIX) && !native_written(m, np, a) => {
+        (_, n)
+            if psym_on() && n.starts_with(crate::model::SY_PREFIX) && !native_written(m, np, a) =>
+        {
             m.native_missing
                 .push((np, a, NativeMiss::Call(origin, call)));
         }
@@ -683,7 +719,12 @@ pub(super) fn event_listeners(m: &mut Model, origin: Tok, call: CallId, register
 /// `event_listeners` for event `event` (`None`: a computed one): the cell
 /// of `origin`'s listeners. A cell made here is wired to `origin`'s own
 /// runtime maps (rule EE-STORE, `ee_wire`).
-pub(super) fn listener_cell(m: &mut Model, origin: Tok, event: Option<Atom>, register: bool) -> NodeId {
+pub(super) fn listener_cell(
+    m: &mut Model,
+    origin: Tok,
+    event: Option<Atom>,
+    register: bool,
+) -> NodeId {
     let all = effects::internal_atom(m, "EventListeners");
     let all = m.field_r(origin, all);
     let unknown = effects::internal_atom(m, "EventListenersComputed");
@@ -835,11 +876,30 @@ pub(super) fn ee_wire_map(m: &mut Model, owner: Tok, map: Tok, key: Option<Atom>
         let ea = m.field_any(arr);
         m.edge(cell, ea);
     }
-    m.cons(f, Cons::EventsPart { part: events_part::FN, dst: cell });
+    m.cons(
+        f,
+        Cons::EventsPart {
+            part: events_part::FN,
+            dst: cell,
+        },
+    );
     let list = m.node_l("ee-stored-list");
-    m.cons(f, Cons::EventsPart { part: events_part::STORED_LIST, dst: list });
+    m.cons(
+        f,
+        Cons::EventsPart {
+            part: events_part::STORED_LIST,
+            dst: list,
+        },
+    );
     let ek = m.elem_key();
-    m.cons(list, Cons::Load { key: ek, dst: cell, region: m.thrown });
+    m.cons(
+        list,
+        Cons::Load {
+            key: ek,
+            dst: cell,
+            region: m.thrown,
+        },
+    );
 }
 
 /// Rule EE-STORE, a program [[Set]] of `src` under `key` on `t`:
@@ -856,11 +916,20 @@ pub(crate) fn ee_store(m: &mut Model, t: Tok, key: Key, src: NodeId, site: SiteI
     if !ee_store_on() || t == TOP || m.is_marker(t) {
         return;
     }
-    let program = m.stores.get(site as usize).is_some_and(|s| s.module != u32::MAX || s.func != u32::MAX);
+    let program = m
+        .stores
+        .get(site as usize)
+        .is_some_and(|s| s.module != u32::MAX || s.func != u32::MAX);
     if let Key::Named(a) = key {
         if program && m.atoms[a as usize] == "_events" {
             let n = m.node_l("ee-rehomed-map");
-            m.cons(src, Cons::EventsPart { part: events_part::OWNED_MAP, dst: n });
+            m.cons(
+                src,
+                Cons::EventsPart {
+                    part: events_part::OWNED_MAP,
+                    dst: n,
+                },
+            );
             let reason = m.reason("EE-STORE: an emitter's runtime map stored as an `_events`");
             m.cons(n, Cons::TopSink { reason });
         }
@@ -875,9 +944,22 @@ pub(crate) fn ee_store(m: &mut Model, t: Tok, key: Key, src: NodeId, site: SiteI
             listener_cell(m, o, event, event.is_none());
             let c = listener_cell(m, o, None, true);
             let ml = m.node_l("ee-stored-mirror");
-            m.cons(src, Cons::EventsPart { part: events_part::MIRROR_LIST, dst: ml });
+            m.cons(
+                src,
+                Cons::EventsPart {
+                    part: events_part::MIRROR_LIST,
+                    dst: ml,
+                },
+            );
             let ek = m.elem_key();
-            m.cons(ml, Cons::Load { key: ek, dst: c, region: m.thrown });
+            m.cons(
+                ml,
+                Cons::Load {
+                    key: ek,
+                    dst: c,
+                    region: m.thrown,
+                },
+            );
         }
         return;
     }
@@ -887,7 +969,9 @@ pub(crate) fn ee_store(m: &mut Model, t: Tok, key: Key, src: NodeId, site: SiteI
     }
     let index = match key {
         Key::Any(_) => true,
-        Key::Named(a) => Key::Named(a) == m.elem_key() || m.atoms[a as usize].parse::<u32>().is_ok(),
+        Key::Named(a) => {
+            Key::Named(a) == m.elem_key() || m.atoms[a as usize].parse::<u32>().is_ok()
+        }
     };
     if index {
         for o in owners {
@@ -953,7 +1037,13 @@ pub(crate) fn event_emitter_method(
                 let fl = event_listeners(m, origin, call, true);
                 m.edge(stored, fl);
                 if events_map {
-                    program_events::program_events_add(m, origin, call, name.starts_with("prepend"), stored);
+                    program_events::program_events_add(
+                        m,
+                        origin,
+                        call,
+                        name.starts_with("prepend"),
+                        stored,
+                    );
                 }
             }
             ret_tok(m, call, origin);
@@ -971,11 +1061,24 @@ pub(crate) fn event_emitter_method(
                 }
                 for &s in &c.spread {
                     let key = m.elem_key();
-                    m.cons(s, Cons::Load { key, dst: thrown, region: m.thrown });
+                    m.cons(
+                        s,
+                        Cons::Load {
+                            key,
+                            dst: thrown,
+                            region: m.thrown,
+                        },
+                    );
                 }
             }
             if events_map {
-                program_events::program_events_emit(m, origin, call, listener_this.clone(), event_may_be_error);
+                program_events::program_events_emit(
+                    m,
+                    origin,
+                    call,
+                    listener_this.clone(),
+                    event_may_be_error,
+                );
             }
             let fl = event_listeners(m, origin, call, false);
             let ret = m.node_l("emit-ret");
@@ -1042,7 +1145,14 @@ pub(crate) fn event_emitter_method(
                 let fl = event_listeners(m, origin, call, false);
                 m.edge(fl, fa);
                 if events_map {
-                    program_events::program_events_listeners(m, origin, call, name == "listeners", fl, fa);
+                    program_events::program_events_listeners(
+                        m,
+                        origin,
+                        call,
+                        name == "listeners",
+                        fl,
+                        fa,
+                    );
                 }
             }
             ret_tok(m, call, arr);

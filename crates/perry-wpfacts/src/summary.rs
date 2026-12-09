@@ -55,6 +55,11 @@ pub enum Maker {
     /// No maker object: a run keyed by a value (`Inst::vc`), the run's
     /// own lexical context.
     Val,
+    /// Rule R-ARGS-RUN: the run no site, object or value keys (the
+    /// no-context run) of function value `Tok` (`Inst::tok`): its rest array
+    /// or `arguments` object is born per (template, function value), a real
+    /// join token, never shared with another function value's run.
+    Run(Tok),
 }
 /// No value chain: the lexical context is the layout's alone (`Inst::vc`).
 pub const NO_VC: u32 = u32::MAX;
@@ -477,7 +482,9 @@ pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
     }
     let mut st = vec![RUN_FREE; n];
     for (h, c) in &s.cons {
-        let Cons::BirthField { src, .. } = *c else { continue };
+        let Cons::BirthField { src, .. } = *c else {
+            continue;
+        };
         let Some(h) = ix(*h) else { continue };
         st[h] = match ix(src) {
             _ if st[h] == 0 => 0,

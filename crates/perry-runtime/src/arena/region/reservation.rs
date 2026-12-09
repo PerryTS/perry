@@ -195,13 +195,23 @@ fn generation_for_space(space: HeapSpace) -> HeapGeneration {
 /// All fields stay atomic because remote proofs and slot allocation read them.
 #[inline(always)]
 fn owned_descriptor(addr: usize) -> Option<(&'static Descriptor, u64)> {
+    owned_descriptor_by(addr, crate::tls_hot::thread_identity())
+}
+
+/// [`owned_descriptor`] for the heap of `owner` (a [`crate::tls_hot::thread_identity`]
+/// value), passed rather than read from the calling thread: a copying minor
+/// classifies with its mutator's identity, the same compare against an
+/// operand (R-HEAP-CONTEXT), so the classification is the heap's and not the
+/// thread's that runs it.
+#[inline(always)]
+fn owned_descriptor_by(addr: usize, owner: usize) -> Option<(&'static Descriptor, u64)> {
     let r = existing()?;
     let d = r.descriptor(r.slot(addr)?);
     let word = d.publication.load(SeqCst);
     if word & (MAPPED | UPDATING) != MAPPED {
         return None;
     }
-    if d.thread.load(SeqCst) != crate::tls_hot::thread_identity() {
+    if d.thread.load(SeqCst) != owner {
         return None;
     }
     Some((d, word))
@@ -269,9 +279,13 @@ pub(crate) fn owned_remembered(addr: usize) -> Option<(usize, usize, *mut u64)> 
 }
 
 /// Collector-only query. The barrier's age decoder remains unchanged.
+/// The storage facts of `owner`'s heap at `addr` (see [`owned_descriptor_by`]).
 #[inline(always)]
-pub(crate) fn owned_storage(addr: usize) -> Option<(HeapSpace, usize, *mut u64, bool)> {
-    let (d, word) = owned_descriptor(addr)?;
+pub(crate) fn owned_storage_by(
+    addr: usize,
+    owner: usize,
+) -> Option<(HeapSpace, usize, *mut u64, bool)> {
+    let (d, word) = owned_descriptor_by(addr, owner)?;
     let space = decode_space(word);
     (space != HeapSpace::Unknown).then(|| {
         (

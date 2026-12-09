@@ -57,6 +57,34 @@ pub unsafe extern "C-unwind" fn js_method_call_slow(
     args_ptr: *const f64,
     argc: usize,
 ) -> f64 {
+    js_method_call_slow_text(
+        site_id,
+        recv,
+        key_bits,
+        method_id,
+        args_ptr,
+        argc,
+        std::ptr::null(),
+    )
+}
+
+/// [`js_method_call_slow`] for a call site that names its callee:
+/// `callee_text` is null or a static NUL-terminated string the not-a-function
+/// TypeError prints in place of the bare method name.
+///
+/// # Safety
+/// As [`js_method_call_slow`].
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub unsafe extern "C-unwind" fn js_method_call_slow_text(
+    site_id: u64,
+    recv: f64,
+    key_bits: u64,
+    method_id: i64,
+    args_ptr: *const f64,
+    argc: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     if is_site_receiver(recv) {
         let addr = (recv.to_bits() & crate::value::POINTER_MASK) as usize;
         super::layout_probe::verify::check(addr, key_bits);
@@ -104,8 +132,13 @@ pub unsafe extern "C-unwind" fn js_method_call_slow(
             }
         }
     }
-    crate::typed_feedback::js_typed_feedback_native_call_method_by_id(
-        site_id, recv, method_id, args_ptr, argc,
+    crate::typed_feedback::guards::native_call_method_at_site_by_id(
+        site_id,
+        recv,
+        method_id,
+        args_ptr,
+        argc,
+        callee_text,
     )
 }
 
@@ -386,10 +419,12 @@ unsafe fn prepare_value_key(recv: f64, key: f64) -> f64 {
     }
     // A Proxy (its trap gets the key's string) or a key the element read did
     // not answer: the string path, as for `recv["1.5"](...)`.
-    let property_key = scope.root_nanbox_f64(crate::object::js_to_property_key(
-        key_h.get_nanbox_f64(),
-    ));
-    prepare(recv_h.get_nanbox_f64(), property_key.get_nanbox_f64().to_bits() as i64)
+    let property_key =
+        scope.root_nanbox_f64(crate::object::js_to_property_key(key_h.get_nanbox_f64()));
+    prepare(
+        recv_h.get_nanbox_f64(),
+        property_key.get_nanbox_f64().to_bits() as i64,
+    )
 }
 
 /// Is `key` the well-known `Symbol.iterator`?
@@ -417,11 +452,47 @@ pub unsafe extern "C-unwind" fn js_method_call_split(
     args_ptr: *const f64,
     argc: usize,
 ) -> f64 {
+    js_method_call_split_text(
+        value,
+        site_id,
+        recv,
+        method_id,
+        args_ptr,
+        argc,
+        std::ptr::null(),
+    )
+}
+
+/// [`js_method_call_split`] for a call site that names its callee:
+/// `callee_text` is null or a static NUL-terminated string the not-a-function
+/// TypeError prints in place of the bare method name.
+///
+/// # Safety
+/// As [`js_method_call_split`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_method_call_split_text(
+    value: f64,
+    site_id: u64,
+    recv: f64,
+    method_id: i64,
+    args_ptr: *const f64,
+    argc: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     match value.to_bits() {
         METHOD_SITE_BY_NAME | METHOD_SITE_BY_NAME_DIRECT => {
-            crate::typed_feedback::js_typed_feedback_native_call_method_by_id(
-                site_id, recv, method_id, args_ptr, argc,
+            crate::typed_feedback::guards::native_call_method_at_site_by_id(
+                site_id,
+                recv,
+                method_id,
+                args_ptr,
+                argc,
+                callee_text,
             )
+        }
+        // Without a text, `js_method_call_value` keeps the untexted entry's message.
+        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL | 0 if !callee_text.is_null() => {
+            crate::closure::throw_not_callable_named(callee_text)
         }
         _ => js_method_call_value(value, recv, args_ptr, argc),
     }

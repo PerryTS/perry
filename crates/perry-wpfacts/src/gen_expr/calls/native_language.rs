@@ -64,7 +64,14 @@ impl<'a> Gen<'a> {
                 }
                 Key::Any(_) => {
                     let shape = g.key_shape(mi, key);
-                    g.m.cons(o, Cons::IdxMCall { idx: i, call, shape });
+                    g.m.cons(
+                        o,
+                        Cons::IdxMCall {
+                            idx: i,
+                            call,
+                            shape,
+                        },
+                    );
                 }
             }
             ret

@@ -79,6 +79,7 @@ fn pretenure_literal_seed(expr: &mut Expr) {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             };
         }
         // Computed keys, accessors and spreads use a source-ordered builder.
@@ -105,7 +106,8 @@ mod tests {
     use perry_hir::types::Type;
 
     fn binding(id: u32, init: Expr) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: format!("binding{id}"),

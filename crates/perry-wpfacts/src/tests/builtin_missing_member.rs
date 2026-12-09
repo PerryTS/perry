@@ -434,7 +434,10 @@ fn namespace_iteration_call_callee_set() {
 
 #[test]
 fn an_own_function_under_an_absent_collection_member_runs() {
-    check("const s: any = new Set(); s.get = g; const f = s.get; f(o);", false);
+    check(
+        "const s: any = new Set(); s.get = g; const f = s.get; f(o);",
+        false,
+    );
 }
 
 /// A Date owns no property (21.4.5): a member `Date.prototype` does not own
@@ -451,10 +454,16 @@ fn date_absent_member_reads_undefined() {
 
 #[test]
 fn date_own_store_is_called() {
-    check("const d: any = new Date(); d.zzScheme = g; d.zzScheme(o);", false);
+    check(
+        "const d: any = new Date(); d.zzScheme = g; d.zzScheme(o);",
+        false,
+    );
 }
 
 #[test]
 fn date_prototype_store_is_called() {
-    check("const d: any = new Date(); (Date.prototype as any).zap = g; d.zap(o);", false);
+    check(
+        "const d: any = new Date(); (Date.prototype as any).zap = g; d.zap(o);",
+        false,
+    );
 }

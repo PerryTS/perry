@@ -1,6 +1,7 @@
 use super::*;
 fn init() -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 2,
         name: "m".into(),
@@ -17,6 +18,7 @@ fn init() -> Stmt {
             args: vec![Expr::String("input".into())],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
     }
 }
@@ -80,7 +82,8 @@ fn rejects_escapes_metadata_aliases_writes_and_multiple_captures() {
             property: "index".into(),
             byte_offset: 0,
         }),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 3,
             name: "alias".into(),

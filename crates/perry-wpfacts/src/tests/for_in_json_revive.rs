@@ -107,8 +107,14 @@ fn a_regexp_expando_reaches_the_read() {
         "case 2: {{ const r: any = new RegExp(obj.source, obj.flags); r.extra = new W(); return r; }} {V}"
     );
     let (top, r) = receivers("", &cases, PLAIN);
-    assert!(top || r.iter().any(|r| r == "t.ts:W"), "top={top} receivers={r:?}");
-    assert!(r.iter().all(|r| !r.starts_with("builtin")), "receivers={r:?}");
+    assert!(
+        top || r.iter().any(|r| r == "t.ts:W"),
+        "top={top} receivers={r:?}"
+    );
+    assert!(
+        r.iter().all(|r| !r.starts_with("builtin")),
+        "receivers={r:?}"
+    );
 }
 
 /// `Object.defineProperty` with `enumerable: true` on the RegExp: the same.
@@ -118,7 +124,10 @@ fn a_regexp_enumerable_definition_reaches_the_read() {
         "case 2: {{ const r: any = new RegExp(obj.source, obj.flags); Object.defineProperty(r, \"extra\", {{ enumerable: true, value: new W() }}); return r; }} {V}"
     );
     let (top, r) = receivers("", &cases, PLAIN);
-    assert!(top || r.iter().any(|r| r == "t.ts:W"), "top={top} receivers={r:?}");
+    assert!(
+        top || r.iter().any(|r| r == "t.ts:W"),
+        "top={top} receivers={r:?}"
+    );
 }
 
 /// A member the program writes on `RegExp.prototype` is enumerable: the
@@ -131,7 +140,10 @@ fn a_program_member_of_regexp_prototype_reaches_the_read() {
         &format!("{REGEXP} {V}"),
         PLAIN,
     );
-    assert!(top || r.iter().any(|r| r == "t.ts:W"), "top={top} receivers={r:?}");
+    assert!(
+        top || r.iter().any(|r| r == "t.ts:W"),
+        "top={top} receivers={r:?}"
+    );
 }
 
 /// Program-made enumerable members of `Object.prototype` (a store, an

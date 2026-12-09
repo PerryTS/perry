@@ -23,7 +23,6 @@ unsafe extern "C" {
         f: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64,
     );
     fn js_nm_install_net();
-    fn js_value_to_str_ptr_for_ffi(value: f64) -> i64;
     fn js_value_is_closure(value_bits: i64) -> i32;
     fn js_net_validate_create_server_options(value: f64);
     fn js_set_tls_connect_provider(f: unsafe extern "C" fn(f64, f64, f64, f64) -> i64);
@@ -145,9 +144,6 @@ unsafe extern "C" fn js_ext_net_native_dispatch(
                 crate::payload_socket::new_socket(crate::payload_io::ROUTE, arg(0))
             }
             "Socket.adoptPipe" => crate::payload_socket::adopt_pipe(arg(0), arg(1)),
-            "isIP" => crate::ip::js_net_is_ip(js_value_to_str_ptr_for_ffi(arg(0))),
-            "isIPv4" => crate::ip::js_net_is_ipv4(js_value_to_str_ptr_for_ffi(arg(0))),
-            "isIPv6" => crate::ip::js_net_is_ipv6(js_value_to_str_ptr_for_ffi(arg(0))),
             "getDefaultAutoSelectFamily" => crate::ip::js_net_get_default_auto_select_family(),
             "setDefaultAutoSelectFamily" => {
                 crate::ip::js_net_set_default_auto_select_family(arg(0))

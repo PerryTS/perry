@@ -201,7 +201,10 @@ fn the_apple_pool_charges_whole_regions_and_releases_the_same_charge() {
         assert!(!raw.is_null());
         let before = block_pool_bytes_for_test();
         assert!(block_pool_put(raw, size));
-        assert_eq!(block_pool_bytes_for_test() - before, BLOCK_SIZE);
+        assert_eq!(
+            block_pool_bytes_for_test() - before,
+            crate::arena::region::ALIGN
+        );
         assert_eq!(block_pool_take(size), Some(raw));
         assert_eq!(block_pool_bytes_for_test(), before);
         dealloc_for_test(raw, size);
@@ -240,7 +243,10 @@ fn already_discarded_apple_block_reactivates_even_inside_a_new_pool_window() {
         let size = 2 * BLOCK_SIZE;
         let raw = super::super::region::map(super::super::region::Kind::NurseryBlock, size);
         std::ptr::write_bytes(raw, 0xa5, size);
-        assert_eq!(super::super::region::release(raw, size), size);
+        assert_eq!(
+            super::super::region::release(raw, size),
+            size + super::super::region::META
+        );
         let reusable = super::super::region::apple_tests::info_for(raw).pages_reusable;
         assert!(reusable > 0, "live subject: arena discarded before pooling");
         assert!(block_pool_put(raw, size));
@@ -278,7 +284,10 @@ fn idle_apple_block_reactivates_when_it_becomes_current() {
         let full = block(size);
         let mut idle = block(0);
         std::ptr::write_bytes(idle.data, 0xa5, idle.size);
-        assert_eq!(discard_empty_block_pages(&idle), idle.size);
+        assert_eq!(
+            discard_empty_block_pages(&idle),
+            idle.size + super::super::region::META
+        );
         idle.idle_pages_discarded = true;
         let idle_data = idle.data;
         let mut arena = Arena {
@@ -316,7 +325,10 @@ fn idle_apple_block_reactivates_when_it_becomes_current() {
         // A reset that picks the discarded block goes through the same funnel.
         arena.blocks[0].offset = 0;
         std::ptr::write_bytes(arena.blocks[0].data, 0xa5, size);
-        assert_eq!(discard_empty_block_pages(&arena.blocks[0]), size);
+        assert_eq!(
+            discard_empty_block_pages(&arena.blocks[0]),
+            size + super::super::region::META
+        );
         arena.blocks[0].idle_pages_discarded = true;
         arena.set_current(0);
         assert!(!arena.blocks[0].idle_pages_discarded);

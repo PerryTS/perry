@@ -38,6 +38,7 @@ fn call(callee: Expr, args: Vec<Expr>) -> Expr {
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -53,7 +54,8 @@ fn for_of_next() -> Expr {
 }
 
 fn let_(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

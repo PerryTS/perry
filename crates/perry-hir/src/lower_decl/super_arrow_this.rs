@@ -132,6 +132,7 @@ fn checked_cell_read(cell: LocalId) -> Expr {
             type_args: Vec::new(),
             byte_offset: 0,
             byte_end: 0,
+            callee_text: None,
         }),
         else_expr: Box::new(cell_read(cell)),
     }
@@ -152,7 +153,8 @@ fn is_this_arrow(expr: &Expr) -> bool {
 }
 
 fn cell_decl(cell: LocalId) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id: cell,
         name: format!("__perry_super_this_{cell}"),

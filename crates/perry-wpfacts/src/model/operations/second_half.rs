@@ -1089,6 +1089,7 @@ impl Model {
             native_parent: None,
             accessor_keys: Vec::new(),
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: Vec::new(),
             parent_value: None,
@@ -1143,6 +1144,7 @@ impl Model {
             native_parent: None,
             accessor_keys: Vec::new(),
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: Vec::new(),
             parent_value: None,
@@ -1229,6 +1231,7 @@ impl Model {
             native_parent: None,
             accessor_keys: Vec::new(),
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: Vec::new(),
             parent_value: None,
@@ -1272,6 +1275,7 @@ impl Model {
             native_parent: None,
             accessor_keys: Vec::new(),
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: Vec::new(),
             parent_value: None,
@@ -1290,6 +1294,7 @@ impl Model {
         let rm = self.tmpls.len() as TmplId;
         let mut reach = self.tmpls[tm as usize].clone();
         reach.display = format!("{}:reach", self.tmpls[tm as usize].display);
+        reach.named_writes = false;
         self.tmpls.push(reach);
         let r = self.tok(TokKind::Obj(rm, NO_CTX));
         self.param_marker.insert(t, (f, i));

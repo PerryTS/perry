@@ -353,7 +353,6 @@ fn active_count_is_nonzero_whenever_this_threads_barrier_is_armed() {
     assert!(!incremental_mark_barrier_active());
 }
 
-
 // ---------------------------------------------------------------------------
 // Frame bookkeeping under the packed header.
 // ---------------------------------------------------------------------------

@@ -259,7 +259,8 @@ pub(crate) fn copying_reset_from_spaces_and_flip() -> ArenaResetStats {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
+                inline.size =
+                    super::inline::allocation_limit(block.data, block.offset, block.bump_end);
             }
         });
     });
@@ -970,7 +971,11 @@ impl ArenaResetEmptyBlocksState {
                         if !block.data.is_null() {
                             inline.data = block.data;
                             inline.offset = block.offset;
-                            inline.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
+                            inline.size = super::inline::allocation_limit(
+                                block.data,
+                                block.offset,
+                                block.bump_end,
+                            );
                         }
                     }
                 }

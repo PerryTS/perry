@@ -58,7 +58,8 @@ impl NativeFamily {
     /// (10.1.9.2). The caller checks that the intrinsic chain is intact.
     pub(crate) fn refuses_own_set(self, name: &str) -> bool {
         let start = super::locked_chain::native_chain_start(self.chain_holder());
-        let Some(members::RealmFind::Own(p, _)) = start.map(|e| members::realm_chain_find(e, name)) else {
+        let Some(members::RealmFind::Own(p, _)) = start.map(|e| members::realm_chain_find(e, name))
+        else {
             return false;
         };
         match p.value {

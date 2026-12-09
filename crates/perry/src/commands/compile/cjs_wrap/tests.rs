@@ -1755,9 +1755,7 @@ fn cjs_wrap_builtin_require_uses_static_import() {
     // is reached only where `require` is one: a program that is not closed.
     assert!(wrapped.contains("let node_process = _req_0;"), "{wrapped}");
     assert!(
-        wrapped.contains(
-            "case 'process': if (__perry_cjs_open()) { return _req_0; } throw"
-        ),
+        wrapped.contains("case 'process': if (__perry_cjs_open()) { return _req_0; } throw"),
         "{wrapped}"
     );
     assert!(

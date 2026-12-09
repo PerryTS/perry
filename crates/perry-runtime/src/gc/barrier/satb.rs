@@ -18,7 +18,7 @@
 //!
 //! No other table: the chunk is the SATB buffer the design names.
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 /// Non-zero while some thread's full cycle is marking. Read by compiled code
 /// before a store that may drop a reference (`write_barrier.rs`).
@@ -31,7 +31,7 @@ static SATB_MARKING_THREADS: AtomicU32 = AtomicU32::new(0);
 /// Entries per chunk (8 KiB).
 pub(in crate::gc) const SATB_CHUNK: usize = 1024;
 
-thread_local! {
+crate::perry_thread_local! {
     static SATB_LOG: UnsafeCell<Vec<u64>> = const { UnsafeCell::new(Vec::new()) };
     static SATB_ARMED_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

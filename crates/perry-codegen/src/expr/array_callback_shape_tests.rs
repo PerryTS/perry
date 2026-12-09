@@ -107,7 +107,8 @@ fn module_with_callback(declare_source_array_param: bool) -> Module {
     let mut module = Module::new("array_callback_shape.ts");
     module.classes = vec![row_class()];
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: ARRAY_ID,
             name: "rows".to_string(),
@@ -214,7 +215,8 @@ fn module_with_some_callback(captures_this: bool) -> Module {
     let mut module = Module::new("array_some_captureless.ts");
     module.classes = vec![row_class()];
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: ARRAY_ID,
             name: "rows".to_string(),

@@ -25,8 +25,8 @@
 //! semantics: [LegacyUnenumerableNamedProperties] (the names are not
 //! enumerable, §3.9.1 step 2.7) and [LegacyOverrideBuiltIns] (a supported
 //! name wins over the prototype chain, §3.9.1 named property visibility).
-use super::{qualify_effects, HostObject, Index, Scope};
 use super::super::{validate_host_effects, RealmEffect, RealmOperand};
+use super::{qualify_effects, HostObject, Index, Scope};
 use serde::{Deserialize, Serialize};
 
 /// The indexed properties of an interface's instances.
@@ -77,7 +77,10 @@ pub struct HostExoticOp {
 /// declarations (`HostSurface::qualify`).
 pub(super) fn qualify(o: &mut HostObject, q: &dyn Fn(&str) -> String) {
     let operand = |op: &mut RealmOperand| {
-        let mut fx = [RealmEffect::Returns(std::mem::replace(op, RealmOperand::Never))];
+        let mut fx = [RealmEffect::Returns(std::mem::replace(
+            op,
+            RealmOperand::Never,
+        ))];
         qualify_effects(&mut fx, q);
         let [RealmEffect::Returns(back)] = fx else {
             unreachable!("qualify_effects keeps the effect's kind")
@@ -132,7 +135,10 @@ pub(super) fn validate(
                 "{at}: effects is empty; a setter or deleter states its effects, [\"open\"] for unknown code"
             ));
         }
-        if f.effects.iter().any(|e| matches!(e, RealmEffect::Returns(_))) {
+        if f.effects
+            .iter()
+            .any(|e| matches!(e, RealmEffect::Returns(_)))
+        {
             err(format!("{at}: a setter or deleter returns nothing"));
         }
         if let Err(e) = validate_host_effects(&at, &f.effects, &names, scope) {
@@ -197,11 +203,17 @@ mod tests {
             .find(|o| o.name == "test-dom:HTMLCollection.instance")
             .unwrap();
         let get = format!("{:?}", o.indexed.as_ref().unwrap().get);
-        assert!(get.contains("test-dom:nodes") && get.contains("test-dom:Element"), "{get}");
+        assert!(
+            get.contains("test-dom:nodes") && get.contains("test-dom:Element"),
+            "{get}"
+        );
         let named = o.named.as_ref().unwrap();
         assert!(named.legacy_unenumerable_named_properties);
         assert!(!named.legacy_override_builtins);
-        assert_eq!(named.set.as_ref().unwrap().throws, ["perry-realm:TypeError"]);
+        assert_eq!(
+            named.set.as_ref().unwrap().throws,
+            ["perry-realm:TypeError"]
+        );
     }
 
     #[test]
@@ -209,32 +221,47 @@ mod tests {
         let get = r#"{"prim":["str"]}"#;
         for (extra, want) in [
             (
-                format!(r#"{PROTO},{{"name":"Bad.prototype","interface":"Bad","parent":"perry-realm:Object.prototype","complete":true,"indexed":{{"get":{get}}}}}"#),
+                format!(
+                    r#"{PROTO},{{"name":"Bad.prototype","interface":"Bad","parent":"perry-realm:Object.prototype","complete":true,"indexed":{{"get":{get}}}}}"#
+                ),
                 "are declared on `I.instance`",
             ),
             (
-                instance(r#","indexed":{"get":{"is":{"slot":{"root":{"pool":"nowhere"}},"interface":"Element"}}}"#),
+                instance(
+                    r#","indexed":{"get":{"is":{"slot":{"root":{"pool":"nowhere"}},"interface":"Element"}}}"#,
+                ),
                 "names nothing the host-surface manifest declares",
             ),
             (
-                instance(&format!(r#","named":{{"get":{get},"set":{{"effects":[]}}}}"#)),
+                instance(&format!(
+                    r#","named":{{"get":{get},"set":{{"effects":[]}}}}"#
+                )),
                 "effects is empty",
             ),
             (
-                instance(&format!(r#","named":{{"get":{get},"delete":{{"effects":[{{"returns":{get}}}]}}}}"#)),
+                instance(&format!(
+                    r#","named":{{"get":{get},"delete":{{"effects":[{{"returns":{get}}}]}}}}"#
+                )),
                 "a setter or deleter returns nothing",
             ),
             (
-                instance(&format!(r#","indexed":{{"get":{get},"set":{{"effects":["open"],"throws":["Nowhere"]}}}}"#)),
+                instance(&format!(
+                    r#","indexed":{{"get":{get},"set":{{"effects":["open"],"throws":["Nowhere"]}}}}"#
+                )),
                 "throws test-dom:Nowhere, which does not resolve",
             ),
             (
-                instance(&format!(r#","named":{{"get":{get},"legacy_override":true}}"#)),
+                instance(&format!(
+                    r#","named":{{"get":{get},"legacy_override":true}}"#
+                )),
                 "unknown field",
             ),
         ] {
             let errors = load_one(("t.json", &with_objects(&extra))).unwrap_err();
-            assert!(errors.iter().any(|e| e.contains(want)), "{want}: {errors:#?}");
+            assert!(
+                errors.iter().any(|e| e.contains(want)),
+                "{want}: {errors:#?}"
+            );
         }
     }
 }

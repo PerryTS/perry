@@ -14,7 +14,8 @@ const PATCHED: &str = "-1879048192";
 const _: () = assert!(crate::runtime_abi::LAYOUT_ORDINARY_END as i32 == -1879048192);
 
 fn let_local(id: u32, name: &str, ty: Type, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -155,6 +156,7 @@ fn a_proven_string_method_is_one_checked_entry_call() {
                 args: vec![Expr::Number(1.0), Expr::Number(3.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         ],
     );

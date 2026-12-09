@@ -467,7 +467,10 @@ fn verify_numeric_arms(
         let term = terminator_of(ir, label).unwrap_or_default();
         let gate = operand(&term, 1).unwrap_or_default();
         if !term.starts_with("br i1 ")
-            || !label_matches(gate.trim_start_matches('%'), &format!("{stem}.satb_numeric.gate."))
+            || !label_matches(
+                gate.trim_start_matches('%'),
+                &format!("{stem}.satb_numeric.gate."),
+            )
         {
             return Err(format!(
                 "{stem}: the numeric arm %{label} must test the marking byte \
@@ -488,7 +491,9 @@ fn verify_numeric_arms(
         }
         let gate = gate.trim_start_matches('%');
         let gate_term = terminator_of(ir, gate).unwrap_or_default();
-        if !gate_term.starts_with("br i1 ") || !is_barrier(&operand(&gate_term, 1).unwrap_or_default()) {
+        if !gate_term.starts_with("br i1 ")
+            || !is_barrier(&operand(&gate_term, 1).unwrap_or_default())
+        {
             return Err(format!(
                 "{stem}: the numeric gate %{gate} must branch into the barrier, \
                  got `{gate_term}`"
@@ -511,14 +516,18 @@ fn verify_numeric_arms(
         for label in value_gates {
             let (branch, _) = branch_into_exact(ir, label).unwrap_or_default();
             let skip = operand(&branch, 2).unwrap_or_default();
-            if !label_matches(skip.trim_start_matches('%'), &format!("{stem}.satb_numeric.")) {
+            if !label_matches(
+                skip.trim_start_matches('%'),
+                &format!("{stem}.satb_numeric."),
+            ) {
                 return Err(format!(
                     "{stem}: the value gate into %{label} must send a non-pointer \
                      to the numeric arm, not past it: `{branch}`"
                 ));
             }
         }
-    }    Ok(())
+    }
+    Ok(())
 }
 
 /// GCCONC slice 3: an ObligationsCall stem makes its one obligations call
@@ -582,9 +591,13 @@ fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
         }
     }
     for label in &book {
-        let body =
-            block_body_exact(ir, label).ok_or_else(|| format!("{stem}: block %{label} has no body"))?;
-        let Some(call) = body.lines().map(str::trim).find(|l| l.contains(OBLIGATIONS_CALL)) else {
+        let body = block_body_exact(ir, label)
+            .ok_or_else(|| format!("{stem}: block %{label} has no body"))?;
+        let Some(call) = body
+            .lines()
+            .map(str::trim)
+            .find(|l| l.contains(OBLIGATIONS_CALL))
+        else {
             return Err(format!(
                 "{stem}: block %{label} no longer makes `{OBLIGATIONS_CALL}…)` — the \
                  obligations were deleted or moved out of their gated block:\n{body}"
@@ -635,7 +648,11 @@ fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
             check_value_predicate(&pred_body, &cond)
                 .map_err(|e| format!("{stem} gate into {label}: {e}"))?;
             let skip = operand(&branch, 2).unwrap_or_default();
-            let skip_to = if init { "gc_bookkeeping.done." } else { "satb_numeric." };
+            let skip_to = if init {
+                "gc_bookkeeping.done."
+            } else {
+                "satb_numeric."
+            };
             if !label_matches(skip.trim_start_matches('%'), &format!("{stem}.{skip_to}")) {
                 return Err(format!(
                     "{stem}: the value gate into %{label} must send a non-pointer to \
@@ -666,7 +683,9 @@ fn check_marking_predicate(body: &str, cond: &str) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err(format!("must branch on `@PERRY_GC_SATB_MARKING != 0`, got `{def}`"))
+        Err(format!(
+            "must branch on `@PERRY_GC_SATB_MARKING != 0`, got `{def}`"
+        ))
     }
 }
 
@@ -681,9 +700,11 @@ fn stem_is_init_store(stem: &str) -> bool {
 /// The slot address the barrier call in block `barrier` passes (its second
 /// argument), and every `store` in `body` whose pointer is `inttoptr` of it.
 fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<String> {
-    let Some(call) = block_body_exact(function, barrier)
-        .and_then(|b| b.lines().find(|l| l.contains("call void @js_write_barrier_slot")).map(str::to_string))
-    else {
+    let Some(call) = block_body_exact(function, barrier).and_then(|b| {
+        b.lines()
+            .find(|l| l.contains("call void @js_write_barrier_slot"))
+            .map(str::to_string)
+    }) else {
         return Vec::new();
     };
     let Some(slot) = operand(&call, 1) else {
@@ -694,7 +715,10 @@ fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<Stri
         .filter(|l| l.starts_with("store "))
         .filter(|l| {
             l.rsplit("ptr ").next().map(str::trim).is_some_and(|p| {
-                def_of(function, p).is_some_and(|d| d.starts_with("inttoptr i64 ") && operand(d, 0).as_deref() == Some(slot.as_str()))
+                def_of(function, p).is_some_and(|d| {
+                    d.starts_with("inttoptr i64 ")
+                        && operand(d, 0).as_deref() == Some(slot.as_str())
+                })
             })
         })
         .map(str::to_string)
@@ -771,7 +795,8 @@ fn verify_stem_function(ir: &str, stem: &str, kind: StemKind) -> Result<(), Stri
                     let (branch, pred_body) = branch_into_exact(ir, label).unwrap_or_default();
                     let barrier = operand(&terminator_of(ir, label).unwrap_or_default(), 1)
                         .unwrap_or_default();
-                    let early = stores_to_barrier_slot(ir, barrier.trim_start_matches('%'), &pred_body);
+                    let early =
+                        stores_to_barrier_slot(ir, barrier.trim_start_matches('%'), &pred_body);
                     if let Some(store) = early.first() {
                         return Err(format!(
                             "{stem}: `{store}` writes the slot before the barrier gate \
@@ -881,7 +906,8 @@ fn idxset_inbounds_ir_for_target(target: Option<&str>) -> String {
         }],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARR_ID,
                 name: "a".to_string(),
@@ -890,7 +916,8 @@ fn idxset_inbounds_ir_for_target(target: Option<&str>) -> String {
                 init: Some(Expr::Array(Vec::new(), None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: IDX_ID,
                     name: "i".to_string(),
@@ -944,7 +971,8 @@ fn idxset_inbounds_ir_for_target(target: Option<&str>) -> String {
 fn idxset_recv_global_ir() -> String {
     const G_ID: u32 = 30;
     let mut m = Module::new("idxset_recv_global_census.ts");
-    m.init = vec![Stmt::Let { lexical: false,
+    m.init = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: G_ID,
         name: "g".to_string(),
@@ -973,7 +1001,8 @@ fn idxset_recv_global_ir() -> String {
         return_type: Type::Any,
         body: vec![
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: IDX_ID,
                     name: "i".to_string(),
@@ -1028,6 +1057,7 @@ fn idxset_recv_global_ir() -> String {
                         args: Vec::new(),
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                 ],
             },
@@ -1074,7 +1104,8 @@ fn idxset_recv_captured_ir() -> String {
         }],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARR_ID,
                 name: "a".to_string(),
@@ -1082,7 +1113,8 @@ fn idxset_recv_captured_ir() -> String {
                 mutable: true,
                 init: Some(Expr::Array(Vec::new(), None)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: FILL_ID,
                 name: "fill".to_string(),
@@ -1095,7 +1127,8 @@ fn idxset_recv_captured_ir() -> String {
                     params: Vec::new(),
                     return_type: Type::Any,
                     body: vec![Stmt::For {
-                        init: Some(Box::new(Stmt::Let { lexical: false,
+                        init: Some(Box::new(Stmt::Let {
+                            lexical: false,
                             byte_offset: 0,
                             id: IDX_ID,
                             name: "i".to_string(),
@@ -1139,6 +1172,7 @@ fn idxset_recv_captured_ir() -> String {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             Stmt::Return(Some(Expr::LocalGet(ARR_ID)), 0),
         ],
@@ -1169,7 +1203,8 @@ fn apush_ir() -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARR_ID,
                 name: "a".to_string(),
@@ -1346,7 +1381,8 @@ fn idxset_bounded_ir_with(quiet: bool) -> String {
         }],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARR_ID,
                 name: "a".to_string(),
@@ -1355,7 +1391,8 @@ fn idxset_bounded_ir_with(quiet: bool) -> String {
                 init: Some(Expr::Array(Vec::new(), None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: IDX_ID,
                     name: "i".to_string(),
@@ -1512,6 +1549,7 @@ fn private_field_set_ir() -> String {
         args: vec![Expr::Object(vec![("v".to_string(), Expr::Number(1.0))])],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     String::from_utf8(compile_module(&m, ir_opts()).expect("module compiles"))
@@ -1537,7 +1575,8 @@ fn generator_state_ir() -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "confined".into(),
@@ -1859,20 +1898,20 @@ fn sabotage_bypassing_the_gate_goes_red_for_every_stem() {
         verify_stem_ir(&ir, stem, kind).expect("pristine IR must verify first");
         for function in function_bodies(&ir) {
             for label in all_numbered_labels(function, &format!("{stem}.{}", gated_prefix(kind))) {
-              let entries = branches_into_exact(function, &label);
-              assert!(!entries.is_empty(), "gated branch exists");
-              for (branch, _) in entries {
-                let false_target = operand(&branch, 2).expect("branch has a false target");
-                let bypass = format!("br label {false_target}");
-                let changed_function = function.replacen(&branch, &bypass, 1);
-                let doctored = ir.replacen(function, &changed_function, 1);
-                let doctored = assert_changed(&ir, &doctored, "bypass gate");
-                assert!(
-                    verify_stem_ir(&doctored, stem, kind).is_err(),
-                    "stem {stem:?} in {} ({branch}): bypassed gate must be caught",
-                    function.lines().next().unwrap()
-                );
-              }
+                let entries = branches_into_exact(function, &label);
+                assert!(!entries.is_empty(), "gated branch exists");
+                for (branch, _) in entries {
+                    let false_target = operand(&branch, 2).expect("branch has a false target");
+                    let bypass = format!("br label {false_target}");
+                    let changed_function = function.replacen(&branch, &bypass, 1);
+                    let doctored = ir.replacen(function, &changed_function, 1);
+                    let doctored = assert_changed(&ir, &doctored, "bypass gate");
+                    assert!(
+                        verify_stem_ir(&doctored, stem, kind).is_err(),
+                        "stem {stem:?} in {} ({branch}): bypassed gate must be caught",
+                        function.lines().next().unwrap()
+                    );
+                }
             }
         }
     }
@@ -1896,10 +1935,11 @@ fn sabotage_storing_before_the_barrier_goes_red_for_every_overwrite_stem() {
             for label in all_numbered_labels(function, &format!("{stem}.barrier.maybe.")) {
                 let (branch, _) = branch_into_exact(function, &label).expect("value gate exists");
                 let barrier = operand(&terminator_of(function, &label).unwrap(), 1).unwrap();
-                let store = stores_to_barrier_slot(function, barrier.trim_start_matches('%'), function)
-                    .into_iter()
-                    .next()
-                    .unwrap_or_else(|| panic!("{stem}: the slot store exists"));
+                let store =
+                    stores_to_barrier_slot(function, barrier.trim_start_matches('%'), function)
+                        .into_iter()
+                        .next()
+                        .unwrap_or_else(|| panic!("{stem}: the slot store exists"));
                 let without = function.replacen(&format!("  {store}\n"), "", 1);
                 let moved = without.replacen(&branch, &format!("{store}\n  {branch}"), 1);
                 let doctored = ir.replacen(function, &moved, 1);
@@ -1950,7 +1990,10 @@ fn sabotage_storing_before_the_barrier_goes_red_for_every_overwrite_stem() {
             }
         }
     }
-    assert!(obligations >= 3, "only {obligations} obligations gates sabotaged");
+    assert!(
+        obligations >= 3,
+        "only {obligations} obligations gates sabotaged"
+    );
 }
 
 /// Repeated block labels AND SSA registers across function copies must never

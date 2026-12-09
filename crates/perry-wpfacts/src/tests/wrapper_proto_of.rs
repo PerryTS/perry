@@ -8,7 +8,13 @@
 //! `this.emit(...)`). `PERRY_FACTS_WRAPPROTO=0`: off.
 use super::*;
 
-const WRAPPERS: &[&str] = &["Object()", "Object(null)", "new Object()", "Object(\"a\")", "Object(1)"];
+const WRAPPERS: &[&str] = &[
+    "Object()",
+    "Object(null)",
+    "new Object()",
+    "Object(\"a\")",
+    "Object(1)",
+];
 
 fn clone_src(w: &str) -> String {
     format!(
@@ -27,7 +33,10 @@ fn a_key_no_wrapper_prototype_holds_is_no_callee() {
         .iter()
         .filter_map(|w| {
             let pf = facts(&clone_src(w));
-            tmpl(&pf, "H").escape.as_ref().map(|e| format!("{w}: {e:?}"))
+            tmpl(&pf, "H")
+                .escape
+                .as_ref()
+                .map(|e| format!("{w}: {e:?}"))
         })
         .collect();
     assert!(bad.is_empty(), "{bad:#?}");

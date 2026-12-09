@@ -100,9 +100,11 @@ pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
             !n.starts_with("@@")
                 && n != "prototype"
                 && n != "constructor"
-                && m.native_property(t, n).and_then(|p| p.native).is_some_and(|v| {
-                    v.strip_prefix(identity).and_then(|r| r.strip_prefix('.')) == Some(n)
-                })
+                && m.native_property(t, n)
+                    .and_then(|p| p.native)
+                    .is_some_and(|v| {
+                        v.strip_prefix(identity).and_then(|r| r.strip_prefix('.')) == Some(n)
+                    })
         }
         _ => false,
     }

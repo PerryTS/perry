@@ -202,7 +202,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Spread { .. }
         | Cons::SpreadFrom { .. }
         | Cons::OwnComputedKey { .. }
-        | Cons::ProtoKeySet { .. }
+        | Cons::OwnProtoKey { .. }
         | Cons::IterNext { .. }
         | Cons::FromArrayLike { .. }
         | Cons::IndexHole

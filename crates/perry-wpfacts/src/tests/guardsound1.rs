@@ -47,10 +47,8 @@ fn guardsound1_hard_instance_of_exactly_c() {
     let v = reads(&pf, "k");
     assert!(!v.is_empty(), "{}", pf.dump_text());
     assert!(
-        v.iter().all(|x| matches!(
-            x,
-            crate::Verdict::No(_) | crate::Verdict::OwnDataOrAbsent
-        )),
+        v.iter()
+            .all(|x| matches!(x, crate::Verdict::No(_) | crate::Verdict::OwnDataOrAbsent)),
         "{v:?}"
     );
 }

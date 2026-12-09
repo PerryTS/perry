@@ -93,6 +93,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     }),
                     args: args.clone(),
                     type_args: Vec::new(),
+                    callee_text: None,
                 },
             )
         }

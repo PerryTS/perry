@@ -84,7 +84,8 @@ runtime_layout!(
 
 // No optional key: must keep every fast lane.
 runtime_layout!(
-    SOLID, untyped,
+    SOLID,
+    untyped,
     0x7f000013,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1330,10 +1331,16 @@ fn an_out_of_order_optional_fill_steps_to_the_fill_last_sibling() {
             let words = [&first, &second].map(|object| {
                 object.with_mut_ptr(|obj: *mut ObjectHeader| {
                     js_object_set_field_by_name(obj, H_C.string, 3.0);
-                    soft!(!crate::object::overflow::has_overflow(obj), "c: no overflow");
+                    soft!(
+                        !crate::object::overflow::has_overflow(obj),
+                        "c: no overflow"
+                    );
                     assert_order(obj, &["holes_b", "holes_d", "holes_c"]);
                     js_object_set_field_by_name(obj, H_A.string, 1.0);
-                    soft!(!crate::object::overflow::has_overflow(obj), "a: no overflow");
+                    soft!(
+                        !crate::object::overflow::has_overflow(obj),
+                        "a: no overflow"
+                    );
                     assert_order(obj, &["holes_b", "holes_d", "holes_c", "holes_a"]);
                     soft_eq!(get(obj, &H_A), 1.0f64.to_bits());
                     soft_eq!(get(obj, &H_B), 2.0f64.to_bits());

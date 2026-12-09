@@ -364,9 +364,9 @@ pub(crate) fn proves_static(ctx: &FnCtx<'_>, cid: u32, key: &str) -> bool {
 /// definition.
 pub(crate) fn facts_static(facts: &crate::codegen::ElisionFacts, cid: u32, key: &str) -> bool {
     facts
-            .class_statics
-            .get(&cid)
-            .is_some_and(|ks| ks.iter().any(|k| k == key))
+        .class_statics
+        .get(&cid)
+        .is_some_and(|ks| ks.iter().any(|k| k == key))
 }
 
 /// The class id of a receiver the facts prove one of their classes: one

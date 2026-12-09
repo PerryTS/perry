@@ -45,6 +45,7 @@ fn call(callee: Expr, args: Vec<Expr>) -> Expr {
         type_args: vec![],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     }
 }
 fn callback(body: Vec<Stmt>) -> Expr {
@@ -139,7 +140,8 @@ fn sign_proof_accepts_control_flow_coercions_aliases_and_both_directions() {
         pure_numeric_order(&callback(branches())),
         Some(NumericOrder::Ascending)
     );
-    let mut body = vec![Stmt::Let { lexical: false,
+    let mut body = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 50,
         name: "d".into(),
@@ -308,7 +310,8 @@ fn signed_zero_joins_do_not_invent_an_exact_reciprocal_sign() {
         right: Box::new(zero),
     };
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 50,
             name: "scale".into(),

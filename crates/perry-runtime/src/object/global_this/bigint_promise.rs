@@ -797,7 +797,9 @@ pub(crate) extern "C" fn typed_array_from_thunk(
     // "value is not a function"). The realm's own %TypedArray%.from does.
     #[cfg(feature = "native-host-objects")]
     if typed_array_from_of_uses_host(this) {
-        return super::host_binary_intrinsics::host_typed_from(closure, this, source, map_fn, this_arg);
+        return super::host_binary_intrinsics::host_typed_from(
+            closure, this, source, map_fn, this_arg,
+        );
     }
     let _ = closure;
     // §%TypedArray%.from step 1-2: `C` is the `this` value; if `IsConstructor(C)`

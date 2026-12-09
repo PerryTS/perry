@@ -233,6 +233,7 @@ fn try_consumer_fuse_pattern(
         type_args,
         // #5247: deforestation-fused call; no single source offset.
         byte_offset: call_offset,
+        callee_text: None,
     };
     Some((
         2,
@@ -455,9 +456,11 @@ fn try_rewrite_single_stmt(
                         args: new_args,
                         type_args: type_args.clone(),
                         byte_offset: *call_offset,
+                        callee_text: None,
                     }),
                 ));
-                let let_stmt = Stmt::Let { lexical: false,
+                let let_stmt = Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
                     name: name.clone(),

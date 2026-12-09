@@ -17,11 +17,17 @@ fn on_host_thread(f: impl FnOnce() + Send + 'static) {
 }
 fn ok(result: HostObjectResult) -> u64 {
     if result.status != 0 {
-        let text = crate::error::js_error_get_message((result.bits & POINTER_MASK) as *mut crate::error::ErrorHeader);
+        let text = crate::error::js_error_get_message(
+            (result.bits & POINTER_MASK) as *mut crate::error::ErrorHeader,
+        );
         let bytes = unsafe {
             std::slice::from_raw_parts(crate::string::string_data(text), (*text).byte_len as usize)
         };
-        panic!("host intrinsic completion {}: {}", result.status, String::from_utf8_lossy(bytes));
+        panic!(
+            "host intrinsic completion {}: {}",
+            result.status,
+            String::from_utf8_lossy(bytes)
+        );
     }
     result.bits
 }
@@ -52,14 +58,21 @@ fn language_kinds_six_seven_eight_build_their_prototypes_and_constructors() {
         let _keep = crate::gc::RuntimeHandleScope::new();
         let object_proto = _keep.root_nanbox_u64(object(TAG_NULL));
         let function_proto = _keep.root_nanbox_u64(object(object_proto.get_nanbox_u64()));
-        use super::super::{perry_host_language_intrinsic_new_v1 as intrinsic, perry_host_language_prototype_new_v1 as prototype};
+        use super::super::{
+            perry_host_language_intrinsic_new_v1 as intrinsic,
+            perry_host_language_prototype_new_v1 as prototype,
+        };
         // %Boolean.prototype% is a Boolean object with [[BooleanData]] false.
         let boolean_proto = _keep.root_nanbox_u64(ok(prototype(6, object_proto.get_nanbox_u64())));
         assert_eq!(
-            crate::builtins::boxed_primitive_payload(boolean_proto.get_nanbox_f64()).map(|(_, v)| v.to_bits()),
+            crate::builtins::boxed_primitive_payload(boolean_proto.get_nanbox_f64())
+                .map(|(_, v)| v.to_bits()),
             Some(JSValue::bool(false).bits())
         );
-        assert_eq!(proto_of(boolean_proto.get_nanbox_u64()), object_proto.get_nanbox_u64());
+        assert_eq!(
+            proto_of(boolean_proto.get_nanbox_u64()),
+            object_proto.get_nanbox_u64()
+        );
         for kind in [7, 8] {
             let proto = ok(prototype(kind, object_proto.get_nanbox_u64()));
             assert!(crate::builtins::boxed_primitive_payload(f64::from_bits(proto)).is_none());
@@ -69,7 +82,11 @@ fn language_kinds_six_seven_eight_build_their_prototypes_and_constructors() {
         let weakref_proto = _keep.root_nanbox_u64(ok(prototype(8, object_proto.get_nanbox_u64())));
         for (kind, proto, members) in [
             (6, &boolean_proto, &["toString", "valueOf"][..]),
-            (7, &bigint_proto, &["toString", "valueOf", "toLocaleString"][..]),
+            (
+                7,
+                &bigint_proto,
+                &["toString", "valueOf", "toLocaleString"][..],
+            ),
             (8, &weakref_proto, &["deref"][..]),
         ] {
             let ctor = ok(intrinsic(
@@ -78,16 +95,33 @@ fn language_kinds_six_seven_eight_build_their_prototypes_and_constructors() {
                 function_proto.get_nanbox_u64(),
                 proto.get_nanbox_u64(),
             ));
-            assert_eq!(get(ctor, "prototype"), proto.get_nanbox_u64(), "kind {kind}");
-            assert_eq!(get(proto.get_nanbox_u64(), "constructor"), ctor, "kind {kind}");
+            assert_eq!(
+                get(ctor, "prototype"),
+                proto.get_nanbox_u64(),
+                "kind {kind}"
+            );
+            assert_eq!(
+                get(proto.get_nanbox_u64(), "constructor"),
+                ctor,
+                "kind {kind}"
+            );
             assert_eq!(f64::from_bits(get(ctor, "length")), 1.0);
             for name in members {
                 let member = get(proto.get_nanbox_u64(), name);
                 assert!(callable(member), "kind {kind} {name}");
-                assert!(crate::object::host_functions::perry_host_function_is_native_intrinsic_v1(member));
+                assert!(
+                    crate::object::host_functions::perry_host_function_is_native_intrinsic_v1(
+                        member
+                    )
+                );
             }
         }
-        let bigint = ok(intrinsic(7, object_proto.get_nanbox_u64(), function_proto.get_nanbox_u64(), bigint_proto.get_nanbox_u64()));
+        let bigint = ok(intrinsic(
+            7,
+            object_proto.get_nanbox_u64(),
+            function_proto.get_nanbox_u64(),
+            bigint_proto.get_nanbox_u64(),
+        ));
         assert!(callable(get(bigint, "asIntN")) && callable(get(bigint, "asUintN")));
     });
 }
@@ -105,7 +139,8 @@ fn an_unknown_language_kind_still_fails() {
 fn binary_kinds_three_to_fourteen_build_data_view_and_typed_arrays() {
     on_host_thread(|| {
         use crate::object::global_this::host_binary_intrinsics::{
-            perry_host_binary_constructor_new_v1 as constructor, perry_host_binary_prototype_new_v1 as prototype,
+            perry_host_binary_constructor_new_v1 as constructor,
+            perry_host_binary_prototype_new_v1 as prototype,
         };
         let _keep = crate::gc::RuntimeHandleScope::new();
         let object_proto = _keep.root_nanbox_u64(object(TAG_NULL));
@@ -115,7 +150,12 @@ fn binary_kinds_three_to_fourteen_build_data_view_and_typed_arrays() {
         // parent stands in for it here.
         let typed = _keep.root_nanbox_u64(object(function_proto.get_nanbox_u64()));
         let view_proto = _keep.root_nanbox_u64(ok(prototype(3, object_proto.get_nanbox_u64())));
-        let view = ok(constructor(3, function_proto.get_nanbox_u64(), view_proto.get_nanbox_u64(), function_proto.get_nanbox_u64()));
+        let view = ok(constructor(
+            3,
+            function_proto.get_nanbox_u64(),
+            view_proto.get_nanbox_u64(),
+            function_proto.get_nanbox_u64(),
+        ));
         assert_eq!(f64::from_bits(get(view, "length")), 1.0);
         for name in ["getInt8", "setFloat64", "getBigUint64", "getFloat16"] {
             assert!(callable(get(view_proto.get_nanbox_u64(), name)), "{name}");
@@ -123,11 +163,24 @@ fn binary_kinds_three_to_fourteen_build_data_view_and_typed_arrays() {
         let sizes = [1.0, 1.0, 2.0, 2.0, 4.0, 4.0, 2.0, 4.0, 8.0, 8.0, 8.0];
         for kind in 4u32..=14 {
             let proto = _keep.root_nanbox_u64(ok(prototype(kind, typed_proto.get_nanbox_u64())));
-            let ctor = ok(constructor(kind, function_proto.get_nanbox_u64(), proto.get_nanbox_u64(), typed.get_nanbox_u64()));
+            let ctor = ok(constructor(
+                kind,
+                function_proto.get_nanbox_u64(),
+                proto.get_nanbox_u64(),
+                typed.get_nanbox_u64(),
+            ));
             assert_eq!(f64::from_bits(get(ctor, "length")), 3.0, "kind {kind}");
             let size = sizes[kind as usize - 4];
-            assert_eq!(f64::from_bits(get(ctor, "BYTES_PER_ELEMENT")), size, "kind {kind}");
-            assert_eq!(f64::from_bits(get(proto.get_nanbox_u64(), "BYTES_PER_ELEMENT")), size, "kind {kind}");
+            assert_eq!(
+                f64::from_bits(get(ctor, "BYTES_PER_ELEMENT")),
+                size,
+                "kind {kind}"
+            );
+            assert_eq!(
+                f64::from_bits(get(proto.get_nanbox_u64(), "BYTES_PER_ELEMENT")),
+                size,
+                "kind {kind}"
+            );
             assert_eq!(get(ctor, "prototype"), proto.get_nanbox_u64());
         }
     });
@@ -141,14 +194,30 @@ fn error_kind_five_is_aggregate_error_with_length_two() {
         let object_proto = _keep.root_nanbox_u64(object(TAG_NULL));
         let function_proto = _keep.root_nanbox_u64(object(object_proto.get_nanbox_u64()));
         let error_proto = _keep.root_nanbox_u64(object(object_proto.get_nanbox_u64()));
-        let error = _keep.root_nanbox_u64(ok(constructor(0, function_proto.get_nanbox_u64(), function_proto.get_nanbox_u64(), error_proto.get_nanbox_u64())));
+        let error = _keep.root_nanbox_u64(ok(constructor(
+            0,
+            function_proto.get_nanbox_u64(),
+            function_proto.get_nanbox_u64(),
+            error_proto.get_nanbox_u64(),
+        )));
         assert!(callable(get(error.get_nanbox_u64(), "captureStackTrace")));
-        assert_eq!(f64::from_bits(get(error.get_nanbox_u64(), "stackTraceLimit")), 10.0);
+        assert_eq!(
+            f64::from_bits(get(error.get_nanbox_u64(), "stackTraceLimit")),
+            10.0
+        );
         let aggregate_proto = object(error_proto.get_nanbox_u64());
-        let aggregate = ok(constructor(5, function_proto.get_nanbox_u64(), error.get_nanbox_u64(), aggregate_proto));
+        let aggregate = ok(constructor(
+            5,
+            function_proto.get_nanbox_u64(),
+            error.get_nanbox_u64(),
+            aggregate_proto,
+        ));
         assert_eq!(f64::from_bits(get(aggregate, "length")), 2.0);
         assert_eq!(get(aggregate, "prototype"), aggregate_proto);
-        assert_eq!(get(aggregate, "captureStackTrace"), get(error.get_nanbox_u64(), "captureStackTrace"));
+        assert_eq!(
+            get(aggregate, "captureStackTrace"),
+            get(error.get_nanbox_u64(), "captureStackTrace")
+        );
         assert_eq!(get(aggregate, "name") & POINTER_MASK != 0, true);
         let _ = TAG_UNDEFINED;
     });

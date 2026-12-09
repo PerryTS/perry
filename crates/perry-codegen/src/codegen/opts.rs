@@ -5,6 +5,22 @@
 //! All types here are re-exported from `crate::codegen` so the public path
 //! (`perry_codegen::AppMetadata`, etc.) is unchanged.
 
+/// Next.js wall 54 (part 2): true for a module discovered under a standalone
+/// bundle's `.next/server/**` tree (page/route/chunk modules loaded by a
+/// runtime-computed path). Matched by the `.next` then `server` path-component
+/// sequence so it never false-matches a user file merely named `next` or a
+/// `node_modules/.next-*` package. The driver uses it for init classification
+/// (these modules must be eager so they self-register under their path at
+/// startup) and topo ordering (chunks before the page loaders that `R.c()`
+/// them); the entry uses it to decide the `globalThis.AsyncLocalStorage` seed.
+pub fn is_nextjs_runtime_module(path: &std::path::Path) -> bool {
+    path.components()
+        .map(|c| c.as_os_str())
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|w| w[0] == ".next" && w[1] == "server")
+}
+
 /// Per-application metadata read from `perry.toml` by the CLI and baked into
 /// compile-time system APIs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -468,10 +484,12 @@ pub struct CompileOptions {
     pub dynamic_import_path_to_prefix: std::collections::HashMap<String, String>,
 
     /// Next.js wall 54 (part 2): `(absolute_source_path, sanitized_prefix)` for
-    /// every Deferred `.next/server/**` module. The entry's `main` or
-    /// `perry_module_init` emits a `js_register_path_init` for each so a runtime
-    /// `require(absolutePath)` can lazily trigger the module's init. Only
-    /// populated for the entry module; empty otherwise.
+    /// every module a runtime `require(absolutePath)` may load: the
+    /// `.next/server/**` modules ([`is_nextjs_runtime_module`]) and the
+    /// `perry.compilePackages` modules. The entry's `main` or
+    /// `perry_module_init` emits a `js_register_path_init` for each so such a
+    /// require can lazily trigger the module's init. Only populated for the
+    /// entry module; empty otherwise.
     pub nextjs_path_init_modules: Vec<(String, String)>,
     /// The same pairs for the on-demand CommonJS modules of a program that is
     /// not closed (design CJS_LINK §2.2): registered by one generated

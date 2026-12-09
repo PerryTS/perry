@@ -16,11 +16,18 @@ fn reads(pf: &ProgramFacts, key: &str) -> Vec<Verdict> {
 }
 
 fn assert_rejected_store(pf: &ProgramFacts, key: &str, reason: &str) {
-    let stores: Vec<_> = pf.sites.iter()
+    let stores: Vec<_> = pf
+        .sites
+        .iter()
         .filter(|s| s.key == key && s.access.is_store())
         .map(|s| s.verdict.clone())
         .collect();
-    assert_eq!(stores, vec![Verdict::No(reason.into())], "{}", pf.dump_text());
+    assert_eq!(
+        stores,
+        vec![Verdict::No(reason.into())],
+        "{}",
+        pf.dump_text()
+    );
 }
 
 fn proven(pf: &ProgramFacts, key: &str) -> bool {
@@ -111,7 +118,11 @@ fn an_object_prototype_add_is_refused_so_the_read_stays_proven() {
         reads(&pf, "maxDepth"),
         pf.dump_text()
     );
-    assert_rejected_store(&pf, "maxDepth", "store: receiver is not a program class instance");
+    assert_rejected_store(
+        &pf,
+        "maxDepth",
+        "store: receiver is not a program class instance",
+    );
 }
 
 /// A store into ⊤ reaches only what reached unknown code, and an add to

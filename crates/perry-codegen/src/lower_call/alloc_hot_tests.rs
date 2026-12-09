@@ -275,6 +275,7 @@ fn walk_module(recurse: bool) -> Module {
                 }],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             })],
             else_branch: None,
         });
@@ -325,6 +326,7 @@ fn walk_module(recurse: bool) -> Module {
         args: vec![Expr::Number(8.0)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     m
@@ -390,6 +392,7 @@ fn indirect_closure_module(site_count: u32, call_in_loop: bool) -> Module {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     });
     if call_in_loop {
         m.init.push(Stmt::While {
@@ -470,6 +473,7 @@ fn the_hot_cache_read_is_marked_gc_leaf_in_bodies_without_root_slots() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )],

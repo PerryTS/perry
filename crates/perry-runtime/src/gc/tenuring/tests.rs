@@ -1044,11 +1044,14 @@ fn nursery_cap_does_not_grow_with_old_gen() {
     reset_for_test();
     let base = gc_scavenge_nursery_cap_bytes();
     let ladder = ladder_nursery_cap_bytes();
-    let previous = crate::gc::policy::GC_LAST_FULL_OLD_IN_USE_BYTES
-        .with(|bytes| bytes.replace(512 * MB));
+    let previous =
+        crate::gc::policy::GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.replace(512 * MB));
     let cap = scavenge_nursery_cap_effective_bytes();
     crate::gc::policy::GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(previous));
-    assert_eq!(cap, ladder, "512 MB of known-live old-gen must not raise the cap");
+    assert_eq!(
+        cap, ladder,
+        "512 MB of known-live old-gen must not raise the cap"
+    );
     assert!(cap <= base * 4, "the ladder ceiling bounds a minor's work");
     reset_for_test();
 }
@@ -1184,7 +1187,10 @@ fn a_sweep_census_of_a_dying_young_generation_replaces_the_promotion_reading() {
     let _promotion = crate::gc::InPlacePromotionTestGuard::enabled(1000);
     note_copying_minor_young_survival(1000);
     assert!(crate::gc::young_generation_measured_retained());
-    assert!(major_pacing_retaining(), "precondition: a fully-live minor armed the latch");
+    assert!(
+        major_pacing_retaining(),
+        "precondition: a fully-live minor armed the latch"
+    );
 
     let mb = 1024 * 1024;
     seed_promote_lock_from_sweep(26 * mb, 74 * mb);
@@ -1195,7 +1201,10 @@ fn a_sweep_census_of_a_dying_young_generation_replaces_the_promotion_reading() {
         "a census that found the nursery dying must stop the next minor promoting it on the build's reading"
     );
     assert!(!crate::gc::should_promote_young_in_place());
-    assert!(!major_pacing_retaining(), "the retaining latch no longer describes the heap");
+    assert!(
+        !major_pacing_retaining(),
+        "the retaining latch no longer describes the heap"
+    );
     crate::gc::policy::test_reset_major_pacing_backoff();
     reset_for_test();
 }

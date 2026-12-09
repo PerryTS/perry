@@ -273,6 +273,17 @@ pub(in crate::gc) fn for_each_remembered_word(mut visit: impl FnMut(usize)) {
     }
 }
 
+/// Set bits of a remembered word whose child [`visit_minor_remembered_slots`]
+/// requests ahead of the visit.
+const REMEMBERED_AHEAD: usize = 4;
+
+/// Prefetch the header of the child named by the lowest set bit of `set`.
+#[inline(always)]
+unsafe fn prefetch_remembered_child(bits: crate::arena::RememberedBits, word: usize, set: u64) {
+    let slot = bits.slot_addr(word, set.trailing_zeros()) as *const u64;
+    super::prefetch::prefetch_boxed_child(*slot);
+}
+
 /// Visit the recorded old in-body slots for a minor. With `consume`, each
 /// remembered word is taken (zeroed) before its slots are visited, and `visit`
 /// re-records the slots that still name a child a minor must keep. Without
@@ -281,6 +292,9 @@ pub(in crate::gc) fn for_each_remembered_word(mut visit: impl FnMut(usize)) {
 /// nothing either, or the retry after a rollback finds the old parents'
 /// slots unrecorded and leaves them naming the young objects it moves.
 /// Returns the slots visited.
+///
+/// The walk only visits: the children it copies wait on the copying minor's
+/// grey list, which is drained once after the walk (R-WALK-ONE-DRAIN).
 pub(in crate::gc) fn visit_minor_remembered_slots(
     consume: bool,
     mut visit: impl FnMut(crate::arena::RememberedBits, *mut u64),
@@ -294,9 +308,26 @@ pub(in crate::gc) fn visit_minor_remembered_slots(
                 } else {
                     bits.peek_word(word)
                 };
+                // The slots of one word are 8 bytes apart, but their children
+                // are anywhere: each visit opens with a cold read of the child
+                // it copies. Request the child of the slot REMEMBERED_AHEAD set
+                // bits later before each visit, so its line is in flight while
+                // this one is copied.
+                let mut ahead = set;
+                for _ in 0..REMEMBERED_AHEAD {
+                    if ahead == 0 {
+                        break;
+                    }
+                    prefetch_remembered_child(bits, word, ahead);
+                    ahead &= ahead - 1;
+                }
                 while set != 0 {
                     let b = set.trailing_zeros();
                     set &= set - 1;
+                    if ahead != 0 {
+                        prefetch_remembered_child(bits, word, ahead);
+                        ahead &= ahead - 1;
+                    }
                     visited += 1;
                     visit(bits, bits.slot_addr(word, b) as *mut u64);
                 }
@@ -1039,13 +1070,27 @@ pub(in crate::gc) fn old_arena_slot_unrecorded(
     rs: *mut u64,
 ) {
     if !super::policy::gc_trace_known_off() {
-        return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+        return old_arena_slot_unrecorded_general(
+            parent_addr,
+            slot_addr,
+            child_addr,
+            base,
+            words,
+            rs,
+        );
     }
     match crate::arena::classify_heap_generation(child_addr) {
         crate::arena::HeapGeneration::Nursery => {}
         crate::arena::HeapGeneration::Old | crate::arena::HeapGeneration::Longlived => return,
         crate::arena::HeapGeneration::Unknown => {
-            return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+            return old_arena_slot_unrecorded_general(
+                parent_addr,
+                slot_addr,
+                child_addr,
+                base,
+                words,
+                rs,
+            );
         }
     }
     let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
@@ -1056,9 +1101,17 @@ pub(in crate::gc) fn old_arena_slot_unrecorded(
     // `slot_takes_remembered_bit` without its weak-holder slot lookup (a
     // call): a weak holder parent takes the general path, which asks it.
     let start = header as usize;
-    let in_body = slot_addr >= start + GC_HEADER_SIZE && slot_addr < start + unsafe { (*header).size } as usize;
+    let in_body = slot_addr >= start + GC_HEADER_SIZE
+        && slot_addr < start + unsafe { (*header).size } as usize;
     if slot_addr == 0 || sabotaged || unsafe { crate::weakref::is_weak_holder_header(header) } {
-        return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+        return old_arena_slot_unrecorded_general(
+            parent_addr,
+            slot_addr,
+            child_addr,
+            base,
+            words,
+            rs,
+        );
     }
     if !in_body || !unsafe { parent_type_takes_remembered_bits(header) } {
         // `remember_old_arena_slot`'s owner form, the child already classified.
@@ -1091,7 +1144,14 @@ pub(in crate::gc) fn old_arena_array_slot_unrecorded(
         crate::arena::HeapGeneration::Nursery => {}
         crate::arena::HeapGeneration::Old | crate::arena::HeapGeneration::Longlived => return,
         crate::arena::HeapGeneration::Unknown => {
-            return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+            return old_arena_slot_unrecorded_general(
+                parent_addr,
+                slot_addr,
+                child_addr,
+                base,
+                words,
+                rs,
+            );
         }
     }
     #[cfg(test)]
@@ -1818,7 +1878,6 @@ pub(crate) fn runtime_compare_exchange_root_atomic_raw_i64(
     slot.compare_exchange(current, new, success, failure)
 }
 
-
 mod runtime_stores;
 pub(crate) use runtime_stores::*;
 
@@ -1837,9 +1896,7 @@ mod maintenance;
 // Remembered-set root marking (dirty-slot work + `RememberedSetRootMarkState`)
 // lives in a sibling module for the 2000-line file-size gate (#10750).
 mod remembered_mark;
-pub(super) use leaf::{
-    decode_raw_pointer_candidate, raw_child_needs_tracking,
-};
+pub(super) use leaf::{decode_raw_pointer_candidate, raw_child_needs_tracking};
 pub(super) use remembered_mark::{dirty_slot_ranges_for, RememberedSetRootMarkState};
 
 pub(super) use super::barrier_store::{barrier_child_prologue, barrier_remembering_active};

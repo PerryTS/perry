@@ -46,6 +46,7 @@ fn any_value() -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -61,6 +62,7 @@ fn method_call(object: Expr, property: &str, args: Vec<Expr>) -> Stmt {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })
 }
 
@@ -249,7 +251,8 @@ fn proven_receivers_keep_the_direct_builtin_call() {
     let ir = main_ir(
         "kind_guard_proven.ts",
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "n".to_string(),

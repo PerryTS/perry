@@ -217,6 +217,7 @@ unsafe fn map_extent(kind: Kind, len: usize) -> *mut u8 {
         let Some(mapped) = mapped_len(len) else {
             return std::ptr::null_mut();
         };
+        crate::gc::purge_allocator_on_region_growth();
         // The reservation publishes and returns the usable start.
         let data = reservation::map(kind, mapped);
         if !data.is_null() {

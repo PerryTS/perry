@@ -45,13 +45,18 @@ fn exact(body: &str) {
 /// The slots merged: the read sees the key, rule on or off.
 fn merged(body: &str) {
     let on = read(body, false);
-    assert!(sees_key(&on), "a merged literal reads every element: {on:?}");
+    assert!(
+        sees_key(&on),
+        "a merged literal reads every element: {on:?}"
+    );
 }
 
 /// node: `get("k")` is the `C` (24.1.1.2 reads entry index "1").
 #[test]
 fn map_from_literal_entries_gets_the_value() {
-    exact(r#"const mp = new Map([["k", new C(3)]]); const g = mp.get("k"); if (g) console.log(g.c);"#);
+    exact(
+        r#"const mp = new Map([["k", new C(3)]]); const g = mp.get("k"); if (g) console.log(g.c);"#,
+    );
 }
 
 /// node: `p[1]` is the `C`.
@@ -69,7 +74,9 @@ fn for_of_destructuring_literal_pairs() {
 /// node: `p[1]` is "z" after a computed-index store.
 #[test]
 fn computed_index_store_merges() {
-    merged(r#"const p: any[] = ["k", new C(4)]; const i = unknown() ? 1 : 0; p[i] = p[0]; console.log(p[1].c);"#);
+    merged(
+        r#"const p: any[] = ["k", new C(4)]; const i = unknown() ? 1 : 0; p[i] = p[0]; console.log(p[1].c);"#,
+    );
 }
 
 /// node: `p[1]` is "k" after `reverse()`.
@@ -111,5 +118,7 @@ fn delete_merges() {
 /// node: after `length = 0` and a push, `p[1]` is "k".
 #[test]
 fn length_store_and_push_merge() {
-    merged(r#"const p: any[] = [new C(4), new C(5)]; p.length = 0; p.push(new C(1), "k"); console.log(p[1].c);"#);
+    merged(
+        r#"const p: any[] = [new C(4), new C(5)]; p.length = 0; p.push(new C(1), "k"); console.log(p[1].c);"#,
+    );
 }

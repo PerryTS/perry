@@ -20,12 +20,19 @@ pub(in crate::server) fn schedule(owner: f64) {
 
 pub(in crate::server) fn scan(visitor: &mut GcRootVisitor<'_>) {
     READY.with_borrow_mut(|ready| {
-        for owner in ready { visitor.visit_nanbox_f64_slot(owner); }
+        for owner in ready {
+            visitor.visit_nanbox_f64_slot(owner);
+        }
     });
 }
 
 pub(super) fn owners(scope: &TransientRootScope) -> Vec<TransientRootedNanbox> {
-    READY.with_borrow(|ready| ready.iter().map(|&owner| scope.root_nanbox(owner)).collect())
+    READY.with_borrow(|ready| {
+        ready
+            .iter()
+            .map(|&owner| scope.root_nanbox(owner))
+            .collect()
+    })
 }
 
 pub(in crate::server) fn clear() {
@@ -33,10 +40,17 @@ pub(in crate::server) fn clear() {
 }
 
 pub(in crate::server) fn finish(owner: f64) {
-    if super::TURNLOOP_UPGRADES.lock().ok().is_some_and(|q| q.iter().any(|u| u.server.to_bits() == owner.to_bits())) {
+    if super::TURNLOOP_UPGRADES
+        .lock()
+        .ok()
+        .is_some_and(|q| q.iter().any(|u| u.server.to_bits() == owner.to_bits()))
+    {
         return;
     }
-    if with_base_server(object_handle(owner), |s| s.pending.is_empty() && s.in_flight.is_empty() && s.pending_client_errors.is_empty()) == Some(true) {
+    if with_base_server(object_handle(owner), |s| {
+        s.pending.is_empty() && s.in_flight.is_empty() && s.pending_client_errors.is_empty()
+    }) == Some(true)
+    {
         READY.with_borrow_mut(|ready| ready.retain(|entry| entry.to_bits() != owner.to_bits()));
     }
 }
@@ -52,7 +66,8 @@ pub(in crate::server) fn save(owner: TransientRootedNanbox, request: f64, respon
             state.next_exchange_slot += 1;
             slot
         })
-    }).expect("HTTP exchange owner has its private state");
+    })
+    .expect("HTTP exchange owner has its private state");
     net::own_set(child.get(), &format!("request{slot}"), request.get());
     net::own_set(child.get(), &format!("response{slot}"), response.get());
     schedule(owner.get());
@@ -61,7 +76,10 @@ pub(in crate::server) fn save(owner: TransientRootedNanbox, request: f64, respon
 
 pub(in crate::server) fn values(owner: f64, slot: usize) -> (f64, f64) {
     let child = object::child(owner);
-    (net::record_get(child, &format!("request{slot}")), net::record_get(child, &format!("response{slot}")))
+    (
+        net::record_get(child, &format!("request{slot}")),
+        net::record_get(child, &format!("response{slot}")),
+    )
 }
 
 pub(in crate::server) fn release(owner: f64, slot: usize) {

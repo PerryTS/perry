@@ -28,15 +28,41 @@ enum Tok {
 
 use Tok::{Hour, Lit, Minute, Second, Zone};
 
-const PARENS: &[Tok] = &[Hour(1), Lit(":"), Minute, Lit(":"), Second, Lit(" ("), Zone, Lit(")")];
+const PARENS: &[Tok] = &[
+    Hour(1),
+    Lit(":"),
+    Minute,
+    Lit(":"),
+    Second,
+    Lit(" ("),
+    Zone,
+    Lit(")"),
+];
 
 fn template(language: &str) -> Option<&'static [Tok]> {
     Some(match language {
         "be" => &[Hour(2), Lit(":"), Minute, Lit(":"), Second, Lit(", "), Zone],
         "ca" | "es" => PARENS,
         "cs" => &[Hour(1), Lit(":"), Minute, Lit(":"), Second, Lit(", "), Zone],
-        "hr" => &[Hour(2), Lit(":"), Minute, Lit(":"), Second, Lit(" ("), Zone, Lit(")")],
-        "ja" => &[Hour(1), Lit("時"), Minute, Lit("分"), Second, Lit("秒 "), Zone],
+        "hr" => &[
+            Hour(2),
+            Lit(":"),
+            Minute,
+            Lit(":"),
+            Second,
+            Lit(" ("),
+            Zone,
+            Lit(")"),
+        ],
+        "ja" => &[
+            Hour(1),
+            Lit("時"),
+            Minute,
+            Lit("分"),
+            Second,
+            Lit("秒 "),
+            Zone,
+        ],
         "yo" => &[Hour(2), Lit(":"), Minute, Lit(":"), Second, Lit(" "), Zone],
         _ => return None,
     })
@@ -76,7 +102,12 @@ pub(super) fn recompose(
     if default_hour_cycle != Some("h23") || hour_cycle != "h23" {
         return None;
     }
-    let value = |kind: &str| parts.iter().find(|(k, _)| *k == kind).map(|(_, v)| v.clone());
+    let value = |kind: &str| {
+        parts
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, v)| v.clone())
+    };
     let (hour, minute, second, zone) = (
         value("hour")?,
         value("minute")?,
@@ -131,7 +162,10 @@ mod tests {
         assert_eq!(joined("ja-JP", "15").as_deref(), Some("15時05分09秒 Z"));
         assert_eq!(joined("ja", "5").as_deref(), Some("5時05分09秒 Z"));
         assert_eq!(joined("es-ES", "15").as_deref(), Some("15:05:09 (Z)"));
-        assert_eq!(joined("ca-ES-valencia", "15").as_deref(), Some("15:05:09 (Z)"));
+        assert_eq!(
+            joined("ca-ES-valencia", "15").as_deref(),
+            Some("15:05:09 (Z)")
+        );
         assert_eq!(joined("cs-CZ", "5").as_deref(), Some("5:05:09, Z"));
         assert_eq!(joined("be", "5").as_deref(), Some("05:05:09, Z"));
         assert_eq!(joined("hr-BA", "5").as_deref(), Some("05:05:09 (Z)"));

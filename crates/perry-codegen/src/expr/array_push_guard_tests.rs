@@ -184,7 +184,8 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
         }],
         return_type: Type::Void,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARRAY_ID,
                 name: "keep".to_string(),
@@ -193,7 +194,8 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
                 init: Some(Expr::Array(Vec::new(), None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: COUNTER_ID,
                     name: "j".to_string(),
@@ -241,6 +243,7 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
         args: vec![Expr::Number(1.0)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     m
@@ -559,7 +562,8 @@ fn field_push_module(field_writeback: Option<String>) -> Module {
         params: Vec::new(),
         return_type: Type::Void,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: RECV_ID,
                 name: "__push_recv".to_string(),
@@ -844,7 +848,8 @@ fn class_field_push_checks_method_before_shared_argument_and_calls_builtin() {
 fn private_module_init_field_receiver_does_not_repeat_lookup_after_argument() {
     let mut module = Module::new("class_field_push_init.ts");
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "__field_push_receiver".into(),

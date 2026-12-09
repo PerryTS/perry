@@ -21,7 +21,8 @@ fn bin(op: BinaryOp, l: Expr, r: Expr) -> Expr {
     }
 }
 fn let_(id: u32, init: Expr, mutable: bool) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -220,6 +221,7 @@ fn effectful_rhs_keeps_the_original_evaluation_order_lowering() {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             },
         ));
     }
@@ -374,6 +376,7 @@ fn certified_numeric_leaf_calls_are_emitted_without_a_call_in_the_region() {
                 args: vec![get(3), get(2)],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
             element_offset: 0,
             byte_offset: 0,
@@ -421,6 +424,7 @@ fn string_code(index: Expr) -> Expr {
         type_args: vec![],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     }
 }
 
@@ -507,6 +511,7 @@ fn string_region_rejects_rebinding_and_calls_before_any_body_effect() {
                 type_args: vec![],
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             }),
         ],
         vec![Stmt::If {
@@ -589,6 +594,7 @@ fn string_array_length_region_rejects_stores_and_calls_before_any_body_effect() 
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         ],
         // An element store.

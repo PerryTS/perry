@@ -11,8 +11,8 @@
 //! Where perry-runtime and Node differ, the facts follow the runtime (each
 //! difference is named at its step).
 
-use super::*;
 use super::native_protocol::event_literal;
+use super::*;
 
 /// The event key of emitter call `call`: its literal, else any key.
 fn event_key(m: &Model, call: CallId) -> Key {
@@ -50,7 +50,15 @@ fn str_node(m: &mut Model, s: &str) -> NodeId {
 /// `recv[key](...args)`: the program's own method call on `recv` (a
 /// program override or a Proxy trap runs), made by `call`.
 #[track_caller]
-fn step_mcall(m: &mut Model, call: CallId, disc: u32, recv: NodeId, key: Key, args: Vec<NodeId>, spread: Vec<NodeId>) -> NodeId {
+fn step_mcall(
+    m: &mut Model,
+    call: CallId,
+    disc: u32,
+    recv: NodeId,
+    key: Key,
+    args: Vec<NodeId>,
+    spread: Vec<NodeId>,
+) -> NodeId {
     step_mcall_named(m, call, disc, recv, key, args, spread, None)
 }
 
@@ -58,7 +66,16 @@ fn step_mcall(m: &mut Model, call: CallId, disc: u32, recv: NodeId, key: Key, ar
 /// runtime's `newListener` / `removeListener` announcements): the call's
 /// event literal, as a program call with a constant event has.
 #[track_caller]
-fn step_mcall_named(m: &mut Model, call: CallId, disc: u32, recv: NodeId, key: Key, args: Vec<NodeId>, spread: Vec<NodeId>, event: Option<&str>) -> NodeId {
+fn step_mcall_named(
+    m: &mut Model,
+    call: CallId,
+    disc: u32,
+    recv: NodeId,
+    key: Key,
+    args: Vec<NodeId>,
+    spread: Vec<NodeId>,
+    event: Option<&str>,
+) -> NodeId {
     let ret = m.node_l("ee-step-ret");
     let call2 = m.calls.len() as CallId;
     let region = m.calls[call as usize].region;
@@ -89,7 +106,15 @@ fn step_mcall_named(m: &mut Model, call: CallId, disc: u32, recv: NodeId, key: K
 
 /// `Reflect.apply(f, this, args)` of every function in `f`, made by `call`.
 #[track_caller]
-fn step_call(m: &mut Model, call: CallId, disc: u32, f: NodeId, this: ThisArg, args: Vec<NodeId>, spread: Vec<NodeId>) -> NodeId {
+fn step_call(
+    m: &mut Model,
+    call: CallId,
+    disc: u32,
+    f: NodeId,
+    this: ThisArg,
+    args: Vec<NodeId>,
+    spread: Vec<NodeId>,
+) -> NodeId {
     let ret = m.node_l("ee-listener-ret");
     let call2 = m.calls.len() as CallId;
     let region = m.calls[call as usize].region;
@@ -118,9 +143,22 @@ fn step_call(m: &mut Model, call: CallId, disc: u32, f: NodeId, this: ThisArg, a
 fn events_of(m: &mut Model, target: NodeId) -> (NodeId, NodeId) {
     let raw = m.node_l("ee-events-read");
     let k = named(m, "_events");
-    m.cons(target, Cons::Load { key: k, dst: raw, region: m.thrown });
+    m.cons(
+        target,
+        Cons::Load {
+            key: k,
+            dst: raw,
+            region: m.thrown,
+        },
+    );
     let events = m.node_l("ee-events");
-    m.cons(raw, Cons::EventsPart { part: events_part::MAP, dst: events });
+    m.cons(
+        raw,
+        Cons::EventsPart {
+            part: events_part::MAP,
+            dst: events,
+        },
+    );
     (raw, events)
 }
 
@@ -133,31 +171,92 @@ fn fresh_events(m: &mut Model, call: CallId, target: NodeId, when: NodeId, test:
     let fresh = m.node_l("ee-fresh-events");
     m.add_tok(fresh, t);
     let made = m.node_l("ee-events-made");
-    m.cons(when, Cons::Guard { test, from: fresh, dst: made });
+    m.cons(
+        when,
+        Cons::Guard {
+            test,
+            from: fresh,
+            dst: made,
+        },
+    );
     let zero = m.node_l("ee-count-zero");
     m.add_prim(zero, prim::NUM);
     let counted = m.node_l("ee-count-reset");
-    m.cons(when, Cons::Guard { test, from: zero, dst: counted });
+    m.cons(
+        when,
+        Cons::Guard {
+            test,
+            from: zero,
+            dst: counted,
+        },
+    );
     let site = m.anon_post_site("EventEmitter _events reset");
     let region = m.calls[call as usize].region;
     let k = named(m, "_events");
-    m.cons(target, Cons::Store { key: k, src: made, site, region });
+    m.cons(
+        target,
+        Cons::Store {
+            key: k,
+            src: made,
+            site,
+            region,
+        },
+    );
     let k = named(m, "_eventsCount");
-    m.cons(target, Cons::Store { key: k, src: counted, site, region });
+    m.cons(
+        target,
+        Cons::Store {
+            key: k,
+            src: counted,
+            site,
+            region,
+        },
+    );
     made
 }
 
 /// `events.removeListener !== undefined`: `target.emit("removeListener",
 /// type, announced)` (runtime `emit_remove_listener_if_watched`).
-fn announce_removal(m: &mut Model, call: CallId, disc: u32, target: NodeId, events: NodeId, ty: NodeId, announced: NodeId) {
+fn announce_removal(
+    m: &mut Model,
+    call: CallId,
+    disc: u32,
+    target: NodeId,
+    events: NodeId,
+    ty: NodeId,
+    announced: NodeId,
+) {
     let rl = m.node_l("ee-remove-watch");
     let k = named(m, "removeListener");
-    m.cons(events, Cons::Load { key: k, dst: rl, region: m.thrown });
+    m.cons(
+        events,
+        Cons::Load {
+            key: k,
+            dst: rl,
+            region: m.thrown,
+        },
+    );
     let recv = m.node_l("ee-remove-announce");
-    m.cons(rl, Cons::Guard { test: guard::NOT_UNDEF, from: target, dst: recv });
+    m.cons(
+        rl,
+        Cons::Guard {
+            test: guard::NOT_UNDEF,
+            from: target,
+            dst: recv,
+        },
+    );
     let meta = str_node(m, "removeListener");
     let emit = named(m, "emit");
-    step_mcall_named(m, call, disc, recv, emit, vec![meta, ty, announced], Vec::new(), Some("removeListener"));
+    step_mcall_named(
+        m,
+        call,
+        disc,
+        recv,
+        emit,
+        vec![meta, ty, announced],
+        Vec::new(),
+        Some("removeListener"),
+    );
 }
 
 /// Rule EE-ADD: node's `_addListener(target, type, listener, prepend)` on
@@ -178,7 +277,13 @@ fn announce_removal(m: &mut Model, call: CallId, disc: u32, target: NodeId, even
 /// map`, `target._eventsCount = 0`), and the listener goes there. PERRY vs
 /// NODE: the runtime does so for any primitive; node only for `undefined`
 /// (`null` throws at `events.newListener`).
-pub(super) fn program_events_add(m: &mut Model, origin: Tok, call: CallId, prepend: bool, stored: NodeId) {
+pub(super) fn program_events_add(
+    m: &mut Model,
+    origin: Tok,
+    call: CallId,
+    prepend: bool,
+    stored: NodeId,
+) {
     let c = m.calls[call as usize].clone();
     let Some(&listener) = c.arg(1) else {
         return;
@@ -192,45 +297,143 @@ pub(super) fn program_events_add(m: &mut Model, origin: Tok, call: CallId, prepe
     // EE-NEW, on the program's own objects (a realm-born emitter always
     // holds the runtime's map).
     let owner = m.node_l("ee-owner");
-    m.cons(target, Cons::EventsPart { part: events_part::OWNER, dst: owner });
+    m.cons(
+        target,
+        Cons::EventsPart {
+            part: events_part::OWNER,
+            dst: owner,
+        },
+    );
     let owned = m.node_l("ee-owner-events");
     let k = named(m, "_events");
-    m.cons(owner, Cons::Load { key: k, dst: owned, region: m.thrown });
+    m.cons(
+        owner,
+        Cons::Load {
+            key: k,
+            dst: owned,
+            region: m.thrown,
+        },
+    );
     let prims = m.node_l("ee-events-prim");
-    m.cons(owned, Cons::EventsPart { part: events_part::PRIM, dst: prims });
-    for test in [guard::NULLISH, guard::BOXED_NUM, guard::BOXED_STR, guard::BOXED_BOOL, guard::BOXED_OTHER] {
+    m.cons(
+        owned,
+        Cons::EventsPart {
+            part: events_part::PRIM,
+            dst: prims,
+        },
+    );
+    for test in [
+        guard::NULLISH,
+        guard::BOXED_NUM,
+        guard::BOXED_STR,
+        guard::BOXED_BOOL,
+        guard::BOXED_OTHER,
+    ] {
         let made = fresh_events(m, call, owner, prims, test);
         m.edge(made, events);
     }
     // `events.newListener !== undefined`: `target.emit("newListener", type, listener)`.
     let nl = m.node_l("ee-new-listener");
     let k = named(m, "newListener");
-    m.cons(events, Cons::Load { key: k, dst: nl, region: m.thrown });
+    m.cons(
+        events,
+        Cons::Load {
+            key: k,
+            dst: nl,
+            region: m.thrown,
+        },
+    );
     let announce = m.node_l("ee-announce");
-    m.cons(nl, Cons::Guard { test: guard::NOT_UNDEF, from: target, dst: announce });
+    m.cons(
+        nl,
+        Cons::Guard {
+            test: guard::NOT_UNDEF,
+            from: target,
+            dst: announce,
+        },
+    );
     let meta = str_node(m, "newListener");
     let ty = event_arg(m, call);
     let emit = named(m, "emit");
-    step_mcall_named(m, call, 1, announce, emit, vec![meta, ty, listener], Vec::new(), Some("newListener"));
+    step_mcall_named(
+        m,
+        call,
+        1,
+        announce,
+        emit,
+        vec![meta, ty, listener],
+        Vec::new(),
+        Some("newListener"),
+    );
     // `existing = events[type]`.
     let key = event_key(m, call);
     let existing = m.node_l("ee-existing");
-    m.cons(events, Cons::Load { key, dst: existing, region: m.thrown });
+    m.cons(
+        events,
+        Cons::Load {
+            key,
+            dst: existing,
+            region: m.thrown,
+        },
+    );
     // `undefined`: `events[type] = stored; ++target._eventsCount`.
     let first = m.node_l("ee-first");
-    m.cons(existing, Cons::Guard { test: guard::UNDEF, from: stored, dst: first });
-    m.cons(events, Cons::Store { key, src: first, site, region });
+    m.cons(
+        existing,
+        Cons::Guard {
+            test: guard::UNDEF,
+            from: stored,
+            dst: first,
+        },
+    );
+    m.cons(
+        events,
+        Cons::Store {
+            key,
+            src: first,
+            site,
+            region,
+        },
+    );
     let count = m.node_l("ee-count");
     let k = named(m, "_eventsCount");
-    m.cons(target, Cons::Load { key: k, dst: count, region: m.thrown });
+    m.cons(
+        target,
+        Cons::Load {
+            key: k,
+            dst: count,
+            region: m.thrown,
+        },
+    );
     let one = m.node_l("ee-count-one");
     m.add_prim(one, prim::NUM);
     let counted = m.node_l("ee-count-new");
-    m.cons(existing, Cons::Guard { test: guard::UNDEF, from: one, dst: counted });
-    m.cons(target, Cons::Store { key: k, src: counted, site, region });
+    m.cons(
+        existing,
+        Cons::Guard {
+            test: guard::UNDEF,
+            from: one,
+            dst: counted,
+        },
+    );
+    m.cons(
+        target,
+        Cons::Store {
+            key: k,
+            src: counted,
+            site,
+            region,
+        },
+    );
     // A function: the pair, stored under `type`.
     let func = m.node_l("ee-existing-fn");
-    m.cons(existing, Cons::EventsPart { part: events_part::FN, dst: func });
+    m.cons(
+        existing,
+        Cons::EventsPart {
+            part: events_part::FN,
+            dst: func,
+        },
+    );
     let pair = site_tmpl(m, call, "Array");
     let elems = m.field_any(pair);
     m.edge(func, elems);
@@ -238,18 +441,46 @@ pub(super) fn program_events_add(m: &mut Model, origin: Tok, call: CallId, prepe
     let pair_node = m.node_l("ee-pair");
     m.add_tok(pair_node, pair);
     let paired = m.node_l("ee-paired");
-    m.cons(func, Cons::Guard { test: guard::TRUTHY, from: pair_node, dst: paired });
-    m.cons(events, Cons::Store { key, src: paired, site, region });
+    m.cons(
+        func,
+        Cons::Guard {
+            test: guard::TRUTHY,
+            from: pair_node,
+            dst: paired,
+        },
+    );
+    m.cons(
+        events,
+        Cons::Store {
+            key,
+            src: paired,
+            site,
+            region,
+        },
+    );
     // A list: its own `push` / `unshift`.
     let list = m.node_l("ee-existing-list");
-    m.cons(existing, Cons::EventsPart { part: events_part::LIST, dst: list });
+    m.cons(
+        existing,
+        Cons::EventsPart {
+            part: events_part::LIST,
+            dst: list,
+        },
+    );
     let grow = named(m, if prepend { "unshift" } else { "push" });
     step_mcall(m, call, 2, list, grow, vec![stored], Vec::new());
     // The leak check: `_getMaxListeners(target)`, then the list's
     // `length` and `warned`, and `existing.warned = true`.
     let max = m.node_l("ee-max");
     let k = named(m, "_maxListeners");
-    m.cons(target, Cons::Load { key: k, dst: max, region: m.thrown });
+    m.cons(
+        target,
+        Cons::Load {
+            key: k,
+            dst: max,
+            region: m.thrown,
+        },
+    );
     let checked = m.node_l("ee-checked");
     m.edge(list, checked);
     m.edge(paired, checked);
@@ -258,9 +489,24 @@ pub(super) fn program_events_add(m: &mut Model, origin: Tok, call: CallId, prepe
     for (k, store) in [("length", false), ("warned", true)] {
         let k = named(m, k);
         let read = m.node_l("ee-check-read");
-        m.cons(checked, Cons::Load { key: k, dst: read, region: m.thrown });
+        m.cons(
+            checked,
+            Cons::Load {
+                key: k,
+                dst: read,
+                region: m.thrown,
+            },
+        );
         if store {
-            m.cons(checked, Cons::Store { key: k, src: yes, site, region });
+            m.cons(
+                checked,
+                Cons::Store {
+                    key: k,
+                    src: yes,
+                    site,
+                    region,
+                },
+            );
         }
     }
 }
@@ -269,11 +515,30 @@ pub(super) fn program_events_add(m: &mut Model, origin: Tok, call: CallId, prepe
 /// function (`FN`) and the list (`LIST`) values.
 fn handler_parts(m: &mut Model, events: NodeId, key: Key) -> (NodeId, NodeId) {
     let handler = m.node_l("ee-handler");
-    m.cons(events, Cons::Load { key, dst: handler, region: m.thrown });
+    m.cons(
+        events,
+        Cons::Load {
+            key,
+            dst: handler,
+            region: m.thrown,
+        },
+    );
     let func = m.node_l("ee-handler-fn");
-    m.cons(handler, Cons::EventsPart { part: events_part::FN, dst: func });
+    m.cons(
+        handler,
+        Cons::EventsPart {
+            part: events_part::FN,
+            dst: func,
+        },
+    );
     let list = m.node_l("ee-handler-list");
-    m.cons(handler, Cons::EventsPart { part: events_part::LIST, dst: list });
+    m.cons(
+        handler,
+        Cons::EventsPart {
+            part: events_part::LIST,
+            dst: list,
+        },
+    );
     (func, list)
 }
 
@@ -285,7 +550,14 @@ fn handler_parts(m: &mut Model, events: NodeId, key: Key) -> (NodeId, NodeId) {
 fn list_entries(m: &mut Model, list: NodeId) -> NodeId {
     let e = m.node_l("ee-list-entry");
     let k = m.elem_key();
-    m.cons(list, Cons::Load { key: k, dst: e, region: m.thrown });
+    m.cons(
+        list,
+        Cons::Load {
+            key: k,
+            dst: e,
+            region: m.thrown,
+        },
+    );
     e
 }
 
@@ -297,7 +569,13 @@ fn list_entries(m: &mut Model, list: NodeId) -> NodeId {
 /// entry called the same way. The unhandled `"error"` throw and the Boolean
 /// result are the summary's (`event_emitter_method`). The monitor read is
 /// of any key here (a superset of the registered symbol's).
-pub(super) fn program_events_emit(m: &mut Model, origin: Tok, call: CallId, listener_this: ThisArg, may_be_error: bool) {
+pub(super) fn program_events_emit(
+    m: &mut Model,
+    origin: Tok,
+    call: CallId,
+    listener_this: ThisArg,
+    may_be_error: bool,
+) {
     let c = m.calls[call as usize].clone();
     let target = m.node_l("ee-target");
     m.add_tok(target, origin);
@@ -305,9 +583,23 @@ pub(super) fn program_events_emit(m: &mut Model, origin: Tok, call: CallId, list
     let args: Vec<NodeId> = c.args_from(1).to_vec();
     if may_be_error {
         let monitor = m.node_l("ee-error-monitor");
-        m.cons(events, Cons::Load { key: Key::Any(0), dst: monitor, region: m.thrown });
+        m.cons(
+            events,
+            Cons::Load {
+                key: Key::Any(0),
+                dst: monitor,
+                region: m.thrown,
+            },
+        );
         let recv = m.node_l("ee-monitor-emit");
-        m.cons(monitor, Cons::Guard { test: guard::NOT_UNDEF, from: target, dst: recv });
+        m.cons(
+            monitor,
+            Cons::Guard {
+                test: guard::NOT_UNDEF,
+                from: target,
+                dst: recv,
+            },
+        );
         let sym = m.node_l("ee-monitor-symbol");
         m.add_prim(sym, prim::SYMBOL);
         let emit = named(m, "emit");
@@ -317,7 +609,15 @@ pub(super) fn program_events_emit(m: &mut Model, origin: Tok, call: CallId, list
     }
     let key = event_key(m, call);
     let (func, list) = handler_parts(m, events, key);
-    step_call(m, call, 4, func, listener_this.clone(), args.clone(), c.spread.clone());
+    step_call(
+        m,
+        call,
+        4,
+        func,
+        listener_this.clone(),
+        args.clone(),
+        c.spread.clone(),
+    );
     let entries = list_entries(m, list);
     step_call(m, call, 5, entries, listener_this, args, c.spread.clone());
 }
@@ -328,10 +628,23 @@ pub(super) fn program_events_emit(m: &mut Model, origin: Tok, call: CallId, list
 /// evlistener` for one function, a function `listener` in a list).
 fn unwrapped(m: &mut Model, entries: NodeId, dst: NodeId) {
     let func = m.node_l("ee-unwrap-fn");
-    m.cons(entries, Cons::EventsPart { part: events_part::FN, dst: func });
+    m.cons(
+        entries,
+        Cons::EventsPart {
+            part: events_part::FN,
+            dst: func,
+        },
+    );
     let inner = m.node_l("ee-unwrap-read");
     let k = named(m, "listener");
-    m.cons(func, Cons::Load { key: k, dst: inner, region: m.thrown });
+    m.cons(
+        func,
+        Cons::Load {
+            key: k,
+            dst: inner,
+            region: m.thrown,
+        },
+    );
     m.cons(inner, Cons::NotNullish { dst });
 }
 
@@ -340,7 +653,14 @@ fn unwrapped(m: &mut Model, entries: NodeId, dst: NodeId) {
 /// `events[type]` in a new Array `fa` holds; `listeners` also holds each
 /// callable entry's `listener` (a once wrapper's original). `cell`: the
 /// summary's internal entries, unwrapped the same way.
-pub(super) fn program_events_listeners(m: &mut Model, origin: Tok, call: CallId, unwrap: bool, cell: NodeId, fa: NodeId) {
+pub(super) fn program_events_listeners(
+    m: &mut Model,
+    origin: Tok,
+    call: CallId,
+    unwrap: bool,
+    cell: NodeId,
+    fa: NodeId,
+) {
     let target = m.node_l("ee-target");
     m.add_tok(target, origin);
     let (_, events) = events_of(m, target);
@@ -380,7 +700,14 @@ pub(super) fn program_events_count(m: &mut Model, origin: Tok, call: CallId) {
 /// delete, `array_method`): a superset, since a program `splice` override
 /// or a Proxy trap would run there while the runtime's internal splice
 /// runs none.
-pub(super) fn program_events_remove(m: &mut Model, target: NodeId, call: CallId, key: Key, ty: NodeId, listener: NodeId) {
+pub(super) fn program_events_remove(
+    m: &mut Model,
+    target: NodeId,
+    call: CallId,
+    key: Key,
+    ty: NodeId,
+    listener: NodeId,
+) {
     let site = m.anon_post_site("EventEmitter removeListener");
     let region = m.calls[call as usize].region;
     let (_, events) = events_of(m, target);
@@ -388,28 +715,77 @@ pub(super) fn program_events_remove(m: &mut Model, target: NodeId, call: CallId,
     // A function entry.
     let inner = m.node_l("ee-remove-inner");
     let k = named(m, "listener");
-    m.cons(func, Cons::Load { key: k, dst: inner, region: m.thrown });
+    m.cons(
+        func,
+        Cons::Load {
+            key: k,
+            dst: inner,
+            region: m.thrown,
+        },
+    );
     let count = m.node_l("ee-count");
     let k = named(m, "_eventsCount");
-    m.cons(target, Cons::Load { key: k, dst: count, region: m.thrown });
+    m.cons(
+        target,
+        Cons::Load {
+            key: k,
+            dst: count,
+            region: m.thrown,
+        },
+    );
     let num = m.node_l("ee-count-num");
     m.add_prim(num, prim::NUM);
     let counted = m.node_l("ee-count-less");
-    m.cons(func, Cons::Guard { test: guard::TRUTHY, from: num, dst: counted });
-    m.cons(target, Cons::Store { key: k, src: counted, site, region });
+    m.cons(
+        func,
+        Cons::Guard {
+            test: guard::TRUTHY,
+            from: num,
+            dst: counted,
+        },
+    );
+    m.cons(
+        target,
+        Cons::Store {
+            key: k,
+            src: counted,
+            site,
+            region,
+        },
+    );
     fresh_events(m, call, target, func, guard::TRUTHY);
     let gone = m.node_l("ee-remove-from");
-    m.cons(func, Cons::Guard { test: guard::TRUTHY, from: events, dst: gone });
+    m.cons(
+        func,
+        Cons::Guard {
+            test: guard::TRUTHY,
+            from: events,
+            dst: gone,
+        },
+    );
     let reason = m.reason("EventEmitter removeListener deletes events[type]");
     match key {
         Key::Named(a) => m.cons(gone, Cons::DeleteKey { key: a, reason }),
-        Key::Any(_) => m.cons(gone, Cons::Hard { kind: Hard::E7Delete, reason }),
+        Key::Any(_) => m.cons(
+            gone,
+            Cons::Hard {
+                kind: Hard::E7Delete,
+                reason,
+            },
+        ),
     }
     let announced = m.node_l("ee-remove-announced");
     m.cons(inner, Cons::NotNullish { dst: announced });
     m.edge(listener, announced);
     let fn_recv = m.node_l("ee-remove-fn-target");
-    m.cons(func, Cons::Guard { test: guard::TRUTHY, from: target, dst: fn_recv });
+    m.cons(
+        func,
+        Cons::Guard {
+            test: guard::TRUTHY,
+            from: target,
+            dst: fn_recv,
+        },
+    );
     announce_removal(m, call, 6, fn_recv, events, ty, announced);
     // A list entry.
     let pos = m.node_l("ee-remove-position");
@@ -417,9 +793,24 @@ pub(super) fn program_events_remove(m: &mut Model, target: NodeId, call: CallId,
     let splice = named(m, "splice");
     step_mcall(m, call, 7, list, splice, vec![pos, pos], Vec::new());
     let entries = list_entries(m, list);
-    m.cons(events, Cons::Store { key, src: entries, site, region });
+    m.cons(
+        events,
+        Cons::Store {
+            key,
+            src: entries,
+            site,
+            region,
+        },
+    );
     let list_recv = m.node_l("ee-remove-list-target");
-    m.cons(list, Cons::Guard { test: guard::TRUTHY, from: target, dst: list_recv });
+    m.cons(
+        list,
+        Cons::Guard {
+            test: guard::TRUTHY,
+            from: target,
+            dst: list_recv,
+        },
+    );
     announce_removal(m, call, 8, list_recv, events, ty, listener);
 }
 
@@ -450,7 +841,12 @@ pub(super) fn once_wrapper(m: &mut Model, origin: Tok, call: CallId) -> NodeId {
     if m.once_wraps[i as usize].key != key {
         m.once_wraps[i as usize].key = Key::Any(0);
     }
-    let OnceWrap { target, ty, listener, .. } = m.once_wraps[i as usize].clone();
+    let OnceWrap {
+        target,
+        ty,
+        listener,
+        ..
+    } = m.once_wraps[i as usize].clone();
     m.add_tok(target, origin);
     let event = event_arg(m, call);
     m.edge(event, ty);
@@ -484,14 +880,27 @@ pub(super) fn once_wrapper(m: &mut Model, origin: Tok, call: CallId) -> NodeId {
 /// `undefined` (fired, or no callable listener).
 pub(crate) fn once_wrapper_call(m: &mut Model, call: CallId, i: u32) {
     let c = m.calls[call as usize].clone();
-    let OnceWrap { target, ty, listener, key } = m.once_wraps[i as usize].clone();
+    let OnceWrap {
+        target,
+        ty,
+        listener,
+        key,
+    } = m.once_wraps[i as usize].clone();
     let w = m.tok(TokKind::BuiltinFn(Native::OnceWrapper(i)));
     let wn = m.node_l("once-wrapper");
     m.add_tok(wn, w);
     let rl = named(m, "removeListener");
     step_mcall(m, call, 1, target, rl, vec![ty, wn], Vec::new());
     program_events_remove(m, target, call, key, ty, wn);
-    let r = step_call(m, call, 2, listener, ThisArg::Node(target), c.args.clone(), c.spread.clone());
+    let r = step_call(
+        m,
+        call,
+        2,
+        listener,
+        ThisArg::Node(target),
+        c.args.clone(),
+        c.spread.clone(),
+    );
     m.edge(r, c.ret);
     m.add_prim(c.ret, prim::UNDEF);
 }

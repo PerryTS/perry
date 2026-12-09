@@ -463,26 +463,32 @@ mod tests {
             for callable_first in [true, false] {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let opts = scope.root_raw_mut_ptr(crate::object::js_object_alloc_plain(1));
-                let getter = scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(get_read, 0), 1));
+                let getter =
+                    scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(get_read, 0), 1));
                 getter.with_mut_ptr(|g| {
-                    crate::closure::js_closure_set_capture_f64(g, 0, u8::from(callable_first) as f64)
+                    crate::closure::js_closure_set_capture_f64(
+                        g,
+                        0,
+                        u8::from(callable_first) as f64,
+                    )
                 });
                 crate::object::install_fresh_accessor_property(
                     opts.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
                     "read".to_owned(),
                     crate::object::AccessorDescriptor {
-                        get: box_pointer(getter.get_raw_mut_ptr::<ClosureHeader>().cast()).to_bits(),
+                        get: box_pointer(getter.get_raw_mut_ptr::<ClosureHeader>().cast())
+                            .to_bits(),
                         set: 0,
                     },
                     crate::object::PropertyAttrs::new(true, true, true),
                 );
                 GETS.with(|n| n.set(0));
-                let stream = new(opts.with_mut_ptr(|obj: *mut crate::object::ObjectHeader| {
-                    box_pointer(obj.cast())
-                }));
+                let stream = new(opts
+                    .with_mut_ptr(|obj: *mut crate::object::ObjectHeader| box_pointer(obj.cast())));
                 assert_eq!(GETS.with(Cell::get), if callable_first { 2 } else { 1 });
                 let stored = unsafe {
-                    crate::runtime_state_key!(b"_read").read_own(object_ptr_from_value(stream).unwrap())
+                    crate::runtime_state_key!(b"_read")
+                        .read_own(object_ptr_from_value(stream).unwrap())
                 };
                 assert_eq!(stored, callable_first.then_some(42.0));
             }

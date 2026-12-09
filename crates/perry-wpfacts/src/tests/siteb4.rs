@@ -17,7 +17,11 @@ fn facts_at(path: &str, src: &str) -> crate::ProgramFacts {
 }
 
 fn reads(pf: &crate::ProgramFacts, path: &str, key: &str) -> Vec<(u32, bool, crate::Verdict)> {
-    let mi = pf.module_paths.iter().position(|p| p == path).expect("module") as u32;
+    let mi = pf
+        .module_paths
+        .iter()
+        .position(|p| p == path)
+        .expect("module") as u32;
     pf.sites
         .iter()
         .filter(|s| s.module == mi && s.key == key && !s.access.is_store())
@@ -31,7 +35,10 @@ fn proven(v: &crate::Verdict) -> bool {
 
 fn show_class(tag: &str, pf: &crate::ProgramFacts, class: &str) {
     for t in pf.templates.iter().filter(|t| t.display.ends_with(class)) {
-        eprintln!("SB4 {tag} tmpl {} fixed_layout={} birth_keys={:?}", t.display, t.fixed_layout, t.birth_keys);
+        eprintln!(
+            "SB4 {tag} tmpl {} fixed_layout={} birth_keys={:?}",
+            t.display, t.fixed_layout, t.birth_keys
+        );
         for f in &t.fields {
             eprintln!(
                 "SB4 {tag}   field {} slot={:?} definite={} data={} wc={} wp={}",
@@ -48,7 +55,10 @@ fn facts_multi(mods: &[(&str, &str)]) -> crate::ProgramFacts {
         .map(|(path, src)| {
             let module = perry_parser::parse_typescript(src, path).expect("parses");
             let name = path.trim_end_matches(".js").trim_end_matches(".ts");
-            (path.to_string(), perry_hir::lower_module(&module, name, path).expect("lowers"))
+            (
+                path.to_string(),
+                perry_hir::lower_module(&module, name, path).expect("lowers"),
+            )
         })
         .collect();
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
@@ -119,17 +129,28 @@ fn whole_inh(mods: &[(&str, String)], inherited: &Inherited) -> crate::ProgramFa
             // inherited field is then no reservation of the child.
             let mut hir = match inherited.iter().find(|(m, _)| m == name) {
                 Some((_, fields)) => {
-                    let mut by: std::collections::HashMap<String, Vec<(String, perry_hir::types::Type)>> =
-                        std::collections::HashMap::new();
+                    let mut by: std::collections::HashMap<
+                        String,
+                        Vec<(String, perry_hir::types::Type)>,
+                    > = std::collections::HashMap::new();
                     for (cls, ks) in fields.iter() {
                         by.insert(
                             cls.to_string(),
-                            ks.iter().map(|k| (k.to_string(), perry_hir::types::Type::Any)).collect(),
+                            ks.iter()
+                                .map(|k| (k.to_string(), perry_hir::types::Type::Any))
+                                .collect(),
                         );
                     }
-                    perry_hir::lower_module_with_class_id_types_and_seed(&module, name, &path, 1000, None, Some(&by))
-                        .expect("lowers")
-                        .0
+                    perry_hir::lower_module_with_class_id_types_and_seed(
+                        &module,
+                        name,
+                        &path,
+                        1000,
+                        None,
+                        Some(&by),
+                    )
+                    .expect("lowers")
+                    .0
                 }
                 None => perry_hir::lower_module(&module, name, &path).expect("lowers"),
             };
@@ -174,8 +195,14 @@ fn siteb4_s3_parent_through_barrel() {
     let mods = vec![
         ("core", format!("export {ED}export {CTL}")),
         ("three", "export * from './core';\n".to_string()),
-        ("orbit", format!("import {{ Controls }} from './three';\nexport {ORB}")),
-        ("main", format!("import {{ Orbit }} from './orbit';\n{MAIN}")),
+        (
+            "orbit",
+            format!("import {{ Controls }} from './three';\nexport {ORB}"),
+        ),
+        (
+            "main",
+            format!("import {{ Orbit }} from './orbit';\n{MAIN}"),
+        ),
     ];
     let pf = whole(&mods);
     assert!(check("s3", &pf, "orbit.ts"));
@@ -186,8 +213,14 @@ fn siteb4_s3_parent_through_barrel() {
 #[test]
 fn siteb4_s3b_parent_module_later() {
     let mods = vec![
-        ("main", format!("import {{ Orbit }} from './orbit';\n{MAIN}")),
-        ("orbit", format!("import {{ Controls }} from './three';\nexport {ORB}")),
+        (
+            "main",
+            format!("import {{ Orbit }} from './orbit';\n{MAIN}"),
+        ),
+        (
+            "orbit",
+            format!("import {{ Controls }} from './three';\nexport {ORB}"),
+        ),
         ("three", "export * from './core';\n".to_string()),
         ("core", format!("export {ED}export {CTL}")),
     ];
@@ -199,8 +232,14 @@ fn siteb4_s3b_parent_module_later() {
 #[test]
 fn siteb4_s3c_direct_import_later() {
     let mods = vec![
-        ("main", format!("import {{ Orbit }} from './orbit';\n{MAIN}")),
-        ("orbit", format!("import {{ Controls }} from './core';\nexport {ORB}")),
+        (
+            "main",
+            format!("import {{ Orbit }} from './orbit';\n{MAIN}"),
+        ),
+        (
+            "orbit",
+            format!("import {{ Controls }} from './core';\nexport {ORB}"),
+        ),
         ("core", format!("export {ED}export {CTL}")),
     ];
     let pf = whole(&mods);
@@ -213,8 +252,14 @@ fn siteb4_s3c_direct_import_later() {
 #[test]
 fn siteb4_s4_inherited_field_parent_value() {
     let mods = vec![
-        ("main", format!("import {{ Orbit }} from './orbit';\n{MAIN}")),
-        ("orbit", format!("import {{ Controls }} from './core';\nexport {ORB}")),
+        (
+            "main",
+            format!("import {{ Orbit }} from './orbit';\n{MAIN}"),
+        ),
+        (
+            "orbit",
+            format!("import {{ Controls }} from './core';\nexport {ORB}"),
+        ),
         ("core", format!("export {ED}export {CTL}")),
     ];
     let inh = [("orbit", vec![("Controls", vec!["object", "el", "enabled"])])];
@@ -222,14 +267,28 @@ fn siteb4_s4_inherited_field_parent_value() {
     assert!(check("s4", &pf, "orbit.ts"));
     // The stores before `this` leaks are definite birth fields (base: the
     // phase taken before the parent value settled left none of them).
-    let t = pf.templates.iter().find(|t| t.display.ends_with(":Orbit")).expect("Orbit");
+    let t = pf
+        .templates
+        .iter()
+        .find(|t| t.display.ends_with(":Orbit"))
+        .expect("Orbit");
     for k in ["ptrs", "sph"] {
         let f = t.fields.iter().find(|f| f.key == k).expect("field");
-        assert!(f.definite && f.slot.is_some(), "{k}: definite={} slot={:?}", f.definite, f.slot);
+        assert!(
+            f.definite && f.slot.is_some(),
+            "{k}: definite={} slot={:?}",
+            f.definite,
+            f.slot
+        );
     }
     for k in ["ptrs", "sph"] {
         for s in reads(&pf, "orbit.ts", k) {
-            assert!(!matches!(s.2, crate::Verdict::OwnDataOrAbsent), ".{k} @{}: {:?}", s.0, s.2);
+            assert!(
+                !matches!(s.2, crate::Verdict::OwnDataOrAbsent),
+                ".{k} @{}: {:?}",
+                s.0,
+                s.2
+            );
         }
     }
 }

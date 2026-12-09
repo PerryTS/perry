@@ -1313,14 +1313,7 @@ pub(crate) fn with_fresh_accessor_property(
     store: impl FnOnce(KeyTarget),
 ) {
     crate::closure::shape::note_function_own_state_changed(obj);
-    note_element_install(
-        obj,
-        &[AttrsEdit::Accessor(
-            key,
-            acc.get != 0,
-            acc.set != 0,
-        )],
-    );
+    note_element_install(obj, &[AttrsEdit::Accessor(key, acc.get != 0, acc.set != 0)]);
     let function = HolderEdit::new(obj);
     let target = HolderEdit::target_of(&function, obj);
     super::prop_plan::prop_plan_epoch_bump_for_owner(obj);

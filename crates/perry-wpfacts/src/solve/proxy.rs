@@ -329,8 +329,10 @@ impl Model {
             return k;
         }
         match key {
-            Key::Named(a) if self.atoms[a as usize].starts_with(builtins::WK_PREFIX)
-                || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX) => {
+            Key::Named(a)
+                if self.atoms[a as usize].starts_with(builtins::WK_PREFIX)
+                    || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX) =>
+            {
                 let names = self.str_set(&[a]);
                 self.add_s(k, &[], prim::STR | prim::SYMBOL, names);
             }
@@ -754,7 +756,14 @@ impl Model {
                 },
             );
         }
-        for name in ["enumerable", "configurable", "value", "writable", "get", "set"] {
+        for name in [
+            "enumerable",
+            "configurable",
+            "value",
+            "writable",
+            "get",
+            "set",
+        ] {
             let a = self.atom(name);
             self.proxy_apply(
                 NO_NODE,
@@ -1293,7 +1302,10 @@ impl Model {
             // first Proxy is met (`chain_set_made`); until then nothing
             // reaches them. `lazydst_off`: made now.
             let made = match self.lazydst_off {
-                true => (self.node_l("chain-set-value"), self.node_l("chain-set-throw")),
+                true => (
+                    self.node_l("chain-set-value"),
+                    self.node_l("chain-set-throw"),
+                ),
                 false => (NO_NODE, NO_NODE),
             };
             self.chain_set_nodes.insert(k, made);
@@ -1573,7 +1585,14 @@ impl Model {
         }
         for &s in &c.spread {
             let key = self.elem_key();
-            self.cons(s, Cons::Load { key, dst: fa, region: self.read_region() });
+            self.cons(
+                s,
+                Cons::Load {
+                    key,
+                    dst: fa,
+                    region: self.read_region(),
+                },
+            );
         }
         arr
     }
@@ -1614,9 +1633,14 @@ impl Model {
             Some(&th) => th,
             None => {
                 let th = self.node_l("proxy-apply-this");
-                self.proxies[p as usize].ops.insert(ProxyOp::Apply(call), th);
+                self.proxies[p as usize]
+                    .ops
+                    .insert(ProxyOp::Apply(call), th);
                 let t = self.proxies[p as usize].target;
-                let (ret, region) = (self.calls[call as usize].ret, self.calls[call as usize].region);
+                let (ret, region) = (
+                    self.calls[call as usize].ret,
+                    self.calls[call as usize].region,
+                );
                 let arr = self.proxy_args_array(call);
                 self.proxy_trap_in(p, "apply", None, vec![t, th, arr], ret, region);
                 let call2 = self.proxy_fwd_call(call, ThisArg::Node(th), ret);
@@ -1650,7 +1674,10 @@ impl Model {
             let fresh = !self.proxies[p as usize]
                 .ops
                 .contains_key(&ProxyOp::ConstructFwd(root));
-            let nts = match self.proxies[p as usize].ops.get(&ProxyOp::ConstructFwd(root)) {
+            let nts = match self.proxies[p as usize]
+                .ops
+                .get(&ProxyOp::ConstructFwd(root))
+            {
                 Some(&g) => g,
                 None => {
                     let g = self.node_l("proxy-fwd-new-target");
@@ -1676,7 +1703,10 @@ impl Model {
             return;
         }
         let t = self.proxies[p as usize].target;
-        let (ret, region) = (self.calls[call as usize].ret, self.calls[call as usize].region);
+        let (ret, region) = (
+            self.calls[call as usize].ret,
+            self.calls[call as usize].region,
+        );
         let arr = self.proxy_args_array(call);
         let pt = self.tok(TokKind::Proxy(p));
         let nt = self.node_l("proxy-new-target");

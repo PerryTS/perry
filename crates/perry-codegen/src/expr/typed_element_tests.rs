@@ -283,7 +283,8 @@ fn arena_module(call_between: bool) -> Module {
         field("right", Type::Named("Int32Array".to_string())),
         field("size", Type::Number),
     ])];
-    let mut make = vec![Stmt::Let { lexical: false,
+    let mut make = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 4,
         name: "i".to_string(),
@@ -307,6 +308,7 @@ fn arena_module(call_between: bool) -> Module {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
     }
     make.push(store(1, "right", 4, Expr::LocalGet(3)));
@@ -328,7 +330,8 @@ fn arena_module(call_between: bool) -> Module {
             "check",
             vec![holder_param(), param(2, "i", Type::Number)],
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 5,
                     name: "l".to_string(),

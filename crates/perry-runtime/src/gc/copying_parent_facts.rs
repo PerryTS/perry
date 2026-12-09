@@ -170,7 +170,7 @@ fn unvalidated_child(bits: u64) -> Option<usize> {
     (addr != 0).then_some(addr)
 }
 
-impl CopyingNurseryCollector {
+impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// A canonical leaf has no rewrite slots. Keep it in the survivor/mark
     /// lists (which clear its mark and account for survival), but do not build
     /// an empty descriptor walk in the drain. Young forwarding hops are
@@ -264,7 +264,7 @@ impl CopyingNurseryCollector {
             }
             #[cfg(any(test, debug_assertions))]
             assert!(
-                self.ptrs.classify(addr).is_some(),
+                self.heap.ptrs.classify(addr).is_some(),
                 "a memoized raw address stopped classifying mid-cycle: {addr:#x}"
             );
             return Some((
@@ -273,7 +273,7 @@ impl CopyingNurseryCollector {
                 true,
             ));
         }
-        let ptr = self.ptrs.classify_inline(addr)?;
+        let ptr = self.heap.ptrs.classify_inline(addr)?;
         #[cfg(test)]
         if copy_decode_sabotage::forgetting(copy_decode_sabotage::RAW_MARK) {
             return None;
@@ -290,7 +290,7 @@ impl CopyingNurseryCollector {
     /// Out of line so the rare case does not grow the slot visit it sits in.
     #[inline(never)]
     fn revalidate_moved_raw(&self, bits: u64) -> Option<usize> {
-        self.ptrs.decode_bits(bits).map(|(addr, _, _)| addr)
+        self.heap.ptrs.decode_bits(bits).map(|(addr, _, _)| addr)
     }
 
     /// The dirty scan has already admitted an old or malloc parent and
@@ -313,7 +313,7 @@ impl CopyingNurseryCollector {
                 slot.slot
             ));
         }
-        let skip = self.skip_remembering;
+        let skip = self.heap.skip_remembering;
         self.visit_slot_core::<DIAGNOSTICS>(
             slot,
             parent_header,
@@ -341,7 +341,7 @@ impl CopyingNurseryCollector {
         if let Some((_, Some(new_bits), _)) = visited {
             slot.write(new_bits);
         }
-        if self.skip_remembering {
+        if self.heap.skip_remembering {
             return;
         }
         let child = match visited {
@@ -380,7 +380,7 @@ impl CopyingNurseryCollector {
         weak_holder: bool,
         external: bool,
     ) {
-        let skip_remembering = self.skip_remembering;
+        let skip_remembering = self.heap.skip_remembering;
         self.visit_slot_core::<DIAGNOSTICS>(
             GcMutableSlot::new(slot, None),
             parent_header,

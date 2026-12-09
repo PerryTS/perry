@@ -237,6 +237,56 @@ fn run_v2_isolates_cwd_and_env_in_both_directions() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+extern "C-unwind" fn win32_resolve_relative() -> i32 {
+    let leaf = crate::string::js_string_from_bytes(b"leaf".as_ptr(), 4);
+    let arg = f64::from_bits(crate::value::JSValue::string_ptr(leaf).bits());
+    let out = crate::path::path_resolve_args(&[arg], true);
+    let len = unsafe { (*out).byte_len as usize };
+    let bytes = unsafe { std::slice::from_raw_parts(crate::string::string_data(out), len) };
+    seen(String::from_utf8_lossy(bytes).into_owned());
+    0
+}
+
+/// `path.win32.resolve("leaf")` in an embedded agent resolves against the
+/// agent's directory, not the host's, as every other relative path does.
+#[test]
+fn win32_resolve_reads_the_agent_directory() {
+    let _cwd_lock = crate::test_support::process_cwd_test_lock();
+    let base = std::env::temp_dir().join(format!("perry-agent-w32-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let mut config = Config {
+        cwd: Some(c(&base.to_string_lossy())),
+        ..Config::default()
+    };
+    assert_eq!(run(&mut config, win32_resolve_relative), 0);
+    let lines = take_seen();
+    let expected = format!("{}\\leaf", base.to_string_lossy().replace('/', "\\"));
+    assert_eq!(lines, [expected]);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+extern "C-unwind" fn win32_resolve_drive_relative() -> i32 {
+    let leaf = crate::string::js_string_from_bytes(b"D:leaf".as_ptr(), 6);
+    let arg = f64::from_bits(crate::value::JSValue::string_ptr(leaf).bits());
+    let out = crate::path::path_resolve_args(&[arg], true);
+    let len = unsafe { (*out).byte_len as usize };
+    let bytes = unsafe { std::slice::from_raw_parts(crate::string::string_data(out), len) };
+    seen(String::from_utf8_lossy(bytes).into_owned());
+    0
+}
+
+/// `path.win32.resolve("D:leaf")` reads the drive's directory from the
+/// agent's `=D:` variable, not the host's environment block.
+#[test]
+fn win32_resolve_reads_the_agent_drive_variable() {
+    let mut config = Config {
+        env: vec![c(r"=D:=D:\agent")],
+        ..Config::default()
+    };
+    assert_eq!(run(&mut config, win32_resolve_drive_relative), 0);
+    assert_eq!(take_seen(), [r"D:\agent\leaf"]);
+}
+
 // ─── argv / execPath / title ─────────────────────────────────────────────────
 
 extern "C-unwind" fn report_identity() -> i32 {

@@ -66,7 +66,12 @@ fn check(store: &str) {
         "{store}\n{}",
         pf.dump_text()
     );
-    assert_eq!(escape_with_field(&pf, "pb"), None, "{store}\n{}", pf.dump_text());
+    assert_eq!(
+        escape_with_field(&pf, "pb"),
+        None,
+        "{store}\n{}",
+        pf.dump_text()
+    );
     reads_proven(&pf, "pb");
 }
 

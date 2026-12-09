@@ -181,6 +181,7 @@ pub(crate) fn try_fold_symbol_well_known_member(
                     ],
                     type_args: vec![],
                     byte_offset: obj.span().lo.0,
+                    callee_text: None,
                 }));
             }
         },
@@ -602,6 +603,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             args: vec![],
                             type_args: vec![],
                             byte_offset: crate::lower::member_token(member),
+                            callee_text: None,
                         });
                     }
                     _ => {}
@@ -746,6 +748,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             args: vec![],
                             type_args: vec![],
                             byte_offset: crate::lower::member_token(member),
+                            callee_text: None,
                         });
                     }
                     _ => {}

@@ -25,6 +25,26 @@ pub(crate) fn emit_class_value(blk: &mut LlBlock, class_id: u32) -> String {
     )
 }
 
+/// A tagged-template call site's word: a zero-initialized pointer-sized global
+/// of the image's writable data (thread-local when the program starts
+/// workers, so each agent keeps its own template object). The runtime fills
+/// it with the site's template object and registers it as a global root
+/// (`js_tagged_template_get_or_init`); an image restore resets it. Returns
+/// the word's address operand.
+pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
+    let site = ctx.ic_site_counter;
+    ctx.ic_site_counter += 1;
+    let slot = format!("@{}_template", inline_cache_global_name(ctx, site));
+    let tls = if ctx.program_has_worker {
+        "thread_local "
+    } else {
+        ""
+    };
+    ctx.typed_parse_rodata
+        .push(format!("{slot} = private {tls}global i64 0, align 8"));
+    slot
+}
+
 /// [`emit_class_value`] behind a per-site cache: a zero-initialised global
 /// (thread-local when the program starts workers, so each agent caches its
 /// own class object) holds the NaN-boxed value after the first use. The object
@@ -239,15 +259,14 @@ pub(crate) use write_barrier::{
     emit_array_numeric_write_note_on_block, emit_gated_root_nanbox_store,
     emit_jsvalue_slot_store_on_block, emit_jsvalue_slot_store_pointer_tested,
     emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_scalar_aware_on_block,
-    emit_jsvalue_slot_store_with_value_bits_on_block,
-    emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
-    emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
-    emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier,
-    emit_write_barrier_birth_slots_generation_tested, emit_write_barrier_slot_generation_tested,
-    emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
-    lower_array_super_init, lower_event_emitter_async_resource_subclass_init,
-    lower_event_emitter_subclass_init, lower_node_stream_super_init, lower_stream_super_init,
-    SlotStore, EVENT_EMITTER_INIT_KEYS,
+    emit_jsvalue_slot_store_with_value_bits_on_block, emit_layout_note_slot_on_block,
+    emit_may_carry_heap_pointer_check, emit_root_nanbox_store_for_expr,
+    emit_root_nanbox_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    emit_write_barrier, emit_write_barrier_birth_slots_generation_tested,
+    emit_write_barrier_slot_generation_tested, emit_write_barrier_slot_on_block,
+    emit_write_barrier_slot_value_and_generation_tested, lower_array_super_init,
+    lower_event_emitter_async_resource_subclass_init, lower_event_emitter_subclass_init,
+    lower_node_stream_super_init, lower_stream_super_init, SlotStore, EVENT_EMITTER_INIT_KEYS,
 };
 
 // Issue #1098 phase 3: the `FnCtx` definition stays in this trunk, but its
@@ -265,8 +284,6 @@ mod array_push_receiver_tests;
 #[cfg(test)]
 mod barrier_stem_census_tests;
 #[cfg(test)]
-mod field_hole_tests;
-#[cfg(test)]
 mod bounded_array_hole_tests;
 #[cfg(test)]
 mod class_evaluation_owner_tests;
@@ -281,6 +298,8 @@ mod ek_prefix_tests;
 mod entry_block_alloca_tests;
 #[cfg(test)]
 mod family_guard_tests;
+#[cfg(test)]
+mod field_hole_tests;
 #[cfg(test)]
 mod hit_path_access_tests;
 #[cfg(test)]
@@ -321,6 +340,8 @@ mod issue7628_rooting_tests;
 mod readonly_collection_tests;
 #[cfg(test)]
 mod regex_literal_tests;
+#[cfg(test)]
+mod tagged_template_site_tests;
 pub(crate) mod shadow_slot;
 #[cfg(test)]
 mod slice7_rooting_tests;

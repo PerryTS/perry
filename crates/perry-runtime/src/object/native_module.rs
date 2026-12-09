@@ -387,6 +387,62 @@ pub(crate) fn worker_messaging_constructor_value(module: &str, property: &str) -
     NATIVE_CALLABLE_EXPORTS.with(|cache| cache.borrow().get(&key).copied().map(f64::from_bits))
 }
 
+/// The image's run ended (`perry_image_restart_v1`): forget every value the
+/// run's native-module reads minted or stored (bound exports, namespaces and
+/// their overrides, ESM export snapshots, global Agent listeners, the
+/// per-thread module value caches). The next document's run mints its own in
+/// its realm; values already handed out stay valid.
+pub(crate) fn forget_image_run_values() -> usize {
+    let mut forgotten = 0usize;
+    for map in [
+        &NATIVE_MODULE_ACCESSOR_EXPORTS,
+        &NATIVE_MODULE_NAMESPACES,
+        &NATIVE_NAMESPACE_PROP_OVERRIDES,
+        &NATIVE_ESM_EXPORT_VALUES,
+    ] {
+        map.with(|m| {
+            let mut m = m.borrow_mut();
+            forgotten += m.len();
+            m.clear();
+        });
+    }
+    NATIVE_CALLABLE_EXPORTS.with(|m| {
+        let mut m = m.borrow_mut();
+        forgotten += m.len();
+        m.clear();
+    });
+    GLOBAL_AGENT_LISTENERS.with(|m| {
+        let mut m = m.borrow_mut();
+        forgotten += m.len();
+        m.clear();
+    });
+    for cell in [
+        &BUFFER_CONSTRUCTOR_VALUE,
+        &UTIL_INSPECT_DEFAULT_OPTIONS,
+        &UTIL_INSPECT_STYLES,
+        &UTIL_INSPECT_COLORS,
+        &TIMERS_PROMISES_PARENT_NAMESPACE,
+        &ZLIB_CODES_OBJECT,
+        &WORKER_THREADS_LOCKS_VALUE,
+        &MODULE_CJS_CACHE_VALUE,
+        &MODULE_CJS_EXTENSIONS_VALUE,
+        &MODULE_CJS_PATH_CACHE_VALUE,
+        &MODULE_CJS_GLOBAL_PATHS_VALUE,
+        &MODULE_CJS_PROTOTYPE_VALUE,
+        &MODULE_BUILTIN_MODULES_VALUE,
+        &MODULE_CONSTANTS_VALUE,
+    ] {
+        cell.with(|c| {
+            if c.replace(0) != 0 {
+                forgotten += 1;
+            }
+        });
+    }
+    BUFFER_POOL_SIZE_BITS.with(|c| c.set(65536f64.to_bits()));
+    WORKER_THREADS_WEB_LOCKS.with(|locks| *locks.borrow_mut() = WebLocksState::default());
+    forgotten
+}
+
 pub fn scan_native_callable_export_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     NATIVE_CALLABLE_EXPORTS.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -736,11 +792,28 @@ unsafe fn nm_ee_dynamic_super(
     let receiver = this.as_f64();
     match (module, method.as_str()) {
         ("events", "init") => Some(crate::node_stream::event_emitter_init(receiver, options())),
-        ("events", "EventEmitter") => Some(crate::node_stream::js_event_emitter_subclass_init(receiver, options())),
-        ("events", "EventEmitterAsyncResource") if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
-            Some(crate::node_stream::js_event_emitter_async_resource_subclass_init(receiver, options())),
-        ("stream", "Stream") if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
-            Some(crate::node_stream::js_event_emitter_subclass_init(receiver, options())),
+        ("events", "EventEmitter") => Some(crate::node_stream::js_event_emitter_subclass_init(
+            receiver,
+            options(),
+        )),
+        ("events", "EventEmitterAsyncResource")
+            if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
+        {
+            Some(
+                crate::node_stream::js_event_emitter_async_resource_subclass_init(
+                    receiver,
+                    options(),
+                ),
+            )
+        }
+        ("stream", "Stream")
+            if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
+        {
+            Some(crate::node_stream::js_event_emitter_subclass_init(
+                receiver,
+                options(),
+            ))
+        }
         _ => None,
     }
 }

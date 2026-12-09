@@ -45,7 +45,8 @@ pub(crate) fn worker_global_call(m: &mut Model, n: &str, call: CallId) {
 }
 
 /// The realm identity of module member `module.method` whose call the
-/// solve models by its token: `async_hooks.createHook` (`ns_method_inner`)
+/// solve models by its token: `async_hooks.createHook` and
+/// `async_hooks.executionAsyncResource` (`ns_method_inner`)
 /// and `module.registerHooks` (`native_call`: the import fallback's
 /// specifier becomes any string). A direct HIR call of it (`import {
 /// registerHooks } from "node:module"`) is a call of that token, as a call
@@ -54,6 +55,7 @@ pub(crate) fn solved_namespace_call(module: &str, method: &str) -> Option<&'stat
     let bare = module.strip_prefix("node:").unwrap_or(module);
     let identity = match (bare, method) {
         ("async_hooks", "createHook") => "node:async_hooks.createHook",
+        ("async_hooks", "executionAsyncResource") => "node:async_hooks.executionAsyncResource",
         ("module", "registerHooks") => "node:module.registerHooks",
         _ => return None,
     };
@@ -75,7 +77,10 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     // registry. The resolver returns its original callable even after the
     // program writes to the namespace's default export.
     let ret = m.calls[call as usize].ret;
-    if name.as_deref().is_some_and(|s| builtin_resolver_result(m, s, ret)) {
+    if name
+        .as_deref()
+        .is_some_and(|s| builtin_resolver_result(m, s, ret))
+    {
         return;
     }
     // A compiled module named by a constant path: its exports (the

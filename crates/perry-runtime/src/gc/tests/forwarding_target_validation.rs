@@ -32,7 +32,7 @@ const NAN_BOXED_NON_ADDRESS: u64 = crate::value::STRING_TAG | 0x0000_1234_5678_9
 ///
 /// Tightening a forwarding walk is only a fix if the legitimate walk survives
 /// it. `rewrite_raw_addr`'s own doc records the opposite mistake — gating on
-/// `self.ptrs.classify()` left genuine from-space `shapes.entries` keys
+/// `self.heap.ptrs.classify()` left genuine from-space `shapes.entries` keys
 /// un-rekeyed and turned the verifier red. So this case runs first and asserts
 /// both that the rewrite happens and that neither refusal counter moved.
 #[test]

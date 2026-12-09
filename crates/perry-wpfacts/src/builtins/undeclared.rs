@@ -257,11 +257,12 @@ pub fn native_may_be(m: &Model, a: Tok, b: Tok) -> bool {
             // its members is `Object.prototype`'s.
             (TokKind::BuiltinFn(Native::Family(_)), other)
             | (other, TokKind::BuiltinFn(Native::Family(_))) => {
-                let (fam, oth) = if matches!(m.toks[a as usize], TokKind::BuiltinFn(Native::Family(_))) {
-                    (a, b)
-                } else {
-                    (b, a)
-                };
+                let (fam, oth) =
+                    if matches!(m.toks[a as usize], TokKind::BuiltinFn(Native::Family(_))) {
+                        (a, b)
+                    } else {
+                        (b, a)
+                    };
                 match other {
                     TokKind::BuiltinFn(Native::Member { identity, .. }) => summary_has(m, fam, identity),
                     TokKind::BuiltinFn(Native::Family(_)) => summary_natives(m, fam).iter().any(|n| {

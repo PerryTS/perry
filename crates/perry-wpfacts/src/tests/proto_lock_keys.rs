@@ -90,10 +90,7 @@ fn computed_key_meets_the_exempt_constructor() {
 fn computed_top_store_of_top_may_write_constructor() {
     let key = "(Math.random() > 0.5 ? \"constructor\" : \"0\")";
     let store = "(Object.prototype as any)[Math.random() > 0.5 ? \"constructor\" : \"x\"] = top;";
-    let (p, dump) = v_proven(
-        &program(TABLE, store, key),
-        "/*A*/",
-    );
+    let (p, dump) = v_proven(&program(TABLE, store, key), "/*A*/");
     assert!(
         !p,
         "a computed ⊤ store of ⊤ may write `constructor`\n{dump}"

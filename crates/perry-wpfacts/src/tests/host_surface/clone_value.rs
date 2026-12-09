@@ -29,7 +29,10 @@ fn manifest() -> String {
         data = get("data", r#"{"clone":"any"}"#),
     );
     let text = T_DOM
-        .replace(r#"{"name":"timers"}]"#, r#"{"name":"timers"},{"name":"posted"}]"#)
+        .replace(
+            r#"{"name":"timers"}]"#,
+            r#"{"name":"timers"},{"name":"posted"}]"#,
+        )
         .replacen(r#"{"key":"removeChild","#, &members, 1);
     assert_ne!(text, T_DOM);
     text
@@ -37,7 +40,8 @@ fn manifest() -> String {
 
 fn facts(src: &str) -> ProgramFacts {
     let text = manifest();
-    let host = crate::host::load(&[("t-dom.json", &text)], "macos").expect("the test provider loads");
+    let host =
+        crate::host::load(&[("t-dom.json", &text)], "macos").expect("the test provider loads");
     let mut cfg = FactsConfig {
         host: Some(host),
         ..FactsConfig::default()
@@ -54,13 +58,21 @@ fn probe(pf: &ProgramFacts, key: &str) -> (Vec<String>, u16, bool) {
     assert!(!v.is_empty(), "no .{key} read\n{}", pf.dump_text());
     let (mut r, mut p, mut top) = (Vec::new(), 0u16, false);
     for s in v {
-        r.extend(s.receivers.iter().filter(|x| !x.starts_with("primitive:")).cloned());
+        r.extend(
+            s.receivers
+                .iter()
+                .filter(|x| !x.starts_with("primitive:"))
+                .cloned(),
+        );
         p |= s.receiver_prims;
         top |= s.top;
     }
     r.sort();
     r.dedup();
-    eprintln!("CLONEVAL .{key}: recv {r:?} prims {} top {top}", prim::name(p));
+    eprintln!(
+        "CLONEVAL .{key}: recv {r:?} prims {} top {top}",
+        prim::name(p)
+    );
     (r, p, top)
 }
 
@@ -85,7 +97,10 @@ fn a_posted_class_instance_comes_back_a_plain_object() {
     assert!(!r1.is_empty() && !t1, "{r1:?}\n{}", pf.dump_text());
     assert!(!has(&r1, ":C"), "a copy is no C: {r1:?}");
     let (r2, p2, t2) = probe(&pf, "p2");
-    assert!(p2 & prim::NUM != 0 && !t2 && r2.is_empty(), "tag is a number: {r2:?}");
+    assert!(
+        p2 & prim::NUM != 0 && !t2 && r2.is_empty(),
+        "tag is a number: {r2:?}"
+    );
     // `m` lives on C.prototype, which the copy does not inherit.
     let (r3, p3, t3) = probe(&pf, "p3");
     assert!(!t3 && r3.is_empty(), "no method on the copy: {r3:?}");
@@ -101,7 +116,10 @@ fn a_posted_map_comes_back_a_fresh_map() {
     let (r0, _, _) = probe(&pf, "p0");
     let (r1, _, t1) = probe(&pf, "p1");
     assert!(!t1 && has(&r1, "Map"), "a Map: {r1:?}\n{}", pf.dump_text());
-    assert!(r1.iter().all(|r| !r0.contains(r)), "never the source {r0:?}: {r1:?}");
+    assert!(
+        r1.iter().all(|r| !r0.contains(r)),
+        "never the source {r0:?}: {r1:?}"
+    );
     assert!(!has(&r1, ":C"), "{r1:?}");
 }
 
@@ -113,7 +131,11 @@ fn a_getter_on_the_posted_object_runs_at_serialize() {
         "{PRE}const seen: any = {{ v: 0 }};\nconst o = {{ marker: 1, get g() {{ seen.v = this; return 2; }} }};\nhost.serialize(o);\nseen.v.p1;\n"
     ));
     let (r1, _, t1) = probe(&pf, "p1");
-    assert!(!t1 && !r1.is_empty(), "the getter ran with this = o: {r1:?}\n{}", pf.dump_text());
+    assert!(
+        !t1 && !r1.is_empty(),
+        "the getter ran with this = o: {r1:?}\n{}",
+        pf.dump_text()
+    );
 }
 
 /// A function in the posted graph is a DataCloneError: the posting call
@@ -126,7 +148,11 @@ fn a_function_in_the_posted_graph_is_a_data_clone_error() {
         "{PRE}try {{ host.post({{ f: () => 1, n: 2 }}); }} catch (e: any) {{ e.p1; }}\nconst back: any = host.received;\nback.f.p2;\nback.n.p3;\n"
     ));
     let (r1, _, t1) = probe(&pf, "p1");
-    assert!(!t1 && !r1.is_empty(), "the posting call throws: {r1:?}\n{}", pf.dump_text());
+    assert!(
+        !t1 && !r1.is_empty(),
+        "the posting call throws: {r1:?}\n{}",
+        pf.dump_text()
+    );
     let (r2, p2, t2) = probe(&pf, "p2");
     assert!(!t2 && r2.is_empty(), "no function on the copy: {r2:?}");
     assert_eq!(p2 & !prim::UNDEF, 0, "{}", prim::name(p2));
@@ -145,17 +171,37 @@ fn clone_any_is_a_fresh_cloneable_graph() {
     ));
     let (r1, p1, t1) = probe(&pf, "p1");
     assert!(!t1, "the root is not ⊤\n{}", pf.dump_text());
-    for what in ["json", "Array", "Map", "Set", "Date", "RegExp", "Error", "ArrayBuffer", "TypedArray"] {
+    for what in [
+        "json",
+        "Array",
+        "Map",
+        "Set",
+        "Date",
+        "RegExp",
+        "Error",
+        "ArrayBuffer",
+        "TypedArray",
+    ] {
         assert!(has(&r1, what), "{what}: {r1:?}");
     }
-    assert!(r1.iter().all(|r| r.contains("@call")), "only births of the call: {r1:?}");
+    assert!(
+        r1.iter().all(|r| r.contains("@call")),
+        "only births of the call: {r1:?}"
+    );
     assert_eq!(p1 & prim::SYMBOL, 0, "{}", prim::name(p1));
-    assert!(p1 & prim::STR != 0 && p1 & prim::NUM != 0, "{}", prim::name(p1));
+    assert!(
+        p1 & prim::STR != 0 && p1 & prim::NUM != 0,
+        "{}",
+        prim::name(p1)
+    );
     for key in ["p2", "p3", "p4"] {
         let (r, _, t) = probe(&pf, key);
         assert!(!t, ".{key} is not ⊤\n{}", pf.dump_text());
         assert!(has(&r, "Map") && has(&r, "json"), ".{key}: {r:?}");
-        assert!(!has(&r, ":C") && !has(&r, "t.ts") && !has(&r, "Text"), ".{key}: {r:?}");
+        assert!(
+            !has(&r, ":C") && !has(&r, "t.ts") && !has(&r, "Text"),
+            ".{key}: {r:?}"
+        );
     }
 }
 
@@ -168,7 +214,11 @@ fn clone_any_holds_the_listed_platform_objects() {
     ));
     for key in ["p1", "p2"] {
         let (r, _, t) = probe(&pf, key);
-        assert!(!t && has(&r, "Text.prototype"), ".{key}: {r:?}\n{}", pf.dump_text());
+        assert!(
+            !t && has(&r, "Text.prototype"),
+            ".{key}: {r:?}\n{}",
+            pf.dump_text()
+        );
         assert!(!has(&r, ":C"), ".{key}: {r:?}");
     }
 }

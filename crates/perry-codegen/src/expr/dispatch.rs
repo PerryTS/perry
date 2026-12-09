@@ -35,7 +35,10 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let snap_frame = super::snap_env_site::enter(ctx, expr);
     // FRAMECL check mode: frame-fated closure arguments die after the call.
     let frame_watch = crate::verify_facts::life::watch_frame_args(ctx, expr);
+    let enclosing_callee_text = ctx.strings.replace_pending_callee_text(None);
     let value = lower_expr_inner(ctx, expr);
+    ctx.strings
+        .replace_pending_callee_text(enclosing_callee_text);
     ctx.snap_lowering = snap_frame;
     let value = crate::verify_facts::life::end_call(ctx, frame_watch, value?)?;
     crate::verify_facts::life::birth_lowered(ctx, expr, &value);
@@ -329,6 +332,8 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ObjectEntries(..)
         | Expr::PathJoin(..)
         | Expr::PathWin32Join(..)
+        | Expr::PathResolve(..)
+        | Expr::PathResolveJoin(..)
         | Expr::PathWin32 { .. }
         | Expr::QueueMicrotask(..)
         | Expr::ProcessNextTick { .. }
@@ -379,7 +384,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::PathFormat(..)
         | Expr::PathToNamespacedPath(..)
         | Expr::PathMatchesGlob(..)
-        | Expr::PathResolveJoin(..)
         | Expr::ProcessVersion
         | Expr::ObjectHasOwn(..)
         | Expr::NumberIsNaN(..)
@@ -625,7 +629,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::BufferIsEncoding(..)
         | Expr::StaticPluginResolve(..)
         | Expr::PathNormalize(..)
-        | Expr::PathResolve(..)
         | Expr::ObjectCreate(..)
         | Expr::MathClz32(..)
         | Expr::FsReadFileSync(..)

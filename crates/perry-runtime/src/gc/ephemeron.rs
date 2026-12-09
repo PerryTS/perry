@@ -240,7 +240,7 @@ impl Ephemerons {
     }
 }
 
-impl CopyingNurseryCollector {
+impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// Values are copied only after their key is live through another edge.
     pub(super) unsafe fn shade_ephemerons<const DIAGNOSTICS: bool>(&mut self) {
         self.ephemerons.absorb();
@@ -263,7 +263,10 @@ impl CopyingNurseryCollector {
                     (*entry).key = bits;
                 }
                 if (*entry).key != crate::value::TAG_UNDEFINED
-                    && !crate::weakref::weak_target_should_clear_copied((*entry).key, &self.ptrs)
+                    && !crate::weakref::weak_target_should_clear_copied(
+                        (*entry).key,
+                        &self.heap.ptrs,
+                    )
                 {
                     // Bypass the weak-slot skip for this proven conditional edge.
                     self.visit_slot_with_weak_fact::<DIAGNOSTICS>(
@@ -286,7 +289,7 @@ impl CopyingNurseryCollector {
                 if (*entry).key == crate::value::TAG_UNDEFINED {
                     continue;
                 }
-                if crate::weakref::weak_target_should_clear_copied((*entry).key, &self.ptrs) {
+                if crate::weakref::weak_target_should_clear_copied((*entry).key, &self.heap.ptrs) {
                     (*entry).key = crate::value::TAG_UNDEFINED;
                     (*entry).value = crate::value::TAG_UNDEFINED;
                 } else {
@@ -296,7 +299,7 @@ impl CopyingNurseryCollector {
                     if let Some(bits) = self.rewrite_value_bits((*entry).value) {
                         (*entry).value = bits;
                     }
-                    if !self.skip_remembering {
+                    if !self.heap.skip_remembering {
                         remember_evacuated_old_to_young_slot(
                             &mut self.sticky,
                             header,

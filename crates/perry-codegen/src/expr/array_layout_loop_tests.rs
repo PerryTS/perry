@@ -111,7 +111,8 @@ fn probe_module(name: &str, elem: Type, body: Vec<Stmt>, update: Option<Expr>) -
         return_type: Type::Number,
         body: vec![
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: I,
                     name: "i".to_string(),
@@ -262,6 +263,7 @@ fn user_call_between_element_operations_has_one_loop_body() {
             args: vec![Expr::LocalGet(A)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
     );
     let ir = probe_ir("rarr_call", number_array(), body, None);
@@ -331,9 +333,11 @@ fn value_numeric_and_property_consumers_share_checked_element_reads() {
             args: vec![arg],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         })
     };
-    let binding = || Stmt::Let { lexical: false,
+    let binding = || Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 10,
         name: "o".into(),
@@ -372,7 +376,8 @@ fn value_numeric_and_property_consumers_share_checked_element_reads() {
 #[test]
 fn const_and_mutable_module_arrays_keep_global_roots_across_allocating_loops() {
     let base = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "o".into(),
@@ -399,7 +404,8 @@ fn const_and_mutable_module_arrays_keep_global_roots_across_allocating_loops() {
         let ty = Type::Array(Box::new(Type::Any));
         let mut m = probe_module("rarr_module_elements", ty.clone(), body, None);
         m.functions[0].params.retain(|p| p.id != A);
-        m.init = vec![Stmt::Let { lexical: false,
+        m.init = vec![Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: A,
             name: "a".into(),

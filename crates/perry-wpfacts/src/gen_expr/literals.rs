@@ -50,6 +50,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,
@@ -197,7 +198,15 @@ impl<'a> Gen<'a> {
                                 },
                             );
                         }
-                        self.m.cons(obj, Cons::OwnComputedKey { key: kn, val: vn });
+                        let this = crate::model::NO_NODE;
+                        self.m.cons(
+                            obj,
+                            Cons::OwnComputedKey {
+                                key: kn,
+                                val: vn,
+                                this,
+                            },
+                        );
                         continue;
                     }
                     let vn = self.expr(fx, part.value());

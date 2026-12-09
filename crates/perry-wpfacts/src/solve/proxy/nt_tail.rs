@@ -115,7 +115,14 @@ impl Model {
     /// The one rule that sees a Proxy token: operation `c` on Proxy `p`.
     /// [[Set]] (10.5.9) of `key` with the Proxy as the Receiver
     /// (`proxy_set`).
-    pub(crate) fn proxy_store(&mut self, p: u32, key: Key, src: NodeId, site: SiteId, region: NodeId) {
+    pub(crate) fn proxy_store(
+        &mut self,
+        p: u32,
+        key: Key,
+        src: NodeId,
+        site: SiteId,
+        region: NodeId,
+    ) {
         let recv = self.tok(TokKind::Proxy(p));
         self.proxy_set(p, key, src, site, region, recv);
         // Rule PXDEFINE: the forward's OrdinarySet ends at the
@@ -966,6 +973,7 @@ impl Model {
                 value,
                 site,
                 reason,
+                ..
             } => {
                 self.proxy_own_props(p, reason);
                 let g = self.proxy_get(p, Key::any(), NO_NODE);
@@ -1234,7 +1242,7 @@ impl Model {
             | Cons::OwnGate { .. }
             | Cons::OwnOnly { .. }
             | Cons::OwnTest { .. }
-            | Cons::ProtoKeySet { .. }
+            | Cons::OwnProtoKey { .. }
             | Cons::RegExpPattern { .. }
             | Cons::RequireSpec { .. }
             | Cons::ImportSpec { .. }

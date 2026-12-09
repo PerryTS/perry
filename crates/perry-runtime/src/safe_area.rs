@@ -19,9 +19,7 @@
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64 {
     let mut values = [top, right, bottom, left];
-    let obj = unsafe {
-        crate::object::runtime_layouts::RECORD_F487_0::build_record(&mut values)
-    };
+    let obj = unsafe { crate::object::runtime_layouts::RECORD_F487_0::build_record(&mut values) };
     crate::value::js_nanbox_pointer(obj as i64)
 }
 

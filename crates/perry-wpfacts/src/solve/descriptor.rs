@@ -20,7 +20,11 @@ impl Model {
                 for a in self.str_atoms(strings).to_vec() {
                     let k = if self.atom_is_mark(a) {
                         let shape = self.entry_key_shape(a);
-                        Key::Any(if shape == 0 { self.any_string_shape() } else { shape })
+                        Key::Any(if shape == 0 {
+                            self.any_string_shape()
+                        } else {
+                            shape
+                        })
                     } else {
                         Key::Named(a)
                     };
@@ -40,8 +44,12 @@ impl Model {
             };
             keys.push(key);
         }
-        for (bit, name) in [(prim::TRUE, "true"), (prim::FALSE, "false"),
-                            (prim::NULL, "null"), (prim::UNDEF, "undefined")] {
+        for (bit, name) in [
+            (prim::TRUE, "true"),
+            (prim::FALSE, "false"),
+            (prim::NULL, "null"),
+            (prim::UNDEF, "undefined"),
+        ] {
             if p & bit != 0 {
                 keys.push(Key::Named(self.atom(name)));
             }
@@ -54,8 +62,13 @@ impl Model {
     pub(super) fn descriptor_data(&mut self, t: Tok, key: Key, dst: NodeId) {
         self.rest_used(t);
         let declared_proto = self.with_b(|m| builtins::prototype_descriptor_data(m, t, key, dst));
-        if t == TOP || (!self.own_props_modelled(t) && !declared_proto
-            && (self.unit_mode || crate::host::current().is_some() || !builtins::global_object(self, t))) {
+        if t == TOP
+            || (!self.own_props_modelled(t)
+                && !declared_proto
+                && (self.unit_mode
+                    || crate::host::current().is_some()
+                    || !builtins::global_object(self, t)))
+        {
             self.add_top(dst, |_| "own values of an unmodeled object".into());
             self.add_prim(dst, prim::ALL);
         }
@@ -77,8 +90,11 @@ impl Model {
         if self.is_arr(t) && self.key_may_name_str(key, "length") {
             self.arr_len_into(t, dst);
         }
-        if matches!(self.toks[t as usize], TokKind::Func(..) | TokKind::Bound(_) |
-            TokKind::ClassObj(_) | TokKind::BuiltinFn(_)) || builtins::builtin_function(self, t) {
+        if matches!(
+            self.toks[t as usize],
+            TokKind::Func(..) | TokKind::Bound(_) | TokKind::ClassObj(_) | TokKind::BuiltinFn(_)
+        ) || builtins::builtin_function(self, t)
+        {
             if self.key_may_name_str(key, "length") {
                 self.add_prim(dst, prim::NUM);
             }
@@ -88,7 +104,9 @@ impl Model {
         }
         // A constructor function's prototype field is materialized by the
         // existing birth rule, including the owner-unit publication case.
-        if matches!(self.toks[t as usize], TokKind::Func(..)) && self.key_may_name_str(key, "prototype") {
+        if matches!(self.toks[t as usize], TokKind::Func(..))
+            && self.key_may_name_str(key, "prototype")
+        {
             let a = self.atom("prototype");
             self.with_b(|m| builtins::tok_load(m, t, Key::Named(a), dst));
         }

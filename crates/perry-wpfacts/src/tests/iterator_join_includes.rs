@@ -51,7 +51,10 @@ fn not_escaped(m: &mut Model, key: &str) {
     let toks = lit(m, key);
     assert!(!toks.is_empty(), "literal {key} has a token");
     for t in toks {
-        assert!(!m.is_escaped(t), "{key}: the operand is handed to no unknown code");
+        assert!(
+            !m.is_escaped(t),
+            "{key}: the operand is handed to no unknown code"
+        );
     }
 }
 
@@ -76,9 +79,15 @@ fn join_makes_strings_and_hands_nothing_on() {
     not_escaped(&mut m, "sepKey");
     let r = ret_of(&m, "joined");
     let n = &m.nodes[r as usize];
-    assert!(!n.pts.contains_tok(TOP), "join's result is no unknown value");
+    assert!(
+        !n.pts.contains_tok(TOP),
+        "join's result is no unknown value"
+    );
     assert!(n.pts.to_sorted().is_empty(), "join's result is no object");
-    assert!(n.prim & crate::model::prim::STR != 0, "join's result is a string");
+    assert!(
+        n.prim & crate::model::prim::STR != 0,
+        "join's result is a string"
+    );
 }
 
 #[test]
@@ -88,7 +97,16 @@ fn includes_compares_and_hands_nothing_on() {
     not_escaped(&mut m, "elemKey");
     let r = ret_of(&m, "found");
     let n = &m.nodes[r as usize];
-    assert!(!n.pts.contains_tok(TOP), "includes' result is no unknown value");
-    assert!(n.pts.to_sorted().is_empty(), "includes' result is no object");
-    assert!(n.prim & crate::model::prim::BOOL != 0, "includes' result is a boolean");
+    assert!(
+        !n.pts.contains_tok(TOP),
+        "includes' result is no unknown value"
+    );
+    assert!(
+        n.pts.to_sorted().is_empty(),
+        "includes' result is no object"
+    );
+    assert!(
+        n.prim & crate::model::prim::BOOL != 0,
+        "includes' result is a boolean"
+    );
 }

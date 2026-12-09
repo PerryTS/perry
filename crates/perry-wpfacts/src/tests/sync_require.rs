@@ -286,7 +286,12 @@ fn a_computed_sync_require_yields_no_top() {
     let pf = program(COMPUTED, &[], true);
     let v = reads(&pf, "V");
     assert_eq!(v.len(), 1, "one m.V site\n{}", pf.dump_text());
-    assert!(!v[0].top, "m.V: {:?} top\n{}", v[0].receivers, pf.dump_text());
+    assert!(
+        !v[0].top,
+        "m.V: {:?} top\n{}",
+        v[0].receivers,
+        pf.dump_text()
+    );
 }
 
 /// The same through `createRequire`'s require: no ⊤.
@@ -295,7 +300,12 @@ fn a_computed_require_call_yields_no_top() {
     let pf = program(VIA_REQUIRE, &[], true);
     let v = reads(&pf, "V");
     assert_eq!(v.len(), 1, "one m.V site\n{}", pf.dump_text());
-    assert!(!v[0].top, "m.V: {:?} top\n{}", v[0].receivers, pf.dump_text());
+    assert!(
+        !v[0].top,
+        "m.V: {:?} top\n{}",
+        v[0].receivers,
+        pf.dump_text()
+    );
 }
 
 /// Control: a record the program stored into `require.cache` is what a
@@ -377,93 +387,123 @@ fn cache_reached(store: &str) {
 
 #[test]
 fn the_cache_through_module_function_static_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    (Mod as any).Module._cache["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    (Mod as any).Module._cache["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_default_import_is_required() {
-    cache_reached(r#"import Module from "node:module";
-    (Module as any)._cache["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import Module from "node:module";
+    (Module as any)._cache["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_computed_namespace_key_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    (Mod as any)[process.argv[3]]["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    (Mod as any)[process.argv[3]]["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_computed_module_function_key_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    (Mod as any).Module[process.argv[3]]["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    (Mod as any).Module[process.argv[3]]["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_reflect_get_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    Reflect.get(Mod, process.argv[3])["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    Reflect.get(Mod, process.argv[3])["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_for_in_keys_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    for (const k in Mod) { (Mod as any)[k]["/abs/k.js"] = { exports: new K() }; }"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    for (const k in Mod) { (Mod as any)[k]["/abs/k.js"] = { exports: new K() }; }"#,
+    );
 }
 
 #[test]
 fn the_cache_through_object_keys_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    for (const k of Object.keys(Mod)) { (Mod as any)[k]["/abs/k.js"] = { exports: new K() }; }"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    for (const k of Object.keys(Mod)) { (Mod as any)[k]["/abs/k.js"] = { exports: new K() }; }"#,
+    );
 }
 
 #[test]
 fn the_cache_through_object_values_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    for (const v of Object.values(Mod)) { (v as any)["/abs/k.js"] = { exports: new K() }; }"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    for (const v of Object.values(Mod)) { (v as any)["/abs/k.js"] = { exports: new K() }; }"#,
+    );
 }
 
 #[test]
 fn the_cache_through_own_property_descriptor_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    (Object.getOwnPropertyDescriptor(Mod, "_cache") as any).value["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    (Object.getOwnPropertyDescriptor(Mod, "_cache") as any).value["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_prototype_constructor_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    (Mod as any).Module.prototype.constructor._cache["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    (Mod as any).Module.prototype.constructor._cache["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_create_require_cache_is_required() {
-    cache_reached(r#"import { createRequire } from "node:module";
+    cache_reached(
+        r#"import { createRequire } from "node:module";
     const rq: any = createRequire(import.meta.url);
-    rq.cache["/abs/k.js"] = { exports: new K() };"#);
+    rq.cache["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_object_spread_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    ({ ...Mod } as any)._cache["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    ({ ...Mod } as any)._cache["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_object_assign_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    (Object.assign({}, Mod) as any)._cache["/abs/k.js"] = { exports: new K() };"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    (Object.assign({}, Mod) as any)._cache["/abs/k.js"] = { exports: new K() };"#,
+    );
 }
 
 #[test]
 fn the_cache_through_object_entries_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    for (const [k, v] of Object.entries(Mod)) { (v as any)["/abs/k.js"] = { exports: new K() }; }"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    for (const [k, v] of Object.entries(Mod)) { (v as any)["/abs/k.js"] = { exports: new K() }; }"#,
+    );
 }
 
 #[test]
 fn the_cache_through_module_function_values_is_required() {
-    cache_reached(r#"import * as Mod from "node:module";
-    for (const v of Object.values((Mod as any).Module)) { (v as any)["/abs/k.js"] = { exports: new K() }; }"#);
+    cache_reached(
+        r#"import * as Mod from "node:module";
+    for (const v of Object.values((Mod as any).Module)) { (v as any)["/abs/k.js"] = { exports: new K() }; }"#,
+    );
 }
 
 // REQFALL3: a record the program stores in `require.cache` is touched by
@@ -497,7 +537,11 @@ fn a_cached_record_is_required_and_linked_by_the_runtime() {
         v[0].receivers.clone()
     };
     // The computed require's result is the stored record's exports.
-    assert!(one("kk").iter().any(|r| r.contains('K')), "kk\n{}", pf.dump_text());
+    assert!(
+        one("kk").iter().any(|r| r.contains('K')),
+        "kk\n{}",
+        pf.dump_text()
+    );
     // The runtime's `parent`: the fresh parent object (or a cache entry).
     assert!(
         one("pid").iter().any(|r| r.contains("CjsParent")),

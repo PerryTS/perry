@@ -226,7 +226,9 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
         *slots.add(1) = crate::value::TAG_UNDEFINED;
         layout_note_slot(malloc_parent as usize, 0, string_bits(child));
         if require_marked {
-            crate::gc::mark_state::set_marked(header_from_user_ptr(parent as *const u8) as *mut GcHeader);
+            crate::gc::mark_state::set_marked(
+                header_from_user_ptr(parent as *const u8) as *mut GcHeader
+            );
             crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
         }
     }
@@ -246,10 +248,7 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
         reference_scanned >= fast_scanned + 40_000,
         "the old-only walk must really omit young objects: {fast_scanned} vs {reference_scanned}"
     );
-    assert!(
-        fast.old_slots != 0,
-        "the old arena edge must be exercised"
-    );
+    assert!(fast.old_slots != 0, "the old arena edge must be exercised");
     assert!(
         !fast.external_pages.is_empty(),
         "the malloc-owned edge must be exercised"
@@ -340,8 +339,7 @@ fn an_old_edge_is_already_buffered_when_full_mark_propagation_finishes() {
 /// with its marker (survived the copying minor).
 fn cycle_born_old_parent_keeps_its_young_child(sabotaged: bool) -> bool {
     const MARKER: u64 = 0x4045_0000_0000_0000; // 42.0
-    let mut state =
-        GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
+    let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     state.step(GcWorkBudget::bounded(1));
     // The snapshot (pointer set + root scan) is the first step's one pause.
@@ -356,9 +354,8 @@ fn cycle_born_old_parent_keeps_its_young_child(sabotaged: bool) -> bool {
     assert!(crate::arena::pointer_in_nursery(child));
     unsafe { *((child + 16) as *mut u64) = MARKER };
     {
-        let _off = sabotaged.then(|| {
-            crate::arena::sabotage::Guard::arm(crate::arena::sabotage::BARRIER)
-        });
+        let _off =
+            sabotaged.then(|| crate::arena::sabotage::Guard::arm(crate::arena::sabotage::BARRIER));
         raw_store(parent, fields, ptr_bits(child));
         js_write_barrier_slot(ptr_bits(parent), fields as u64, ptr_bits(child));
     }
@@ -368,8 +365,7 @@ fn cycle_born_old_parent_keeps_its_young_child(sabotaged: bool) -> bool {
     let _verify_off = sabotaged.then(super::super::verify::PostCollectionVerifyOff::new);
     let _ = collect_minor_trace(GcTriggerKind::Direct);
     let slot_child = (unsafe { *fields } & POINTER_MASK) as usize;
-    slot_child != child
-        && unsafe { *((slot_child + 16) as *const u64) } == MARKER
+    slot_child != child && unsafe { *((slot_child + 16) as *const u64) } == MARKER
 }
 
 #[test]
@@ -441,7 +437,9 @@ fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
             *slots = string_bits(child);
             *slots.add(1) = crate::value::TAG_UNDEFINED;
             layout_note_slot(malloc_parent as usize, 0, string_bits(child));
-            crate::gc::mark_state::set_marked(header_from_user_ptr(parent as *const u8) as *mut GcHeader);
+            crate::gc::mark_state::set_marked(
+                header_from_user_ptr(parent as *const u8) as *mut GcHeader
+            );
             crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
         }
         let valid = build_valid_pointer_set();
@@ -464,10 +462,7 @@ fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
         folded.external_pages.dedup();
         reference.external_pages.sort_unstable();
         reference.external_pages.dedup();
-        assert!(
-            folded.old_slots != 0,
-            "old arena edge must be exercised"
-        );
+        assert!(folded.old_slots != 0, "old arena edge must be exercised");
         assert!(
             !folded.external_pages.is_empty(),
             "malloc owner must be exercised"
@@ -508,7 +503,8 @@ fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
         assert!(sticky.old_slots == 0);
         assert!(sticky.external_pages.is_empty());
         assert_eq!(
-            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) } & GC_FLAG_MARKED,
+            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) }
+                & GC_FLAG_MARKED,
             0
         );
         clear_marks();

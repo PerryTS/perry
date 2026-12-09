@@ -25,7 +25,8 @@ fn fixture(ty: Type) -> Module {
         construct_only: false,
     });
     m.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "it".into(),
@@ -37,6 +38,7 @@ fn fixture(ty: Type) -> Module {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         },
         Stmt::Expr(runtime(
@@ -70,7 +72,8 @@ fn private_frame_admission_uses_values_and_uses_not_annotations() {
 fn private_frame_escape_and_alias_keep_standalone_record() {
     for escape in [
         Stmt::Return(Some(Expr::LocalGet(10)), 0),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 12,
             name: "alias".into(),
@@ -97,6 +100,7 @@ fn private_frame_unknown_effect_and_target_keep_standalone_record() {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         },
         Expr::PropertySet {
             object: Box::new(Expr::FuncRef(0)),
@@ -227,6 +231,7 @@ fn private_frame_terminal_logging_cannot_hide_observable_getters() {
         }],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
     super::super::transform_generators(&mut m);
     assert!(
@@ -262,7 +267,8 @@ fn private_frame_logging_requires_primitive_writes_not_a_number_annotation() {
         ),
     ] {
         let mut m = fixture(Type::Any);
-        m.init.push(Stmt::Let { lexical: false,
+        m.init.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "logged".into(),
@@ -281,6 +287,7 @@ fn private_frame_logging_requires_primitive_writes_not_a_number_annotation() {
             args: vec![Expr::LocalGet(20)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         super::super::transform_generators(&mut m);
         assert_eq!(
@@ -345,6 +352,7 @@ fn nested_argument_fixture(escapes: bool) -> Module {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }];
     m
 }

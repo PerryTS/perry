@@ -1200,7 +1200,8 @@ mod static_record_layout_tests {
     fn static_layout_binding_records_keep_all_declared_properties() {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
-        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F29_0::alloc_record() as i64);
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F29_0::alloc_record() as i64);
         for slot in 0..2 {
             assert_eq!(
                 unsafe {

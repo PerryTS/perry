@@ -110,7 +110,10 @@ fn t(decl: &str, body: &str) -> String {
 #[test]
 fn a1_assert_call_narrows_const() {
     proven(
-        &t("", "const m = params[0]; validateString(m, 'm'); if (m.startsWith('T')) return 1;"),
+        &t(
+            "",
+            "const m = params[0]; validateString(m, 'm'); if (m.startsWith('T')) return 1;",
+        ),
         "startsWith",
     );
 }
@@ -135,7 +138,10 @@ fn a2_basename_shape_narrows_parameter() {
 #[test]
 fn a3_second_guard_second_parameter() {
     proven(
-        &t("", "const m = params[0]; validatePair(1, m); if (m.startsWith('T')) return 1;"),
+        &t(
+            "",
+            "const m = params[0]; validatePair(1, m); if (m.startsWith('T')) return 1;",
+        ),
         "startsWith",
     );
 }
@@ -144,7 +150,10 @@ fn a3_second_guard_second_parameter() {
 #[test]
 fn c1_guard_returns() {
     not_proven(
-        &t("", "const m = params[0]; validateReturns(m); if (m.startsWith('T')) return 1;"),
+        &t(
+            "",
+            "const m = params[0]; validateReturns(m); if (m.startsWith('T')) return 1;",
+        ),
         "startsWith",
     );
 }
@@ -153,7 +162,10 @@ fn c1_guard_returns() {
 #[test]
 fn c2_async_callee() {
     not_proven(
-        &t("", "const m = params[0]; validateAsync(m); if (m.startsWith('T')) return 1;"),
+        &t(
+            "",
+            "const m = params[0]; validateAsync(m); if (m.startsWith('T')) return 1;",
+        ),
         "startsWith",
     );
 }
@@ -162,7 +174,10 @@ fn c2_async_callee() {
 #[test]
 fn c3_return_before_guard() {
     not_proven(
-        &t("", "const m = params[0]; validateLate(m, params[1]); if (m.startsWith('T')) return 1;"),
+        &t(
+            "",
+            "const m = params[0]; validateLate(m, params[1]); if (m.startsWith('T')) return 1;",
+        ),
         "startsWith",
     );
 }
@@ -171,7 +186,10 @@ fn c3_return_before_guard() {
 #[test]
 fn c4_default_parameter() {
     not_proven(
-        &t("", "const m = params[0]; validateDefault(m); if (m.startsWith('T')) return 1;"),
+        &t(
+            "",
+            "const m = params[0]; validateDefault(m); if (m.startsWith('T')) return 1;",
+        ),
         "startsWith",
     );
 }
@@ -204,7 +222,10 @@ fn c6_call_inside_try() {
 #[test]
 fn c7_other_parameter_guarded() {
     not_proven(
-        &t("", "const m = params[0]; validateString(params[1], m); if (m.startsWith('T')) return 1;"),
+        &t(
+            "",
+            "const m = params[0]; validateString(params[1], m); if (m.startsWith('T')) return 1;",
+        ),
         "startsWith",
     );
 }
@@ -225,7 +246,10 @@ fn c8_closure_writes_local() {
 #[test]
 fn c9_branch_catches_throw() {
     not_proven(
-        &t("", "const m = params[0]; validateCaught(m); if (m.startsWith('T')) return 1;"),
+        &t(
+            "",
+            "const m = params[0]; validateCaught(m); if (m.startsWith('T')) return 1;",
+        ),
         "startsWith",
     );
 }
@@ -380,7 +404,10 @@ f(Number(process.argv.length));
     assert!(
         inlined,
         "the inliner no longer inlines validateString: {:?}",
-        hir.functions.iter().map(|f| (&f.name, f.body.len())).collect::<Vec<_>>()
+        hir.functions
+            .iter()
+            .map(|f| (&f.name, f.body.len()))
+            .collect::<Vec<_>>()
     );
     let list = vec![("a.ts".to_string(), &hir)];
     let cfg = FactsConfig {
@@ -389,7 +416,10 @@ f(Number(process.argv.length));
     };
     let pf = crate::compute(&list, &cfg);
     let v = reads(&pf, "slice");
-    assert!(!v.is_empty() && v.iter().all(|x| !x.starts_with("No(")), "{v:?}");
+    assert!(
+        !v.is_empty() && v.iter().all(|x| !x.starts_with("No(")),
+        "{v:?}"
+    );
 }
 
 // KEEP d1: the source is written between the let and the guard.

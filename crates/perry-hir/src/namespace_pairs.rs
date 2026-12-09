@@ -344,6 +344,7 @@ mod tests {
                 type_args: Vec::new(),
                 byte_offset: offset,
                 byte_end: 0,
+                callee_text: None,
             }),
             else_expr: Box::new(Expr::MathCos(Box::new(Expr::Number(1.0)))),
         }
@@ -456,6 +457,7 @@ mod tests {
             type_args: Vec::new(),
             byte_offset: offset,
             byte_end: 0,
+            callee_text: None,
         };
         let mut m = module();
         m.functions[0].body = vec![

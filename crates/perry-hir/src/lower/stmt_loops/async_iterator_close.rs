@@ -16,6 +16,7 @@ fn iterator_result_validated(call: Expr, byte_offset: u32) -> Expr {
         args: vec![call],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -68,7 +69,8 @@ pub(crate) fn emit_driver(
     ctx.locals
         .push((format!("__iterator_return_{method}"), method, Type::Any));
     let close = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset,
             id: method,
             name: format!("__iterator_return_{method}"),
@@ -145,7 +147,8 @@ fn boolean_local(ctx: &mut LoweringContext, output: &mut Vec<Stmt>, prefix: &str
     let id = ctx.fresh_local();
     let name = format!("{prefix}_{id}");
     ctx.locals.push((name.clone(), id, Type::Boolean));
-    output.push(Stmt::Let { lexical: false,
+    output.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name,

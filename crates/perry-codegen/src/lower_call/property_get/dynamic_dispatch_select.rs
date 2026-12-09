@@ -104,9 +104,9 @@ pub(super) fn select_with_word(
     // GUARDS3: no write the solver saw gives a cased class's instance or a
     // prototype of its chain the name, or relinks one: no shadow test.
     let proven = !case_classes.is_empty()
-        && case_classes.iter().all(|(id, class)| {
-            crate::proto_constants::class_unshadowed(ctx, *id, class, property)
-        });
+        && case_classes
+            .iter()
+            .all(|(id, class)| crate::proto_constants::class_unshadowed(ctx, *id, class, property));
     let receiver_ok = if proven {
         "true".to_string()
     } else {

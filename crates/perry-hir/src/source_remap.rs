@@ -165,11 +165,16 @@ mod tests {
     #[test]
     fn the_entry_target_bakes_paths_below_the_install_root_mark() {
         let remap = SourceRemap::new(PathBuf::from("/build/app"), ENTRY_TARGET);
-        let baked = remap.rebase(Path::new("/build/app/perry_app/main.cjs")).unwrap();
+        let baked = remap
+            .rebase(Path::new("/build/app/perry_app/main.cjs"))
+            .unwrap();
         assert_eq!(baked, format!("{INSTALL_ROOT_MARK}/perry_app/main.cjs"));
         assert!(is_install_relative(&baked));
         assert!(!is_install_relative("/build/app/perry_app/main.cjs"));
-        assert_eq!(remap.rebase(Path::new("/build/app")).unwrap(), INSTALL_ROOT_MARK);
+        assert_eq!(
+            remap.rebase(Path::new("/build/app")).unwrap(),
+            INSTALL_ROOT_MARK
+        );
     }
 
     #[test]

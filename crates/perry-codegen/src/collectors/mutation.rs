@@ -636,7 +636,8 @@ mod tests {
     }
 
     fn row_alias(id: u32, array_id: u32) -> perry_hir::Stmt {
-        perry_hir::Stmt::Let { lexical: false,
+        perry_hir::Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: "row".to_string(),
@@ -734,6 +735,7 @@ mod tests {
             args,
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }
     }
 
@@ -786,7 +788,8 @@ mod tests {
     fn calls_are_found_through_nested_statements_and_subexpressions() {
         let nested = perry_hir::Stmt::While {
             condition: Expr::Bool(true),
-            body: vec![perry_hir::Stmt::Let { lexical: false,
+            body: vec![perry_hir::Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "x".to_string(),

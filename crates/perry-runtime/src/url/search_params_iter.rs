@@ -88,14 +88,18 @@ pub(crate) unsafe fn url_search_params_iterator_step(
 /// One WebIDL default-iterator step: the pair at the index of the target's
 /// current list, or done when the index is past its end.
 unsafe fn advance(iter: *mut ObjectHeader, target: IterResultTarget) -> f64 {
-    let field = |obj: *mut ObjectHeader, slot: u32| {
-        f64::from_bits(js_object_get_field(obj, slot).bits())
-    };
+    let field =
+        |obj: *mut ObjectHeader, slot: u32| f64::from_bits(js_object_get_field(obj, slot).bits());
     let params = js_nanbox_get_pointer(field(iter, TARGET)) as *mut ObjectHeader;
     let index = field(iter, INDEX) as u32;
     let kind = field(iter, KIND) as i32;
     let Some((name, value)) = super::search_params::stored_pair_at(params, index) else {
-        return emit_iter_result(target, IterResultOrder::DoneValue, JSValue::undefined(), true);
+        return emit_iter_result(
+            target,
+            IterResultOrder::DoneValue,
+            JSValue::undefined(),
+            true,
+        );
     };
     js_object_set_field(iter, INDEX, JSValue::number(f64::from(index + 1)));
     let result = match kind {

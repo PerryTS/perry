@@ -33,7 +33,11 @@ fn test_large_buffer_and_typed_array_enter_valid_pointer_set() {
     let mut enclosing = [0usize; 2];
     super::super::mark::enclosing_arena_objects(&probes, &mut enclosing);
     for (probe, start) in probes.iter().zip(enclosing) {
-        let expected = if *probe == buffer_data { buffer } else { typed_array };
+        let expected = if *probe == buffer_data {
+            buffer
+        } else {
+            typed_array
+        };
         assert_eq!(start, expected, "interior word {probe:#x}");
     }
 
@@ -943,8 +947,11 @@ fn test_old_page_defrag_mixed_size_fragmentation_converges_to_released_block() {
     // twelve 64-byte live objects alternating with 256-byte dead objects,
     // followed by one live and one dead 128-byte object. No live-only page can
     // accidentally make the source block unreclaimable.
-    let _old_block_filler =
-        crate::arena::arena_alloc_gc_old(crate::arena::BLOCK_SIZE - GC_HEADER_SIZE, 8, GC_TYPE_STRING);
+    let _old_block_filler = crate::arena::arena_alloc_gc_old(
+        crate::arena::BLOCK_SIZE - GC_HEADER_SIZE,
+        8,
+        GC_TYPE_STRING,
+    );
     crate::arena::old_pages_begin_gc_cycle();
     let live_small_payload = 64usize.saturating_sub(GC_HEADER_SIZE);
     let dead_large_payload = 256usize.saturating_sub(GC_HEADER_SIZE);

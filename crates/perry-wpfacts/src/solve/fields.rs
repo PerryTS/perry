@@ -394,29 +394,21 @@ impl Model {
         // U8: an `Object.assign` copy writes each own key by Set(d, key, v,
         // true) (20.1.2.1 step 3.a.iii.2.b): a computed own key of `s` that
         // may be `"__proto__"` runs the setter (B.2.2.1.2) on `d`
-        // (`Cons::ProtoKeySet`). A spread / rest copy defines (13.2.5.5).
-        if s != TOP && d != TOP && self.stores.get(site as usize).is_some_and(|x| x.assign) {
+        // (`Model::own_proto_value`). A spread / rest copy defines (13.2.5.5).
+        let assign = self.stores.get(site as usize).is_some_and(|x| x.assign);
+        // U8-OWN: a spread / rest copy (CopyDataProperties, 7.3.25) makes
+        // each own computed key of `s` an own key of `d` (`Model::own_copy`).
+        if !assign && d != TOP {
+            self.own_copy(s, OwnCopy::Into(d));
+        }
+        if s != TOP && d != TOP && assign {
             self.charge_step(1);
             if self.assign_into.entry(s).or_default().insert((d, site)) {
-                let mut keys: Vec<(NodeId, NodeId)> = match self.assign_pairs_sabotage {
-                    true => Vec::new(),
-                    false => self
-                        .own_computed
-                        .get(&s)
-                        .map(|e| e.iter().copied().collect())
-                        .unwrap_or_default(),
-                };
-                keys.sort_unstable();
-                self.charge_step(keys.len() as u64);
-                for (k, v) in keys {
-                    self.cons(
-                        k,
-                        Cons::ProtoKeySet {
-                            target: d,
-                            val: v,
-                            site,
-                        },
-                    );
+                self.own_getters_read(s);
+                let held = self.own_computed.get(&s).and_then(|e| e.proto);
+                if let (false, Some(pn)) = (self.assign_pairs_sabotage, held) {
+                    let pk = Key::Named(self.atom("__proto__"));
+                    self.store_into(d, pk, pn, site);
                 }
             }
         }
@@ -541,7 +533,15 @@ impl Model {
 
     /// The program-owned own keys of source `s` a copy into `d` takes
     /// (`spread_into`; `fa_d`: `d`'s any-key field), now and later.
-    fn spread_fields(&mut self, s: Tok, d: Tok, site: SiteId, fa_d: NodeId, px: bool, opaque: bool) {
+    fn spread_fields(
+        &mut self,
+        s: Tok,
+        d: Tok,
+        site: SiteId,
+        fa_d: NodeId,
+        px: bool,
+        opaque: bool,
+    ) {
         self.spread_to.entry(s).or_default().push((d, site));
         let keys = self.field_keys.get(&s).cloned().unwrap_or_default();
         self.charge_step(keys.len() as u64 + 1);
@@ -594,7 +594,10 @@ impl Model {
         // Getters of `s` (own and on the chain) run; their results have no
         // known key here.
         let act = ChainAct::Load(fa_d, self.thrown);
-        self.any_walk_holders.entry(s).or_default().push((s, Key::any(), act));
+        self.any_walk_holders
+            .entry(s)
+            .or_default()
+            .push((s, Key::any(), act));
         self.accessor_hit(s, s, Key::any(), act);
     }
 
@@ -865,14 +868,14 @@ impl Model {
                 builtins::realm_function_own_props_unenumerable(identity)
             }
             // Rule R-FAM: the summary's own properties are each member's.
-            TokKind::BuiltinFn(Native::Family(_)) => builtins::summary_natives(self, t)
-                .iter()
-                .all(|n| match n {
+            TokKind::BuiltinFn(Native::Family(_)) => {
+                builtins::summary_natives(self, t).iter().all(|n| match n {
                     Native::Member { identity, .. } => {
                         builtins::realm_function_own_props_unenumerable(identity)
                     }
                     _ => false,
-                }),
+                })
+            }
             TokKind::Top | TokKind::BuiltinFn(_) | TokKind::NativeProto(..) => false,
             TokKind::Obj(tm, _) => match self.tmpls[*tm as usize].kind {
                 TmplKind::BObj { what, site, .. } => {
@@ -942,7 +945,10 @@ impl Model {
         let act = ChainAct::Load(dst, self.read_region());
         // Any-key lookups subscribe through the holder relation;
         // named-key replay in `visits` does not cover them.
-        self.any_walk_holders.entry(t).or_default().push((t, Key::any(), act));
+        self.any_walk_holders
+            .entry(t)
+            .or_default()
+            .push((t, Key::any(), act));
         self.accessor_hit(t, t, Key::any(), act);
     }
 
@@ -1115,7 +1121,10 @@ impl Model {
         self.num_fields.insert(t, n);
         // Rule W10-IDX: the global object's Number-key stores
         // (`builtins::global_num_field`).
-        if let Some(g) = self.global_num_field.filter(|_| builtins::global_object(self, t)) {
+        if let Some(g) = self
+            .global_num_field
+            .filter(|_| builtins::global_object(self, t))
+        {
             self.edge(g, n);
         }
         let fa = self.field_any(t);
@@ -1234,7 +1243,10 @@ impl Model {
             return None;
         }
         let s = &self.atoms[a as usize];
-        let i = s.parse::<u32>().ok().filter(|i| *i != u32::MAX && i.to_string() == *s)?;
+        let i = s
+            .parse::<u32>()
+            .ok()
+            .filter(|i| *i != u32::MAX && i.to_string() == *s)?;
         let slot = *self.internal_atoms.get(&format!("[[Index{i}]]"))?;
         self.fields.get(&(t, slot)).copied()
     }
@@ -1334,7 +1346,10 @@ impl Model {
     pub(crate) fn call_filled(&self, tm: crate::model::TmplId) -> bool {
         self.rest_param_tmpls.contains(&tm)
             || (!self.argsbirth_off
-                && matches!(self.tmpls[tm as usize].kind, crate::model::TmplKind::Args { .. }))
+                && matches!(
+                    self.tmpls[tm as usize].kind,
+                    crate::model::TmplKind::Args { .. }
+                ))
     }
 
     /// Rule ARGS-POS: an `arguments` object born index-exact

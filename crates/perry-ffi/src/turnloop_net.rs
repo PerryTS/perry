@@ -1107,8 +1107,15 @@ unsafe extern "C" {
     ) -> i32;
     #[cfg(unix)]
     fn js_perry_net_link_cluster_listen(
-        core: *mut std::ffi::c_void, link: usize, host: *const u8, host_len: usize,
-        port: u16, backlog: u32, token: *mut *mut std::ffi::c_void, bytes: *mut usize, err: *mut RawNetError,
+        core: *mut std::ffi::c_void,
+        link: usize,
+        host: *const u8,
+        host_len: usize,
+        port: u16,
+        backlog: u32,
+        token: *mut *mut std::ffi::c_void,
+        bytes: *mut usize,
+        err: *mut RawNetError,
     ) -> i32;
     #[cfg(unix)]
     fn js_perry_net_cluster_listener_release(token: *mut std::ffi::c_void);
@@ -1140,6 +1147,11 @@ unsafe extern "C" {
         host_len: usize,
         port: u16,
         nodelay: i32,
+        err: *mut RawNetError,
+    ) -> i32;
+    fn js_perry_net_link_tcp_connect_pending(
+        core: *mut std::ffi::c_void,
+        link: usize,
         err: *mut RawNetError,
     ) -> i32;
     fn js_perry_net_link_tcp_connect_addrs(
@@ -1324,7 +1336,12 @@ impl ClusterRegistration {
     pub fn release(self) {
         let token = std::mem::ManuallyDrop::new(self);
         // SAFETY: explicit close consumes the only owner before the payload is dropped.
-        runtime_call!({ unsafe { js_perry_net_cluster_listener_release(token.pointer.as_ptr()) } }, { let _ = token; });
+        runtime_call!(
+            { unsafe { js_perry_net_cluster_listener_release(token.pointer.as_ptr()) } },
+            {
+                let _ = token;
+            }
+        );
     }
 }
 
@@ -1333,24 +1350,44 @@ impl Drop for ClusterRegistration {
     fn drop(&mut self) {
         // SAFETY: teardown only deallocates Rust memory. The worker's exit
         // retires primary membership, and its module owns the GC state.
-        runtime_call!({ unsafe { js_perry_net_cluster_listener_drop(self.pointer.as_ptr()) } }, {});
+        runtime_call!(
+            { unsafe { js_perry_net_cluster_listener_drop(self.pointer.as_ptr()) } },
+            {}
+        );
     }
 }
 
 /// Join the primary's shared TCP listen group for this worker.
 #[cfg(unix)]
 pub fn link_cluster_listen(
-    core: &mut TransportCore, link: OwnerLink, host: &str, port: u16, backlog: u32,
+    core: &mut TransportCore,
+    link: OwnerLink,
+    host: &str,
+    port: u16,
+    backlog: u32,
 ) -> Result<ClusterRegistration, NetError> {
     runtime_call!(
         {
             let mut token = std::ptr::null_mut();
             let mut retained_bytes = 0;
             link_call(|err| unsafe {
-                js_perry_net_link_cluster_listen(core.raw(), link.raw(), host.as_ptr(), host.len(), port, backlog, &mut token, &mut retained_bytes, err)
+                js_perry_net_link_cluster_listen(
+                    core.raw(),
+                    link.raw(),
+                    host.as_ptr(),
+                    host.len(),
+                    port,
+                    backlog,
+                    &mut token,
+                    &mut retained_bytes,
+                    err,
+                )
             })?;
             // SAFETY: success transfers the box returned by Box::into_raw.
-            Ok(ClusterRegistration { pointer: unsafe { std::ptr::NonNull::new_unchecked(token) }, retained_bytes })
+            Ok(ClusterRegistration {
+                pointer: unsafe { std::ptr::NonNull::new_unchecked(token) },
+                retained_bytes,
+            })
         },
         {
             let _ = (core, link, host, port, backlog);
@@ -1443,6 +1480,22 @@ pub fn link_tcp_connect(
         },
         {
             let _ = (core, link, host, port, nodelay);
+            Err(unavailable())
+        }
+    )
+}
+
+/// Begin a TCP connect whose addresses the binding is still resolving: writes
+/// and `end()` are held for the attempt [`link_tcp_connect_addrs`] starts.
+pub fn link_tcp_connect_pending(core: &mut TransportCore, link: OwnerLink) -> Result<(), NetError> {
+    runtime_call!(
+        {
+            link_call(|err| unsafe {
+                js_perry_net_link_tcp_connect_pending(core.raw(), link.raw(), err)
+            })
+        },
+        {
+            let _ = (core, link);
             Err(unavailable())
         }
     )

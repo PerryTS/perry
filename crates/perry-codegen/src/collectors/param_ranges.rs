@@ -400,6 +400,7 @@ mod tests {
             args,
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })
     }
 
@@ -467,6 +468,7 @@ mod tests {
             args: vec![Expr::FuncRef(MATMUL)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
         let hir = module(init, vec![matmul_fn(Vec::new())]);
         assert!(collect_param_int_ranges(&hir, &constants()).is_empty());
@@ -528,7 +530,8 @@ mod tests {
     /// `function f(x) { var x = … }` rebinds the parameter's slot id.
     #[test]
     fn rebound_parameter_is_not_summarized() {
-        let body = vec![Stmt::Let { lexical: false,
+        let body = vec![Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: PARAM_SIZE,
             name: "size".to_string(),

@@ -65,7 +65,9 @@ fn sitew_literal_accessor_captures_stay_per_run() {
         if !(n.contains(":get#") || n.contains(":set#")) {
             continue;
         }
-        let Some(s) = g.m.sum.of.get(&(f as u32)) else { continue };
+        let Some(s) = g.m.sum.of.get(&(f as u32)) else {
+            continue;
+        };
         for (h, c) in &s.cons {
             if let crate::model::Cons::MCall { .. } = c {
                 seen += 1;
@@ -77,5 +79,8 @@ fn sitew_literal_accessor_captures_stay_per_run() {
             }
         }
     }
-    assert!(seen >= 2, "no .find/.filter receiver in a summary of get/set ({seen})");
+    assert!(
+        seen >= 2,
+        "no .find/.filter receiver in a summary of get/set ({seen})"
+    );
 }

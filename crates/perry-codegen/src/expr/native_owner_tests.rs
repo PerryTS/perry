@@ -15,7 +15,8 @@ fn param(id: u32, ty: Type) -> Param {
     }
 }
 fn local(id: u32, ty: Type, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -116,6 +117,7 @@ fn compile(name: &str, params: Vec<Param>, body: Vec<Stmt>, kind: u8) -> String 
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
     String::from_utf8(
         crate::compile_module(
