@@ -24,7 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "host_surface_legacy.rs"]
 mod legacy;
-pub use legacy::{HostExoticOp, HostIndexed, HostNamed};
+// HostExoticOp is used through this path by perry-wpfacts; the realm-table build script
+// includes this file without that user.
+#[allow(unused_imports)]
+pub use legacy::HostExoticOp;
+pub use legacy::{HostIndexed, HostNamed};
 
 pub const HOST_SURFACE_FORMAT: &str = "host-surface-v1";
 /// The provider name of perry's own realm in a host-surface manifest.
