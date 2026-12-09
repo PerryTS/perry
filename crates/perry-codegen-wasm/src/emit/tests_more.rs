@@ -1631,3 +1631,6 @@ mod string_table;
 
 #[path = "host_coercion_tests.rs"]
 mod host_coercion;
+
+#[path = "join_conversion_tests.rs"]
+mod join_conversion;

@@ -2779,7 +2779,7 @@ const __memDispatch = {
   // separator's: an undefined one is ",", not "undefined".
   array_join: (arr, separator) => {
     if (!__arrayOrTyped(arr)) return '';
-    return arr.join(separator);
+    return __joinArray(arr, separator);
   },
   array_index_of: (arr, value, fromIndex) => { if (!__arrayOrTyped(arr)) return -1; return arr.indexOf(value, fromIndex); },
   array_includes: (arr, value, fromIndex) => { if (!__arrayOrTyped(arr)) return 0; return arr.includes(value, fromIndex) ? 1 : 0; },
@@ -6874,6 +6874,24 @@ function __hostDescriptors(props) {
     descs[key] = __hostDescriptor(props[key]);
   }
   return descs;
+}
+
+// An array's join where an element's conversion methods may be Perry closures, which the
+// host cannot call: such an element goes to the host as its `__hostKey` view, a nested array
+// is joined the same way, and an array already being joined is "", the host's cycle rule.
+const __joinStack = new Set();
+function __joinArray(arr, separator) {
+  if (!Array.isArray(arr) || !arr.some(__holdsProperties)) return arr.join(separator);
+  if (__joinStack.has(arr)) return '';
+  __joinStack.add(arr);
+  try {
+    const view = Array.from(arr, (v) => Array.isArray(v)
+      ? { __proto__: null, toString: () => __joinArray(v) }
+      : __hostKey(v));
+    return __reflectApply(Array.prototype.join, view, [separator]);
+  } finally {
+    __joinStack.delete(arr);
+  }
 }
 
 // A value the host converts itself: a property key, or an operand of `String()`, a template
