@@ -521,12 +521,13 @@ mod tests {
 
         let opts_with_cause = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
         let cause_key = scope.root_nanbox_f64(text("cause"));
-        crate::object::js_object_set_field_by_name(
-            (opts_with_cause.get_nanbox_u64() & crate::value::POINTER_MASK)
-                as *mut crate::object::ObjectHeader,
-            (cause_key.get_nanbox_u64() & crate::value::POINTER_MASK)
-                as *const crate::string::StringHeader,
+        // [[Set]] by value: "cause" is short enough to be an inline string,
+        // which has no header to mask out.
+        crate::object::property_ops::reflect::js_reflect_set(
+            opts_with_cause.get_nanbox_f64(),
+            cause_key.get_nanbox_f64(),
             42.0,
+            opts_with_cause.get_nanbox_f64(),
         );
 
         let opts_empty = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
