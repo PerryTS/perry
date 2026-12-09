@@ -1968,8 +1968,8 @@ mod local_versions;
 mod mixed_key_read;
 mod multi_run;
 mod namespace_any_read;
-mod native_dispatch;
 mod namespace_patched_by_interp;
+mod native_dispatch;
 mod native_dispatch_builtin;
 #[cfg(feature = "native-frontend-host")]
 mod native_language_apply;
