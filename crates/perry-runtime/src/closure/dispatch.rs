@@ -34,7 +34,7 @@ pub(crate) use bound::{
 pub use bound::{dispatch_bound_function, dispatch_bound_method, js_function_bind};
 
 pub(crate) use errors::reset_throw_not_callable_counter;
-pub use errors::throw_not_callable;
+pub use errors::{throw_not_callable, throw_not_callable_named};
 pub(crate) use explicit_this::{
     call_with_explicit_this, forward_with_explicit_this, receiver_may_box, ReceiverBinding,
 };

@@ -37,6 +37,16 @@ thread_local! {
 #[optimize(size)]
 #[inline(never)]
 pub fn throw_not_callable() -> ! {
+    throw_not_callable_named(std::ptr::null())
+}
+
+/// [`throw_not_callable`] naming the callee the call site wrote (`o.m`);
+/// `callee_text` is null or a static NUL-terminated string, and null reads
+/// `value`.
+#[cold]
+#[optimize(size)]
+#[inline(never)]
+pub fn throw_not_callable_named(callee_text: *const std::ffi::c_char) -> ! {
     let count = THROW_NOT_CALLABLE_COUNT.with(|c| {
         let n = c.get().saturating_add(1);
         c.set(n);
@@ -49,7 +59,15 @@ pub fn throw_not_callable() -> ! {
         );
         std::process::abort();
     }
-    crate::error::js_throw_type_error_not_a_function(std::ptr::null(), 0, b"value".as_ptr(), 5)
+    // SAFETY: a call site's callee text is a static NUL-terminated string.
+    let text = if callee_text.is_null() {
+        "value"
+    } else {
+        unsafe { std::ffi::CStr::from_ptr(callee_text) }
+            .to_str()
+            .unwrap_or("value")
+    };
+    crate::error::js_throw_type_error_not_a_function(std::ptr::null(), 0, text.as_ptr(), text.len())
 }
 
 /// Reset the throw_not_callable counter — called by the async-step

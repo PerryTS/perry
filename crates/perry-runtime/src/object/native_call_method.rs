@@ -557,6 +557,7 @@ unsafe fn method_key_of_string_ref<'a>(
         text,
         atom: name_ref.heap,
         hash: (name_ref.static_id != 0).then_some(name_ref.hash),
+        callee_text: std::ptr::null(),
     }
 }
 
@@ -626,16 +627,30 @@ pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id(
     method_id: i64,
     args_array_handle: i64,
 ) -> f64 {
+    js_native_call_method_apply_by_id_text(object, method_id, args_array_handle, std::ptr::null())
+}
+
+/// [`js_native_call_method_apply_by_id`] for a call site that names its callee
+/// (`callee_text`: null, or a static NUL-terminated string), which the
+/// not-a-function TypeError prints in place of the bare method name.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id_text(
+    object: f64,
+    method_id: i64,
+    args_array_handle: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let Some(name_ref) = crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)
     else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     };
-    js_native_call_method_apply(
+    native_call_method_apply(
         object,
         name_ref.ptr as *const i8,
         name_ref.len,
         args_array_handle,
+        callee_text,
     )
 }
 
@@ -781,6 +796,7 @@ unsafe fn native_call_method_value_inner(
                 bytes.len(),
                 args_ptr,
                 args_len,
+                std::ptr::null(),
             );
         }
     }
@@ -880,6 +896,26 @@ pub unsafe extern "C-unwind" fn js_native_call_method_apply(
     method_name_len: usize,
     args_array_handle: i64,
 ) -> f64 {
+    native_call_method_apply(
+        object,
+        method_name_ptr,
+        method_name_len,
+        args_array_handle,
+        std::ptr::null(),
+    )
+}
+
+/// The body of [`js_native_call_method_apply`], with the call site's callee text.
+///
+/// # Safety
+/// As [`js_native_call_method_apply`]; `callee_text` is null or NUL-terminated.
+unsafe fn native_call_method_apply(
+    object: f64,
+    method_name_ptr: *const i8,
+    method_name_len: usize,
+    args_array_handle: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let arr = args_array_handle as *const crate::array::ArrayHeader;
     let len = if arr.is_null() {
         0
@@ -894,7 +930,14 @@ pub unsafe extern "C-unwind" fn js_native_call_method_apply(
     } else {
         (buf.as_ptr(), buf.len())
     };
-    js_native_call_method(object, method_name_ptr, method_name_len, args_ptr, args_len)
+    native_call_method_tower(
+        object,
+        method_name_ptr,
+        method_name_len,
+        args_ptr,
+        args_len,
+        callee_text,
+    )
 }
 
 /// Apply form of `obj[key](...args)` — the spread-call sibling of
@@ -944,6 +987,27 @@ pub(crate) fn throw_object_value_of_nullish_receiver() -> ! {
 
 pub(crate) fn throw_object_to_locale_string_nullish_receiver() -> ! {
     throw_type_error_message(b"Object.prototype.toLocaleString called on null or undefined")
+}
+
+/// `<callee> is not a function` for a member call the dispatch tower could not
+/// resolve: the call site's callee text when it passed one, else the method
+/// name (behind the primitive's `kind` label when there is one).
+fn throw_member_not_a_function(key: &class_holder::MethodKey<'_>, kind: &str, name: &str) -> ! {
+    // SAFETY: a call site's callee text is a static NUL-terminated string.
+    if let Some(text) = unsafe { key.callee_text() } {
+        crate::error::js_throw_type_error_not_a_function(
+            std::ptr::null(),
+            0,
+            text.as_ptr(),
+            text.len(),
+        );
+    }
+    crate::error::js_throw_type_error_not_a_function(
+        kind.as_ptr(),
+        kind.len(),
+        name.as_ptr(),
+        name.len(),
+    )
 }
 
 fn throw_object_to_string_not_function() -> ! {
@@ -1154,10 +1218,19 @@ pub unsafe extern "C-unwind" fn js_native_call_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
-    native_call_method_tower(object, method_name_ptr, method_name_len, args_ptr, args_len)
+    native_call_method_tower(
+        object,
+        method_name_ptr,
+        method_name_len,
+        args_ptr,
+        args_len,
+        std::ptr::null(),
+    )
 }
 
-/// The body of [`js_native_call_method`].
+/// The body of [`js_native_call_method`]; `callee_text` is the call site's
+/// callee as written (null, or a NUL-terminated string), which the
+/// not-a-function TypeError prints instead of the bare method name.
 ///
 /// # Safety
 /// As [`js_native_call_method`].
@@ -1167,6 +1240,7 @@ pub(crate) unsafe fn native_call_method_tower(
     method_name_len: usize,
     args_ptr: *const f64,
     args_len: usize,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let bytes: &[u8] = if method_name_ptr.is_null() || method_name_len == 0 {
         &[]
@@ -1175,7 +1249,10 @@ pub(crate) unsafe fn native_call_method_tower(
     };
     native_call_method_tower_keyed(
         object,
-        class_holder::MethodKey::bytes(bytes),
+        class_holder::MethodKey {
+            callee_text,
+            ..class_holder::MethodKey::bytes(bytes)
+        },
         method_name_ptr,
         method_name_len,
         args_ptr,
@@ -1816,12 +1893,7 @@ unsafe fn native_call_method_tower_keyed(
                 if !crate::proxy_hooks::proxy_wraps_callable(dyn_val.get_nanbox_f64())
                     && !crate::object::is_function_prototype_object_value(dyn_val.get_nanbox_f64())
                 {
-                    crate::error::js_throw_type_error_not_a_function(
-                        std::ptr::null(),
-                        0,
-                        method_name.as_ptr(),
-                        method_name.len(),
-                    );
+                    throw_member_not_a_function(&key, "", method_name);
                 }
                 // #6438: same rebind as the GC_TYPE_CLOSURE arm below —
                 // `closure_get_dynamic_prop` may return a method read off the
@@ -1878,12 +1950,7 @@ unsafe fn native_call_method_tower_keyed(
             // string, never a callable; calling one is a TypeError
             // (`f.length is not a function`), not a read.
             if matches!(method_name, "length" | "name") {
-                crate::error::js_throw_type_error_not_a_function(
-                    std::ptr::null(),
-                    0,
-                    method_name.as_ptr(),
-                    method_name.len(),
-                );
+                throw_member_not_a_function(&key, "", method_name);
             }
         }
     }
@@ -2218,12 +2285,7 @@ unsafe fn native_call_method_tower_keyed(
             // the member call has no callee: a TypeError, as in node. This used
             // to return the null-object stub, so `delete f.m; f.m()` produced
             // `{}` and the program carried on.
-            crate::error::js_throw_type_error_not_a_function(
-                std::ptr::null(),
-                0,
-                method_name.as_ptr(),
-                method_name.len(),
-            );
+            throw_member_not_a_function(&key, "", method_name);
         }
 
         if let Some(r) = crate::builtins::try_console_instance_method_dispatch(
@@ -2305,12 +2367,7 @@ unsafe fn native_call_method_tower_keyed(
             // null-object stub this arm returned before (#645: a chained call
             // on a heap object that dispatches no such method) is an ordinary
             // object (`GC_TYPE_OBJECT`) and never reaches this arm.
-            crate::error::js_throw_type_error_not_a_function(
-                std::ptr::null(),
-                0,
-                method_name.as_ptr(),
-                method_name.len(),
-            );
+            throw_member_not_a_function(&key, "", method_name);
         }
 
         // Overflow owns the current key list after a delete or descriptor
@@ -2522,12 +2579,7 @@ unsafe fn native_call_method_tower_keyed(
         // codegen emits for the native-instance member-read fallback), NOT here:
         // this plain entrypoint serves genuine `("abc" as any).length()` calls,
         // which must keep throwing the spec-required TypeError.
-        crate::error::js_throw_type_error_not_a_function(
-            kind.as_ptr(),
-            kind.len(),
-            method_name.as_ptr(),
-            method_name.len(),
-        );
+        throw_member_not_a_function(&key, kind, method_name);
     }
 
     // Issue #648: real-object receivers also throw when the method
@@ -2632,12 +2684,7 @@ unsafe fn native_call_method_tower_keyed(
         method_name,
         "throws \"<m> is not a function\"",
     );
-    crate::error::js_throw_type_error_not_a_function(
-        std::ptr::null(),
-        0,
-        method_name.as_ptr(),
-        method_name.len(),
-    );
+    throw_member_not_a_function(&key, "", method_name);
 }
 
 /// Preserve the exact property key for method calls whose UTF-8 byte spelling

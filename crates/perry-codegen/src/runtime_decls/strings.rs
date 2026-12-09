@@ -277,6 +277,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         I64,
         &[DOUBLE, DOUBLE],
     );
+    module.declare_function(
+        "js_closure_unbox_callee_checked_rebind_text",
+        I64,
+        &[DOUBLE, DOUBLE, PTR],
+    );
     // `js_closure_call{N}(callee, this, a0..aN-1)`, generated from the ABI
     // table so the declarations cannot drift from `perry_abi`.
     for (argc, name) in crate::runtime_abi::JS_CLOSURE_CALL_ENTRIES
