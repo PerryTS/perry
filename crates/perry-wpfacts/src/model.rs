@@ -3308,7 +3308,8 @@ pub struct Model {
     pub promise_cap_calls: crate::pts::FxHashSet<CallId>,
     /// Class templates whose class declares an instance field (HIR
     /// `Class::fields` not empty). Every class template has a `field_init`,
-    /// an empty one included, so that alone says nothing.
+    /// an empty one included, so that alone says nothing
+    /// (`Model::runs_field_inits`).
     pub fielded_tmpls: crate::pts::FxHashSet<TmplId>,
     /// MATHB1B: the generic-arm call of a namespace pair
     /// `NamespacePatched(N) ? N.m(…) : <intrinsic>` and the member (N, m)

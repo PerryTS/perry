@@ -1470,6 +1470,7 @@ impl Model {
                     && self.tmpls[tm as usize]
                         .ctor
                         .is_none_or(|f| self.funcs[f as usize].forwards_super)
+                    && !self.runs_field_inits(tm)
                     && (self.tmpls[tm as usize]
                         .native_parent
                         .as_ref()
@@ -1602,6 +1603,28 @@ impl Model {
                 region: self.read_region(),
             },
         );
+    }
+
+    /// Whether constructing class template `tm` runs a program field
+    /// initializer (ECMA-262 7.3.33 InitializeInstanceElements): its class or
+    /// a class of its parent chain (`parent`, and the `parent_links` the
+    /// solve found through `extends` values) declares an instance field.
+    pub(crate) fn runs_field_inits(&self, tm: TmplId) -> bool {
+        let mut work = vec![tm];
+        let mut seen: Vec<TmplId> = Vec::new();
+        while let Some(x) = work.pop() {
+            if seen.contains(&x) {
+                continue;
+            }
+            seen.push(x);
+            if self.fielded_tmpls.contains(&x) {
+                return true;
+            }
+            let t = &self.tmpls[x as usize];
+            work.extend(t.parent);
+            work.extend(t.parent_links.iter().copied());
+        }
+        false
     }
 
     /// `super(...)` from a subclass constructor: the parent chain runs on

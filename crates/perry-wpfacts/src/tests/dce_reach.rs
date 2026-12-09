@@ -337,3 +337,62 @@ console.log(\"ok\");\n";
         "Z constructor runs"
     );
 }
+
+/// ECMA-262 27.2.1.5 NewPromiseCapability(C) runs `new C(executor)`, and a
+/// derived class's implicit constructor runs InitializeInstanceElements
+/// (7.3.33) after `super(...)` returns: a Promise subclass with instance
+/// fields runs its field initializers for every Promise static called with it
+/// as `this`, its own fields or a user parent's. node: each run prints `g`.
+#[test]
+fn promise_static_with_a_fielded_subclass_this_runs_its_field_initializers() {
+    let classes = [
+        ("own field", "class P extends Promise<any> { f = g(); }"),
+        (
+            "inherited field",
+            "class B extends Promise<any> { f = g(); }\nclass P extends B {}",
+        ),
+    ];
+    let calls = [
+        "Promise.resolve.call(P, 1);",
+        "Promise.reject.call(P, 1);",
+        "Promise.withResolvers.call(P);",
+        "Promise.try.call(P, () => 1);",
+        "Promise.all.call(P, []);",
+        "Promise.allSettled.call(P, []);",
+        "Promise.race.call(P, []);",
+        "Promise.any.call(P, [1]);",
+    ];
+    for (what, decl) in classes {
+        for call in calls {
+            let src = format!(
+                "function g() {{ console.log(\"g\"); return 0; }}\n\
+{decl}\n\
+{call}\n\
+console.log(\"ok\");\n"
+            );
+            let pf = facts(&src);
+            assert!(pf.body_reach.complete, "{what} / {call}: solve completes");
+            assert!(
+                !pf.body_reach.inactive(&ident(id_of(&src, "g"))),
+                "{what} / {call}: the field initializer runs"
+            );
+        }
+    }
+}
+
+/// The cheap path stays for a subclass with no instance field: nothing of
+/// the program runs in its construction, so a function only a field could
+/// call stays dead.
+#[test]
+fn promise_static_with_a_fieldless_subclass_this_runs_no_program_code() {
+    let src = "function g() { return 0; }\n\
+class P extends Promise<any> {}\n\
+Promise.resolve.call(P, 1);\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        pf.body_reach.inactive(&ident(id_of(src, "g"))),
+        "g never runs"
+    );
+}
