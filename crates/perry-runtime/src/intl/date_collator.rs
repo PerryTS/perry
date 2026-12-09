@@ -11,7 +11,7 @@ mod search_collation;
 use compare::collator_compare_order;
 pub(crate) use compare::CollatorCompareOptions;
 mod icu;
-use icu::{icu_component_parts, icu_components, icu_style};
+use icu::{icu_component_parts, icu_components, icu_style, icu_style_parts};
 mod icu_full;
 
 /// ECMA-402 FormatDateTime / HandleDateTimeValue step 1: coerce the
@@ -280,6 +280,30 @@ fn fallback_parts_with_dtf_obj(
         }
     };
 
+    // The same icu formatter `format_ms_with_dtf_obj` uses, so the parts join
+    // to its string.
+    let use_icu = matches!(temporal_kind, None | Some(PlainDate) | Some(PlainDateTime));
+    let styled = match (eff_date_style, eff_time_style) {
+        (None, None) => None,
+        (Some(_), None) if matches!(temporal_kind, Some(PlainYearMonth | PlainMonthDay)) => None,
+        (ds, ts) => icu_style_parts(
+            use_icu,
+            &locale,
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            ds,
+            ts,
+            hour_cycle.as_deref(),
+            hour12_v,
+        ),
+    };
+    if let Some(parts) = styled {
+        return parts;
+    }
     match (eff_date_style, eff_time_style) {
         (Some(ds), Some(ts)) => {
             let mut parts = date_parts(ds);
@@ -429,25 +453,25 @@ fn fallback_parts_with_dtf_obj(
             let day_period_opt = get_string_field(obj, KEY_DAY_PERIOD);
             let fractional_digits =
                 get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
-            if hour_opt.is_none()
-                && minute_opt.is_none()
-                && second_opt.is_none()
-                && day_period_opt.is_none()
-                && era_opt.is_none()
-                && fractional_digits.is_none()
-            {
-                if let Some(parts) = icu_component_parts(
-                    &locale,
-                    year,
-                    month,
-                    day,
+            if let Some(parts) = dtf_icu_component_parts(
+                obj,
+                &locale,
+                (year, month, day),
+                (hour, minute, second),
+                [
                     year_opt.as_deref(),
                     month_opt.as_deref(),
                     day_opt.as_deref(),
                     weekday_opt.as_deref(),
-                ) {
-                    return parts;
-                }
+                ],
+                [
+                    hour_opt.as_deref(),
+                    minute_opt.as_deref(),
+                    second_opt.as_deref(),
+                ],
+                era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
+            ) {
+                return parts;
             }
             build_parts_from_components(
                 year,
@@ -1365,6 +1389,26 @@ fn fallback_format_with_dtf_obj(
             let day_period_opt = get_string_field(obj, KEY_DAY_PERIOD);
             let fractional_digits =
                 get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
+            if let Some(parts) = dtf_icu_component_parts(
+                obj,
+                &locale,
+                (year, month, day),
+                (hour, minute, second),
+                [
+                    year_opt.as_deref(),
+                    month_opt.as_deref(),
+                    day_opt.as_deref(),
+                    weekday_opt.as_deref(),
+                ],
+                [
+                    hour_opt.as_deref(),
+                    minute_opt.as_deref(),
+                    second_opt.as_deref(),
+                ],
+                era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
+            ) {
+                return parts.into_iter().map(|(_, value)| value).collect();
+            }
             format_components(
                 &locale,
                 year,
@@ -1389,6 +1433,37 @@ fn fallback_format_with_dtf_obj(
             )
         }
     }
+}
+
+/// The component options `format` and `formatToParts` both send to icu4x:
+/// none of `era`, `dayPeriod` or `fractionalSecondDigits` (icu4x models them
+/// differently), and either date fields alone or time fields alone with a
+/// `numeric` hour. icu4x's semantic date-with-time sets spell a short month
+/// as digits (`05.01., 14:07` for Node's `5. Jan., 14:07`).
+fn dtf_icu_component_parts(
+    obj: *const ObjectHeader,
+    locale: &str,
+    date: (i32, u32, u32),
+    time: (u32, u32, u32),
+    date_opts: [Option<&str>; 4],
+    time_opts: [Option<&str>; 3],
+    unmodeled: bool,
+) -> Option<Vec<(&'static str, String)>> {
+    let has_date = date_opts.iter().any(Option::is_some);
+    let has_time = time_opts.iter().any(Option::is_some);
+    if unmodeled || (has_date && has_time) || !matches!(time_opts[0], None | Some("numeric")) {
+        return None;
+    }
+    let hour12 = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
+    icu_component_parts(
+        locale,
+        date,
+        time,
+        date_opts,
+        time_opts,
+        get_string_field(obj, KEY_HOUR_CYCLE).as_deref(),
+        hour12.is_bool().then(|| hour12.as_bool()),
+    )
 }
 
 /// Parse a raw option value as a string; treat `undefined`/`null` as absent.
