@@ -297,7 +297,22 @@ fn native_accessor_any(m: &mut Model, origin: Tok, holder: Tok, dst: NodeId, set
         _ => return,
     };
     let object_proto = matches!(m.toks[holder as usize], TokKind::ObjectProto);
-    if object_proto || family.is_none_or(|f| members::any_member(f).1 != 0) {
+    // One builtin function the realm declares (`console.log`), or a host
+    // object it declares with every own property (`console` itself): its own
+    // accessors are those its declaration lists, not the members of its
+    // chain, which an own lookup never reaches.
+    let declared = match m.toks[holder as usize] {
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+            members::realm_entry_own_accessor(identity)
+        }
+        TokKind::Builtin(ns) => members::realm_declared_own_accessor(ns),
+        _ => None,
+    };
+    let realm = match declared {
+        Some(own) => own,
+        None => object_proto || family.is_none_or(|f| members::any_member(f).1 != 0),
+    };
+    if realm {
         realm_accessor_into(m, dst);
     }
     let star = m.atom(crate::STAR_KEY);

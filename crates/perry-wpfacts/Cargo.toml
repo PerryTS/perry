@@ -8,6 +8,10 @@ description = "Whole-program invariance facts for Perry (wpfacts): an inclusion-
 [lints]
 workspace = true
 
+[features]
+# The native-frontend host lowering (perry-hir): its fixtures run with it.
+native-frontend-host = ["perry-hir/native-frontend-host"]
+
 [dependencies]
 perry-abi.workspace = true
 perry-hir.workspace = true

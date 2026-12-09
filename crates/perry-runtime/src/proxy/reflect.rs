@@ -154,4 +154,5 @@ pub use crate::object::property_ops::reflect::{
 
 pub(crate) use crate::object::property_ops::reflect::{
     descriptor_bool_field, js_reflect_get_with_explicit_receiver,
+    js_reflect_set_with_explicit_receiver,
 };

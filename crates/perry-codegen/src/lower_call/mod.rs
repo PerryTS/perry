@@ -630,6 +630,11 @@ pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> R
     {
         return Ok(value);
     }
+    if let Some(value) =
+        crate::lower_string_method::try_lower_loop_string_receiver(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
     if let Expr::PropertyGet {
         object,
         property,

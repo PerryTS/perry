@@ -414,20 +414,51 @@ pub(crate) unsafe fn leaf_key_add(
     key: *const crate::StringHeader,
     value_bits: u64,
 ) -> bool {
+    leaf_key_add_verdict(obj, key, value_bits) == LeafKeyAdd::Added
+}
+
+/// What [`leaf_key_add_verdict`] did with the add.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LeafKeyAdd {
+    /// The key is added (or the edge stored the value): [`leaf_key_add`]'s
+    /// `true`.
+    Added,
+    /// Nothing changed: the complete `[[Set]]` adds the key.
+    Declined,
+    /// Nothing changed: the canonical key-add edge from `obj`'s layout is
+    /// published, but its slot lies past the inline slots `obj` has. Only the
+    /// spill growth, which allocates, stands between the receiver and that
+    /// transition (`layout_probe::perry_store_or_put`, a statepoint, makes it).
+    Capacity,
+}
+
+/// [`leaf_key_add`], telling a decline that is only about inline capacity
+/// ([`LeafKeyAdd::Capacity`]) from every other one.
+///
+/// # Safety
+/// As [`leaf_key_add`].
+pub(crate) unsafe fn leaf_key_add_verdict(
+    obj: *mut ObjectHeader,
+    key: *const crate::StringHeader,
+    value_bits: u64,
+) -> LeafKeyAdd {
     let prev_shape_id = super::shapes::object_shape_stamp(obj);
     let Some(hit) = transition_cache_lookup(prev_shape_id, key) else {
-        return false;
+        return LeafKeyAdd::Declined;
     };
-    if hit.0.is_null() || hit.1 >= crate::object::object_inline_capacity(obj) {
-        return false;
+    if hit.0.is_null() {
+        return LeafKeyAdd::Declined;
+    }
+    if hit.1 >= crate::object::object_inline_capacity(obj) {
+        return LeafKeyAdd::Capacity;
     }
     let Some(edge) = super::constfn_key_add::admit_or_store(obj, prev_shape_id, hit, value_bits)
     else {
-        return false;
+        return LeafKeyAdd::Declined;
     };
     let Some((next_keys, slot_idx, target_shape_id, admitted_bits)) = edge.transition_slot_bits()
     else {
-        return true;
+        return LeafKeyAdd::Added;
     };
     // The target layout names the new slot live: the stamp alone publishes
     // it (no bound to re-publish, which could mint). The target word came
@@ -436,7 +467,7 @@ pub(crate) unsafe fn leaf_key_add(
     if super::shapes::shape_live_inline_slot_count_for_word(target_shape_id)
         .is_none_or(|live| live <= slot_idx)
     {
-        return false;
+        return LeafKeyAdd::Declined;
     }
     super::builtin_proto::note_write(
         obj,
@@ -450,7 +481,7 @@ pub(crate) unsafe fn leaf_key_add(
         next_keys,
         key,
     ) {
-        return false;
+        return LeafKeyAdd::Declined;
     }
     let slot_bits = if admitted_bits == crate::value::POINTER_TAG {
         crate::value::TAG_UNDEFINED
@@ -464,7 +495,7 @@ pub(crate) unsafe fn leaf_key_add(
         slot_idx as usize,
         slot_bits,
     );
-    true
+    LeafKeyAdd::Added
 }
 
 /// Re-add a deleted property on a receiver whose ShapeId deliberately stayed

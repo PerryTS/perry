@@ -29,12 +29,35 @@ impl Model {
                 // key a store into ⊤ wrote on the prototype (`NUM_KEY`,
                 // as `Cons::IdxMCall`'s `prim_plain_key`). `true`, `false`,
                 // `null`, `undefined` are their names (rule K8).
-                if index_needs_general_key(toks, prim)
-                    && self
-                        .idx_done
-                        .insert((n, TOP, dst, crate::model::IDX_PRIM_GENERAL | recv))
-                {
-                    self.with_b(|m| builtins::prim_load(m, recv, Key::Any(shape), dst));
+                //
+                // Rule M3 on a primitive receiver (as on an object, below):
+                // a key of String constants and solver entries
+                // (`key_entry_shapes`) reads, per entry, the names that
+                // entry admits (7.1.19: a String key is itself); any other
+                // key reads under the site's shape. Each entry's read is
+                // `prim_load` of that key, which only adds to `dst`.
+                if index_needs_general_key(toks, prim) {
+                    match self.key_entry_shapes(n) {
+                        Some(entries) => {
+                            for (a, s) in entries {
+                                let key = match self.atom_is_mark(a) {
+                                    true => Key::Any(s),
+                                    false => Key::Named(a),
+                                };
+                                self.with_b(|m| builtins::prim_load(m, recv, key, dst));
+                            }
+                        }
+                        None => {
+                            if self
+                                .idx_done
+                                .insert((n, TOP, dst, crate::model::IDX_PRIM_GENERAL | recv))
+                            {
+                                self.with_b(|m| {
+                                    builtins::prim_load(m, recv, Key::Any(shape), dst)
+                                });
+                            }
+                        }
+                    }
                 }
                 if index_has_numeric_key(prim)
                     && self

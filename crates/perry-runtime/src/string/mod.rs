@@ -121,6 +121,8 @@ mod html;
 mod intern;
 mod io;
 mod iter_object;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use iter_object::string_values_iter_with_prototype;
 mod locale;
 pub(crate) mod normalize_hooked;
 mod pad;
@@ -190,8 +192,8 @@ pub use char_ops::{
 #[cfg(test)]
 pub(crate) use char_ops::test_utf16_index_entries;
 pub(crate) use char_ops::{
-    prune_dead_utf16_indexes, scan_utf16_index_roots_mut, string_from_code_unit,
-    string_property_get_canonical,
+    js_string_from_char_code_values, js_string_from_code_point_values, prune_dead_utf16_indexes,
+    scan_utf16_index_roots_mut, string_from_code_unit, string_property_get_canonical,
 };
 pub use compare::{
     js_string_compare, js_string_ends_with, js_string_ends_with_at, js_string_equals,
@@ -1448,6 +1450,8 @@ pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
 };
+#[cfg(feature = "external-gc")]
+pub(crate) use intern::{native_program_atom_directory_is_empty, reset_native_program_atom_directory};
 pub(crate) use intern::{
     key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom, short_key_atom_indexed,
     KEY_WORD_MIN,

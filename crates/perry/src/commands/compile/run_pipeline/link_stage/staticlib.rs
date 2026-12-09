@@ -5,6 +5,7 @@ use super::super::*;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     args: &CompileArgs,
+    native_class_receipt: &Option<serde_json::Value>,
     ctx: &CompilationContext,
     exe_path: PathBuf,
     format: OutputFormat,
@@ -115,7 +116,13 @@ pub(super) fn link(
     let manifest = serde_json::json!({
         "version": 1,
         "archive": archive_abs.display().to_string(),
-        "entry_symbol": "perry_module_init",
+        "entry_symbol": if args.native_browser_code_type.is_some() {
+            "perry_module_eval_v2"
+        } else {
+            "perry_module_init"
+        },
+        "browser_code_type": args.native_browser_code_type.map(|goal| goal.hir() as u32),
+        "entry_abi_version": if args.native_browser_code_type.is_some() { 2 } else { 1 },
         "target": target.clone().unwrap_or_else(|| "native".to_string()),
         "link_archives": link_archives,
         "link_args": link::staticlib_link_args(
@@ -164,6 +171,11 @@ pub(super) fn link(
     } else {
         None
     };
+    super::super::super::native_class_ids::write_receipt(
+        &args.native_class_id_receipt,
+        native_class_receipt,
+        std::slice::from_ref(&exe_path),
+    )?;
     return Ok(CompileResult {
         output_path: exe_path,
         target: target.clone().unwrap_or_else(|| "native".to_string()),

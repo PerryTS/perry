@@ -148,9 +148,11 @@ impl Model {
                     self.note_fnproto_write(t, Some(Key::Named(key)), "accessor");
                     self.note_array_member_write(t, Some(Key::Named(key)), None, "accessor");
                     let realm_proto = builtins::realm_proto_of(self, t).is_some();
-                    if t == TOP || realm_proto {
+                    if t == TOP || realm_proto || builtins::program_global_key(self, t, key) {
                         // A known function: an accessor query that may
-                        // reach the install returns it (10.1.6.3).
+                        // reach the install returns it (10.1.6.3). On the
+                        // global object under a key only the program reads,
+                        // its lookups run it (`note_native_accessor`).
                         builtins::note_native_accessor(self, t, Some(Key::Named(key)), f, setter);
                     } else {
                         builtins::note_native_write(self, t, Some(Key::Named(key)), "accessor");

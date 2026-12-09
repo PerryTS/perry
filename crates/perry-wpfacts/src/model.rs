@@ -86,10 +86,6 @@ pub const IDX_INSTANCEOF_WALK: u16 = 68;
 pub const IDX_OWN_PRIM: u16 = 46;
 /// `Cons::Spread` of a String source: the store of its characters (10.4.3).
 pub const IDX_SPREAD_STR: u16 = 47;
-/// `idx_done` tag of `Function.prototype.apply`'s positional arguments
-/// (`builtins::collections::apply_positions`): once per (array node, target,
-/// call).
-pub const IDX_APPLY_POS: u16 = 69;
 /// P-PROTOKEY: an `IdxKey` read under a key that may be a reflective own key
 /// (`Model::key_may_be_reflective`).
 pub const IDX_REFL_KEY: u16 = 70;
@@ -1626,6 +1622,10 @@ pub struct Node {
     /// A field node of a marker (its any-key, keyed and all-fields
     /// nodes): it holds the marker's reach markers as themselves.
     pub of_marker: bool,
+    /// NATIVE-SITE (widened): a node a builtin model made past the work
+    /// bound, shared by every run of the model at its call
+    /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
+    pub native_shared: bool,
     /// ENUM3: a field node whose key a store or a definition made an
     /// enumerable property of its object (`Model::field`); one only a read
     /// made (`Model::field_r`) is none until a write comes (ECMA-262
@@ -1796,23 +1796,6 @@ pub struct LitSpread {
 pub struct FnJoined {
     pub keys: Vec<(Atom, NodeId)>,
     pub any: Option<NodeId>,
-}
-
-/// A program write onto ⊤ that waits for interpreted code to run
-/// (`Model::top_writes_before_interp`): its `note_write` or
-/// `note_fnproto_write` arguments.
-pub enum TopWrite {
-    Native {
-        key: Option<Key>,
-        what: String,
-        accessor: bool,
-        known: Option<(Tok, bool)>,
-        value: crate::builtins::WriteValue,
-    },
-    FnProto {
-        key: Option<Key>,
-        what: String,
-    },
 }
 
 #[derive(Default)]
@@ -2532,6 +2515,11 @@ pub struct Model {
     /// (call, receiver) pairs bound through each method node.
     pub this_done: crate::pts::FxHashSet<(NodeId, Tok)>,
     pub relays: FxHashMap<CallId, NodeId>,
+    /// F5: the target node of the call `Function.prototype.call`/`apply`
+    /// makes for a call, per (call, maker, argument-list form)
+    /// (`function_proto::fp_made_call`): it holds the call's receiver
+    /// functions, each a callee of the one made call.
+    pub fp_targets: FxHashMap<(CallId, u8, u32), NodeId>,
     /// `Cons::ProtoKey`: per `dst`, the node holding the prototypes read
     /// through a receiver that names no native (it loads the key into `dst`).
     pub proto_key_relays: FxHashMap<NodeId, NodeId>,
@@ -2949,6 +2937,14 @@ pub struct Model {
     /// The native call being dispatched: a value it hands to unknown code
     /// may run there, throwing into the call's region.
     pub cur_native_call: Option<CallId>,
+    /// NATIVE-SITE: the builtin model run in progress past the work bound
+    /// (`Model::with_native`): its call, and how many nodes it made so far
+    /// at each code position under `builtins/`.
+    pub native_site: Option<(CallId, FxHashMap<(&'static str, u32, u32), u32>)>,
+    /// NATIVE-SITE: the node the first widened run of a builtin model at a
+    /// call made at (code position, ordinal); the runs of later receivers
+    /// at the call make no node there, they join it.
+    pub native_site_nodes: FxHashMap<(CallId, &'static str, u32, u32, u32), NodeId>,
     /// The class objects unknown code can reach (escaped): a `Reflect.construct`
     /// whose target may be unknown constructs each of them (`Cons::ReflectNew` here).
     pub escaped_classes: NodeId,
@@ -2968,11 +2964,6 @@ pub struct Model {
     /// Interpreted code may run: its global writes and its catch of thrown
     /// values are in the solve (`builtins::interpreted_code_runs`).
     pub interp_runs: bool,
-    /// The program's writes onto ⊤ noted while the interpreter is linked and
-    /// before interpreted code may run (`Model::interp_reachable`):
-    /// `builtins::interpreted_code_runs` and the first `Model::note_top_call`
-    /// note them again.
-    pub top_writes_before_interp: Vec<TopWrite>,
     /// Unknown code exists (a value escapes, an unknown function value is
     /// called, interpreted code may run): it holds the whole realm, every
     /// intrinsic object and every intrinsic function, whether or not the
@@ -3080,6 +3071,7 @@ pub struct Model {
             u32,
             u32,
             bool,
+            NodeId,
         ),
         (CallId, NodeId),
     >,
@@ -3271,6 +3263,11 @@ pub struct Model {
     /// DEL-KEY: (key node, receiver node, constant) of a computed-key delete
     /// made by name per String constant of its key (`Cons::DeleteKeyed`).
     pub delete_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,
+    /// DEF-KEY: (key node, receiver or accessor node, constant, kind: 0 the
+    /// define, 2 / 3 the getter / setter install) of a computed-key define
+    /// made by name per String constant of its key (`Cons::DefineKeyed`,
+    /// `Cons::AccessorKeyed`).
+    pub define_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom, u8)>,
     /// (key node, receiver node, value node, store site, index) a
     /// `StoreIndexed` store has been added for: `true` the index store,
     /// `false` the computed-key one. A shared body's replay has its own key
@@ -3359,6 +3356,10 @@ pub struct Model {
     /// [[Prototype]] `Navigator.prototype`), born once per model: what
     /// Node's `get navigator` on the global object returns.
     pub navigator: Option<Tok>,
+    /// HOSTSURF: each provider pool's node and each birth's tokens
+    /// (`host::effects`), made on first use.
+    pub host_pools: Vec<(&'static str, NodeId)>,
+    pub host_births: Vec<(&'static str, Vec<Tok>)>,
     /// What `require.cache` / `require.extensions` / `require.main` are at
     /// run time: the support module's cache and the extensions the runtime
     /// returned to it (`__perry_runtime.cjsInstall`), the runtime's own
@@ -3392,6 +3393,15 @@ pub struct Model {
     /// node per (namespace token, key) (`builtins::loads::namespace_any_read`),
     /// as a chain's is `chain_any_nodes`.
     pub namespace_any_reads: FxHashMap<(Tok, Key), NodeId>,
+    /// GETV1: the value [[Get]] of a key reads on a token with that token
+    /// as receiver (7.3.2 GetV of a method call), one node per (token,
+    /// key) (`Model::member_value`): it does not depend on the call.
+    pub member_values: FxHashMap<(Tok, Key), NodeId>,
+    /// F3: the receiver node of a native body whose work depends on the
+    /// receiver only through the tokens it holds, one per (call, body)
+    /// (`Model::native_recv`); each receiver the call runs with adds its
+    /// token to it.
+    pub native_recvs: FxHashMap<(CallId, &'static str), NodeId>,
     /// GLOBK G2: the global object's fields under String keys the solver
     /// cannot name: what the program stores there under a key proven a
     /// String (ECMA-262 7.1.19, 10.1.9), one field per key shape (0: any
@@ -3446,6 +3456,9 @@ pub struct Model {
     /// HARD), by `DefineAny::id`: two defines under one key node (one local
     /// key) each install their own descriptor.
     pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// PROCON4: the receiver node of a computed-key data define on a host
+    /// object whose own properties the realm declares, by `DefineAny::id`.
+    pub define_any_host: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
     /// ToPropertyKey (7.1.19): the result node of ToPrimitive on a token
     /// (`implicit`); a computed key's object value stores under what its
     /// ToPrimitive returns (`Cons::StoreIndexed` on that node).

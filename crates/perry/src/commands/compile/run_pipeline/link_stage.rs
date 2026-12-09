@@ -20,6 +20,7 @@ mod wasi;
 /// The orchestrator state the tail consumes, moved in once codegen is done.
 pub(super) struct LinkInputs {
     pub(super) args: CompileArgs,
+    pub(super) native_class_receipt: Option<serde_json::Value>,
     pub(super) build_cache_probe: BuildCacheProbe,
     pub(super) build_cache_stats: BuildCacheStats,
     pub(super) bunfs_text_modules: HashSet<String>,
@@ -63,6 +64,7 @@ pub(super) struct LinkInputs {
 pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let LinkInputs {
         args,
+        native_class_receipt,
         build_cache_probe,
         mut build_cache_stats,
         bunfs_text_modules,
@@ -176,7 +178,13 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let optimized_libs: OptimizedLibs =
         optimized_libs.expect("native link set is resolved before codegen");
 
-    let stdlib_lib_resolved: Option<PathBuf> = find_stdlib_library(target.as_deref());
+    // Not in the native-browser link set (see the check after the program
+    // providers): whatever archive the search path holds is not linked there.
+    let stdlib_lib_resolved: Option<PathBuf> = if ctx.native_browser_code_type.is_some() {
+        None
+    } else {
+        find_stdlib_library(target.as_deref())
+    };
 
     // Optional runtime features — and perry-stdlib's, when the stdlib is
     // linked — install through the installers this object registers (see
@@ -354,6 +362,11 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         } else {
             None
         };
+        super::super::native_class_ids::write_receipt(
+            &args.native_class_id_receipt,
+            &native_class_receipt,
+            &obj_paths,
+        )?;
         return Ok(CompileResult {
             output_path: exe_path,
             target: target.clone().unwrap_or_else(|| "native".to_string()),
@@ -429,6 +442,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if is_staticlib {
         return staticlib::link(
             &args,
+            &native_class_receipt,
             &ctx,
             exe_path,
             format,
@@ -447,6 +461,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if is_dylib {
         return dylib::link(
             &args,
+            &native_class_receipt,
             &ctx,
             exe_path,
             format,

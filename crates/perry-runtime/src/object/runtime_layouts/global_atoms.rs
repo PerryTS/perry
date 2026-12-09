@@ -1171,10 +1171,20 @@ pub(crate) fn builtin_global_atom(name: &[u8], hash: u64) -> Option<*const Strin
     builtin_global_key(name, hash).map(|(_, string)| string)
 }
 
-/// The inline slot of the global object's declared key `name`: its position
-/// in the static layout, which gives every declared key one slot in
-/// declaration order. `None` for a name the layout does not declare.
+/// The inline slot of the global object's declared key `name`: its declared
+/// position (`perry_abi::REALM_GLOBAL_KEYS`, the one declaration the compiler
+/// reads too), which the static layout gives it (a test checks every
+/// position against the layout's own key list). `None` for a name the realm
+/// does not declare.
 pub(crate) fn builtin_global_slot(name: &str) -> Option<usize> {
+    crate::codegen_abi::realm_global_position(name).map(|pos| pos as usize)
+}
+
+/// The position of the layout's own key `name` (its index lookup): the
+/// layout side of the check that [`builtin_global_slot`]'s declaration is
+/// the layout's order.
+#[cfg(test)]
+pub(crate) fn builtin_global_layout_position(name: &str) -> Option<usize> {
     let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
     builtin_global_key(name.as_bytes(), hash).map(|(pos, _)| pos as usize)
 }

@@ -11,6 +11,8 @@ mod array_type;
 pub mod function_metadata;
 mod object_type;
 pub use function_metadata::*;
+mod function_definition;
+pub use function_definition::*;
 extern crate alloc;
 
 pub mod accessor_guards;
@@ -30,8 +32,9 @@ pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;
 pub use realm_phase::{
-    realm_core_global, realm_rest_global, realm_value_global, REALM_CORE_GLOBALS,
-    REALM_REST_GLOBALS, REALM_REST_NAMES, REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS,
+    realm_core_global, realm_data_global, realm_global_position, realm_rest_global,
+    realm_value_global, REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS, REALM_REST_GLOBALS,
+    REALM_REST_NAMES, REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS,
 };
 
 /// `object::shapes::SHAPE_ID_BASE`: the first ShapeId.
@@ -217,7 +220,18 @@ pub const fn well_known_symbol_atom_hash(number: u32) -> u64 {
 }
 
 /// `agent_ptrs::PERRY_AGENT_PTRS`: the number of per-agent pointer slots.
-pub const AGENT_PTR_SLOTS: usize = 4 + INTRINSIC_FAMILIES;
+pub const AGENT_PTR_SLOTS: usize = 5 + INTRINSIC_FAMILIES;
+/// Slot 1: this agent's realm global (the raw object address) once phase A
+/// of its population has bound the core names (`realm_phase`); null before.
+/// A compiled read of a declared data global of [`REALM_CORE_GLOBALS`] loads
+/// the name's slot from the object this slot names (DYNP2 step 5 rule 1);
+/// null takes the read's ordinary path. A root the collector rewrites when
+/// the global moves (`perry-runtime` `agent_ptrs.rs`).
+pub const AGENT_PTR_GLOBAL_CORE: usize = 1;
+/// The last slot: this agent's realm global once every declared slot is bound
+/// (the realm is complete); null before. A compiled read of a
+/// [`REALM_REST_GLOBALS`] name loads its binding object from here.
+pub const AGENT_PTR_GLOBAL_WHOLE: usize = 4 + INTRINSIC_FAMILIES;
 /// Slots `AGENT_PTR_INTRINSIC_PROTO + k`: this agent's intrinsic prototype of
 /// builtin family `k` (`object::builtin_proto::BuiltinProto`; for Array the
 /// sealed named-property bag), whose layout word's shadow bit
@@ -256,7 +270,8 @@ pub fn builtin_namespace_family(name: &str) -> Option<usize> {
 /// (`shapes_store::AGENT_SHAPE_DIR[0]`), which a generic read site passes to its
 /// GC-leaf miss front (`js_object_get_field_ic_front`) so the front reads no
 /// thread-local. Slot 1 held the implicit-`this` cell's address until
-/// this-as-a-parameter deleted the cell, and is free; slot 2 is the stack limit.
+/// this-as-a-parameter deleted the cell; it is now [`AGENT_PTR_GLOBAL_CORE`].
+/// Slot 2 is the stack limit.
 pub const AGENT_PTR_SHAPE_DIR: usize = 0;
 /// Payloads below this are native-registry handles, never heap cells
 /// (`addr_class::HANDLE_BAND_MAX`). A generic read site's fused receiver test
@@ -746,6 +761,12 @@ pub struct JsFunctionInfo {
     /// (the family's own keys, numbered from `1 + captures`). The collector
     /// traces captures plus these; a birth sizes and initializes both.
     pub own_slots: u16,
+    /// Former trailing padding, always zero.
+    reserved: u16,
+    /// Byte offset from this info to its definition tail
+    /// ([`FunctionDefinitionRecord`]), zero when it has none. Former trailing
+    /// padding: the size and every other offset are unchanged.
+    definition: i32,
 }
 
 // SAFETY: immutable after construction; the pointers are code addresses.
@@ -925,7 +946,12 @@ pub const JS_FUNCTION_INFO_SIZE_ILP32: usize = 64;
 const _: () = {
     assert!(core::mem::offset_of!(JsFunctionInfo, own_slots) == JS_FUNCTION_INFO_OWN_SLOTS_OFFSET);
     assert!(core::mem::size_of::<JsFunctionInfo>() == JS_FUNCTION_INFO_SIZE);
+    assert!(
+        core::mem::offset_of!(JsFunctionInfo, definition) == JS_FUNCTION_INFO_DEFINITION_OFFSET
+    );
 };
+/// The definition-tail offset word on LP64 (ILP32: 60), in the former padding.
+pub const JS_FUNCTION_INFO_DEFINITION_OFFSET: usize = 68;
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<JsFunctionInfo>() == JS_FUNCTION_INFO_SIZE_ILP32);
 /// Former zero padding; nonzero records opt in to plain closure dispatch.
@@ -978,6 +1004,8 @@ impl JsFunctionInfo {
             plain_params: 0,
             versioned_boxed_mask: 0,
             own_slots: 0,
+            reserved: 0,
+            definition: 0,
         }
     }
 

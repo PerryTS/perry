@@ -24,15 +24,15 @@ crates/perry-codegen/src/collectors/hir_facts.rs	2804
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
 crates/perry-codegen/src/expr/mod.rs	2903
 # Representation-aware map core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/map.rs	3020
+crates/perry-runtime/src/map.rs	3042
 # Representation-aware set core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/set.rs	2370
+crates/perry-runtime/src/set.rs	2390
 # Representation feedback core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/typed_feedback.rs	2450
 # Snapshot census runner (instr-only, #13935); split after #14259 lands (snap census owner).
 crates/perry-runtime/src/snap_census/runner.rs	4942
 # Native ABI proof cases; test organization is a separate follow-up.
-crates/perry-codegen/tests/native_proof_regressions.rs	16640
+crates/perry-codegen/tests/native_proof_regressions.rs	16626
 # Lowering report schema and its emitters; split emitters in a follow-up.
 crates/perry/src/commands/compile/lowering_report.rs	2321
 # CallInliner argument and return remapping share one walker; split the traversal in a follow-up.
@@ -47,6 +47,18 @@ third_party/windows-winui/windows-future/src/bindings.rs	2015
 third_party/windows-winui/windows-reactor/src/bindings.rs	26441
 # Upstream Windows Reactor backend; preserve layout for vendor comparisons.
 third_party/windows-winui/windows-reactor/src/winui/backend/mod.rs	4035
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/instrs.rs	2537
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmi-1.1.0/src/engine/translator/func/mod.rs	2311
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmi_ir-1.1.0/src/for_each_op.rs	4238
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmparser-0.239.0/src/validator/component.rs	3742
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmparser-0.239.0/src/validator/component_types.rs	2893
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmparser-0.239.0/src/validator/operators.rs	3776
 EOF
 )
 

@@ -62,6 +62,7 @@ fn empty_opts() -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -195,6 +196,12 @@ fn class(id: u32, name: &str, fields: Vec<ClassField>, constructor: Option<Funct
 fn module_with_new(class: Class, args: Vec<Expr>) -> Module {
     let class_name = class.name.clone();
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "class_field_store_pointer_test.ts".to_string(),
         imports: Vec::new(),
@@ -357,7 +364,7 @@ fn module_with_local_receiver_store(class: Class, stored: Expr) -> Module {
     let class_name = class.name.clone();
     let mut module = module_with_new(class, vec![Expr::Number(1.0)]);
     module.functions[0].body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 5,
             name: "o".to_string(),

@@ -76,7 +76,7 @@ impl<'a> Gen<'a> {
                 accessor,
                 desc: NO_NODE,
             };
-            for n in [o, kn, set] {
+            for n in [o, kn, get, set] {
                 self.m.cons(n, c);
             }
             return;

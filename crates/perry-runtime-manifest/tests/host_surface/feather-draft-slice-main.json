@@ -1,0 +1,759 @@
+{
+ "format": "host-surface-v1",
+ "provider": "feather-dom",
+ "build": "df78916b1b",
+ "targets": [
+  "native-browser"
+ ],
+ "binding": {
+  "abi": "perry-binding-call-v1",
+  "kind": "function-endpoint",
+  "endpoint": "perry::DispatchNativeBindingFunction",
+  "shim": "perry_binding_native_call_v1"
+ },
+ "objects": [
+  {
+   "name": "CSS",
+   "interface": "CSS",
+   "parent": "perry-realm:Object.prototype",
+   "complete": true,
+   "members": [
+    {
+     "key": "highlights",
+     "kind": "accessor",
+     "attributes": 6,
+     "get": {
+      "entry": {
+       "operation": "kGet_highlights"
+      },
+      "effects": [
+       "open"
+      ],
+      "throws": [
+       "perry-realm:TypeError"
+      ]
+     }
+    },
+    {
+     "key": "@@toStringTag",
+     "kind": "data",
+     "attributes": 4,
+     "type": "string"
+    },
+    {
+     "key": "escape",
+     "kind": "method",
+     "attributes": 7,
+     "length": 1,
+     "entry": {
+      "operation": "hand:native_electron_window.cc,native_paint_path_bindings.cc:escape"
+     },
+     "args": [
+      {
+       "name": "ident",
+       "idl": "DOMString"
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError"
+     ]
+    },
+    {
+     "key": "registerProperty",
+     "kind": "method",
+     "attributes": 7,
+     "length": 1,
+     "entry": {
+      "operation": "hand:native_paint_path_bindings.cc:registerProperty"
+     },
+     "args": [
+      {
+       "name": "definition",
+       "idl": "PropertyDefinition"
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError",
+      "feather-dom:DOMException"
+     ]
+    },
+    {
+     "key": "supports",
+     "kind": "method",
+     "attributes": 7,
+     "length": 1,
+     "entry": {
+      "operation": "hand:native_paint_path_bindings.cc:supports"
+     },
+     "args": [
+      {
+       "name": "property",
+       "idl": "DOMString"
+      },
+      {
+       "name": "value",
+       "idl": "DOMString"
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "DOMTokenList",
+   "interface": "DOMTokenList",
+   "parent": "perry-realm:Function.prototype",
+   "complete": true,
+   "members": []
+  },
+  {
+   "name": "DOMTokenList.prototype",
+   "interface": "DOMTokenList",
+   "parent": "perry-realm:Object.prototype",
+   "complete": true,
+   "members": [
+    {
+     "key": "entries",
+     "kind": "data",
+     "attributes": 7,
+     "value": "perry-realm:Array.prototype.entries"
+    },
+    {
+     "key": "keys",
+     "kind": "data",
+     "attributes": 7,
+     "value": "perry-realm:Array.prototype.keys"
+    },
+    {
+     "key": "values",
+     "kind": "data",
+     "attributes": 7,
+     "value": "perry-realm:Array.prototype.values"
+    },
+    {
+     "key": "forEach",
+     "kind": "data",
+     "attributes": 7,
+     "value": "perry-realm:Array.prototype.forEach"
+    },
+    {
+     "key": "length",
+     "kind": "accessor",
+     "attributes": 6,
+     "get": {
+      "entry": {
+       "operation": "kGet_length"
+      },
+      "effects": [
+       "open"
+      ],
+      "throws": [
+       "perry-realm:TypeError"
+      ]
+     }
+    },
+    {
+     "key": "value",
+     "kind": "accessor",
+     "attributes": 6,
+     "get": {
+      "entry": {
+       "operation": "kGet_value"
+      },
+      "effects": [
+       "open"
+      ],
+      "throws": [
+       "perry-realm:TypeError"
+      ]
+     },
+     "set": {
+      "entry": {
+       "operation": "kSet_value"
+      },
+      "args": [
+       {
+        "idl": "DOMString"
+       }
+      ],
+      "effects": [
+       "open"
+      ],
+      "throws": [
+       "perry-realm:TypeError"
+      ]
+     }
+    },
+    {
+     "key": "add",
+     "kind": "method",
+     "attributes": 7,
+     "length": 0,
+     "entry": {
+      "operation": "kOp_add"
+     },
+     "args": [
+      {
+       "name": "tokens",
+       "idl": "DOMString..."
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError",
+      "feather-dom:DOMException"
+     ]
+    },
+    {
+     "key": "contains",
+     "kind": "method",
+     "attributes": 7,
+     "length": 1,
+     "entry": {
+      "operation": "kOp_contains"
+     },
+     "args": [
+      {
+       "name": "token",
+       "idl": "DOMString"
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError"
+     ]
+    },
+    {
+     "key": "item",
+     "kind": "method",
+     "attributes": 7,
+     "length": 1,
+     "entry": {
+      "operation": "kOp_item"
+     },
+     "args": [
+      {
+       "name": "index",
+       "idl": "unsigned long"
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError"
+     ]
+    },
+    {
+     "key": "remove",
+     "kind": "method",
+     "attributes": 7,
+     "length": 0,
+     "entry": {
+      "operation": "kOp_remove"
+     },
+     "args": [
+      {
+       "name": "tokens",
+       "idl": "DOMString..."
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError",
+      "feather-dom:DOMException"
+     ]
+    },
+    {
+     "key": "replace",
+     "kind": "method",
+     "attributes": 7,
+     "length": 2,
+     "entry": {
+      "operation": "kOp_replace"
+     },
+     "args": [
+      {
+       "name": "token",
+       "idl": "DOMString"
+      },
+      {
+       "name": "newToken",
+       "idl": "DOMString"
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError",
+      "feather-dom:DOMException"
+     ]
+    },
+    {
+     "key": "supports",
+     "kind": "method",
+     "attributes": 7,
+     "length": 1,
+     "entry": {
+      "operation": "kOp_supports"
+     },
+     "args": [
+      {
+       "name": "token",
+       "idl": "DOMString"
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError",
+      "feather-dom:DOMException"
+     ]
+    },
+    {
+     "key": "toggle",
+     "kind": "method",
+     "attributes": 7,
+     "length": 1,
+     "entry": {
+      "operation": "kOp_toggle"
+     },
+     "args": [
+      {
+       "name": "token",
+       "idl": "DOMString"
+      },
+      {
+       "name": "force",
+       "idl": "optional boolean"
+      }
+     ],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError",
+      "feather-dom:DOMException"
+     ]
+    },
+    {
+     "key": "toString",
+     "kind": "method",
+     "attributes": 7,
+     "length": 0,
+     "entry": {
+      "operation": "kOp_toString"
+     },
+     "args": [],
+     "effects": [
+      "open"
+     ],
+     "throws": [
+      "perry-realm:TypeError"
+     ]
+    },
+    {
+     "key": "constructor",
+     "kind": "data",
+     "attributes": 5,
+     "value": "DOMTokenList"
+    },
+    {
+     "key": "@@toStringTag",
+     "kind": "data",
+     "attributes": 4,
+     "type": "string"
+    }
+   ]
+  },
+  {
+   "name": "DOMException",
+   "interface": "DOMException",
+   "parent": "perry-realm:Function.prototype",
+   "complete": true,
+   "members": [
+    {
+     "key": "INDEX_SIZE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "DOMSTRING_SIZE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "HIERARCHY_REQUEST_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "WRONG_DOCUMENT_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_CHARACTER_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NO_DATA_ALLOWED_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NO_MODIFICATION_ALLOWED_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NOT_FOUND_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NOT_SUPPORTED_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INUSE_ATTRIBUTE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_STATE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "SYNTAX_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_MODIFICATION_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NAMESPACE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_ACCESS_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "VALIDATION_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "TYPE_MISMATCH_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "SECURITY_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NETWORK_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "ABORT_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "URL_MISMATCH_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "QUOTA_EXCEEDED_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "TIMEOUT_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_NODE_TYPE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "DATA_CLONE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    }
+   ]
+  },
+  {
+   "name": "DOMException.prototype",
+   "interface": "DOMException",
+   "parent": "perry-realm:Object.prototype",
+   "complete": true,
+   "members": [
+    {
+     "key": "code",
+     "kind": "accessor",
+     "attributes": 6,
+     "get": {
+      "entry": {
+       "operation": "hand:native_dom_exception_bindings.cc,native_electron_host.cc,native_electron_window.cc,native_window_websocket_bindings.cc:code"
+      },
+      "effects": [
+       "open"
+      ],
+      "throws": [
+       "perry-realm:TypeError"
+      ]
+     }
+    },
+    {
+     "key": "name",
+     "kind": "accessor",
+     "attributes": 6,
+     "get": {
+      "entry": {
+       "operation": "hand:native_blob_bindings.cc,native_dom_exception_bindings.cc,native_electron_host.cc,native_function_invocation.cc,native_heap_census.cc,native_indexed_db_bindings.cc,native_module_negative_checks.cc,native_paint_path_bindings.cc,native_sanitizer_namespace_conversion.cc,native_t3_interaction_workload.cc,native_v8_compat.cc:name"
+      },
+      "effects": [
+       "open"
+      ],
+      "throws": [
+       "perry-realm:TypeError"
+      ]
+     }
+    },
+    {
+     "key": "message",
+     "kind": "accessor",
+     "attributes": 6,
+     "get": {
+      "entry": {
+       "operation": "hand:native_dom_exception_bindings.cc,native_electron_host.cc,native_reporting_service_proxy.cc,native_t3_interaction_workload.cc,native_t3_startup_controller.cc,native_v8_compat.cc,native_windows_app_session.cc:message"
+      },
+      "effects": [
+       "open"
+      ],
+      "throws": [
+       "perry-realm:TypeError"
+      ]
+     }
+    },
+    {
+     "key": "constructor",
+     "kind": "data",
+     "attributes": 5,
+     "value": "DOMException"
+    },
+    {
+     "key": "INDEX_SIZE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "DOMSTRING_SIZE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "HIERARCHY_REQUEST_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "WRONG_DOCUMENT_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_CHARACTER_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NO_DATA_ALLOWED_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NO_MODIFICATION_ALLOWED_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NOT_FOUND_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NOT_SUPPORTED_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INUSE_ATTRIBUTE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_STATE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "SYNTAX_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_MODIFICATION_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NAMESPACE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_ACCESS_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "VALIDATION_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "TYPE_MISMATCH_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "SECURITY_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "NETWORK_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "ABORT_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "URL_MISMATCH_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "QUOTA_EXCEEDED_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "TIMEOUT_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "INVALID_NODE_TYPE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    },
+    {
+     "key": "DATA_CLONE_ERR",
+     "kind": "data",
+     "attributes": 2,
+     "type": "number"
+    }
+   ]
+  }
+ ]
+}

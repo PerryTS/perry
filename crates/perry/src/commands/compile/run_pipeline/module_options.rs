@@ -90,6 +90,14 @@ pub(super) fn prepare_module(
 
     class_closure::close(env, &mut routes.imported_classes);
 
+    if env.args.native_class_id_start.is_some()
+        && routes
+            .imported_classes
+            .iter()
+            .any(|class| class.source_class_id.is_none())
+    {
+        return Err("Native class image import is missing source class identity".to_string());
+    }
     if contracts_only {
         return Ok(perry_codegen::CompileOptions {
             imported_classes: routes.imported_classes,

@@ -1164,6 +1164,7 @@ fn parse_target_native_config(
             backends: Vec::new(),
             swift_sources: Vec::new(),
             metal_sources: Vec::new(),
+            host_surface: None,
         });
     }
 
@@ -1247,6 +1248,12 @@ fn parse_target_native_config(
             obj,
             "metal_sources",
             package_dir,
+            module_name,
+            manifest_path,
+        )?,
+        host_surface: parse_optional_path_spec(
+            package_dir,
+            obj.get("hostSurface"),
             module_name,
             manifest_path,
         )?,

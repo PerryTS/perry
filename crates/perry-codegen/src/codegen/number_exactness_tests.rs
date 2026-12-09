@@ -69,6 +69,7 @@ fn ir_opts() -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -137,6 +138,12 @@ fn number_fn(id: u32, name: &str, params: Vec<Param>, body: Vec<Stmt>) -> Functi
 
 fn module_with(functions: Vec<Function>) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "number_exactness.ts".to_string(),
         imports: Vec::new(),

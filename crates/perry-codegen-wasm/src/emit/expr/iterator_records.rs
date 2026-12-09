@@ -106,7 +106,9 @@ impl<'a> FuncEmitCtx<'a> {
                 };
                 self.emit_select(func, mode, protocol, |ctx, func| ctx.emit_expr(func, len));
             }
-            ("arrayRecordIndex", [value]) => self.emit_expr(func, value),
+            // The cursor; an array pattern's pull also names its literal position, which
+            // only the analyses read.
+            ("arrayRecordIndex", [value, ..]) => self.emit_expr(func, value),
             // `(source, payload := ..., source := undefined)`: the payload write is the
             // value; `source` only names the binding the last operand clears.
             ("arrayRecordPayload", [_source, payload, clear]) => {

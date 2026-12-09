@@ -59,7 +59,7 @@ fn set_delete(set: Expr, value: Expr) -> Stmt {
 /// produces (`Expr::SetHas { set: LocalGet(..) }`), typed so the string arm
 /// (`js_set_has_string`) is selected.
 fn string_set_local() -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: STRING_SET_LOCAL,
         name: "s".to_string(),

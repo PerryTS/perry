@@ -435,6 +435,10 @@ pub(super) fn lower_meta_prop(
     // `import.meta` use (spread, destructure, JSON.stringify, etc.).
     match meta_prop.kind {
         ast::MetaPropKind::ImportMeta => {
+            #[cfg(feature = "native-frontend-host")]
+            if crate::NATIVE_FRONTEND_HOST {
+                return Ok(super::native_compiled_module::import_meta());
+            }
             // Bare `import.meta` reference. Property access goes through
             // the Member arm and folds to a literal directly; this Object
             // is the fallback for the rare cases where the value is used

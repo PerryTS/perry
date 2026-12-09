@@ -172,6 +172,7 @@ pub(super) fn build(
 
         // Feature plumbing
         output_type: args.output_type.clone(),
+        unloadable_image: args.unloadable_image,
         disable_constfn_shapes: std::env::var("PERRY_CONSTFN_SHAPE").as_deref() == Ok("0"),
         program_has_worker,
         program_has_thread_agents,

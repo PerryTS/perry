@@ -128,7 +128,7 @@ fn assert_operand_reread_below(ir: &str, writer: &str, n: usize, reader: &str, w
 /// accident* and the test goes green against the bug.
 fn with_object_local(tail: Stmt) -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 0,
             name: "o".to_string(),
@@ -289,7 +289,7 @@ fn the_result_is_rooted_only_when_the_element_may_be_a_bigint() {
     let typed = compile_body(
         "issue7628_result_no_root",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "nums".to_string(),

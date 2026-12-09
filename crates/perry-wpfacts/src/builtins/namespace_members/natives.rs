@@ -130,7 +130,8 @@ pub(crate) fn host_of(ns: BuiltinNs, name: &str, call: bool) -> Option<BuiltinNs
         BuiltinNs::Other
             if call
                 && perry_hir::method_call::console_method_name(name)
-                && members::ns_own_fn(BuiltinNs::Console, name) =>
+                && members::ns_own_fn(BuiltinNs::Console, name)
+                && !crate::host::effects::console_sentinel(name) =>
         {
             Some(BuiltinNs::Console)
         }

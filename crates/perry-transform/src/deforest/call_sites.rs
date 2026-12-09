@@ -457,7 +457,7 @@ fn try_rewrite_single_stmt(
                         byte_offset: *call_offset,
                     }),
                 ));
-                let let_stmt = Stmt::Let {
+                let let_stmt = Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
                     name: name.clone(),

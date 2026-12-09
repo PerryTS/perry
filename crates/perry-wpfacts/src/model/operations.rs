@@ -247,14 +247,9 @@ impl Model {
     /// ([`Model::fnproto_write`], [`Model::fnproto_borrow_write`]). `key` `None`: an operation whose key the
     /// model does not keep (a definition, a deletion).
     pub fn note_fnproto_write(&mut self, t: Tok, key: Option<Key>, what: &str) {
-        // P-N1: whole program, ⊤ is never `%Object.prototype%`, unless
-        // interpreted code may have handed it (`top_may_be_intrinsic`).
-        if t == TOP && !self.top_may_be_intrinsic() {
-            if self.interp_linked {
-                let what = what.to_string();
-                self.top_writes_before_interp
-                    .push(crate::model::TopWrite::FnProto { key, what });
-            }
+        // P-N1: whole program, ⊤ is never `%Object.prototype%`, also when
+        // interpreted code may run (`Model::foreign_code`).
+        if t == TOP && !self.foreign_code() {
             return;
         }
         if !(t == TOP || matches!(self.toks[t as usize], TokKind::ObjectProto)) {
@@ -396,44 +391,13 @@ impl Model {
     /// does not model be a built-in prototype, a built-in constructor or the
     /// global object (premise P-N1, owner 2026-11-23: whole program, the
     /// program reaches an intrinsic only by its name, by a declared builtin
-    /// result or by modeled reflection).
+    /// result or by modeled reflection). Interpreted code is no foreign code
+    /// here (owner rule 2026-11-29: it never weakens a fact): an intrinsic it
+    /// hands back that the program then writes is the program's design flaw,
+    /// so a program write onto ⊤ writes no intrinsic while it may run. What
+    /// it writes itself is the DEC 150 summary node.
     pub(crate) fn foreign_code(&self) -> bool {
         self.unit_mode || self.unseen_module_runs
-    }
-
-    /// May a PROGRAM write onto ⊤ (a store, a definition, a copy, a delete
-    /// the program makes) reach an intrinsic? Beside foreign code, once
-    /// interpreted code may run (`interp_reachable`): it may hand the program an
-    /// intrinsic (`(0, eval)("Array.prototype")` returns `%Array.prototype%`),
-    /// and what the program then stores onto it is a program store, which
-    /// stays exact (owner 2026-11-29: the rule covers what interpreted code
-    /// writes, never what the program writes). An interpreter that is linked
-    /// but never runs hands nothing. Only the program's own write sites ask
-    /// this; what interpreted code itself may write (`builtin_fields_sink`,
-    /// escapes) asks `foreign_code`. A write noted while the interpreter is
-    /// linked and cannot run yet waits in `top_writes_before_interp`
-    /// (`interpreted_code_runs` and the first `note_top_call` note it
-    /// again), so the solve's order does not decide it.
-    pub(crate) fn top_may_be_intrinsic(&self) -> bool {
-        self.foreign_code() || self.interp_reachable()
-    }
-
-    /// Interpreted code may run: the interpreter is linked and a site may
-    /// start it, the facts report's condition (`interp_runs`, a reached
-    /// eval-like site in `dyn_eval`, or a call of an unknown function value,
-    /// which may be the Function constructor).
-    pub(crate) fn interp_reachable(&self) -> bool {
-        self.interp_linked && (self.interp_runs || self.dyn_eval.is_some() || self.top_calls > 0)
-    }
-
-    /// A call or `new` of ⊤ (`top_calls`). The first one may start a linked
-    /// interpreter (`interp_reachable`): the program writes onto ⊤ that
-    /// waited for it are noted again.
-    pub(crate) fn note_top_call(&mut self) {
-        self.top_calls += 1;
-        if self.top_calls == 1 {
-            crate::builtins::note_top_writes_before_interp(self);
-        }
     }
 
     /// INTERP PREMISE (owner 2026-11-29): may code the analysis does not see
@@ -554,6 +518,10 @@ impl Model {
     /// are reported by label).
     #[track_caller]
     pub fn node_named(&mut self, label: &'static str, name: impl FnOnce() -> String) -> NodeId {
+        let shared = self.native_site_key(std::panic::Location::caller());
+        if let Some(n) = shared.and_then(|k| self.native_site_nodes.get(&k).copied()) {
+            return n;
+        }
         let id = self.nodes.len() as NodeId;
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
             // Work bound: the program gets no facts (checked by the solver).
@@ -590,7 +558,46 @@ impl Model {
         if self.relations.is_some() {
             self.node_names.push(name());
         }
+        if let Some(k) = shared {
+            self.native_site_nodes.insert(k, id);
+            self.nodes[id as usize].native_shared = true;
+        }
         id
+    }
+
+    /// NATIVE-SITE (widened): the key of a node a builtin model makes at
+    /// code position `at` (under `builtins/`) while it runs at a call past
+    /// the work bound: (call, position, how many the run made there
+    /// before). Every key is program text (the call's chain root is, by
+    /// MADEROOT) and code of this crate, so the nodes are finite past the
+    /// switch however many receivers reach the call. A node the solver
+    /// keys elsewhere (an instance's, a field's, a walk's) is made by code
+    /// outside `builtins/`: it gets no key.
+    fn native_site_key(
+        &mut self,
+        at: &'static std::panic::Location<'static>,
+    ) -> Option<(CallId, &'static str, u32, u32, u32)> {
+        let (call, made) = self.native_site.as_mut()?;
+        let f = at.file();
+        if !(f.contains("src/builtins/") || f.contains("src\\builtins\\")) {
+            return None;
+        }
+        let k = made.entry((f, at.line(), at.column())).or_insert(0);
+        let ord = *k;
+        *k += 1;
+        Some((*call, f, at.line(), at.column(), ord))
+    }
+
+    /// A builtin model's write of `Node::frame`: a node the widened runs at
+    /// its call share (NATIVE-SITE, `Node::native_shared`) is of no run
+    /// (frame 0: a marker entering it crosses as its family), as the runs
+    /// that share it may write different runs (a receiver family's home, a
+    /// caller's run).
+    pub(crate) fn set_native_frame(&mut self, n: NodeId, frame: u32) {
+        let node = &mut self.nodes[n as usize];
+        if !node.native_shared {
+            node.frame = frame;
+        }
     }
 
     /// `n` belongs to the body generation is walking.

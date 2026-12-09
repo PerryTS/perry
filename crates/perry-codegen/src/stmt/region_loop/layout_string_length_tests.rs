@@ -48,7 +48,7 @@ fn sum_lengths_ir_with(tree: Expr) -> String {
         Stmt::Expr(Expr::LocalSet(4, Box::new(bin(Expr::LocalGet(4), tree)))),
     ];
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 4,
             name: "h".into(),
@@ -57,7 +57,7 @@ fn sum_lengths_ir_with(tree: Expr) -> String {
             init: Some(Expr::Integer(0)),
         },
         Stmt::For {
-            init: Some(Box::new(Stmt::Let {
+            init: Some(Box::new(Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 5,
                 name: "k".into(),

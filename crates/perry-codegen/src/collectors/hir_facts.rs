@@ -2295,7 +2295,7 @@ mod tests {
     use perry_hir::BinaryOp;
 
     fn const_let(id: u32, init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("v{}", id),
@@ -2306,7 +2306,7 @@ mod tests {
     }
 
     fn const_number_let(id: u32, init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("v{}", id),
@@ -2325,7 +2325,7 @@ mod tests {
     }
 
     fn mutable_number_let(id: u32, init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("v{}", id),
@@ -2336,7 +2336,7 @@ mod tests {
     }
 
     fn number_array_let(id: u32, values: &[i64]) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("a{}", id),
@@ -2350,7 +2350,7 @@ mod tests {
     }
 
     fn int32_array_let(id: u32, values: &[i64]) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("a{}", id),
@@ -2364,7 +2364,7 @@ mod tests {
     }
 
     fn u32_array_let(id: u32, values: &[i64]) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("a{}", id),
@@ -2378,7 +2378,7 @@ mod tests {
     }
 
     fn alias_let(id: u32, source_id: u32) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("alias{}", id),
@@ -2584,7 +2584,7 @@ mod tests {
         let owned = |rebind: bool| {
             let mut stmts = Vec::new();
             if rebind {
-                stmts.push(Stmt::Let {
+                stmts.push(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "n".into(),
@@ -2762,7 +2762,7 @@ mod tests {
             &[
                 int32_array_let(1, &[1, 2, 3]),
                 number_array_let(2, &[1, 2, 3]),
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "fractional".to_string(),
@@ -2789,7 +2789,7 @@ mod tests {
             &[
                 u32_array_let(1, &[0, 4_000_000_000]),
                 int32_array_let(2, &[0, 1]),
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "negative".to_string(),
@@ -2819,7 +2819,7 @@ mod tests {
                 Box::new(Expr::LocalGet(1)),
                 0,
             )),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "o".to_string(),
@@ -2963,7 +2963,7 @@ mod tests {
         let graph = collect_hir_facts(
             &[
                 number_array_let(1, &[1, 2, 3]),
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "box".to_string(),
@@ -3324,7 +3324,7 @@ mod tests {
             is_rest: false,
             arguments_object: None,
         };
-        let any_const = |id: u32, init: Expr| Stmt::Let {
+        let any_const = |id: u32, init: Expr| Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("v{id}"),

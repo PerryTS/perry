@@ -30,7 +30,7 @@ fn literal(captures: u32) -> Expr {
 fn compile(captures: u32, target: &str) -> String {
     let mut module = Module::new("fixed_birth_contract");
     let mut body: Vec<_> = (0..captures)
-        .map(|id| Stmt::Let {
+        .map(|id| Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("cap{id}"),
@@ -131,6 +131,7 @@ fn layout_birth_initializes_exact_capacity_and_checks_registration() {
             emit_ir_only: true,
             output_type: "executable".into(),
             disable_constfn_shapes: false,
+            unloadable_image: false,
             ..Default::default()
         };
         let births = crate::module_birth_shapes(&module, options.clone()).unwrap();

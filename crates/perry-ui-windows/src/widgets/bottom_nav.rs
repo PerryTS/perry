@@ -30,7 +30,6 @@ unsafe extern "C" {
 
 #[derive(Clone)]
 struct NavItem {
-    icon: String,
     label: String,
     badge: String,
     /// Per-item BUTTON HWND.
@@ -119,6 +118,20 @@ pub fn create(on_select: f64) -> i64 {
                     },
                 );
             });
+            // Its buttons aren't registered widgets, so the stack layout
+            // would measure the bar as empty (0 tall) or stretch it to fill
+            // the window: give it a tab bar's height.
+            super::set_fixed_height(handle, (48.0 * crate::app::get_dpi_scale()).round() as i32);
+            // The item BUTTONs are children of this STATIC, so their
+            // BN_CLICKED goes to it (a STATIC drops WM_COMMAND) and the
+            // window's WM_COMMAND dispatch never sees them; the layout pass
+            // sizes the STATIC but knows nothing of the buttons. Handle both.
+            let _ = windows::Win32::UI::Shell::SetWindowSubclass(
+                hwnd,
+                Some(nav_subclass_proc),
+                NAV_SUBCLASS_ID,
+                handle as usize,
+            );
             handle
         }
     }
@@ -145,7 +158,7 @@ pub fn create(on_select: f64) -> i64 {
 }
 
 pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
-    let icon = unsafe { str_from_header(icon_ptr) };
+    let _icon = unsafe { str_from_header(icon_ptr) };
     let label = unsafe { str_from_header(label_ptr) };
 
     #[cfg(target_os = "windows")]
@@ -157,12 +170,9 @@ pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
         let item_id = alloc_control_id();
         unsafe {
             let class_name = to_wide("BUTTON");
-            let display = if icon.is_empty() {
-                label.clone()
-            } else {
-                format!("{} {}", icon, label)
-            };
-            let display_wide = to_wide(&display);
+            // `icon` is an SF Symbol name ("book.closed"): there is nothing
+            // to draw it with on Win32, and showing the name is noise.
+            let display_wide = to_wide(&label);
             let hinstance = GetModuleHandleW(None).unwrap();
             let btn = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -181,29 +191,34 @@ pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
             let Ok(btn) = btn else { return };
             crate::theme::apply_control_theme(btn);
 
-            NAVS.with(|n| {
+            let added = NAVS.with(|n| {
                 let mut navs = n.borrow_mut();
-                if let Some(entry) = navs.get_mut(&handle) {
-                    let item_idx = entry.items.len() as i64;
-                    entry.items.push(NavItem {
-                        icon,
-                        label,
-                        badge: String::new(),
-                        btn_hwnd: btn,
-                        btn_control_id: item_id,
-                    });
-                    ITEM_LOOKUP.with(|m| {
-                        m.borrow_mut().insert(item_id, (handle, item_idx));
-                    });
-                    layout_buttons(handle);
-                }
+                let Some(entry) = navs.get_mut(&handle) else {
+                    return false;
+                };
+                let item_idx = entry.items.len() as i64;
+                entry.items.push(NavItem {
+                    label,
+                    badge: String::new(),
+                    btn_hwnd: btn,
+                    btn_control_id: item_id,
+                });
+                ITEM_LOOKUP.with(|m| {
+                    m.borrow_mut().insert(item_id, (handle, item_idx));
+                });
+                true
             });
+            // Outside the borrow: both re-read the registry.
+            if added {
+                layout_buttons(handle);
+                apply_selection_style(handle);
+            }
         }
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (handle, icon, label);
+        let _ = (handle, _icon, label);
     }
 }
 
@@ -252,15 +267,9 @@ pub fn set_badge(handle: i64, index: i64, badge_ptr: *const u8) {
                 #[cfg(target_os = "windows")]
                 {
                     let display = if badge.is_empty() {
-                        if item.icon.is_empty() {
-                            item.label.clone()
-                        } else {
-                            format!("{} {}", item.icon, item.label)
-                        }
-                    } else if item.icon.is_empty() {
-                        format!("{} ({})", item.label, badge)
+                        item.label.clone()
                     } else {
-                        format!("{} {} ({})", item.icon, item.label, badge)
+                        format!("{} ({})", item.label, badge)
                     };
                     let wide = to_wide(&display);
                     unsafe {
@@ -272,16 +281,22 @@ pub fn set_badge(handle: i64, index: i64, badge_ptr: *const u8) {
     });
 }
 
+/// `bottomNavSetSelected`: marks the item, without calling `on_select`
+/// (the macOS and iOS backends don't either).
 pub fn set_selected(handle: i64, index: i64) {
-    let on_select = NAVS.with(|n| {
-        let mut navs = n.borrow_mut();
-        if let Some(entry) = navs.get_mut(&handle) {
+    NAVS.with(|n| {
+        if let Some(entry) = n.borrow_mut().get_mut(&handle) {
             entry.selected = index;
-            entry.on_select
-        } else {
-            0.0
         }
     });
+    #[cfg(target_os = "windows")]
+    apply_selection_style(handle);
+}
+
+/// A click on item `index`: mark it, then call `on_select(index)`.
+fn select_and_notify(handle: i64, index: i64) {
+    set_selected(handle, index);
+    let on_select = NAVS.with(|n| n.borrow().get(&handle).map(|e| e.on_select).unwrap_or(0.0));
     if on_select == 0.0 {
         return;
     }
@@ -350,8 +365,91 @@ pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
 pub fn handle_click(control_id: u16) -> bool {
     let result = ITEM_LOOKUP.with(|m| m.borrow().get(&control_id).copied());
     if let Some((parent_handle, idx)) = result {
-        set_selected(parent_handle, idx);
+        select_and_notify(parent_handle, idx);
         return true;
     }
     false
+}
+
+#[cfg(target_os = "windows")]
+const NAV_SUBCLASS_ID: usize = 0xB07_7A40;
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn nav_subclass_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    refdata: usize,
+) -> LRESULT {
+    match msg {
+        WM_COMMAND if ((wparam.0 >> 16) & 0xffff) == 0 => {
+            // BN_CLICKED from one of the item buttons.
+            if handle_click((wparam.0 & 0xffff) as u16) {
+                return LRESULT(0);
+            }
+        }
+        WM_SIZE => {
+            layout_buttons(refdata as i64);
+        }
+        _ => {}
+    }
+    windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    /// (regular, bold) item fonts, made once from the first button's font.
+    static ITEM_FONTS: RefCell<Option<(isize, isize)>> = const { RefCell::new(None) };
+}
+
+/// The selected item is drawn bold (standard BUTTONs ignore text colours,
+/// so the tints can't mark it).
+#[cfg(target_os = "windows")]
+fn apply_selection_style(handle: i64) {
+    use windows::Win32::Graphics::Gdi::{
+        CreateFontIndirectW, GetObjectW, GetStockObject, DEFAULT_GUI_FONT, HFONT, HGDIOBJ, LOGFONTW,
+    };
+    let (buttons, selected) = NAVS.with(|n| {
+        n.borrow()
+            .get(&handle)
+            .map(|e| (e.items.iter().map(|i| i.btn_hwnd).collect::<Vec<_>>(), e.selected))
+            .unwrap_or_default()
+    });
+    let Some(first) = buttons.first().copied() else {
+        return;
+    };
+    let fonts = ITEM_FONTS.with(|f| {
+        if let Some(pair) = *f.borrow() {
+            return Some(pair);
+        }
+        unsafe {
+            let current = SendMessageW(first, WM_GETFONT, None, None).0;
+            let base = if current != 0 { HGDIOBJ(current as *mut _) } else { GetStockObject(DEFAULT_GUI_FONT) };
+            let mut lf = LOGFONTW::default();
+            if GetObjectW(base, std::mem::size_of::<LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _)) == 0 {
+                return None;
+            }
+            lf.lfWeight = 400;
+            let regular = CreateFontIndirectW(&lf);
+            lf.lfWeight = 700;
+            let bold = CreateFontIndirectW(&lf);
+            if regular.is_invalid() || bold.is_invalid() {
+                return None;
+            }
+            let pair = (regular.0 as isize, bold.0 as isize);
+            *f.borrow_mut() = Some(pair);
+            Some(pair)
+        }
+    });
+    let Some((regular, bold)) = fonts else {
+        return;
+    };
+    for (i, btn) in buttons.iter().enumerate() {
+        let font = if i as i64 == selected { bold } else { regular };
+        unsafe {
+            SendMessageW(*btn, WM_SETFONT, Some(WPARAM(HFONT(font as *mut _).0 as usize)), Some(LPARAM(1)));
+        }
+    }
 }

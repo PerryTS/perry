@@ -977,7 +977,7 @@ fn async_generator_closure_expressions_linearize_awaits() {
     for (label, body) in &bodies {
         let mut module = Module::new("test");
         // `const g = async function*(){...}` at module scope.
-        module.init.push(Stmt::Let {
+        module.init.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 0,
             name: "g".to_string(),

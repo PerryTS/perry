@@ -8,7 +8,7 @@
 
 use super::*;
 use perry_hir::tdz_check::for_each_stmt_deep;
-use perry_hir::{Expr, Stmt};
+use perry_hir::{Expr, Stmt, WithSetFallback};
 
 /// A constant binding: a local (`false`) or a module global (`true`).
 type Binding = (u32, bool, u32);
@@ -38,6 +38,7 @@ impl ConstInit {
             | Expr::Compare { .. }
             | Expr::Logical { .. }
             | Expr::Conditional { .. }
+            | Expr::SymbolFor(_)
             | Expr::LocalGet(_)
             | Expr::GlobalGet(_) => Some(ConstInit::Value(e.clone())),
             _ => None,
@@ -182,6 +183,103 @@ impl<'a> Gen<'a> {
         self.const_eval(mi, &e)
     }
 
+    /// Rule SYMKEY: the registry key `s` when `e` is `Symbol.for(s)` of a
+    /// string literal `s`, or a constant binding (`const_inits`, rule
+    /// LET-ONCE included) whose initializer is one. `Symbol.for(s)` is the
+    /// one symbol of the GlobalSymbolRegistry for `s` (ECMA-262 20.4.2.2).
+    pub(crate) fn const_symbol_for(&self, mi: u32, e: &Expr) -> Option<String> {
+        let mut seen: Vec<Binding> = Vec::new();
+        let mut e = e;
+        loop {
+            let b = match e {
+                Expr::SymbolFor(k) => {
+                    return match k.as_ref() {
+                        Expr::String(s) => Some(s.clone()),
+                        _ => None,
+                    };
+                }
+                Expr::LocalGet(id) => (mi, false, *id),
+                Expr::GlobalGet(id) => (mi, true, *id),
+                _ => return None,
+            };
+            if seen.contains(&b) {
+                return None;
+            }
+            seen.push(b);
+            match self.const_inits.get(&b)? {
+                ConstInit::Value(x) => e = x,
+                ConstInit::Lit(_) => return None,
+            }
+        }
+    }
+
+    /// Rule SF-PAIR: the registry key `s` and the binding when `e` is a
+    /// constant local (`const_inits`, rule LET-ONCE included, chased as
+    /// `const_symbol_for` chases) initialized with the namespace pair
+    /// `NamespacePatched(Symbol) ? globalThis.Symbol.for(s) : Symbol.for(s)`
+    /// (`symbol_pair_key`), walked as one call (`Gen::namespace_pair`). Its
+    /// value is the intrinsic arm's, the realm's `Symbol.for(s)` (the one
+    /// registry symbol for `s`, ECMA-262 20.4.2.2), or one the generic
+    /// arm's call returns: that call binds every callee but the original
+    /// `Symbol.for` (`Model::call_tok`), and its result flows into the
+    /// binding's generic node (`sf_pair_node`, recorded where the `let` is
+    /// walked). While nothing writes `globalThis.Symbol` or `Symbol.for`
+    /// the node stays empty; a replaced member's results reach it.
+    pub(crate) fn symbol_for_pair(&self, mi: u32, e: &Expr) -> Option<(String, Binding)> {
+        if !self.m.ns_pairs {
+            return None;
+        }
+        let mut seen: Vec<Binding> = Vec::new();
+        let mut e = e;
+        loop {
+            let b = match e {
+                Expr::LocalGet(id) => (mi, false, *id),
+                Expr::GlobalGet(id) => (mi, true, *id),
+                _ => return None,
+            };
+            if seen.contains(&b) {
+                return None;
+            }
+            seen.push(b);
+            match self.const_inits.get(&b)? {
+                ConstInit::Value(x) => {
+                    if let Some(s) = symbol_pair_key(x) {
+                        // Only a local's `Stmt::Let` records the node; a
+                        // module global's initializer keeps any key.
+                        return (!b.1).then_some((s, b));
+                    }
+                    e = x;
+                }
+                ConstInit::Lit(_) => return None,
+            }
+        }
+    }
+
+    /// The node of what the generic arm of the `Symbol.for` pair local `id`
+    /// of module `mi` holds returns (rule SF-PAIR), made by whichever of the
+    /// `let` and a store under it is walked first.
+    pub(crate) fn sf_pair_node(&mut self, mi: u32, id: u32) -> NodeId {
+        if let Some(&n) = self.sf_pair_generic.get(&(mi, id)) {
+            return n;
+        }
+        let n = self.tmp("sfpair");
+        self.sf_pair_generic.insert((mi, id), n);
+        n
+    }
+
+    /// The shape of computed STORE key `e` (`Gen::key_shape`), and under
+    /// rule SF-PAIR the node whose values the store also stores under any
+    /// key: a local holding a `Symbol.for(s)` pair stores under the
+    /// `Symbol.for(s)` shape (`KeyShape::symbol_for`) for the intrinsic
+    /// arm, and as an Any store for each value the generic arm returns.
+    pub(crate) fn store_key_shape(&mut self, mi: u32, e: &Expr) -> (KeyShapeId, Option<NodeId>) {
+        if let Some((s, b)) = self.symbol_for_pair(mi, e) {
+            let shape = self.m.key_shape(Some(KeyShape::symbol_for(&s)));
+            return (shape, Some(self.sf_pair_node(b.0, b.2)));
+        }
+        (self.key_shape(mi, e), None)
+    }
+
     /// The keys a store under computed key `e` may name, when they are a
     /// finite set of constant strings: a constant (`const_key`), a
     /// conditional whose branches are such sets, or a constant binding
@@ -240,31 +338,60 @@ impl<'a> Gen<'a> {
         for mi in 0..self.modules.len() {
             let w = self.walked(mi);
             let mut inits: Vec<(Binding, ConstInit)> = Vec::new();
+            // Rule LET-ONCE: a `let` binding (`Stmt::Let::lexical`) whose
+            // declaration is the only one of its id and that nothing writes
+            // (no `=`, `++` or compound assignment in any body or closure of
+            // the module, `LocalSet` / `Update`; no `with` fallback write,
+            // `WithSet`; no temp rebinding the id, `ScopedTemp`) holds its
+            // initializer's value at every read: a read before the
+            // initializer has run throws (TDZ, ECMA-262 9.1.1.1.6
+            // GetBindingValue), as a `const`'s does. A `var` is out: a read
+            // before its initializer is `undefined` (10.2.11).
+            let mut lets: Vec<(u32, ConstInit)> = Vec::new();
+            let mut decls: FxHashMap<u32, u32> = FxHashMap::default();
             {
-                let mut note = |s: &Stmt| {
-                    if let Stmt::Let {
+                let mut note = |s: &Stmt| match s {
+                    Stmt::Let {
                         id,
-                        mutable: false,
-                        init: Some(e),
+                        mutable,
+                        lexical,
+                        init,
                         ..
-                    } = s
-                    {
-                        if let Some(c) = ConstInit::of(e) {
-                            inits.push(((mi as u32, false, *id), c));
+                    } => {
+                        *decls.entry(*id).or_default() += 1;
+                        if let Some(c) = init.as_ref().and_then(ConstInit::of) {
+                            match (*mutable, *lexical) {
+                                (false, _) => inits.push(((mi as u32, false, *id), c)),
+                                (true, true) => lets.push((*id, c)),
+                                (true, false) => {}
+                            }
                         }
                     }
+                    _ => {}
                 };
-                for s in &w.init {
-                    for_each_stmt_deep(std::slice::from_ref(*s), &mut note);
-                }
-                for f in &w.fns {
-                    for_each_stmt_deep(&f.body, &mut note);
-                }
-                w.each_expr(&mut |e| {
-                    if let Expr::Closure { body, .. } = e {
-                        for_each_stmt_deep(body, &mut note);
+                // Each declaration once (`Walked::each_stmt`): a `let` in
+                // a closure is one declaration, however deep the closure.
+                w.each_stmt(&mut note);
+            }
+            if !lets.is_empty() {
+                let mut written: crate::pts::FxHashSet<u32> = Default::default();
+                w.each_expr(&mut |e| match e {
+                    Expr::LocalSet(x, _) | Expr::Update { id: x, .. } | Expr::ScopedTemp { id: x, .. } => {
+                        written.insert(*x);
                     }
+                    Expr::WithSet {
+                        fallback: WithSetFallback::Local(x) | WithSetFallback::SloppyImplicit(x),
+                        ..
+                    } => {
+                        written.insert(*x);
+                    }
+                    _ => {}
                 });
+                for (id, c) in lets {
+                    if decls.get(&id) == Some(&1) && !written.contains(&id) {
+                        inits.push(((mi as u32, false, id), c));
+                    }
+                }
             }
             for g in self.globals_of(mi) {
                 if let (false, Some(c)) = (g.mutable, g.init.as_ref().and_then(ConstInit::of)) {
@@ -383,5 +510,37 @@ impl<'a> Gen<'a> {
             .chain(c.getters.iter().chain(&c.setters).map(|(n, _)| n.clone()))
             .chain(c.methods.iter().map(|m| m.name.clone()))
             .collect()
+    }
+}
+
+/// Rule SF-PAIR: the registry key `s` of the namespace pair
+/// `NamespacePatched(Symbol) ? <member call> : Symbol.for(s)`, `s` a string
+/// literal, whose generic arm `Gen::namespace_pair` walks as one named member
+/// call (a `Call` of a `PropertyGet`).
+pub(crate) fn symbol_pair_key(e: &Expr) -> Option<String> {
+    let Expr::Conditional {
+        condition,
+        then_expr,
+        else_expr,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    if !matches!(condition.as_ref(), Expr::NamespacePatched(ns) if ns == "Symbol") {
+        return None;
+    }
+    let Expr::Call { callee, .. } = then_expr.as_ref() else {
+        return None;
+    };
+    if !matches!(callee.as_ref(), Expr::PropertyGet { .. }) {
+        return None;
+    }
+    match else_expr.as_ref() {
+        Expr::SymbolFor(k) => match k.as_ref() {
+            Expr::String(s) => Some(s.clone()),
+            _ => None,
+        },
+        _ => None,
     }
 }

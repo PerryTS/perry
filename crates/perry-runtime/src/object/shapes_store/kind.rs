@@ -4,7 +4,7 @@ use super::*;
 impl ShapeRecord {
     #[inline]
     pub(in crate::object) fn object_kind(&self) -> ShapeObjectKind {
-        let code = (self.flags_and_kind & RECORD_KIND_MASK) >> RECORD_KIND_SHIFT;
+        let code = record_kind_code(self.flags_and_kind);
         // The field is written only by `ShapeRecord::new` from
         // `ShapeObjectKind::code()`, whose largest code is
         // RECORD_KIND_MAX_CODE; the codes are the declaration order, so the
@@ -28,6 +28,11 @@ impl ShapeRecord {
             12 => ShapeObjectKind::OrdinaryUnmarkedNativeAlias,
             13 => ShapeObjectKind::Arguments,
             14 => ShapeObjectKind::ArgumentsStrict,
+            #[cfg(feature = "native-host-objects")]
+            15 => ShapeObjectKind::OrdinaryIndexed,
+            #[cfg(feature = "native-host-objects")]
+            _ => ShapeObjectKind::NativeHost,
+            #[cfg(not(feature = "native-host-objects"))]
             _ => ShapeObjectKind::OrdinaryIndexed,
         }
     }
@@ -48,7 +53,7 @@ impl ShapeRecord {
     /// neighbouring flag bits, as `present() && kind_is(Ordinary)` does).
     #[inline(always)]
     pub(in crate::object) fn kind_is(&self, kind: ShapeObjectKind) -> bool {
-        self.flags_and_kind & RECORD_KIND_MASK == (kind.code() as u32) << RECORD_KIND_SHIFT
+        self.flags_and_kind & RECORD_KIND_MASK == record_kind_bits(kind.code() as u32)
     }
 
     /// "Both records are of the same kind", on the stored fields (no decode).

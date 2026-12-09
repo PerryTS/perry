@@ -182,12 +182,21 @@ pub(crate) fn regexp(
     receiver: f64,
     argument: f64,
 ) -> Result<f64, EngineError> {
+    regexp_owned(operation, receiver, argument, None)
+}
+pub(crate) fn regexp_owned(
+    operation: Operation,
+    receiver: f64,
+    argument: f64,
+    owner: Option<f64>,
+) -> Result<f64, EngineError> {
     dispatch::require_object(receiver)?;
     let scope = RuntimeHandleScope::new();
+    let owner = owner.map(|v| scope.root_nanbox_f64(v));
     let receiver = scope.root_nanbox_f64(receiver);
     let argument = scope.root_nanbox_f64(argument);
     let input = scope.root_string_ptr(dispatch::to_string(&argument)?);
-    regexp_string(operation, &receiver, &input)
+    regexp_string_owned(operation, &receiver, &input, owner.as_ref())
 }
 
 fn regexp_string(
@@ -195,11 +204,19 @@ fn regexp_string(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,
 ) -> Result<f64, EngineError> {
+    regexp_string_owned(operation, receiver, input, None)
+}
+fn regexp_string_owned(
+    operation: Operation,
+    receiver: &RuntimeHandle<'_>,
+    input: &RuntimeHandle<'_>,
+    owner: Option<&RuntimeHandle<'_>>,
+) -> Result<f64, EngineError> {
     let memory = MemoryBudget::new(api::SCRATCH_BYTES);
     let mut budget = Budget::new(api::WORK);
     match operation {
-        Operation::Search => search(receiver, input, &mut budget, &memory),
-        Operation::Match => matches(receiver, input, &mut budget, &memory),
+        Operation::Search => search(receiver, input, &mut budget, &memory, owner),
+        Operation::Match => matches(receiver, input, &mut budget, &memory, owner),
     }
 }
 
@@ -208,13 +225,23 @@ fn search(
     input: &RuntimeHandle<'_>,
     budget: &mut Budget,
     memory: &MemoryBudget,
+    owner: Option<&RuntimeHandle<'_>>,
 ) -> Result<f64, EngineError> {
     let scope = RuntimeHandleScope::new();
     let previous = scope.root_nanbox_f64(dispatch::get(receiver, b"lastIndex")?);
     if previous.get_nanbox_f64().to_bits() != 0 {
         dispatch::set_last_index(receiver, 0.0)?;
     }
-    let result = dispatch::execute(receiver, input, true, budget, memory, &mut host::poll, None)?;
+    let result = dispatch::execute_owned(
+        receiver,
+        input,
+        true,
+        budget,
+        memory,
+        &mut host::poll,
+        None,
+        owner,
+    )?;
     let result = scope.root_nanbox_f64(result.map_or(f64::from_bits(TAG_NULL), |r| r.object()));
     let current = scope.root_nanbox_f64(dispatch::get(receiver, b"lastIndex")?);
     if !dispatch::same_value(&current, &previous)? {
@@ -232,11 +259,21 @@ fn matches(
     input: &RuntimeHandle<'_>,
     budget: &mut Budget,
     memory: &MemoryBudget,
+    owner: Option<&RuntimeHandle<'_>>,
 ) -> Result<f64, EngineError> {
     let (global, unicode) = match_flags(receiver, budget)?;
     if !global {
-        return dispatch::execute(receiver, input, true, budget, memory, &mut host::poll, None)
-            .map(|result| result.map_or(f64::from_bits(TAG_NULL), |r| r.object()));
+        return dispatch::execute_owned(
+            receiver,
+            input,
+            true,
+            budget,
+            memory,
+            &mut host::poll,
+            None,
+            owner,
+        )
+        .map(|result| result.map_or(f64::from_bits(TAG_NULL), |r| r.object()));
     }
     dispatch::set_last_index(receiver, 0.0)?;
     let scope = RuntimeHandleScope::new();
@@ -248,7 +285,7 @@ fn matches(
     loop {
         // A fresh scope per iteration bounds roots regardless of match count.
         let iteration = RuntimeHandleScope::new();
-        let result = dispatch::execute(
+        let result = dispatch::execute_owned(
             receiver,
             input,
             false,
@@ -256,6 +293,7 @@ fn matches(
             memory,
             &mut host::poll,
             Some(&reuse),
+            owner,
         )?;
         let Some(result) = result else {
             return Ok(if count == 0 {
@@ -325,7 +363,7 @@ pub(crate) fn string(
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     let pattern = scope.root_nanbox_f64(pattern);
-    if crate::proxy::reflect_value_is_object(pattern.get_nanbox_f64()) {
+    if dispatch::semantic_object(pattern.get_nanbox_f64()) {
         let method = scope.root_nanbox_f64(dispatch::get_symbol(&pattern, operation.symbol())?);
         if !matches!(method.get_nanbox_f64().to_bits(), TAG_UNDEFINED | TAG_NULL) {
             if !crate::proxy_hooks::proxy_wraps_callable(method.get_nanbox_f64()) {

@@ -118,6 +118,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem"]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [features]
+native-frontend-host = ["perry-hir/native-frontend-host", "perry-codegen/native-frontend-host"]
 # The default build is the full official CLI — every command and codegen
 # backend. The shipped binary is unchanged from before #5422.
 default = ["full-cli"]

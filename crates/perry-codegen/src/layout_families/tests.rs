@@ -389,3 +389,68 @@ fn a_guarded_constructor_definition_is_a_family_key_with_its_attributes() {
     );
     assert!(own.leaks, "a replacement may observe the receiver");
 }
+
+/// The classes `Reflect.construct` keeps out of the families, for one module.
+fn reflect_refused(src: &str) -> BTreeSet<String> {
+    let hir = lower(src);
+    reflect_construct_classes(&[("test", &hir)])
+}
+
+#[test]
+fn a_local_only_holding_a_function_as_new_target_refuses_no_class() {
+    // react-dom describeNativeComponentFrame: `var Fake = function () {}`.
+    let refused = reflect_refused(
+        "class P { a: number; constructor() { this.a = 1; } }
+         const v = P;
+         var Fake = function () {};
+         export function probe(fn: any) { return Reflect.construct(fn, [], Fake); }
+         export function decl() { return Reflect.construct(fn2, [], F2); }
+         function F2() {}
+         function fn2() {}
+         console.log(v);",
+    );
+    assert!(refused.is_empty(), "{refused:?}");
+}
+
+#[test]
+fn a_local_also_written_another_value_as_new_target_refuses_the_value_classes() {
+    let refused = reflect_refused(
+        "class P { a: number; constructor() { this.a = 1; } }
+         class Q { b: number; constructor() { this.b = 1; } }
+         const v = P;
+         var Fake: any = function () {};
+         export function swap(k: any) { Fake = k; }
+         export function probe(fn: any) { return Reflect.construct(fn, [], Fake); }
+         swap(Q);
+         console.log(v);",
+    );
+    assert!(
+        refused.contains("P") && refused.contains("Q"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_reassigned_function_declaration_as_new_target_refuses_the_value_classes() {
+    let refused = reflect_refused(
+        "class P { a: number; constructor() { this.a = 1; } }
+         const v = P;
+         function Fake() {}
+         export function swap(k: any) { (Fake as any) = k; }
+         export function probe(fn: any) { return Reflect.construct(fn, [], Fake); }
+         swap(P);
+         console.log(v);",
+    );
+    assert!(refused.contains("P"), "{refused:?}");
+}
+
+#[test]
+fn a_parameter_as_new_target_refuses_the_value_classes() {
+    let refused = reflect_refused(
+        "class P { a: number; constructor() { this.a = 1; } }
+         const v = P;
+         export function probe(fn: any, nt: any) { return Reflect.construct(fn, [], nt); }
+         console.log(v);",
+    );
+    assert!(refused.contains("P"), "{refused:?}");
+}

@@ -49,7 +49,7 @@ fn ir_labelled(extra: Vec<Stmt>, label: Option<&str>) -> String {
             labelled(
                 label,
                 Stmt::For {
-                    init: Some(Box::new(Stmt::Let {
+                    init: Some(Box::new(Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: 2,
                         name: "i".into(),

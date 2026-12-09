@@ -130,7 +130,7 @@ fn nested_header_yield_bodies() -> Vec<(&'static str, Vec<Stmt>)> {
         (
             "if > for init",
             vec![if_global(vec![Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "t".to_string(),

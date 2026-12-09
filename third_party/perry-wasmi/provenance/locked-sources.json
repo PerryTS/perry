@@ -1,0 +1,122 @@
+[
+  {
+    "name": "wasmi",
+    "version": "1.1.0",
+    "license": "MIT/Apache-2.0",
+    "repository": "https://github.com/wasmi-labs/wasmi",
+    "official_url": "https://static.crates.io/crates/wasmi/wasmi-1.1.0.crate",
+    "official_archive_sha256": "2300d0f78cba12f14e29e8dd157ea64050c0a688179aefdb2050105805594a0c",
+    "canonical_lock_checksum": "2300d0f78cba12f14e29e8dd157ea64050c0a688179aefdb2050105805594a0c",
+    "vcs": {
+      "git": {
+        "sha1": "8273dfb09d493971b7bb12fe614d740cdc857175"
+      },
+      "path_in_vcs": "crates/wasmi"
+    }
+  },
+  {
+    "name": "wasmi_core",
+    "version": "1.1.0",
+    "license": "MIT/Apache-2.0",
+    "repository": "https://github.com/wasmi-labs/wasmi",
+    "official_url": "https://static.crates.io/crates/wasmi_core/wasmi_core-1.1.0.crate",
+    "official_archive_sha256": "9013136083d988725953390bf668b64b7a218fabf26f8b913bbc59546b97ee27",
+    "canonical_lock_checksum": "9013136083d988725953390bf668b64b7a218fabf26f8b913bbc59546b97ee27",
+    "vcs": {
+      "git": {
+        "sha1": "8273dfb09d493971b7bb12fe614d740cdc857175"
+      },
+      "path_in_vcs": "crates/core"
+    }
+  },
+  {
+    "name": "wasmi_collections",
+    "version": "1.1.0",
+    "license": "MIT/Apache-2.0",
+    "repository": "https://github.com/wasmi-labs/wasmi",
+    "official_url": "https://static.crates.io/crates/wasmi_collections/wasmi_collections-1.1.0.crate",
+    "official_archive_sha256": "f8a8c42a2a76148d43097b1d7cc2a5bf33d5c23bd4dd69015fc887e311767884",
+    "canonical_lock_checksum": "f8a8c42a2a76148d43097b1d7cc2a5bf33d5c23bd4dd69015fc887e311767884",
+    "vcs": {
+      "git": {
+        "sha1": "8273dfb09d493971b7bb12fe614d740cdc857175"
+      },
+      "path_in_vcs": "crates/collections"
+    }
+  },
+  {
+    "name": "wasmi_ir",
+    "version": "1.1.0",
+    "license": "MIT/Apache-2.0",
+    "repository": "https://github.com/wasmi-labs/wasmi",
+    "official_url": "https://static.crates.io/crates/wasmi_ir/wasmi_ir-1.1.0.crate",
+    "official_archive_sha256": "ba1fa003f79156f406d62ef0e1464dc03e11ace37170e9fa7524299a75ad8f68",
+    "canonical_lock_checksum": "ba1fa003f79156f406d62ef0e1464dc03e11ace37170e9fa7524299a75ad8f68",
+    "vcs": {
+      "git": {
+        "sha1": "8273dfb09d493971b7bb12fe614d740cdc857175"
+      },
+      "path_in_vcs": "crates/ir"
+    }
+  },
+  {
+    "name": "wasmparser",
+    "version": "0.239.0",
+    "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+    "repository": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser",
+    "official_url": "https://static.crates.io/crates/wasmparser/wasmparser-0.239.0.crate",
+    "official_archive_sha256": "8c9d90bb93e764f6beabf1d02028c70a2156a6583e63ac4218dd07ef733368b0",
+    "canonical_lock_checksum": "8c9d90bb93e764f6beabf1d02028c70a2156a6583e63ac4218dd07ef733368b0",
+    "vcs": {
+      "git": {
+        "sha1": "35f8671bce74190ef0b00ce36c399b053b490374"
+      },
+      "path_in_vcs": "crates/wasmparser"
+    }
+  },
+  {
+    "name": "spin",
+    "version": "0.9.8",
+    "license": "MIT",
+    "repository": "https://github.com/mvdnes/spin-rs.git",
+    "official_url": "https://static.crates.io/crates/spin/spin-0.9.8.crate",
+    "official_archive_sha256": "6980e8d7511241f8acf4aebddbb1ff938df5eebe98691418c4468d0b72a96a67",
+    "canonical_lock_checksum": "6980e8d7511241f8acf4aebddbb1ff938df5eebe98691418c4468d0b72a96a67",
+    "vcs": {
+      "git": {
+        "sha1": "502c9dca17c99762184095c9d64c0aedd1db97ff"
+      },
+      "path_in_vcs": ""
+    }
+  },
+  {
+    "name": "libm",
+    "version": "0.2.16",
+    "license": "MIT",
+    "repository": "https://github.com/rust-lang/compiler-builtins",
+    "official_url": "https://static.crates.io/crates/libm/libm-0.2.16.crate",
+    "official_archive_sha256": "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981",
+    "canonical_lock_checksum": "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981",
+    "vcs": {
+      "git": {
+        "sha1": "dfd2203a4d6110820ad7bb65cafe1bf331a03a3d"
+      },
+      "path_in_vcs": "libm"
+    }
+  },
+  {
+    "name": "bitflags",
+    "version": "2.12.1",
+    "license": "MIT OR Apache-2.0",
+    "repository": "https://github.com/bitflags/bitflags",
+    "official_url": "https://static.crates.io/crates/bitflags/bitflags-2.12.1.crate",
+    "official_archive_sha256": "84d7ced0ae9557296835c32bf1b1e02b44c746701f898460fb000d7eaa84f00a",
+    "canonical_lock_checksum": "84d7ced0ae9557296835c32bf1b1e02b44c746701f898460fb000d7eaa84f00a",
+    "vcs": {
+      "git": {
+        "sha1": "9196a3a860f6bc367aec3a044fbbebea18a59d01"
+      },
+      "path_in_vcs": ""
+    }
+  }
+]

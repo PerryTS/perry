@@ -56,6 +56,28 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     if !m.unit_mode && super::global_object(m, t) && !super::global_store_escapes(m, t, _key) {
         return;
     }
+    // PROCON4: a host object whose own properties the realm declares
+    // (`realm_declares_own_props`: `console`) and whose members the runtime
+    // reads by name at run time only under the derived keys
+    // (`host_runtime_reads`; none for `console`: compiled code reads its
+    // members at program sites, `console.log`, `console[k]`, and its
+    // methods are native and read no member of it). A store there under
+    // another key is a write of that object whose value the solver names
+    // (`note_native_data_write`, read back by the named and any-key loads of
+    // the object), no E20 sink.
+    if !m.unit_mode {
+        if let TokKind::Builtin(ns) = m.toks[t as usize] {
+            let key = match _key {
+                Key::Named(a) => Some(m.atoms[a as usize].clone()),
+                Key::Any(_) => None,
+            };
+            if super::realm_declares_own_props(ns)
+                && !super::members::host_runtime_reads(ns, key.as_deref())
+            {
+                return;
+            }
+        }
+    }
     match m.toks[t as usize] {
         // Object.prototype members are reachable from every object the
         // runtime handles: unknown code may call them with any receiver.
@@ -814,13 +836,16 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
             // 20.1.3.6 step 15: `Get(O, @@toStringTag)` runs a getter there;
             // what it returns is only shown.
             "toString" => {
-                let key = Key::Named(m.atom(&format!("{WK_PREFIX}toStringTag")));
-                let recv = m.node_l("tostringtag-recv");
-                let dst = m.node_l("tostringtag-read");
-                m.nodes[dst as usize].sink = true;
-                m.cons(recv, Cons::Load { key, dst });
+                // F3: one receiver node per call; each receiver adds its token.
+                let (recv, fresh) = m.native_recv(call, "tostringtag-recv");
+                if fresh {
+                    let key = Key::Named(m.atom(&format!("{WK_PREFIX}toStringTag")));
+                    let dst = m.node_l("tostringtag-read");
+                    m.nodes[dst as usize].sink = true;
+                    m.cons(recv, Cons::Load { key, dst });
+                    ret_prim(m, call, prim::STR);
+                }
                 m.add_tok(recv, origin);
-                ret_prim(m, call, prim::STR);
             }
             // 20.1.3.5: `Invoke(O, "toString")`. ToPrimitive's calls include
             // it (they also look up `valueOf` and `@@toPrimitive`: more can

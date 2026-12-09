@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn writes_of_the_named_locals_become_or_zero_and_nothing_else_moves() {
         let body = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 id: 1,
                 name: "d".into(),
                 ty: crate::types::Type::Number,

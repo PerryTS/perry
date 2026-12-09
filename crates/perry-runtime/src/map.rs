@@ -3307,6 +3307,10 @@ fn js_map_foreach_impl(
     let has_override = collection_override.to_bits() != crate::value::TAG_UNDEFINED;
     let collection_handle = scope.root_nanbox_f64(collection_override);
     map_foreach_enter(map);
+    // A host heap reports a callback's abrupt completion as a value; choose
+    // that calling convention once for the whole walk.
+    #[cfg(feature = "native-host-objects")]
+    let host_callbacks = crate::gc::host_active();
     unsafe {
         // The collection itself is the third callback argument and the
         // identity user code compares `self === m` against.
@@ -3342,6 +3346,24 @@ fn js_map_foreach_impl(
             let this_v = crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64());
             // `thisArg` is the callback's receiver; the value-call path
             // dispatches the NaN-boxed callback with the full arg vector.
+            #[cfg(feature = "native-host-objects")]
+            if host_callbacks {
+                if let Err(reason) =
+                    crate::object::global_this::host_collection_intrinsics::invoke_callback(
+                        cb,
+                        this_v.as_f64(),
+                        &args,
+                    )
+                {
+                    let reason = scope.root_nanbox_f64(reason);
+                    let map = map_handle.get_raw_const_ptr::<MapHeader>();
+                    if map_foreach_leave(map) {
+                        compact_if_holey(map as *mut MapHeader);
+                    }
+                    crate::exception::throw_open(reason.get_nanbox_f64());
+                }
+                continue;
+            }
             let _ = crate::closure::native_call_value_this(cb, this_v, args.as_ptr(), args.len());
         }
     }

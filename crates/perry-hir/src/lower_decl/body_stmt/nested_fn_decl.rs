@@ -27,6 +27,13 @@ pub(super) fn lower_nested_fn_decl(
     let func_id = ctx.fresh_func();
     let is_strict = ctx.current_strict || function_has_use_strict(&fn_decl.function);
     if fn_decl.function.body.is_some() {
+        crate::lower::capture_native_function_source(
+            ctx,
+            func_id,
+            &fn_decl.function.span,
+            (u32::from(fn_decl.function.is_async) << 1)
+                | (u32::from(fn_decl.function.is_generator) << 2),
+        );
         crate::lower::capture_function_source(
             ctx,
             func_id,
@@ -352,7 +359,7 @@ pub(super) fn lower_nested_fn_decl(
         is_generator: fn_decl.function.is_generator,
         is_strict,
     };
-    result.push(Stmt::Let {
+    result.push(Stmt::Let { lexical: false,
         byte_offset: fn_decl.function.span.lo.0,
         id: local_id,
         name: func_name,

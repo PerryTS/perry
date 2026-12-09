@@ -411,12 +411,12 @@ pub(crate) struct FnCtx<'a> {
     /// DYNP E13: the keys local of a for-in desugar (`let __keys =
     /// ForInKeys(__obj)`, immutable) -> its receiver local. Its `.length`
     /// (the desugar's one `let __n`) is the begin call's bound
-    /// (`for_in_lens`), never the list's live length: the keys may be the
+    /// (`for_in.lens`), never the list's live length: the keys may be the
     /// receiver's own key list in place.
     pub for_in_keys_locals: std::collections::HashMap<u32, u32>,
-    /// DYNP E13: receiver local of a for-in -> its bound slot (I64, written
-    /// by `js_for_in_begin`).
-    pub for_in_lens: std::collections::HashMap<u32, String>,
+    /// DYNP E13 / DYNP2 R3: the for-in loops' scratch slots by receiver local
+    /// (bound, mask, key offset; see ForInSlots).
+    pub for_in: crate::expr::logical_collections::for_in_live::ForInSlots,
     pub numeric_order_functions: &'a [perry_hir::Function],
     pub numeric_order_closures: &'a [(u32, Expr)],
     /// Lexical initialization dominance for closed callee reads.
@@ -3489,7 +3489,7 @@ mod literals_vars;
 pub(crate) mod private_resume_frame;
 pub(crate) mod resume_locals;
 pub(crate) use literals_vars::{bind_local, bind_lowered_value_to_local, note_born_local_write};
-mod logical_collections;
+pub(crate) mod logical_collections;
 mod math_simple;
 pub(crate) mod method_site;
 mod misc_methods;
