@@ -266,7 +266,7 @@ fn queue_close_event(port_id: u64, state: &mut MessagePortState) {
     state.close_seen = true;
     state.close_pending = true;
     state.refed = false;
-    CLOSING_PORTS.with(|closing| closing.borrow_mut().push(port_id));
+    CLOSING_PORTS.with(|closing| closing.borrow_mut().push((port_id, state.lease)));
 }
 
 /// Queue the port's `close` event if its peer closed and its inbox is drained.
@@ -291,10 +291,12 @@ pub(super) fn observe_peer_close(port_id: u64) -> bool {
 pub(super) fn close_port(port_id: u64) -> f64 {
     MESSAGE_PORTS.with(|ports| {
         let mut ports = ports.borrow_mut();
-        let closing = ports
-            .get_mut(&port_id)
-            .filter(|state| port_transport::begin_close(state.lease) && !state.close_seen);
-        if let Some(state) = closing {
+        let Some(state) = ports.get_mut(&port_id) else {
+            return;
+        };
+        // The endpoint stops sending even when the peer's close already queued
+        // this port's event.
+        if port_transport::begin_close(state.lease) && !state.close_seen {
             queue_close_event(port_id, state);
         }
     });

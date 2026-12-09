@@ -123,8 +123,10 @@ thread_local! {
     /// Same-process MessageChannel ports keyed by port id (#3157). Ids grow, so
     /// the map iterates in creation order: the order the pump visits ports in.
     static MESSAGE_PORTS: RefCell<BTreeMap<u64, MessagePortState>> = const { RefCell::new(BTreeMap::new()) };
-    /// Ports whose `close` event is due, in the order they began closing.
-    static CLOSING_PORTS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    /// Ports whose `close` event is due, in the order they began closing. The
+    /// lease travels with the id so the endpoint closes even if the port's
+    /// state left `MESSAGE_PORTS` first.
+    static CLOSING_PORTS: RefCell<Vec<(u64, Lease)>> = const { RefCell::new(Vec::new()) };
     /// Same-process BroadcastChannel instances keyed by channel id, which the
     /// pump visits in creation order.
     static BROADCAST_CHANNELS: RefCell<BTreeMap<u64, BroadcastChannelState>> = const { RefCell::new(BTreeMap::new()) };

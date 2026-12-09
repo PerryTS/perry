@@ -5,6 +5,19 @@ use super::{
     EventListener, SerializedValue, BROADCAST_CHANNELS, CLOSING_PORTS, MESSAGE_PORTS,
 };
 
+/// While a port dispatches, only its own queue drains; otherwise a port is due
+/// if it has messages to deliver or its peer's close to observe.
+fn deliverable(
+    port_id: u64,
+    state: &super::MessagePortState,
+    active: &Option<(u64, super::port_transport::DispatchGuard)>,
+) -> bool {
+    match active {
+        Some((id, _)) => *id == port_id && state.pending(),
+        None => (state.pending() && !state.closed()) || state.peer_closed(),
+    }
+}
+
 /// Visit each port once, in creation order: deliver its queued messages, then
 /// queue its `close` event if its peer closed.
 fn process_message_ports(active: &mut Option<(u64, super::port_transport::DispatchGuard)>) -> i32 {
@@ -31,14 +44,8 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                 .borrow()
                 .range(visited + 1..)
                 .take_while(|(port_id, _)| last.is_some_and(|last| **port_id <= last))
-                .filter_map(|(port_id, state)| {
-                    if let Some((id, _)) = active.as_ref() {
-                        id == port_id && state.pending()
-                    } else {
-                        (state.pending() && !state.closed()) || state.peer_closed()
-                    }
-                    .then_some((*port_id, state.object_bits))
-                })
+                .filter(|(port_id, state)| deliverable(**port_id, state, active))
+                .map(|(port_id, state)| (*port_id, state.object_bits))
                 .collect()
         });
         let mut next: Option<MessageDispatch> = None;
@@ -245,14 +252,12 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
             let mut closing = closing.borrow_mut();
             (remaining < closing.len()).then(|| closing.remove(remaining))
         });
-        let Some((port_id, lease)) = next.and_then(|id| {
-            MESSAGE_PORTS.with(|ports| ports.borrow().get(&id).map(|state| (id, state.lease)))
-        }) else {
+        let Some((port_id, lease)) = next else {
             continue;
         };
         if !super::port_transport::close(lease) {
             // A callback of this port is still running: it closes after that.
-            CLOSING_PORTS.with(|closing| closing.borrow_mut().push(port_id));
+            CLOSING_PORTS.with(|closing| closing.borrow_mut().push((port_id, lease)));
             continue;
         }
         let Some((target_bits, async_ids, event_cbs)) = MESSAGE_PORTS.with(|ports| {

@@ -1174,7 +1174,7 @@
       "file": "crates/perry-stdlib/src/worker_threads.rs",
       "name": "CLOSING_PORTS",
       "verdict": "not_a_gc_pointer",
-      "why": "Vec<u64> of MessagePort ids (keys of MESSAGE_PORTS, from NEXT_PORT_ID) whose close event is due, in the order they began closing. The ids index the Rust-owned port table; the port object and its listeners stay in MESSAGE_PORTS, which the worker_threads scanner visits."
+      "why": "Vec<(u64, Lease)> of MessagePort ids (keys of MESSAGE_PORTS, from NEXT_PORT_ID) and their transport leases (plain integers), whose close event is due, in the order they began closing. The ids index the Rust-owned port table; the port object and its listeners stay in MESSAGE_PORTS, which the worker_threads scanner visits."
     },
     {
       "file": "crates/perry-stdlib/src/worker_threads/inbox.rs",

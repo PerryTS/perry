@@ -552,6 +552,24 @@ extern "C" fn record_close_order(
     js_undefined()
 }
 
+/// Register a `close` listener on `port` that appends `digit` to `CLOSE_ORDER`.
+fn on_close_record(port: &perry_runtime::gc::RuntimeHandle<'_>, digit: u64) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let callback = scope.root_raw_mut_ptr(perry_runtime::closure::js_closure_alloc(
+        perry_runtime::fn_info!(record_close_order, 0; with_declared(0)),
+        1,
+    ));
+    perry_runtime::closure::js_closure_set_capture_f64(callback.get_raw_mut_ptr(), 0, digit as f64);
+    call(
+        port.get_nanbox_f64(),
+        "on",
+        &[
+            string_value("close"),
+            object_value(callback.get_raw_mut_ptr::<ClosureHeader>().cast()),
+        ],
+    );
+}
+
 /// Ports 1-2, 3-4, 5-6 and 7-8 are channels, numbered in creation order.
 #[test]
 fn close_events_run_last_closed_first_and_peers_follow_in_the_next_pump() {
@@ -572,23 +590,7 @@ fn close_events_run_last_closed_first_and_peers_follow_in_the_next_pump() {
                 ports.extend([a, scope.root_nanbox_f64(b)]);
             }
             for (index, port) in ports.iter().enumerate() {
-                let callback = scope.root_raw_mut_ptr(perry_runtime::closure::js_closure_alloc(
-                    perry_runtime::fn_info!(record_close_order, 0; with_declared(0)),
-                    1,
-                ));
-                perry_runtime::closure::js_closure_set_capture_f64(
-                    callback.get_raw_mut_ptr(),
-                    0,
-                    (index + 1) as f64,
-                );
-                call(
-                    port.get_nanbox_f64(),
-                    "on",
-                    &[
-                        string_value("close"),
-                        object_value(callback.get_raw_mut_ptr::<ClosureHeader>().cast()),
-                    ],
-                );
+                on_close_record(port, index as u64 + 1);
             }
             for &port in closes {
                 call(ports[port - 1].get_nanbox_f64(), "close", &[]);
@@ -616,19 +618,7 @@ fn close_after_observed_peer_close_closes_lease_and_rejects_transfer() {
         let b_id = port_id_from_object(b.get_nanbox_f64()).unwrap();
         let b_lease = perry_runtime::messaging::port_transfer::lookup(b.get_nanbox_f64()).unwrap();
 
-        let callback = scope.root_raw_mut_ptr(perry_runtime::closure::js_closure_alloc(
-            perry_runtime::fn_info!(record_close_order, 0; with_declared(0)),
-            1,
-        ));
-        perry_runtime::closure::js_closure_set_capture_f64(callback.get_raw_mut_ptr(), 0, 2.0);
-        call(
-            b.get_nanbox_f64(),
-            "on",
-            &[
-                string_value("close"),
-                object_value(callback.get_raw_mut_ptr::<ClosureHeader>().cast()),
-            ],
-        );
+        on_close_record(&b, 2);
 
         call(a.get_nanbox_f64(), "close", &[]);
         js_worker_threads_channels_process_pending();
