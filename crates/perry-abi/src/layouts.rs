@@ -261,6 +261,14 @@ impl PerryProgramTableV1 {
     }
 }
 
+/// An arguments object on its birth layout (`ARGUMENTS` / `ARGUMENTS_STRICT`
+/// birth word): byte offset of named slot 0 (`length`) from the user pointer,
+/// right behind the object header.
+pub const ARGUMENTS_LENGTH_OFFSET: usize = 16;
+/// Byte offset of its first element: the three named slots (`length`,
+/// `callee`, @@iterator) behind the header.
+pub const ARGUMENTS_ELEMENTS_OFFSET: usize = ARGUMENTS_LENGTH_OFFSET + 3 * 8;
+
 pub const SHAPE_RECORD_ID_OFFSET: usize = 120;
 pub const SHAPE_RECORD_LAYOUT_WORD_OFFSET: usize = 124;
 pub const SHAPE_RECORD_FAMILY_DESC_OFFSET: usize = 76;
