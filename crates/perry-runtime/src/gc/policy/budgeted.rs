@@ -34,11 +34,12 @@ struct BudgetedGcCycle {
     rebaseline: BudgetedGcRebaseline,
     /// Next automatic slice. Caller-requested budgets do not advance it.
     automatic_work_units: usize,
-    /// R-ARM-OWNS (TRIGFULL1 v2): the reading `R` (`mature_reading`) when a
-    /// full opened, right after its opening minor, i.e. at its snapshot. 0 for
-    /// a minor.
+    /// The mature bytes (`mature_reading`) when a full opened, right after its
+    /// opening minor, i.e. at its snapshot: the work the full traces, the base
+    /// of the pacer's estimate and calibration. 0 for a minor.
     opened_old_bytes: usize,
-    /// The pacer (all 0 for a minor): the goal `R_open + H`, `H` the headroom
+    /// The pacer (all 0 for a minor), all in the one reading `R*`
+    /// (`full_reading`, R-ONE-READING): the goal `R*_open + H`, `H` the headroom
     /// of the arm that owes this full (where that arm's synchronous full would
     /// have run); the hard limit, equal to the goal (R-LIMIT-AT-GOAL); the
     /// reading the pacer last charged growth from; the work units this cycle
@@ -88,12 +89,16 @@ impl FullOwed {
 
 impl BudgetedGcCycle {
     /// R-ARM-OWNS one pacer (TRIGFULL1 v2): the share of an old full's
-    /// remaining work that the growth of `R` since the last step owes:
-    /// `U_rem x dR / max(goal - R_paced, dR)`, so the full completes by the
+    /// remaining work that the growth of `R*` since the last step owes:
+    /// `U_rem x dR* / max(goal - R*_paced, dR*)`, so the full completes by the
     /// goal at a steady growth rate (Go's and G1's pacer shape). Past the goal
     /// the whole remainder is owed. An estimate short of the real work is paid
     /// by the limit drain, not by every step. A share above the slice ceiling
     /// stays owed for the next step; a step never runs longer than the ceiling.
+    /// R-ONE-READING: `R*` is the reading every limit ask reads, so between
+    /// minors every young byte and every direct old birth moves the pacer; a
+    /// minor or a sweep that frees bytes lowers `R*` and the reset below hands
+    /// that headroom back.
     fn paced_share(&mut self) -> usize {
         if self.opened_old_bytes == 0 {
             return 0;
@@ -102,7 +107,14 @@ impl BudgetedGcCycle {
         if budgeted_test::PACE_PROPORTIONAL_SABOTAGED.with(Cell::get) {
             return 0;
         }
-        let reading = mature_reading();
+        let reading = full_reading();
+        #[cfg(test)]
+        let reading = if budgeted_test::PACE_OLD_ONLY_SABOTAGED.with(Cell::get) {
+            FullReading { promote: 0, ..reading }
+        } else {
+            reading
+        };
+        let reading = reading.total();
         if reading < self.paced_old_bytes {
             self.paced_old_bytes = reading;
         }
@@ -113,6 +125,8 @@ impl BudgetedGcCycle {
             let remaining = estimate.saturating_sub(self.work_done);
             let headroom = self.goal_old_bytes.saturating_sub(self.paced_old_bytes).max(growth);
             let share = ((remaining as u128 * growth as u128) / headroom as u128) as usize;
+            #[cfg(test)]
+            budgeted_test::PACED_UNITS.with(|c| c.set(c.get().saturating_add(share)));
             self.owed_units = self.owed_units.saturating_add(share);
             self.paced_old_bytes = reading;
         }
@@ -199,9 +213,31 @@ pub(in crate::gc) fn gc_budgeted_full_holds_young_out() -> bool {
         })
 }
 
-/// R-ARM-OWNS (TRIGFULL1 v2): the one reading `R` of an open old full.
+/// The mature bytes an old full traces (`R` of R-ARM-OWNS): its work base.
 fn mature_reading() -> usize {
     super::super::allocation_pacing::mature_resident_bytes()
+}
+
+/// R-ONE-READING (TRIGFULL1 assist step): the one reading `R*` of an open old
+/// full, `old + promote`: the mature bytes plus what a minor run now can move
+/// into old (`promotable_young_bytes`). The pacer and every limit ask read it,
+/// so a cycle paced to finish by `R* = goal` is finished before a limit ask
+/// can fire. Young garbage counts as if it could survive: that is the limit's
+/// own bound, so the pacer charges it too.
+#[derive(Clone, Copy, Debug)]
+struct FullReading {
+    old: usize,
+    promote: usize,
+}
+
+impl FullReading {
+    fn total(self) -> usize {
+        self.old.saturating_add(self.promote)
+    }
+}
+
+fn full_reading() -> FullReading {
+    FullReading { old: mature_reading(), promote: promotable_young_bytes() }
 }
 
 /// The old-reclaim band's reading: reclaimable old-gen bytes plus external
@@ -240,12 +276,15 @@ pub(in crate::gc) fn pace_open_full_after_minor() {
     );
     // PERRY_GC_LOG: one line per in-cycle minor's slice (units it ran, what
     // stays owed, the band's reading against the goal and the limit).
-    if let (Some((done, _, reading, goal, limit)), Some(started)) = (before, started) {
+    if let (Some((done, _, r, goal, limit)), Some(started)) = (before, started) {
         let after = pacer_reading();
         eprintln!(
-            "[gc-log] kind=pace units={} owed={} reading={reading} goal={goal} limit={limit} completed={} slice_us={}",
+            "[gc-log] kind=pace units={} owed={} reading={} old={} promote={} goal={goal} limit={limit} completed={} slice_us={}",
             after.map_or(0, |a| a.0.saturating_sub(done)),
             after.map_or(0, |a| a.1),
+            r.total(),
+            r.old,
+            r.promote,
             after.is_none(),
             started.elapsed().as_micros()
         );
@@ -253,11 +292,11 @@ pub(in crate::gc) fn pace_open_full_after_minor() {
 }
 
 /// `(work_done, owed_units, reading, goal, limit)` of the open full, for the log.
-fn pacer_reading() -> Option<(usize, usize, usize, usize, usize)> {
+fn pacer_reading() -> Option<(usize, usize, FullReading, usize, usize)> {
     GC_BUDGETED_CYCLE.with(|slot| {
         slot.try_borrow().ok().and_then(|slot| {
             slot.as_ref().map(|c| {
-                (c.work_done, c.owed_units, mature_reading(), c.goal_old_bytes, c.limit_old_bytes)
+                (c.work_done, c.owed_units, full_reading(), c.goal_old_bytes, c.limit_old_bytes)
             })
         })
     })
@@ -293,14 +332,15 @@ pub(in crate::gc) enum LimitAsk {
     /// An allocation point (`gc_check_trigger`): not precise.
     Alloc,
     /// R-LIMIT-COUNTS-PROMOTION: before a minor enters the open full
-    /// (`minor_in_cycle::enter`). The minor is a step of `R` by what it can
-    /// promote, so the reading asked is `R + P` (`promotable_young_bytes`):
-    /// past the limit the full drains first and the minor runs with no full
-    /// open. Precise at a declared safepoint, else the #11873 deferral.
+    /// (`minor_in_cycle::enter`). The reading is `R*` as at every ask
+    /// (R-ONE-READING), which counts what the minor can promote: past the
+    /// limit the full drains first and the minor runs with no full open.
+    /// Precise at a declared safepoint, else the #11873 deferral.
     PreMinor,
 }
 
-/// R-LIMIT-COUNTS-PROMOTION: `P`, the most a minor run now can move into old:
+/// R-LIMIT-COUNTS-PROMOTION: `P`, the most a minor run now can move into old
+/// (the `promote` part of `R*`, R-ONE-READING):
 /// the from-space in use (Eden and the active survivor space, the copy's upper
 /// bound) plus the young large leaves it would retag old. Read from the heap
 /// at the ask.
@@ -332,18 +372,11 @@ pub(in crate::gc) fn ask_open_full_limit(at: LimitAsk) -> bool {
     if budgeted_test::LIMIT_SABOTAGED.with(Cell::get) {
         return false;
     }
-    let old = mature_reading();
-    let promote = match at {
-        LimitAsk::PreMinor => promotable_young_bytes(),
-        _ => 0,
-    };
+    // R-ONE-READING: every ask reads `R*`, the reading the pacer paces by.
+    let FullReading { old, promote } = full_reading();
     let reading = old.saturating_add(promote);
     if reading < limit {
-        // The external births' step is re-armed from `R` alone: the minor's
-        // own ask after it (`LimitAsk::Minor`) re-arms it once `P` is spent.
-        if !matches!(at, LimitAsk::PreMinor) {
-            super::external_side::ask_limit_at_external_birth(limit - reading);
-        }
+        super::external_side::ask_limit_at_external_birth(limit - reading);
         return false;
     }
     let precise = match at {
@@ -383,10 +416,29 @@ pub(in crate::gc) fn test_open_full_goal() -> Option<(usize, usize, usize)> {
     })
 }
 
-/// Fixture: the reading `R` an open old full is paced by.
+/// Fixture: the reading `R*` an open old full is paced and limited by.
 #[cfg(test)]
 pub(in crate::gc) fn test_mature_reading() -> usize {
-    mature_reading()
+    full_reading().total()
+}
+
+/// Fixture: charge the open full's pacer now (no step runs):
+/// `(work_done, owed_units)` after the charge.
+#[cfg(test)]
+pub(in crate::gc) fn test_charge_pacer() -> Option<(usize, usize)> {
+    GC_BUDGETED_CYCLE.with(|slot| {
+        slot.borrow_mut().as_mut().map(|cycle| {
+            let _ = cycle.paced_share();
+            (cycle.work_done, cycle.owed_units)
+        })
+    })
+}
+
+/// Fixture: the two parts `(old, promote)` of `R*`.
+#[cfg(test)]
+pub(in crate::gc) fn test_full_reading_parts() -> (usize, usize) {
+    let r = full_reading();
+    (r.old, r.promote)
 }
 
 /// Fixture: one allocation assist of `units`.
@@ -425,6 +477,10 @@ pub(in crate::gc) mod budgeted_test {
         /// Sabotage: a minor beside the open full pays it no slice.
         pub(in crate::gc) static PACE_SLICE_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
+        /// Sabotage: the pacer reads old growth only (`R`, not `R*`), as
+        /// before R-ONE-READING.
+        pub(in crate::gc) static PACE_OLD_ONLY_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
         /// Sabotage: the pacer owes nothing (one flat slice per step).
         pub(in crate::gc) static PACE_PROPORTIONAL_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
@@ -457,6 +513,9 @@ pub(in crate::gc) mod budgeted_test {
         /// The reading `R` right after the last drain on this thread finished
         /// its full (what that full kept).
         pub(in crate::gc) static DRAIN_OLD_AFTER: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
+        /// Units the pacer charged on this thread (every share, paid or owed).
+        pub(in crate::gc) static PACED_UNITS: std::cell::Cell<usize> =
             const { std::cell::Cell::new(0) };
         /// `by=limit` drains on this thread.
         pub(in crate::gc) static LIMIT_DRAINS: std::cell::Cell<u64> =
@@ -574,10 +633,13 @@ fn gc_start_budgeted_full_cycle_with(
         );
     }
     super::diagnostic_hooks::before_collection();
-    // R-ARM-OWNS (TRIGFULL1 v2): one reading for the cycle; the arm that owes
-    // the full supplies only its headroom H. goal = R_open + H, limit = goal.
-    let opened_old_bytes = mature_reading().max(1);
-    let mut goal = opened_old_bytes.saturating_add(owed.headroom);
+    // R-ARM-OWNS (TRIGFULL1 v2) + R-ONE-READING: one reading `R*` for the
+    // cycle; the arm that owes the full supplies only its headroom H.
+    // goal = R*_open + H, limit = goal. The work base stays the mature bytes.
+    let open_reading = full_reading();
+    let opened_old_bytes = open_reading.old.max(1);
+    let opened_reading = open_reading.total().max(1);
+    let mut goal = opened_reading.saturating_add(owed.headroom);
     #[cfg(test)]
     if budgeted_test::GOAL_FROM_BAND_SABOTAGED.with(Cell::get) {
         let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
@@ -586,8 +648,8 @@ fn gc_start_budgeted_full_cycle_with(
     }
     if super::super::telemetry::gc_log_enabled() {
         eprintln!(
-            "[gc-log] kind=open arm={} trigger={trigger_kind:?} reading={opened_old_bytes} H={} goal={goal}",
-            owed.arm, owed.headroom
+            "[gc-log] kind=open arm={} trigger={trigger_kind:?} reading={opened_reading} H={} goal={goal} old={} promote={}",
+            owed.arm, owed.headroom, open_reading.old, open_reading.promote
         );
     }
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(trigger_kind));
@@ -601,7 +663,7 @@ fn gc_start_budgeted_full_cycle_with(
         opened_old_bytes,
         goal_old_bytes: goal,
         limit_old_bytes: goal,
-        paced_old_bytes: opened_old_bytes,
+        paced_old_bytes: opened_reading,
         work_done: 0,
         owed_units: 0,
         drained: false,
@@ -1422,8 +1484,9 @@ fn gc_budgeted_start_or_step(
         // only honest statement about pause is a measured maximum.
         let step_started = std::time::Instant::now();
         let phase_code = cycle.state.phase().ffi_code();
+        let paced = if automatic { cycle.paced_share() } else { 0 };
         let work_units = if automatic {
-            work_units.max(cycle.automatic_work_units).max(cycle.paced_share())
+            work_units.max(cycle.automatic_work_units).max(paced)
         } else {
             work_units
         };
@@ -1461,6 +1524,21 @@ fn gc_budgeted_start_or_step(
             super::instruments::note_snapshot_duration(step_us);
         }
         super::diagnostic_hooks::site_budgeted_step_done(phase_code, step_us, work_units);
+        // PERRY_GC_LOG (R-ONE-READING arm-hit): one line per step that paid the
+        // open full's pacer (who paid, the share, what stays owed, `R*`).
+        if paced > 0 && super::super::telemetry::gc_log_enabled() {
+            let r = full_reading();
+            eprintln!(
+                "[gc-log] kind=paid via={} share={paced} units={work_units} owed={} reading={} old={} promote={} goal={} completed={} slice_us={step_us}",
+                start_progress_kind.as_str(),
+                cycle.owed_units,
+                r.total(),
+                r.old,
+                r.promote,
+                cycle.goal_old_bytes,
+                step.completed,
+            );
+        }
         super::instruments::note_incremental_step();
         if step.completed {
             super::instruments::note_incremental_completion();

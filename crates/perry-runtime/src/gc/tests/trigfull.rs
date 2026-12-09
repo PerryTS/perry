@@ -1434,13 +1434,15 @@ fn promotion_ask(headroom: usize, young: usize, uncounted: bool) -> PromotionAsk
         let young_root = Box::into_raw(Box::new(head));
         js_gc_register_global_root(young_root as i64);
 
-        let before = policy::test_mature_reading();
+        // Promotion is old growth: the `old` part of `R*` (R-ONE-READING:
+        // `R*` itself already counts the young set before the minor).
+        let before = policy::test_full_reading_parts().0;
         let drains = limit_drains();
         let minors = minors_in_cycle();
         let handled =
             policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::ArenaBytes));
         assert!(handled, "premise: the safepoint was handled");
-        let after = policy::test_mature_reading();
+        let after = policy::test_full_reading_parts().0;
         let open_after = gc_budgeted_cycle_active();
         let drains = limit_drains() - drains;
         let in_cycle = minors_in_cycle() - minors;
@@ -1525,4 +1527,181 @@ fn a_minor_whose_promotion_fits_under_the_goal_runs_inside_the_full() {
     assert!(ask.young_intact, "{ask:?}");
     assert_eq!(ask.drains, 0, "P fits under the goal: no drain: {ask:?}");
     assert_eq!(ask.in_cycle, 1, "the minor runs inside the open full as before: {ask:?}");
+}
+
+// ---- R-ONE-READING (TRIGFULL1 assist step 1): the pacer reads R* = old + promote ----
+
+#[derive(Debug)]
+struct OneReading {
+    /// `U_rem` when the young allocation started (bytes per unit = 1).
+    remaining: usize,
+    /// Growth of the `old` and `promote` parts of `R*` across the young allocation.
+    old_grew: usize,
+    young_grew: usize,
+    /// Units the pacer charged for that allocation, as a share of `remaining`.
+    charged_permille: usize,
+    /// The minor beside the full: limit drains it caused, whether it ran
+    /// inside the full, how far `R*` fell, units charged across it, and the
+    /// owed units before and after it.
+    minor_drains: u64,
+    minor_in_cycle: bool,
+    fell: usize,
+    charged_across_minor: usize,
+    owed_before_minor: usize,
+    owed_after_minor: usize,
+    /// Allocation went on in 1 MiB rounds, each followed by one assist:
+    /// whether the full completed, `R*` against the goal at the last round,
+    /// and the limit drains on the way.
+    completed: bool,
+    reading_at_end: usize,
+    goal: usize,
+    drains_to_end: u64,
+}
+
+unsafe fn young_garbage(bytes: usize) {
+    let target = policy::test_mature_reading() + bytes;
+    while policy::test_mature_reading() < target {
+        let _ = alloc_nursery_test_object(16);
+    }
+}
+
+/// An old chain, a full opened ahead with `H = 8 MiB` past its snapshot, then
+/// young garbage only (no old growth): (1) 4 MiB of it charges the pacer
+/// `~U_rem x 4/8`; (2) the safepoint minor finds `R* < goal` (no drain), runs
+/// inside the full, frees the garbage, and `R*` falls with nothing charged;
+/// (3) more young garbage with one assist per MiB completes the full before
+/// `R*` reaches the goal, with no limit drain.
+fn one_reading(old_only: bool) -> OneReading {
+    std::thread::spawn(move || unsafe {
+        let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
+        let _moving = policy::force_moving_gc_pacing();
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+        use policy::budgeted_test as sw;
+        let mut next = NUMBER;
+        for _ in 0..(CHAIN * 10) {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(root as i64);
+        // The young objects' descriptor exists before anything is measured.
+        let _ = alloc_nursery_test_object(16);
+        let rate = policy::test_set_full_bytes_per_work_unit(1);
+        sw::PACE_OLD_ONLY_SABOTAGED.with(|s| s.set(old_only));
+
+        assert!(policy::test_open_old_full_at_safepoint(8 * MIB), "premise: opened ahead");
+        for _ in 0..1000 {
+            if policy::gc_budgeted_full_holds_young_out() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(policy::gc_budgeted_full_holds_young_out(), "premise: past the snapshot");
+        let (opened, goal, _) = policy::test_open_full_goal().expect("premise: open");
+
+        // (1) 4 MiB of young garbage, no minor.
+        let (done0, _) = policy::test_charge_pacer().expect("open");
+        let remaining = opened.saturating_sub(done0);
+        let (old0, young0) = policy::test_full_reading_parts();
+        let charged0 = sw::PACED_UNITS.with(std::cell::Cell::get);
+        young_garbage(4 * MIB);
+        let (old1, young1) = policy::test_full_reading_parts();
+        let (_, owed1) = policy::test_charge_pacer().expect("still open after 4 MiB");
+        let charged = sw::PACED_UNITS.with(std::cell::Cell::get) - charged0;
+
+        // (2) the safepoint minor beside the full.
+        let before = policy::test_mature_reading();
+        let drains = limit_drains();
+        let minors = minors_in_cycle();
+        let charged1 = sw::PACED_UNITS.with(std::cell::Cell::get);
+        let handled =
+            policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::ArenaBytes));
+        assert!(handled, "premise: the safepoint was handled");
+        let after = policy::test_mature_reading();
+        let minor_drains = limit_drains() - drains;
+        let minor_in_cycle = minors_in_cycle() == minors + 1;
+        let owed_after_minor =
+            policy::test_charge_pacer().map_or(0, |(_, owed)| owed);
+        let charged_across_minor = sw::PACED_UNITS.with(std::cell::Cell::get) - charged1;
+
+        // (3) allocation goes on; one assist per MiB pays the pacer.
+        let drains = limit_drains();
+        let mut reading_at_end = policy::test_mature_reading();
+        for _ in 0..64 {
+            if !gc_budgeted_cycle_active() || reading_at_end >= goal {
+                break;
+            }
+            young_garbage(MIB);
+            policy::test_assist_step(1);
+            reading_at_end = policy::test_mature_reading();
+        }
+        let completed = !gc_budgeted_cycle_active();
+        let drains_to_end = limit_drains() - drains;
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        sw::PACE_OLD_ONLY_SABOTAGED.with(|s| s.set(false));
+        policy::test_set_full_bytes_per_work_unit(rate);
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        OneReading {
+            remaining,
+            old_grew: old1.saturating_sub(old0),
+            young_grew: young1.saturating_sub(young0),
+            charged_permille: ((charged as u128 * 1000) / remaining.max(1) as u128) as usize,
+            minor_drains,
+            minor_in_cycle,
+            fell: before.saturating_sub(after),
+            charged_across_minor,
+            owed_before_minor: owed1,
+            owed_after_minor,
+            completed,
+            reading_at_end,
+            goal,
+            drains_to_end,
+        }
+    })
+    .join()
+    .expect("one-reading fixture thread must not panic")
+}
+
+#[test]
+fn young_allocation_beside_an_open_full_pays_its_pacer_and_the_full_ends_by_the_goal() {
+    let r = one_reading(false);
+    eprintln!("one_reading: {r:?}");
+    assert!(r.young_grew >= 4 * MIB && r.old_grew < 256 * 1024, "premise: young only: {r:?}");
+    // U_rem x 4/8 charged at once is 500; charged in pieces as assists ran
+    // on the way, up to U_rem x ln 2 (693).
+    assert!(
+        (400..=750).contains(&r.charged_permille),
+        "4 MiB of young into 8 MiB of headroom owes ~half the remaining work: {r:?}"
+    );
+    assert_eq!(r.minor_drains, 0, "R* < goal before the minor: no drain: {r:?}");
+    assert!(r.minor_in_cycle, "the minor runs inside the open full: {r:?}");
+    assert!(r.fell >= 3 * MIB, "the minor frees the young garbage: R* falls: {r:?}");
+    assert_eq!(r.charged_across_minor, 0, "a falling R* charges nothing: {r:?}");
+    assert!(r.owed_after_minor <= r.owed_before_minor, "{r:?}");
+    assert!(r.completed, "the paced full completes: {r:?}");
+    assert!(r.reading_at_end < r.goal, "before R* reaches the goal: {r:?}");
+    assert_eq!(r.drains_to_end, 0, "with no limit drain: {r:?}");
+}
+
+#[test]
+fn sabotaged_pacer_on_old_growth_alone_owes_nothing_for_young_allocation() {
+    let r = one_reading(true);
+    eprintln!("one_reading: {r:?}");
+    assert!(r.young_grew >= 4 * MIB && r.old_grew < 256 * 1024, "premise: young only: {r:?}");
+    assert!(
+        r.charged_permille < 10,
+        "R alone: young allocation charges the pacer nothing: the fixture must bite: {r:?}"
+    );
 }
