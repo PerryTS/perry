@@ -336,3 +336,24 @@ inAsync().then((line) => console.log(line));
         "TypeError/1 TypeError/1 false/1 false/1 TypeError/1\nTypeError/1 TypeError/1 false/1 false/1 TypeError/1"
     );
 }
+
+// An Error subclass is made from the Error it was defined with, even after
+// `globalThis.Error` is replaced. Expected output is Node's.
+#[test]
+fn an_error_subclass_keeps_the_error_it_was_defined_with() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class E extends Error {}
+Object.getPrototypeOf(E);
+const Orig = Error;
+(globalThis as any).Error = {};
+let r: any;
+try { const e = new E("x"); r = [e instanceof Orig, e.message].join(" "); } catch (x: any) { r = "threw " + x.message; }
+(globalThis as any).Error = Orig;
+console.log(r);
+"#
+        ),
+        "true x"
+    );
+}

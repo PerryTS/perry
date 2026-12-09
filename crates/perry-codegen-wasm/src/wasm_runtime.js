@@ -1811,14 +1811,14 @@ function __classProtoBase(className) {
 // The built-in Error constructors a user class can extend (BUILTIN_ERROR_PARENTS in
 // emit/expr/classes.rs). A subclass's prototype inherits the constructor's prototype,
 // its class value the constructor, and its instances are Error objects.
-const __builtinErrorParents = new Set([
+// The constructors are the ones the program's classes were defined with, taken before
+// it runs: a later `globalThis.Error = …` does not change what `new E()` is made from.
+const __builtinErrorParents = new Map([
   'Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'EvalError', 'URIError',
-]);
+].map((name) => [name, globalThis[name]]));
 // The host constructor for `parent`, a class table entry, when it names one of them.
 function __builtinErrorParent(parent) {
-  return parent && !__hasOwn(classCtorSlotTable, parent) && __builtinErrorParents.has(parent)
-    ? globalThis[parent]
-    : undefined;
+  return parent && !__hasOwn(classCtorSlotTable, parent) ? __builtinErrorParents.get(parent) : undefined;
 }
 // The built-in Error at the end of `className`'s chain of user classes, or null; decided
 // once per class.
