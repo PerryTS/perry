@@ -4131,7 +4131,8 @@
     "NUMBERS",
     "UNITS",
     "DATE_FIELDS",
-    "DISPLAY_NAMES"
+    "DISPLAY_NAMES",
+    "INTERVALS"
    ],
    "verdict": "no_heap_address",
    "why": "Immutable CLDR tables: each Table wraps a &'static str and a &'static [u8] of offsets into data compiled into the binary. Never a JsValue or arena address."
