@@ -6440,9 +6440,7 @@ pub(crate) fn prune_uncarried_shape_descriptors_after_full_trace() {
         let record = unsafe { &*record };
         // #10905: a keyless birth shape an allocation consulted this epoch
         // keeps the width it learned, though its births sit on wider shapes.
-        if !record.has(RECORD_FLAG_CARRIED_SEEN | RECORD_FLAG_BIRTH_OWNER)
-            && !record.cache_carrier()
-        {
+        if !record.survives_full_trace() {
             stale.push(id);
         }
     });
@@ -7352,7 +7350,7 @@ pub(crate) fn recompute_record_handle_carriers() {
         // (`prune_uncarried_shape_descriptors_after_full_trace`). An old-carrier
         // mark alone only roots keys during the trace; it does not keep the
         // record, so it must not keep the record's owned handles either.
-        if r.has(RECORD_FLAG_CARRIED_SEEN | RECORD_FLAG_BIRTH_OWNER) || r.cache_carrier() {
+        if r.survives_full_trace() {
             pending.extend(
                 r.owned_handles()
                     .into_iter()
@@ -7360,6 +7358,12 @@ pub(crate) fn recompute_record_handle_carriers() {
             );
         }
     });
+    close_handle_carriers(pending, &mut Vec::new());
+}
+
+/// Arm every word in `pending` and, through their owned handles, every record
+/// they keep. Each record this arms is pushed to `armed`.
+fn close_handle_carriers(mut pending: Vec<LayoutWord>, armed: &mut Vec<LayoutWord>) {
     while let Some(word) = pending.pop() {
         // A handle is weak: the record it names may have been retired by an
         // earlier prune. An absent word answers the shared read-only
@@ -7371,6 +7375,7 @@ pub(crate) fn recompute_record_handle_carriers() {
             let r = &*ptr;
             if !r.has(RECORD_FLAG_CACHE_CARRIER) {
                 note_cache_carrier(Some(r.lift(ptr)));
+                armed.push(word);
                 pending.extend(
                     r.owned_handles()
                         .into_iter()
@@ -7378,6 +7383,42 @@ pub(crate) fn recompute_record_handle_carriers() {
                 );
             }
         }
+    }
+}
+
+/// Does `word` name a record that survives the uncarried prune as things
+/// stand (carried this trace, a birth owner, or armed by an owner)?
+pub(crate) fn shape_word_survives_full_trace(word: LayoutWord) -> bool {
+    ShapeSlab::agent_record_for_word_present(word)
+        .is_some_and(|ptr| unsafe { (*ptr).survives_full_trace() })
+}
+
+/// The ephemeron half of [`shape_carriers::recompute_after_full_trace`]:
+/// `waiting` holds the (predecessor, target) of every owning transition entry
+/// whose predecessor was not live when the entry was visited. A target is
+/// armed once its predecessor is live, and every record that arms (a target or
+/// a record its handles keep) may be the predecessor of another waiting entry.
+/// What is left names predecessors no receiver carries and no owner keeps: the
+/// prune retires them and the dead-key fan-out drops their entries.
+pub(crate) fn arm_targets_of_live_predecessors(mut waiting: Vec<(LayoutWord, LayoutWord)>) {
+    if waiting.is_empty() {
+        return;
+    }
+    waiting.sort_unstable_by_key(|&(pred, target)| (pred.0, target.0));
+    let mut armed: Vec<LayoutWord> = Vec::new();
+    for &(pred, _) in &waiting {
+        if armed.last() != Some(&pred) && shape_word_survives_full_trace(pred) {
+            armed.push(pred);
+        }
+    }
+    while let Some(pred) = armed.pop() {
+        let start = waiting.partition_point(|&(p, _)| p.0 < pred.0);
+        let targets: Vec<LayoutWord> = waiting[start..]
+            .iter()
+            .take_while(|&&(p, _)| p == pred)
+            .map(|&(_, target)| target)
+            .collect();
+        close_handle_carriers(targets, &mut armed);
     }
 }
 
