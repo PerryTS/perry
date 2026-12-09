@@ -244,6 +244,7 @@ pub(crate) fn console_log(args: Vec<Expr>) -> Stmt {
         args,
         type_args: Vec::new(),
         byte_offset: PROVEN_CONSOLE_SITE,
+        callee_text: None,
     })
 }
 
@@ -401,6 +402,7 @@ fn unproven_console_log(args: Vec<Expr>) -> Stmt {
         args,
         type_args: Vec::new(),
         byte_offset: UNPROVEN_CONSOLE_SITE,
+        callee_text: None,
     })
 }
 

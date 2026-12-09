@@ -230,6 +230,7 @@ fn console_log(args: Vec<Expr>) -> Stmt {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })
 }
 
@@ -456,6 +457,7 @@ fn scalar_replaced_split_parts_are_bound() {
         args: vec![Expr::String(",".to_string())],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let ir = ir_for(
         "scalar_split_parts.ts",

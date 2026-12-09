@@ -496,6 +496,7 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
                 args: call_args,
                 type_args: vec![],
                 byte_offset: tagged.span.lo.0,
+                callee_text: None,
             })
         }
         // Class expression used as a value (not in `new` context) —

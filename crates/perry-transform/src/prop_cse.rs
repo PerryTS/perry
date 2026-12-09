@@ -704,6 +704,7 @@ mod tests {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
             diverging("kind", "str"),
         ];
@@ -905,6 +906,7 @@ mod tests {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
             diverging("kind", "num"),
             diverging("kind", "str"),
@@ -927,6 +929,7 @@ mod tests {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         })];
         let m = accessor_module(fn_with(body));
         assert!(module_defines_accessors(&m));
@@ -943,6 +946,7 @@ mod tests {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }))),
             condition: None,
             update: None,

@@ -580,6 +580,7 @@ pub(super) fn try_global_builtins(
                     args,
                     type_args: vec![],
                     byte_offset: crate::lower::call_token(call),
+                    callee_text: None,
                 }));
             }
             _ => {} // Fall through to generic handling
@@ -936,6 +937,7 @@ pub(super) fn try_global_builtins(
                             args: new_args,
                             type_args: vec![],
                             byte_offset: crate::lower::call_token(call),
+                            callee_text: None,
                         }));
                     }
                     // #3927: `generateKeySync(alg, options)` from a named import.
@@ -959,6 +961,7 @@ pub(super) fn try_global_builtins(
                             args: vec![alg_arg, options_arg],
                             type_args: vec![],
                             byte_offset: crate::lower::call_token(call),
+                            callee_text: None,
                         }));
                     }
                     _ => {} // Fall through

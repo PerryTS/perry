@@ -887,6 +887,7 @@ mod recursion_participant_tests {
                 args: vec![Expr::Integer(1)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )

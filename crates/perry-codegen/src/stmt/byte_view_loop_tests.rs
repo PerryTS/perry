@@ -157,6 +157,7 @@ fn a_call_in_the_body_keeps_the_ordinary_loop() {
         type_args: vec![],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     })]);
     assert!(
         !ir.contains("for.byte_view"),

@@ -1057,6 +1057,7 @@ fn idxset_recv_global_ir() -> String {
                         args: Vec::new(),
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                 ],
             },
@@ -1171,6 +1172,7 @@ fn idxset_recv_captured_ir() -> String {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             Stmt::Return(Some(Expr::LocalGet(ARR_ID)), 0),
         ],
@@ -1547,6 +1549,7 @@ fn private_field_set_ir() -> String {
         args: vec![Expr::Object(vec![("v".to_string(), Expr::Number(1.0))])],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     String::from_utf8(compile_module(&m, ir_opts()).expect("module compiles"))

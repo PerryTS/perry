@@ -63,6 +63,7 @@ fn a_last_use_typed_array_is_live_across_the_specialized_call() {
             args: vec![Expr::LocalGet(20)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
 

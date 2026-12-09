@@ -632,6 +632,7 @@ fn lower_named_fn_expr(
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: fn_expr.function.span.lo.0,
+        callee_text: None,
     })
 }
 

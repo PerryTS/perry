@@ -63,10 +63,10 @@ impl SH for Expr {
             // #5247: `byte_offset` is diagnostic-only (source-location metadata
             // for runtime TypeErrors); deliberately excluded from the stable hash
             // so source whitespace edits that shift offsets don't bust the object
-            // cache.
-            Expr::Call { callee, args, type_args, .. } => { tag(h, 18); callee.as_ref().hash(h); args.hash(h); type_args.hash(h); }
+            // cache. `callee_text` is emitted into the object, so it is hashed.
+            Expr::Call { callee, args, type_args, callee_text, .. } => { tag(h, 18); callee.as_ref().hash(h); args.hash(h); type_args.hash(h); callee_text.hash(h); }
             Expr::RegionCall { callee, args } => { tag(h, 12602); callee.as_ref().hash(h); args.hash(h); }
-            Expr::CallSpread { callee, args, type_args,  .. } => { tag(h, 19); callee.as_ref().hash(h); args.hash(h); type_args.hash(h); }
+            Expr::CallSpread { callee, args, type_args, callee_text, .. } => { tag(h, 19); callee.as_ref().hash(h); args.hash(h); type_args.hash(h); callee_text.hash(h); }
             Expr::SuperCallSpread(args) => { tag(h, 12240); for a in args { match a { CallArg::Expr(e) | CallArg::Spread(e) => e.hash(h), } } }
             Expr::PodLayoutSizeOf { ty } => { tag(h, 12001); ty.hash(h); }
             Expr::PodLayoutAlignOf { ty } => { tag(h, 12002); ty.hash(h); }

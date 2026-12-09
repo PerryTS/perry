@@ -115,6 +115,7 @@ fn module_ir_with(
         args: vec![Expr::Integer(1), Expr::Integer(8)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module.functions.push(Function {
         byte_offset: 0,
@@ -348,6 +349,7 @@ fn char_code_at(receiver: u32, index: Expr) -> Expr {
         args: vec![index],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -390,6 +392,7 @@ fn string_loop_ir(body: Vec<Stmt>) -> String {
         args: vec![Expr::String("abc".to_string()), Expr::Integer(3)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module.functions.push(Function {
         byte_offset: 0,

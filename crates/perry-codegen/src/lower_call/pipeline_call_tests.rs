@@ -66,6 +66,7 @@ fn alias_call_ir(mutable: bool) -> String {
                     args: vec![Expr::Number(7.0)],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 0,
             ),

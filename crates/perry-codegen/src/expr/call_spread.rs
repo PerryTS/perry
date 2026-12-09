@@ -325,6 +325,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             )),
                             args: args.to_vec(),
                             type_args: Vec::new(),
+                            callee_text: None,
                         };
                         return lower_expr(ctx, &real);
                     }

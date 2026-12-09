@@ -34,6 +34,7 @@ pub(super) fn init_named_cell(
             ],
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }),
     );
 }

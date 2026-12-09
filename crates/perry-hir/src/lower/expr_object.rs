@@ -1468,6 +1468,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
             args,
             type_args: Vec::new(),
             byte_offset: obj.span.lo.0,
+            callee_text: None,
         };
         let mut body: Vec<Stmt> = Vec::with_capacity(ops.len() * 4 + 1);
         let mut inner_local_ids = vec![param_id];
@@ -1608,6 +1609,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
             args: vec![static_shape_seed.unwrap_or_else(|| Expr::Object(Vec::new()))],
             type_args: vec![],
             byte_offset: obj.span.lo.0,
+            callee_text: None,
         });
     }
     let mut props = Vec::new();
@@ -1740,6 +1742,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         args,
         type_args: Vec::new(),
         byte_offset: obj.span.lo.0,
+        callee_text: None,
     };
     for init in computed_post_init {
         match init {
@@ -1837,6 +1840,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         args: vec![static_obj],
         type_args: vec![],
         byte_offset: obj.span.lo.0,
+        callee_text: None,
     })
 }
 

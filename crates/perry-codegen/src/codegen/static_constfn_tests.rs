@@ -562,6 +562,7 @@ fn general_class_records_follow_registration_and_finalize_the_completed_result()
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
         is_private: false,
         is_readonly: false,
@@ -921,6 +922,7 @@ fn completed_builder_publishes_the_spill_layout_and_declared_callee() {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     let mut options = opts("executable");
     options.static_shape_ids =
@@ -1024,6 +1026,7 @@ fn fused_private_method_probe_never_matches_a_zero_word() {
                 object: Box::new(Expr::LocalGet(1)),
             }),
         }),
+        callee_text: None,
     }));
     let mut options = opts("executable");
     let births = crate::module_birth_shapes(&module, options.clone()).unwrap();

@@ -1128,6 +1128,7 @@ mod tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )
@@ -1332,6 +1333,7 @@ mod tests {
                 args: vec![Expr::Undefined],
                 type_args: Vec::new(),
                 byte_offset: 78,
+                callee_text: None,
             }),
         ]
     }

@@ -730,6 +730,7 @@ fn crypto_call(method: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
         args,
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -813,6 +814,7 @@ fn rewrite_chain(expr: Expr, root: &mut dyn FnMut(Expr) -> Expr) -> Expr {
                 args,
                 type_args: vec![],
                 byte_offset,
+                callee_text: None,
             });
         }
     };

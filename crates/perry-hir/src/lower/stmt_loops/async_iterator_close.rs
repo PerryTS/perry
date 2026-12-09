@@ -16,6 +16,7 @@ fn iterator_result_validated(call: Expr, byte_offset: u32) -> Expr {
         args: vec![call],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
