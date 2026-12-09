@@ -66,7 +66,7 @@ fn apple_regions_are_aligned_tagged_and_registered() {
             ] {
                 let data = map(kind, len);
                 assert!(!data.is_null());
-                assert_eq!(data as usize % apple::ALIGN, META);
+                assert_eq!((data as usize - META) % apple::ALIGN, 0);
                 let tag = info_for(data).user_tag;
                 assert_eq!(tag, apple::VM_TAG);
                 assert_ne!(tag, 240, "GC regions must have their own VM category");

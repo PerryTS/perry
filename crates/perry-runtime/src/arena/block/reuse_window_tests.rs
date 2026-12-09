@@ -203,7 +203,7 @@ fn the_apple_pool_charges_whole_regions_and_releases_the_same_charge() {
         assert!(block_pool_put(raw, size));
         assert_eq!(
             block_pool_bytes_for_test() - before,
-            super::super::region::ALIGN
+            crate::arena::region::ALIGN
         );
         assert_eq!(block_pool_take(size), Some(raw));
         assert_eq!(block_pool_bytes_for_test(), before);

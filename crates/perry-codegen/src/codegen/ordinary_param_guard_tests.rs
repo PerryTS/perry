@@ -80,6 +80,7 @@ fn guarded_string_literal_parameter_length_is_numeric_only_in_the_guarded_body()
         args: vec![Expr::String("abc".to_string())],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     let opts = CompileOptions {
         emit_ir_only: true,
@@ -175,6 +176,7 @@ fn public_guard_routes_to_proof_clone_and_conservative_fallback() {
         args: vec![Expr::Undefined],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
 
     // The driver aggregates aliases into CompileOptions before codegen. Mirror
@@ -367,6 +369,7 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
             args: vec![Expr::LocalGet(20), Expr::LocalGet(21)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ]);
 
@@ -471,6 +474,7 @@ fn numeric_by_construction_local_drops_specialized_clone_root() {
             args: vec![Expr::LocalGet(20)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ]);
 
@@ -616,6 +620,7 @@ fn guarded_typed_array_clone_keeps_prefix_update_indices_native() {
             args: vec![Expr::LocalGet(20)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ]);
 
@@ -1060,6 +1065,7 @@ fn guarded_discriminant_branch_narrows_a_union_parameter_inside_the_clone() {
                         args: vec![Expr::LocalGet(320)],
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     0,
                 )],
@@ -1093,6 +1099,7 @@ fn guarded_discriminant_branch_narrows_a_union_parameter_inside_the_clone() {
         args: vec![Expr::Undefined],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
 
     let mut opts = CompileOptions {
@@ -1298,6 +1305,7 @@ fn a_class_parameter_is_guarded_by_identity_and_declared_fields() {
         args: vec![Expr::Undefined],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
 
     let opts = CompileOptions {
@@ -1379,6 +1387,7 @@ fn specialized_typed_parameter_keeps_its_own_owner_root() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 Stmt::Return(
                     Some(Expr::index_get_at(
@@ -1418,6 +1427,7 @@ fn specialized_typed_parameter_keeps_its_own_owner_root() {
                 args: vec![Expr::LocalGet(20), Expr::Integer(0)],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         ];
         let ir = String::from_utf8(

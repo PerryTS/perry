@@ -25,7 +25,7 @@ struct Realm {
     array_iterator_proto: u64,
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static REALMS: RefCell<Vec<Realm>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -466,7 +466,7 @@ fn an_admitted_index_on_the_realm_array_prototype_sends_arrays_to_the_spec_path(
     );
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static PATCHED_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 extern "C" fn patched_iterator(

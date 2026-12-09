@@ -16,8 +16,8 @@
 //! A method site whose key and argument count name a builtin of some family
 //! (perry-codegen `builtin_proto::BUILTIN_METHODS`) calls the entry in place
 //! of the universal by-name dispatcher; every receiver the families above do
-//! not prove takes that dispatcher ([`super::method_call::js_method_call_slow`])
-//! with the site's operands. One header-type test per family, no site state,
+//! not prove takes that dispatcher
+//! ([`super::method_call::js_method_call_slow_text`]) with the site's operands. One header-type test per family, no site state,
 //! no name lookup.
 //!
 //! A string receiver is never wrapped: the string entries
@@ -31,6 +31,28 @@ const UNDEFINED: f64 = f64::from_bits(TAG_UNDEFINED);
 /// not answered by `Array.prototype` alone; nor is one with a named layout
 /// (tested beside these bits in [`array_recv`]).
 const ARRAY_NOT_DEFAULT: u16 = crate::gc::GC_ARRAY_KEY_ATTRS | crate::gc::GC_ARRAY_CUSTOM_PROTO;
+
+/// The universal dispatcher for a receiver no family proves, naming the
+/// site's callee in its not-a-function TypeError.
+#[inline(always)]
+unsafe fn slow(
+    site: u64,
+    recv: f64,
+    key: u64,
+    method_id: i64,
+    args: &[f64],
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    super::method_call::js_method_call_slow_text(
+        site,
+        recv,
+        key,
+        method_id,
+        args.as_ptr(),
+        args.len(),
+        callee_text,
+    )
+}
 
 #[inline(always)]
 fn is_string(v: f64) -> bool {
@@ -221,6 +243,7 @@ pub unsafe extern "C-unwind" fn js_bm_add1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if set_ok(recv) {
         return boxed_ptr(crate::set::js_set_add(raw(recv).cast(), a0).cast());
@@ -234,7 +257,7 @@ pub unsafe extern "C-unwind" fn js_bm_add1(
         );
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.apply()` (families F).
@@ -244,6 +267,7 @@ pub unsafe extern "C-unwind" fn js_bm_apply0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let args: [f64; 0] = [];
     if function_ok(recv, b"apply") {
@@ -251,7 +275,7 @@ pub unsafe extern "C-unwind" fn js_bm_apply0(
             return value;
         }
     }
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.apply(a0)` (families F).
@@ -262,6 +286,7 @@ pub unsafe extern "C-unwind" fn js_bm_apply1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let args: [f64; 1] = [a0];
     if function_ok(recv, b"apply") {
@@ -269,7 +294,7 @@ pub unsafe extern "C-unwind" fn js_bm_apply1(
             return value;
         }
     }
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.apply(a0, a1)` (families F).
@@ -281,6 +306,7 @@ pub unsafe extern "C-unwind" fn js_bm_apply2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let args: [f64; 2] = [a0, a1];
     if function_ok(recv, b"apply") {
@@ -288,17 +314,23 @@ pub unsafe extern "C-unwind" fn js_bm_apply2(
             return value;
         }
     }
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.at()` (families S).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_at0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
+pub unsafe extern "C-unwind" fn js_bm_at0(
+    site: u64,
+    recv: f64,
+    key: u64,
+    method_id: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_at0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.at(a0)` (families AS).
@@ -309,6 +341,7 @@ pub unsafe extern "C-unwind" fn js_bm_at1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_at1(recv, a0);
@@ -317,17 +350,23 @@ pub unsafe extern "C-unwind" fn js_bm_at1(
         return super::builtin_proto_entries::js_array_b_at1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.call()` (families F).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_call0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
+pub unsafe extern "C-unwind" fn js_bm_call0(
+    site: u64,
+    recv: f64,
+    key: u64,
+    method_id: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let args: [f64; 0] = [];
     if function_ok(recv, b"call") {
         return function_call(recv, &args);
     }
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.call(a0)` (families F).
@@ -338,12 +377,13 @@ pub unsafe extern "C-unwind" fn js_bm_call1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let args: [f64; 1] = [a0];
     if function_ok(recv, b"call") {
         return function_call(recv, &args);
     }
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.call(a0, a1)` (families F).
@@ -355,12 +395,13 @@ pub unsafe extern "C-unwind" fn js_bm_call2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let args: [f64; 2] = [a0, a1];
     if function_ok(recv, b"call") {
         return function_call(recv, &args);
     }
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.call(a0, a1, a2)` (families F).
@@ -373,12 +414,13 @@ pub unsafe extern "C-unwind" fn js_bm_call3(
     a0: f64,
     a1: f64,
     a2: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let args: [f64; 3] = [a0, a1, a2];
     if function_ok(recv, b"call") {
         return function_call(recv, &args);
     }
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.call(a0, a1, a2, a3)` (families F).
@@ -392,12 +434,13 @@ pub unsafe extern "C-unwind" fn js_bm_call4(
     a1: f64,
     a2: f64,
     a3: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let args: [f64; 4] = [a0, a1, a2, a3];
     if function_ok(recv, b"call") {
         return function_call(recv, &args);
     }
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.charAt()` (families S).
@@ -407,12 +450,13 @@ pub unsafe extern "C-unwind" fn js_bm_charAt0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_charAt0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.charAt(a0)` (families S).
@@ -423,12 +467,13 @@ pub unsafe extern "C-unwind" fn js_bm_charAt1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_charAt1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.charCodeAt()` (families S).
@@ -438,12 +483,13 @@ pub unsafe extern "C-unwind" fn js_bm_charCodeAt0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_charCodeAt0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.charCodeAt(a0)` (families S).
@@ -454,12 +500,13 @@ pub unsafe extern "C-unwind" fn js_bm_charCodeAt1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_charCodeAt1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.codePointAt()` (families S).
@@ -469,12 +516,13 @@ pub unsafe extern "C-unwind" fn js_bm_codePointAt0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_codePointAt0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.codePointAt(a0)` (families S).
@@ -485,12 +533,13 @@ pub unsafe extern "C-unwind" fn js_bm_codePointAt1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_codePointAt1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.concat()` (families S).
@@ -500,12 +549,13 @@ pub unsafe extern "C-unwind" fn js_bm_concat0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_concat0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.concat(a0)` (families S).
@@ -516,12 +566,13 @@ pub unsafe extern "C-unwind" fn js_bm_concat1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_concat1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.concat(a0, a1)` (families S).
@@ -533,12 +584,13 @@ pub unsafe extern "C-unwind" fn js_bm_concat2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_concat2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.delete(a0)` (families MT, WeakMap, WeakSet).
@@ -549,6 +601,7 @@ pub unsafe extern "C-unwind" fn js_bm_delete1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if map_ok(recv) {
         return boolean(crate::map::js_map_delete(raw(recv).cast(), a0) != 0);
@@ -571,7 +624,7 @@ pub unsafe extern "C-unwind" fn js_bm_delete1(
         );
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.endsWith()` (families S).
@@ -581,12 +634,13 @@ pub unsafe extern "C-unwind" fn js_bm_endsWith0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_endsWith0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.endsWith(a0)` (families S).
@@ -597,12 +651,13 @@ pub unsafe extern "C-unwind" fn js_bm_endsWith1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_endsWith1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.endsWith(a0, a1)` (families S).
@@ -614,12 +669,13 @@ pub unsafe extern "C-unwind" fn js_bm_endsWith2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_endsWith2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.entries()` (families A).
@@ -629,12 +685,13 @@ pub unsafe extern "C-unwind" fn js_bm_entries0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_entries0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.every(a0)` (families A).
@@ -645,12 +702,13 @@ pub unsafe extern "C-unwind" fn js_bm_every1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_every1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.filter(a0)` (families A).
@@ -661,12 +719,13 @@ pub unsafe extern "C-unwind" fn js_bm_filter1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_filter1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.find(a0)` (families A).
@@ -677,12 +736,13 @@ pub unsafe extern "C-unwind" fn js_bm_find1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_find1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.findIndex(a0)` (families A).
@@ -693,12 +753,13 @@ pub unsafe extern "C-unwind" fn js_bm_findIndex1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_findIndex1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.findLast(a0)` (families A).
@@ -709,12 +770,13 @@ pub unsafe extern "C-unwind" fn js_bm_findLast1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_findLast1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.findLastIndex(a0)` (families A).
@@ -725,22 +787,29 @@ pub unsafe extern "C-unwind" fn js_bm_findLastIndex1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_findLastIndex1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.flat()` (families A).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_flat0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
+pub unsafe extern "C-unwind" fn js_bm_flat0(
+    site: u64,
+    recv: f64,
+    key: u64,
+    method_id: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_flat0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.flatMap(a0)` (families A).
@@ -751,12 +820,13 @@ pub unsafe extern "C-unwind" fn js_bm_flatMap1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_flatMap1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.forEach(a0)` (families A).
@@ -767,12 +837,13 @@ pub unsafe extern "C-unwind" fn js_bm_forEach1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_forEach1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.get(a0)` (families M, WeakMap).
@@ -783,6 +854,7 @@ pub unsafe extern "C-unwind" fn js_bm_get1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if map_ok(recv) {
         return crate::map::js_map_get_proven(raw(recv).cast(), a0);
@@ -792,7 +864,7 @@ pub unsafe extern "C-unwind" fn js_bm_get1(
         return crate::weakref::operations::get_birth_layout(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.has(a0)` (families MT, WeakMap, WeakSet).
@@ -803,6 +875,7 @@ pub unsafe extern "C-unwind" fn js_bm_has1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if map_ok(recv) {
         return boolean(crate::map::js_map_has_proven(raw(recv).cast(), a0));
@@ -825,7 +898,7 @@ pub unsafe extern "C-unwind" fn js_bm_has1(
         );
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.includes()` (families S).
@@ -835,12 +908,13 @@ pub unsafe extern "C-unwind" fn js_bm_includes0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_includes0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.includes(a0)` (families AS).
@@ -851,6 +925,7 @@ pub unsafe extern "C-unwind" fn js_bm_includes1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_includes1(recv, a0);
@@ -859,7 +934,7 @@ pub unsafe extern "C-unwind" fn js_bm_includes1(
         return super::builtin_proto_entries::js_array_b_includes1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.includes(a0, a1)` (families AS).
@@ -871,6 +946,7 @@ pub unsafe extern "C-unwind" fn js_bm_includes2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_includes2(recv, a0, a1);
@@ -879,7 +955,7 @@ pub unsafe extern "C-unwind" fn js_bm_includes2(
         return super::builtin_proto_entries::js_array_b_includes2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.indexOf()` (families S).
@@ -889,12 +965,13 @@ pub unsafe extern "C-unwind" fn js_bm_indexOf0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_indexOf0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.indexOf(a0)` (families AS).
@@ -905,6 +982,7 @@ pub unsafe extern "C-unwind" fn js_bm_indexOf1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_indexOf1(recv, a0);
@@ -913,7 +991,7 @@ pub unsafe extern "C-unwind" fn js_bm_indexOf1(
         return super::builtin_proto_entries::js_array_b_indexOf1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.indexOf(a0, a1)` (families AS).
@@ -925,6 +1003,7 @@ pub unsafe extern "C-unwind" fn js_bm_indexOf2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_indexOf2(recv, a0, a1);
@@ -933,17 +1012,23 @@ pub unsafe extern "C-unwind" fn js_bm_indexOf2(
         return super::builtin_proto_entries::js_array_b_indexOf2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.join()` (families A).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_join0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
+pub unsafe extern "C-unwind" fn js_bm_join0(
+    site: u64,
+    recv: f64,
+    key: u64,
+    method_id: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_join0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.join(a0)` (families A).
@@ -954,22 +1039,29 @@ pub unsafe extern "C-unwind" fn js_bm_join1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_join1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.keys()` (families A).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_keys0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
+pub unsafe extern "C-unwind" fn js_bm_keys0(
+    site: u64,
+    recv: f64,
+    key: u64,
+    method_id: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_keys0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.lastIndexOf()` (families S).
@@ -979,12 +1071,13 @@ pub unsafe extern "C-unwind" fn js_bm_lastIndexOf0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_lastIndexOf0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.lastIndexOf(a0)` (families AS).
@@ -995,6 +1088,7 @@ pub unsafe extern "C-unwind" fn js_bm_lastIndexOf1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_lastIndexOf1(recv, a0);
@@ -1003,7 +1097,7 @@ pub unsafe extern "C-unwind" fn js_bm_lastIndexOf1(
         return super::builtin_proto_entries::js_array_b_lastIndexOf1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.lastIndexOf(a0, a1)` (families AS).
@@ -1015,6 +1109,7 @@ pub unsafe extern "C-unwind" fn js_bm_lastIndexOf2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_lastIndexOf2(recv, a0, a1);
@@ -1023,7 +1118,7 @@ pub unsafe extern "C-unwind" fn js_bm_lastIndexOf2(
         return super::builtin_proto_entries::js_array_b_lastIndexOf2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.localeCompare()` (families S).
@@ -1033,12 +1128,13 @@ pub unsafe extern "C-unwind" fn js_bm_localeCompare0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_localeCompare0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.localeCompare(a0)` (families S).
@@ -1049,12 +1145,13 @@ pub unsafe extern "C-unwind" fn js_bm_localeCompare1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_localeCompare1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.map(a0)` (families A).
@@ -1065,12 +1162,13 @@ pub unsafe extern "C-unwind" fn js_bm_map1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_map1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.match()` (families S).
@@ -1080,12 +1178,13 @@ pub unsafe extern "C-unwind" fn js_bm_match0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_match0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.match(a0)` (families S).
@@ -1096,12 +1195,13 @@ pub unsafe extern "C-unwind" fn js_bm_match1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_match1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.matchAll()` (families S).
@@ -1111,12 +1211,13 @@ pub unsafe extern "C-unwind" fn js_bm_matchAll0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_matchAll0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.matchAll(a0)` (families S).
@@ -1127,12 +1228,13 @@ pub unsafe extern "C-unwind" fn js_bm_matchAll1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_matchAll1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.normalize()` (families S).
@@ -1142,12 +1244,13 @@ pub unsafe extern "C-unwind" fn js_bm_normalize0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_normalize0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.normalize(a0)` (families S).
@@ -1158,12 +1261,13 @@ pub unsafe extern "C-unwind" fn js_bm_normalize1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_normalize1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.padEnd(a0)` (families S).
@@ -1174,12 +1278,13 @@ pub unsafe extern "C-unwind" fn js_bm_padEnd1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_padEnd1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.padEnd(a0, a1)` (families S).
@@ -1191,12 +1296,13 @@ pub unsafe extern "C-unwind" fn js_bm_padEnd2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_padEnd2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.padStart(a0)` (families S).
@@ -1207,12 +1313,13 @@ pub unsafe extern "C-unwind" fn js_bm_padStart1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_padStart1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.padStart(a0, a1)` (families S).
@@ -1224,22 +1331,29 @@ pub unsafe extern "C-unwind" fn js_bm_padStart2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_padStart2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.pop()` (families A).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_pop0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
+pub unsafe extern "C-unwind" fn js_bm_pop0(
+    site: u64,
+    recv: f64,
+    key: u64,
+    method_id: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return crate::array::js_array_pop_f64(raw(recv).cast());
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.push(a0)` (families A).
@@ -1250,12 +1364,13 @@ pub unsafe extern "C-unwind" fn js_bm_push1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return array_push(recv, &[a0]);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.reduce(a0)` (families A).
@@ -1266,12 +1381,13 @@ pub unsafe extern "C-unwind" fn js_bm_reduce1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_reduce1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.reduce(a0, a1)` (families A).
@@ -1283,12 +1399,13 @@ pub unsafe extern "C-unwind" fn js_bm_reduce2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_reduce2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.reduceRight(a0)` (families A).
@@ -1299,12 +1416,13 @@ pub unsafe extern "C-unwind" fn js_bm_reduceRight1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_reduceRight1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.reduceRight(a0, a1)` (families A).
@@ -1316,12 +1434,13 @@ pub unsafe extern "C-unwind" fn js_bm_reduceRight2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_reduceRight2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.repeat(a0)` (families S).
@@ -1332,12 +1451,13 @@ pub unsafe extern "C-unwind" fn js_bm_repeat1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_repeat1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.replace()` (families S).
@@ -1347,12 +1467,13 @@ pub unsafe extern "C-unwind" fn js_bm_replace0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_replace0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.replace(a0)` (families S).
@@ -1363,12 +1484,13 @@ pub unsafe extern "C-unwind" fn js_bm_replace1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_replace1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.replace(a0, a1)` (families S).
@@ -1380,12 +1502,13 @@ pub unsafe extern "C-unwind" fn js_bm_replace2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_replace2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.replaceAll()` (families S).
@@ -1395,12 +1518,13 @@ pub unsafe extern "C-unwind" fn js_bm_replaceAll0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_replaceAll0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.replaceAll(a0)` (families S).
@@ -1411,12 +1535,13 @@ pub unsafe extern "C-unwind" fn js_bm_replaceAll1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_replaceAll1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.replaceAll(a0, a1)` (families S).
@@ -1428,12 +1553,13 @@ pub unsafe extern "C-unwind" fn js_bm_replaceAll2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_replaceAll2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.search()` (families S).
@@ -1443,12 +1569,13 @@ pub unsafe extern "C-unwind" fn js_bm_search0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_search0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.search(a0)` (families S).
@@ -1459,12 +1586,13 @@ pub unsafe extern "C-unwind" fn js_bm_search1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_search1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.set(a0, a1)` (families M, WeakMap).
@@ -1476,6 +1604,7 @@ pub unsafe extern "C-unwind" fn js_bm_set2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if map_ok(recv) {
         return boxed_ptr(crate::map::js_map_set_proven(raw(recv).cast(), a0, a1).cast());
@@ -1489,7 +1618,7 @@ pub unsafe extern "C-unwind" fn js_bm_set2(
         );
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.shift()` (families A).
@@ -1499,12 +1628,13 @@ pub unsafe extern "C-unwind" fn js_bm_shift0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_shift0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.slice()` (families S).
@@ -1514,12 +1644,13 @@ pub unsafe extern "C-unwind" fn js_bm_slice0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_slice0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.slice(a0)` (families AS).
@@ -1530,6 +1661,7 @@ pub unsafe extern "C-unwind" fn js_bm_slice1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_slice1(recv, a0);
@@ -1538,7 +1670,7 @@ pub unsafe extern "C-unwind" fn js_bm_slice1(
         return super::builtin_proto_entries::js_array_b_slice1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.slice(a0, a1)` (families AS).
@@ -1550,6 +1682,7 @@ pub unsafe extern "C-unwind" fn js_bm_slice2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_slice2(recv, a0, a1);
@@ -1558,7 +1691,7 @@ pub unsafe extern "C-unwind" fn js_bm_slice2(
         return super::builtin_proto_entries::js_array_b_slice2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.some(a0)` (families A).
@@ -1569,12 +1702,13 @@ pub unsafe extern "C-unwind" fn js_bm_some1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_some1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.sort(a0)` (families A).
@@ -1585,12 +1719,13 @@ pub unsafe extern "C-unwind" fn js_bm_sort1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_sort1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.split()` (families S).
@@ -1600,12 +1735,13 @@ pub unsafe extern "C-unwind" fn js_bm_split0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_split0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.split(a0)` (families S).
@@ -1616,12 +1752,13 @@ pub unsafe extern "C-unwind" fn js_bm_split1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_split1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.split(a0, a1)` (families S).
@@ -1633,12 +1770,13 @@ pub unsafe extern "C-unwind" fn js_bm_split2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_split2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.startsWith()` (families S).
@@ -1648,12 +1786,13 @@ pub unsafe extern "C-unwind" fn js_bm_startsWith0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_startsWith0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.startsWith(a0)` (families S).
@@ -1664,12 +1803,13 @@ pub unsafe extern "C-unwind" fn js_bm_startsWith1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_startsWith1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.startsWith(a0, a1)` (families S).
@@ -1681,12 +1821,13 @@ pub unsafe extern "C-unwind" fn js_bm_startsWith2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_startsWith2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.substr(a0)` (families S).
@@ -1697,12 +1838,13 @@ pub unsafe extern "C-unwind" fn js_bm_substr1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_substr1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.substr(a0, a1)` (families S).
@@ -1714,12 +1856,13 @@ pub unsafe extern "C-unwind" fn js_bm_substr2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_substr2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.substring()` (families S).
@@ -1729,12 +1872,13 @@ pub unsafe extern "C-unwind" fn js_bm_substring0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_substring0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.substring(a0)` (families S).
@@ -1745,12 +1889,13 @@ pub unsafe extern "C-unwind" fn js_bm_substring1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_substring1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.substring(a0, a1)` (families S).
@@ -1762,12 +1907,13 @@ pub unsafe extern "C-unwind" fn js_bm_substring2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_substring2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.toLowerCase()` (families S).
@@ -1777,12 +1923,13 @@ pub unsafe extern "C-unwind" fn js_bm_toLowerCase0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_toLowerCase0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.toReversed()` (families A).
@@ -1792,12 +1939,13 @@ pub unsafe extern "C-unwind" fn js_bm_toReversed0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_toReversed0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.toSorted()` (families A).
@@ -1807,12 +1955,13 @@ pub unsafe extern "C-unwind" fn js_bm_toSorted0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_toSorted0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.toSorted(a0)` (families A).
@@ -1823,12 +1972,13 @@ pub unsafe extern "C-unwind" fn js_bm_toSorted1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_toSorted1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.toUpperCase()` (families S).
@@ -1838,22 +1988,29 @@ pub unsafe extern "C-unwind" fn js_bm_toUpperCase0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_toUpperCase0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.trim()` (families S).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_trim0(site: u64, recv: f64, key: u64, method_id: i64) -> f64 {
+pub unsafe extern "C-unwind" fn js_bm_trim0(
+    site: u64,
+    recv: f64,
+    key: u64,
+    method_id: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_trim0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.trimEnd()` (families S).
@@ -1863,12 +2020,13 @@ pub unsafe extern "C-unwind" fn js_bm_trimEnd0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_trimEnd0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.trimStart()` (families S).
@@ -1878,12 +2036,13 @@ pub unsafe extern "C-unwind" fn js_bm_trimStart0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if is_string(recv) {
         return super::builtin_proto_entries::js_string_m_trimStart0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.values()` (families A).
@@ -1893,12 +2052,13 @@ pub unsafe extern "C-unwind" fn js_bm_values0(
     recv: f64,
     key: u64,
     method_id: i64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_values0(recv);
     }
     let args: [f64; 0] = [];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.with(a0, a1)` (families A).
@@ -1910,12 +2070,13 @@ pub unsafe extern "C-unwind" fn js_bm_with2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if let Some(recv) = array_recv(recv) {
         return super::builtin_proto_entries::js_array_b_with2(recv, a0, a1);
     }
     let args: [f64; 2] = [a0, a1];
-    super::method_call::js_method_call_slow(site, recv, key, method_id, args.as_ptr(), args.len())
+    slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// The families a [`js_bm_lookup`] site names (perry-codegen

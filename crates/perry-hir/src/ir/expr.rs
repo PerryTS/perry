@@ -174,6 +174,9 @@ pub enum Expr {
         byte_offset: u32,
         /// Diagnostic source coordinates (SWC 1-based, end exclusive); ignored by stable hashing.
         byte_end: u32,
+        /// The callee as V8's CallPrinter renders it (`o.a.b`, `Math.max`, `o[k]`),
+        /// for the "is not a function" TypeError; `None` for a synthesized call.
+        callee_text: Option<Box<str>>,
     },
     /// The call of a split region function (perry-codegen split_regions.rs):
     /// `callee` is the region's `FuncRef`, `args` its live-in `LocalGet`s.
@@ -192,6 +195,8 @@ pub enum Expr {
         /// Diagnostic source coordinates (SWC 1-based, end exclusive); ignored by stable hashing.
         byte_offset: u32,
         byte_end: u32,
+        /// As `Call::callee_text`.
+        callee_text: Option<Box<str>>,
     },
 
     /// `super(...)` with spread arguments (`super(...arguments)` — the tsc

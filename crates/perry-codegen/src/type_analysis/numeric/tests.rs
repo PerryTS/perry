@@ -726,6 +726,7 @@ fn char_code_at(recv: Expr, index: Expr) -> Expr {
         args: vec![index],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

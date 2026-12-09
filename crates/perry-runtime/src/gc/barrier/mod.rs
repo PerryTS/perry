@@ -927,10 +927,6 @@ pub(super) fn bump_write_barrier_trace_counter(counter: BarrierTraceCounter) {
             }
             BarrierTraceCounter::NewInserts => counters.new_inserts += 1,
             BarrierTraceCounter::DirtyPageMarkAttempts => counters.dirty_page_mark_attempts += 1,
-            BarrierTraceCounter::DirtyPageCacheHits => {
-                counters.dirty_page_mark_attempts += 1;
-                counters.dirty_page_cache_hits += 1;
-            }
             BarrierTraceCounter::NewDirtyPages => counters.new_dirty_pages += 1,
             BarrierTraceCounter::ConservativeParentSpanMarks => {
                 counters.conservative_parent_span_marks += 1;

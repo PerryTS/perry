@@ -182,6 +182,7 @@ fn a_factory_parameter_name_cannot_supply_allocation_provenance() {
         args: vec![Expr::Object(vec![])],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     });
     assert!(
         !ir.contains("anyeq.nonobject"),

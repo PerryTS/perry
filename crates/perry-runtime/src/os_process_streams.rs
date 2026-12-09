@@ -1333,11 +1333,16 @@ fn register_generic_stdin_keypress_listener(event: f64, callback: f64, once: boo
 /// `process.stdin.on(event, cb)` — registers a persistent `data`/`readable`
 /// listener and starts the reader. Returns `this` so callers can chain.
 extern "C" fn process_stdin_on(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     event: f64,
     callback: f64,
 ) -> f64 {
+    // Once readline owns the listener registry, the lists below are no longer
+    // drained, so `on` registers there like `addListener` (#15621).
+    if stdin_ops_provider().is_some() && stdin_event_name(event).as_deref() != Some("keypress") {
+        return process_stdin_add_listener(closure, this, event, callback);
+    }
     // `data` vs `readable` is selected inside the helper by event name; both
     // persistent registries are passed and the helper picks per event.
     let cb = stdin_callback_ptr(callback);
@@ -1536,6 +1541,10 @@ mod empty_checkpoint_tests {
 #[cfg(test)]
 #[path = "os_process_streams/reader_lifecycle_tests.rs"]
 mod reader_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "os_process_streams/stdin_on_provider_tests.rs"]
+mod stdin_on_provider_tests;
 
 fn pump_stdin_data_chunks() {
     let has_bytes = STDIN_BUFFER.lock().map(|b| !b.is_empty()).unwrap_or(false);
@@ -1785,6 +1794,58 @@ pub extern "C" fn js_process_stdin() -> f64 {
         let obj = *slot.borrow() as *mut crate::object::ObjectHeader;
         f64::from_bits(JSValue::pointer(obj as *const u8).bits())
     })
+}
+
+/// Write `text()` through a user-replaced `process.stdout.write`, as Node's
+/// global console does (#15622), and return true; return false, without
+/// building the text, while `write` is not replaced so the caller prints to
+/// fd 1.
+///
+/// `write` counts as replaced when the own property of `process.stdout` is
+/// present and is not the native stub, callable or not: Node's console calls
+/// it and swallows the `TypeError` a non-callable raises. It is called once
+/// with `this` = `process.stdout`. Like Node's console (`kWriteToConsole`),
+/// an exception from `write` is swallowed except a stack overflow, which is
+/// rethrown: a `write` that calls `console.log` unconditionally recurses until
+/// it overflows and that error reaches the caller.
+#[cfg(not(feature = "ohos-napi"))]
+pub(crate) fn write_through_stdout_override(text: impl FnOnce() -> String) -> bool {
+    let obj = STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow());
+    if obj == 0 {
+        return false;
+    }
+    let stdout = f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits());
+    let write = crate::object::js_object_get_own_field_or_undef(stdout, b"write".as_ptr(), 5);
+    if crate::value::JSValue::from_bits(write.to_bits()).is_undefined() {
+        return false;
+    }
+    let ptr = callable_closure_ptr(write);
+    let stub = process_stdout_write_stub as *const u8;
+    if ptr != 0 && unsafe { (*(ptr as *const crate::closure::ClosureHeader)).code() } == stub {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let write = scope.root_nanbox_f64(write);
+    let text = text();
+    let chunk = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    let chunk = scope.root_nanbox_f64(f64::from_bits(
+        crate::value::JSValue::string_ptr(chunk).bits(),
+    ));
+    // The generic value call: closures, bound functions and proxies run,
+    // anything else throws the `TypeError` Node's console swallows.
+    let called = crate::exception::catch_thrown(|| unsafe {
+        crate::closure::call_value(
+            write.get_nanbox_f64(),
+            crate::closure::JsThis::from_f64(js_process_stdout()),
+            &[chunk.get_nanbox_f64()],
+        )
+    });
+    if let Err(caught) = called
+        && crate::stack_guard::is_stack_overflow_error(caught.value())
+    {
+        crate::exception::rethrow_caught(caught);
+    }
+    true
 }
 
 /// process.stdout -> stream object whose `.write(s)` writes `s` to fd 1.

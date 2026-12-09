@@ -79,6 +79,7 @@ fn pretenure_literal_seed(expr: &mut Expr) {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             };
         }
         // Computed keys, accessors and spreads use a source-ordered builder.

@@ -952,6 +952,7 @@ mod tests {
                 args: vec![capturing_closure(7, 1, 2)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )];

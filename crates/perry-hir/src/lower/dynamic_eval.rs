@@ -312,6 +312,7 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         ],
         type_args: Vec::new(),
         byte_offset: crate::lower::call_token(call),
+        callee_text: None,
     };
     // Extra eval arguments are evaluated, though only the first is source.
     // ScopedTemp keeps the first argument live while the extras run.
@@ -331,6 +332,7 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         callee,
         type_args,
         byte_offset,
+        callee_text,
         ..
     } = result
     else {
@@ -344,6 +346,7 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         args: eval_args,
         type_args,
         byte_offset,
+        callee_text,
     });
     Ok(Expr::ScopedTemp {
         id,

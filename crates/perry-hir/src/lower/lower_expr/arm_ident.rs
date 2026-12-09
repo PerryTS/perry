@@ -34,6 +34,7 @@ pub(crate) fn class_binding_read(
         args: vec![Expr::ClassRef(class_name)],
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -71,24 +72,28 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
             }
         }
     }
-    // A named import from a node-core module that is not a value export of that
-    // module was deferred (neither bound nor rejected) at import lowering — see
-    // `LoweringContext::deferred_unknown_native_imports`. Type annotations are
-    // erased before expression lowering, so reaching this arm means the local is
-    // genuinely used as a VALUE (`import { nope } from "crypto"; nope()`), not a
-    // TS type in a mixed import (`import { createCipheriv, BinaryLike }`). Raise
-    // the original diagnostic now, at the real point of use. A same-named local
-    // that shadows the specifier resolves normally and is untouched.
+    // A named native import recorded in `deferred_unknown_native_imports` is
+    // diagnosed here: type annotations are erased before expression lowering,
+    // so reaching this arm means a VALUE use. A same-named local that shadows
+    // the specifier resolves normally and is untouched.
     if ctx.lookup_local(&name).is_none() {
-        if let Some((imported, raw_source, span)) =
-            ctx.deferred_unknown_native_imports.get(&name).cloned()
-        {
-            crate::lower_bail!(
+        match ctx.deferred_unknown_native_imports.get(&name).cloned() {
+            Some(crate::lower::DeferredNamedImport::MissingExport {
+                imported,
+                raw_source,
+                span,
+            }) => crate::lower_bail!(
                 span,
                 "The requested module '{}' does not provide an export named '{}'",
                 raw_source,
                 imported
-            );
+            ),
+            Some(crate::lower::DeferredNamedImport::Unimplemented { module, imported }) => {
+                return crate::lower::unimpl_hints::gate_unimplemented_member(
+                    ctx, &module, &imported, ident.span,
+                );
+            }
+            None => {}
         }
     }
     let with_envs = ctx.active_with_envs_for_ident(&name);
@@ -187,6 +192,7 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
                 args: vec![Expr::LocalGet(id), Expr::String(n.clone())],
                 type_args: vec![],
                 byte_offset: ident.span.lo.0,
+                callee_text: None,
             });
         }
         Ok(Expr::LocalGet(id))
@@ -330,6 +336,7 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
             args: vec![Expr::String(ctx.baked_source_path().replace('\\', "/"))],
             type_args: Vec::new(),
             byte_offset: ident.span.lo.0,
+            callee_text: None,
         })
     } else {
         // GlobalGet(0) is a sentinel: codegen routes by name from the

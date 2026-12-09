@@ -106,6 +106,7 @@ pub(crate) fn publish_patched_intrinsic(family: usize) {
 /// The host realm the slots named has ended: every intrinsic slot names the
 /// pristine stand-in again (as before the realm was sealed) and the global
 /// binding slots are cleared. The next realm publishes its own.
+#[cfg(feature = "native-host-objects")]
 pub(crate) fn forget_realm_slots() {
     for family in 0..crate::codegen_abi::INTRINSIC_FAMILIES {
         PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family]

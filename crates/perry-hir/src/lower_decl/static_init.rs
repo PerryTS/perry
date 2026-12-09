@@ -17,6 +17,7 @@ fn to_property_key(key: Expr, byte_offset: u32) -> Expr {
         args: vec![key],
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     }
 }
 

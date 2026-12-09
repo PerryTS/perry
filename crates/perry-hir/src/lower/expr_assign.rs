@@ -82,6 +82,7 @@ pub(crate) fn throw_type_error_const_assignment(name: &str, byte_offset: u32) ->
         args: vec![Expr::String(name.to_string())],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -96,6 +97,7 @@ fn throw_restricted_function_property_assignment(byte_offset: u32) -> Expr {
         args: vec![],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -110,6 +112,7 @@ fn throw_reference_error_unresolvable_assignment(name: &str, byte_offset: u32) -
         args: vec![Expr::String(name.to_string())],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -664,6 +667,7 @@ pub(crate) fn lower_ident_assignment(
             args: vec![Expr::ClassRef(class_name), *value],
             type_args: Vec::new(),
             byte_offset: byte_offset,
+            callee_text: None,
         })
     } else if ctx.lookup_func(&name).is_some() {
         // v0.5.757: don't shadow a class/function binding with an
@@ -856,6 +860,7 @@ fn lower_assignment_target(
                                 args: vec![*value],
                                 type_args: vec![],
                                 byte_offset,
+                                callee_text: None,
                             });
                         }
                     }
@@ -954,10 +959,12 @@ fn lower_assignment_target(
                 if url_setter {
                     let is_url_recv = match member.obj.as_ref() {
                         // NH-NEW-BRAND: a host construction is no Perry URL.
-                        ast::Expr::New(new_expr) => matches!(
-                            new_expr.callee.as_ref(),
-                            ast::Expr::Ident(ident) if ident.sym.as_ref() == "URL"
-                        ) && !super::native_host_constructs(ctx, &new_expr.callee),
+                        ast::Expr::New(new_expr) => {
+                            matches!(
+                                new_expr.callee.as_ref(),
+                                ast::Expr::Ident(ident) if ident.sym.as_ref() == "URL"
+                            ) && !super::native_host_constructs(ctx, &new_expr.callee)
+                        }
                         ast::Expr::Ident(ident) => ctx
                             .lookup_local_type(ident.sym.as_ref())
                             .map(|ty| matches!(ty, Type::Named(n) if n == "URL"))
@@ -1263,6 +1270,7 @@ fn array_assignment_iife(
         type_args: Vec::new(),
         byte_offset: pat.span().lo.0,
         byte_end: 0,
+        callee_text: None,
     })
 }
 

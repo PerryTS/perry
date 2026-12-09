@@ -80,7 +80,7 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
             type_args,
             byte_offset,
             byte_end,
-            ..
+            callee_text,
         } => Expr::Call {
             byte_end: *byte_end,
             callee: Box::new(substitute_expr(callee, substitutions)),
@@ -93,6 +93,7 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
                 .map(|t| substitute_type(t, substitutions))
                 .collect(),
             byte_offset: *byte_offset,
+            callee_text: callee_text.clone(),
         },
         Expr::PodLayoutSizeOf { ty } => Expr::PodLayoutSizeOf {
             ty: substitute_type(ty, substitutions),
@@ -180,11 +181,11 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
         Expr::PropertyGet {
             object,
             property,
+            byte_offset,
             byte_end,
-            ..
         } => Expr::PropertyGet {
             byte_end: *byte_end,
-            byte_offset: 0,
+            byte_offset: *byte_offset,
             object: Box::new(substitute_expr(object, substitutions)),
             property: property.clone(),
         },

@@ -76,6 +76,7 @@ fn read_ir_shape(class: &str, dedicated: bool, global: bool, key: Expr, addition
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     Stmt::Return(Some(read), 0),
                 ],

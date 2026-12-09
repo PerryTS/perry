@@ -153,7 +153,7 @@ enum K {
     /// An array index (a canonical numeric String below 2^32 - 1).
     Index,
     /// A String that is no array index.
-    Name(Atom),
+    Name,
     /// Unknown: an index or any String (a computed key, the element key, a
     /// Number's digits, which may spell `1.5`).
     Unknown,
@@ -176,7 +176,7 @@ fn kind(m: &Model, key: Key) -> Option<K> {
             if s.starts_with("@@") {
                 return None;
             }
-            Some(if array_index(s) { K::Index } else { K::Name(a) })
+            Some(if array_index(s) { K::Index } else { K::Name })
         }
     }
 }
@@ -230,7 +230,7 @@ fn load_kind(m: &mut Model, t: Tok, k: K, key: Key, dst: NodeId) {
             (None, Some(n)) => named_load(m, &p, n, t, key, dst),
             (None, None) => {}
         },
-        K::Name(_) => {
+        K::Name => {
             if let Some(n) = p.named {
                 named_load(m, &p, n, t, key, dst);
             }
@@ -333,7 +333,7 @@ pub(crate) fn store(m: &mut Model, t: Tok, key: Key, src: NodeId) -> bool {
             (Some(_), None, None) => {}
             (None, _, _) => return false,
         },
-        K::Name(_) => match named_set {
+        K::Name => match named_set {
             Some(s) => setter(m, s, "<named>", t, src),
             None => return false,
         },
@@ -368,7 +368,7 @@ pub(crate) fn delete(m: &mut Model, t: Tok, key: Option<Atom>) {
         None => Some(K::Unknown),
     };
     let name = match k {
-        Some(K::Name(_) | K::Unknown) => true,
+        Some(K::Name | K::Unknown) => true,
         // §3.9.5 step 1: an index of an object that supports indexed
         // properties is never a name.
         Some(K::Index) => p.indexed.is_none(),
@@ -399,7 +399,7 @@ pub(crate) fn verdict_blocked(m: &Model, t: Tok, a: Atom, store: bool) -> bool {
     let Some(p) = props(m, t) else { return false };
     match kind(m, Key::Named(a)) {
         Some(K::Index | K::Unknown) => true,
-        Some(K::Name(_)) => p
+        Some(K::Name) => p
             .named
             .is_some_and(|n| n.override_builtins || (store && n.props.set.is_some())),
         None => false,

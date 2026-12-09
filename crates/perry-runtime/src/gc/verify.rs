@@ -441,7 +441,7 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
         if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
             return;
         }
-        visit_gc_rewrite_slots::<false>(header, |slot| unsafe {
+        visit_gc_rewrite_slots::<false>(header, |slot| {
             let at = slot.slot as usize;
             if super::barrier::slot_takes_remembered_bit(header, at) {
                 slots.insert(at, hp as usize);
