@@ -1384,7 +1384,7 @@ fn on_eof(id: &RootedSocket) {
 /// for the queue to drain: answering it now would abort a request whose
 /// handler has not run yet and shut the write side before the response.
 fn defer_eof(id: &RootedSocket) -> bool {
-    let Some(server_handle) = with_conn(id, |c| c.server_handle) else {
+    let Some(server_handle) = with_conn(id, |c| c.server).map(ServerOwner::address) else {
         return false;
     };
     let queued = crate::server::server::with_base_server_mut(server_handle, |s| {
