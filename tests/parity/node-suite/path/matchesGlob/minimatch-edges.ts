@@ -2,12 +2,12 @@
 // nested extglobs and their leading-dot and non-empty arms, a negative extglob nested
 // in another or followed by more pattern, empty extglobs and empty arms, a group left
 // open around a closed one, a negative extglob whose last arm ends empty, a star run
-// before an extglob, unclosed
-// classes and astral class members, unfinished and nested negative extglobs at a
-// leading dot, globstar sections, NUL text around braces, extreme brace ranges and
-// the brace length limit, `//?/C:` drive roots and duplicate folded alternatives, one
-// UTF-16 unit per `?`, lone surrogates, an infinite range, and the errors for an
-// over-long pattern, a regular expression too large and braces nested too deep.
+// before an extglob, unclosed classes and astral class members, unfinished and nested
+// negative extglobs at a leading dot, globstar sections, NUL text around braces,
+// extreme brace ranges and the brace length limit, `//?/C:` drive roots and duplicate
+// folded alternatives, one UTF-16 unit per `?`, lone surrogates, an infinite range, and
+// the errors for an over-long pattern, a regular expression too large and braces nested
+// too deep.
 import * as path from "node:path";
 
 for (const [subject, pattern] of [
@@ -48,9 +48,13 @@ for (const [subject, pattern] of [
   ["", "@(a|)"],
   ["x(@(a)", "?(@(a)"],
   ["?(@()", "?(@()"],
+  ["+(@(a|b)", "+(@(a|b)"],
   ["q.x", "!(a)@(?x)"],
+  ["a", "!(a)@()"],
   ["b", "!(a)@()"],
   ["", "!(a)@()"],
+  [")", "!()@()"],
+  ["bc", "!(a)@()c"],
   ["1000000000000000100", "{1000000000000000128..1000000000000000128}"],
   [".x", "@(@(*)|z)"],
   ["x", "@(@(*)|z)"],
@@ -79,6 +83,7 @@ console.log("brace UTF-16 limit", path.posix.matchesGlob(wide + "100", wide + "{
 try { path.posix.matchesGlob("a", "x".repeat(65537)); } catch (e: any) { console.log("long:", e.name, e.message); }
 try { path.posix.matchesGlob("bbb", "!(a)".repeat(16)); } catch (e: any) { console.log("large:", e.name); }
 console.log("nested adopted extglobs", ["@(", "+(", "*("].map((k) => path.posix.matchesGlob("a", k.repeat(200) + "a" + ")".repeat(200))));
+console.log("adopted extglobs at 127 and 128", [127, 128].map((n) => path.posix.matchesGlob("a", "@(".repeat(n) + "a" + ")".repeat(n))));
 const nines = "9".repeat(310);
 console.log("infinite range", path.posix.matchesGlob("Infinity", `{${nines}..${nines}}`));
 // Node overflows its stack and Perry stops at its depth bound; both throw.

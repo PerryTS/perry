@@ -695,13 +695,13 @@ fn preprocess(mut patterns: Vec<Vec<String>>, win32: bool) -> Vec<Vec<String>> {
         .into_iter()
         .map(|p| p.into_iter().map(&mut number).collect())
         .collect();
+    let mut merged = Vec::new();
     for i in 0..rows.len() {
         for j in i + 1..rows.len() {
-            if parts_match(&rows[i], &rows[j], &texts, None) {
-                let mut merged = Vec::new();
-                parts_match(&rows[i], &rows[j], &texts, Some(&mut merged));
+            merged.clear();
+            if parts_match(&rows[i], &rows[j], &texts, &mut merged) {
                 rows[i].clear();
-                rows[j] = merged;
+                rows[j] = std::mem::take(&mut merged);
                 break;
             }
         }
@@ -724,12 +724,13 @@ enum Segment {
 
 /// minimatch's partsMatch with empty-globstar matching: whether one pattern matches
 /// everything `a` and `b` do, when they differ only by `*` against a name or by a `**`
-/// that may match nothing. That pattern goes to `merged`.
+/// that may match nothing. That pattern is pushed to `merged`, which holds a partial
+/// pattern when they do not.
 fn parts_match(
     a: &[usize],
     b: &[usize],
     texts: &[(String, Segment)],
-    mut merged: Option<&mut Vec<usize>>,
+    merged: &mut Vec<usize>,
 ) -> bool {
     if a.len() != b.len() {
         return false;
@@ -765,9 +766,7 @@ fn parts_match(
                 _ => return false,
             }
         };
-        if let Some(merged) = merged.as_deref_mut() {
-            merged.push(keep);
-        }
+        merged.push(keep);
     }
     true
 }

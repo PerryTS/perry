@@ -67,7 +67,7 @@ struct Open {
     depth: usize,
 }
 
-/// minimatch's adoptionMap, adoptionWithSpaceMap and adoptionAnyMap.
+/// minimatch's adoptionMap: an `outer` extglob takes an `inner` one's arms as its own.
 fn adopts(outer: char, inner: char) -> bool {
     match outer {
         '!' | '@' => inner == '@',
@@ -78,6 +78,7 @@ fn adopts(outer: char, inner: char) -> bool {
     }
 }
 
+/// minimatch's adoptionWithSpaceMap: as `adopts`, adding an empty arm.
 fn adopts_with_space(outer: char, inner: char) -> bool {
     match outer {
         '!' | '@' => inner == '?',
@@ -86,6 +87,7 @@ fn adopts_with_space(outer: char, inner: char) -> bool {
     }
 }
 
+/// minimatch's adoptionAnyMap.
 fn adopts_any(outer: char, inner: char) -> bool {
     adopts(outer, inner) || adopts_with_space(outer, inner)
 }
@@ -250,6 +252,7 @@ impl Ast {
                     self.flatten(child);
                 }
             }
+            return;
         }
         for _ in 0..10 {
             let mut done = true;
@@ -277,7 +280,8 @@ impl Ast {
                         {
                             done = false;
                             self.nodes[node].list = self.nodes[gc].list;
-                            self.reparent(node);
+                            let parts = self.parts(node).to_vec();
+                            self.set_parent(&parts, node);
                             self.nodes[node].kind = Some(kind);
                             self.nodes[node].empty = false;
                         }
@@ -293,19 +297,15 @@ impl Ast {
 
     fn adopt(&mut self, node: usize, i: usize, gc: usize) {
         let parts = self.parts(gc).to_vec();
-        for part in &parts {
-            if let Part::Node(p) = part {
-                self.nodes[*p].parent = Some(node);
-            }
-        }
+        self.set_parent(&parts, node);
         let list = self.nodes[node].list;
         self.lists[list].splice(i..=i, parts);
     }
 
-    fn reparent(&mut self, node: usize) {
-        for part in self.parts(node).to_vec() {
+    fn set_parent(&mut self, parts: &[Part], parent: usize) {
+        for part in parts {
             if let Part::Node(p) = part {
-                self.nodes[p].parent = Some(node);
+                self.nodes[*p].parent = Some(parent);
             }
         }
     }

@@ -228,8 +228,12 @@ fn matches_glob_answers_like_minimatch() {
         (false, "x(@(a)", "?(@(a)", true),
         (false, "xa", "?(@(a)", false),
         (false, "?(@()", "?(@()", true),
+        (false, "+(@(a|b)", "+(@(a|b)", true),
+        (false, "a", "!(a)@()", false),
         (false, "b", "!(a)@()", false),
         (false, "", "!(a)@()", false),
+        (false, ")", "!()@()", false),
+        (false, "bc", "!(a)@()c", true),
         (false, "q.x", "!(a)@(?x)", false),
         (false, "\u{1F600}", "[\u{1F600}-x]", false),
     ] {
@@ -265,14 +269,20 @@ fn matches_glob_answers_like_minimatch() {
         1
     );
     // Extglobs that adopt their whole arm flatten into one group, however deep.
-    for kind in ["@(", "+(", "*("] {
-        let deep = format!("{}a{}", kind.repeat(200), ")".repeat(200));
+    for (kind, depth) in [("@(", 127), ("@(", 128), ("@(", 999), ("+(", 999), ("*(", 999)] {
+        let deep = format!("{}a{}", kind.repeat(depth), ")".repeat(depth));
         assert_eq!(
             js_path_posix_matches_glob(string_to_js("a"), string_to_js(&deep)),
             1,
-            "{kind} x200"
+            "{kind} x{depth}"
         );
     }
+    // A chain that never flattens keeps one group per level, up to `MAX_NESTING`.
+    let chain = format!("{}a{}", "@(a|x".repeat(999), ")".repeat(999));
+    assert_eq!(
+        js_path_posix_matches_glob(string_to_js("xxa"), string_to_js(&chain)),
+        1
+    );
     // A range past f64's maximum expands to `Infinity`, as JavaScript prints it.
     let nines = "9".repeat(310);
     assert_eq!(
