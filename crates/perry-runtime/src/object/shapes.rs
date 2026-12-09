@@ -6451,6 +6451,63 @@ pub(crate) fn prune_uncarried_shape_descriptors_after_full_trace() {
     }
 }
 
+/// The shape records whose identity names its prototype through a word
+/// (`shapes_prototype::proto_id_carries_word`): the records the dead-prototype
+/// retirement governs (the realm-drop fixture's O1 rows).
+#[cfg(test)]
+pub(crate) fn shape_records_with_identity_word() -> usize {
+    let mut count = 0;
+    crate::state::state()
+        .shapes
+        .slab()
+        .for_each_handle(|_, record| count += usize::from(unsafe { (*record).proto_cell } != 0));
+    count
+}
+
+/// Retire every shape record whose identity's prototype died in this trace.
+///
+/// `dead_cells` are the identity cells [`prune_dead_shape_prototypes`] just
+/// cleared. Prototype death proves no carrier: a receiver carrying a record
+/// traces its identity's word, so a live carrier would have kept the
+/// prototype alive. The whole family and transition tree below such a record
+/// names the same identity, so it retires in the same walk. A cache that
+/// still names one of these ids resolves it per use, and a retired id reads
+/// absent (`ShapeSlab::remove`). The removal is the ordinary retire path:
+/// membership, probe and row cleared, both reverse indices dropped, extras
+/// released, and the Region page discarded with its last record.
+///
+/// Two kinds stay. A static row is an image or intrinsic layout that
+/// generated code names as an immediate. A CLASS identity's word is
+/// republished when the class builds its holder again, and an external
+/// carrier (a module global) may stamp its id after that. Every other
+/// identity names one prototype for its lifetime, so an external carrier of
+/// a dead one can never stamp a receiver again.
+pub(super) fn retire_shapes_of_dead_prototypes(mut dead_cells: Vec<u64>) {
+    if dead_cells.is_empty() {
+        return;
+    }
+    dead_cells.sort_unstable();
+    let table = &crate::state::state().shapes;
+    let mut inner = table.inner.borrow_mut();
+    let mut stale = Vec::new();
+    let slab = table.slab();
+    slab.for_each_handle(|id, record| {
+        // SAFETY: live slab record, read immediately under agent ownership.
+        let record = unsafe { &*record };
+        if record.proto_cell != 0
+            && dead_cells.binary_search(&record.proto_cell).is_ok()
+            && !slab.row_is_static(id)
+            && !(record.has(RECORD_FLAG_EXTERNAL_CARRIER)
+                && record.proto_id & (3 << PROTO_ID_TAG_SHIFT) == PROTO_ID_CLASS)
+        {
+            stale.push(id);
+        }
+    });
+    for id in stale {
+        remove_descriptor_and_reverse_indices(&mut inner, id);
+    }
+}
+
 /// Post-trace weak-table prune: drop slot indices and by-id descriptors whose
 /// keys array is dead. A live object has already traced its authoritative
 /// header edge and synchronized the descriptor named by its ShapeId, so a
