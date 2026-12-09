@@ -209,6 +209,8 @@ the CommonJS meaning: top-level `this` is the `module.exports` stand-in object
 {{#include ../../examples/language/supported_features.ts:console}}
 ```
 
+As in Node, the `console` methods that print to stdout write through `process.stdout.write` when a program replaces it: one call per line, with `this` set to `process.stdout`. An exception thrown by the replacement is swallowed, except a stack overflow.
+
 ## Garbage Collection
 
 Perry uses a tracing generational collector with automatic allocation-pressure and safepoint scheduling. You can also request collection explicitly:

@@ -507,6 +507,13 @@ impl ShapeRecord {
         self.has(RECORD_FLAG_CACHE_CARRIER | RECORD_FLAG_EXTERNAL_CARRIER)
     }
 
+    /// Survives the uncarried prune after a full trace: carried this trace,
+    /// a keyless birth owner, or armed by a cache or external owner.
+    #[inline]
+    pub(super) fn survives_full_trace(&self) -> bool {
+        self.has(RECORD_FLAG_CARRIED_SEEN | RECORD_FLAG_BIRTH_OWNER) || self.cache_carrier()
+    }
+
     /// The attribute summary byte (see [`RECORD_SUMMARY_SHIFT`]).
     #[inline]
     pub(super) fn summary(&self) -> u8 {

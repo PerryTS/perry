@@ -66,8 +66,8 @@ pub(crate) use call_effects::dynamic_code::{
     dynamic_function, function_ctor_runs_code, indirect_eval,
 };
 pub(crate) use call_effects::host_events::{
-    host_report_readers, is_worker_constructor, process_worker_event, worker_construct,
-    worker_filename, worker_host, worker_options, worker_slot_atom, worker_value_on, WorkerSite,
+    host_report_readers, is_worker_constructor, worker_construct, worker_filename, worker_host,
+    worker_options, worker_slot_atom, worker_value_on, WorkerSite,
 };
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
@@ -94,11 +94,10 @@ pub use constructors::{construct_named, new_builtin_ns};
 pub(crate) use constructors::{construct_realm, realm_global_constructor};
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
-    construct_layout, declared_construct, declared_initializer, declared_member,
-    declared_member_receiver, declared_proto_getter, declared_proto_method,
-    declared_receiver_method, declared_static, declared_static_receiver, declared_super_construct,
-    run_construct, run_function, run_initializer, run_member, run_native, run_receiver,
-    run_super_construct,
+    construct_layout, declared_initializer, declared_member, declared_member_receiver,
+    declared_proto_getter, declared_proto_method, declared_receiver_method, declared_static,
+    declared_static_receiver, declared_super_construct, run_construct, run_function,
+    run_initializer, run_member, run_native, run_receiver, run_super_construct,
 };
 pub(crate) use effects::{declares_open, getter_load, interpretable, setter_run};
 pub(crate) use effects::{host_construct_birth, run_host_construct};
@@ -144,9 +143,11 @@ pub(super) use namespace_calls::modules::declaration_answers_keys;
 pub(crate) use namespace_calls::modules::{
     import_by_spec, require_by_spec, solved_namespace_call, worker_global_call,
 };
+#[cfg(test)]
+pub(crate) use namespace_calls::statics::PROCESS_EVENTS_WITH_ARGS;
 use namespace_calls::statics::{ns_method, ns_method_inner};
 pub(crate) use namespace_calls::statics::{
-    process_emit, process_emitter_call, process_listener_registered, PROCESS_EVENTS_WITH_ARGS,
+    process_emit, process_emitter_call, process_listener_registered,
 };
 use namespace_lookup::{builtin_module_names, node_module, same_builtin, vm_member};
 pub(crate) use namespace_lookup::{

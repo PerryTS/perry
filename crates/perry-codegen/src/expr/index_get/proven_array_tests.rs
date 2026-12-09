@@ -711,3 +711,89 @@ fn a_kept_read_of_a_holey_array_keeps_its_capacity_bound() {
     let f = body(&present, "__at").join("\n");
     assert!(!f.contains("arep.inside"), "no bound\n{f}");
 }
+
+/// R-HEAL: a parameter grown by a callee, read in a loop (`plain`); the same
+/// reads through a boxed binding (`boxed`) and a captured one (`captured`).
+const HEAL_SRC: &str = "export function plain(a: number[]): number { let s = 0; for (let i = 0; i < a.length; i++) { s += a[i & 255]; } return s; }\n\
+                        export function boxed(a: number[]): number { const f = () => { a = [1]; }; f(); return a.length + a[1 & 255]; }\n\
+                        export function captured(a: number[]): number { const f = () => a.length + a[0 & 255]; return f(); }\n";
+
+fn heal_ir(rep: FactsArrRep) -> String {
+    let m = lower(HEAL_SRC);
+    let mut elision = ElisionFacts::default();
+    for f in &m.functions {
+        elision
+            .local_reps
+            .insert(f.params[0].id, FactsRep::Arr(rep));
+    }
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        program_facts: ProgramFactsView {
+            elision: Arc::new(elision),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(&m, opts).expect("fixture compiles")).expect("UTF-8 IR")
+}
+
+const HEAL_GROWABLE: FactsArrRep = FactsArrRep {
+    elem: FactsElemRep::F64,
+    floor: 0,
+    dense: false,
+    fixed: false,
+    im: false,
+    at_rest: false,
+};
+
+#[test]
+fn a_forwarded_parameter_heals_its_own_slot_on_the_cold_arm() {
+    let ir = heal_ir(HEAL_GROWABLE);
+    let f = body(&ir, "__plain").join("\n");
+    assert!(forwarding_test(&f), "forwarding test\n{f}");
+    // The length's cold arm resolves the stub and reads the live head.
+    assert!(f.contains("alen.healed"), "length heal\n{f}");
+    // The element's forwarded edge heals before its cold read.
+    assert!(f.contains("arep.heal"), "element heal\n{f}");
+    assert!(f.contains("call i64 @js_array_live_head("), "{f}");
+    // The slot takes the live head only while it still holds the stub.
+    assert!(
+        f.lines()
+            .any(|l| l.contains("select i1") && l.contains("double")),
+        "{f}"
+    );
+    // The generic length read stays for a head the resolver declines.
+    assert!(f.contains("@js_value_length_property_f64("), "{f}");
+}
+
+#[test]
+fn a_boxed_or_captured_binding_is_never_healed() {
+    let ir = heal_ir(HEAL_GROWABLE);
+    let plain = body(&ir, "__plain").join("\n");
+    let in_plain = plain.matches("call i64 @js_array_live_head(").count();
+    assert!(in_plain >= 2, "{plain}");
+    // Every other function (`boxed`, `captured` and their closures) reads
+    // through the generic arms and stores no head.
+    assert_eq!(
+        ir.matches("call i64 @js_array_live_head(").count(),
+        in_plain,
+        "{ir}"
+    );
+    for name in ["__boxed", "__captured"] {
+        let b = body(&ir, name).join("\n");
+        assert!(
+            !b.contains("alen.healed") && !b.contains("arep.heal"),
+            "{name}\n{b}"
+        );
+    }
+}
+
+#[test]
+fn an_unmoved_array_has_no_heal() {
+    let rep = FactsArrRep {
+        fixed: true,
+        ..HEAL_GROWABLE
+    };
+    let ir = heal_ir(rep);
+    assert!(!ir.contains("call i64 @js_array_live_head("), "{ir}");
+}

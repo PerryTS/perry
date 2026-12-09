@@ -346,6 +346,12 @@ impl ShapeSlab {
             .map(|p| unsafe { (*p).layout_word })
     }
 
+    /// Is `word` a row of the static prefix (an image or intrinsic layout
+    /// that generated code names as an immediate)?
+    pub(in super::super) fn row_is_static(&self, word: LayoutWord) -> bool {
+        word.row().0 < self.static_rows
+    }
+
     /// Clear the record under `id`, returning it if it was present.
     pub(in super::super) fn remove(&mut self, id: ShapeId) -> Option<ShapeRecord> {
         let (band, index) = locate(id.0);

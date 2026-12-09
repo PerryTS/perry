@@ -1,0 +1,1 @@
+- Runtime: a transition-cache entry no longer keeps its target shape alive once its predecessor shape is dead, so a dead document realm's null-prototype shape records and their Region pages are retired too (shape records and pages stay flat across document reloads).

@@ -153,6 +153,9 @@ pub struct HttpServer {
     /// response object word; `scan_base_server_roots` visits it, so a moving
     /// collection between arrival and dispatch rewrites it.
     pub(crate) pending: std::collections::VecDeque<HttpPendingRequest>,
+    /// A connection's EOF waits for `pending` to drain
+    /// (`turnloop_serve::settle_deferred_eofs`).
+    pub(crate) deferred_eofs: bool,
     /// Exchanges whose handler returned before finishing the response, until
     /// `res.end()` or transport teardown. Visited like `pending`.
     pub(crate) in_flight: Vec<in_flight::InFlightRequest>,
@@ -217,6 +220,7 @@ impl HttpServer {
             bun_development: false,
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
+            deferred_eofs: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
@@ -1291,6 +1295,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             process_pending(p);
             count += 1;
         }
+        crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
     let roots = perry_ffi::TransientRootScope::enter();
@@ -1332,6 +1337,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             crate::server::https_server::process_pending_https(p);
             count += 1;
         }
+        crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
     let mut h2_handles: Vec<i64> = Vec::new();
@@ -1358,6 +1364,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             count += 1;
             count += crate::server::http2_server::process_pending_h2_events();
         }
+        crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
     count += crate::server::http2_server::process_pending_h2_events();
 
@@ -1433,7 +1440,7 @@ pub(crate) fn try_recv_pending_nonblocking(server_handle: i64) -> Option<HttpPen
 
 /// A heap request's body reaches its stream once the `'request'` listeners
 /// have run, as node's parser pushes it after `parserOnIncoming` returns.
-fn deliver_heap_body(req: f64) {
+pub(crate) fn deliver_heap_body(req: f64) {
     let handle = object_handle(req);
     if crate::server::request_payload::is_request(handle) {
         crate::server::request_payload::deliver_body(handle);

@@ -767,11 +767,6 @@ pub(super) enum BarrierTraceCounter {
     RememberedSetInsertAttempts,
     NewInserts,
     DirtyPageMarkAttempts,
-    /// #7187 Phase B: a `mark_dirty_old_page` call the "already dirty" cache
-    /// answered without touching the modbuf or the arena page metadata. Bumps
-    /// `dirty_page_mark_attempts` as well, so that counter keeps meaning
-    /// "calls" and stays comparable with pre-Phase-B measurements.
-    DirtyPageCacheHits,
     NewDirtyPages,
     ConservativeParentSpanMarks,
     /// #7187: a barrier call whose child WAS a heap pointer but which exited

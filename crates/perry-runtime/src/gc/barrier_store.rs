@@ -273,7 +273,15 @@ macro_rules! validated_parent_hit_test {
                 || tag == crate::value::HANDLE_TAG
                 || !super::policy::gc_trace_known_off()
             {
-                become validated_parent_store_general(parent_user, slot_addr, child);
+                // `become` needs the target's tail-call support (not wasm32).
+                #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+                {
+                    become validated_parent_store_general(parent_user, slot_addr, child);
+                }
+                #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+                {
+                    return validated_parent_store_general(parent_user, slot_addr, child);
+                }
             }
             return;
         }
@@ -285,10 +293,24 @@ macro_rules! validated_parent_hit_test {
             || !barrier_remembering_armed()
             || super::leaf_escape::store_needs_probe(child_addr)
         {
-            become validated_parent_store_general(parent_user, slot_addr, child);
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+            {
+                become validated_parent_store_general(parent_user, slot_addr, child);
+            }
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            {
+                return validated_parent_store_general(parent_user, slot_addr, child);
+            }
         }
         let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) else {
-            become validated_parent_store_general(parent_user, slot_addr, child);
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+            {
+                become validated_parent_store_general(parent_user, slot_addr, child);
+            }
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            {
+                return validated_parent_store_general(parent_user, slot_addr, child);
+            }
         };
         if unsafe { bits.is_recorded(slot_addr as usize) } {
             return;

@@ -232,7 +232,7 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
         // Rebuild every restamping table's ownership before consulting the
         // complete receiver census. An evicted cache entry releases its id in
         // this same post-trace window.
-        crate::object::shape_carriers::recompute_after_full_trace();
+        crate::object::shape_carriers::recompute_after_full_trace(synchronous_full_trace);
         if synchronous_full_trace {
             crate::object::shapes::prune_uncarried_shape_descriptors_after_full_trace();
         }
@@ -469,7 +469,7 @@ pub(super) unsafe fn prune_dead_owner_side_tables_host_post_trace(
     query: super::external::LivenessQuery,
 ) {
     let dead = |addr: usize, kind: Option<u8>| host_owner_is_dead(context, query, addr, kind);
-    crate::object::shape_carriers::recompute_after_full_trace();
+    crate::object::shape_carriers::recompute_after_full_trace(true);
     crate::object::shapes::prune_uncarried_shape_descriptors_after_full_trace();
     crate::object::shapes::rotate_old_carrier_epoch_after_full_trace();
     crate::string::prune_property_atoms(&|addr| dead(addr, Some(GC_TYPE_STRING)));

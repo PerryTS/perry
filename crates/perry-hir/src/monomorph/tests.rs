@@ -1434,3 +1434,114 @@ fn specializations_do_not_reuse_other_modules_class_or_literal_ids() {
     assert_eq!(specializations, 4);
     assert_eq!(ids.len(), 8);
 }
+
+/// A monomorphized clone is a copy of its generic body, so every property
+/// read in it keeps the source offset of the read it copies. The facts are
+/// keyed by that offset and join all copies of a site: a zeroed offset made
+/// every clone site unprovable, so `JSON.parse` in `readJson$Config` kept the
+/// generic `globalThis.JSON.parse(..)` arm and completed the whole realm.
+#[test]
+fn a_specialized_body_keeps_its_property_read_offsets() {
+    // function g<T>(s: string, fb: T): T { return globalThis.JSON.parse(s) }
+    let json_read = Expr::PropertyGet {
+        byte_end: 48,
+        byte_offset: 44,
+        object: Box::new(Expr::GlobalThisExpr),
+        property: "JSON".to_string(),
+    };
+    let parse_read = Expr::PropertyGet {
+        byte_end: 54,
+        byte_offset: 49,
+        object: Box::new(json_read),
+        property: "parse".to_string(),
+    };
+    let param = |id: u32, name: &str, ty: Type| Param {
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty,
+        default: None,
+        decorators: Vec::new(),
+        is_rest: false,
+        arguments_object: None,
+    };
+    let generic = Function {
+        byte_offset: 0,
+        id: 1,
+        name: "g".to_string(),
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+            default: None,
+        }],
+        params: vec![
+            param(0, "s", Type::String),
+            param(1, "fb", Type::TypeVar("T".to_string())),
+        ],
+        return_type: Type::TypeVar("T".to_string()),
+        body: vec![Stmt::Return(
+            Some(Expr::Call {
+                byte_end: 57,
+                callee: Box::new(parse_read),
+                args: vec![Expr::LocalGet(0)],
+                type_args: vec![],
+                byte_offset: 44,
+                callee_text: None,
+            }),
+            37,
+        )],
+        is_async: false,
+        is_generator: false,
+        is_strict: false,
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+        is_exported: false,
+        captures: vec![],
+        decorators: vec![],
+    };
+
+    let mut module = Module::new("test");
+    module.functions.push(generic);
+    module.init.push(Stmt::Expr(Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::FuncRef(1)),
+        args: vec![Expr::String("{}".to_string()), Expr::Object(vec![])],
+        type_args: vec![Type::Named("Config".to_string())],
+        byte_offset: 0,
+        callee_text: None,
+    }));
+
+    monomorphize_module(&mut module);
+
+    let clone = module
+        .functions
+        .iter()
+        .find(|f| f.id != 1 && f.name.starts_with("g$"))
+        .expect("`g<Config>(..)` must produce a specialization");
+    let Stmt::Return(Some(Expr::Call { callee, .. }), _) = &clone.body[0] else {
+        panic!(
+            "the clone keeps the return of the call: {:?}",
+            clone.body[0]
+        );
+    };
+    let Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        byte_end,
+    } = callee.as_ref()
+    else {
+        panic!("the callee stays a property read: {callee:?}");
+    };
+    assert_eq!(property, "parse");
+    assert_eq!(
+        (*byte_offset, *byte_end),
+        (49, 54),
+        "the copied `.parse` read keeps the source offset of the original"
+    );
+    let Expr::PropertyGet { byte_offset, .. } = object.as_ref() else {
+        panic!("the receiver stays `globalThis.JSON`: {object:?}");
+    };
+    assert_eq!(*byte_offset, 44, "the copied `.JSON` read keeps its offset");
+}

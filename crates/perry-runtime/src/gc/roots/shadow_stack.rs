@@ -41,17 +41,6 @@ impl ShadowStackState {
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 
-    /// The live entries as a mutable slice.
-    #[cfg(test)]
-    #[inline(always)]
-    pub(crate) fn slots_mut(&mut self) -> &mut [ShadowEntry] {
-        if self.ptr.is_null() {
-            return &mut [];
-        }
-        // SAFETY: as [`ShadowStackState::slots`].
-        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
-    }
-
     /// Drop every frame, keeping the buffer. Test/reset helper.
     #[cfg(test)]
     #[inline(always)]

@@ -904,7 +904,9 @@ mod tests {
     /// NH-NEW-BRAND: the host realm's ECMA-262 intrinsics are Perry's own.
     #[test]
     fn native_host_ecma_constructions_keep_their_types() {
-        let module = lowered("const s = new Set(); const a = new Uint8Array(first()); return s.size + a.length;");
+        let module = lowered(
+            "const s = new Set(); const a = new Uint8Array(first()); return s.size + a.length;",
+        );
         let text = go_body(&module);
         assert!(text.contains("Generic { base: \"Set\""), "{text}");
         assert!(text.contains("Named(\"Uint8Array\")"), "{text}");

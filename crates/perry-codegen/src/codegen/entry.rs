@@ -859,14 +859,22 @@ pub(super) fn compile_module_entry(
             // assignment — leaving a FakeAsyncLocalStorage that throws
             // Next error E504 on the first request.
             //
-            // Emitted ONLY for Next.js-shaped programs (the wall-54
-            // `.next/server/**` path-init list is non-empty). Node itself has
-            // NO `globalThis.AsyncLocalStorage` — Next's baseline assigns it
-            // at runtime — so seeding unconditionally diverges from node for
+            // Emitted ONLY for Next.js-shaped programs: a module of the
+            // program lies under `.next/server/**`. Node itself has NO
+            // `globalThis.AsyncLocalStorage` — Next's baseline assigns it at
+            // runtime — so seeding unconditionally diverges from node for
             // ordinary programs AND installs the async_hooks surface at every
             // program's entry (the native-ABI proof workload's write-barrier
-            // budget went 8 → 7921 on exactly that).
-            if !nextjs_path_inits.is_empty() {
+            // budget went 8 → 7921 on exactly that). The path-init list alone
+            // is not the test: it also holds every `perry.compilePackages`
+            // module, and the auto default compiles every installed package,
+            // so any program with an npm dependency would be seeded and build
+            // the whole realm at startup.
+            if cross_module
+                .nextjs_path_init_modules
+                .iter()
+                .any(|(path, _)| super::is_nextjs_runtime_module(std::path::Path::new(path)))
+            {
                 blk.call_void("js_globalthis_seed_async_local_storage", &[]);
             }
             // #8040: record the path->init addresses BEFORE the eager init
