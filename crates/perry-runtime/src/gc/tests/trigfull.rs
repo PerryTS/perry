@@ -1867,3 +1867,154 @@ fn sabotaged_no_quantum_leaves_the_full_to_the_limit_drain() {
     assert!(r.drains >= 1, "R* reaches the goal and the safepoint drains it: {r:?}");
     assert!(r.identity_after, "{r:?}");
 }
+
+// ---- R-READING-THROUGH-SWEEP: the forget at sweep start does not move R* ----
+
+#[derive(Debug)]
+struct ThroughSweep {
+    /// Listed hole bytes before the full opened, and the full's headroom.
+    listed: usize,
+    headroom: usize,
+    goal: usize,
+    /// `R*` on the last step before the sweep, and on the step it started.
+    before_sweep: usize,
+    at_sweep_start: usize,
+    forgotten_at_start: usize,
+    /// The largest `R*` from the sweep's start to its end.
+    max_in_sweep: usize,
+    /// `R*` once the full completed; the forgotten count then; whether the
+    /// old reading is the plain `in use - listed` one again.
+    at_end: usize,
+    forgotten_at_end: usize,
+    plain_at_end: bool,
+    completed_by_steps: bool,
+    limit_drains: u64,
+}
+
+/// A rooted chain of old objects, each followed by an unreachable 248-byte old
+/// cell; one synchronous full makes every cell a listed hole inside a live
+/// block. Then a full opened ahead with `H` = a quarter of those holes,
+/// sliced with no allocation through AtomicFinalize -> Sweep, a precise
+/// safepoint right after the sweep's start (where a reading past the goal
+/// drains `by=limit`), and slices to the end.
+fn reading_through_sweep(sabotaged: bool) -> ThroughSweep {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        let _polls = policy::MovingLoopPollsGuard::on();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let mut next = NUMBER;
+        for _ in 0..(CHAIN * 8) {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+            let _ = crate::arena::arena_alloc_gc_old(248, 8, GC_TYPE_STRING);
+        }
+        let root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(root as i64);
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+        policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        assert!(
+            policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::OldReclaim)),
+            "premise: the synchronous full ran"
+        );
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        let listed = old_free::old_free_bytes();
+        assert!(listed >= CHAIN * 8 * 200, "premise: the dead cells are listed holes: {listed}");
+
+        old_free::FORGOTTEN_UNCOUNTED_SABOTAGED.with(|s| s.set(sabotaged));
+        let headroom = listed / 4;
+        let drains = limit_drains();
+        assert!(policy::test_open_old_full_at_safepoint(headroom), "premise: opened ahead");
+        let (_, goal, _) = policy::test_open_full_goal().expect("premise: open");
+        let sweep = GcCyclePhase::Sweep.ffi_code();
+        let mut before_sweep = policy::test_mature_reading();
+        for _ in 0..1_000_000 {
+            // The sweep's walk state (and its forget) is built by the first
+            // sweep step, not by the step that enters the phase.
+            if !gc_budgeted_cycle_active()
+                || (budgeted_phase() == sweep && old_free::old_free_forgotten_bytes() != 0)
+            {
+                break;
+            }
+            before_sweep = policy::test_mature_reading();
+            budgeted_step();
+        }
+        assert_eq!(budgeted_phase(), sweep, "premise: sliced into the sweep");
+        assert!(old_free::old_free_forgotten_bytes() != 0, "premise: the sweep forgot the holes");
+        let at_sweep_start = policy::test_mature_reading();
+        let forgotten_at_start = old_free::old_free_forgotten_bytes();
+        let mut max_in_sweep = at_sweep_start;
+        policy::test_safepoint_moving_minor_with(None);
+        let mut completed_by_steps = gc_budgeted_cycle_active();
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            max_in_sweep = max_in_sweep.max(policy::test_mature_reading());
+            budgeted_step();
+        }
+        completed_by_steps &= !gc_budgeted_cycle_active();
+        let at_end = policy::test_mature_reading();
+        let forgotten_at_end = old_free::old_free_forgotten_bytes();
+        let plain_at_end = policy::old_gen_reclaimable_pressure_bytes()
+            == crate::arena::old_gen_in_use_bytes().saturating_sub(old_free::old_free_bytes());
+        old_free::FORGOTTEN_UNCOUNTED_SABOTAGED.with(|s| s.set(false));
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        ThroughSweep {
+            listed,
+            headroom,
+            goal,
+            before_sweep,
+            at_sweep_start,
+            forgotten_at_start,
+            max_in_sweep,
+            at_end,
+            forgotten_at_end,
+            plain_at_end,
+            completed_by_steps,
+            limit_drains: limit_drains() - drains,
+        }
+    })
+    .join()
+    .expect("reading-through-sweep fixture thread must not panic")
+}
+
+#[test]
+fn the_reading_holds_through_the_sweep_start_and_the_full_ends_without_a_drain() {
+    let r = reading_through_sweep(false);
+    eprintln!("reading_through_sweep: {r:?}");
+    assert!(r.forgotten_at_start >= r.listed, "premise: the sweep forgot the listed holes: {r:?}");
+    assert!(
+        r.at_sweep_start.abs_diff(r.before_sweep) <= crate::arena::BLOCK_SIZE,
+        "R* is continuous at the sweep's start (within one block): {r:?}"
+    );
+    assert!(r.max_in_sweep <= r.before_sweep, "nothing allocated: R* never rises in the sweep: {r:?}");
+    assert!(r.max_in_sweep < r.goal, "the sweep stays under the goal: {r:?}");
+    assert_eq!(r.limit_drains, 0, "no limit drain: {r:?}");
+    assert!(r.completed_by_steps, "the full ends in its own slices: {r:?}");
+    assert_eq!(r.forgotten_at_end, 0, "the rebuild listed every forgotten hole again: {r:?}");
+    assert!(r.plain_at_end, "at the end the reading is the plain in-use minus listed: {r:?}");
+    assert!(r.at_end <= r.before_sweep, "{r:?}");
+}
+
+#[test]
+fn sabotaged_forgotten_holes_counted_as_in_use_jump_past_the_goal_and_drain() {
+    let r = reading_through_sweep(true);
+    eprintln!("reading_through_sweep: {r:?}");
+    assert!(
+        r.at_sweep_start >= r.before_sweep + r.listed / 2,
+        "the forgotten holes read as in use: R* jumps at the sweep's start: {r:?}"
+    );
+    assert!(r.at_sweep_start > r.goal, "past the goal with nothing allocated: {r:?}");
+    assert_eq!(r.limit_drains, 1, "the next precise safepoint drains by=limit: {r:?}");
+    assert!(!r.completed_by_steps, "{r:?}");
+}

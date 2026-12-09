@@ -297,6 +297,13 @@ crate::perry_thread_local! {
     /// size. The holes themselves carry the rest of each chain.
     static OLD_FREE_MAP: RefCell<OldFreeHeads> = RefCell::new(OldFreeHeads::new());
     static OLD_FREE_BYTES: super::TriggerInput<usize> = const { super::TriggerInput::new(0) };
+    /// R-READING-THROUGH-SWEEP (TRIGFULL1): the bytes of the holes the sweep
+    /// in progress stopped listing at its start
+    /// ([`old_free_forget_until_rebuild`]) and has not listed again. They are
+    /// still free in the heap (dead headers, nothing live), only not handed
+    /// out, so the old reading subtracts them like listed holes. The rebuild
+    /// that lists them again zeroes this in the same call.
+    static OLD_FREE_FORGOTTEN_BYTES: super::TriggerInput<usize> = const { super::TriggerInput::new(0) };
     static OLD_FREE_NONEMPTY: Cell<bool> = const { Cell::new(false) };
     /// The copying minor's promotion extent `[cursor, end)`: one listed hole
     /// taken whole, which promotion bumps through (MINORPAUSE1 R3). Empty
@@ -473,9 +480,46 @@ fn old_free_sync_nonempty() {
     OLD_FREE_NONEMPTY.with(|c| c.set(nonempty));
 }
 
-/// Total bytes currently sitting in reusable old-gen holes.
+/// Total bytes currently sitting in reusable old-gen holes: the listed holes,
+/// the ones an allocation can take now.
 pub(crate) fn old_free_bytes() -> usize {
     OLD_FREE_BYTES.with(TriggerInput::get)
+}
+
+/// R-READING-THROUGH-SWEEP (TRIGFULL1): every old-gen hole byte that is free
+/// in the heap: the listed holes plus the ones a running sweep forgot until
+/// its rebuild. What old-gen holds that is not live; the old reading
+/// (`old_gen_reclaimable_pressure_bytes`) subtracts this, so the forget at
+/// sweep start does not move it. Allocation decisions read
+/// [`old_free_bytes`]: a forgotten hole cannot be handed out.
+pub(crate) fn old_free_heap_bytes() -> usize {
+    #[cfg(test)]
+    if FORGOTTEN_UNCOUNTED_SABOTAGED.with(Cell::get) {
+        return OLD_FREE_BYTES.with(TriggerInput::get);
+    }
+    OLD_FREE_BYTES
+        .with(TriggerInput::get)
+        .saturating_add(OLD_FREE_FORGOTTEN_BYTES.with(TriggerInput::get))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Twin of R-READING-THROUGH-SWEEP: the heap's free bytes are the listed
+    /// ones only (today's reading before the rule).
+    pub(crate) static FORGOTTEN_UNCOUNTED_SABOTAGED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The forgotten term of [`old_free_heap_bytes`].
+#[cfg(test)]
+pub(crate) fn old_free_forgotten_bytes() -> usize {
+    OLD_FREE_FORGOTTEN_BYTES.with(TriggerInput::get)
+}
+
+/// Hot-cache slot claimed by `OLD_FREE_FORGOTTEN_BYTES` (see
+/// [`old_free_bytes_slot_index`]).
+#[cfg(test)]
+pub(crate) fn old_free_forgotten_bytes_slot_index() -> u32 {
+    OLD_FREE_FORGOTTEN_BYTES.slot_index()
 }
 
 /// Hot-cache slot claimed by `OLD_FREE_BYTES`, which
@@ -578,8 +622,17 @@ pub(super) fn old_free_rebuild_from_old_blocks(parse: impl FnMut(usize) -> bool)
 /// lists every hole again once the walk is done, so this costs only the reuse
 /// during the walk. A sweep that never finishes leaves the list empty until the
 /// next one does; the bytes stay in the heap either way.
+///
+/// R-READING-THROUGH-SWEEP (TRIGFULL1): the listed bytes move to the forgotten
+/// count instead of vanishing, so the heap's free bytes stay counted while the
+/// walk runs. The count stays exact until the rebuild: nothing can take a
+/// forgotten hole (the list is empty) and no old block is reset or released
+/// before it (dead blocks go in the cleanup after the rebuild;
+/// `old_free_filter_range` asserts it).
 pub(super) fn old_free_forget_until_rebuild() {
+    let forgotten = old_free_heap_bytes();
     old_free_clear();
+    OLD_FREE_FORGOTTEN_BYTES.with(|c| c.set(forgotten));
 }
 
 /// Drop every listed hole. The holes stay invalidated in the heap, so the
@@ -590,6 +643,9 @@ fn old_free_clear() {
     PROMOTION_EXTENT.with(|c| c.set((0, 0)));
     OLD_FREE_MAP.with(|m| m.borrow_mut().clear());
     OLD_FREE_BYTES.with(|c| c.set(0));
+    // Every hole is listed again by the rebuild that called this, or moved
+    // to the forgotten count by the forget that called it.
+    OLD_FREE_FORGOTTEN_BYTES.with(|c| c.set(0));
     OLD_FREE_NONEMPTY.with(|c| c.set(false));
 }
 
@@ -690,6 +746,13 @@ pub(crate) fn old_free_filter_range(base: usize, size: usize) {
     if size == 0 {
         return;
     }
+    // R-READING-THROUGH-SWEEP: the forgotten count holds no per-block part,
+    // so no block may be recycled between a sweep's forget and its rebuild.
+    debug_assert_eq!(
+        OLD_FREE_FORGOTTEN_BYTES.with(TriggerInput::get),
+        0,
+        "an old block is recycled while a sweep has its holes forgotten"
+    );
     let end = base.saturating_add(size);
     let mut inside = |header: usize, _: usize| header >= base && header < end;
     promotion_extent_drop_where(&mut inside);
