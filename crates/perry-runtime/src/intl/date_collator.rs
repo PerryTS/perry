@@ -141,7 +141,12 @@ fn format_parts_with_dtf_obj(
     }
     let mut parts = fallback_parts_with_dtf_obj(obj, ms, temporal_kind);
     if let Some((literal, name)) = time_zone_name_suffix(obj, temporal_kind) {
-        parts.push(("literal", literal.to_string()));
+        // A pattern that ends in a literal (`00 Uhr`, `0時`) runs it into the
+        // zone's: one `literal= Uhr ` part, as ICU reports it.
+        match parts.last_mut() {
+            Some(("literal", text)) => text.push_str(literal),
+            _ => parts.push(("literal", literal.to_string())),
+        }
         parts.push(("timeZoneName", name));
     }
     parts

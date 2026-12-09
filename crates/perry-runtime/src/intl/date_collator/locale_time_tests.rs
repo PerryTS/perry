@@ -1,5 +1,6 @@
 //! Node oracle cases for `Intl.DateTimeFormat` component formats with time
-//! fields (#16301) and with an era (#16300), in every `intl-datetime` build.
+//! fields (#16301), with an era (#16300) and with `timeZoneName` (#16325),
+//! in every `intl-datetime` build.
 //! Each row is what Node 26.12.1 printed for
 //! `new Intl.DateTimeFormat(locale, options)` at `ms`: `format(ms)` and
 //! `formatToParts(ms)` as `type=value` pairs.
@@ -10,6 +11,8 @@
 //! Japanese fields; matching Node needs CLDR's `GyMd` patterns as data. And
 //! `fr-FR` `{hour: "numeric"}` alone prints `00` where Node prints `00 h`:
 //! ICU4X's compiled French hour pattern has no ` h` suffix.
+//! With `timeZoneName` and seconds, Node prints `0:00:00 UTC` in en-GB,
+//! de-DE and fr-FR; Perry keeps the zone-less pattern's `00:00:00 UTC`.
 
 use super::*;
 
@@ -227,4 +230,107 @@ fn era_follows_the_date() {
             "weekday=Thursday;literal=, ;month=1;literal=/;day=1;literal=/;year=1970;literal= ;era=AD;literal=, ;hour=12;literal=:;minute=00;literal= ;dayPeriod=AM",
         ),
     ]);
+}
+
+/// `timeZoneName` with locale time fields: the zone follows the locale's
+/// time, after a space, and runs into a trailing literal (`00 Uhr UTC`).
+#[test]
+fn time_zone_name_follows_the_locale_time() {
+    check(&[
+    ("en-US", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "12:00 AM UTC", "hour=12;literal=:;minute=00;literal= ;dayPeriod=AM;literal= ;timeZoneName=UTC"),
+    ("en-US", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "2:07 PM UTC", "hour=2;literal=:;minute=07;literal= ;dayPeriod=PM;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "00:00 UTC", "hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "14:07 UTC", "hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("ja-JP", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "0:00 UTC", "hour=0;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("ja-JP", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "14:07 UTC", "hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("fr-FR", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "00:00 UTC", "hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("fr-FR", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "14:07 UTC", "hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("en-GB", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "00:00 UTC", "hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("en-GB", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "14:07 UTC", "hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("en-US", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "1/1/1970, 12:00 AM UTC", "month=1;literal=/;day=1;literal=/;year=1970;literal=, ;hour=12;literal=:;minute=00;literal= ;dayPeriod=AM;literal= ;timeZoneName=UTC"),
+    ("en-US", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "1/5/2026, 2:07 PM UTC", "month=1;literal=/;day=5;literal=/;year=2026;literal=, ;hour=2;literal=:;minute=07;literal= ;dayPeriod=PM;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "1.1.1970, 00:00 UTC", "day=1;literal=.;month=1;literal=.;year=1970;literal=, ;hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "5.1.2026, 14:07 UTC", "day=5;literal=.;month=1;literal=.;year=2026;literal=, ;hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("ja-JP", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "1970/1/1 0:00 UTC", "year=1970;literal=/;month=1;literal=/;day=1;literal= ;hour=0;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("ja-JP", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "2026/1/5 14:07 UTC", "year=2026;literal=/;month=1;literal=/;day=5;literal= ;hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("fr-FR", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "01/01/1970 00:00 UTC", "day=01;literal=/;month=01;literal=/;year=1970;literal= ;hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("fr-FR", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "05/01/2026 14:07 UTC", "day=05;literal=/;month=01;literal=/;year=2026;literal= ;hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("en-GB", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "01/01/1970, 00:00 UTC", "day=01;literal=/;month=01;literal=/;year=1970;literal=, ;hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("en-GB", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "05/01/2026, 14:07 UTC", "day=05;literal=/;month=01;literal=/;year=2026;literal=, ;hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("en-US", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "1/1/1970 AD, 12:00 AM UTC", "month=1;literal=/;day=1;literal=/;year=1970;literal= ;era=AD;literal=, ;hour=12;literal=:;minute=00;literal= ;dayPeriod=AM;literal= ;timeZoneName=UTC"),
+    ("en-US", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "1/5/2026 AD, 2:07 PM UTC", "month=1;literal=/;day=5;literal=/;year=2026;literal= ;era=AD;literal=, ;hour=2;literal=:;minute=07;literal= ;dayPeriod=PM;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "01.01.1970 n. Chr., 00:00 UTC", "day=01;literal=.;month=01;literal=.;year=1970;literal= ;era=n. Chr.;literal=, ;hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "05.01.2026 n. Chr., 14:07 UTC", "day=05;literal=.;month=01;literal=.;year=2026;literal= ;era=n. Chr.;literal=, ;hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("fr-FR", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "01/01/1970 ap. J.-C. 00:00 UTC", "day=01;literal=/;month=01;literal=/;year=1970;literal= ;era=ap. J.-C.;literal= ;hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("fr-FR", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "05/01/2026 ap. J.-C. 14:07 UTC", "day=05;literal=/;month=01;literal=/;year=2026;literal= ;era=ap. J.-C.;literal= ;hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("en-GB", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "01/01/1970 AD, 00:00 UTC", "day=01;literal=/;month=01;literal=/;year=1970;literal= ;era=AD;literal=, ;hour=00;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("en-GB", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "05/01/2026 AD, 14:07 UTC", "day=05;literal=/;month=01;literal=/;year=2026;literal= ;era=AD;literal=, ;hour=14;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"hour":"numeric","minute":"numeric","hour12":true,"timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "12:00 AM UTC", "hour=12;literal=:;minute=00;literal= ;dayPeriod=AM;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"hour":"numeric","minute":"numeric","hour12":true,"timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "2:07 PM UTC", "hour=2;literal=:;minute=07;literal= ;dayPeriod=PM;literal= ;timeZoneName=UTC"),
+    ("ja-JP", r#"{"hour":"numeric","minute":"numeric","hour12":true,"timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "午前0:00 UTC", "dayPeriod=午前;hour=0;literal=:;minute=00;literal= ;timeZoneName=UTC"),
+    ("ja-JP", r#"{"hour":"numeric","minute":"numeric","hour12":true,"timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "午後2:07 UTC", "dayPeriod=午後;hour=2;literal=:;minute=07;literal= ;timeZoneName=UTC"),
+    ("de-DE", r#"{"hour":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "00 Uhr UTC", "hour=00;literal= Uhr ;timeZoneName=UTC"),
+    ("de-DE", r#"{"hour":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "14 Uhr UTC", "hour=14;literal= Uhr ;timeZoneName=UTC"),
+    ("ja-JP", r#"{"hour":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 0.0, "0時 UTC", "hour=0;literal=時 ;timeZoneName=UTC"),
+    ("ja-JP", r#"{"hour":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 1767622023000.0, "14時 UTC", "hour=14;literal=時 ;timeZoneName=UTC"),
+    ]);
+}
+
+/// `formatRange` / `formatRangeToParts` text of a fresh DateTimeFormat over
+/// `[0, end]`, parts as `source:type=value`.
+fn range_and_parts(locale: &str, options: &str, end: f64) -> (String, String) {
+    let global = crate::object::js_get_global_this();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor = get(get(global, "Intl"), "DateTimeFormat");
+    let ctor = JSValue::from_bits(ctor.to_bits()).as_pointer::<ClosureHeader>();
+    let locales = scope.root_nanbox_f64(string_value(locale));
+    let options = scope.root_nanbox_f64(json_parse(options));
+    let dtf = scope.root_nanbox_f64(make_instance(
+        ctor,
+        KIND_DATE_TIME,
+        locales.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let text = value_to_string(call(dtf.get_nanbox_f64(), "formatRange", &[0.0, end]));
+    let parts = scope.root_nanbox_f64(call(
+        dtf.get_nanbox_f64(),
+        "formatRangeToParts",
+        &[0.0, end],
+    ));
+    let arr = array_ptr_from_value(parts.get_nanbox_f64()).expect("formatRangeToParts array");
+    let parts = (0..crate::array::js_array_length(arr))
+        .map(|i| {
+            let part = crate::array::js_array_get_f64(arr, i);
+            format!(
+                "{}:{}={}",
+                value_to_string(get(part, "source")),
+                value_to_string(get(part, "type")),
+                value_to_string(get(part, "value"))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(";");
+    (text, parts)
+}
+
+/// A same-day range on the locale time path writes the shared day period
+/// and zone name once, after the end time.
+#[test]
+fn time_zone_name_is_shared_across_a_locale_time_range() {
+    let cases: &[(&str, &str, f64, &str, &str)] = &[
+    ("en-US", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 3600000.0, "12:00\u{2009}–\u{2009}1:00 AM UTC", "startRange:hour=12;startRange:literal=:;startRange:minute=00;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;shared:literal= ;shared:dayPeriod=AM;shared:literal= ;shared:timeZoneName=UTC"),
+    ("en-US", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 46800000.0, "12:00 AM\u{2009}–\u{2009}1:00 PM UTC", "startRange:hour=12;startRange:literal=:;startRange:minute=00;startRange:literal= ;startRange:dayPeriod=AM;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;endRange:literal= ;endRange:dayPeriod=PM;shared:literal= ;shared:timeZoneName=UTC"),
+    ("en-US", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 3600000.0, "1/1/1970, 12:00\u{2009}–\u{2009}1:00 AM UTC", "shared:month=1;shared:literal=/;shared:day=1;shared:literal=/;shared:year=1970;shared:literal=, ;startRange:hour=12;startRange:literal=:;startRange:minute=00;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;shared:literal= ;shared:dayPeriod=AM;shared:literal= ;shared:timeZoneName=UTC"),
+    ("en-US", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 46800000.0, "1/1/1970, 12:00 AM\u{2009}–\u{2009}1:00 PM UTC", "shared:month=1;shared:literal=/;shared:day=1;shared:literal=/;shared:year=1970;shared:literal=, ;startRange:hour=12;startRange:literal=:;startRange:minute=00;startRange:literal= ;startRange:dayPeriod=AM;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;endRange:literal= ;endRange:dayPeriod=PM;shared:literal= ;shared:timeZoneName=UTC"),
+    ("en-US", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 3600000.0, "1/1/1970 AD, 12:00\u{2009}–\u{2009}1:00 AM UTC", "shared:month=1;shared:literal=/;shared:day=1;shared:literal=/;shared:year=1970;shared:literal= ;shared:era=AD;shared:literal=, ;startRange:hour=12;startRange:literal=:;startRange:minute=00;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;shared:literal= ;shared:dayPeriod=AM;shared:literal= ;shared:timeZoneName=UTC"),
+    ("en-US", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 46800000.0, "1/1/1970 AD, 12:00 AM\u{2009}–\u{2009}1:00 PM UTC", "shared:month=1;shared:literal=/;shared:day=1;shared:literal=/;shared:year=1970;shared:literal= ;shared:era=AD;shared:literal=, ;startRange:hour=12;startRange:literal=:;startRange:minute=00;startRange:literal= ;startRange:dayPeriod=AM;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;endRange:literal= ;endRange:dayPeriod=PM;shared:literal= ;shared:timeZoneName=UTC"),
+    ];
+    for &(locale, options, end, text, parts) in cases {
+        let got = range_and_parts(locale, options, end);
+        assert_eq!(
+            got,
+            (text.to_string(), parts.to_string()),
+            "{locale} {options} [0, {end}]"
+        );
+    }
 }
