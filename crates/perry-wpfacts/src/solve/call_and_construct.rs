@@ -1640,7 +1640,8 @@ impl Model {
     /// defines them on the object returned by `super()`, so objects returned by
     /// the parent constructor flow into `field_init`'s `this`.
     fn emit_super_ctor(&mut self, call: CallId, tm: TmplId, inst: Tok, label: &'static str) {
-        let super_call = if let Some(fi) = self.tmpls[tm as usize].field_init {
+        let fields = self.fielded_tmpls.contains(&tm);
+        let super_call = if let Some(fi) = self.tmpls[tm as usize].field_init.filter(|_| fields) {
             let c = self.calls[call as usize].clone();
             let super_ret = self.node_l("super-ret");
             self.edge(super_ret, c.ret);

@@ -1090,7 +1090,11 @@ impl<'a> Gen<'a> {
         // ECMA-262 13.3.7.1 SuperCall step 7: InitializeInstanceElements runs
         // on the object returned by `super()`, so the derived class's instance
         // field initializers also observe any replacement object (e.g. a Proxy).
-        if let Some(fi) = fx.class.and_then(|tm| self.m.tmpls[tm as usize].field_init) {
+        if let Some(fi) = fx
+            .class
+            .filter(|tm| self.m.fielded_tmpls.contains(tm))
+            .and_then(|tm| self.m.tmpls[tm as usize].field_init)
+        {
             let ft = self.m.funcs[fi as usize].token;
             let fnode = self.m.node_l("super-field-init");
             self.m.add_tok(fnode, ft);

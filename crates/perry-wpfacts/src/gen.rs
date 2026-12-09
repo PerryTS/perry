@@ -1898,6 +1898,9 @@ impl<'a> Gen<'a> {
         let fi = self.synthetic_fn(mi, &format!("{}::<fields>", c.name));
         self.field_init_fn.insert(tm, fi);
         self.m.tmpls[tm as usize].field_init = Some(fi);
+        if !c.fields.is_empty() {
+            self.m.fielded_tmpls.insert(tm);
+        }
         let si = self.synthetic_fn(mi, &format!("{}::<static>", c.name));
         let sthis = self.m.funcs[si as usize].this;
         self.m.add_tok(sthis, cobj);
