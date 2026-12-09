@@ -65,7 +65,7 @@ impl ArgumentsState {
         if let Some(slot) = self.element_slot(index) {
             if *slot != crate::value::TAG_HOLE {
                 if let Some(cell) = box_of_word(*slot) {
-                    store_element_word(self.obj, slot, crate::r#box::js_box_get(cell).to_bits());
+                    store_element_word(self.obj, slot, held_cell_value(cell));
                 }
                 return;
             }
@@ -74,9 +74,19 @@ impl ArgumentsState {
             return;
         };
         if let Some(cell) = box_of_word(key_word(self.obj, position)) {
-            set_key_word(self.obj, position, crate::r#box::js_box_get(cell).to_bits());
+            set_key_word(self.obj, position, held_cell_value(cell));
         }
     }
+}
+
+/// The value of a mapped parameter's cell, for a slot that keeps it after the
+/// alias ends. The cell is the parameter's binding, which a self-append grows
+/// in place; this read is the runtime's, not a compiled read of the binding,
+/// so it marks a sole-owned string held the way that read would.
+unsafe fn held_cell_value(cell: *mut crate::r#box::Box) -> u64 {
+    let bits = crate::r#box::js_box_get(cell).to_bits();
+    crate::string::addref_heap_string_bits(bits);
+    bits
 }
 
 /// The key-list position of `obj`'s own named key `index` (a canonical index
@@ -174,6 +184,7 @@ unsafe fn box_of_word(word: u64) -> Option<*mut crate::r#box::Box> {
 #[inline]
 unsafe fn store_element_word(obj: *mut ObjectHeader, slot: *mut u64, bits: u64) {
     // GC_STORE_AUDIT(BARRIERED): element word of a live object; the slot barrier follows.
+    crate::gc::satb_pre_store(slot as *const u64);
     slot.write(bits);
     crate::gc::runtime_write_barrier_slot(obj as usize, slot as usize, bits);
 }
@@ -235,21 +246,53 @@ unsafe fn arguments_state(obj: *const ObjectHeader) -> Option<ArgumentsState> {
 }
 
 /// [`arguments_state`] for an object whose caller already read a live,
-/// unforwarded object header carrying `OBJ_FLAG_ARGUMENTS`.
+/// unforwarded object header carrying `OBJ_FLAG_ARGUMENTS`. Its birth word
+/// names the kind; only an object that left it asks its shape record.
 #[inline]
 unsafe fn arguments_state_of_flagged(obj: *const ObjectHeader) -> Option<ArgumentsState> {
-    let record = crate::object::shapes::shape_record_for_word(LayoutWord((*obj).shape_word()))?;
-    let strict = if record.kind_is(crate::object::shapes::ShapeObjectKind::Arguments) {
-        false
-    } else if record.kind_is(crate::object::shapes::ShapeObjectKind::ArgumentsStrict) {
-        true
-    } else {
-        return None;
+    let strict = match birth_word_strict((*obj).parent_class_id) {
+        Some(strict) => strict,
+        None => arguments_kind_of_record(obj)?,
     };
     Some(ArgumentsState {
         obj: obj as *mut ObjectHeader,
         strict,
     })
+}
+
+/// The kind (`Some(strict)`) a RAW header word names when it is one of the
+/// two arguments birth words, `None` for every other word.
+///
+/// The birth stamps exactly its kind's constant word (`alloc_arguments_layout`).
+/// An added key installs an overflow, which sets the shadow bit
+/// (`overflow::shadowed`), and a delete, a redefinition or a prototype edit
+/// restamps another word. So the raw word equal to a birth word is the whole
+/// proof of the exact birth layout with no overflow: `length`, `callee` and
+/// @@iterator own data in slots 0..2, the inline elements after them.
+#[inline(always)]
+fn birth_word_strict(word: u32) -> Option<bool> {
+    if word == crate::object::runtime_layouts::ARGUMENTS::WORD {
+        Some(false)
+    } else if word == crate::object::runtime_layouts::ARGUMENTS_STRICT::WORD {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// The kind of a flagged object off its birth word (a key deleted or
+/// redefined, an overflow installed, a prototype edited): its shape record's.
+#[cold]
+#[inline(never)]
+unsafe fn arguments_kind_of_record(obj: *const ObjectHeader) -> Option<bool> {
+    let record = crate::object::shapes::shape_record_for_word(LayoutWord((*obj).shape_word()))?;
+    if record.kind_is(crate::object::shapes::ShapeObjectKind::Arguments) {
+        Some(false)
+    } else if record.kind_is(crate::object::shapes::ShapeObjectKind::ArgumentsStrict) {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 /// The descriptor an arguments object of this kind is born on.
@@ -417,6 +460,149 @@ fn arguments_object_alloc(
     restricted_callee: bool,
     mapped_count: u32,
 ) -> *mut ObjectHeader {
+    // R-ARGS-BIRTH: the call's own plain dense bundle, born young, is stores only.
+    if let Some(obj) = unsafe { arguments_birth_from_bundle(raw_args, callee, restricted_callee) } {
+        return obj;
+    }
+    arguments_object_alloc_general(raw_args, callee, restricted_callee, mapped_count)
+}
+
+/// R-ARGS-BIRTH, the input half: `raw_args` is an honest pointer to a plain
+/// dense Array (its header read once, as every honest value read does), so
+/// its first `length` element words are the values and no read can run code.
+/// An arguments object passed in is no Array (`GC_TYPE_OBJECT`) and takes the
+/// general path, as does every other input. Never collects.
+///
+/// # Safety
+/// `raw_args` is the synthetic parameter's value at body entry.
+#[inline(always)]
+pub(super) unsafe fn arguments_birth_from_bundle(
+    raw_args: f64,
+    callee: f64,
+    restricted_callee: bool,
+) -> Option<*mut ObjectHeader> {
+    let header = crate::value::addr_class::pointer_value_header(raw_args.to_bits())?;
+    let arr = (raw_args.to_bits() & crate::value::POINTER_MASK) as *const ArrayHeader;
+    let len = plain_dense_elements_of(arr, header)?;
+    arguments_birth_young(
+        len,
+        callee,
+        restricted_callee,
+        crate::array::array_elements_ptr(arr) as *const u64,
+    )
+}
+
+/// R-ARGS-BIRTH: an arguments object of `len` elements on the young bump arm
+/// is fixed by its kind's descriptor (header image and `_reserved` facts, the
+/// constant birth word, the three named slots); only `length`, `callee` and
+/// the element words vary. Nothing collects between the bump and the last
+/// store, so no value needs a handle and the newborn is young (no old-gen
+/// carrier, no remembered-set rebuild). `None` where any precondition the
+/// general birth would establish is missing: the realm intrinsics a newborn
+/// names are not built, the kind's layout is not installed in this agent
+/// yet, or the bump arm refuses.
+///
+/// # Safety
+/// `elements` points at `len` plain value words that stay valid while
+/// nothing collects.
+#[inline(always)]
+unsafe fn arguments_birth_young(
+    len: u32,
+    callee: f64,
+    restricted_callee: bool,
+    elements: *const u64,
+) -> Option<*mut ObjectHeader> {
+    // Far below the bump arm's size cap: the image's size word cannot wrap.
+    if len > 1024 {
+        return None;
+    }
+    let values = crate::array::realm_array_values_addr_inline();
+    let callee_bits = if restricted_callee {
+        crate::array::realm_restricted_callee_pair_addr() as u64
+    } else {
+        callee.to_bits()
+    };
+    if values == 0 || callee_bits == 0 {
+        return None;
+    }
+    // R-ARGS-CONST: the word and the facts are constants of the kind's
+    // declaration; the one per-agent question is whether its shape is
+    // installed here (the general birth installs it).
+    let (desc, word, facts) = if restricted_callee {
+        (
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::desc(),
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::WORD,
+            crate::object::runtime_layouts::ARGUMENTS_STRICT::BIRTH_FACTS,
+        )
+    } else {
+        (
+            crate::object::runtime_layouts::ARGUMENTS::desc(),
+            crate::object::runtime_layouts::ARGUMENTS::WORD,
+            crate::object::runtime_layouts::ARGUMENTS::BIRTH_FACTS,
+        )
+    };
+    if !crate::object::layout_desc::runtime_layout_installed(word) {
+        return None;
+    }
+    debug_assert_eq!(
+        crate::object::layout_desc::layout_word_if_installed(desc),
+        Some(word)
+    );
+    debug_assert_eq!(
+        crate::object::layout_desc::layout_birth_facts(&*desc),
+        facts,
+        "a runtime layout's birth facts are its declaration's"
+    );
+    let slots = 3 + len;
+    let mut image = std::mem::transmute::<u64, crate::gc::GcHeader>(
+        crate::object::layout_desc::layout_gc_header_word(slots),
+    );
+    image._reserved = facts | crate::gc::OBJ_FLAG_ARGUMENTS;
+    let image = std::mem::transmute::<crate::gc::GcHeader, u64>(image);
+    let obj = crate::arena::try_bump_young_object(image).cast::<ObjectHeader>();
+    if obj.is_null() {
+        return None;
+    }
+    // GC_STORE_AUDIT(INIT): unpublished young newborn; every slot is written
+    // below and nothing can collect until the return.
+    std::ptr::write(
+        obj,
+        ObjectHeader {
+            class_id: (*desc).class_id,
+            parent_class_id: word,
+            meta: std::ptr::null_mut(),
+            #[cfg(target_pointer_width = "32")]
+            _slot_alignment_padding: 0,
+        },
+    );
+    let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
+    fields.write((len as f64).to_bits());
+    fields.add(1).write(if restricted_callee {
+        crate::value::js_nanbox_pointer(callee_bits as i64).to_bits()
+    } else {
+        callee_bits
+    });
+    fields
+        .add(2)
+        .write(crate::value::js_nanbox_pointer(values as i64).to_bits());
+    std::ptr::copy_nonoverlapping(elements, fields.add(3), len as usize);
+    debug_assert!(!crate::arena::pointer_in_old_gen(obj as usize));
+    debug_assert_eq!(
+        birth_word_strict((*obj).parent_class_id),
+        Some(restricted_callee),
+        "an arguments object is born on its kind's birth word"
+    );
+    Some(obj)
+}
+
+/// The complete birth: any input, any arena arm (can collect).
+#[inline(never)]
+pub(super) fn arguments_object_alloc_general(
+    raw_args: f64,
+    callee: f64,
+    restricted_callee: bool,
+    mapped_count: u32,
+) -> *mut ObjectHeader {
     let addr = crate::value::js_nanbox_get_pointer(raw_args) as *const ObjectHeader;
     if is_arguments_object(addr) {
         // The immutable body info selected exactly this birth ABI. Its object
@@ -424,29 +610,33 @@ fn arguments_object_alloc(
         return addr as *mut ObjectHeader;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let raw_args = scope.root_nanbox_f64(raw_args);
-    let callee = scope.root_nanbox_f64(callee);
-    let arr_ptr = crate::array::clean_arr_ptr(crate::value::js_nanbox_get_pointer(
-        raw_args.get_nanbox_f64(),
-    ) as *const ArrayHeader);
+    let arr_ptr = crate::array::clean_arr_ptr(
+        crate::value::js_nanbox_get_pointer(raw_args) as *const ArrayHeader
+    );
+
+    // A plain dense input (no hole, no element descriptor: the call's own
+    // bundle) cannot run code on a read, so its elements are copied once,
+    // straight into the newborn's slots, after the last allocation. The
+    // resolved Array is what stays rooted (a stale forwarded word is not).
+    if !arr_ptr.is_null()
+        && let Some(len) = unsafe { plain_dense_elements(arr_ptr) }
+    {
+        let array = scope.root_raw_mut_ptr(arr_ptr as *mut ArrayHeader);
+        return arguments_object_birth(
+            len,
+            callee,
+            restricted_callee,
+            mapped_count,
+            ArgumentsSource::Array(&array),
+        );
+    }
     let len = if arr_ptr.is_null() {
         0
     } else {
         crate::array::js_array_length(arr_ptr)
     };
-
-    // A plain dense input (no hole, no element descriptor: the call's own
-    // bundle) cannot run code on a read, so its elements are copied once,
-    // straight into the newborn's slots, after the last allocation.
-    if !arr_ptr.is_null() && unsafe { plain_dense_elements(arr_ptr, len) } {
-        return arguments_object_birth(
-            len,
-            callee.get_nanbox_f64(),
-            restricted_callee,
-            mapped_count,
-            ArgumentsSource::Array(&raw_args),
-        );
-    }
+    let raw_args = scope.root_nanbox_f64(raw_args);
+    let callee = scope.root_nanbox_f64(callee);
     // Snapshot before birth: even a descriptor-bearing input Array can run
     // getters. Every earlier value remains rooted across the next read.
     let values: Vec<_> = (0..len)
@@ -493,23 +683,32 @@ enum ArgumentsSource<'a, 'h> {
     Array(&'a crate::gc::RuntimeHandle<'h>),
 }
 
-/// `arr` (a resolved Array) holds `len` plain element words: no element
+/// `arr` (a resolved Array) holds plain element words only: no element
 /// descriptor and no hole, so reading them raw is exactly `[[Get]]` and no
-/// read can run code or allocate.
-unsafe fn plain_dense_elements(arr: *const ArrayHeader, len: u32) -> bool {
-    let Some(header) = crate::value::addr_class::try_read_gc_header(arr as usize) else {
-        return false;
-    };
+/// read can run code or allocate. Answers its length then.
+unsafe fn plain_dense_elements(arr: *const ArrayHeader) -> Option<u32> {
+    let header = crate::value::addr_class::try_read_gc_header(arr as usize)?;
+    plain_dense_elements_of(arr, header)
+}
+
+/// [`plain_dense_elements`] with `arr`'s header already read.
+#[inline(always)]
+unsafe fn plain_dense_elements_of(
+    arr: *const ArrayHeader,
+    header: &crate::gc::GcHeader,
+) -> Option<u32> {
+    let len = (*arr).length;
     if crate::gc_type_is_not_array!(header.obj_type)
         || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
-        || (*arr).length != len
-        || (*arr).length > (*arr).capacity
+        || len > (*arr).capacity
         || crate::array::array_has_element_descriptors_resolved(arr)
     {
-        return false;
+        return None;
     }
     let elements = crate::array::array_elements_ptr(arr) as *const u64;
-    (0..len as usize).all(|i| *elements.add(i) != crate::value::TAG_HOLE)
+    (0..len as usize)
+        .all(|i| *elements.add(i) != crate::value::TAG_HOLE)
+        .then_some(len)
 }
 
 fn arguments_object_birth(
@@ -519,35 +718,46 @@ fn arguments_object_birth(
     _mapped_count: u32,
     source: ArgumentsSource<'_, '_>,
 ) -> *mut ObjectHeader {
+    // The two realm intrinsics a newborn names (slot 2's value, and the strict
+    // `callee` pair) are built before the allocation if they are not yet; both
+    // are realm roots the collector rewrites, so they are READ after it and
+    // need no handle of their own. The only value held across the allocation
+    // is the sloppy `callee`.
+    if crate::array::realm_array_values_unbuilt() {
+        let _ = crate::object::js_get_global_this();
+    }
+    if restricted_callee {
+        let _ = restricted_callee_pair();
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let callee = scope.root_nanbox_f64(callee);
-    // The restricted `callee` pair (built once per realm) and slot 2's value
-    // are ready before the birth: nothing allocates between the allocation
-    // and the initialization of every slot.
-    let pair = restricted_callee.then(|| scope.root_raw_mut_ptr(restricted_callee_pair()));
-    let values = scope.root_nanbox_f64(array_values_intrinsic());
+    let callee = (!restricted_callee).then(|| scope.root_nanbox_f64(callee));
     let slots = 3 + len as usize;
     // The one allocation: the three named slots and the `len` elements, on the
-    // kind's layout (header, holes, descriptor flag from the descriptor).
-    let obj = scope.root_raw_mut_ptr(unsafe {
+    // kind's layout (header and descriptor flag from the descriptor). Every
+    // slot is written below before anything can collect.
+    let obj = unsafe {
         crate::object::layout_desc::alloc_arguments_layout(arguments_desc(restricted_callee), slots)
-    });
-    obj.with_mut_ptr(|obj: *mut ObjectHeader| unsafe {
+    };
+    unsafe {
         let header = crate::gc::header_from_trusted_user_ptr(obj.cast()).cast_mut();
         (*header)._reserved |= crate::gc::OBJ_FLAG_ARGUMENTS;
         let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
+        let callee_bits = match &callee {
+            Some(callee) => callee.get_nanbox_f64().to_bits(),
+            None => crate::value::js_nanbox_pointer(
+                crate::array::realm_restricted_callee_pair_addr() as i64,
+            )
+            .to_bits(),
+        };
+        let values = crate::array::realm_array_values_addr();
         // GC_STORE_AUDIT(INIT): newborn slots; rooted values; stores cannot collect.
         fields.write((len as f64).to_bits());
-        fields.add(1).write(pair.as_ref().map_or_else(
-            || callee.get_nanbox_f64().to_bits(),
-            |pair| {
-                pair.with_mut_ptr::<ArrayHeader, _>(|pair_ptr| {
-                    crate::value::js_nanbox_pointer(pair_ptr as i64)
-                })
-                .to_bits()
-            },
-        ));
-        fields.add(2).write(values.get_nanbox_f64().to_bits());
+        fields.add(1).write(callee_bits);
+        fields.add(2).write(if values == 0 {
+            crate::value::TAG_UNDEFINED
+        } else {
+            crate::value::js_nanbox_pointer(values as i64).to_bits()
+        });
         let elements = fields.add(3);
         match source {
             ArgumentsSource::Handles(values) => {
@@ -557,21 +767,25 @@ fn arguments_object_birth(
                 }
             }
             ArgumentsSource::Array(array) => {
-                let arr = crate::array::clean_arr_ptr(crate::value::js_nanbox_get_pointer(
-                    array.get_nanbox_f64(),
-                ) as *const ArrayHeader);
                 // GC_STORE_AUDIT(INIT): the rooted Array's plain element words
                 // (checked before birth; nothing ran since); stores cannot collect.
-                std::ptr::copy_nonoverlapping(
-                    crate::array::array_elements_ptr(arr) as *const u64,
-                    elements,
-                    len as usize,
-                );
+                array.with_mut_ptr::<ArrayHeader, _>(|arr| {
+                    std::ptr::copy_nonoverlapping(
+                        crate::array::array_elements_ptr(arr) as *const u64,
+                        elements,
+                        len as usize,
+                    )
+                });
             }
         }
         crate::object::rebuild_object_field_layout(obj, slots);
-    });
-    obj.with_mut_ptr::<ObjectHeader, _>(|obj_ptr| obj_ptr)
+        debug_assert_eq!(
+            birth_word_strict((*obj).parent_class_id),
+            Some(restricted_callee),
+            "an arguments object is born on its kind's birth word"
+        );
+    }
+    obj
 }
 
 /// #10509: `arguments[key]` in a function whose Arguments object codegen
@@ -714,15 +928,49 @@ pub(crate) unsafe fn test_arguments_birth_word(obj: *const ObjectHeader) -> Opti
     Some((state.element_count(), (*obj).shape_word()))
 }
 
-/// Exact birth shape proves all indexed properties remain own data slots.
-/// Value stores do not weaken it; deletes, descriptors and prototype edits do.
+/// The inline element count of an arguments object on its exact birth
+/// layout ([`birth_word_strict`]), `None` otherwise. The birth word proves
+/// all indexed properties remain own data slots. Value stores do not weaken
+/// it; added keys, deletes, descriptors and prototype edits do.
+///
+/// # Safety
+/// As [`arguments_state`].
 unsafe fn born_arguments_len(obj: *const ObjectHeader) -> Option<u32> {
-    let state = arguments_state(obj)?;
-    crate::object::layout_desc::is_unchanged_birth_layout(obj, arguments_desc(state.strict))
-        .then(|| state.element_count())
+    let header = crate::value::addr_class::try_read_gc_header(obj as usize)?;
+    if crate::gc_type_is_not_object!(header.obj_type)
+        || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+        || header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS == 0
+    {
+        return None;
+    }
+    birth_word_strict((*obj).parent_class_id)?;
+    Some(arguments_element_count(header.size))
 }
 
-/// `obj[index]` read by the element path from the object kind alone: the
+/// `obj[index]` in line for an object on an exact birth word
+/// ([`birth_word_strict`]): the element word itself when `index` is below the
+/// element count of `gc_size` (the GcHeader size the caller already read) and
+/// the word is a plain value (neither the hole nor a pointer, which may be a
+/// parameter cell). `None` sends every other case to
+/// [`arguments_object_index_of_flagged`]. Reads only.
+///
+/// # Safety
+/// As [`arguments_object_index_of_flagged`]; `gc_size` is `obj`'s header size.
+#[inline(always)]
+pub(crate) unsafe fn arguments_born_plain_element(
+    obj: *const ObjectHeader,
+    gc_size: u32,
+    index: u32,
+) -> Option<f64> {
+    birth_word_strict((*obj).parent_class_id)?;
+    if index >= arguments_element_count(gc_size) {
+        return None;
+    }
+    let word = *((obj as usize + ARGUMENTS_ELEMENTS_OFFSET) as *const u64).add(index as usize);
+    (word != crate::value::TAG_HOLE && (word >> 48) != 0x7FFD).then_some(f64::from_bits(word))
+}
+
+/// `obj[index]` read by the element path from the object's word alone: the
 /// caller holds a live, unforwarded object header with `OBJ_FLAG_ARGUMENTS`.
 /// Answers an element the exact birth layout still proves own data (mapped
 /// indices read their cell); every other index is the caller's general path.
@@ -737,16 +985,23 @@ pub(crate) unsafe fn arguments_object_index_of_flagged(
 
 /// `arguments.length` from its fixed slot while the object keeps its exact
 /// birth layout (own data `length` in named slot 0); `None` otherwise.
-#[cold]
-#[inline(never)]
+///
+/// # Safety
+/// `obj` is a live, unforwarded ordinary object whose shape record has an
+/// arguments kind (the `length` probe's receiver).
+#[inline]
 pub(crate) unsafe fn arguments_born_length(obj: *const ObjectHeader) -> Option<f64> {
-    let len = born_arguments_len(obj)?;
-    Some(born_arguments_length_value(obj, len))
+    birth_word_strict((*obj).parent_class_id)?;
+    Some(born_arguments_length_value(obj))
 }
 
-unsafe fn born_arguments_length_value(obj: *const ObjectHeader, _len: u32) -> f64 {
-    *(crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut ObjectHeader)).cast::<f64>())
+/// Named slot 0 (`length`) of an arguments object on its birth layout: the
+/// first slot behind the header, at the offset the codegen read arm bakes in.
+unsafe fn born_arguments_length_value(obj: *const ObjectHeader) -> f64 {
+    *((obj as usize + crate::codegen_abi::ARGUMENTS_LENGTH_OFFSET) as *const f64)
 }
+const _: () =
+    assert!(crate::codegen_abi::ARGUMENTS_LENGTH_OFFSET == core::mem::size_of::<ObjectHeader>());
 
 /// Borrow the caller's unchanged list after the exact layout proof. A mapped
 /// list must read its cells instead. The borrower enters the callee before
@@ -756,7 +1011,7 @@ pub(crate) unsafe fn arguments_object_born_slice<'a>(
     obj: *const ObjectHeader,
 ) -> Option<&'a [f64]> {
     let born_len = born_arguments_len(obj)?;
-    let length = born_arguments_length_value(obj, born_len);
+    let length = born_arguments_length_value(obj);
     if !length.is_finite() || length < 0.0 || length > born_len as f64 {
         return None;
     }
@@ -1035,7 +1290,7 @@ pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option
         return None;
     }
     if let Some(born_len) = born_arguments_len(obj) {
-        let value = born_arguments_length_value(obj, born_len);
+        let value = born_arguments_length_value(obj);
         // Slot VALUE still matters: writing a string length need not change
         // the shape. Non-numbers keep ToLength's full coercion semantics.
         if JSValue::from_bits(value.to_bits()).is_number() {
@@ -1238,12 +1493,10 @@ pub unsafe extern "C-unwind" fn js_arguments_bundle_call_spread(
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_arguments_length_value(args: f64) -> f64 {
     let obj = crate::value::js_nanbox_get_pointer(args) as *const ObjectHeader;
-    if is_arguments_object(obj) {
-        if let Some(len) = unsafe { born_arguments_len(obj) } {
-            let value = unsafe { born_arguments_length_value(obj, len) };
-            if value.to_bits() != crate::value::TAG_HOLE {
-                return value;
-            }
+    if unsafe { born_arguments_len(obj) }.is_some() {
+        let value = unsafe { born_arguments_length_value(obj) };
+        if value.to_bits() != crate::value::TAG_HOLE {
+            return value;
         }
     }
     let scope = crate::gc::RuntimeHandleScope::new();

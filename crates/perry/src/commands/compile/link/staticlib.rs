@@ -23,7 +23,6 @@ pub(in crate::commands::compile) fn staticlib_link_args(
         cmd.arg("-Wl,-dead_strip");
     }
     if os != Some("windows") {
-        super::runtime_layouts::add_link_args(&mut cmd, apple, false, false);
         super::wrapper_hooks::add_link_args(&mut cmd, apple, false, false, well_known_libs);
     }
     match os {
@@ -72,19 +71,19 @@ mod tests {
     }
 
     #[test]
-    fn apple_hosts_admit_every_weak_runtime_reference() {
+    fn apple_hosts_admit_no_weak_reference_by_name() {
         for target in ["macos", "macos-x86_64", "ios", "tvos-simulator"] {
             let args = args(target, false, false, &[]);
             assert!(has(&args, "-Wl,-dead_strip"), "{target}");
-            assert!(has(&args, "-Wl,-U,_js_ext_net_nm_install"), "{target}");
+            assert!(!args.iter().any(|arg| arg.contains("-U")), "{target}");
             assert!(!has(&args, "-Wl,-u,_js_ext_net_nm_install"), "{target}");
-            for name in perry_abi::NATIVE_LAYOUT_DESCRIPTORS {
-                assert_eq!(
-                    has(&args, &format!("-Wl,-U,_perry_runtime_layout_{name}")),
-                    !perry_abi::NATIVE_LAYOUT_RESERVED.contains(name),
-                    "{target} {name}"
-                );
-            }
+            // The program image defines every runtime layout it does not
+            // reach (perry-codegen `realm_image/layouts/absent.rs`): no
+            // layout symbol is left to a load-time lookup.
+            assert!(
+                !args.iter().any(|arg| arg.contains("perry_runtime_layout_")),
+                "{target}: {args:?}"
+            );
         }
     }
 

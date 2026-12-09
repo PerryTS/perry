@@ -167,7 +167,7 @@ impl Model {
         eprintln!(
             "KS progress pops={} work={} escaped={} nodes={}",
             self.pops,
-            self.work.get(),
+            self.work_total(),
             self.escaped.len(),
             self.nodes.len()
         );
@@ -476,7 +476,7 @@ impl Model {
             let mut k = 0;
             for (n, nd) in self.nodes.iter().enumerate() {
                 for c in nd.cons.iter() {
-                    if let Cons::Load { key, dst } = c {
+                    if let Cons::Load { key, dst, .. } = c {
                         if cn.contains(dst) && k < 8 {
                             k += 1;
                             let kk = match key {

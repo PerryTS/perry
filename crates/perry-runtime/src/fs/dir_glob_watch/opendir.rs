@@ -9,7 +9,7 @@ use super::*;
 // `encoded_string_ptr` are private to `fs/mod.rs` but reachable here as a
 // descendant module, so name them explicitly in case the glob skips privates.
 
-use std::fs;
+use crate::agent_state::fs;
 
 /// `fs.opendirSync(path)` — codegen emits a direct call to the unmangled
 /// `js_fs_opendir_sync` symbol (runtime_decls/strings.rs). Without `#[unsafe(no_mangle)]`

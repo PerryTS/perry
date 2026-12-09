@@ -1,0 +1,1 @@
+- wpfacts: an object literal that spreads a source and suspends (`{ ...src, v: await p }`, built by a builder function) now copies only the source's own enumerable keys (CopyDataProperties, ECMA-262 7.3.25), as the literal built in one expression does, instead of every key on the source's prototype chain, so the `Object.prototype` methods no longer reach the copy. 

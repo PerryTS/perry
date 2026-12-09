@@ -212,8 +212,8 @@ fn check_compact_birth(ir: &str, defaults: &str) {
     }
     assert!(checked > 0, "compact birth subject must be live");
     assert!(
-        ir.contains("load volatile i8"),
-        "the shared fallback must still read live birth color"
+        !ir.contains("load volatile i8"),
+        "the shared fallback reads no birth colour"
     );
 }
 

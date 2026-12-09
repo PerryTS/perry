@@ -297,10 +297,19 @@ pub extern "C" fn js_module_top_this() -> f64 {
     THREAD_MODULE_TOP_THIS.with(|c| c.set(val.to_bits()));
     // Keep it alive across GCs — the cell is a raw bits cache, not a scanned
     // root, so register the slot address as a global root once.
-    crate::gc::runtime_write_barrier_root_raw_ptr(obj as *const u8);
     let slot = THREAD_MODULE_TOP_THIS.with(|c| c.as_ptr() as usize);
     crate::gc::js_gc_register_global_root(slot as i64);
     val
+}
+
+/// The image's run ended (`perry_image_restart_v1`): the next run's module
+/// top-level `this` is a fresh object of its realm. The cell's root
+/// registration goes with the value; the next first use registers it again.
+pub(crate) fn forget_module_top_this() {
+    if THREAD_MODULE_TOP_THIS.with(|c| c.replace(0)) != 0 {
+        let slot = THREAD_MODULE_TOP_THIS.with(|c| c.as_ptr() as usize);
+        crate::gc::forget_global_roots_in(slot, slot + 8);
+    }
 }
 
 /// Keepalive anchor: `js_module_top_this` is referenced only from
@@ -424,6 +433,23 @@ pub extern "C" fn js_get_global_this() -> f64 {
         return f64::from_bits(mine);
     }
     global_this_first_touch()
+}
+
+/// The global Environment Record's binding object (ES GlobalEnv
+/// [[ObjectRecord]].[[BindingObject]] = the realm's [[GlobalObject]]): the
+/// receiver of identifier resolution through the global environment in the
+/// runtime's unresolved-global read / optional read / update / strict
+/// assign-existing entries, builtin-global value reads and the with-statement
+/// global fallback. Under a native host it is the entered realm's global
+/// object from `perry_host_global_object_install_v1` (HTML: the inner Window,
+/// not the WindowProxy `globalThis` names); without that provider, or with no
+/// realm entered, it is `globalThis`, the same object as before.
+pub fn js_get_global_binding_object() -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(global) = crate::object::host_global::binding_object() {
+        return global;
+    }
+    js_get_global_this()
 }
 
 /// [`js_get_global_this`] on a thread whose realm is not complete: its first
@@ -616,7 +642,6 @@ fn realm_setup(phases: RealmPhases, poison: bool) -> f64 {
     // uses that encoding and every copying collection rewrites the cache too.
     // Otherwise later js_get_global_this() calls could read the from-space
     // object after its overflow fields were rekeyed to the moved copy.
-    crate::gc::runtime_write_barrier_root_raw_ptr(new_ptr as *const u8);
     let cache_slot = cell.as_ptr() as usize;
     crate::gc::js_gc_register_global_root(cache_slot as i64);
     // Publish to the process-global GC-root slot so this thread's collector marks
@@ -956,6 +981,7 @@ pub(crate) unsafe fn temporal_subclass_super(
     // #10490: the displaced `new.target` crosses the same call. Its save
     // also tells a landing pad what to put back if the call throws.
     let prev_nt = this_scope.root_new_target_save(crate::object::js_new_target_set(parent_val));
+    crate::object::set_construct_callee(parent_val);
     let cell = crate::closure::native_call_value_this(
         parent_val,
         crate::closure::JsThis::from_f64(this_h.get_nanbox_f64()),
@@ -1151,6 +1177,24 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
         crate::object::object_ops::throw_object_type_error(
             b"Super constructor null is not a constructor",
         );
+    }
+    // A bound parent constructs its target with the bound arguments first
+    // (BoundFunctionExoticObjects.[[Construct]]): its bound `this` plays no
+    // part, so the target takes the super call on this same receiver. The
+    // active `new.target` becomes the target only where it is the bound
+    // function itself (`Reflect.construct(S, [], B)`); `_new_target` restores
+    // it on return.
+    let active_new_target = crate::object::js_new_target_get();
+    if let Some((target, args, new_target)) =
+        super::super::class_registry::unwrap_bound_construct_chain(
+            parent_val,
+            args_ptr,
+            args_len,
+            active_new_target,
+        )
+    {
+        crate::object::js_new_target_set(new_target);
+        return js_fetch_or_value_super(target, this_box, args.as_ptr(), args.len());
     }
     // A dynamic parent that resolved to a ClassRef (INT32-tagged) is a
     // real registered Perry class — `class X extends _mod.default`
@@ -1782,6 +1826,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
                     }
                 }
             }
+            crate::object::set_construct_callee(callee);
             crate::closure::native_call_value_this(
                 callee,
                 crate::closure::JsThis::from_f64(this_box),

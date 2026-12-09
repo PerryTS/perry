@@ -404,3 +404,11 @@ mod tests {
         }
     }
 }
+
+/// The lazy `stack` getter (one capture) and setter (none) installed on
+/// Error subclass instances are runtime built-ins a native host admits.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn is_subclass_stack_accessor_closure(code: *const u8, captures: u32) -> bool {
+    (code == error_subclass_stack_getter as *const u8 && captures == 1)
+        || (code == error_subclass_stack_setter as *const u8 && captures == 0)
+}

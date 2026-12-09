@@ -408,5 +408,9 @@ pub(crate) fn resolve_sqlite_path(filename: &str) -> String {
             }
         }
     }
-    filename.to_string()
+    // A relative database path is relative to the program's directory (an
+    // embedded agent's own, not the host process's).
+    perry_runtime::agent_state::os_path_str(filename)
+        .to_string_lossy()
+        .into_owned()
 }

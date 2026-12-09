@@ -306,24 +306,20 @@ pub(super) fn configure(obj: *mut ObjectHeader, options: f64) {
     // We install them as own instance properties (Perry's method dispatch resolves
     // own properties) but back them with the implicit-`this` thunks, so a
     // detached call lands on an undefined receiver and `RequireInternalSlot` throws.
-    super::install_function_from_handle(
-        &obj_handle,
-        "format",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)),
-        1,
-    );
-    super::install_function_from_handle(
-        &obj_handle,
-        "formatToParts",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)),
-        1,
-    );
-    super::install_function_from_handle(
-        &obj_handle,
-        "resolvedOptions",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.resolvedOptions)] resolved_options_thunk, 0; with_declared(0)),
-        0,
-    );
+    for (name, info, length) in instance_methods() {
+        super::install_function_from_handle(&obj_handle, name, info, length);
+    }
+}
+
+/// The own instance methods (name, info, length). Their infos are the exact
+/// records a native host authenticates (`intl::host_auth`).
+pub(crate) fn instance_methods() -> [(&'static str, *const crate::closure::JsFunctionInfo, u32); 3]
+{
+    [
+        ("format", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)), 1),
+        ("formatToParts", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)), 1),
+        ("resolvedOptions", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.resolvedOptions)] resolved_options_thunk, 0; with_declared(0)), 0),
+    ]
 }
 
 // ---- resolvedOptions -------------------------------------------------------
@@ -845,7 +841,11 @@ fn partition(obj: *const ObjectHeader, vals: &[f64]) -> Vec<DfPart> {
         .iter()
         .map(|parts| parts.iter().map(|p| p.value.as_str()).collect())
         .collect();
-    let list_locale = if cfg!(feature = "intl-full-data") { &locale } else { "en-US" };
+    let list_locale = if cfg!(feature = "intl-full-data") {
+        &locale
+    } else {
+        "en-US"
+    };
     let lf_parts = super::list_format_parts(list_locale, &strings, "unit", &list_style);
 
     let mut flattened: Vec<DfPart> = Vec::new();
@@ -891,7 +891,7 @@ fn format_value(obj: *const ObjectHeader, duration: f64) -> f64 {
 /// `Temporal.Duration.prototype.toLocaleString`: initialize an ephemeral
 /// DurationFormat with the supplied locales/options and format the receiver.
 pub(super) fn format_temporal_duration(duration: f64, locales: f64, options: f64) -> f64 {
-    let locale = locale_or_default(locales);
+    let locale = locale_or_default(locales, KIND_DURATION_FORMAT);
     let obj = js_object_alloc(0, 8);
     set_internal_field(obj, KEY_KIND, string_value(KIND_DURATION_FORMAT));
     set_internal_field(obj, KEY_LOCALE, string_value(&locale));
@@ -924,13 +924,10 @@ pub(super) extern "C" fn constructor_thunk(
     rest: f64,
 ) -> f64 {
     // `Intl.DurationFormat` is `[[Construct]]`-only: a bare call is a TypeError.
-    if crate::object::js_new_target_get().to_bits() == crate::value::TAG_UNDEFINED {
-        throw_type_error("Constructor Intl.DurationFormat requires 'new'");
-    }
-    super::make_instance(
-        closure,
+    super::constructor_thunks::construct_only_instance(
+        "DurationFormat",
         super::KIND_DURATION_FORMAT,
-        super::rest_arg(rest, 0),
-        super::rest_arg(rest, 1),
+        closure,
+        rest,
     )
 }

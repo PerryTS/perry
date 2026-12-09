@@ -98,7 +98,8 @@ pub(super) fn lower(
     {
         return Ok(false);
     }
-    let candidate_init = Stmt::Let { lexical: false,
+    let candidate_init = Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id: *counter,
         name: String::new(),
@@ -232,26 +233,7 @@ fn lower_array_arm(
     // user's statements, which read the step value from `output`. Each
     // head binds `output` itself (the protocol Step binds it; on that head
     // the record's transfer keeps it unchanged).
-    let mut shared_body = arm.body[1..].to_vec();
-    // A binding that is the step value's only reader takes it as a
-    // transfer, not as a copy of a local: on the indexed head the value is
-    // an element read (already aliased from the array's slot), and the
-    // protocol head demotes its Step result itself, as `let x = output`
-    // would. Every other body keeps the record's copy.
-    let sole_binding = matches!(shared_body.get(1),
-        Some(Stmt::Let { init: Some(Expr::LocalGet(value)), .. }) if *value == arm.output)
-        && !shared_body[2..]
-            .iter()
-            .any(|s| stmt_reads_local(s, arm.output));
-    if sole_binding {
-        if let Some(Stmt::Let {
-            init: Some(init), ..
-        }) = shared_body.get_mut(1)
-        {
-            *init = Expr::Sequence(vec![Expr::LocalGet(arm.output)]);
-        }
-    }
-    let shared_body = shared_body.as_slice();
+    let shared_body = &arm.body[1..];
     // The source's declared element type picks the indexed head's length
     // and read lowering, exactly as for `a[i]` in an indexed loop; the
     // read's own guards prove it.
@@ -346,10 +328,6 @@ fn lower_array_arm(
         // IteratorStepValue out of line and binds `output`.
         ctx.current_block = protocol_idx;
         let ready = crate::lower_conditional::lower_test(ctx, protocol_condition)?;
-        if sole_binding {
-            let value = lower_expr(ctx, &Expr::LocalGet(arm.output))?;
-            crate::expr::emit_string_addref_if_heap_string(ctx, &value);
-        }
         emit_gc_loop_safepoint(ctx, &[], &[protocol_condition]);
         ctx.block().cond_br(&ready, &body_label, &exit_label);
 
@@ -388,21 +366,6 @@ fn lower_array_arm(
     crate::stmt::region_loop::end(ctx, region);
     lowered?;
     Ok(true)
-}
-
-/// Does `stmt` read local `id`? A closure counts as reading every local:
-/// its captures are not part of this expression walk. (Writes are the
-/// record's own releases, inlined before each exit.)
-fn stmt_reads_local(stmt: &Stmt, id: u32) -> bool {
-    fn names(e: &Expr, id: u32) -> bool {
-        let mut found =
-            matches!(e, Expr::LocalGet(l) if *l == id) || matches!(e, Expr::Closure { .. });
-        if !found {
-            perry_hir::walker::walk_expr_children(e, &mut |c| found |= names(c, id));
-        }
-        found
-    }
-    perry_hir::walker::stmt_any_expr(stmt, &mut |e| names(e, id))
 }
 
 fn mode_local(expr: &Expr) -> Option<u32> {
@@ -475,7 +438,8 @@ mod tests {
         }
     }
     fn local(id: u32, ty: Type, init: Expr) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: format!("record_{id}"),
@@ -824,7 +788,8 @@ mod tests {
                         )),
                     )),
                     Stmt::Expr(Expr::LocalSet(4, Box::new(Expr::Number(0.0)))),
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 8,
                         name: "word".into(),
@@ -906,7 +871,8 @@ mod tests {
                 prefix: false,
             }),
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "x".into(),

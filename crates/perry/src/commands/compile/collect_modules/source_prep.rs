@@ -411,7 +411,10 @@ pub(super) fn prepare_from_raw(
 /// the ledger maps its wrapped-coordinate sites back to the source
 /// (`W` records of the dump; nothing is emitted without the dump).
 fn capture_wrap_offsets(debug_symbols: bool) -> bool {
-    debug_symbols || std::env::var_os("PERRY_FACTS_DUMP").is_some()
+    debug_symbols
+        || std::env::var_os("PERRY_FACTS_DUMP").is_some()
+        || std::env::var("PERRY_FACTS_STOP_ON_TOP").is_ok_and(|v| v == "1")
+        || std::env::var("PERRY_FACTS_STOP_ON_ANYKEY").is_ok_and(|v| v == "1")
 }
 
 /// A plain source file (not an addon, Wasm or file-loader asset) read and,

@@ -54,7 +54,8 @@ fn arena_pressure_budgeted_step_starts_bounded_minor_cycle() {
     assert_eq!(result.completed, 0);
     assert_eq!(result.collection_kind, GcCollectionKind::Minor.ffi_code());
     assert_eq!(result.trigger_kind, GcTriggerKind::ArenaBytes.ffi_code());
-    assert_eq!(result.phase, GcCyclePhase::BuildValidPointerSet.ffi_code());
+    // The minor fallback marks in one pause: one step reaches the sweep.
+    assert_eq!(result.phase, GcCyclePhase::Sweep.ffi_code());
     assert!(result.arena_debt_bytes > 0);
 
     assert_eq!(js_gc_step_status(&mut result), JS_GC_STEP_STATUS_ACTIVE);

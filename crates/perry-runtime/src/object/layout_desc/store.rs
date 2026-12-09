@@ -12,6 +12,29 @@ pub(super) unsafe fn family_slot_word(obj: *const ObjectHeader, slot: u32) -> u6
     super::super::spill::spill_get_present(obj as usize, slot as usize).unwrap_or(0)
 }
 
+/// Would a fill of absent position `pos` of `obj`'s list (`facts`: its
+/// record's ENUM facts byte) in place put a key out of order? On a TRAILING
+/// list (`shapes_store::EF_TRAIL`, R-HOLES-TRAIL) the present optional keys
+/// are a prefix of the optional positions and every required key precedes
+/// them, so the answer is the slot word before `pos` alone: the hole there
+/// (the fill would leave a hole before a present key) or not (every later
+/// key is absent). Any other list asks [`later_late_key_present`].
+#[inline(always)]
+pub(crate) unsafe fn fill_out_of_order(
+    obj: *const ObjectHeader,
+    facts: u8,
+    keys: *const crate::array::ArrayHeader,
+    count: u32,
+    pos: u32,
+    cap: u32,
+) -> bool {
+    if facts & super::super::shapes::shapes_store::EF_TRAIL != 0 {
+        // EF_SLOTS: position `pos - 1` is slot `pos - 1`, inline.
+        return pos != 0 && family_slot_word(obj, pos - 1) == crate::value::TAG_HOLE;
+    }
+    later_late_key_present(obj, keys, count, pos, cap)
+}
+
 /// Is a key after position `pos` of `obj`'s list present (its slot
 /// written) that a fill of `pos` in place would put out of order?
 /// OrdinaryOwnPropertyKeys (10.1.11.1) orders each category on its own:
@@ -24,7 +47,7 @@ pub(super) unsafe fn family_slot_word(obj: *const ObjectHeader, slot: u32) -> u6
 /// e.g. the native payload slot) is no property key: it has no enumeration
 /// order, so a written one never puts a later property out of order.
 #[inline]
-pub(crate) unsafe fn later_late_key_present(
+unsafe fn later_late_key_present(
     obj: *const ObjectHeader,
     keys: *const crate::array::ArrayHeader,
     count: u32,
@@ -561,8 +584,9 @@ pub(super) unsafe fn fill_in_order(
     }
     let record = super::super::shapes::object_shape_record(obj).unwrap();
     let keys = record.keys() as usize as *const crate::array::ArrayHeader;
-    let out_of_order = later_late_key_present(
+    let out_of_order = fill_out_of_order(
         obj,
+        record.enum_facts(),
         keys,
         record.logical_key_count(),
         pos,

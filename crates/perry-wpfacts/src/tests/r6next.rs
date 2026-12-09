@@ -291,12 +291,12 @@ fn r6next_t5_keep_global_this_store() {
 // keep: `globalThis[k] = v`, k unknown.
 #[test]
 fn r6next_t5_keep_global_this_computed_store() {
-    live(&format!("const k = String(Math.random()); globalThis[k] = {{ ping(x) {{ return x; }} }};\n{T5G}"), "ping");
+    live(&format!("const k = String(process.argv[2]); globalThis[k] = {{ ping(x) {{ return x; }} }};\n{T5G}"), "ping");
 }
 // keep: `Object.prototype[k] = v`, k unknown (the global object inherits it).
 #[test]
 fn r6next_t5_keep_object_prototype_computed_store() {
-    live(&format!("const k = String(Math.random()); Object.prototype[k] = {{ ping(x) {{ return x; }} }};\n{T5G}"), "ping");
+    live(&format!("const k = String(process.argv[2]); Object.prototype[k] = {{ ping(x) {{ return x; }} }};\n{T5G}"), "ping");
 }
 // keep: `Object.defineProperty(globalThis, "NAME", ..)`.
 #[test]
@@ -394,14 +394,14 @@ fn r6next_b3_keep_named_own_constructor_store() {
 // keep: an unknown-key store on an instance may name `constructor`.
 const B3C: &str =
     "class V { constructor(x) { this.x = x; } clone() { return new this.constructor(this.x); } }
-const v = new V(1); const k = String(Math.random()); v[k] = V; console.log(v.clone().x);";
+const v = new V(1); const k = String(process.argv[2]); v[k] = V; console.log(v.clone().x);";
 #[test]
 fn r6next_b3_keep_computed_own_store() {
     some_unproven(B3C, "constructor", false);
 }
 // keep: an unknown-key store on the prototype may replace `constructor`.
 const B3P: &str = "class V { constructor(x) { this.x = x; } clone() { return new this.constructor(this.x); } }
-const v = new V(1); const k = String(Math.random()); V.prototype[k] = function () {}; console.log(v.clone().x);";
+const v = new V(1); const k = String(process.argv[2]); V.prototype[k] = function () {}; console.log(v.clone().x);";
 #[test]
 fn r6next_b3_keep_computed_proto_store() {
     some_unproven(B3P, "constructor", false);

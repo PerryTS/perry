@@ -4,6 +4,24 @@ use crate::model::*;
 use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
+/// `e` evaluates to a value that is never a Number: an object (`new`, an
+/// object or array literal), a String, a Boolean, `null` or
+/// `undefined`. `Array(x)` of such an `x` is the Array of the one element
+/// `x` (ECMA-262 23.1.1.1 step 5: "If len is not a Number", ArrayCreate(0)
+/// then CreateDataPropertyOrThrow(array, "0", len), length 1).
+fn never_number(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::New { .. }
+            | Expr::Object(_)
+            | Expr::Array(..)
+            | Expr::String(_)
+            | Expr::Bool(_)
+            | Expr::Null
+            | Expr::Undefined
+    )
+}
+
 impl<'a> Gen<'a> {
     /// `new`, its literal chunks and `new.target`.
     pub(in crate::gen_expr) fn expr_construct(&mut self, fx: &Fx, e: &Expr) -> NodeId {
@@ -39,7 +57,10 @@ impl<'a> Gen<'a> {
                 } else {
                     None
                 };
+                self.new_array_elem =
+                    class_name == "Array" && args.len() == 1 && never_number(&args[0]);
                 let born = self.new_named(fx, class_name, a, vec![]);
+                self.new_array_elem = false;
                 if let Some(x) = x {
                     self.m.edge(born, x);
                 }

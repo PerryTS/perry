@@ -100,6 +100,9 @@ impl AsRef<[u8]> for OwnedStringBytes {
 // kept in this file. We re-export the public/FFI surface explicitly
 // below so external callers see the same names as before.
 
+mod host_static;
+#[cfg(feature = "native-host-objects")]
+pub use host_static::perry_host_string_is_static_v1;
 mod alloc;
 mod read;
 pub(crate) use read::read_utf8;
@@ -128,7 +131,8 @@ pub(crate) mod normalize_hooked;
 mod pad;
 mod provenance;
 pub(crate) mod short_pair;
-use provenance::{combine_string_flags, raw_string_metadata};
+use provenance::combine_string_flags;
+pub(crate) use provenance::{header_proves_utf8, raw_string_metadata};
 pub(crate) mod literal_replace;
 #[cfg(test)]
 mod provenance_tests;
@@ -143,6 +147,8 @@ mod utf16_count;
 mod utf8_if_valid_tests;
 pub(crate) mod wtf8;
 
+#[cfg(test)]
+mod append_holders_tests;
 #[cfg(test)]
 mod case_tests;
 #[cfg(test)]
@@ -169,9 +175,12 @@ mod tests_wtf8_collation;
 
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
+pub(crate) use alloc::addref_heap_string_bits;
+#[cfg(test)]
+pub(crate) use alloc::js_string_addref;
 pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub use alloc::{
-    js_string_addref, js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
+    js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
     js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,
     js_string_length, js_string_materialize_to_heap, js_string_new_sso,
 };
@@ -274,7 +283,7 @@ pub(crate) use intern::test_evict_interned;
 pub(crate) use intern::IMAGE_ATOM_FLAGS;
 pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::{
-    atom_colour, atom_for_key, atom_lookup, reserve_static_atoms, seed_static_atom, set_atom_colour,
+    agent_atoms_born, atom_colour, atom_for_key, atom_lookup, set_atom_colour,
 };
 #[cfg(test)]
 pub(crate) use intern::{test_clear_intern_table, test_init_string_bytes, test_intern_slot_ptr};
@@ -543,8 +552,9 @@ pub(crate) fn intern_ascii_literal(bytes: &[u8]) -> *const StringHeader {
 /// The `refcount` field enables in-place append optimization in `js_string_append`:
 /// - refcount=0: shared/unknown ownership — never mutated in-place (safe default)
 /// - refcount=1: unique owner — `js_string_append` can append in-place if capacity allows
+///
 /// Only strings created by `js_string_append` get refcount=1. When a string pointer is
-/// copied to another variable, codegen calls `js_string_addref` to set refcount=0 (shared).
+/// copied to another variable, codegen calls `js_string_addref_if_heap_string` to set refcount=0 (shared).
 ///
 /// `flags`: STRING_FLAG_HAS_LONE_SURROGATES (=1) marks WTF-8 strings with lone surrogates.
 #[repr(C)]
@@ -1451,11 +1461,13 @@ pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
 };
-#[cfg(feature = "external-gc")]
-pub(crate) use intern::{native_program_atom_directory_is_empty, reset_native_program_atom_directory};
 pub(crate) use intern::{
     key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom, short_key_atom_indexed,
     KEY_WORD_MIN,
+};
+#[cfg(feature = "external-gc")]
+pub(crate) use intern::{
+    native_program_atom_directory_is_empty, reset_native_program_atom_directory,
 };
 
 pub(crate) mod byte_scan;

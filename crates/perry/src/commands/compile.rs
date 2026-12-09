@@ -52,6 +52,7 @@ mod harmonyos_shim;
 mod host_config;
 mod i18n_emit;
 mod init_order;
+mod layout_bands;
 mod library_search;
 mod link;
 mod lock_scan;

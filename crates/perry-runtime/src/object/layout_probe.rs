@@ -1921,6 +1921,7 @@ unsafe fn probe_set_table_barrier(
     address: *mut u64,
     bits: u64,
 ) -> i32 {
+    crate::gc::satb_pre_store(address as *const u64);
     // GC_STORE_AUDIT(BARRIERED): the table owns this value word.
     *address = bits;
     crate::gc::runtime_write_barrier_slot(t as usize, address as usize, bits);
@@ -2041,6 +2042,9 @@ pub(crate) unsafe fn own_set(
                 && crate::gc::barrier_scalar_child_skips(bits)
             {
                 if let Some(address) = crate::object::overflow::own_writable_value(t, i) {
+                    // GCCONC slice 3: the value word may hold a pointer the
+                    // snapshot reaches, which the scalar drops.
+                    crate::gc::satb_pre_store(address);
                     // GC_STORE_AUDIT(POINTER_FREE): a scalar word the barrier skips; the table owns this value word.
                     *address = bits;
                     return OwnSet::Stored;
@@ -2105,6 +2109,11 @@ unsafe fn own_slot_hit(
     if bits & 0x7ff0_0000_0000_0000 != 0x7ff0_0000_0000_0000
         && rep != crate::object::field_rep::REP_SPECIAL
     {
+        // GCCONC slice 3: an `Any` slot may hold a pointer the snapshot
+        // reaches, which the number drops (an `F64` lane holds a raw double).
+        if rep == crate::object::field_rep::REP_ANY {
+            crate::gc::satb_pre_store(address);
+        }
         // GC_STORE_AUDIT(POINTER_FREE): a canonical finite Number.
         address.write(bits);
         return OwnSet::Stored;
@@ -2252,11 +2261,9 @@ unsafe fn store_grown(obj_bits: u64, key_bits: u64, value: f64, strict: i32) -> 
         crate::object::builtin_proto::Mutation::Add(crate::object::builtin_proto::Key::Str(key)),
         "probe add",
     );
-    if let Some(stored) =
-        crate::object::object_set_field_by_name_transition_chain_proven_value(
-            obj, key, value, &mut None,
-        )
-    {
+    if let Some(stored) = crate::object::object_set_field_by_name_transition_chain_proven_value(
+        obj, key, value, &mut None,
+    ) {
         return stored;
     }
     let obj = f64::from_bits(obj_bits);
@@ -2473,7 +2480,9 @@ pub(crate) unsafe fn canonical_key_for_read(bits: u64) -> Option<(u64, u64)> {
 pub use computed::perry_probe_get_keyed;
 pub use computed::perry_probe_get_value;
 pub(crate) use computed::probe_set_keyed;
-pub(crate) use computed::{in_keyed_leaf, in_keyed_miss};
+pub(crate) use computed::{
+    in_keyed_leaf, in_keyed_miss, keyed_own_slot, keyed_presence_key, keyed_presence_leaf,
+};
 pub(crate) use computed::{
     keyed_add_admitted, keyed_leaf, keyed_overflow_append, probe_store_atom, probe_store_keyed,
     probe_store_keyed_complete, store_key_mintable, table_add_admitted, table_append, KeyedStore,

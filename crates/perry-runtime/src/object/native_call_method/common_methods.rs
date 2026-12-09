@@ -384,7 +384,10 @@ pub(crate) unsafe fn dispatch_function_proto_method(
 ) -> Option<f64> {
     #[cfg(feature = "native-host-objects")]
     if let Some(result) = crate::object::global_this::native_function_proto_intrinsic(
-        object, method_name, args_ptr, args_len,
+        object,
+        method_name,
+        args_ptr,
+        args_len,
     ) {
         return Some(result);
     }

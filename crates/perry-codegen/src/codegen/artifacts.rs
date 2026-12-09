@@ -77,7 +77,6 @@ pub(super) fn emit_module_artifacts(
         imported_class_stubs,
         cross_module,
     } = c;
-    let mut reclaimed_functions = llmod.function_count();
 
     if hir.native_class_image.is_some() || hir.native_module_facts.is_some() {
         super::native_module_token::emit(llmod, module_prefix);
@@ -354,7 +353,7 @@ pub(super) fn emit_module_artifacts(
         cross_module,
     })?;
 
-    reclaimed_functions = llmod.function_count();
+    let mut reclaimed_functions = llmod.function_count();
     progress.checkpoint("class methods, constructors, and statics");
 
     emit_export_value_wrappers(ExportValueWrapperCtx {
@@ -491,6 +490,12 @@ pub(super) fn emit_module_artifacts(
         opts.is_entry_module,
         hir.has_top_level_await,
         cross_module.program_has_tla,
+        super::entry::is_native_worker_image(
+            llmod,
+            hir,
+            opts.is_entry_module,
+            opts.non_entry_module_prefixes.is_empty(),
+        ),
         &cross_module.module_deferred_readiness,
     );
     let mut namespace_key_globals: Vec<(String, usize)> = Vec::new();
@@ -678,6 +683,7 @@ pub(super) fn emit_module_artifacts(
         closure_rest_params,
         cross_module,
         opts.output_type,
+        permanent_image,
         &namespace_key_globals,
         realm_reach,
     )
@@ -733,7 +739,7 @@ pub(super) fn emit_module_artifacts(
         strings,
         hir,
         module_prefix,
-        output_type,
+        permanent_image,
         &cross_module.program_layouts,
         is_entry_module,
         &cross_module.namespace_entries,
@@ -741,7 +747,7 @@ pub(super) fn emit_module_artifacts(
     );
     // Object model step 3 (§3.6): publish the program's shadow names.
     if opts.is_entry_module {
-        crate::layout_desc::emit_shadow_names(llmod, strings, output_type);
+        crate::layout_desc::emit_shadow_names(llmod, strings, permanent_image);
     }
 
     // After all user code is lowered, the string pool's contents are final.
@@ -1138,7 +1144,6 @@ pub(super) fn emit_module_artifacts(
         strings,
         module_prefix,
         agent_strings_tls,
-        output_type,
         permanent_image,
         class_keys_init_data,
         class_header_image_inits,

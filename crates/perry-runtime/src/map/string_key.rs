@@ -86,33 +86,14 @@ unsafe fn heap_bytes_eq(a: *const u8, b: *const u8, len: usize) -> bool {
     len <= 16 || std::slice::from_raw_parts(a, len) == std::slice::from_raw_parts(b, len)
 }
 
-/// Map-local content digest. Read only complete words inside the validated
-/// extent; short strings combine overlapping head/tail words. Every byte is
-/// covered, and the length separates padded prefixes. The existing index still
-/// compares authoritative key bytes, including for complete hash collisions.
+/// The content digest of a string key ([`crate::codegen_abi::string_content_hash`],
+/// shared with the Set index).
+///
+/// # Safety
+/// `data[..len]` is readable.
 #[inline(always)]
 pub(super) unsafe fn map_content_hash(data: *const u8, len: u32) -> u64 {
-    const MIX: u64 = 0x9e37_79b9_7f4a_7c15;
-    let len = len as usize;
-    let mut hash = (len as u64).wrapping_mul(MIX);
-    if len >= 8 {
-        let mut at = 0;
-        while at + 8 < len {
-            hash = (hash ^ data.add(at).cast::<u64>().read_unaligned().to_le())
-                .rotate_left(27)
-                .wrapping_mul(MIX);
-            at += 8;
-        }
-        hash ^= data.add(len - 8).cast::<u64>().read_unaligned().to_le();
-    } else if len >= 4 {
-        let head = data.cast::<u32>().read_unaligned().to_le() as u64;
-        let tail = data.add(len - 4).cast::<u32>().read_unaligned().to_le() as u64;
-        hash ^= head | (tail << 32);
-    } else if len != 0 {
-        hash ^=
-            *data as u64 | ((*data.add(len / 2) as u64) << 8) | ((*data.add(len - 1) as u64) << 16);
-    }
-    hash
+    crate::codegen_abi::string_content_hash(std::slice::from_raw_parts(data, len as usize))
 }
 
 impl StrKey {
@@ -224,7 +205,7 @@ impl StrKey {
         self.matches(key_bits, entry_bits)
     }
 
-    /// Map-local digest shared by all supported string representations.
+    /// Content digest shared by all supported string representations.
     #[inline(always)]
     pub(super) fn content_hash(self) -> u64 {
         match self {

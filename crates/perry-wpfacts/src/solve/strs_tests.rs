@@ -282,3 +282,66 @@ fn fallback_join_keeps_the_spellings_of_both_sides() {
     assert_eq!(m.strs_join(ab, STRS_TOP), STRS_ALL);
     assert_eq!(m.atoms.len(), atoms);
 }
+fn texts(m: &Model, s: StrSet) -> Vec<String> {
+    let mut v: Vec<String> = m
+        .str_atoms(s)
+        .iter()
+        .map(|&a| m.atoms[a as usize].clone())
+        .collect();
+    v.sort();
+    v
+}
+/// Rule PLUS-NAMED (ECMA-262 13.15.3, 7.1.17): `undefined`, `null` and the
+/// booleans beside String constants are their texts; a pair of no String
+/// is a Number; a Number part stays open.
+#[test]
+fn named_primitive_parts_are_their_texts() {
+    let mut m = Model::default();
+    let (p, a) = (m.atom("$p$"), m.atom("a"));
+    let l = model_node(&mut m, vec![p], prim::STR);
+    let r = model_node(
+        &mut m,
+        vec![a],
+        prim::STR | prim::UNDEF | prim::NULL | prim::BOOL | prim::SYMBOL,
+    );
+    let (s, _) = m.plus_strs(l, r);
+    assert_eq!(
+        texts(&m, s),
+        ["$p$a", "$p$false", "$p$null", "$p$true", "$p$undefined"]
+    );
+    let l2 = model_node(&mut m, vec![a], prim::STR | prim::UNDEF);
+    let r2 = model_node(&mut m, vec![], prim::NULL);
+    let (s, _) = m.plus_strs(l2, r2);
+    assert_eq!(texts(&m, s), ["anull"]);
+    // `"" + x` (a template part) gives x's texts, a set a rule made; its
+    // texts are literals or the names, so `"$p$" + ("" + x)` folds too.
+    let e = m.atom("");
+    let empty = model_node(&mut m, vec![e], prim::STR);
+    let lit = m.node_l("lit");
+    m.str_literals.insert(a, lit);
+    let (s, _) = m.plus_strs(empty, r);
+    assert_eq!(texts(&m, s), ["a", "false", "null", "true", "undefined"]);
+    let v = m.str_atoms(s).to_vec();
+    let id = model_node(&mut m, v, prim::STR);
+    let run = m.nodes[id as usize].strs | STRS_RUN;
+    m.nodes[id as usize].strs = run;
+    let (s, _) = m.plus_strs(l, id);
+    assert_eq!(
+        texts(&m, s),
+        ["$p$a", "$p$false", "$p$null", "$p$true", "$p$undefined"]
+    );
+    // A set a rule made with a text that is no literal (`s = s + x` in a
+    // loop) stays rule M3's: no constant grows.
+    let au = m.atom("aundefined");
+    let grown = model_node(&mut m, vec![a, au], prim::STR);
+    let run = m.nodes[grown as usize].strs | STRS_RUN;
+    m.nodes[grown as usize].strs = run;
+    let u = model_node(&mut m, vec![], prim::UNDEF);
+    let (s, _) = m.plus_strs(grown, u);
+    assert!(!texts(&m, s).iter().any(|t| t == "aundefinedundefined"));
+    let num = model_node(&mut m, vec![a], prim::STR | prim::UNDEF | prim::NUM);
+    let (s, _) = m.plus_strs(l, num);
+    assert!(texts(&m, s)
+        .iter()
+        .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
+}

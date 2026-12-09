@@ -1,6 +1,6 @@
 //! Iteration: what iterating a value yields and the builtin iterators.
 
-use super::calls::cb_call;
+use super::calls::{cb_call, to_prim};
 use crate::builtins::*;
 
 /// The values iterating `v` yields, as `Gen::iterate` models them for
@@ -11,7 +11,14 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
     let out = m.node_l("b-iterated");
     m.set_native_frame(out, m.call_run(call));
     let ik = m.iter_key();
-    m.cons(v, Cons::Load { key: ik, dst: out });
+    m.cons(
+        v,
+        Cons::Load {
+            key: ik,
+            dst: out,
+            region: m.thrown,
+        },
+    );
     let sub = |m: &mut Model, this: NodeId, key: Key, step: u32| -> NodeId {
         let ret = m.node_l("b-iter-ret");
         m.set_native_frame(ret, m.call_run(call));
@@ -44,8 +51,22 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
     let r1 = sub(m, it, na, 1);
     let r2 = sub(m, v, na, 2);
     let va = m.yield_key();
-    m.cons(r1, Cons::Load { key: va, dst: out });
-    m.cons(r2, Cons::Load { key: va, dst: out });
+    m.cons(
+        r1,
+        Cons::Load {
+            key: va,
+            dst: out,
+            region: m.thrown,
+        },
+    );
+    m.cons(
+        r2,
+        Cons::Load {
+            key: va,
+            dst: out,
+            region: m.thrown,
+        },
+    );
     m.step_done(r1);
     m.step_done(r2);
     // IteratorClose (ECMA-262 7.4.11): a built-in consumer that stops
@@ -204,8 +225,7 @@ pub(in crate::builtins) fn iterator_method(
 ) {
     let c = m.calls[call as usize].clone();
     let elems = iter_elems(m, t);
-    let num = m.node_l("num");
-    m.add_prim(num, prim::NUM);
+    let num = m.prim_src(prim::NUM, "num");
     match name {
         None | Some(WK_ITERATOR) => ret_tok(m, call, t),
         Some("next") => {
@@ -295,6 +315,24 @@ pub(in crate::builtins) fn iterator_method(
             m.edge(r, acc);
             m.edge(acc, c.ret);
         }
+        // `Iterator.prototype.join(separator)`, which the runtime installs
+        // (iterator_helpers `join`): a separator other than `undefined`
+        // and each yielded value other than `undefined` or `null` are made
+        // strings (ToString: ToPrimitive, where a program `toString` or
+        // `valueOf` runs); the result is a string. No operand is handed on.
+        Some("join") => {
+            to_prim(m, elems, "iterator join (element ToString)");
+            if let Some(&sep) = c.arg(0) {
+                to_prim(m, sep, "iterator join separator");
+            }
+            ret_prim(m, call, prim::STR);
+        }
+        // `Iterator.prototype.includes(search, skippedElements)`, which the
+        // runtime installs (iterator_helpers `includes`): each yielded value
+        // is compared with `search` by SameValueZero; `skippedElements` must
+        // be `undefined` or an integral number (a TypeError otherwise, no
+        // coercion). The result is a boolean. No operand is handed on.
+        Some("includes") => ret_prim(m, call, prim::BOOL),
         Some("hasOwnProperty") => ret_prim(m, call, prim::BOOL),
         Some(n) => undescribed_method(
             m,

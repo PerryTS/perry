@@ -819,9 +819,7 @@ pub(crate) fn try_emit_typed_call(
     lowered: &[String],
 ) -> Option<String> {
     let offset = DIRECT_CALL.with(|s| s.get())?;
-    if ctx.wpfacts_off
-        || ctx.wpfacts.typed_calls.get(&offset) != Some(&fid)
-    {
+    if ctx.wpfacts_off || ctx.wpfacts.typed_calls.get(&offset) != Some(&fid) {
         return None;
     }
     let plan = ctx.spec_abi_functions.get(&fid)?;

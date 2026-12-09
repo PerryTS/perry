@@ -75,7 +75,9 @@ fn l1_an_unknown_value_makes_every_family_live() {
     // The result of a body-less `declare function`: an unknown value. (A
     // member of `process` the realm does not declare reads undefined under
     // REALMVAL, cliff 285e2f45a5.)
-    let r = reach("declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n");
+    let r = reach(
+        "declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n",
+    );
     assert_eq!(r.never(), 0, "{:?}", r.dump_lines());
     assert!(
         reason(&r, "regex_engine").starts_with("L1:"),

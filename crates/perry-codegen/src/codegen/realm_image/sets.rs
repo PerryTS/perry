@@ -14,8 +14,9 @@ fn index(entries: &[RealmValue]) -> Result<Option<perry_abi::OwnedSetIndex>, Str
                     "realm Set requires source-derived stable key hashes for this key kind".into(),
                 );
             };
+            // The runtime hashes a string entry by the same content digest.
             Ok(perry_abi::set_string_index_hash(
-                crate::layout_desc::atom_hash(text),
+                perry_abi::string_content_hash(text.as_bytes()),
             ))
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -184,6 +185,25 @@ mod tests {
                 );
                 let index = index(entries).unwrap().unwrap();
                 assert_eq!(index.live_len(), entries.len());
+                // The image hash of an entry is the runtime's string hash:
+                // the ABI content digest of its bytes, mixed by the index ABI.
+                let runtime = perry_abi::OwnedSetIndex::from_insertions(
+                    entries.iter().enumerate().map(|(slot, value)| {
+                        let RealmValue::String(text) = value else {
+                            unreachable!("realm Set entries are strings")
+                        };
+                        let digest = perry_abi::string_content_hash(text.as_bytes());
+                        (perry_abi::set_string_index_hash(digest), slot as u32)
+                    }),
+                )
+                .unwrap();
+                let pairs = |i: &perry_abi::OwnedSetIndex| {
+                    i.buckets()
+                        .iter()
+                        .map(|b| (b.hash, b.index))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(pairs(&index), pairs(&runtime));
                 count += 1;
             }
             assert_eq!(count, 2);

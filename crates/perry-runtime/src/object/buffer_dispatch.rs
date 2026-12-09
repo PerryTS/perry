@@ -107,42 +107,90 @@ fn throw_unknown_encoding(value: f64) -> ! {
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_UNKNOWN_ENCODING");
 }
 
-/// Node's `bidirectionalIndexOf` arguments for a `Buffer` receiver of
-/// `indexOf` / `lastIndexOf` / `includes`: `(start, encoding_tag)`.
+/// `Buffer.prototype.indexOf` / `lastIndexOf` / `includes(value, byteOffset,
+/// end, encoding)` on the byte view at `addr` (a Buffer, or any `Uint8Array`
+/// the method was called on), as Node's `bidirectionalIndexOf`
+/// (`lib/buffer.js`).
 ///
-/// A string `byteOffset` is the encoding. Any other offset is `+byteOffset`;
-/// NaN (`undefined`, `{}`, `"x"` …) searches the whole buffer: from 0 for
-/// `indexOf`, from `len` for `lastIndexOf` (an empty needle answers `len`;
-/// the search clamps any other needle into the data). The encoding applies to a
-/// string needle only, and there an unknown encoding name throws
-/// `ERR_UNKNOWN_ENCODING`.
-fn node_buffer_search_args(args: &[f64], len: i32, last: bool) -> (i32, i32) {
+/// A string `end` is the encoding, and a string `byteOffset` is the encoding
+/// in its place. Any other `byteOffset` is `+byteOffset`; NaN (`undefined`,
+/// `{}`, `"x"` …) searches the whole buffer. `end` is an exclusive bound: the
+/// length when undefined, 0 when NaN. A number `value` is a byte, whatever the
+/// encoding; a string takes the encoding, an unknown name throwing
+/// `ERR_UNKNOWN_ENCODING`; a byte view (`isUint8Array`) takes it too, an
+/// unknown name searching as utf8. Any other `value` throws
+/// `ERR_INVALID_ARG_TYPE`. Both errors follow the coercions, as in Node.
+///
+/// # Safety
+/// `addr` is a live Buffer or `Uint8Array` byte cell.
+pub(crate) unsafe fn node_buffer_search(addr: usize, method_name: &str, args: &[f64]) -> f64 {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let is_any_string = |v: f64| JSValue::from_bits(v.to_bits()).is_any_string();
     let arg = |i: usize| args.get(i).copied().unwrap_or(undefined);
+    let last = method_name == "lastIndexOf";
+    let (end, encoding) = if is_any_string(arg(2)) {
+        (undefined, arg(2))
+    } else {
+        (arg(2), arg(3))
+    };
     let (offset, encoding) = if is_any_string(arg(1)) {
         (undefined, arg(1))
     } else {
-        (arg(1), arg(2))
+        (arg(1), encoding)
+    };
+    // The coercions below run user `valueOf`, which can collect and move the
+    // operands: they are read back from these roots afterwards.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(addr as *mut u8).bits()));
+    let value = scope.root_nanbox_f64(arg(0));
+    let encoding = scope.root_nanbox_f64(encoding);
+    let len = crate::buffer::store::length(addr) as i64;
+    let end = if JSValue::from_bits(end.to_bits()).is_undefined() {
+        len
+    } else {
+        let end = crate::builtins::js_number_coerce(end);
+        // Saturating, like the offset; the search clamps both to the data.
+        if end.is_nan() {
+            0
+        } else {
+            end as i64
+        }
     };
     let offset = crate::builtins::js_number_coerce(offset);
-    let start = if offset.is_nan() {
-        if last {
-            len
-        } else {
-            0
-        }
-    } else {
-        crate::array::array_slice_value_to_index(offset)
+    let start = match (offset.is_nan(), last) {
+        (true, true) => crate::buffer::SEARCH_TO_END,
+        (true, false) => 0,
+        (false, _) => offset as i64,
     };
+    let (value, encoding) = (value.get_nanbox_f64(), encoding.get_nanbox_f64());
+    let is_number = JSValue::from_bits(value.to_bits()).is_number();
+    if !is_number && !is_any_string(value) && !is_buffer_target(value, false) {
+        crate::validators::throw_invalid_arg_type(
+            "value",
+            "one of type number or string or an instance of Buffer or Uint8Array",
+            value,
+        );
+    }
     // A non-string encoding (`undefined`, a number) searches as utf8.
-    if !is_any_string(arg(0)) || !is_any_string(encoding) {
-        return (start, 0);
+    let enc = if is_number || !is_any_string(encoding) {
+        0
+    } else {
+        if is_any_string(value) && crate::buffer::js_buffer_is_encoding(encoding) == 0 {
+            throw_unknown_encoding(encoding);
+        }
+        crate::buffer::js_encoding_tag_from_value(encoding)
+    };
+    let buf = receiver.get_nanbox_f64();
+    let at = if last {
+        crate::buffer::buffer_last_index_of_in(buf, value, start, end, enc)
+    } else {
+        crate::buffer::buffer_index_of_in(buf, value, start, end, enc)
+    };
+    if method_name == "includes" {
+        f64::from_bits(JSValue::bool(at >= 0).bits())
+    } else {
+        at as f64
     }
-    if crate::buffer::js_buffer_is_encoding(encoding) == 0 {
-        throw_unknown_encoding(encoding);
-    }
-    (start, crate::buffer::js_encoding_tag_from_value(encoding))
 }
 
 /// Whether `value` is an accepted `Buffer.prototype.copy/compare/equals`
@@ -822,7 +870,18 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
     // write methods of a zero-length Buffer with a no-op to MEASURE a packet
     // before allocating it; dispatching the native method regardless would
     // write into the empty buffer and throw RangeError [ERR_OUT_OF_RANGE].
-    if crate::buffer::buffer_has_own_prop(addr, method_name) {
+    // The same walk of the bag answers whether the cell owns `constructor` or
+    // a [[Prototype]] link: the cell's half of the species proof that
+    // `slice` / `subarray` below take.
+    let [own_method, own_ctor, own_proto] = crate::buffer::store::bag_holds_each(
+        crate::buffer::store::bag(addr),
+        [
+            method_name.as_bytes(),
+            b"constructor",
+            crate::buffer::store::PROTOTYPE_KEY.as_bytes(),
+        ],
+    );
+    if own_method {
         let own_scope = crate::gc::RuntimeHandleScope::new();
         let own_receiver = own_scope.root_nanbox_f64(buf_f64);
         let own = crate::buffer::buffer_read_own_prop(addr, method_name)
@@ -942,6 +1001,17 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
         }
         "inspect" => {
             crate::builtins::js_util_inspect(buf_f64, f64::from_bits(crate::value::TAG_UNDEFINED))
+        }
+        // A `Uint8Array` takes `%TypedArray%.prototype.slice` / `subarray`
+        // (ToIntegerOrInfinity, TypedArraySpeciesCreate); a Node `Buffer`
+        // keeps its own same-brand result below.
+        "slice" | "subarray" if crate::buffer::is_uint8array_buffer(addr) => {
+            super::typed_array_proto_thunks::uint8_slice_method(
+                addr,
+                method_name,
+                args,
+                !own_ctor && !own_proto,
+            )
         }
         "slice" | "subarray" => {
             let scope = crate::gc::RuntimeHandleScope::new();
@@ -1184,49 +1254,18 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
                 i32_num(crate::buffer::js_buffer_compare(buf_ptr, other))
             }
         }
-        "indexOf" | "lastIndexOf" | "includes" => {
-            let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
-            let last = method_name == "lastIndexOf";
-            let (start, enc) = if crate::buffer::is_node_buffer(addr) {
-                node_buffer_search_args(args, len, last)
-            } else {
-                // `%TypedArray%.prototype` search methods: ToIntegerOrInfinity,
-                // so a NaN `fromIndex` is 0.
-                let start = if args.len() >= 2 {
-                    arg_i32(1)
-                } else if last {
-                    len - 1
-                } else {
-                    0
-                };
-                let enc = if args.len() >= 3 {
-                    crate::buffer::js_encoding_tag_from_value(args[2])
-                } else {
-                    0
-                };
-                (start, enc)
-            };
-            match method_name {
-                "indexOf" => i32_num(crate::buffer::js_buffer_index_of_enc(
-                    buf_f64,
-                    arg_or_zero(0),
-                    start,
-                    enc,
-                )),
-                "lastIndexOf" => i32_num(crate::buffer::js_buffer_last_index_of_enc(
-                    buf_f64,
-                    arg_or_zero(0),
-                    start,
-                    enc,
-                )),
-                _ => i32_bool(crate::buffer::js_buffer_includes_enc(
-                    buf_f64,
-                    arg_or_zero(0),
-                    start,
-                    enc,
-                )),
-            }
+        // A plain `Uint8Array` (or a subclass instance) has
+        // `%TypedArray%.prototype`'s search methods: only a Number equal to an
+        // element matches, and the `fromIndex` is ToIntegerOrInfinity.
+        "indexOf" | "lastIndexOf" | "includes" if !crate::buffer::is_node_buffer(addr) => {
+            crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(
+                addr,
+                method_name,
+                args,
+            )
+            .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
         }
+        "indexOf" | "lastIndexOf" | "includes" => node_buffer_search(addr, method_name, args),
         // `buf.at(i)` — supports negative indices like Array.prototype.at.
         "at" => {
             let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;

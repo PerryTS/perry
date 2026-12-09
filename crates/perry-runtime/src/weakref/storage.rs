@@ -207,6 +207,8 @@ impl WeakStorage {
         match self.insertion_probe(key) {
             Probe::Vacant(bucket) => self.insert_at(key, value, bucket),
             Probe::Hit(_, entry) => {
+                // GCCONC slice 3 (SATB): the replaced value leaves the entry.
+                crate::gc::satb_log_range(&(*entry).value as *const u64, 1);
                 (*entry).value = value;
                 self.remember(entry);
             }
@@ -245,6 +247,9 @@ impl WeakStorage {
         let bucket = *self.entry_buckets().add(slot as usize) as usize;
         debug_assert_eq!(*self.buckets().add(bucket), slot);
         *self.buckets().add(bucket) = DELETED;
+        // No SATB log here: the collector's weak pass removes dead entries
+        // through this path too, and logging their values would revive them.
+        // The mutator delete logs before calling it (operations.rs).
         (*entry).key = TAG_UNDEFINED;
         // Empty entries have no JS edges. Their value word is a free offset.
         (*entry).value = u64::from(self.free);
@@ -326,7 +331,7 @@ pub(super) fn initialize(this: f64, class: u32) -> f64 {
 }
 
 /// Rooted slow path only. Allocation may move the owner and its old cell.
-pub(super) unsafe fn grow(map: crate::gc::RuntimeHandle<'_>) -> *mut WeakStorage {
+pub(crate) unsafe fn grow(map: crate::gc::RuntimeHandle<'_>) -> *mut WeakStorage {
     let owner = js_nanbox_get_pointer(map.get_nanbox_f64()) as *mut ObjectHeader;
     crate::object::object_meta_ensure(
         crate::meta_obj_runtime_born!(owner),
@@ -370,6 +375,7 @@ pub(super) unsafe fn grow(map: crate::gc::RuntimeHandle<'_>) -> *mut WeakStorage
     // A1_UNPROVEN: record-first: WeakRef holder layout word (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(owner as *mut _));
     let bits = JSValue::pointer(fresh.cast()).bits();
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
     (*meta).native_state = bits;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,

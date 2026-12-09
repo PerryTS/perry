@@ -68,7 +68,12 @@ impl Model {
             if self.call_place.contains_key(&call) {
                 return call;
             }
-            let parent = self.sum.tmpl_of.get(&call).or_else(|| self.made_root.get(&call)).copied()
+            let parent = self
+                .sum
+                .tmpl_of
+                .get(&call)
+                .or_else(|| self.made_root.get(&call))
+                .copied()
                 .or_else(|| self.calls.get(call as usize).map(|c| c.site));
             match parent {
                 Some(earlier) if earlier < call => call = earlier,
@@ -108,10 +113,13 @@ impl Model {
     /// per run. A run's calls on distinct target nodes (one per item of
     /// `Promise.all`'s list) stay distinct calls.
     ///
-    /// TERMINATES (no cap, no depth limit): keys are (root program call,
-    /// code position, finite discriminator, counts): a finite set (a root
-    /// is a program call, a touch, `TOUCH_ROOT`, the first native call of
-    /// one, or the maker-chain root of a made call: MADEROOT); a join
+    /// TERMINATES (no cap, no depth limit) once the roots are finite: keys
+    /// are (root, code position, finite discriminator, counts) (a root is a
+    /// program call, a touch, `TOUCH_ROOT`, the first native call of one,
+    /// or the maker-chain root of a made call: MADEROOT; touches and other
+    /// solver-pushed calls are as many as the tokens in the precise solve,
+    /// which its bounds end, and are their program-text origin in the
+    /// finite fallback: `solver_call_raw`); a join
     /// adds only edges between existing nodes: finitely many; no callee
     /// constraint is ever added twice. EXACT: the runs joined under one
     /// root only merge their value sets in the shared call (sound,
@@ -164,6 +172,7 @@ impl Model {
                     self.chain_join(c, tg, target, &cs);
                     return c;
                 }
+                let cs = self.own_call_operands(cs);
                 let id = self.solver_call_raw(by, cs);
                 self.chain_calls.insert(k, (id, target));
                 self.chain_root.insert(id, id);
@@ -338,12 +347,32 @@ impl Model {
     /// allocates under one root to one abstract object, as a program site's
     /// births are one token per (site, birth context). Sound: it only
     /// merges value sets of objects allocated at the same position.
-    /// TERMINATES: roots x code positions is finite (a new made call per
-    /// run no longer means a new template, a new token, a new run). A call
-    /// made before the summaries counts as a program call and keeps its own
-    /// id.
+    /// Sites per (root, code position): a new made call per run no longer
+    /// means a new template, a new token, a new run. A call made before the
+    /// summaries counts as a program call and keeps its own id.
+    /// TERMINATES only with finitely many roots: a root is also a call the
+    /// solver pushes itself (a protocol touch, one per (token, protocol);
+    /// an accessor group's call, one per (holder, key, value); a Proxy
+    /// forward; `bound_merged`), so in the precise solve the roots grow
+    /// with the tokens and nothing here bounds them: the precise solve ends
+    /// at its work and size bounds (`FactsConfig::max_work`, `max_pts`,
+    /// set in every configuration). In the finite fallback every root is
+    /// its program-text origin (`fallback_origin`, DESIGN WIDEN24 section 2
+    /// key 4), a finite set.
     #[track_caller]
     pub(crate) fn solver_call_raw(&mut self, by: CallId, mut cs: CallSite) -> CallId {
+        // SHARED-RET: later makers join a made call (`chain_join`,
+        // `solver_call_keyed_id`), and its result reaches each joiner's
+        // result over an edge out of its own. A maker's result node that is
+        // a sink (a protocol call's: the values go back to the runtime only)
+        // has no edge out, so it is not the shared call's result: the call
+        // gets a result node of its own, which reaches the maker's.
+        if self.nodes[cs.ret as usize].sink {
+            let ret = self.node_l("made-ret");
+            self.nodes[ret as usize].frame = self.nodes[cs.ret as usize].frame;
+            self.edge(ret, cs.ret);
+            cs.ret = ret;
+        }
         let id = self.calls.len() as CallId;
         let root = self.made_root.get(&by).copied().unwrap_or(by);
         if self.sum.ready && cs.site == id {
@@ -397,6 +426,53 @@ impl Model {
         }
     }
 
+    /// Rule R-FRESH-ROOT (DESIGN BIRTH1 section 4, owner 2026-12-07): the
+    /// site of call `id` (about to be pushed) that the solver makes for
+    /// token `t` with no maker call behind it: a member call of a receiver
+    /// (`collections::member_call`, one per (token, key)), a global symbol
+    /// accessor's call (one per (token, access)). The call descends from
+    /// the program call that birthed `t` (`tok_birth_call`): its site is
+    /// the made site of (that call's program root, `made_site_root`; the
+    /// solver's code position, `track_caller`), FRESHSITE R1's key. What a
+    /// native births at the call (`site_tmpl`) is then one template per
+    /// (program root, code position, kind), finite by the program text,
+    /// not one per receiver token (workbench: the 32 Event objects an
+    /// `on*` setter passes its handler, born at each of 209,018 setter
+    /// calls of element tokens). A token no call birthed keys
+    /// `CallId::MAX`. Sound as FRESHSITE R1: it only merges the objects one
+    /// code position allocates under one root. Before the summaries the
+    /// call keeps its own id, as in `solver_call_raw`.
+    #[track_caller]
+    pub(crate) fn tok_call_site(&mut self, id: CallId, t: Tok) -> CallId {
+        if self.freshroot_off || !self.sum.ready {
+            return id;
+        }
+        let loc = std::panic::Location::caller();
+        let prog = match self.tok_birth_call(t) {
+            Some(b) => {
+                let r = self.made_root.get(&b).copied().unwrap_or(b);
+                self.made_site_root(r)
+            }
+            None => CallId::MAX,
+        };
+        *self.made_sites.entry((prog, loc)).or_insert(id)
+    }
+
+    /// The call that birthed token `t`: a builtin object's birth site, else
+    /// the call its birth context names (the call itself, or a maker
+    /// context's birth site). `None` for a token no call birthed.
+    fn tok_birth_call(&self, t: Tok) -> Option<CallId> {
+        let TokKind::Obj(tm, c) = self.toks[t as usize] else {
+            return None;
+        };
+        let n = self.calls.len();
+        let call = |x: CallId| ((x as usize) < n).then_some(x);
+        if let TmplKind::BObj { site, .. } = self.tmpls[tm as usize].kind {
+            return call(site);
+        }
+        call(c).or_else(|| self.made_entry(c).and_then(|(s, _)| call(s)))
+    }
+
     /// The call maker `key` (`MK_*`, with its finite aux: a bound value,
     /// a token, a step) makes for `by`, one per (root of `by`, key, arity):
     /// every solver-made call descends from a program call through
@@ -416,12 +492,35 @@ impl Model {
         target: Option<NodeId>,
         cs: CallSite,
     ) -> Option<CallId> {
-        let cs = if self.finite_fallback { self.finite_call_list(by, cs) } else { cs };
+        self.solver_call_keyed_id(by, key, target, cs).ok()
+    }
+
+    /// `solver_call_keyed` that also names the root's call a maker joined
+    /// (`Err`): a maker whose callee constraint carries a node of its own
+    /// besides the callee (`Reflect.construct`'s new target) adds that
+    /// constraint, on its own nodes, for the joined call too.
+    #[track_caller]
+    pub(crate) fn solver_call_keyed_id(
+        &mut self,
+        by: CallId,
+        key: (u8, u32, u32),
+        target: Option<NodeId>,
+        cs: CallSite,
+    ) -> Result<CallId, CallId> {
+        let cs = if self.finite_fallback {
+            self.finite_call_list(by, cs)
+        } else {
+            cs
+        };
         let root = self.made_root.get(&by).copied().unwrap_or(by);
         // Finite fallback: one made call per (source call, maker, aux,
         // capped arity): a root a direct push minted (a Proxy forward, a
         // protocol touch) is keyed by the program call it descends from.
-        let root = if self.finite_fallback { self.fallback_origin(root) } else { root };
+        let root = if self.finite_fallback {
+            self.fallback_origin(root)
+        } else {
+            root
+        };
         let k = (
             root,
             key.0,
@@ -454,13 +553,14 @@ impl Model {
                     self.edge(a, b);
                 }
             }
-            return None;
+            return Err(m);
         }
         // The one call is joined by every maker under the root: its own
         // throw node reaches each maker's region (one edge per maker).
         let region = cs.region;
         let raise = self.node_l("solver-call-raise");
         self.edge(raise, region);
+        let cs = self.own_call_operands(cs);
         let id = self.solver_call_raw(
             by,
             CallSite {
@@ -469,7 +569,7 @@ impl Model {
             },
         );
         self.solver_keyed.insert(k, (id, target));
-        Some(id)
+        Ok(id)
     }
 
     /// Finite fallback: a made call keeps at most `A` explicit positions
@@ -488,7 +588,11 @@ impl Model {
             Some(a) => a,
             None => {
                 let n = self.sum.n_prog.min(self.calls.len());
-                let a = self.calls[..n].iter().map(|c| c.args.len()).max().unwrap_or(0);
+                let a = self.calls[..n]
+                    .iter()
+                    .map(|c| c.args.len())
+                    .max()
+                    .unwrap_or(0);
                 self.finite_arity = Some(a);
                 a
             }
@@ -502,7 +606,8 @@ impl Model {
             self.edge(s, joined);
         }
         if !over.is_empty() {
-            let list = crate::builtins::site_tmpl_born(self, by, "finite argument list", true, false);
+            let list =
+                crate::builtins::site_tmpl_born(self, by, "finite argument list", true, false);
             let elements = self.field_any(list);
             for a in over {
                 self.edge(a, elements);
@@ -577,18 +682,81 @@ impl Model {
                 return self.birth_ctx(site);
             }
         }
-        self.birth_ctx(call)
+        self.birth_ctx_image(call, need)
     }
 
     /// The `sink_calls` of the summary of `f` (`s`), read once per summary.
-    pub(super) fn sink_calls_of(&mut self, f: FnIdx, s: &Rc<Summary>) -> Rc<Vec<SinkCall>> {
-        if let Some((k, v)) = self.sum.sink_of.get(&f) {
+    /// With `free_births` (rule R-RUN-IMAGE).
+    pub(super) fn sink_calls_of(
+        &mut self,
+        f: FnIdx,
+        s: &Rc<Summary>,
+    ) -> (Rc<Vec<SinkCall>>, Rc<Vec<u8>>) {
+        if let Some((k, v, b)) = self.sum.sink_of.get(&f) {
             if Rc::ptr_eq(k, s) {
-                return v.clone();
+                return (v.clone(), b.clone());
             }
         }
         let v = Rc::new(sink_calls(s));
-        self.sum.sink_of.insert(f, (s.clone(), v.clone()));
-        v
+        let b = Rc::new(free_births(s));
+        self.sum
+            .sink_of
+            .insert(f, (s.clone(), v.clone(), b.clone()));
+        (v, b)
+    }
+
+    /// Rule R-RUN-IMAGE: `call` is an instance copy in a per-site run
+    /// (`LAY_SITE`) whose operands `need` (bit 0 the receiver, bit 1 + i
+    /// argument i; `u32::MAX`: anything else) are the template call's own
+    /// nodes: absolute nodes, or outer slots of a run with no closure
+    /// context (`fill_instance` maps those to the template's node; a slot
+    /// of the run's frame is the run's own node). What the call births from
+    /// those operands alone is run-free: every run's object is an image of
+    /// the others, born in the run's site-free context (`birth_ctx_image`).
+    /// Decided from the summary's operands, so it never changes later.
+    pub(crate) fn run_image(&self, call: CallId, need: u32) -> bool {
+        if self.runimage_off || need == u32::MAX || !self.sum.ready || self.finite_fallback {
+            return false;
+        }
+        let Some(&(l, _)) = self.sum.call_lay.get(&call) else {
+            return false;
+        };
+        if l & !LAY_MASK != LAY_SITE || self.protocol_touch(call) {
+            return false;
+        }
+        let Some(&t) = self.sum.tmpl_of.get(&call) else {
+            return false;
+        };
+        let (c, o) = (&self.calls[call as usize], &self.calls[t as usize]);
+        let same_this = match (&c.this, &o.this) {
+            (ThisArg::Node(a), ThisArg::Node(b)) => a == b,
+            (ThisArg::Tok(a), ThisArg::Tok(b)) => a == b,
+            (ThisArg::Undef, ThisArg::Undef) => true,
+            _ => false,
+        };
+        if need & 1 != 0 && !same_this {
+            return false;
+        }
+        let args = need >> 1;
+        if args != 0 && !(c.spread.is_empty() && o.spread.is_empty()) {
+            return false;
+        }
+        (0..31usize)
+            .filter(|i| args >> i & 1 != 0)
+            .all(|i| c.args.get(i) == o.args.get(i))
+    }
+
+    /// The birth context of an object `call` makes from its operands `need`
+    /// alone: `birth_ctx`'s, except that a run-free birth of a per-site run
+    /// (`run_image`) is born in that run's site-free context: its program
+    /// site's, with the run's value chain, one object per birth site.
+    pub(crate) fn birth_ctx_image(&mut self, call: CallId, need: u32) -> CallId {
+        if self.run_image(call, need) {
+            if let Some(site) = self.origin_of(call) {
+                let vc = self.sum.call_lay[&call].1;
+                return self.made_ctx(site, LAY_NONE, vc);
+            }
+        }
+        self.birth_ctx(call)
     }
 }

@@ -116,7 +116,7 @@ fn wgpost_clone_runs_the_own_getter() {
 #[test]
 fn wgpost_stored_global_is_called() {
     let w = "function f(x: any): void { console.log(x); }\n\
-        (globalThis as any)[String(Date.now())] = (v: any) => { f(v); };\n\
+        (globalThis as any)[String(process.argv[2])] = (v: any) => { f(v); };\n\
         postMessage({ a: 1 });\nexport {};\n";
     let (tops, held, _, ps) = solve(&[("main", B_MAIN), ("w", w)], &["w.ts"], &["./w.ts"]);
     assert!(!held, "{tops:?}");
@@ -161,6 +161,9 @@ fn worker_global_native_values_run_their_models() {
         close(); removeEventListener(\"message\", () => {});\n\
         const c: any = close; c();\nexport {};\n";
     let (tops, held, _, _) = solve(&[("main", B_MAIN), ("w", w)], &["w.ts"], &["./w.ts"]);
-    assert!(!has(&tops, "Other.close") && !has(&tops, "Other.removeEventListener"), "{tops:?}");
+    assert!(
+        !has(&tops, "Other.close") && !has(&tops, "Other.removeEventListener"),
+        "{tops:?}"
+    );
     assert!(!held, "the realm is not held: {tops:?}");
 }

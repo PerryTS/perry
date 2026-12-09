@@ -3,11 +3,14 @@
 //! - `pool(p)`: one node per provider pool holding what the declarations
 //!   store into it and the births that name it, nothing else (decision d);
 //! - `native(<birth>)`: the birth's tokens, one per interface;
-//! - `is(slot, I)`: the slot's objects;
+//! - `is(slot, I)` and `stores(.., interface: I)`: the slot's platform
+//!   objects implementing `I` (the WebIDL brand check, `branded`);
 //! - `fresh_by_tag(arg, rel)`: a constant tag in the relation's map gives
 //!   that interface's object, any other tag one object per interface of
 //!   map ∪ default (decision e);
-//! - `global`: the realm's global object (R0, decision b).
+//! - `global`: the realm's global object (R0, decision b);
+//! - an interface object's [[Construct]] (`new I(..)`, `super(..)`) is
+//!   `host::construct`'s.
 use crate::model::{BuiltinNs, CallId, Cons, Model, NodeId, Tok, TokKind};
 
 fn table() -> &'static super::HostTable {
@@ -21,6 +24,10 @@ pub(crate) fn pool(m: &mut Model, name: &'static str) -> NodeId {
     }
     let n = m.node_l("host-pool");
     m.host_pools.push((name, n));
+    // The runtime realm's own pool (`node:<module>:<what>`) has no births.
+    if perry_hir::realm_manifest::runtime_pool(name) {
+        return n;
+    }
     for b in table().births.iter().filter(|b| b.pools.contains(&name)) {
         for t in birth(m, b.name) {
             m.add_tok(n, t);
@@ -68,13 +75,48 @@ pub(crate) fn birth_node(m: &mut Model, name: &str) -> NodeId {
     n
 }
 
-/// `is(slot, I)`: the objects of `src`. Narrowing to the instances of `I`
-/// is the manifest's optional precision (§1.4.2); every object of the pool
-/// is a token the solve knows, so the wider set is exact tokens, no ⊤.
-pub(crate) fn is(m: &mut Model, src: NodeId) -> NodeId {
+/// `is(slot, I)` and `stores(src -> dst, interface: I)`: the values of
+/// `src` an argument of WebIDL interface type `I` accepts (the conversion
+/// to an interface type: a platform object implementing `I`, else a
+/// TypeError, §1.4.2). `Cons::Brand` keeps the host-born objects that
+/// `branded` admits, ⊤ and markers, and the program class instances a
+/// `super()` into an interface's [[Construct]] made platform objects
+/// (`construct::brand_slot`); a primitive, any other program object, a
+/// Proxy, a function never flows.
+pub(crate) fn is(m: &mut Model, src: NodeId, interface: &str) -> NodeId {
     let dst = m.node_l("host-is");
-    m.cons(src, Cons::Objects { dst });
+    let proto = m.atom(&format!("{interface}.prototype"));
+    m.cons(src, Cons::Brand { proto, dst });
     dst
+}
+
+/// Is host-born `t` a platform object implementing the interface whose
+/// prototype is `proto` (`<provider>:I.prototype`)? A provider makes one:
+/// a birth, a `fresh(..)` / `fresh_by_tag(..)` result, a `new I(..)`
+/// result (`construct`) or a host singleton, each a `BObj` whose `what` is
+/// its host declaration. (A program subclass instance `super()` made one
+/// is `construct::brand_slot`'s.) It implements `I` when
+/// the declared chain from `what` reaches `I.prototype`: `I` itself or an
+/// interface inheriting from it (the manifest's `parent` links, which are
+/// the interfaces' inheritance).
+pub(crate) fn branded(m: &Model, t: Tok, proto: &str) -> bool {
+    let Some(h) = super::current() else {
+        return false;
+    };
+    let TokKind::Obj(tm, _) = m.toks[t as usize] else {
+        return false;
+    };
+    let crate::model::TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind else {
+        return false;
+    };
+    let mut at = h.entry(what);
+    while let Some(e) = at {
+        if e.name == proto {
+            return true;
+        }
+        at = e.proto.and_then(|p| h.entry(p));
+    }
+    false
 }
 
 /// The prototypes `fresh_by_tag(arg, rel)` makes an object of at `call`.

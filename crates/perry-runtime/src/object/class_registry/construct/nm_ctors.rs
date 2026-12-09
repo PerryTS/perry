@@ -232,10 +232,9 @@ pub(crate) unsafe fn nm_ctor_stream(
             let plain = crate::value::js_nanbox_pointer(js_object_alloc(0, 0) as i64);
             proto = crate::object::js_object_get_prototype_of(plain);
         }
-        return Some(crate::node_stream::emitter_new(
+        return Some(crate::node_stream::new_legacy_stream(
             proto,
             options.get_nanbox_f64(),
-            crate::object::runtime_layouts::LEGACY_STREAM::desc(),
         ));
     }
     None

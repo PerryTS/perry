@@ -183,3 +183,216 @@ fn for_in_key_store_skips_names_read_through_a_builtin_chain() {
     eprintln!("controls {e1:?}");
     assert!(e1.is_some());
 }
+
+/// FORIN-SAMEKEY: `D[k] = S[k]` under the loop's own key stores, per
+/// iteration, S.[[Get]](K) under that same K (ECMA-262 14.7.5.9/10, 7.1.19,
+/// 13.15.2). With several subjects and keys no name lists (react's
+/// `for (propName in props) "ref" !== propName && (newProps[propName] =
+/// props[propName])`), a named read on the copy reads that key of the
+/// subjects and their unknown-key values: never another subject's other
+/// fields, nor a value of a subject whose keys are unknown under a name.
+#[test]
+fn for_in_same_key_copy_keeps_each_key() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         function copy(props: any): any {
+           const d: any = {};
+           for (const k in props) \"ref\" !== k && (d[k] = props[k]);
+           return d;
+         }
+         const a: any = { label: new K(), ref: 1 };
+         a[process.argv[2]] = 5;
+         const b: any = { other: new Function(process.argv[3])() };
+         const r1 = copy(a);
+         copy(b);
+         copy([1, 2]);
+         const r = new R(r1.label);
+         console.log(r.v, r1.other);",
+    );
+    let k = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(
+        !k.top,
+        "a named read on the copy took another key's value: {k:?}"
+    );
+    assert!(k.objs.iter().any(|o| o.ends_with(":K")), "r1.label {k:?}");
+}
+
+/// FORIN-SAMEKEY: the copy keeps what the subject holds under keys no name
+/// lists (its any-key field) and every value of a subject whose keys are
+/// unknown (unknown code's object): those stay under any key.
+#[test]
+fn for_in_same_key_copy_keeps_unknown_keys() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         function copy(props: any): any {
+           const d: any = {};
+           for (const k in props) d[k] = props[k];
+           return d;
+         }
+         const a: any = { label: 1 };
+         a[process.argv[2]] = new K();
+         const r1 = copy(a);
+         const r = new R(r1.label);
+         const u = copy(new Function(process.argv[3])());
+         console.log(r.v, new R(u.label).v);",
+    );
+    let k = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(
+        k.objs.iter().any(|o| o.ends_with(":K")),
+        "unknown-key value lost: {k:?}"
+    );
+    assert!(k.top, "unknown code's object under a name: {k:?}");
+}
+
+/// FORIN-HEADKEY: a head that assigns a `var` declared elsewhere
+/// (`for (k in …)`, react's createElement) binds the iteration's key before
+/// the body (ECMA-262 14.7.5.7 PutValue), and a comma subject is its last
+/// operand (13.16.1): the copies are per key of the head's value, not every
+/// value of the re-assigned local `n` (a Number's chain) under every key.
+#[test]
+fn for_in_head_assign_copy_keeps_each_key() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class Q { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         function make(type: any, config: any): any {
+           var k: any, props: any = {}, key: any = null;
+           if (null != config)
+             for (k in (void 0 !== config.key && (key = \"\" + config.key), config))
+               \"key\" !== k && (props[k] = config[k]);
+           var n: any = arguments.length - 2;
+           if (1 === n) props.children = key;
+           if (type && type.defaultProps)
+             for (k in ((n = type.defaultProps), n)) void 0 === props[k] && (props[k] = n[k]);
+           return props;
+         }
+         function T() {}
+         (T as any).defaultProps = { color: new K() };
+         const p = make(T, { label: [1], key: \"x\" });
+         const r = new R(p.color);
+         const q = new Q(p.label);
+         console.log(r.v, q.v);",
+    );
+    let r = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(!r.top, "{r:?}");
+    assert!(
+        r.objs.iter().any(|o| o.ends_with(":K")),
+        "p.color lost K: {r:?}"
+    );
+    assert_eq!(
+        r.objs.len(),
+        1,
+        "p.color took another key's value or a Number member: {r:?}"
+    );
+    assert_eq!(
+        (r.funcs, r.builtin_objs),
+        (0, 0),
+        "p.color holds a Number's chain members: {r:?}"
+    );
+    let q = field(tmpl(&pf, "Q"), "v").kind.clone();
+    assert!(
+        !q.objs.iter().any(|o| o.ends_with(":K")),
+        "p.label took color's value: {q:?}"
+    );
+}
+
+/// FORIN-SAMEKEY-ENUM: the copy `np[p] = C[p]` in `for (p in C)` whose
+/// subject is a re-assigned parameter (`C = C.defaultProps`, the narrowed
+/// head copy, not ENUM1) reads only C's enumerable keys (ECMA-262 14.7.5.9):
+/// a Number or Boolean subject yields no key, a String its index keys; the
+/// built-in prototype members (`toFixed`, `constructor`, ...) are not
+/// enumerable and never reach the copy, also under the unknown key that
+/// `u`'s computed write leaves among the loop's keys.
+#[test]
+fn for_in_narrowed_subject_copy_reads_enumerable_keys() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         function resolve(C: any, base: any): any {
+           var np: any = base, p: any;
+           if ((C = C.defaultProps)) {
+             np = {};
+             for (p in C) void 0 === np[p] && (np[p] = C[p]);
+           }
+           return np;
+         }
+         function A() {}
+         function B() {}
+         function D() {}
+         function E() {}
+         (A as any).defaultProps = { color: new K() };
+         (B as any).defaultProps = 5;
+         (D as any).defaultProps = true;
+         function U() {}
+         (E as any).defaultProps = \"ab\";
+         const u: any = {};
+         u[String(Math.random())] = 2;
+         (U as any).defaultProps = u;
+         const xs = [resolve(A, {}), resolve(B, {}), resolve(D, {}), resolve(E, {}), resolve(U, {})];
+         for (const x of xs) console.log(new R(x.color).v, new R(x[0]).v);",
+    );
+    let r = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(!r.top, "{r:?}");
+    assert!(r.objs.iter().any(|o| o.ends_with(":K")), "lost K: {r:?}");
+    assert_eq!(r.objs.len(), 1, "a copy took another value: {r:?}");
+    assert_eq!(
+        (r.funcs, r.builtin_objs),
+        (0, 0),
+        "a primitive subject copied its prototype members: {r:?}"
+    );
+}
+
+/// Rule ENUM-ERROR: a for-in copy over an Error (a language one, one the
+/// program gave `code`, one with a `cause`, the core error a failed
+/// `JSON.parse` throws) reads only its enumerable keys: what the program
+/// created on it (`code`) and the host keys of the core error, never the
+/// non-enumerable `message`, `stack`, `cause`, nor a member of its
+/// prototype chain (the Error constructors, `Error.prototype.toString`,
+/// the `Object.prototype` methods), through the plain subject (ENUM1) and
+/// the narrowed one (FORIN-SAMEKEY-ENUM) alike.
+#[test]
+fn for_in_error_subject_copy_reads_enumerable_keys() {
+    let pf = facts(
+        "class R { v: any; constructor(v: any) { this.v = v; } }
+         class K { x = 1; }
+         class C { y = 2; }
+         function resolve(T: any, base: any): any {
+           var np: any = base, p: any;
+           if ((T = T.defaultProps)) {
+             np = {};
+             for (p in T) void 0 === np[p] && (np[p] = T[p]);
+           }
+           return np;
+         }
+         function copy(S: any): any { const d: any = {}; for (const k in S) d[k] = S[k]; return d; }
+         const e1: any = new Error(\"m\");
+         const e2: any = new TypeError(\"t\");
+         e2.code = new K();
+         const e3: any = new Error(\"c\", { cause: new C() });
+         let e4: any = null;
+         try { JSON.parse(String(Math.random())); } catch (e) { e4 = e; }
+         function A() {}
+         function B() {}
+         (A as any).defaultProps = e2;
+         (B as any).defaultProps = e4;
+         const xs = [copy(e1), copy(e2), copy(e3), copy(e4), resolve(A, {}), resolve(B, {})];
+         for (const x of xs) for (const k in x) console.log(new R(x[k]).v);",
+    );
+    let r = field(tmpl(&pf, "R"), "v").kind.clone();
+    assert!(!r.top, "{r:?}");
+    assert!(r.objs.iter().any(|o| o.ends_with(":K")), "lost K: {r:?}");
+    assert_eq!(
+        r.objs.len(),
+        1,
+        "a copy took a non-enumerable value (cause): {r:?}"
+    );
+    // The one builtin object is the core error's `requireStack` array
+    // (R-CEOWN), an enumerable own key of a failed require's error in Node.
+    assert_eq!(
+        (r.funcs, r.builtin_objs),
+        (0, 1),
+        "an Error subject copied its chain's members: {r:?}"
+    );
+}

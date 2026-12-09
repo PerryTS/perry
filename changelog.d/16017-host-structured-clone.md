@@ -1,0 +1,1 @@
+- runtime: native embedders can read and rebuild Date, RegExp, Map, Set, Error and primitive-wrapper internal slots for structured clone (perry_host_structured_*_v1, native-host-objects)

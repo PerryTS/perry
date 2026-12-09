@@ -1,0 +1,1 @@
+- - Native host builds: a bare global read (`Math`, `Array`, `console`, ...) is answered by the entered realm's global object's own layout again, instead of going through the host's window-proxy trap on every read.

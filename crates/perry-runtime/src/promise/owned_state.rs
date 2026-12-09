@@ -68,8 +68,25 @@ pub(super) unsafe fn take_list(promise: *mut Promise, slot: u32) -> *mut crate::
     list
 }
 
+/// A pointer field of an owned record. A null pointer (an absent handler, no
+/// chained promise) is `undefined`, never `POINTER_TAG` over a zero payload:
+/// the collector traces these words as NaN-boxed values.
 pub(super) fn pointer_word<T>(ptr: *const T) -> f64 {
-    f64::from_bits(crate::value::POINTER_TAG | ptr as u64)
+    if ptr.is_null() {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    } else {
+        f64::from_bits(crate::value::POINTER_TAG | ptr as u64)
+    }
+}
+
+/// Decode a [`pointer_word`]: null for a non-pointer word.
+pub(super) unsafe fn pointer_at<T>(list: *const crate::array::ArrayHeader, index: u32) -> *mut T {
+    let bits = crate::array::js_array_get(list, index).bits();
+    if bits & crate::value::TAG_MASK == crate::value::POINTER_TAG {
+        (bits & crate::value::POINTER_MASK) as *mut T
+    } else {
+        std::ptr::null_mut()
+    }
 }
 
 /// Capture native token custody in an old collecting holder. Empty snapshots

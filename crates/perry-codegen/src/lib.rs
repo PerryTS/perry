@@ -38,8 +38,8 @@ pub mod fallback_diag;
 pub(crate) mod fn_info;
 pub(crate) mod fn_record;
 pub mod function;
-pub(crate) mod function_spool;
 pub mod function_order;
+pub(crate) mod function_spool;
 pub(crate) mod gc_call_effects;
 pub mod verify_facts;
 pub use gc_call_effects::GcEffects;
@@ -164,11 +164,11 @@ pub use collectors::segview::{
     segview_diag_enabled, segview_lowering_enabled, segview_rewrite_module, SegViewDiag,
 };
 // Object model step 3: the program-wide prototype-write census.
+pub use expr::array_proto_guard::{program_array_chain_facts_key, set_program_array_chain_facts};
 pub use layout_desc::create_families::{
     name_computed_class_fields, program_proto_exports, program_proto_exports_key,
     set_program_proto_exports,
 };
-pub use expr::array_proto_guard::{program_array_chain_facts_key, set_program_array_chain_facts};
 pub use proto_constants::{
     program_proto_census_key, program_shadow_writes_key, set_program_proto_census,
     set_program_shadow_writes, ClassShadowWrites,

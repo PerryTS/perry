@@ -1,0 +1,1 @@
+- perry-wpfacts: six source files over the 2000-line limit are split into submodules (a pure move).

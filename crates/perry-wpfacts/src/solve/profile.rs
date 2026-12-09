@@ -11,9 +11,10 @@ impl Model {
         if let Some(s) = self.stop_top.as_mut() {
             s.phase = phase;
         }
+        let wt = self.work_total();
         let Some(p) = self.prof.as_mut() else { return };
         let (at, w0, ph) = p.at;
-        let w = self.work.get() - w0;
+        let w = wt - w0;
         if w != 0 {
             if at == NO_NODE {
                 *p.phase.entry(ph).or_default() += w;
@@ -21,9 +22,9 @@ impl Model {
                 *p.node.entry(at).or_default() += w;
             }
         }
-        p.at = (n, self.work.get(), phase);
-        if self.work.get() >= p.next_curve {
-            p.next_curve = (self.work.get() / WorkProfile::STEP + 1) * WorkProfile::STEP;
+        p.at = (n, wt, phase);
+        if wt >= p.next_curve {
+            p.next_curve = (wt / WorkProfile::STEP + 1) * WorkProfile::STEP;
             let cons: usize = self.nodes.iter().map(|n| n.cons.len()).sum();
             let succ: usize = self.nodes.iter().map(|n| n.succ.len()).sum();
             let stored_entries = self
@@ -34,7 +35,7 @@ impl Model {
             let stored_values: usize = self.native_writes.values().map(|w| w.stored.len()).sum();
             eprintln!(
                 "perry: wpfacts curve work={} pops={} nodes={} pts={} cons={} toks={} insts={} wl={} succ={succ} answered={} answer_keys={} stored_entries={stored_entries} stored_values={stored_values} replays={} fed={}",
-                self.work.get(),
+                self.work_total(),
                 self.pops,
                 self.nodes.len(),
                 self.pts_entries,
@@ -59,7 +60,7 @@ impl Model {
         let in_pops: u64 = p.node.values().sum();
         eprintln!(
             "perry: wpfacts work total={} in pops={in_pops} phases={ph:?} steps pop-charge={} fast-copy={} copy={} copy-extra={}",
-            self.work.get(), p.step[0], p.step[1], p.step[2], p.step[3]
+            self.work_total(), p.step[0], p.step[1], p.step[2], p.step[3]
         );
         let [sites, shaped, no_ctor] = self.key_shape_census;
         eprintln!(
@@ -116,7 +117,7 @@ impl Model {
         for (w, n) in ns.into_iter().take(20) {
             let node = &self.nodes[n as usize];
             let mut kinds: crate::pts::FxHashMap<&'static str, u32> = Default::default();
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 *kinds.entry(c.kind_name()).or_default() += 1;
             }
             let mut kinds: Vec<_> = kinds.into_iter().collect();
@@ -260,7 +261,7 @@ impl Model {
             };
             let mut rules = Vec::new();
             for &h in &hosts {
-                for c in &self.nodes[h as usize].cons {
+                for c in self.nodes[h as usize].cons.iter() {
                     if let Cons::FieldTruthy { key, test, dst } = *c {
                         if dst == n {
                             rules.push(format!(

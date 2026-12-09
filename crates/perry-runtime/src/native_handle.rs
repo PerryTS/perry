@@ -321,27 +321,39 @@ unsafe fn finalize_once(handle: *mut NativeHandleHeader) -> bool {
 /// `account` is false only on the thread-teardown path, where the collector's
 /// thread-local pacing counters may already be destroyed and no longer matter.
 unsafe fn finalize_once_with(handle: *mut NativeHandleHeader, account: bool) -> bool {
-    release_once_with(handle, account, |finalizer, resource| {
-        finalizer(resource, ptr::null_mut())
-    })
+    release_once_with(handle, |owed| owed.run(account))
 }
 
-/// A drop the host collector's finalizer owes but may not run in place: the
-/// cell's finalizer and its resource. The resource is a separate native
-/// allocation, never the cell, so it outlives the reclaimed cell.
+/// The release a dead or closed cell owes: its drop function (`None` when the
+/// cell owns nothing to drop), the resource, and the external bytes the
+/// resource still holds (0 once a collection queued it: it released them). The resource is a separate native allocation, never
+/// the cell, so it outlives the reclaimed cell.
 struct OwedRelease {
-    finalizer: NativeHandleFinalizer,
+    finalizer: Option<NativeHandleFinalizer>,
     resource: *mut c_void,
+    bytes: u64,
 }
 
-/// This thread's owed drops, oldest first. Thread exit runs what is left,
-/// as the arena's teardown walk does for its own cells.
+impl OwedRelease {
+    /// Drop the resource, then stop charging its bytes.
+    unsafe fn run(self, account: bool) {
+        if let Some(finalizer) = self.finalizer {
+            finalizer(self.resource, ptr::null_mut());
+        }
+        if account && self.bytes != 0 {
+            crate::gc::gc_note_external_side_free(self.bytes as usize);
+        }
+    }
+}
+
+/// This thread's owed releases, oldest first: one FIFO. Thread exit runs what
+/// is left, as the arena's teardown walk does for its own cells.
 struct DeferredReleases(std::cell::RefCell<std::collections::VecDeque<OwedRelease>>);
 
 impl Drop for DeferredReleases {
     fn drop(&mut self) {
         for owed in self.0.get_mut().drain(..) {
-            unsafe { (owed.finalizer)(owed.resource, ptr::null_mut()) };
+            unsafe { owed.run(false) };
         }
     }
 }
@@ -351,38 +363,75 @@ crate::perry_thread_local! {
         DeferredReleases(std::cell::RefCell::new(std::collections::VecDeque::new()));
 }
 
-/// The host collector's finalize of a dead cell (SW2 contract). The host may
-/// run it at any host allocation, inside a no-collect region, where foreign
-/// code (a C finalizer, a Rust payload's drop) must not run. The cell is
-/// finalized and its external bytes released now; the drop is queued and the
-/// existing safepoint-pending word armed, so the next precise safepoint (an
-/// armed loop poll or a runtime poll) runs it, outside every region.
-pub(crate) unsafe fn defer_native_handle_release_for_gc(handle: *mut NativeHandleHeader) {
-    let _ = release_once_with(handle, true, |finalizer, resource| {
-        DEFERRED_RELEASES.with(|queue| {
-            queue.0.borrow_mut().push_back(OwedRelease {
-                finalizer,
-                resource,
-            })
+/// Releases one precise safepoint runs before it returns to the program; the
+/// rest wait for the next safepoint, which the remainder re-arms. Bounds the
+/// mutator time one safepoint spends on native drops.
+const OWED_RELEASE_BATCH: usize = 64;
+
+/// A collection's finalize of a dead cell: this collector's sweep, or the host
+/// collector's finalize (SW2 contract, which may run inside a no-collect
+/// region). A collection never runs foreign code (a C finalizer, a Rust
+/// payload's drop): the cell is detached now, the drop is queued on this
+/// thread's FIFO and the precise safepoint poll is armed, so the next precise
+/// safepoint runs it on this thread, outside every collection
+/// ([`drain_deferred_releases`]).
+///
+/// The cell's external bytes are released here, by the collection whose
+/// verdict made them garbage, exactly as before the drop moved out: every
+/// post-collection pacing baseline reads the live external bytes as "what
+/// survived", and no later collection can reclaim bytes that only the queued
+/// drop frees. (Kept charged until the drop, they re-based every band on dead
+/// bytes: fulls 177 -> 34 and peak RSS 332 -> 1000 MB on the GCC1 zlib bench.)
+pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHeader) {
+    let _ = release_once_with(handle, |mut owed| {
+        let bytes = std::mem::take(&mut owed.bytes);
+        if bytes != 0 {
+            crate::gc::gc_note_external_side_free(bytes as usize);
+        }
+        if owed.finalizer.is_none() {
+            return;
+        }
+        let mut owed = Some(owed);
+        let queued = DEFERRED_RELEASES.try_with(|queue| {
+            queue
+                .0
+                .borrow_mut()
+                .push_back(owed.take().expect("owed release"))
         });
-        crate::gc::set_safepoint_pending(true);
+        match (queued, owed) {
+            (Ok(()), _) => crate::gc::arm_precise_safepoint(),
+            // The thread's queue is already destroyed: this is its exit, which
+            // runs every owed release.
+            (Err(_), Some(owed)) => owed.run(false),
+            (Err(_), None) => {}
+        }
     });
 }
 
-/// Run every drop the host finalizer queued. Only from a precise safepoint
-/// where collection is allowed (`gc::external::host_precise_safepoint`), never
-/// inside a no-collect region. A drop may allocate and so queue more; the loop
-/// runs those too. True when anything ran.
+/// Run up to [`OWED_RELEASE_BATCH`] queued releases, oldest first. Only from a
+/// declared precise safepoint, after its collection (the end of
+/// `gc_safepoint_moving_minor`: the outermost microtask boundary and armed loop
+/// polls; `gc::external::host_precise_safepoint`; an explicit `gc()`, which
+/// drains to empty), never inside a collection or a no-collect region. A release may allocate,
+/// collect and so queue more; they join the same FIFO. A remainder re-arms the
+/// poll. True when anything ran.
 pub(crate) fn drain_deferred_releases() -> bool {
-    let mut ran = false;
-    loop {
+    for ran in 0..OWED_RELEASE_BATCH {
         let next = DEFERRED_RELEASES.with(|queue| queue.0.borrow_mut().pop_front());
         let Some(owed) = next else {
-            return ran;
+            return ran != 0;
         };
-        unsafe { (owed.finalizer)(owed.resource, ptr::null_mut()) };
-        ran = true;
+        unsafe { owed.run(true) };
     }
+    if deferred_releases_pending() {
+        crate::gc::arm_precise_safepoint();
+    }
+    true
+}
+
+/// Whether this thread still owes queued releases.
+pub(crate) fn deferred_releases_pending() -> bool {
+    DEFERRED_RELEASES.with(|queue| !queue.0.borrow().is_empty())
 }
 
 #[cfg(test)]
@@ -390,12 +439,12 @@ pub(crate) fn deferred_release_count() -> usize {
     DEFERRED_RELEASES.with(|queue| queue.0.borrow().len())
 }
 
-/// [`finalize_once_with`] with the drop handed to `run`: run in place, or
-/// queued by the host collector's finalizer.
+/// Detach the cell's resource at most once and hand its [`OwedRelease`] to
+/// `run`: run in place (explicit release, thread teardown) or queued by a
+/// collection ([`finalize_native_handle_for_gc`]).
 unsafe fn release_once_with(
     handle: *mut NativeHandleHeader,
-    account: bool,
-    run: impl FnOnce(NativeHandleFinalizer, *mut c_void),
+    run: impl FnOnce(OwedRelease),
 ) -> bool {
     if handle.is_null() || (*handle).finalized != 0 {
         return false;
@@ -415,18 +464,18 @@ unsafe fn release_once_with(
     let should_finalize = (*handle).ownership == OWNERSHIP_OWNED
         && !(*handle).resource_ptr.is_null()
         && drop_fn.is_some();
-    if let (true, Some(finalizer)) = (should_finalize, drop_fn) {
-        #[cfg(feature = "native-payload-test-census")]
+    #[cfg(feature = "native-payload-test-census")]
+    if should_finalize {
         crate::native_payload::test_census::dropped((*handle).type_id);
-        run(finalizer, (*handle).resource_ptr);
     }
+    run(OwedRelease {
+        finalizer: if should_finalize { drop_fn } else { None },
+        resource: (*handle).resource_ptr,
+        bytes: std::mem::take(&mut (*handle).external_bytes),
+    });
     (*handle).finalized = 1;
     (*handle).resource_ptr = ptr::null_mut();
     (*handle).ownership = OWNERSHIP_NULL;
-    let bytes = std::mem::take(&mut (*handle).external_bytes);
-    if account && bytes != 0 {
-        crate::gc::gc_note_external_side_free(bytes as usize);
-    }
     should_finalize
 }
 
@@ -780,10 +829,6 @@ pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
             0
         }
     }
-}
-
-pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHeader) {
-    let _ = finalize_once(handle);
 }
 
 #[cfg(test)]

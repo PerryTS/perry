@@ -17,13 +17,15 @@ use icu_datetime::DateTimeFormatterPreferences;
 use icu_locale_core::Locale;
 use writeable::{Part, PartsWrite, Writeable};
 
-mod default_numeric_patterns;
 #[cfg(feature = "intl-full-data")]
 mod compose;
+mod default_numeric_patterns;
 #[cfg(feature = "intl-full-data")]
 mod full_time;
 #[cfg(feature = "intl-full-data")]
-pub(crate) use compose::{default_hour_cycle, format_parts, resolve_hour_cycle, zone_name, FullReq};
+pub(crate) use compose::{
+    default_hour_cycle, format_parts, resolve_hour_cycle, zone_name, FullReq,
+};
 use default_numeric_patterns::YMD_PATTERNS;
 
 /// dateStyle / timeStyle length.

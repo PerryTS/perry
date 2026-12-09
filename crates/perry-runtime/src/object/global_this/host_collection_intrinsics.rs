@@ -376,8 +376,7 @@ fn species_info() -> &'static JsFunctionInfo {
 }
 pub(crate) fn is_method_info(info: &JsFunctionInfo) -> bool {
     crate::object::collection_proto_thunks::native_collection_methods()
-        .iter()
-        .any(|entry| std::ptr::eq(entry.info, info))
+        .any(|(entry, _)| std::ptr::eq(entry.info, info))
         || (0..2).any(|family| {
             crate::object::collection_proto_thunks::native_collection_size_info(family)
                 .is_some_and(|candidate| std::ptr::eq(candidate, info))
@@ -486,17 +485,19 @@ pub extern "C" fn perry_host_collection_constructor_new_v1(
                 false,
             );
         }
-        for entry in crate::object::collection_proto_thunks::native_collection_methods()
-            .iter()
-            .filter(|entry| entry.family == family)
+        for (entry, captures_proto) in
+            crate::object::collection_proto_thunks::native_collection_methods()
+                .filter(|(entry, _)| entry.family == family)
         {
-            let method = scope.root_nanbox_f64(factory_function(
-                entry.name,
-                entry.info,
-                entry.length,
-                false,
-                function.get_nanbox_u64(),
-            ));
+            let method =
+                scope.root_nanbox_f64(super::host_core_intrinsics::factory_function_with_capture(
+                    entry.name,
+                    entry.info,
+                    entry.length,
+                    false,
+                    function.get_nanbox_u64(),
+                    captures_proto.then(|| prototype.get_nanbox_u64()),
+                ));
             define_data(
                 prototype.get_nanbox_u64(),
                 entry.name,
@@ -595,4 +596,17 @@ pub extern "C" fn perry_host_collection_iterator_initialize_v1(
         }
         prototype.get_nanbox_f64()
     }))
+}
+
+/// Map/Set/WeakMap/WeakSet prototypes installed through the ordinary builtin
+/// path carry their own info per thunk; a native host matches the same
+/// thunks by code (`Reflect.apply(Map.prototype.set, ...)`).
+pub(crate) fn is_method_code(code: *const u8) -> bool {
+    !code.is_null()
+        && (crate::object::collection_proto_thunks::native_collection_methods()
+            .any(|(entry, _)| entry.info.code == code)
+            || (0..2).any(|family| {
+                crate::object::collection_proto_thunks::native_collection_size_info(family)
+                    .is_some_and(|candidate| candidate.code == code)
+            }))
 }

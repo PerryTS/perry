@@ -44,31 +44,6 @@ fn append_growth_keeps_aliases_and_mixed_slots() {
 }
 
 #[test]
-fn append_growth_demotes_stored_heap_string() {
-    let _lock = crate::gc::global_side_table_test_lock();
-    let _no_move = crate::gc::GcSuppressScope::new();
-    unsafe {
-        let mut arr = js_array_alloc(4);
-        for i in 0..4 {
-            arr = js_array_push_f64(arr, i as f64);
-        }
-        let text = crate::string::js_string_from_bytes(b"a long append value".as_ptr(), 19);
-        (*text).refcount = 1;
-        let boxed = crate::value::js_nanbox_string(text as i64);
-        let mut home = crate::value::js_nanbox_pointer(arr as i64);
-        home = js_array_append_set(home, 4.0, boxed, 1, home);
-        arr = (home.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
-        assert_eq!(js_array_get_f64(arr, 4).to_bits(), boxed.to_bits());
-        assert_eq!((*arr).length, 5);
-        assert_eq!(
-            (*text).refcount,
-            0,
-            "the alias must demote unique ownership"
-        );
-    }
-}
-
-#[test]
 fn append_shared_continuation_updates_layout_before_publishing_length() {
     let _lock = crate::gc::global_side_table_test_lock();
     let _no_move = crate::gc::GcSuppressScope::new();

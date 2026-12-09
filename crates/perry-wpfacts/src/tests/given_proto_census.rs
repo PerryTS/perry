@@ -77,7 +77,20 @@ external(Object);
 external(v);
 "#;
 
-/// F1: a store `type[key] = val` through a top receiver that holds `Object`, with an unknown key,
+/// DECISIONS 217: a computed store invokes the prototype setter only if
+/// its known strings include "__proto__". Keep the ordinary dynamic-key
+/// store as a control, then observe the same receiver on a possible give.
+fn computed_give(program: impl Fn(&str) -> String) -> ProgramFacts {
+    let ordinary = census(&program("String(Math.random())"));
+    assert!(!ordinary.diagnostics.iter().flat_map(|d| &d.1).any(|line| {
+        line.starts_with("{\"record\":\"birth-opener\"")
+            && field(line, "holderName").as_deref() == Some("builtin:Object")
+            && field(line, "what").as_deref() == Some("E6 prototype given")
+    }));
+    census(&program("Math.random() < 0.5 ? '__proto__' : 'field'"))
+}
+
+/// F1: a store `type[key] = val` through a top receiver that holds `Object`, with a key that may name `__proto__`,
 /// gives `val` as a prototype. The write is attributed to the (top) receiver; `proto` is `val`.
 /// The one receiver joins `unknown()` (top) with an `Object` that has not escaped, so the set keeps
 /// the builtin beside top. A load of `Object` alone is exactly the builtin (the global object is
@@ -85,11 +98,12 @@ external(v);
 #[test]
 fn computed_store_give_names_its_top_receiver() {
     let head = HEAD.replace("external(Object);\n", "");
-    let src = format!(
-        "{head}function setCached(type: any, key: string, val: any) {{ type[key] = val; }}\n\
-         setCached(Math.random() < 0.5 ? unknown() : Object, String(Math.random()), v);\n"
-    );
-    let pf = census(&src);
+    let pf = computed_give(|key| {
+        format!(
+            "{head}function setCached(type: any, key: string, val: any) {{ type[key] = val; }}\n\
+             setCached(Math.random() < 0.5 ? unknown() : Object, {key}, v);\n"
+        )
+    });
     let w = given_writes(&pf, "builtin:Object");
     assert!(!w.is_empty(), "no any-key write");
     for (source, call, proto) in &w {
@@ -144,11 +158,14 @@ fn set_prototype_of_give_names_its_top_target() {
 /// C1: the receiver is the program own `Object` (not top): the write keeps a non-top source.
 #[test]
 fn computed_store_give_on_a_known_receiver_keeps_a_root() {
-    let src = "const v = { [String(Math.random())]: 1 };\n\
-        function setOn(o: any, key: string, val: any) { o[key] = val; }\n\
-        setOn(Object, String(Math.random()), v);\n\
-        console.log(1);\n";
-    let pf = census(src);
+    let pf = computed_give(|key| {
+        format!(
+            "const v = {{ [String(Math.random())]: 1 }};\n\
+             function setOn(o: any, key: string, val: any) {{ o[key] = val; }}\n\
+             setOn(Object, {key}, v);\n\
+             console.log(1);\n"
+        )
+    });
     let w = given_writes(&pf, "builtin:Object");
     assert!(!w.is_empty(), "no any-key write");
     for (source, _, _) in &w {

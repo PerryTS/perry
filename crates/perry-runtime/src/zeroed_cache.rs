@@ -104,7 +104,7 @@ pub(crate) unsafe fn map_zero_pages(bytes: usize) -> *mut u8 {
     }
 }
 #[cfg(unix)]
-unsafe fn unmap_zero_pages(at: *mut u8, bytes: usize) {
+pub(crate) unsafe fn unmap_zero_pages(at: *mut u8, bytes: usize) {
     libc::munmap(at.cast(), bytes);
 }
 #[cfg(windows)]
@@ -119,7 +119,7 @@ pub(crate) unsafe fn map_zero_pages(bytes: usize) -> *mut u8 {
     .cast()
 }
 #[cfg(windows)]
-unsafe fn unmap_zero_pages(at: *mut u8, _bytes: usize) {
+pub(crate) unsafe fn unmap_zero_pages(at: *mut u8, _bytes: usize) {
     use windows_sys::Win32::System::Memory::*;
     VirtualFree(at.cast(), 0, MEM_RELEASE);
 }
@@ -128,7 +128,7 @@ pub(crate) unsafe fn map_zero_pages(bytes: usize) -> *mut u8 {
     std::alloc::alloc_zeroed(page_layout(bytes))
 }
 #[cfg(not(any(unix, windows)))]
-unsafe fn unmap_zero_pages(at: *mut u8, bytes: usize) {
+pub(crate) unsafe fn unmap_zero_pages(at: *mut u8, bytes: usize) {
     std::alloc::dealloc(at, page_layout(bytes));
 }
 

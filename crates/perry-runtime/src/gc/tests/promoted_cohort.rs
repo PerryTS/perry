@@ -315,7 +315,7 @@ fn old_parent_of_young_strings(fields: u32) -> usize {
 /// blocks, then the cohort full at the same safepoint in `shape`, then a minor
 /// over a fresh rooted population.
 fn promote_then_cohort_full_then_minor(shape: CohortShape, sabotage: Sabotage) -> SurvivalOutcome {
-    use super::super::mark::adopt_census;
+    use super::super::mark::promotion_record;
     let _guard = CopyingNurseryTestGuard::new(4);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _promote = super::super::InPlacePromotionTestGuard::untraced();
@@ -338,14 +338,14 @@ fn promote_then_cohort_full_then_minor(shape: CohortShape, sabotage: Sabotage) -
     }
     if shape != CohortShape::Live {
         assert!(
-            super::super::barrier::remembered_dirty_page_count() > 0,
+            remembered_coverage_page_count() > 0,
             "premise: the old parent's page is remembered"
         );
     }
     let untraced_before = untraced_promotion_cycles();
-    adopt_census::begin_recording();
+    promotion_record::begin_recording();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    adopt_census::finish_recording();
+    promotion_record::finish_recording();
     assert!(
         trace.copying_nursery.in_place_promotion,
         "premise: the minor promoted in place"
@@ -367,7 +367,7 @@ fn promote_then_cohort_full_then_minor(shape: CohortShape, sabotage: Sabotage) -
         };
         run_promoted_cohort_full_if_due()
     };
-    adopt_census::discard();
+    promotion_record::discard();
     assert!(ran, "premise: the cohort full ran");
     let measured = survival::last_survival_for_tests();
     let predictor_after_full = super::super::last_young_survival_permille();

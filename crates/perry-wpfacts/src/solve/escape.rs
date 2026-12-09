@@ -10,7 +10,10 @@ impl Model {
     /// rest array does, below.)
     fn args_unknown(&mut self, fi: &FuncInfo, why: impl Fn(&Self) -> String + Copy) {
         self.add_top(fi.args_all, why);
-        if let Some((o, _)) = fi.arguments.filter(|a| fi.has_arguments && fi.rest != Some(a.0)) {
+        if let Some((o, _)) = fi
+            .arguments
+            .filter(|a| fi.has_arguments && fi.rest != Some(a.0))
+        {
             let d = self.rest_elem_node(o, None);
             self.add_top(d, why);
             self.add_prim(d, prim::ALL);
@@ -96,6 +99,18 @@ impl Model {
 
     #[track_caller]
     pub fn escape(&mut self, t: Tok, reason: u32) {
+        if self.hands_no_one(reason) {
+            return;
+        }
+        // Rule R-FAM: what holds a family summary holds the member it is,
+        // any of them (once, when the summary first escapes).
+        if matches!(self.toks[t as usize], TokKind::BuiltinFn(Native::Family(_)))
+            && !self.is_escaped(t)
+        {
+            for f in builtins::family_member_toks(self, t) {
+                self.escape(f, reason);
+            }
+        }
         if self.ledger.is_none() {
             return self.escape_at(t, reason);
         }
@@ -118,7 +133,18 @@ impl Model {
         }
     }
 
+    /// An escape that happens only beside foreign code, in a program
+    /// without foreign code (`Model::foreign_only_reason`).
+    fn hands_no_one(&self, reason: u32) -> bool {
+        !self.foreign_only_reasons.is_empty()
+            && !self.foreign_code()
+            && self.foreign_only_reasons.contains(&reason)
+    }
+
     fn escape_at(&mut self, t: Tok, reason: u32) {
+        if self.hands_no_one(reason) {
+            return;
+        }
         if self.foreign_reason == Some(reason) || self.foreign_call_reasons.contains(&reason) {
             crate::builtins::note_foreign_holds(self);
         }
@@ -555,7 +581,12 @@ impl Model {
         self.esc_writer_bits[w] |= 1 << (t & 63);
         if fresh
             && self.stop_top.is_some()
-            && super::escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+            && super::escaped_beside_top(
+                &self.esc_writer_bits,
+                &self.param_marker,
+                &self.arg_bits,
+                t,
+            )
         {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
@@ -878,6 +909,7 @@ impl Model {
             native_parent: None,
             accessor_keys: Vec::new(),
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: Vec::new(),
             parent_value: None,
@@ -1151,7 +1183,8 @@ impl Model {
         if self.props_escaped.insert(t, reason).is_some() {
             return;
         }
-        let published = self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
+        let published =
+            self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
         let pa = self.atom("prototype");
         let keys: Vec<Atom> = self.field_keys.get(&t).cloned().unwrap_or_default();
         for a in keys {
@@ -1302,7 +1335,10 @@ impl Model {
         // beyond any contract too (DECISIONS 203), its contract functions
         // included (`escape`).
         let reason = self.beyond_contract(reason);
-        if matches!(self.toks[t as usize], TokKind::BuiltinFn(Native::StackGetter(_))) {
+        if matches!(
+            self.toks[t as usize],
+            TokKind::BuiltinFn(Native::StackGetter(_))
+        ) {
             builtins::stack_hook_escape(self, reason);
         }
         self.mark_escape_why(t, &|m: &Self| match m
@@ -1379,7 +1415,7 @@ impl Model {
         // settled value of a promise reaches its reactions, 27.2.5.4
         // PerformPromiseThen, 27.2.1.4 FulfillPromise): its values leave.
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
-            if builtins::is_internal_key(&self.atoms[a as usize]) {
+            if self.is_internal_atom(a) {
                 let n = self.fields[&(t, a)];
                 self.cons(n, Cons::TopSink { reason });
             }
@@ -1396,8 +1432,8 @@ impl Model {
                     ..
                 }
             ) {
-                let thrown = self.thrown;
-                self.sink_node(thrown, reason);
+                let caught = self.caught;
+                self.sink_node(caught, reason);
             }
         }
         // A module namespace object is not writable: [[Set]] and
@@ -1419,7 +1455,7 @@ impl Model {
         }
         // Its buffer is what unknown code reads as `.buffer` (`VIEWED_BUFFER`).
         if self.array_buffer_view(t) {
-            let a = self.atom(VIEWED_BUFFER);
+            let a = self.internal_atom(VIEWED_BUFFER);
             let v = self.field(t, a);
             self.add_top_held(v, t, |m| {
                 format!("buffer of an escaped view: {}", m.reasons[reason as usize])
@@ -1531,6 +1567,36 @@ impl Model {
             // Proxy (`proxy_escape`), once, at its first escape (`up`: a
             // contract escape upgraded to writer code adds nothing more).
             TokKind::Proxy(p) if !up => self.proxy_escape(p, reason),
+            // Rule EE-ONCE: unknown code may call a once wrapper with
+            // unknown arguments (its removal step and the listener's call,
+            // `builtins::once_wrapper_call`); what it returns escapes.
+            TokKind::BuiltinFn(Native::OnceWrapper(_)) if wr => {
+                let ret = self.node_l("top-once-ret");
+                let args_n = self.node_l("top-once-args");
+                self.add_top(args_n, |m| {
+                    format!(
+                        "once wrapper args from unknown code: {}",
+                        m.reasons[reason as usize]
+                    )
+                });
+                self.add_prim(args_n, prim::ALL);
+                let call = self.calls.len() as CallId;
+                self.calls.push(CallSite {
+                    ordered_spreads: Vec::new(),
+                    first_arg_fixed: false,
+                    spread_pos: None,
+                    this: ThisArg::Undef,
+                    args: vec![args_n; 8],
+                    spread: vec![],
+                    ret,
+                    site: 0,
+                    region: self.esc_raise,
+                    fwd_of: None,
+                });
+                self.why_mint(call, Some(t), reason);
+                self.call_tok(call, t, None);
+                self.sink_node(ret, reason);
+            }
             TokKind::Bound(b) => {
                 let (target, bthis, bargs) = self.bound[b as usize].clone();
                 let spread = self.bound_list_spread.get(&b).copied();
@@ -1569,6 +1635,13 @@ impl Model {
     /// object is written by unknown code. The object is HARD all the same
     /// (layout, escape and the runtime lock unchanged).
     pub fn mark_hard_as(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool) {
+        self.mark_hard_walk(t, kind, reason, seed, true)
+    }
+
+    /// `mark_hard_as`; `walk_key` false for a delete under a Symbol key
+    /// (DEL-SYM-WALK, `Cons::DeleteSym`): it takes no String key, so no key
+    /// a for-in or `Object.keys` walk of `t` yields (B-del below).
+    pub fn mark_hard_walk(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool, walk_key: bool) {
         // E7DEL2: a definition or `with` may add or redefine any key of
         // `t`: its walk is no longer the program's keys (`enum_lost_exact`).
         if t != TOP && !matches!(kind, Hard::E7Delete | Hard::B1Exposed) {
@@ -1586,7 +1659,7 @@ impl Model {
         // B-del: a delete (or `with`, whose `delete x` deletes a key of the
         // object) may take an own key of `t`: its enumerable reads go on to
         // the chain (`Model::enum_kept`).
-        if matches!(kind, Hard::E7Delete | Hard::E15With) {
+        if walk_key && matches!(kind, Hard::E7Delete | Hard::E15With) {
             if t == TOP {
                 self.enum_top_lose();
             } else {
@@ -1781,6 +1854,12 @@ impl Model {
         }
         self.hard.insert(t, (kind, reason));
         self.ta_len_open(t);
+        if matches!(
+            self.toks[t as usize],
+            TokKind::NativeProto(..) | TokKind::ObjectProto
+        ) {
+            crate::host::legacy::replay_hidden(self);
+        }
         if matches!(self.toks[t as usize], TokKind::ClassObj(_)) {
             self.flush_shadowed(Some(t));
         }

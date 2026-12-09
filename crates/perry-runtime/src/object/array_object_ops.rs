@@ -789,7 +789,9 @@ pub(crate) unsafe fn define_array_property(
 /// builds the realm on that first read, as the `globalThis.Array` read did.
 pub(crate) fn array_get_prototype_of_addr(raw_addr: usize) -> Option<f64> {
     #[cfg(feature = "native-host-objects")]
-    if let Some(bits) = super::global_this::host_core_intrinsics::default_prototype_for_owner(raw_addr, 2) {
+    if let Some(bits) =
+        super::global_this::host_core_intrinsics::default_prototype_for_owner(raw_addr, 2)
+    {
         return Some(f64::from_bits(bits));
     }
     let array_proto = match crate::array::array_prototype_addr() {

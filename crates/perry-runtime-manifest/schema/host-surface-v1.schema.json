@@ -249,6 +249,79 @@
           "items": {
             "$ref": "#/$defs/member"
           }
+        },
+        "indexed": {
+          "$ref": "#/$defs/indexed"
+        },
+        "named": {
+          "$ref": "#/$defs/named"
+        }
+      }
+    },
+    "indexed": {
+      "description": "The indexed properties of every instance of a legacy platform object (WebIDL §3.9: the interface or an inherited one declares an indexed property getter). On `I.instance` only, whose parent is `I.prototype`; inherited along the prototype chain from the nearest interface that declares them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "get"
+      ],
+      "properties": {
+        "get": {
+          "description": "The value a supported index reads, as a member's `returns` operand.",
+          "$ref": "#/$defs/operand"
+        },
+        "set": {
+          "description": "The indexed property setter; absent: none (a [[Set]] of an index writes nothing).",
+          "$ref": "#/$defs/exoticOp"
+        }
+      }
+    },
+    "named": {
+      "description": "The named properties of every instance of a legacy platform object (WebIDL §3.9: the interface or an inherited one declares a named property getter). On `I.instance` only, whose parent is `I.prototype`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "get"
+      ],
+      "properties": {
+        "get": {
+          "description": "The value a supported name reads, as a member's `returns` operand.",
+          "$ref": "#/$defs/operand"
+        },
+        "set": {
+          "description": "The named property setter: runs for every String key assigned on the instance itself (§3.9.3).",
+          "$ref": "#/$defs/exoticOp"
+        },
+        "delete": {
+          "description": "The named property deleter (§3.9.5).",
+          "$ref": "#/$defs/exoticOp"
+        },
+        "legacy_unenumerable_named_properties": {
+          "description": "[LegacyUnenumerableNamedProperties]: the names are not enumerable.",
+          "type": "boolean"
+        },
+        "legacy_override_builtins": {
+          "description": "[LegacyOverrideBuiltIns]: a supported name wins over the prototype chain.",
+          "type": "boolean"
+        }
+      }
+    },
+    "exoticOp": {
+      "description": "An indexed or named setter or deleter: its effects (`arg 0` the value assigned, `this` the object; no `returns`) and the errors it may throw.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effects"
+      ],
+      "properties": {
+        "effects": {
+          "$ref": "#/$defs/effects"
+        },
+        "throws": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nodeRef"
+          }
         }
       }
     },
@@ -642,7 +715,8 @@
                     "json",
                     "has_instance",
                     "own_keys",
-                    "shallow_inspect"
+                    "shallow_inspect",
+                    "clone"
                   ]
                 }
               }
@@ -947,6 +1021,39 @@
         {
           "$ref": "#/$defs/one",
           "properties": {
+            "clone": {
+              "oneOf": [
+                {
+                  "const": "any"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "any"
+                  ],
+                  "properties": {
+                    "any": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/nodeRef"
+                      }
+                    }
+                  }
+                },
+                {
+                  "$ref": "#/$defs/slot"
+                }
+              ]
+            }
+          },
+          "required": [
+            "clone"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
             "fresh": {
               "type": "object",
               "additionalProperties": false,
@@ -1058,6 +1165,9 @@
                   "items": {
                     "$ref": "#/$defs/slot"
                   }
+                },
+                "indices": {
+                  "type": "boolean"
                 }
               }
             }

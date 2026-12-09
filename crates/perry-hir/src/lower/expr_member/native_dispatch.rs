@@ -95,7 +95,7 @@ pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -
                             | "writableFinished"
                     )
             }
-            "HttpServer" | "HttpsServer" => matches!(
+            "HttpsServer" => matches!(
                 prop,
                 "listening"
                     | "headersTimeout"

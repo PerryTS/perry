@@ -368,15 +368,12 @@ pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
             p::boxed_addr(callback.get()),
         );
         if let Some(path) = path {
-            server::listen(
-                owner.get(),
-                events::string(&path),
-                p::undefined(),
-                p::undefined(),
-            );
+            let address = events::string(&path);
+            server::listen(owner.get(), &[address]);
             p::own_set(owner.get(), "unix", events::string(&path));
         } else {
-            server::listen(owner.get(), port, events::string(&host), p::undefined());
+            let address = events::string(&host);
+            server::listen(owner.get(), &[port, address]);
         }
         let address = scope.root_nanbox(server::address(owner.get()));
         let port = p::own_get(address.get(), "port");

@@ -33,6 +33,15 @@ use windows_sys::Win32::System::Console::{
 static SAVED_STDIN_MODE: Mutex<Option<u32>> = Mutex::new(None);
 
 fn std_handle(which: u32) -> Option<HANDLE> {
+    // An embedded agent's standard handles are the ones its host passed.
+    if crate::agent_state::stdio::is_agent() {
+        let fd = match which {
+            STD_INPUT_HANDLE => 0,
+            STD_OUTPUT_HANDLE => 1,
+            _ => 2,
+        };
+        return crate::agent_state::stdio::raw_handle(fd).map(|h| h as HANDLE);
+    }
     // windows-sys 0.61 (#720) made HANDLE a `*mut c_void` (was `isize` in
     // 0.52) — check `.is_null()` + `INVALID_HANDLE_VALUE`, not raw integers.
     let handle = unsafe { GetStdHandle(which) };

@@ -1,0 +1,1 @@
+- native worker image: no duplicate perry_feature_installs_link_anchor (the application image owns the link anchor)

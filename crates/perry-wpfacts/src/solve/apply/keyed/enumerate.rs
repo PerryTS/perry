@@ -53,6 +53,7 @@ impl Model {
                 shape,
                 enumerable,
                 kept,
+                ..
             } => {
                 for &t in toks {
                     self.idx_load_tok(idx, t, dst, shape, enumerable, kept);
@@ -66,41 +67,7 @@ impl Model {
                 // (`Cons::IdxKey` with `obj` ⊤, rule NUM-KEY-PRIM). Under
                 // F-A (`enumerable`) the key is an enumerable key of the
                 // ToObject'ed subject (`enum_read_prim`).
-                if prim != 0 && enumerable {
-                    let key = match self.key_nodes.get(&idx) {
-                        Some(&a) => Key::Named(a),
-                        None => Key::Any(shape),
-                    };
-                    self.enum_read_prim(idx, prim, key, dst);
-                } else if prim != 0 {
-                    match self.key_nodes.get(&idx) {
-                        Some(&a) => {
-                            self.with_b(|m| builtins::prim_load(m, prim, Key::Named(a), dst))
-                        }
-                        None => {
-                            let p = prim & !(prim::NULL | prim::UNDEF);
-                            if p != 0
-                                && self.idx_done.insert((
-                                    idx,
-                                    TOP,
-                                    dst,
-                                    crate::model::IDX_PRIM_KEY | p,
-                                ))
-                            {
-                                self.cons(
-                                    idx,
-                                    Cons::IdxKey {
-                                        obj: TOP,
-                                        origin: TOP,
-                                        prim: p,
-                                        dst,
-                                        shape,
-                                    },
-                                );
-                            }
-                        }
-                    }
-                }
+                self.idx_load_prim(idx, prim, shape, enumerable, dst);
             }
             Cons::EnumLoad { key, dst } => {
                 for &t in toks {
@@ -215,7 +182,13 @@ impl Model {
             }
             Cons::DescriptorKey { object, fields } => {
                 for key in self.descriptor_keys(n) {
-                    self.cons(object, Cons::OwnDescriptor { key: Some(key), fields });
+                    self.cons(
+                        object,
+                        Cons::OwnDescriptor {
+                            key: Some(key),
+                            fields,
+                        },
+                    );
                 }
             }
             Cons::ForInMeet { other, src, gate } => {
@@ -241,6 +214,7 @@ impl Model {
                 dst,
                 shape,
                 enumerable,
+                ..
             } => {
                 for &t in toks {
                     self.idx_own_load_tok(idx, t, dst, shape, enumerable);
@@ -253,11 +227,56 @@ impl Model {
                     self.prim_own_load(prim, key, dst);
                 }
             }
-            Cons::IdxOwnKey { obj, dst, shape } => self.idx_own_key(n, obj, dst, shape, toks, prim),
+            Cons::IdxOwnKey {
+                obj, dst, shape, ..
+            } => self.idx_own_key(n, obj, dst, shape, toks, prim),
             // Refutation markers have their own replay path, not value deltas.
             Cons::OwnGate { .. } => {}
             Cons::OwnTest { dst, at } => self.own_test(dst, at, toks),
             _ => unreachable!(),
+        }
+    }
+
+    /// `Cons::IdxLoad` on a primitive receiver: the read of its ToObject'ed
+    /// value (the rule described at `Cons::IdxLoad`).
+    pub(in crate::solve) fn idx_load_prim(
+        &mut self,
+        idx: NodeId,
+        prim: u16,
+        shape: KeyShapeId,
+        enumerable: bool,
+        dst: NodeId,
+    ) {
+        if prim != 0 && enumerable {
+            let key = match self.key_nodes.get(&idx) {
+                Some(&a) => Key::Named(a),
+                None => Key::Any(shape),
+            };
+            self.enum_read_prim(idx, prim, key, dst);
+        } else if prim != 0 {
+            match self.key_nodes.get(&idx) {
+                Some(&a) => self.with_b(|m| builtins::prim_load(m, prim, Key::Named(a), dst)),
+                None => {
+                    let p = prim & !(prim::NULL | prim::UNDEF);
+                    if p != 0
+                        && self
+                            .idx_done
+                            .insert((idx, TOP, dst, crate::model::IDX_PRIM_KEY | p))
+                    {
+                        self.cons(
+                            idx,
+                            Cons::IdxKey {
+                                obj: TOP,
+                                origin: TOP,
+                                prim: p,
+                                dst,
+                                shape,
+                                region: self.read_region(),
+                            },
+                        );
+                    }
+                }
+            }
         }
     }
 }

@@ -1,0 +1,1 @@
+- wpfacts: a call of a Reflect static as a value (`const { apply } = Reflect; apply(f, t, args)`) runs the same model as the call by name instead of the unknown-callee model.

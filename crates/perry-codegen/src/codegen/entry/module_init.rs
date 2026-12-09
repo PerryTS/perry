@@ -23,6 +23,9 @@ pub(super) fn compile_module_init(
     closure_rest_params: &HashMap<u32, usize>,
     cross_module: &CrossModuleCtx,
     output_type: &str,
+    // [`crate::CompileOptions::permanent_image`]: whether the namespace has a
+    // layout (`layout_desc::namespace_layout`).
+    permanent_image: bool,
     // Issue #100: parallel-to-`cross_module.namespace_entries` list of
     // `(string_constant_global_name, byte_len)` for each export-key.
     // The populator emits one `getelementptr` per key into the stack
@@ -475,7 +478,7 @@ pub(super) fn compile_module_init(
         contents_stable_bindings: &cross_module.contents_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
-        string_length_read_of: None,
+        non_escaping_read_of: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
@@ -510,6 +513,7 @@ pub(super) fn compile_module_init(
         imported_func_param_counts: &cross_module.imported_func_param_counts,
         imported_func_has_rest: &cross_module.imported_func_has_rest,
         imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
+        imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
         method_param_counts: &cross_module.method_param_counts,
         method_has_rest: &cross_module.method_has_rest,
         method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,
@@ -591,6 +595,7 @@ pub(super) fn compile_module_init(
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),
         create_families: Default::default(),
+        map_kind_arm: false,
         class_guard_window: None,
         map_entry_fusion: Default::default(),
         i1_local_slots: HashMap::new(),
@@ -774,7 +779,7 @@ pub(super) fn compile_module_init(
         cross_module,
         namespace_key_globals,
         module_prefix,
-        output_type,
+        permanent_image,
     );
     let ns_standalone = super::ns_populate::standalone(hir, cross_module);
     let populate = |ctx: &mut FnCtx<'_>| match ns_standalone {
@@ -786,7 +791,7 @@ pub(super) fn compile_module_init(
             &cross_module.namespace_entries,
             namespace_key_globals,
             module_prefix,
-            output_type,
+            permanent_image,
             cross_module.namespace_adopts_cjs_exports,
         ),
     };

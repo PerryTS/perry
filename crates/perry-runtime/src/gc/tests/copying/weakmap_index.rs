@@ -371,7 +371,7 @@ fn young_large_weak_storage_keeps_moved_keys_through_promotion() {
     ));
     js_weakmap_set(rooted(0), rooted(1), rooted(2));
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         0,
         "a young table owes no coverage"
     );
@@ -571,30 +571,32 @@ fn weakmap_mark_verifier_checks_only_enabled_values() {
         let header = header_from_user_ptr(table.cast());
         let key = header_from_user_ptr((rooted(1).to_bits() & POINTER_MASK) as *const u8);
         let value = header_from_user_ptr((rooted(2).to_bits() & POINTER_MASK) as *const u8);
-        (*header).gc_flags |= GC_FLAG_MARKED;
-        (*key).gc_flags &= !(GC_FLAG_MARKED | GC_FLAG_PINNED);
-        (*value).gc_flags &= !(GC_FLAG_MARKED | GC_FLAG_PINNED);
+        crate::gc::mark_state::set_marked(header);
+        (*key).gc_flags &= !(GC_FLAG_PINNED);
+        crate::gc::mark_state::clear_marked(key as *mut GcHeader);
+        (*value).gc_flags &= !(GC_FLAG_PINNED);
+        crate::gc::mark_state::clear_marked(value as *mut GcHeader);
         let mut stats = MarkInvariantVerifyStats::default();
         verify_marked_object_child_marks(&mut stats, header);
         assert_eq!(
             stats.checked_edges, 0,
             "a white key must not enable its value"
         );
-        (*key).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(key);
         let mut stats = MarkInvariantVerifyStats::default();
         verify_marked_object_child_marks(&mut stats, header);
         assert_eq!(
             stats.missing_edges, 1,
             "a live key makes a white value an error"
         );
-        (*value).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(value);
         let mut stats = MarkInvariantVerifyStats::default();
         verify_marked_object_child_marks(&mut stats, header);
         assert_eq!(stats.checked_edges, 1);
         assert_eq!(stats.missing_edges, 0);
-        (*header).gc_flags &= !GC_FLAG_MARKED;
-        (*key).gc_flags &= !GC_FLAG_MARKED;
-        (*value).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
+        crate::gc::mark_state::clear_marked(key);
+        crate::gc::mark_state::clear_marked(value);
     }
 }
 

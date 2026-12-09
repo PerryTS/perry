@@ -143,7 +143,9 @@ fn an_unknown_receiver_stays_unknown() {
     assert!(!proven(&v), "{v:?}");
 }
 
-/// Control: a computed member may be any method. Reports the verdict.
+/// A computed member may be any method: the key reads the Array.prototype
+/// family (R-FAM), and every member called on `a` gives the same result per
+/// key as node (probe bm2), so `b[0].m()` is exact (TESTRULE1 B4).
 #[test]
 fn a_computed_member_call() {
     let v = m_site(
@@ -153,8 +155,7 @@ fn a_computed_member_call() {
         console.log(b[0].m());
     "#,
     );
-    eprintln!("COMPUTED-MEMBER verdict: {v:?}");
-    assert!(!proven(&v), "{v:?}");
+    assert!(proven(&v), "{v:?}");
 }
 
 /// `convertArray`'s shape (three.core.js:41727): one function, receivers
@@ -173,15 +174,12 @@ fn conv(other: &str) -> Verdict {
 /// node: prints `1`; `conv(new Float32Array(2))` is `[0, 0]`. The model's
 /// element set of a typed array's slice holds every typed-array element
 /// kind, BigInt included (`num|undef|bigint`): `b[0].m()` on a BigInt reads
-/// `%BigInt.prototype%`, a family the facts do not describe
-/// (`family_absent` has none), so the call is refused, exactly.
+/// `%BigInt.prototype%`'s chain (`NativeFamily::BigInt`), which lacks `m`:
+/// that arm is the TypeError, so the call is proven.
 #[test]
 fn slice_call_on_a_typed_array() {
     let v = conv("console.log(conv(new Float32Array(2)));");
-    assert!(
-        matches!(&v, Verdict::No(r) if r.contains("bigint")),
-        "{v:?}"
-    );
+    assert!(proven(&v), "{v:?}");
 }
 
 /// node: prints `1`; `conv("ab")` is `["a", "b"]`.

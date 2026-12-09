@@ -38,7 +38,7 @@ fn cjs_default_reads_the_declared_module_object() {
     assert!(
         !q.top
             && !q.receivers.is_empty()
-            && q.receivers
+            && objects_of(&q.receivers)
                 .iter()
                 .all(|r| r.contains("node:inspector.Session")),
         "{:?}\n{}",
@@ -248,15 +248,15 @@ fn session_fold_ignores_a_program_store_under_the_name() {
 }
 
 /// K5 (control): `new` of a realm constructor whose declaration says nothing
-/// of `new` stays the unknown constructor's result.
+/// of `new` (`v8.Serializer`) stays the unknown constructor's result.
 #[test]
 fn new_of_undeclared_realm_constructor_stays_top() {
     let pf = facts(&format!(
         r#"{PRELUDE}
         function make() {{
-            const events: any = require("events");
-            const E: any = events.EventEmitter;
-            return h(new E());
+            const v8: any = require("v8");
+            const Serializer: any = v8.Serializer;
+            return h(new Serializer());
         }}
         console.log(make());
         export const keep = 1;

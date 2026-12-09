@@ -27,8 +27,10 @@ fn modules(mods: &[(&str, &str)]) -> ProgramFacts {
         .iter()
         .map(|(name, src)| {
             let path = format!("{name}.ts");
-            let module = perry_parser::parse_typescript(src, &fixture_source_path(&path)).expect("parses");
-            let mut hir = perry_hir::lower_module(&module, name, &fixture_source_path(&path)).expect("lowers");
+            let module =
+                perry_parser::parse_typescript(src, &fixture_source_path(&path)).expect("parses");
+            let mut hir = perry_hir::lower_module(&module, name, &fixture_source_path(&path))
+                .expect("lowers");
             for imp in &mut hir.imports {
                 if let Some(n) = imp.source.strip_prefix("./") {
                     imp.resolved_path = Some(format!("{n}.ts"));
@@ -203,23 +205,15 @@ fn intrinsic_call_control_computed_store() {
     none(src, "()", true, "IntrinsicCall");
 }
 
-/// Unknown code exists: it holds the realm and may replace `Math.sin`; the
-/// solve does not replay that write, so no claim.
+/// Unknown code exists, but K8 (owner 2026-11-23) says a call of unknown code
+/// holds no realm in whole-program mode and P-N1 that it writes no intrinsic
+/// member: the call stays the one intrinsic. (The controls that replace the
+/// member are `intrinsic_call_control_member_replaced` and `_computed_store`.)
 #[test]
 fn intrinsic_call_control_realm_held() {
     let src = "declare function sink(x: any): void;\nsink(0);\n\
         const f = Math.sin;\nconst y = f(1);";
-    none(src, "()", true, "IntrinsicCall");
-    let pf = one(src);
-    assert!(
-        pf.sites.iter().any(|s| s.key == "()"
-            // HOSTHELD: the read of `Math.sin` is the realm's function or
-            // what unknown code installed (`realm_replaced`): the callee set
-            // holds the opaque member, before the IntrinsicCall check.
-            && matches!(&s.verdict, crate::Verdict::No(r) if r.starts_with("intrinsic callee: unknown code holds the realm") || r == "callee set holds ⊤")),
-        "{}",
-        pf.dump_text()
-    );
+    all(src, "()", true, "IntrinsicCall");
 }
 
 // NsExport: a named read on the program's own module namespaces of a name

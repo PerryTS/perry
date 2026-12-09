@@ -150,19 +150,11 @@ fn repeated_trim_reuses_result_without_aliasing_append() {
     let _guard = TrimTestGuard::new();
     let bytes = format!(" \t{}\n ", "aBcD".repeat(100));
     let source = js_string_from_bytes_with_capacity(bytes.as_ptr(), bytes.len() as u32, 1024);
-    unsafe {
-        (*source).refcount = 1;
-    }
     let result = js_string_trim(source);
     assert_eq!(
         js_string_trim(source),
         result,
         "repeated trim must avoid another copy"
-    );
-    assert_eq!(
-        unsafe { (*source).refcount },
-        0,
-        "a cached source must be immutable"
     );
     assert_eq!(unsafe { (*result).refcount }, 0);
     let suffix = make(b"tail");
@@ -172,11 +164,7 @@ fn repeated_trim_reuses_result_without_aliasing_append() {
     assert_eq!(js_string_trim(source), result);
 
     let identity = js_string_from_bytes_with_capacity(b"unchanged".as_ptr(), 9, 64);
-    unsafe {
-        (*identity).refcount = 1;
-    }
     assert_eq!(js_string_trim(identity), identity);
-    assert_eq!(unsafe { (*identity).refcount }, 0);
     assert_eq!(
         payload(js_string_append(identity, suffix)),
         b"unchangedtail"

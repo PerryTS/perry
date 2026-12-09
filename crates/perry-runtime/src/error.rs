@@ -521,9 +521,15 @@ pub unsafe extern "C" fn js_error_value_with_code(
 /// above, wrapped. These (and the io error builders in `crate::io_error`)
 /// are the only places a `CoreError` is made.
 impl CoreError {
-    /// The existing kind/options constructor, retaining its native-error origin.
-    pub fn kind_with_options(kind: u32, message: *mut StringHeader, options: f64) -> Self {
-        Self::of(js_error_new_kind_with_options(kind, message, options))
+    /// An error of `kind` (an `ERROR_KIND_*`) with no options: no `cause`.
+    /// A core error owns no value the program handed in (see
+    /// [`CoreError::with_own_string_array`]).
+    pub fn kind(kind: u32, message: *mut StringHeader) -> Self {
+        Self::of(js_error_new_kind_with_options(
+            kind,
+            message,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        ))
     }
     #[inline]
     fn of(err: *mut ErrorHeader) -> Self {
@@ -589,6 +595,44 @@ impl CoreError {
     #[inline]
     pub(crate) fn header_addr(&self) -> usize {
         crate::value::js_nanbox_get_pointer(self.value()) as usize
+    }
+
+    /// Give the error an enumerable own data property `key` holding a fresh
+    /// Array of the strings `items`, before it is thrown (Node's
+    /// `requireStack`). The one runtime writer of a non-primitive own value
+    /// of a core error: every other own property the runtime writes on one
+    /// (`code`, `errno`, `syscall`, `path`, ...) holds a primitive. The
+    /// compiler's realm table lists each call's literal `key`
+    /// (perry-runtime-manifest `realm_core_error.rs`, read from this source;
+    /// a non-literal key, or an `ExoticKind::Error` write outside this
+    /// function, fails the table build), and the facts solver gives the
+    /// shared core-error token that own property (`CORE_ERROR_OWN`).
+    pub(crate) fn with_own_string_array(self, key: &'static str, items: &[&str]) -> Self {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let error = self.root(&scope);
+        let array =
+            scope.root_raw_mut_ptr(crate::array::js_array_alloc_with_length(items.len() as u32));
+        for (i, item) in items.iter().enumerate() {
+            let text = js_string_from_bytes(item.as_ptr(), item.len() as u32);
+            let text = crate::value::js_nanbox_string(text as i64);
+            array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+                crate::array::js_array_set_f64(array, i as u32, text);
+            });
+        }
+        let array = array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+            f64::from_bits(crate::value::JSValue::array_ptr(array).bits())
+        });
+        let value = error.value();
+        unsafe {
+            crate::object::exotic_expando::exotic_set_property(
+                crate::value::js_nanbox_get_pointer(value) as usize,
+                crate::object::exotic_expando::ExoticKind::Error,
+                key,
+                array,
+                value,
+            );
+        }
+        error.error()
     }
 
     /// `TypeError(message)` with an own enumerable `code` (Node's internal
@@ -1139,7 +1183,9 @@ pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) 
     crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
     if key == "stack" {
         crate::gc::runtime_store_gc_heap_word_slot(
-            error as usize, std::ptr::addr_of_mut!((*error).frames) as usize, 0,
+            error as usize,
+            std::ptr::addr_of_mut!((*error).frames) as usize,
+            0,
         );
     }
 }
@@ -1956,6 +2002,10 @@ pub(crate) use stack_frames::{
 #[path = "error_subclass_stack.rs"]
 mod subclass_stack;
 pub use subclass_stack::js_error_subclass_capture_stack;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use {
+    capture_stack::is_stack_accessor_closure, subclass_stack::is_subclass_stack_accessor_closure,
+};
 
 #[cfg(test)]
 #[path = "error_tostring_tests.rs"]

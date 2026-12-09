@@ -49,13 +49,20 @@ pub(super) fn resolve_numbering_system(locale: &str, opt_ns: Option<&str>) -> (S
     (resolved_locale, resolved_ns)
 }
 
-/// The locale's CLDR default numbering system (`ar-EG` → `arab`) with full
-/// locale data, else `latn`.
+/// The locale's CLDR default numbering system (`ar-EG` → `arab`) when it is
+/// supported, else `latn`. The full CLDR tables cover locales ICU4X's compiled
+/// data leaves out (`ckb`, `dz`), so they answer first.
 fn default_numbering_system(locale: &str) -> String {
     #[cfg(feature = "intl-full-data")]
     if let Some(ns) = super::number_pattern::default_numbering_system(locale) {
         if is_supported_numbering_system(ns) {
             return ns.to_string();
+        }
+    }
+    #[cfg(feature = "intl-namespace")]
+    if let Some(ns) = super::number_symbols::default_numbering_system(locale) {
+        if is_supported_numbering_system(&ns) {
+            return ns;
         }
     }
     let _ = locale;

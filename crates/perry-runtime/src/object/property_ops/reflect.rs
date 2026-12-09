@@ -110,9 +110,11 @@ fn reflect_get_key<const CANONICAL: bool>(
         {
             return value;
         }
-        if let Some(value) =
-            crate::object::global_this::host_error_intrinsics::get_property(target, property_key, recv)
-        {
+        if let Some(value) = crate::object::global_this::host_error_intrinsics::get_property(
+            target,
+            property_key,
+            recv,
+        ) {
             return value;
         }
         if crate::promise::js_value_is_promise(target) != 0 {

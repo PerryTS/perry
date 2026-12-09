@@ -47,6 +47,14 @@ fn live_builtin_prototype_own_keys_equal_the_realm_declaration() {
         {
             continue;
         }
+        // `Headers.prototype`'s members are perry-stdlib's (installed through
+        // the registered hook when the prototype is born, 7786ead768): without
+        // a provider linked the runtime's own prototype holds the constructor
+        // and tag only. perry-stdlib's `headers_prototype_holds_the_declared_keys`
+        // checks the members.
+        if ctor == "Headers" && !crate::object::global_fetch::headers_prototype_provider_linked() {
+            continue;
+        }
         let proto = builtin_prototype_value(ctor);
         if proto.to_bits() == crate::value::TAG_UNDEFINED {
             continue;
@@ -169,11 +177,16 @@ fn live_builtin_accessor_functions_and_proxy_own_keys_equal_the_realm_declaratio
         assert!(checked.iter().any(|c| c == must), "{must} was not reached");
     }
     let declared = proxy.expect("the realm declares Proxy");
-    assert!(!declared.contains("prototype"), "Proxy declares an own prototype");
+    assert!(
+        !declared.contains("prototype"),
+        "Proxy declares an own prototype"
+    );
     let ctor = field(crate::object::js_get_global_this(), "Proxy");
     let (live, described) = function_keys(ctor);
     if live != declared || described {
-        mismatches.push(format!("Proxy: live {live:?} (descriptor: {described}), declared {declared:?}"));
+        mismatches.push(format!(
+            "Proxy: live {live:?} (descriptor: {described}), declared {declared:?}"
+        ));
     }
     assert!(
         mismatches.is_empty(),

@@ -52,7 +52,13 @@ fn json_returns_a_response() {
             "{decl}\nconst r: any = {call}({{ a: 1 }}, {{ status: 201 }});\nconsole.log(r.q);\n"
         ));
         for s in reads(&pf, "q") {
-            assert!(!s.top, "{call}: {:?} top={}\n{}", s.receivers, s.top, pf.dump_text());
+            assert!(
+                !s.top,
+                "{call}: {:?} top={}\n{}",
+                s.receivers,
+                s.top,
+                pf.dump_text()
+            );
         }
     }
 }
@@ -63,7 +69,13 @@ fn redirect_and_error_return_a_response() {
     for call in ["Response.redirect(\"http://x/\", 302)", "Response.error()"] {
         let pf = facts(&format!("const r: any = {call};\nconsole.log(r.q);\n"));
         for s in reads(&pf, "q") {
-            assert!(!s.top, "{call}: {:?} top={}\n{}", s.receivers, s.top, pf.dump_text());
+            assert!(
+                !s.top,
+                "{call}: {:?} top={}\n{}",
+                s.receivers,
+                s.top,
+                pf.dump_text()
+            );
         }
     }
 }

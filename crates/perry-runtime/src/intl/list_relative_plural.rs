@@ -533,7 +533,10 @@ pub(crate) fn rtf_parts(
 /// Cardinal plural category of a rendered number (`formatToParts` segments):
 /// the integer and fraction digits are reassembled into the decimal string the
 /// CLDR operands are read from. `None` without plural data.
-fn rendered_plural_category(locale: &str, parts: &[(&'static str, String)]) -> Option<&'static str> {
+fn rendered_plural_category(
+    locale: &str,
+    parts: &[(&'static str, String)],
+) -> Option<&'static str> {
     #[cfg(feature = "intl-full-data")]
     {
         let mut digits = String::new();
@@ -604,7 +607,9 @@ pub(crate) fn rtf_instance_parts_and_unit(
     }
     let Some(unit) = rtf_singular_unit(&unit_str) else {
         #[cfg(not(feature = "intl-full-data"))]
-        throw_range_error(&format!("Value {unit_str} out of range for Intl.RelativeTimeFormat.format() unit"));
+        throw_range_error(&format!(
+            "Value {unit_str} out of range for Intl.RelativeTimeFormat.format() unit"
+        ));
         #[cfg(feature = "intl-full-data")]
         throw_range_error(&format!(
             "Invalid unit argument for Intl.RelativeTimeFormat.prototype.format() '{unit_str}'"
@@ -863,24 +868,18 @@ pub(super) fn configure_plural_rules(
         install_bound_instance_function(
             obj,
             "select",
-            crate::fn_info!(plural_rules_bound_select_thunk, 1; with_declared(1)),
+            crate::fn_info!(export crate::intl::list_relative_plural::plural_rules_bound_select_thunk, 1; with_declared(1)),
             1,
         )
     });
-    obj_handle.with_mut_ptr(|obj| {
-        install_function(
-            obj,
-            "selectRange",
-            crate::fn_info!(#[realm(Intl.PluralRules.prototype.selectRange)] plural_rules_select_range_thunk, 2; with_declared(2)),
-            2,
-        )
-    });
+    obj_handle
+        .with_mut_ptr(|obj| install_function(obj, "selectRange", instance_select_range_info(), 2));
     let (_, obj) = obj_handle.across_mut::<ObjectHeader, _>(|| {
         obj_handle.with_mut_ptr(|obj| {
             install_bound_instance_function(
                 obj,
                 "resolvedOptions",
-                crate::fn_info!(plural_rules_bound_resolved_options_thunk, 0; with_declared(0)),
+                crate::fn_info!(export crate::intl::list_relative_plural::plural_rules_bound_resolved_options_thunk, 0; with_declared(0)),
                 0,
             )
         })
@@ -1013,6 +1012,12 @@ pub(crate) fn plural_rules_select(obj: *const ObjectHeader, value: f64) -> f64 {
     string_value(plural_category(&language, is_ordinal, &notation, n))
 }
 
+/// The own `selectRange` of a PluralRules instance: the exact record a native
+/// host authenticates (`intl::host_auth`).
+pub(crate) fn instance_select_range_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(Intl.PluralRules.prototype.selectRange)] plural_rules_select_range_thunk, 2; with_declared(2))
+}
+
 /// ECMA-402 ResolvePlural's `FormatNumericToString` for the operands: `abs`
 /// rendered with the instance's digit options, plus the compact/scientific
 /// exponent (CLDR `c`/`e`) when the notation scales the value.
@@ -1037,7 +1042,10 @@ fn plural_operand_digits(
     };
     let use_sig =
         get_field_from_raw_handle(obj, KEY_PR_USE_SIG).to_bits() == crate::value::TAG_TRUE;
-    let (min_sig, max_sig) = (num(KEY_PR_MIN_SIG, 1.0) as u32, num(KEY_PR_MAX_SIG, 21.0) as u32);
+    let (min_sig, max_sig) = (
+        num(KEY_PR_MIN_SIG, 1.0) as u32,
+        num(KEY_PR_MAX_SIG, 21.0) as u32,
+    );
     let (min_frac, max_frac) = (
         num(KEY_PR_MIN_FRAC, 0.0) as usize,
         num(KEY_PR_MAX_FRAC, 3.0) as usize,

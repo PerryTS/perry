@@ -58,28 +58,42 @@ pub(crate) struct AtomTable {
     /// is an empty slot. Entries are never removed.
     slots: Vec<AtomEntry>,
     len: usize,
-    /// `slots`' buffer and `slots.len() - 1`, as the keyed probe reads them
-    /// through the agent's directory (`shapes::agent_atoms`): null and 0
-    /// until the first atom. Rewritten whenever `slots` is replaced
-    /// ([`AtomTable::sync_probe`]).
-    probe_slots: *const AtomEntry,
-    probe_mask: usize,
+    /// What the keyed probe reads through the agent's directory
+    /// (`shapes::agent_atoms`). Heap-held, so the address the directory names
+    /// is fixed from the table's birth ([`AtomTable::born`]), before the table
+    /// is moved into its thread-local.
+    probe: Box<ProbeView>,
+}
+
+/// `slots`' buffer and `slots.len() - 1`: null and 0 until the first atom.
+/// Rewritten whenever `slots` is replaced ([`AtomTable::sync_probe`]).
+#[repr(C)]
+struct ProbeView {
+    slots: *const AtomEntry,
+    mask: usize,
 }
 
 impl Drop for AtomTable {
     fn drop(&mut self) {
-        crate::object::shapes::retract_agent_atoms(self as *const AtomTable as *const u8);
+        crate::object::shapes::retract_agent_atoms(self.probe_addr());
     }
 }
 
 impl AtomTable {
-    const fn new() -> Self {
+    fn new() -> Self {
         AtomTable {
             slots: Vec::new(),
             len: 0,
-            probe_slots: std::ptr::null(),
-            probe_mask: 0,
+            probe: Box::new(ProbeView {
+                slots: std::ptr::null(),
+                mask: 0,
+            }),
         }
+    }
+
+    /// The address the agent's directory names for this table.
+    fn probe_addr(&self) -> *const u8 {
+        &*self.probe as *const ProbeView as *const u8
     }
 
     /// First slot of `hash`. FNV-1a ends in a multiply, so its low bits depend
@@ -242,13 +256,7 @@ impl AtomTable {
         // A filled table, not a zeroed allocation: freed tables of earlier
         // growth are reused already mapped (a zeroed allocation took fresh
         // pages on every growth: +70 faults on fastify_inject).
-        let old = std::mem::replace(
-            &mut self.slots,
-            vec![
-                AtomEntry::default();
-                cap
-            ],
-        );
+        let old = std::mem::replace(&mut self.slots, vec![AtomEntry::default(); cap]);
         self.replace_from(old);
     }
 
@@ -273,17 +281,11 @@ impl AtomTable {
         self.slots[i] = entry;
     }
 
-    /// `slots` was replaced: refresh the probe's view of it, and publish this
-    /// table in the agent's directory when it is the agent's table.
+    /// `slots` was replaced: refresh the probe's view of it (the agent's
+    /// table published that view at its birth).
     fn sync_probe(&mut self) {
-        self.probe_slots = self.slots.as_ptr();
-        self.probe_mask = self.slots.len().wrapping_sub(1);
-        let me = self as *const AtomTable;
-        let _ = ATOMS.try_with(|t| {
-            if std::ptr::eq(t.get() as *const AtomTable, me) {
-                crate::object::shapes::publish_agent_atoms(me as *const u8);
-            }
-        });
+        self.probe.slots = self.slots.as_ptr();
+        self.probe.mask = self.slots.len().wrapping_sub(1);
     }
 }
 
@@ -313,11 +315,11 @@ pub(crate) fn key_word_of_hash(hash: u64) -> u32 {
 /// no lazy thread-local). Null before the agent's first atom.
 #[inline(always)]
 unsafe fn agent_index(atoms: *const u8) -> (*const AtomEntry, usize) {
-    let t = atoms as *const AtomTable;
+    let t = atoms as *const ProbeView;
     if t.is_null() {
         return (std::ptr::null(), 0);
     }
-    ((*t).probe_slots, (*t).probe_mask)
+    ((*t).slots, (*t).mask)
 }
 
 /// Are the `len` bytes at `a` and `b` equal? Word-wise, no call. Both are
@@ -497,9 +499,14 @@ pub(crate) unsafe fn key_first_atom(key: *const StringHeader) -> (*const StringH
 
 crate::perry_thread_local! {
     /// Per agent, like the cache: an atom is a string in THIS agent's heap.
+    /// Born holding the program's names ([`AtomTable::born`]).
     pub(crate) static ATOMS: std::cell::UnsafeCell<AtomTable> =
-        std::cell::UnsafeCell::new(AtomTable::new());
+        std::cell::UnsafeCell::new(AtomTable::born());
 }
+
+#[path = "intern_birth.rs"]
+mod birth;
+pub(crate) use birth::agent_atoms_born;
 
 /// The atom for `bytes`, without allocating. `None` when no atom exists — or
 /// when the agent's table is already torn down.
@@ -532,28 +539,6 @@ pub(crate) unsafe fn atom_for_key(
         .try_with(|t| (*t.get()).lookup_from(key as usize, bytes, hash))
         .ok()
         .flatten()
-}
-
-/// Size this agent's atom table for `count` static atoms at once: the static
-/// seed knows its count up front, while growing to it one doubling at a time
-/// rehashed and re-zeroed every intermediate table.
-pub(crate) fn reserve_static_atoms(count: usize) {
-    let _ = ATOMS.try_with(|t| unsafe { (*t.get()).reserve(count) });
-}
-
-/// Object model step 0: make `string` (an immutable image string, a static
-/// atom of the program) this agent's atom for `bytes` unless one exists.
-///
-/// # Safety
-/// `string` is an image string whose bytes are `bytes`.
-pub(crate) unsafe fn seed_static_atom(bytes: &[u8], hash: u64, string: *const StringHeader) {
-    if bytes.is_empty() || bytes.len() > INTERN_MAX_BYTE_LEN as usize {
-        return;
-    }
-    let _ = ATOMS.try_with(|t| {
-        let t = &mut *t.get();
-        t.seed_if_absent(bytes, hash, string);
-    });
 }
 
 /// Mint (or find) the atom for a pooled literal: the one string object this
@@ -1176,6 +1161,12 @@ pub(crate) fn static_key_atom(name: &'static [u8]) -> *mut StringHeader {
 
 /// Allocate the atom of `bytes` (no atom with this text exists) and publish it
 /// in the agent's atom table, replacing a plain string entry of the same text.
+///
+/// The atom is born in the old generation: a name outlives the nursery, and a
+/// table that names only old, image or pinned strings is one no minor can
+/// move or kill, so the copying minor skips both of its passes over it
+/// ([`scan_property_atoms`], [`prune_property_atoms`]); a full still
+/// rewrites moved atoms and prunes dead ones.
 unsafe fn mint_property_atom(
     bytes: &[u8],
     hash: u64,
@@ -1183,7 +1174,7 @@ unsafe fn mint_property_atom(
     flags: u32,
 ) -> *const StringHeader {
     let len = bytes.len();
-    let atom = crate::arena::arena_alloc_gc(
+    let atom = crate::arena::arena_alloc_gc_old_born_tenured(
         (std::mem::size_of::<StringHeader>() + len + 1 + 7) / 8 * 8 + 8,
         8,
         crate::gc::GC_TYPE_STRING,
@@ -1335,6 +1326,15 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
     if !visitor.is_metadata_rewrite_phase() {
         return;
     }
+    // Every entry is an old, image or pinned string (`mint_property_atom`
+    // mints old): a young-scoped pass moves none of them.
+    #[cfg(feature = "external-gc")]
+    let young_only = visitor.young_scope() && !crate::gc::host_active();
+    #[cfg(not(feature = "external-gc"))]
+    let young_only = visitor.young_scope();
+    if young_only {
+        return;
+    }
     let _ = ATOMS.try_with(|t| unsafe {
         for entry in &mut (*t.get()).slots {
             if entry.string_ptr != 0 {
@@ -1345,21 +1345,33 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
 }
 
 /// Installing a host heap on an agent that already owns atoms could import
-/// standalone addresses into the host heap.
+/// standalone addresses into the host heap. The table is born holding the
+/// program's immutable image names (`intern_birth`): those are no such address.
 #[cfg(feature = "external-gc")]
 pub(crate) fn native_program_atom_directory_is_empty() -> bool {
-    ATOMS.try_with(|t| unsafe { (*t.get()).len == 0 }).unwrap_or(true)
+    ATOMS
+        .try_with(|t| unsafe {
+            (*t.get()).slots.iter().all(|e| {
+                e.string_ptr == 0
+                    || crate::value::addr_class::is_static_string_address(e.string_ptr)
+            })
+        })
+        .unwrap_or(true)
 }
 
 /// Called only after the host heap finished and swept: no payload may be
 /// dereferenced, including atoms the table still names. The slot buffer is
-/// kept, so the published probe view stays valid.
+/// kept, so the published probe view stays valid. The table goes back to its
+/// birth, holding the program's names: an image key stays THE atom of its
+/// spelling, so a host that names a property again meets the image and not a
+/// second, heap atom of the same text.
 #[cfg(feature = "external-gc")]
 pub(crate) fn reset_native_program_atom_directory() {
     let _ = ATOMS.try_with(|t| unsafe {
         let table = &mut *t.get();
         table.slots.fill(AtomEntry::default());
         table.len = 0;
+        table.seed_program_names();
     });
     crate::object::layout_probe::reset_native_atom_colours();
 }
@@ -1373,20 +1385,16 @@ pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
                 // GC_STORE_AUDIT(POINTER_FREE): Weak atom pruning writes string_ptr=0 after is_dead; removes pointer rather than installing an edge.
                 entry.string_ptr = 0;
                 #[cfg(feature = "external-gc")]
-                { entry.native_program_root = false; }
+                {
+                    entry.native_program_root = false;
+                }
                 table.len -= 1;
                 removed = true;
             }
         }
         if removed {
             let capacity = table.slots.len();
-            let old = std::mem::replace(
-                &mut table.slots,
-                vec![
-                    AtomEntry::default();
-                    capacity
-                ],
-            );
+            let old = std::mem::replace(&mut table.slots, vec![AtomEntry::default(); capacity]);
             table.replace_from(old);
         }
     });

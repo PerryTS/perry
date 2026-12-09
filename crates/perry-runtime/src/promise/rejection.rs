@@ -520,7 +520,7 @@ fn print_unhandled_diagnostic(reason: f64) {
                 ))
             };
             if !stack_str.is_empty() {
-                eprintln!("Uncaught (in promise) {stack_str}");
+                crate::agent_eprintln!("Uncaught (in promise) {stack_str}");
                 return;
             }
         }
@@ -528,9 +528,9 @@ fn print_unhandled_diagnostic(reason: f64) {
     let reason_str_ptr = crate::value::js_jsvalue_to_string(reason);
     let reason_str = unsafe { crate::exception::string_header_to_string(reason_str_ptr) };
     if reason_str.is_empty() {
-        eprintln!("Uncaught (in promise)");
+        crate::agent_eprintln!("Uncaught (in promise)");
     } else {
-        eprintln!("Uncaught (in promise) {reason_str}");
+        crate::agent_eprintln!("Uncaught (in promise) {reason_str}");
     }
 }
 

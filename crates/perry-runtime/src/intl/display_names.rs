@@ -1,16 +1,21 @@
 //! `Intl.DisplayNames` — ECMA-402 localized display names.
 //!
-//! A focused implementation covering the constructor (required-options +
-//! `type`/`style`/`fallback`/`languageDisplay` validation in spec order),
-//! `resolvedOptions`, and `of`. `of` performs the full
-//! `CanonicalCodeForDisplayNames` structural validation per `type` (region /
-//! script / language / currency / calendar / dateTimeField grammars, throwing
-//! `RangeError` on a malformed code) and returns the canonicalized code as its
-//! display string. The localized name tables themselves need CLDR data Perry
-//! doesn't carry, so — matching the `fallback: "code"` default — `of` returns
-//! the canonical code; with `fallback: "none"` it returns `undefined`.
+//! The constructor validates the required options and `type`/`style`/
+//! `fallback`/`languageDisplay` in spec order. `of` performs the
+//! `CanonicalCodeForDisplayNames` structural validation per `type`, throwing
+//! `RangeError` on a malformed code, then looks the canonical code up in the
+//! CLDR tables. Those tables are reached only through [`NAME_OF`], which the
+//! `intl-display-names` install fills; the compiler installs it on any
+//! `Intl.DisplayNames` use. An empty slot has no names, so `of` returns the
+//! `fallback`: the canonical code for `"code"`, `undefined` for `"none"`.
 
 use super::*;
+
+use crate::feature_hooks::Hook;
+
+/// `(locale, type, code, style, dialect names, substitute codes)` to the CLDR
+/// name, `None` when the locale data has none.
+static NAME_OF: Hook<fn(&str, &str, &str, &str, bool, bool) -> Option<String>> = Hook::empty();
 
 const KEY_DN_FALLBACK: &str = "__dnFallback";
 const KEY_DN_LANG_DISPLAY: &str = "__dnLanguageDisplay";
@@ -126,7 +131,7 @@ pub(super) fn configure(obj: *mut ObjectHeader, options_arg: f64) {
             }
             v
         }
-        None => throw_type_error(if cfg!(feature = "intl-full-data") { "invalid_argument" } else { "Intl.DisplayNames: options.type is required" }),
+        None => throw_type_error("invalid_argument"),
     };
     let fallback = dn_enum_option(
         current_options.get_nanbox_f64(),
@@ -157,13 +162,13 @@ pub(super) fn configure(obj: *mut ObjectHeader, options_arg: f64) {
     install_bound_instance_function_from_handle(
         &obj_handle,
         "of",
-        crate::fn_info!(bound_of_thunk, 1; with_declared(1)),
+        crate::fn_info!(export crate::intl::display_names::bound_of_thunk, 1; with_declared(1)),
         1,
     );
     install_bound_instance_function_from_handle(
         &obj_handle,
         "resolvedOptions",
-        crate::fn_info!(bound_resolved_options_thunk, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::display_names::bound_resolved_options_thunk, 0; with_declared(0)),
         0,
     );
 }
@@ -285,69 +290,47 @@ fn valid_type_id(s: &str) -> bool {
             .all(|seg| (3..=8).contains(&seg.len()) && is_alphanum(seg))
 }
 
-/// Title-case a 4-letter script subtag (`abcd` → `Abcd`).
-fn titlecase_script(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for (i, ch) in s.chars().enumerate() {
-        if i == 0 {
-            out.extend(ch.to_uppercase());
-        } else {
-            out.extend(ch.to_lowercase());
-        }
-    }
-    out
-}
-
-/// `CanonicalCodeForDisplayNames(type, code)`: structural validation +
-/// canonicalization, throwing `RangeError` on a malformed code.
+/// `CanonicalCodeForDisplayNames(type, code)`: structural validation,
+/// throwing `RangeError` on a malformed code, and the code the name lookup
+/// uses. V8 keeps the case of region, script and calendar codes, so `us` finds
+/// no name; it canonicalizes language tags and uppercases currency codes.
 fn canonical_code(type_: &str, code: &str) -> String {
     match type_ {
         "region" => {
             if !valid_region(code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-full-data"))]
-                throw_range_error(&format!("Invalid region code: {code}"));
+                throw_range_error("invalid_argument");
             }
-            code.to_ascii_uppercase()
+            code.to_string()
         }
         "script" => {
             if code.len() != 4 || !is_alpha(code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-full-data"))]
-                throw_range_error(&format!("Invalid script code: {code}"));
+                throw_range_error("invalid_argument");
             }
-            titlecase_script(code)
+            code.to_string()
         }
         "language" => {
             if !valid_language_id(code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-full-data"))]
-                throw_range_error(&format!("Invalid language code: {code}"));
+                throw_range_error("invalid_argument");
             }
             canonicalize_language_tag(code).unwrap_or_else(|| code.to_string())
         }
         "currency" => {
             if code.len() != 3 || !is_alpha(code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-full-data"))]
-                throw_range_error(&format!("Invalid currency code: {code}"));
+                throw_range_error("invalid_argument");
             }
             code.to_ascii_uppercase()
         }
         "calendar" => {
-            // V8 maps `gregory`/`ethioaa` to ICU's legacy ids and rejects the legacy spellings.
-            if !valid_type_id(code) || code == "gregorian" || code == "ethiopic-amete-alem" {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-full-data"))]
-                throw_range_error(&format!("Invalid calendar code: {code}"));
+            // V8 maps `gregory` to ICU's legacy id `gregorian` and rejects that
+            // spelling in any case; it accepts `ethiopic-amete-alem`.
+            if !valid_type_id(code) || code.eq_ignore_ascii_case("gregorian") {
+                throw_range_error("invalid_argument");
             }
-            code.to_ascii_lowercase()
+            code.to_string()
         }
         "dateTimeField" => {
             if !DATE_TIME_FIELDS.contains(&code) {
-                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
-                #[cfg(not(feature = "intl-full-data"))]
-                throw_range_error(&format!("Invalid dateTimeField code: {code}"));
+                throw_range_error("invalid_argument");
             }
             code.to_string()
         }
@@ -359,49 +342,57 @@ fn of_value(obj: *const ObjectHeader, code_value: f64) -> f64 {
     let type_ = get_string_field(obj, KEY_TYPE).unwrap_or_else(|| "language".to_string());
     let code = value_to_string(code_value);
     let canonical = canonical_code(&type_, &code);
-    // No CLDR name table is carried, so honour `fallback`: `"code"` returns the
-    // canonical code, `"none"` returns undefined.
     let fallback = get_string_field(obj, KEY_DN_FALLBACK).unwrap_or_else(|| "code".to_string());
-    #[cfg(feature = "intl-full-data")]
-    {
+    if let Some(name_of) = NAME_OF.get() {
         let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
         let style = get_string_field(obj, KEY_STYLE).unwrap_or_else(|| "long".to_string());
-        if let Some(name) =
-            full_data_name(&locale, &type_, &canonical, &style, obj, fallback != "none")
-        {
+        let dialect = get_string_field(obj, KEY_DN_LANG_DISPLAY).as_deref() != Some("standard");
+        if let Some(name) = name_of(
+            &locale,
+            &type_,
+            &canonical,
+            &style,
+            dialect,
+            fallback != "none",
+        ) {
             return string_value(&name);
         }
     }
     if fallback == "none" {
         undefined()
+    } else if type_ == "currency" {
+        // V8 looks the currency up in upper case but hands back the code as written.
+        string_value(&code)
     } else {
         string_value(&canonical)
     }
 }
 
-/// The CLDR name of `code` (`intl-full-data`), `None` when the locale data has none.
-#[cfg(feature = "intl-full-data")]
-fn full_data_name(
+#[cfg(feature = "intl-display-names")]
+fn cldr_name(
     locale: &str,
     type_: &str,
     code: &str,
     style: &str,
-    obj: *const ObjectHeader,
+    dialect: bool,
     substitute: bool,
 ) -> Option<String> {
     use super::display_names_data as dn;
     match type_ {
         "region" => dn::region(locale, code, style),
         "script" => dn::script(locale, code, style),
-        "language" => {
-            let dialect = get_string_field(obj, KEY_DN_LANG_DISPLAY).as_deref() != Some("standard");
-            dn::language(locale, code, style, dialect, substitute)
-        }
+        "language" => dn::language(locale, code, style, dialect, substitute),
         "currency" => super::currency_data::display_name(locale, code),
         "calendar" => dn::calendar(locale, code),
         "dateTimeField" => dn::date_time_field(locale, code, style),
         _ => None,
     }
+}
+
+/// The `intl-display-names` install.
+#[cfg(feature = "intl-display-names")]
+pub(crate) fn install() {
+    NAME_OF.set(cldr_name);
 }
 
 extern "C" fn bound_of_thunk(
@@ -427,10 +418,10 @@ pub(super) extern "C" fn constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    super::make_instance(
-        closure,
+    super::constructor_thunks::construct_only_instance(
+        "DisplayNames",
         super::KIND_DISPLAY_NAMES,
-        super::rest_arg(rest, 0),
-        super::rest_arg(rest, 1),
+        closure,
+        rest,
     )
 }

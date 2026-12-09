@@ -83,6 +83,7 @@ fn ir_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -590,41 +591,8 @@ fn every_inline_birth_ir() -> String {
 
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
-fn every_inline_birth_uses_live_flags_and_seeds_initialized_slots() {
+fn every_inline_birth_is_a_plain_bump_with_a_constant_header() {
     inline_birth_invariant::check(&every_inline_birth_ir());
-}
-
-#[cfg(not(feature = "native-frontend-host"))]
-#[test]
-#[should_panic(expected = "header must depend on a LIVE birth flag load")]
-fn a_scalar_birth_header_without_its_live_color_is_refused() {
-    let ir = every_inline_birth_ir();
-    inline_birth_invariant::check(&inline_birth_invariant::sabotaged(
-        &ir,
-        inline_birth_invariant::Sabotage::HeaderColor { vector: false },
-    ));
-}
-
-#[cfg(not(feature = "native-frontend-host"))]
-#[test]
-#[should_panic(expected = "missing %color = shl i64 %wide_flags, 8")]
-fn a_vector_birth_header_without_its_live_color_is_refused() {
-    let ir = every_inline_birth_ir();
-    inline_birth_invariant::check(&inline_birth_invariant::sabotaged(
-        &ir,
-        inline_birth_invariant::Sabotage::HeaderColor { vector: true },
-    ));
-}
-
-#[cfg(not(feature = "native-frontend-host"))]
-#[test]
-#[should_panic(expected = "seed before ALL slots/header metadata initialized")]
-fn a_birth_seed_before_initialization_is_refused() {
-    let ir = every_inline_birth_ir();
-    inline_birth_invariant::check(&inline_birth_invariant::sabotaged(
-        &ir,
-        inline_birth_invariant::Sabotage::SeedBeforeInitialization,
-    ));
 }
 
 #[path = "inline_birth_invariant.rs"]
@@ -671,7 +639,6 @@ fn birth_initialization_is_shared_and_fast_calls_cannot_collect() {
         "color belongs in the shared routine for non-complete constructors"
     );
     assert!(!caller.contains("call ptr @js_inline_arena_slow_alloc("));
-    assert!(!caller.contains("call void @js_gc_note_black_birth("));
 }
 
 /// #8591: the public entry resolves the thread's stable arena state once, and

@@ -93,6 +93,7 @@ exclude = [
     "third_party/windows-winui",
     "third_party/wac-graph",
     "third_party/url",
+    "third_party/libmimalloc-sys",
     "tests/integration/wasi/p1-host",
 ]
 
@@ -655,3 +656,6 @@ codegen-units = 1
 # stack agree.
 [patch.crates-io]
 url = { path = "third_party/url" }
+# mimalloc on Apple keeps its per-thread heap in TSD keys this copy owns, not in the fixed
+# slots 108/109 every copy of the process shares (third_party/libmimalloc-sys/VENDORED.md).
+libmimalloc-sys = { path = "third_party/libmimalloc-sys" }

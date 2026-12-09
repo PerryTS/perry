@@ -309,7 +309,7 @@ fn utf8_open_path_result(
                 )
                 .is_none()
                 {
-                    let _ = std::fs::create_dir_all(parent);
+                    let _ = crate::agent_state::fs::create_dir_all(parent);
                 }
             }
         }
@@ -346,7 +346,7 @@ fn utf8_open_path(path_value: f64, file: &str, append: bool, mkdir: bool, custom
 
 fn utf8_native_mkdir_result(file: &str) -> Result<(), crate::error::CoreError> {
     if let Some(parent) = utf8_stream_parent_dir(file) {
-        if let Err(err) = std::fs::create_dir_all(parent) {
+        if let Err(err) = crate::agent_state::fs::create_dir_all(parent) {
             let path = parent.to_string_lossy();
             return Err(unsafe { fs_error(&err, "mkdir", &path) });
         }
@@ -371,7 +371,7 @@ fn utf8_native_async_open_path_result(
     } else {
         options.write(true).create(true).truncate(true);
     }
-    match options.open(file) {
+    match options.open(crate::agent_state::os_path_str(file)) {
         Ok(file_handle) => Ok(utf8_register_native_fd(file_handle, file, append)),
         Err(err) => Err(unsafe { fs_error(&err, "open", file) }),
     }

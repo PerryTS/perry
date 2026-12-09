@@ -1,9 +1,9 @@
-//! FETCHSTOP (c09 web3d audio.ts `fetch(this.base + file)`): a native that
-//! hands a slot to unknown code (`fetch`'s `escapes(field(arg(1), body))`)
-//! raises ⊤ in its call's throw region only once a value reaches that slot.
-//! With no `init` the slot is empty forever: nothing is handed, nothing
-//! thrown by unknown code. A program object as the body is handed: what
-//! unknown code may throw reaches the region.
+//! FETCHSTOP (c09 web3d audio.ts `fetch(this.base + file)`): fetch raises
+//! no ⊤ in its call's throw region from its body. With no `init` the body
+//! slot is empty; a program object as the body is converted the way the
+//! runtime does it (`js_response_body_init_ptr`: ToString, or async
+//! iteration), which runs only that object's own protocol methods
+//! (FETCHBODY: the body no longer escapes).
 use crate::model::Model;
 use crate::model::TOP;
 
@@ -50,7 +50,7 @@ fn fetch_without_init_hands_nothing() {
 }
 
 #[test]
-fn fetch_with_program_body_is_handed() {
+fn fetch_with_program_body_raises_no_top() {
     let m = solved(
         "class B { a = 1; }
          function load(file: string): Promise<unknown> {
@@ -58,5 +58,5 @@ fn fetch_with_program_body_is_handed() {
          }
          load(\"a.mp3\");",
     );
-    assert!(fetch_region_top(&m), "a handed program body must raise ⊤");
+    assert!(!fetch_region_top(&m), "a program body raised ⊤");
 }

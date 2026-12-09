@@ -63,6 +63,9 @@ pub(crate) fn emit_connection(server_handle: i64, socket: f64) {
 
 /// Queue a turnloop `'upgrade'` for the main-thread pump (P5).
 pub(crate) fn queue_turnloop_upgrade(pending: HttpPendingUpgrade) {
+    if super::object::state(super::object_handle(pending.server)).is_some() {
+        super::exchanges::schedule(pending.server);
+    }
     if let Ok(mut q) = TURNLOOP_UPGRADES.lock() {
         q.push_back(pending);
     }

@@ -166,7 +166,7 @@ fn program_runtime_layouts_are_exactly_r_and_equal_the_declared_facts() {
             assert!(!ir.contains("@perry_lazy_layouts"), "{source} {target}");
             for name in perry_abi::NATIVE_LAYOUT_DESCRIPTORS {
                 assert_eq!(
-                    ir.contains(&format!("@perry_runtime_layout_{name} = global")),
+                    ir.contains(&format!("@perry_runtime_layout_{name} = hidden global")),
                     plan.runtime_layouts
                         .contains_key(&format!("%Layout:{name}%")),
                     "{source} {target}: {name}"
@@ -179,7 +179,7 @@ fn program_runtime_layouts_are_exactly_r_and_equal_the_declared_facts() {
                 let short = &name["%Layout:".len()..name.len() - 1];
                 let symbol = &layout.symbol;
                 assert_eq!(symbol, &format!("perry_runtime_layout_{short}"));
-                let cells = fields(initializer(&ir, symbol, "global"));
+                let cells = fields(initializer(&ir, symbol, "hidden global"));
                 assert_eq!(cells.len(), 20, "{symbol}: {cells:?}");
                 let slots = facts.keys.len() as u32;
                 let proto_code = match facts.prototype {
@@ -257,7 +257,7 @@ fn program_runtime_layouts_are_exactly_r_and_equal_the_declared_facts() {
                     == crate::fn_record::RecordFormat::Elf;
                 let defined_at = ir
                     .lines()
-                    .position(|l| l.starts_with(&format!("@{symbol} = global ")))
+                    .position(|l| l.starts_with(&format!("@{symbol} = hidden global ")))
                     .unwrap();
                 for cell in [format!("{symbol}_list"), format!("{symbol}_list_attrs")] {
                     if let Some(at) = ir
@@ -435,4 +435,154 @@ fn every_runtime_key_list_section_is_linked_to_its_own_descriptor_on_elf() {
         tied += 1;
     }
     assert_eq!(tied, cells, "every list cell has exactly one tied section");
+}
+
+/// On Apple targets every runtime layout outside R is defined by the program
+/// as a private null (`absent`), and no layout in R is; elsewhere the program
+/// defines no null at all (ELF's hidden undefined weak already reads null).
+#[test]
+fn unreached_runtime_layouts_are_null_definitions_on_apple_only() {
+    let hir = perry_parser::parse_typescript("1 + 2;", "realm.cjs").unwrap();
+    let reach = perry_hir::realm_reach::scan(&hir, crate::realm_manifest::REALM);
+    let plan = crate::realm_plan::RealmPlan::from_reach(&reach).unwrap();
+    assert!(!reach.is_full() && !plan.runtime_layouts.is_empty());
+    for target in [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "arm64-apple-ios17.0",
+        "arm64_32-apple-watchos",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+    ] {
+        let apple = target.contains("apple");
+        let mut module = LlModule::new(target);
+        emit_program_runtime_layouts(&mut module, &reach).unwrap();
+        let ir = module.to_ir();
+        let (mut nulls, mut reached) = (0, 0);
+        for name in perry_abi::NATIVE_LAYOUT_DESCRIPTORS {
+            let in_r = plan
+                .runtime_layouts
+                .contains_key(&format!("%Layout:{name}%"));
+            let null = format!("module asm \"_perry_runtime_layout_{name} = 0\"");
+            let hidden = format!("module asm \".private_extern _perry_runtime_layout_{name}\"");
+            let absent = apple && !in_r && !perry_abi::NATIVE_LAYOUT_RESERVED.contains(name);
+            assert_eq!(ir.contains(&null), absent, "{target} {name}");
+            assert_eq!(ir.contains(&hidden), absent, "{target} {name}");
+            assert_eq!(
+                ir.contains(&format!("@perry_runtime_layout_{name} = hidden global")),
+                in_r
+            );
+            nulls += usize::from(absent);
+            reached += usize::from(in_r);
+        }
+        if apple {
+            assert_eq!(
+                nulls + reached,
+                perry_abi::NATIVE_LAYOUT_DESCRIPTORS.len()
+                    - perry_abi::NATIVE_LAYOUT_RESERVED.len(),
+                "{target}: every runtime layout is either defined or null"
+            );
+        } else {
+            assert!(
+                !ir.contains("module asm \"_perry_runtime_layout_"),
+                "{target}"
+            );
+        }
+    }
+    // No reach (the program carries no R): every runtime layout is null.
+    let mut module = LlModule::new("aarch64-apple-darwin");
+    define_unreached_runtime_layouts(&mut module, |_| false);
+    let ir = module.to_ir();
+    for name in perry_abi::NATIVE_LAYOUT_DESCRIPTORS {
+        assert_eq!(
+            ir.contains(&format!("module asm \"_perry_runtime_layout_{name} = 0\"")),
+            !perry_abi::NATIVE_LAYOUT_RESERVED.contains(name),
+            "{name}"
+        );
+    }
+}
+
+/// The Mach-O proof: an image linked from the runtime's weak references and
+/// the program's object needs no `-U` admission and imports no layout. The
+/// unreached layout reads null, the reached one its definition (here a C
+/// stand-in for the program's descriptor), and dyld has nothing to look up.
+#[cfg(all(feature = "llvm-inprocess", target_os = "macos"))]
+#[test]
+fn apple_image_imports_no_runtime_layout() {
+    use std::process::Command;
+    let target = if cfg!(target_arch = "aarch64") {
+        "aarch64-apple-darwin"
+    } else {
+        "x86_64-apple-darwin"
+    };
+    let mut module = LlModule::new(target);
+    define_unreached_runtime_layouts(&mut module, |name| name == "%Layout:EVENT_EMITTER%");
+    let ir = module.to_ir();
+    let context = inkwell::context::Context::create();
+    let parsed = crate::inprocess::parse_ir_text(&context, &ir, "absent_layouts").unwrap();
+    let object =
+        crate::inprocess::optimize_and_emit_module(&parsed, target, &["-O0".to_string()], false)
+            .map(crate::inprocess::single_piece)
+            .unwrap();
+    let dir = std::env::temp_dir().join(format!("perry-absent-layouts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("program.o"), object).unwrap();
+    std::fs::write(
+        dir.join("runtime.c"),
+        r#"
+        extern int perry_runtime_layout_IMMEDIATE __attribute__((weak_import, visibility("hidden")));
+        extern int perry_runtime_layout_EVENT_EMITTER __attribute__((weak_import, visibility("hidden")));
+        int main(void) {
+            return &perry_runtime_layout_IMMEDIATE != 0 ||
+                &perry_runtime_layout_EVENT_EMITTER == 0 ||
+                perry_runtime_layout_EVENT_EMITTER != 7;
+        }
+        "#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("descriptor.c"),
+        "int perry_runtime_layout_EVENT_EMITTER = 7;",
+    )
+    .unwrap();
+    let image = dir.join("image");
+    let link = Command::new("cc")
+        .current_dir(&dir)
+        .args([
+            "runtime.c",
+            "descriptor.c",
+            "program.o",
+            "-Wl,-dead_strip",
+            "-o",
+        ])
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(
+        link.status.success(),
+        "{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    assert!(Command::new(&image).status().unwrap().success());
+    let symbols = Command::new("nm").arg("-m").arg(&image).output().unwrap();
+    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    let layouts: Vec<_> = symbols
+        .lines()
+        .filter(|l| l.contains("_perry_runtime_layout_"))
+        .collect();
+    assert!(!layouts.is_empty());
+    for line in &layouts {
+        assert!(
+            !line.contains("undefined") && !line.contains("dynamically looked up"),
+            "{line}"
+        );
+    }
+    assert!(
+        layouts
+            .iter()
+            .any(|l| l.ends_with("_perry_runtime_layout_IMMEDIATE")
+                && l.contains("(absolute) non-external")),
+        "{layouts:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -31,7 +31,11 @@ fn create_require_value_members_are_the_loaders() {
         for k in ["resolve", "cache", "extensions", "main"] {
             let pf = facts(&format!("{sh}const v: any = R.{k};\nconsole.log(v);\n"));
             let s = site(&pf, k);
-            assert!(!s.top, "{sh}R.{k}: receiver is the program's require\n{}", pf.dump_text());
+            assert!(
+                !s.top,
+                "{sh}R.{k}: receiver is the program's require\n{}",
+                pf.dump_text()
+            );
         }
     }
 }
@@ -45,7 +49,11 @@ fn create_require_value_literal_builtin_is_its_module() {
             "{sh}const v: any = R(\"async_hooks\").createHook;\nconsole.log(v.size);\n"
         ));
         let s = site(&pf, "createHook");
-        assert!(!s.top, "{sh}: R(\"async_hooks\") is node:async_hooks\n{}", pf.dump_text());
+        assert!(
+            !s.top,
+            "{sh}: R(\"async_hooks\") is node:async_hooks\n{}",
+            pf.dump_text()
+        );
         let r = &site(&pf, "size").receivers;
         assert!(r.iter().any(|t| t.contains("createHook")), "{sh}: {r:?}");
     }

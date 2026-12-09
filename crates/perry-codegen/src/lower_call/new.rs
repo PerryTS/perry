@@ -104,7 +104,7 @@ fn lower_declared_keys_birth(ctx: &mut FnCtx<'_>, class_name: &str, null_proto: 
         .get(class_name)
         .copied()
         .filter(|cid| ctx.program_layouts.families.contains_key(cid))
-        .filter(|_| crate::layout_desc::layouts_enabled("executable", ctx.target_triple));
+        .filter(|_| crate::layout_desc::layouts_enabled(true, ctx.target_triple));
     let raw = match family {
         Some(cid) => {
             let desc = crate::layout_desc::note_family_desc_use(cid);
@@ -828,16 +828,15 @@ fn lower_new_impl_inner<'a>(
             // Pure derived values are safe to compute before the diamond. A
             // non-finite result selects the ordinary constructor below, which
             // recomputes the same `fadd` before taking its guarded slow store.
-            let prologue_values: Vec<String> = plan
-                .iter()
-                .map(|store| {
-                    let arg = &lowered_args[store.arg_index];
-                    store.numeric_addend.map_or_else(
-                        || arg.clone(),
-                        |addend| ctx.block().fadd(arg, &double_literal(addend)),
-                    )
-                })
-                .collect();
+            let mut prologue_values: Vec<String> = Vec::with_capacity(plan.len());
+            for store in plan {
+                let arg = &lowered_args[store.arg_index];
+                let value = match store.numeric_addend {
+                    Some(addend) => ctx.block().fadd(arg, &double_literal(addend)),
+                    None => arg.clone(),
+                };
+                prologue_values.push(value);
+            }
             let fast_idx = ctx.new_block("ctor_prologue.fast");
             let slow_idx = ctx.new_block("ctor_prologue.slow");
             let merge_idx = ctx.new_block("ctor_prologue.merge");
@@ -943,6 +942,7 @@ fn lower_new_impl_inner<'a>(
                         &field_addr,
                         &child_bits,
                         "ctor_prologue",
+                        crate::expr::SlotStore::Init,
                     );
                 }
             }
@@ -1304,7 +1304,9 @@ fn lower_new_impl_inner<'a>(
         // Base class — no super(), apply own fields now (before body).
         // Proved birth fills have already defined its bare fields; repeating
         // those definitions would add stores and retire numeric birth lanes.
-        apply_field_initializers_recursive(ctx, class_name, FieldInitMode::SelfOnly)?;
+        // Nothing has run on the instance since this site allocated it: the
+        // birth phase (R-FIELD-HOLE; `field_init` re-checks the heritage).
+        apply_field_initializers_recursive(ctx, class_name, FieldInitMode::Birth)?;
     }
 
     // If there's a constructor, inline its body. We allocate slots for

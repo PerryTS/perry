@@ -48,38 +48,153 @@ const METHODS: [Method; 13] = [
 
 macro_rules! method_thunks {
     ($($method:ident => $thunk:ident),* $(,)?) => {
-        $(
-            unsafe extern "C" fn $thunk(
-                _closure: *const ClosureHeader,
-                this: JsThis,
-                args: *const f64,
-                len: usize,
-            ) -> f64 {
-                let args = if args.is_null() || len == 0 {
-                    &[][..]
-                } else {
-                    std::slice::from_raw_parts(args, len)
-                };
-                run_iterator_method(Method::$method, this.as_f64(), args)
-            }
-        )*
-
         impl Method {
             fn code(self) -> *const u8 {
                 match self {
                     $(Method::$method => $thunk as *const u8,)*
                 }
             }
-
-            fn info(self) -> *const crate::closure::JsFunctionInfo {
-                match self {
-                    $(Method::$method => crate::fn_info!(
-                        native_args $thunk, 1; with_flags(crate::closure::FN_BUILTIN)
-                    ),)*
-                }
-            }
         }
     };
+}
+
+/// The call's arguments, taken in place.
+unsafe fn arg_slice<'a>(args: *const f64, len: usize) -> &'a [f64] {
+    if args.is_null() || len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(args, len)
+    }
+}
+
+/// `Iterator.prototype` helper `Map`: [`run_iterator_method`].
+unsafe extern "C" fn map_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Map, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Filter`: [`run_iterator_method`].
+unsafe extern "C" fn filter_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Filter, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Take`: [`run_iterator_method`].
+unsafe extern "C" fn take_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Take, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Drop`: [`run_iterator_method`].
+unsafe extern "C" fn drop_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Drop, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `FlatMap`: [`run_iterator_method`].
+unsafe extern "C" fn flat_map_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::FlatMap, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Reduce`: [`run_iterator_method`].
+unsafe extern "C" fn reduce_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Reduce, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `ToArray`: [`run_iterator_method`].
+unsafe extern "C" fn to_array_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::ToArray, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `ForEach`: [`run_iterator_method`].
+unsafe extern "C" fn for_each_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::ForEach, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Some`: [`run_iterator_method`].
+unsafe extern "C" fn some_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Some, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Every`: [`run_iterator_method`].
+unsafe extern "C" fn every_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Every, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Find`: [`run_iterator_method`].
+unsafe extern "C" fn find_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Find, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Join`: [`run_iterator_method`].
+unsafe extern "C" fn join_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Join, this.as_f64(), arg_slice(args, len))
+}
+
+/// `Iterator.prototype` helper `Includes`: [`run_iterator_method`].
+unsafe extern "C" fn includes_thunk(
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    run_iterator_method(Method::Includes, this.as_f64(), arg_slice(args, len))
 }
 
 method_thunks!(
@@ -118,6 +233,25 @@ impl Method {
             Method::Find => "find",
             Method::Join => "join",
             Method::Includes => "includes",
+        }
+    }
+
+    /// The method's function record: `Iterator.prototype.<name>` in the realm.
+    fn info(self) -> *const crate::closure::JsFunctionInfo {
+        match self {
+            Method::Map => crate::fn_info!(#[realm("%IteratorPrototype%.map")] export native_args crate::iterator_helpers::proto_methods::map_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Filter => crate::fn_info!(#[realm("%IteratorPrototype%.filter")] export native_args crate::iterator_helpers::proto_methods::filter_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Take => crate::fn_info!(#[realm("%IteratorPrototype%.take")] export native_args crate::iterator_helpers::proto_methods::take_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Drop => crate::fn_info!(#[realm("%IteratorPrototype%.drop")] export native_args crate::iterator_helpers::proto_methods::drop_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::FlatMap => crate::fn_info!(#[realm("%IteratorPrototype%.flatMap")] export native_args crate::iterator_helpers::proto_methods::flat_map_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Reduce => crate::fn_info!(#[realm("%IteratorPrototype%.reduce")] export native_args crate::iterator_helpers::proto_methods::reduce_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::ToArray => crate::fn_info!(#[realm("%IteratorPrototype%.toArray")] export native_args crate::iterator_helpers::proto_methods::to_array_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::ForEach => crate::fn_info!(#[realm("%IteratorPrototype%.forEach")] export native_args crate::iterator_helpers::proto_methods::for_each_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Some => crate::fn_info!(#[realm("%IteratorPrototype%.some")] export native_args crate::iterator_helpers::proto_methods::some_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Every => crate::fn_info!(#[realm("%IteratorPrototype%.every")] export native_args crate::iterator_helpers::proto_methods::every_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Find => crate::fn_info!(#[realm("%IteratorPrototype%.find")] export native_args crate::iterator_helpers::proto_methods::find_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Join => crate::fn_info!(#[realm("%IteratorPrototype%.join")] export native_args crate::iterator_helpers::proto_methods::join_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+            Method::Includes => crate::fn_info!(#[realm("%IteratorPrototype%.includes")] export native_args crate::iterator_helpers::proto_methods::includes_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
         }
     }
 

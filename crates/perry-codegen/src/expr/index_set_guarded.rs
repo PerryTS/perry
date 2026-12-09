@@ -31,7 +31,7 @@
 //! A store whose value is statically a Number (`value_is_numeric`) first
 //! tests two words: the slot's old value and the new one are both plain
 //! doubles ([`number_arm`]). Then nothing but the slot changes: no pointer
-//! is retired or stored (no layout note, no barrier, no string addref), a
+//! is retired or stored (no layout note, no barrier), a
 //! plain double is right for either element kind once a NaN is the canonical
 //! one, and the old value was no hole (no prototype question). The arm is
 //! the NaN select, the raw store and the frontier row. Any other pair (a
@@ -40,7 +40,7 @@
 //!
 //! The slot write itself reuses the store emitters of `lower_index_set_fast`'s
 //! in-bounds arm, and both paths settle the element kind through the same
-//! [`emit_array_store_kind_value`], so the string addref, the GC layout note,
+//! [`emit_array_store_kind_value`], so the GC layout note,
 //! the write barrier and the F64 -> Any transition are one implementation.
 
 use anyhow::Result;
@@ -52,8 +52,8 @@ use super::index_get::guarded_array::{
     HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_STORE_BAND_SPAN_I64,
 };
 use super::write_barrier::{
-    emit_jsvalue_slot_store_deferred_layout_note_without_addref_on_block,
-    emit_layout_note_slot_aware_on_block, emit_layout_pointer_bearing_check,
+    emit_jsvalue_slot_store_deferred_layout_note_on_block, emit_layout_note_slot_aware_on_block,
+    emit_layout_pointer_bearing_check,
 };
 use super::{
     emit_jsvalue_slot_store_scalar_aware_on_block,
@@ -514,7 +514,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // #7715 B3: the barrier is emitted separately, behind an inline live test
     // of the stored VALUE and then of the parent array's generation, so the
     // store emitter is told not to emit it. Everything else — the slot write,
-    // the string addref, the layout note, and their ordering — is unchanged,
+    // the layout note, and their ordering — is unchanged,
     // and the barrier still lands between the layout note and the
     // numeric-write note, exactly where it did.
     //
@@ -529,6 +529,35 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // first (`emit_array_store_kind_value`).
     let stored_value = emit_array_store_kind_value(ctx, &live_handle, val_double, block_prefix);
     let val_double = stored_value.as_str();
+    // GCCONC slice 3: the barrier runs BEFORE the store so the SATB log reads
+    // the word the store drops. `live_handle` is the live head `deref.live`
+    // just proved through its own `obj_type == GC_TYPE_ARRAY` /
+    // `!GC_FLAG_FORWARDED` header reads, so it is a live, non-forwarded GC
+    // array user pointer, the precondition for reading its header byte. A
+    // value with non-pointer bits by construction still drops the old word:
+    // the numeric-only arm.
+    {
+        let bits = ctx.block().bitcast_double_to_i64(val_double);
+        if write_barrier_needed {
+            emit_write_barrier_slot_value_and_generation_tested(
+                ctx,
+                &live_handle,
+                &live_handle,
+                &element_addr,
+                &bits,
+                block_prefix,
+                super::write_barrier::SlotStore::Overwrite,
+            );
+        } else {
+            super::write_barrier::emit_satb_numeric_overwrite_barrier(
+                ctx,
+                &live_handle,
+                &element_addr,
+                &bits,
+                &format!("{block_prefix}.num"),
+            );
+        }
+    }
     let (arr_handle, element_addr, value_bits, layout_note) = {
         let reserved = emit_array_reserved(ctx.block(), &live_handle);
         let blk = ctx.block();
@@ -564,12 +593,11 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             // Decide that inline with the exact runtime predicate and call the
             // note only when it has work: the ECS `ents[id] = arch` store is a
             // pointer over a pointer into a proof-free array on every iteration.
-            let (value_bits, old_bits) =
-                emit_jsvalue_slot_store_deferred_layout_note_without_addref_on_block(
-                    blk,
-                    &element_ptr,
-                    val_double,
-                );
+            let (value_bits, old_bits) = emit_jsvalue_slot_store_deferred_layout_note_on_block(
+                blk,
+                &element_ptr,
+                val_double,
+            );
             // `write_barrier_needed == false` is the caller's proof that the
             // value carries non-pointer bits by construction
             // (`array_store_needs_write_barrier`), so its classification is a
@@ -597,13 +625,6 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // length (an own value, or a hole fill proved below length): the
     // frontier row of EK §3.1.
     ctx.note_ek_frontier(&arr_handle, idx_i32, &value_bits);
-    if layout_note.is_some() && write_barrier_needed {
-        // The string demote the deferred store leaves to its caller, with the
-        // helper's own `STRING_TAG` test hoisted inline. A value with
-        // non-pointer bits by construction (no barrier needed) cannot be a
-        // heap string, so it needs neither the test nor the call.
-        super::helpers::emit_string_addref_if_heap_string(ctx, val_double);
-    }
     if let Some((old_bits, note_needed)) = layout_note {
         let note_idx = ctx.new_block(&format!("{}.laynote", block_prefix));
         let note_done_idx = ctx.new_block(&format!("{}.laynote.done", block_prefix));
@@ -622,21 +643,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         ctx.block().br(&note_done_label);
         ctx.current_block = note_done_idx;
     }
-    if write_barrier_needed {
-        // `arr_handle` is the live head `deref.live` just proved through its
-        // own `obj_type == GC_TYPE_ARRAY` / `!GC_FLAG_FORWARDED` header reads,
-        // so it is a live, non-forwarded GC array user pointer — the
-        // precondition for reading its header byte. (LLVM CSEs that byte load with the
-        // guard's, so the gate costs the test and the branch, not a reload.)
-        emit_write_barrier_slot_value_and_generation_tested(
-            ctx,
-            &arr_handle,
-            &arr_handle,
-            &element_addr,
-            &value_bits,
-            block_prefix,
-        );
-    }
+    let _ = (&arr_handle, &element_addr, &value_bits);
     ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;
@@ -703,7 +710,8 @@ mod tests {
     fn store_ir(value: Expr, ty: Type) -> String {
         let unknown_receiver = matches!(ty, Type::Any);
         let mut module = perry_hir::Module::new("terminated_guarded_store");
-        module.init = vec![Stmt::Let { lexical: false,
+        module.init = vec![Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "items".into(),

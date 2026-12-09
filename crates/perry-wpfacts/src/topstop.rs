@@ -31,6 +31,17 @@
 //! (default all).
 //! The process exits with code 86 after printing one block to stderr.
 //! Off: `Model::stop_top` is `None`, and nothing of this runs.
+//!
+//! `PERRY_FACTS_STOP_ON_ANYKEY=1` (CASCADE): stop at the first write of
+//! EVERY key of a runtime object (`Object.prototype`, a builtin prototype
+//! or namespace: `Model::native_writes` under no key). No model of the
+//! runtime writes one under a key it does not name, so each such write is
+//! a coarse model to make exact, found one at a time. The block names the
+//! operation, its program position, the rule and the node it runs on (with
+//! the solver line that made the node: the builtin model), the native call
+//! in progress, and the nodes that sent the object there. Exit code 87.
+//! `PERRY_FACTS_STOP_ON_ANYKEY_SKIP=<n>` passes the first n. Alone it stops
+//! on no ⊤ creation; with `PERRY_FACTS_STOP_ON_TOP=1` it stops on both.
 
 use crate::model::{CallId, Cons, Model, NodeId, Tok, NO_NODE, TOP};
 use crate::pts::FxHashMap;
@@ -48,11 +59,21 @@ pub const SHARED: u32 = u32::MAX - 1;
 pub struct StopTop {
     skip: u64,
     seen: u64,
+    /// `PERRY_FACTS_STOP_ON_ANYKEY`: stop at an any-key write of a runtime
+    /// object (`Model::anykey_trace`), past the first `anykey_skip`.
+    anykey: bool,
+    anykey_skip: u64,
+    anykey_seen: u64,
     /// bit 1: stop on S, bit 2: stop on A, bit 4: stop on M.
     class: u8,
     capture: bool,
     done: bool,
     pub(crate) paths: Vec<String>,
+    /// CJS modules are parsed WRAPPED (a prefix of `prefix` lines before the
+    /// body), so their offsets are in wrapped text: module -> (wrapped text,
+    /// prefix lines). A position in such a module is located in the wrapped
+    /// text and the prefix lines are deducted, which names the file's line.
+    pub(crate) wrapped: FxHashMap<u32, (String, u32)>,
     /// The (module, byte offset) generation is at: the innermost expression
     /// that carries a source offset.
     pub(crate) gen_pos: (u32, u32),
@@ -83,7 +104,14 @@ pub struct StopTop {
     pub(crate) edge_pos: FxHashMap<u64, (u32, u32)>,
     /// A copy edge made with no program position, keyed as `edge_pos`: the
     /// solver line that made it, the rule being applied and the phase.
-    pub(crate) edge_at: FxHashMap<u64, (&'static Location<'static>, Option<(NodeId, Cons)>, &'static str)>,
+    pub(crate) edge_at: FxHashMap<
+        u64,
+        (
+            &'static Location<'static>,
+            Option<(NodeId, Cons)>,
+            &'static str,
+        ),
+    >,
     /// Shared operations: what each is, and its callers' positions (program
     /// positions or `(SHARED, id)` of the shared operation that asked).
     pub(crate) shared: Vec<(String, Vec<(u32, u32)>)>,
@@ -118,7 +146,16 @@ pub struct StopTop {
     /// Under `topfrom`: the first arrival of ⊤ in each node: its sender
     /// (`cur_src`), the reason named, the rule running, the solver line,
     /// the origin `add_top` names and the escape that runs (if any).
-    top_from: FxHashMap<NodeId, (NodeId, u32, Option<(NodeId, Cons)>, &'static Location<'static>, String)>,
+    top_from: FxHashMap<
+        NodeId,
+        (
+            NodeId,
+            u32,
+            Option<(NodeId, Cons)>,
+            &'static Location<'static>,
+            String,
+        ),
+    >,
     /// Tests (`tests::amp_flow`): every ⊤ creation is recorded here and the
     /// solve goes on (nothing printed, no exit).
     #[cfg(test)]
@@ -155,13 +192,40 @@ thread_local! {
     static CAPTURE: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
+thread_local! {
+    /// Per thread: the next solves capture the any-key write blocks
+    /// (`StopTop::anykey`) and stop on no ⊤ creation.
+    static ANYKEY_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: capture every any-key write onto a runtime object (the
+/// `PERRY_FACTS_STOP_ON_ANYKEY` check) instead of exiting; `take_captured`
+/// returns the blocks.
+pub fn capture_anykey_on() {
+    ANYKEY_CAPTURE.with(|c| c.set(true));
+    capture_on();
+}
+
 /// Tests: run the switch without exiting; `take_captured` returns the block.
 pub fn capture_on() {
     CAPTURE.with_borrow_mut(|c| *c = Some(Vec::new()));
 }
 
 pub fn take_captured() -> Vec<String> {
+    ANYKEY_CAPTURE.with(|c| c.set(false));
     CAPTURE.with_borrow_mut(|c| c.take()).unwrap_or_default()
+}
+
+/// The 1-based (line, column) of byte `o` of `src` (clamped to its end), and
+/// the byte where its line starts.
+pub(crate) fn locate(src: &[u8], o: usize) -> (usize, usize, usize) {
+    let o = o.min(src.len());
+    let line = 1 + src[..o].iter().filter(|&&c| c == b'\n').count();
+    let ls = src[..o]
+        .iter()
+        .rposition(|&c| c == b'\n')
+        .map_or(0, |i| i + 1);
+    (line, 1 + o - ls, ls)
 }
 
 pub(crate) type RuleSaved = (Option<(NodeId, Cons)>, (u32, u32), (u32, u32), u32);
@@ -180,9 +244,18 @@ impl StopTop {
             }));
         }
         let capture = CAPTURE.with_borrow(|c| c.is_some());
-        if !capture && std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() != Some("1") {
+        let anykey_capture = ANYKEY_CAPTURE.with(|c| c.get());
+        let anykey = anykey_capture
+            || std::env::var("PERRY_FACTS_STOP_ON_ANYKEY").ok().as_deref() == Some("1");
+        let top = (capture && !anykey_capture)
+            || std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() == Some("1");
+        if !top && !anykey {
             return None;
         }
+        let anykey_skip = std::env::var("PERRY_FACTS_STOP_ON_ANYKEY_SKIP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
         let skip = std::env::var("PERRY_FACTS_STOP_ON_TOP_SKIP")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -207,9 +280,13 @@ impl StopTop {
             }
             _ => 7,
         };
+        // Any-key check alone: no ⊤ creation stops.
+        let class = if top { class } else { 0 };
         Some(Box::new(StopTop {
             skip,
             class,
+            anykey,
+            anykey_skip,
             capture,
             paths,
             gen_pos: NOPOS,
@@ -452,6 +529,212 @@ impl Model {
         out
     }
 
+    /// `PERRY_FACTS_ANYKEY_TRACE=1` (with `PERRY_FACTS_STOP_ON_TOP=1`, which
+    /// records the positions): a write of EVERY key of the runtime object
+    /// `t` first recorded, with the operation and its program position.
+    /// Such a write makes each member read of `t` opaque.
+    /// `PERRY_FACTS_STOP_ON_ANYKEY=1`: the same block, with where the
+    /// object came from, and the process stops (exit 87; tests capture it).
+    pub(crate) fn anykey_trace(&mut self, t: crate::model::Tok, what: &str) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let trace = *ON
+            .get_or_init(|| std::env::var_os("PERRY_FACTS_ANYKEY_TRACE").is_some_and(|v| v == "1"));
+        let Some(s) = self.stop_top.as_ref() else {
+            return;
+        };
+        if !trace && !s.anykey {
+            return;
+        }
+        let mut b = format!("ANYKEY {what} on {}\n", self.tok_words(t));
+        let rule = match &s.rule {
+            Some((rn, c)) => format!(
+                "rule {} on node {}",
+                c.kind_name(),
+                self.node_words_short(*rn)
+            ),
+            None => "generation".into(),
+        };
+        self.push_op_where(&mut b, s.cur_pos(), &rule);
+        b.push_str(&format!("  by:      {rule}\n"));
+        if !s.anykey {
+            eprint!("{b}");
+            return;
+        }
+        self.push_anykey_origin(&mut b, t);
+        let s = self.stop_top.as_mut().unwrap();
+        s.anykey_seen += 1;
+        if s.anykey_seen <= s.anykey_skip {
+            return;
+        }
+        if s.capture {
+            CAPTURE.with_borrow_mut(|c| {
+                if let Some(v) = c.as_mut() {
+                    v.push(b);
+                }
+            });
+            return;
+        }
+        eprint!("{b}");
+        std::process::exit(87);
+    }
+
+    /// The any-key check's provenance lines: the node the rule runs on
+    /// (its label, the solver line that made it, whether a widened builtin
+    /// run shares it: NATIVE-SITE), the native call in progress, the phase,
+    /// and the nodes that sent `t` to the rule's node.
+    fn push_anykey_origin(&self, b: &mut String, t: crate::model::Tok) {
+        let s = self.stop_top.as_ref().unwrap();
+        if let Some(&(c, f)) = s.natives.last() {
+            let cs = &self.calls[c as usize];
+            b.push_str(&format!(
+                "  native:  call {c} into {} (the model running) at {}\n",
+                self.tok_name(f),
+                self.pos_text(self.node_program_pos(cs.ret))
+            ));
+            // The solver line that minted the call (`PERRY_FACTS_WHY=1`).
+            if let Some(l) = self.mint_loc(c) {
+                b.push_str(&format!("  minted:  by {}:{}\n", l.file(), l.line()));
+            }
+            // An instance's call: the summary call it renames, and so on up
+            // to the program call (its position names the source).
+            let mut t = c;
+            for _ in 0..8 {
+                let Some(&up) = self.sum.tmpl_of.get(&t) else {
+                    break;
+                };
+                let pos = self
+                    .calls
+                    .get(up as usize)
+                    .map_or(NOPOS, |uc| self.node_program_pos(uc.ret));
+                b.push_str(&format!("  tmpl:    call {up} at {}\n", self.pos_text(pos)));
+                t = up;
+            }
+            // A call a native made (`Model::chain_call`): the solver line
+            // that made it and the root program call it runs under.
+            if let Some((k, _)) = self.chain_calls.iter().find(|(_, v)| v.0 == c) {
+                let root = k.0;
+                let rp = self
+                    .calls
+                    .get(root as usize)
+                    .map_or(NOPOS, |rc| self.node_program_pos(rc.ret));
+                b.push_str(&format!(
+                    "  made:    by {}:{} under root call {root} at {}{}\n",
+                    k.1.file(),
+                    k.1.line(),
+                    self.pos_text(rp),
+                    if self.finite_fallback {
+                        " (finite fallback)"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+            for (i, &a) in cs.args.iter().enumerate().take(3) {
+                let nd = &self.nodes[a as usize];
+                let toks: Vec<String> = nd
+                    .pts
+                    .to_sorted()
+                    .into_iter()
+                    .take(3)
+                    .map(|t| self.tok_name(t))
+                    .collect();
+                b.push_str(&format!(
+                    "  arg {i}:   node {a} `{}` {} values {toks:?} prim {:#x}{}\n",
+                    self.labels[a as usize],
+                    nd.pts.len(),
+                    nd.prim,
+                    self.call_lit
+                        .get(&c)
+                        .filter(|_| i == 0)
+                        .map_or(String::new(), |&k| format!(
+                            " literal {:?}",
+                            self.atoms[k as usize]
+                        ))
+                ));
+            }
+            // The callee nodes (a `Cons::Call` of the call, or of the
+            // summary call it renames): label, solver line, values.
+            let mut targets = vec![c];
+            targets.extend(self.sum.tmpl_of.get(&c).copied());
+            for (n, nd) in self.nodes.iter().enumerate() {
+                if !nd.cons.iter().any(
+                    |k| matches!(k, crate::model::Cons::Call { call } if targets.contains(call)),
+                ) {
+                    continue;
+                }
+                let toks: Vec<String> = nd
+                    .pts
+                    .to_sorted()
+                    .into_iter()
+                    .take(4)
+                    .map(|t| self.tok_name(t))
+                    .collect();
+                let s = self.stop_top.as_ref().unwrap();
+                let at = s
+                    .node_at
+                    .get(&(n as NodeId))
+                    .map_or(String::new(), |l| format!("{}:{}", l.file(), l.line()));
+                b.push_str(&format!(
+                    "  callee:  node {n} `{}` made at {at} at {} {} values {toks:?}\n",
+                    self.labels[n],
+                    self.pos_text(self.node_program_pos(n as NodeId)),
+                    nd.pts.len()
+                ));
+            }
+            if let crate::model::ThisArg::Node(n) = cs.this {
+                b.push_str(&format!(
+                    "  this:    node {n} `{}` at {} ({} values)\n",
+                    self.labels[n as usize],
+                    self.pos_text(self.node_program_pos(n)),
+                    self.nodes[n as usize].pts.len()
+                ));
+            }
+        }
+        b.push_str(&format!(
+            "  phase:   {} widened={}\n",
+            s.phase, self.widened
+        ));
+        let Some((rn, _)) = s.rule else {
+            return;
+        };
+        let made = |n: NodeId| {
+            s.node_at.get(&n).map_or_else(
+                || "generation".to_string(),
+                |l| format!("{}:{}", l.file(), l.line()),
+            )
+        };
+        b.push_str(&format!(
+            "  node:    {rn} `{}` made at {} native_shared={} ({} values)\n",
+            self.labels[rn as usize],
+            made(rn),
+            self.nodes[rn as usize].native_shared,
+            self.nodes[rn as usize].pts.len()
+        ));
+        let mut k = 0;
+        for (a, nd) in self.nodes.iter().enumerate() {
+            if nd.succ.contains(&rn) && nd.pts.contains_tok(t) {
+                k += 1;
+                if k > 8 {
+                    continue;
+                }
+                let a = a as NodeId;
+                b.push_str(&format!(
+                    "  from:    node {a} `{}` made at {} native_shared={} at {}\n",
+                    self.labels[a as usize],
+                    made(a),
+                    nd.native_shared,
+                    self.pos_text(self.node_program_pos(a))
+                ));
+            }
+        }
+        if k > 8 {
+            b.push_str(&format!("  from:    ... {} more\n", k - 8));
+        }
+        if k == 0 {
+            b.push_str("  from:    no copy edge holds it (put there by a rule or a model)\n");
+        }
+    }
+
     /// `where:` / `source:` of the operation running at the stop: its
     /// program position; a shared operation's callers; a position-less one
     /// is a bug named by the line that attached it.
@@ -544,7 +827,9 @@ impl Model {
                 "  nopos:   from {} ({} values); made at {at} in phase {phase}{}\n",
                 self.node_words(a),
                 self.nodes[a as usize].pts.len(),
-                rule.map_or(String::new(), |(rn, c)| format!(", rule {c:?} on node {rn}"))
+                rule.map_or(String::new(), |(rn, c)| format!(
+                    ", rule {c:?} on node {rn}"
+                ))
             ));
         }
     }
@@ -567,7 +852,10 @@ impl Model {
         if s.topfrom {
             let (src, why) = (self.cur_src, self.cur_why);
             if !s.top_from.contains_key(&n) {
-                let mut o = s.why.clone().map_or(String::new(), |w| format!(" origin \"{w}\""));
+                let mut o = s
+                    .why
+                    .clone()
+                    .map_or(String::new(), |w| format!(" origin \"{w}\""));
                 if let Some((t, r, sink)) = s.esc.last().copied() {
                     o += &format!(
                         " during escape of {} ({}) on node {sink} `{}`",
@@ -671,7 +959,13 @@ impl Model {
                 Some(t) => format!("{rule_name} ({t})"),
                 None => rule_name,
             };
-            f.push(FlowArrival { class, node: n, rule: rule_any, what, at });
+            f.push(FlowArrival {
+                class,
+                node: n,
+                rule: rule_any,
+                what,
+                at,
+            });
             return;
         }
         if s.class & class == 0 {
@@ -955,13 +1249,26 @@ impl Model {
             };
             let (src, why, rule, at) = (*src, *why, *rule, *at);
             let p = self.node_program_pos(cur);
-            let w = if why != u32::MAX { self.reason_text(why) } else { String::new() };
-            let r = rule.map_or(String::new(), |(rn, c)| format!(" rule {} on {rn}", c.kind_name()));
+            let w = if why != u32::MAX {
+                self.reason_text(why)
+            } else {
+                String::new()
+            };
+            let r = rule.map_or(String::new(), |(rn, c)| {
+                format!(" rule {} on {rn}", c.kind_name())
+            });
             out += &format!(
                 "\n    top-from: node {cur} `{}` at {} <- {}{r} [{w}]{o} ({}:{})",
                 self.labels[cur as usize],
                 self.pos_text(p),
-                if src == NO_NODE { "NO_NODE".to_string() } else { format!("{src} `{}`", self.labels.get(src as usize).copied().unwrap_or("?")) },
+                if src == NO_NODE {
+                    "NO_NODE".to_string()
+                } else {
+                    format!(
+                        "{src} `{}`",
+                        self.labels.get(src as usize).copied().unwrap_or("?")
+                    )
+                },
                 at.file(),
                 at.line()
             );
@@ -1037,7 +1344,13 @@ impl Model {
         #[cfg(test)]
         if let Some(f) = s.flow.as_mut() {
             let rule = s.rule;
-            f.push(FlowArrival { class: 4, node: NO_NODE, rule, what: what.to_string(), at });
+            f.push(FlowArrival {
+                class: 4,
+                node: NO_NODE,
+                rule,
+                what: what.to_string(),
+                at,
+            });
             return;
         }
         if s.done || s.class & 4 == 0 {
@@ -1096,7 +1409,13 @@ impl Model {
         {
             inputs.push(self.cur_src);
         }
-        let op_pos = self.stop_top.as_ref().unwrap().cur_pos();
+        let mut op_pos = self.stop_top.as_ref().unwrap().cur_pos();
+        // A sink rule on a node the solver made once for the whole program
+        // (ESCRAISE, made at generation) has no position of its own: the
+        // value entered it at the copy edge that brought it in.
+        if let (NOPOS, Some((rn, Cons::TopSink { .. }))) = (op_pos, rule) {
+            op_pos = self.sink_entry_pos(rn, t);
+        }
         let what = match rule {
             Some((rn, c)) => format!("rule {} on node {rn}", c.kind_name()),
             None => "the operation".into(),
@@ -1109,6 +1428,46 @@ impl Model {
             b.push_str(&format!("  context: constraint {:?} on node {rn}\n", c));
         }
         self.finish_block(b, capture);
+    }
+
+    /// The program position at which token `t` entered sink node `n`: the
+    /// nearest copy edge on a path of nodes holding `t` into `n` that has a
+    /// position, or a node on it that has one (walked back breadth first).
+    fn sink_entry_pos(&self, n: NodeId, t: Tok) -> (u32, u32) {
+        let Some(s) = self.stop_top.as_ref() else {
+            return NOPOS;
+        };
+        let mut preds: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
+        for (a, nd) in self.nodes.iter().enumerate() {
+            if nd.pts.contains_tok(t) {
+                for &b in nd.succ.iter() {
+                    preds.entry(b).or_default().push(a as NodeId);
+                }
+            }
+        }
+        let mut seen: crate::pts::FxHashSet<NodeId> = Default::default();
+        let mut q = std::collections::VecDeque::from([n]);
+        seen.insert(n);
+        while let Some(b) = q.pop_front() {
+            for &a in preds.get(&b).map_or(&[][..], |v| &v[..]) {
+                let p = s
+                    .edge_pos
+                    .get(&((a as u64) << 32 | b as u64))
+                    .copied()
+                    .unwrap_or(NOPOS);
+                if p != NOPOS {
+                    return p;
+                }
+                let p = self.node_program_pos(a);
+                if p != NOPOS {
+                    return p;
+                }
+                if seen.insert(a) {
+                    q.push_back(a);
+                }
+            }
+        }
+        NOPOS
     }
 
     pub(crate) fn pos_text(&self, p: (u32, u32)) -> String {
@@ -1126,15 +1485,18 @@ impl Model {
             .get(p.0 as usize)
             .cloned()
             .unwrap_or_else(|| format!("module#{}", p.0));
+        if let Some((text, prefix)) = s.wrapped.get(&p.0) {
+            return match locate(text.as_bytes(), p.1 as usize) {
+                (line, col, _) if line > *prefix as usize => {
+                    format!("{path}:{}:{col}", line - *prefix as usize)
+                }
+                _ => format!("{path} (CJS wrapper preamble)"),
+            };
+        }
         match std::fs::read(&path) {
             Ok(src) => {
-                let o = (p.1 as usize).min(src.len());
-                let line = 1 + src[..o].iter().filter(|&&c| c == b'\n').count();
-                let ls = src[..o]
-                    .iter()
-                    .rposition(|&c| c == b'\n')
-                    .map_or(0, |i| i + 1);
-                format!("{path}:{line}:{}", 1 + o - ls)
+                let (line, col, _) = locate(&src, p.1 as usize);
+                format!("{path}:{line}:{col}")
             }
             Err(_) => format!("{path} @byte {}", p.1),
         }
@@ -1145,7 +1507,14 @@ impl Model {
         if p == NOPOS || p.0 == SHARED {
             return None;
         }
-        let src = std::fs::read(s.paths.get(p.0 as usize)?).ok()?;
+        let read;
+        let src: &[u8] = match s.wrapped.get(&p.0) {
+            Some((text, _)) => text.as_bytes(),
+            None => {
+                read = std::fs::read(s.paths.get(p.0 as usize)?).ok()?;
+                &read
+            }
+        };
         let o = (p.1 as usize).min(src.len());
         let ls = src[..o]
             .iter()
@@ -1227,5 +1596,62 @@ impl Model {
             },
             pts.join(", ")
         )
+    }
+}
+
+#[cfg(test)]
+mod pos_tests {
+    use super::*;
+
+    fn model(wrapped: Option<(&str, u32)>, paths: Vec<String>) -> crate::model::Model {
+        let mut m = crate::model::Model::default();
+        let mut s = StopTop {
+            paths,
+            ..Default::default()
+        };
+        if let Some((t, n)) = wrapped {
+            s.wrapped.insert(0, (t.to_string(), n));
+        }
+        s.node_pos = vec![NOPOS, NOPOS];
+        m.stop_top = Some(Box::new(s));
+        m
+    }
+
+    /// (a) A CJS module is parsed wrapped: a position in wrapped text names
+    /// the file's line (prefix lines deducted), not the wrapped line, and not
+    /// the end of the file when the offset is past the file's length.
+    #[test]
+    fn pos_text_cjs_wrapped_names_file_line() {
+        let prefix = "(function(exports, require, module){\n\n";
+        let body = "var a = 1;\nfunction f() {\n  return g(a);\n}\n";
+        let wrapped = format!("{prefix}{body}");
+        let off = wrapped.find("g(a)").unwrap() as u32;
+        // The offset is past the end of the unwrapped file: the old code read
+        // the file and clamped it to the last position.
+        assert!(off as usize > body.len() - 4);
+        let m = model(Some((&wrapped, 2)), vec!["/nonexistent/x.js".into()]);
+        assert_eq!(m.pos_text((0, off)), "/nonexistent/x.js:3:10");
+        // A position inside the wrapper itself has no file line.
+        assert!(m.pos_text((0, 3)).contains("wrapper preamble"));
+    }
+
+    /// (b) A node generation recorded at an expression reports that
+    /// expression's line:col, and an unwrapped file maps directly.
+    #[test]
+    fn pos_text_node_names_its_expression() {
+        let dir = std::env::temp_dir().join(format!("posfix1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("m.js");
+        std::fs::write(&f, "x();\nfoo(\n  bar());\n").unwrap();
+        let src = std::fs::read_to_string(&f).unwrap();
+        let mut m = model(None, vec![f.to_string_lossy().into_owned()]);
+        let at = src.find("bar()").unwrap() as u32;
+        m.stop_top.as_mut().unwrap().node_pos[1] = (0, at);
+        assert_eq!(
+            m.pos_text(m.node_program_pos(1)),
+            format!("{}:3:3", f.display())
+        );
+        assert_eq!(m.source_line((0, at)).as_deref(), Some("bar());"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

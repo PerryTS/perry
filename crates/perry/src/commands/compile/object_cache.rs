@@ -428,7 +428,10 @@ fn compute_object_cache_key_with_env(
     // Object model step 3: method calls bind the prototype constants the
     // whole program's write census proves.
     h.field("proto_census", &perry_codegen::program_proto_census_key());
-    h.field("array_chain", &perry_codegen::program_array_chain_facts_key());
+    h.field(
+        "array_chain",
+        &perry_codegen::program_array_chain_facts_key(),
+    );
     h.field("shadow_writes", &perry_codegen::program_shadow_writes_key());
     h.field("proto_exports", &perry_codegen::program_proto_exports_key());
     // A module's native-module namespaces and wrapper calls lower differently
@@ -1082,6 +1085,14 @@ fn compute_object_cache_key_with_env(
         v.sort();
         h.field(
             "imported_synthetic_arguments",
+            &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
+        );
+    }
+    {
+        let mut v: Vec<&String> = opts.imported_func_rest_and_arguments.iter().collect();
+        v.sort();
+        h.field(
+            "imported_rest_and_arguments",
             &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
         );
     }

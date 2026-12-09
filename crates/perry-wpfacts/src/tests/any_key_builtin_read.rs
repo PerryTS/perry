@@ -194,9 +194,11 @@ case!(
     false,
     "const sab: any = new SharedArrayBuffer(8); const r: any = sab[k]; r[k2] = o;"
 );
-// Control: a read on an unknown value holds ⊤.
+// Control: a read on an unknown value holds ⊤. The source is a real unknown
+// (the result of a call of a global chosen by an argv key); an undeclared name would throw a
+// ReferenceError (9.1.2.1) and is no value (TESTRULE1 B1).
 top_case!(
     control_host_value_read_holds_top,
     true,
-    "let x: any = external(); x = x[k];"
+    "const f: any = (globalThis as any)[k]; let x: any = f(1); x = x[k];"
 );

@@ -10,17 +10,16 @@ impl<'a> Gen<'a> {
         let mi = fx.module;
         match e {
             Expr::Update { id, op, .. } => {
-                let l = match self.narrowed_read(mi, *id) {
-                    Some(n) => n,
-                    None => self.local(mi, *id),
-                };
+                let site = crate::r#gen::webs::Site::expr(e);
+                let l = self.local_read(mi, site, *id);
                 let r = self.m.reason("ToNumeric");
+                let ext = self.sync_region();
                 self.m.cons(
                     l,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let out = self.tmp("update");
@@ -36,8 +35,9 @@ impl<'a> Gen<'a> {
                         other: crate::model::NO_NODE,
                     },
                 );
-                let w = self.local_write(mi, *id);
-                self.m.edge(out, w);
+                for w in self.local_def(mi, site, *id) {
+                    self.m.edge(out, w);
+                }
                 self.narrowed_write(mi, *id, out);
                 out
             }
@@ -72,12 +72,13 @@ impl<'a> Gen<'a> {
                     }
                 }
                 for v in [l, rv] {
+                    let ext = self.sync_region();
                     self.m.cons(
                         v,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -135,9 +136,10 @@ impl<'a> Gen<'a> {
                 out
             }
             Expr::Unary { op, operand } => match op {
+                // BOOLVAL (13.5.7.1): the Boolean x's values select.
                 UnaryOp::Not => {
-                    let _ = self.expr_zs(fx, operand);
-                    self.prim_node(prim::BOOL)
+                    let v = self.expr_zs(fx, operand);
+                    self.not_value(v)
                 }
                 UnaryOp::Pos => {
                     self.prim_op(fx, &[operand], prim::NUM, "ToNumber", Protocol::ToPrimitive)
@@ -145,12 +147,13 @@ impl<'a> Gen<'a> {
                 _ => {
                     let v = self.expr_zs(fx, operand);
                     let r = self.m.reason("ToNumeric");
+                    let ext = self.sync_region();
                     self.m.cons(
                         v,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                     let out = self.tmp("unary");
@@ -170,7 +173,8 @@ impl<'a> Gen<'a> {
                 }
             },
             Expr::TypeOf(x) => {
-                let _ = self.expr_zs(fx, x);
+                let v = self.expr_zs(fx, x);
+                self.typeof_operand = Some(v);
                 self.prim_node(prim::STR)
             }
             Expr::Void(x) => {

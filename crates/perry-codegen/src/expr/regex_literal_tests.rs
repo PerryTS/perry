@@ -147,9 +147,8 @@ fn literal_site_is_one_call_to_the_shared_birth_entry() {
     for inline in [
         // A function prologue may initialize its arena state independently
         // of this literal. The allocation itself must stay in the shared
-        // helper, including the object header write and birth seed.
+        // helper, including the object header write.
         "store <2 x i64>",
-        "js_gc_note_black_birth",
         "PERRY_METHOD_SITE_WORKERS_PRESENT",
     ] {
         assert!(!body.contains(inline), "{inline} in a literal site: {ir}");

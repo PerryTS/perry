@@ -15,11 +15,20 @@
 //! Every rule violation is a load error, never a fallback: a manifest that
 //! does not validate describes nothing (§1.1, §1.3).
 use super::{
-    validate_host_effects, HostScope, PoolName, RealmEffect, RealmOperand, RealmSlot, RealmSlotRoot,
+    validate_host_effects, HostScope, PoolName, RealmCloneOf, RealmEffect, RealmOperand, RealmSlot,
+    RealmSlotRoot,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "host_surface_legacy.rs"]
+mod legacy;
+// HostExoticOp is used through this path by perry-wpfacts; the realm-table build script
+// includes this file without that user.
+#[allow(unused_imports)]
+pub use legacy::HostExoticOp;
+pub use legacy::{HostIndexed, HostNamed};
 
 pub const HOST_SURFACE_FORMAT: &str = "host-surface-v1";
 /// The provider name of perry's own realm in a host-surface manifest.
@@ -193,7 +202,53 @@ pub struct HostObject {
     pub complete: bool,
     #[serde(default)]
     pub members: Vec<HostMember>,
+    /// The interface object's [[Construct]] (WebIDL §3.7.1, from the IDL
+    /// constructor operations); interface objects only. Absent: the
+    /// manifest says nothing about `new I(..)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub construct: Option<HostConstruct>,
+    /// The indexed properties of every instance (WebIDL §3.9: the
+    /// interface declares an indexed property getter); `I.instance` only
+    /// (`legacy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed: Option<HostIndexed>,
+    /// The named properties of every instance (WebIDL §3.9: the interface
+    /// declares a named property getter); `I.instance` only (`legacy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<HostNamed>,
 }
+
+/// What `new I(..)` and `super(..)` into interface object `I` do.
+///
+/// With an `entry` (a constructor operation): the effects on the arguments
+/// run, with the same vocabulary as a method's, and the result is implicit:
+/// a platform object of `I` whose [[Prototype]] is `new.target.prototype`
+/// (`I.prototype` for `new I()`; for `super()` in `class X extends I`, the
+/// prototype of the class `new` named, X.prototype or a subclass's). It
+/// passes `is(_, I)` and the brand check of every interface `I` inherits
+/// from. `this` names that object, and it is the call's result, so a
+/// `stores(.. -> result)` writes into it too (`result` is a store target
+/// only, as in every declaration); `returns` is refused (the result is the
+/// object). Empty effects: the birth is the only effect.
+///
+/// Without an `entry`: the illegal constructor (an interface without a
+/// constructor operation): exactly `throws: ["perry-realm:TypeError"]`, no
+/// args, no effects; `new I()` and `super()` throw and make nothing.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HostConstruct {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<HostEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<HostArg>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<RealmEffect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub throws: Vec<String>,
+}
+
+/// The one error the illegal constructor throws.
+pub const ILLEGAL_CONSTRUCT_THROWS: &str = "perry-realm:TypeError";
 
 fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(d)
@@ -378,6 +433,11 @@ impl HostSurface {
                 *parent = q(parent.as_str());
             }
             o.members.iter_mut().for_each(|m| m.qualify(&q));
+            if let Some(c) = &mut o.construct {
+                qualify_effects(&mut c.effects, &q);
+                c.throws.iter_mut().for_each(|t| *t = q(t.as_str()));
+            }
+            legacy::qualify(o, &q);
         }
         self.globals.iter_mut().for_each(|m| m.qualify(&q));
         if let Some(realm) = &mut self.realm {
@@ -421,10 +481,11 @@ impl HostMember {
 
 fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     fn slot(s: &mut RealmSlot, q: &dyn Fn(&str) -> String) {
-        if let RealmSlotRoot::Pool(PoolName(name)) = s.root {
-            if !name.contains(':') {
-                s.root = RealmSlotRoot::Pool(PoolName(Box::leak(q(name).into_boxed_str())));
+        match &mut s.root {
+            RealmSlotRoot::Native(n) | RealmSlotRoot::Pool(n) if !n.0.contains(':') => {
+                *n = PoolName(Box::leak(q(n.0).into_boxed_str()));
             }
+            _ => {}
         }
     }
     fn name(n: &mut Cow<'static, str>, q: &dyn Fn(&str) -> String) {
@@ -432,26 +493,42 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     }
     fn operand(o: &mut RealmOperand, q: &dyn Fn(&str) -> String) {
         match o {
-            RealmOperand::Prim(_)
+            RealmOperand::Integer(_)
+            | RealmOperand::Prim(_)
+            | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Unknown
             | RealmOperand::Never => {}
-            RealmOperand::Slot(s) => slot(s, q),
+            RealmOperand::Slot(s) | RealmOperand::Clone(RealmCloneOf::Slot(s)) => slot(s, q),
+            RealmOperand::Clone(RealmCloneOf::Any(protos)) => {
+                protos.to_mut().iter_mut().for_each(|p| name(p, q))
+            }
             RealmOperand::Fresh {
                 proto,
                 elems,
                 fields,
                 slots,
+                ..
             } => {
                 if *proto != "null" {
                     name(proto, q);
                 }
                 elems.to_mut().iter_mut().for_each(|e| operand(e, q));
-                fields
+                for f in fields.to_mut() {
+                    match f {
+                        super::RealmFreshField::Data(f) => operand(&mut f.value, q),
+                        super::RealmFreshField::Accessor { accessor, .. } => {
+                            for path in accessor.get.iter_mut().chain(&mut accessor.set) {
+                                name(path, q);
+                            }
+                        }
+                    }
+                }
+                slots
                     .to_mut()
                     .iter_mut()
-                    .chain(slots.to_mut().iter_mut())
                     .for_each(|f| operand(&mut f.value, q));
             }
             RealmOperand::Promise { value, reject } => value
@@ -460,39 +537,73 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 .chain(reject.to_mut().iter_mut())
                 .for_each(|v| operand(v, q)),
             RealmOperand::Native(path) | RealmOperand::Namespace(path) => name(path, q),
-            RealmOperand::Species { of, args, elems } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slot(of, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
                 elems.to_mut().iter_mut().for_each(|s| slot(s, q));
             }
-            RealmOperand::Union(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
+            RealmOperand::Array { items: members, .. }
+            | RealmOperand::Union(members)
+            | RealmOperand::Or(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
             RealmOperand::Is { slot: s, interface } => {
                 slot(s, q);
                 name(interface, q);
             }
             RealmOperand::FreshByTag { relation, .. } => name(relation, q),
+            RealmOperand::Interned { fields, .. } => fields
+                .to_mut()
+                .iter_mut()
+                .for_each(|f| operand(&mut f.value, q)),
             RealmOperand::Global => {}
             RealmOperand::Spread(s) => slot(s, q),
         }
     }
     for e in effects {
         match e {
+            RealmEffect::Choose(block) => qualify_effects(block.to_mut(), q),
+            RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o, q),
+            RealmEffect::SameObject { left, right }
+            | RealmEffect::StrictEqual { left, right }
+            | RealmEffect::GreaterThan { left, right } => {
+                slot(left, q);
+                slot(right, q);
+            }
+            RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => {
+                slot(s, q)
+            }
+            RealmEffect::When { effects, .. } => qualify_effects(effects.to_mut(), q),
             RealmEffect::Reads(slots) => slots.to_mut().iter_mut().for_each(|s| slot(s, q)),
-            RealmEffect::Coerce { slot: s, .. }
+            RealmEffect::GetOnce(s)
+            | RealmEffect::Coerce { slot: s, .. }
             | RealmEffect::Escapes(s)
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)
             | RealmEffect::Identity(s) => slot(s, q),
-            RealmEffect::Calls { callee, this, args } => {
+            RealmEffect::Calls {
+                callee, this, args, ..
+            } => {
                 slot(callee, q);
                 operand(this, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
             }
-            RealmEffect::Stores { src, dst } => {
-                slot(src, q);
+            RealmEffect::Stores {
+                src,
+                dst,
+                interface,
+            } => {
+                operand(src, q);
                 slot(dst, q);
+                if let Some(i) = interface {
+                    name(i, q);
+                }
             }
-            RealmEffect::Returns(o) => operand(o, q),
+            RealmEffect::SetsProto { obj, proto } => {
+                slot(obj, q);
+                slot(proto, q);
+            }
+            RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o, q),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
     }
@@ -819,6 +930,57 @@ fn object(
         }
         member(s, &at, m, index, scope, err);
     }
+    if let Some(c) = &o.construct {
+        construct(s, o, c, base, objects, index, scope, err);
+    }
+    legacy::validate(o, local, index, scope, err);
+}
+
+/// `construct` of object `o` (`HostConstruct`): on an interface object
+/// whose own `prototype` is its interface's prototype object; a
+/// constructor operation, or exactly the illegal constructor.
+#[allow(clippy::too_many_arguments)]
+fn construct(
+    s: &HostSurface,
+    o: &HostObject,
+    c: &HostConstruct,
+    base: &str,
+    objects: &BTreeMap<&str, &HostObject>,
+    index: &Index<'_>,
+    scope: &Scope<'_>,
+    err: &mut dyn FnMut(String),
+) {
+    let at = format!("{}.<construct>", o.name);
+    let local = o.name.split_once(':').map_or("", |(_, l)| l);
+    if local != base {
+        err(format!(
+            "{at}: only an interface object `I` has a construct"
+        ));
+    }
+    let proto = format!("{}.prototype", o.name);
+    let holds = o.members.iter().any(|m| {
+        m.key == "prototype"
+            && m.kind == HostMemberKind::Data
+            && m.value.as_deref() == Some(proto.as_str())
+    });
+    if !holds || !objects.contains_key(proto.as_str()) {
+        err(format!(
+            "{at}: the interface object has no own data member prototype holding object {proto}"
+        ));
+    }
+    match &c.entry {
+        Some(entry) => call(
+            s, &at, entry, &c.args, &c.effects, &c.throws, true, index, scope, err,
+        ),
+        None => {
+            if !c.args.is_empty() || !c.effects.is_empty() || c.throws != [ILLEGAL_CONSTRUCT_THROWS]
+            {
+                err(format!(
+                    "{at}: a construct without an entry is the illegal constructor: exactly throws [{ILLEGAL_CONSTRUCT_THROWS}], no args, no effects"
+                ));
+            }
+        }
+    }
 }
 
 fn member(
@@ -851,7 +1013,7 @@ fn member(
             }
             match &m.entry {
                 Some(entry) => call(
-                    s, at, entry, &m.args, &m.effects, &m.throws, index, scope, err,
+                    s, at, entry, &m.args, &m.effects, &m.throws, false, index, scope, err,
                 ),
                 None => err(format!("{at}: a method needs an entry")),
             }
@@ -874,7 +1036,7 @@ fn member(
                 if let Some(f) = f {
                     let at = format!("{at}.<{which}>");
                     call(
-                        s, &at, &f.entry, &f.args, &f.effects, &f.throws, index, scope, err,
+                        s, &at, &f.entry, &f.args, &f.effects, &f.throws, false, index, scope, err,
                     );
                 }
             }
@@ -906,6 +1068,7 @@ fn call(
     args: &[HostArg],
     effects: &[RealmEffect],
     throws: &[String],
+    construct: bool,
     index: &Index<'_>,
     scope: &Scope<'_>,
     err: &mut dyn FnMut(String),
@@ -925,9 +1088,16 @@ fn call(
     if args.iter().any(|a| a.idl.is_empty()) {
         err(format!("{at}: an argument has no idl type"));
     }
-    if effects.is_empty() {
+    // A constructor's result is implicit (`HostConstruct`): it may have no
+    // other effect, and it returns nothing else.
+    if effects.is_empty() && !construct {
         err(format!(
             "{at}: effects is empty; a member states its effects, [\"open\"] for unknown code"
+        ));
+    }
+    if construct && effects.iter().any(|e| matches!(e, RealmEffect::Returns(_))) {
+        err(format!(
+            "{at}: a construct returns nothing; its result is the object it makes"
         ));
     }
     if let Err(e) = validate_host_effects(at, effects, &|n: &str| index.resolves(n), scope) {

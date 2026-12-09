@@ -18,6 +18,8 @@ static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<IncomingMe
 );
 unsafe extern "C" {
     fn js_node_http_incoming_message_create(proto: f64) -> f64;
+    fn js_node_http_incoming_message_set_complete(this: f64);
+    fn js_node_http_incoming_message_set_dumped(this: f64);
     fn js_node_http_incoming_message_birth(
         this: f64,
         socket: f64,
@@ -29,7 +31,18 @@ unsafe extern "C" {
         method: f64,
     ) -> f64;
     fn js_node_http_incoming_message_abort_signal(this: f64);
+    fn js_node_http_incoming_message_init(this: f64, socket: f64);
     fn js_node_http_incoming_message_dump_unread(this: f64);
+    fn js_node_http_incoming_message_parser_fields(
+        this: f64,
+        raw_headers: f64,
+        major: f64,
+        minor: f64,
+        version: f64,
+        url: f64,
+        method: f64,
+    ) -> f64;
+    fn js_new_function_construct(class: f64, args: *const f64, len: usize) -> f64;
 }
 pub(crate) fn value(handle: i64) -> f64 {
     f64::from_bits(JsValue::from_object_ptr(handle as usize as *mut u8).bits())
@@ -50,19 +63,24 @@ pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut IncomingMessage> 
 fn string_value(text: &str) -> f64 {
     f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(text).as_raw()).bits())
 }
-/// node's parser: `new IncomingMessage(socket)` (or the server's
-/// `IncomingMessage` option: the birth is on its prototype), then the head's fields, then
-/// the payload. Returns the object word. Allocates and runs the constructor:
-/// the caller holds no borrow and roots what it keeps.
-pub(crate) unsafe fn alloc(im: IncomingMessage, socket: f64, class: f64) -> f64 {
+/// node's parser: `new server[kIncomingMessage](socket)`, then the head's
+/// fields. With no `IncomingMessage` option (`class` undefined) the realm
+/// constructor's construct is the birth on the request layout, the payload,
+/// then node's constructor and fields in one pass. With the option, the
+/// class is constructed as node does (its `super(socket)` attaches a
+/// standalone payload before node's constructor runs, [`construct_this`]),
+/// the server's message state then replaces the standalone one, and the
+/// parser's fields are [[Set]]s. Returns the object word. Allocates and runs
+/// program code: the caller holds no borrow and roots what it keeps.
+pub(crate) unsafe fn alloc_parsed_request(
+    im: IncomingMessage,
+    socket: f64,
+    class: Option<f64>,
+) -> f64 {
     unsafe {
         let roots = TransientRootScope::enter();
         let socket = roots.root_nanbox(socket);
-        let proto = roots.root_nanbox(if JsValue::from_bits(class.to_bits()).is_pointer() {
-            perry_ffi::runtime_get(class, b"prototype")
-        } else {
-            f64::from_bits(TAG_UNDEFINED)
-        });
+        let class = class.map(|v| roots.root_nanbox(v));
         let mut raw = roots.root_nanbox(f64::from_bits(
             JsValue::from_object_ptr(
                 perry_ffi::js_array_alloc((im.raw_headers.len() * 2) as u32).cast::<u8>(),
@@ -88,7 +106,35 @@ pub(crate) unsafe fn alloc(im: IncomingMessage, socket: f64, class: f64) -> f64 
         let version = roots.root_nanbox(string_value(&im.http_version));
         let url = roots.root_nanbox(string_value(&im.url));
         let method = roots.root_nanbox(string_value(&im.method));
-        let owner = roots.root_nanbox(js_node_http_incoming_message_create(proto.get()));
+        if let Some(class) = class {
+            let args = [socket.get()];
+            let custom = roots.root_nanbox(js_new_function_construct(
+                class.get(),
+                args.as_ptr(),
+                args.len(),
+            ));
+            let handle = (custom.get().to_bits() & PTR_MASK) as i64;
+            if is_request(handle) {
+                if let Some(state) = state(handle) {
+                    *state = im;
+                }
+            } else if JsValue::from_bits(custom.get().to_bits()).is_pointer() {
+                let bytes = retained_bytes(&im);
+                let _ = payload::attach(custom.get(), &FAMILY, im, bytes);
+            }
+            return js_node_http_incoming_message_parser_fields(
+                custom.get(),
+                raw.get(),
+                major,
+                minor,
+                version.get(),
+                url.get(),
+                method.get(),
+            );
+        }
+        let owner = roots.root_nanbox(js_node_http_incoming_message_create(f64::from_bits(
+            TAG_UNDEFINED,
+        )));
         let bytes = retained_bytes(&im);
         if !payload::attach(owner.get(), &FAMILY, im, bytes) {
             return f64::from_bits(TAG_UNDEFINED);
@@ -104,6 +150,43 @@ pub(crate) unsafe fn alloc(im: IncomingMessage, socket: f64, class: f64) -> f64 
             method.get(),
         );
         owner.get()
+    }
+}
+/// `new IncomingMessage(socket)` with no connection: the object on
+/// `IncomingMessage.prototype`, the payload, then node's constructor.
+/// Returns the object word (undefined when the payload cannot attach).
+pub(crate) unsafe fn standalone(im: IncomingMessage, socket: f64) -> f64 {
+    unsafe {
+        let roots = TransientRootScope::enter();
+        let socket = roots.root_nanbox(socket);
+        let owner = roots.root_nanbox(js_node_http_incoming_message_create(f64::from_bits(
+            TAG_UNDEFINED,
+        )));
+        let bytes = retained_bytes(&im);
+        if !payload::attach(owner.get(), &FAMILY, im, bytes) {
+            return f64::from_bits(TAG_UNDEFINED);
+        }
+        js_node_http_incoming_message_init(owner.get(), socket.get());
+        owner.get()
+    }
+}
+/// `IncomingMessage.call(this, socket)` / `super(socket)`: a receiver with
+/// no message state gets a standalone one (as `new IncomingMessage(socket)`)
+/// before node's constructor runs on it, so a constructed option class is a
+/// request like the realm constructor's. Returns the receiver word.
+pub(crate) unsafe fn construct_this(this: f64, socket: f64) -> f64 {
+    unsafe {
+        let roots = TransientRootScope::enter();
+        let this = roots.root_nanbox(this);
+        let socket = roots.root_nanbox(socket);
+        let handle = (this.get().to_bits() & PTR_MASK) as i64;
+        if JsValue::from_bits(this.get().to_bits()).is_pointer() && !is_request(handle) {
+            let im = super::request::standalone_message();
+            let bytes = retained_bytes(&im);
+            let _ = payload::attach(this.get(), &FAMILY, im, bytes);
+        }
+        js_node_http_incoming_message_init(this.get(), socket.get());
+        this.get()
     }
 }
 fn retained_bytes(im: &IncomingMessage) -> usize {
@@ -153,7 +236,7 @@ pub(crate) fn deliver_body(handle: i64) {
         unsafe { super::types::js_promise_run_microtasks() };
     }
     unsafe {
-        perry_ffi::runtime_set(owner.get(), b"complete", bool_value(true));
+        js_node_http_incoming_message_set_complete(owner.get());
         perry_ffi::runtime_call(
             owner.get(),
             b"push",
@@ -201,7 +284,7 @@ pub(crate) unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64
             // `_dump`: drop the body without a reader.
             "_dump" | "_dumpAndCloseReadable" => {
                 if !truthy(perry_ffi::runtime_get(owner.get(), b"_dumped")) {
-                    perry_ffi::runtime_set(owner.get(), b"_dumped", bool_value(true));
+                    unsafe { js_node_http_incoming_message_set_dumped(owner.get()) };
                     let data = roots.root_nanbox(string_value("data"));
                     perry_ffi::runtime_call(owner.get(), b"removeAllListeners", &[data.get()]);
                     perry_ffi::runtime_call(owner.get(), b"resume", &[]);

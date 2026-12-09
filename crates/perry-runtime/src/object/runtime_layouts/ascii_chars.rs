@@ -1,6 +1,6 @@
 // The 128 one-character ASCII strings as image strings: immortal, shared by
 // every agent, and seeded as each agent's atom of their text
-// (`seed_ascii_char_atoms`). `PERRY_ASCII_CHARS[b]` is the canonical string of
+// (`string::intern` birth). `PERRY_ASCII_CHARS[b]` is the canonical string of
 // byte `b`: the runtime's character reads return it and emitted `charAt` loads
 // it, so a character costs no allocation, no thread-local and no table probe.
 // Each image has the program literal's symbol (`perry_image_literal_0_<hex>`),
@@ -558,11 +558,3 @@ pub static PERRY_ASCII_CHARS: AsciiChars = AsciiChars([
     &raw const ASCII_IMAGE_7E.string,
     &raw const ASCII_IMAGE_7F.string,
 ]);
-
-/// Make each one-character image string this agent's atom of its text.
-pub(crate) fn seed_ascii_char_atoms() {
-    for (byte, &string) in PERRY_ASCII_CHARS.0.iter().enumerate() {
-        let text = [byte as u8];
-        unsafe { crate::string::seed_static_atom(&text, atom_hash(&text), string) };
-    }
-}

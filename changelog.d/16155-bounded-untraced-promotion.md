@@ -1,0 +1,1 @@
+- perf(runtime): a run of untraced in-place promotions is bounded by a fixed budget and ended by a measuring collection, so dead young objects are no longer promoted wholesale into the old generation.

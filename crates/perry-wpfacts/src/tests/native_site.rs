@@ -55,12 +55,19 @@ fn native_site(pf: &ProgramFacts) -> (u64, u64) {
 
 /// RED before NATIVE-SITE: every widened run of a builtin model minted
 /// its own nodes, so the widened solve's nodes grew per receiver as the
-/// full solve's do.
+/// full solve's do. The claim is the nodes the widened solve saves per
+/// receiver (the builtin runs' nodes it shares: 5 per receiver), not a
+/// ratio of all nodes: a receiver's own nodes (its literal and, under
+/// LIT-POS, the literal's index slots: +3 per receiver in both solves)
+/// grow in both solves alike.
 #[test]
 fn widened_native_runs_share_their_nodes() {
     let (lo, hi) = (64, 128);
     let full = (run(&receivers(lo), None), run(&receivers(hi), None));
-    let cut = (run(&receivers(lo), Some(1_000)), run(&receivers(hi), Some(1_000)));
+    let cut = (
+        run(&receivers(lo), Some(1_000)),
+        run(&receivers(hi), Some(1_000)),
+    );
     for pf in [&full.0, &full.1] {
         assert!(!pf.stats.widened && !pf.stats.aborted, "{:?}", pf.stats);
     }
@@ -77,9 +84,10 @@ fn widened_native_runs_share_their_nodes() {
         cut.1.stats.nodes,
         native_site(&cut.1)
     );
+    let saved = (gf - gc) / (hi - lo) as f64;
     assert!(
-        gc < gf * 0.75,
-        "widened nodes per receiver {} vs full {}",
+        saved >= 4.0,
+        "widened nodes per receiver {} vs full {}: saves {saved}",
         gc / (hi - lo) as f64,
         gf / (hi - lo) as f64
     );

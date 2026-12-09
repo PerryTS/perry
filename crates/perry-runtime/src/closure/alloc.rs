@@ -1115,7 +1115,6 @@ pub extern "C" fn js_closure_alloc_singleton(
     SINGLETON_CLOSURES.with(|s| {
         s.borrow_mut().insert(info as usize, allocated);
     });
-    crate::gc::runtime_write_barrier_root_raw_ptr(allocated as *const u8);
     allocated
 }
 
@@ -1166,9 +1165,32 @@ pub fn scan_singleton_closure_roots_mut(visitor: &mut crate::gc::RuntimeRootVisi
 
 #[cfg(test)]
 pub(crate) fn test_clear_singleton_closure_caches() {
-    SINGLETON_CLOSURES.with(|s| s.borrow_mut().clear());
-    SINGLETON_CAPTURED_CLOSURES.with(|s| s.borrow_mut().clear());
+    perry_closure_forget_singletons_v1();
+}
+
+/// Embedder FFI: forget this heap's singleton closure caches, so the next
+/// non-capturing closure / function reference of each body is a fresh
+/// allocation. For an embedder that starts an image afresh in a new realm of
+/// the same heap (a new document of the same page in one process): a cached
+/// closure keeps the realm it was allocated in, and a host does not run a
+/// callback whose realm is gone. Closures already handed out stay valid.
+/// Returns how many cached closures were forgotten.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_closure_forget_singletons_v1() -> usize {
+    let plain = SINGLETON_CLOSURES.with(|s| {
+        let mut s = s.borrow_mut();
+        let n = s.len();
+        s.clear();
+        n
+    });
+    let captured = SINGLETON_CAPTURED_CLOSURES.with(|s| {
+        let mut s = s.borrow_mut();
+        let n = s.values().map(|cache| cache.entries.len()).sum::<usize>();
+        s.clear();
+        n
+    });
     CAPTURED_MISS_STREAK.with(|s| s.borrow_mut().clear());
+    plain + captured
 }
 
 #[cfg(test)]
@@ -1346,10 +1368,6 @@ pub extern "C" fn js_closure_alloc_with_captures_singleton(
             rebuild_closure_layout_and_barriers(allocated, n);
         }
     }
-    crate::gc::runtime_write_barrier_root_raw_ptr(allocated as *const u8);
-    for &bits in &rewritten_captures {
-        crate::gc::runtime_write_barrier_root_nanbox(bits);
-    }
     SINGLETON_CAPTURED_CLOSURES.with(|s| {
         let mut s = s.borrow_mut();
         s.entry(info as usize)
@@ -1474,6 +1492,7 @@ pub extern "C" fn js_closure_set_capture_bits(
     }
     unsafe {
         let captures_ptr = closure_capture_slots_mut(closure);
+        crate::gc::satb_pre_store(captures_ptr.add(index as usize) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): closure bits capture write is immediately recorded via note_closure_capture_slot.
         *captures_ptr.add(index as usize) = value_bits;
         note_closure_capture_slot(closure, index as usize, value_bits);

@@ -263,7 +263,8 @@ unsafe fn construct_function_impl(
         if (module == "http"
             && matches!(
                 method.as_str(),
-                "OutgoingMessage"
+                "Server"
+                    | "OutgoingMessage"
                     | "Agent"
                     | "ClientRequest"
                     | "IncomingMessage"
@@ -631,7 +632,7 @@ fn resolve_bound_target(value: f64) -> f64 {
 /// Returns `None` (no-op, no allocation) when `func_value` isn't a bound
 /// closure. Otherwise returns `(target, combined_args, resolved_new_target)`
 /// — the caller should re-dispatch construction on `target` with these.
-unsafe fn unwrap_bound_construct_chain(
+pub(crate) unsafe fn unwrap_bound_construct_chain(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,
@@ -743,14 +744,8 @@ unsafe fn construct_registered_class_ref_entry(
     // explicit `Reflect.construct` newTarget never reached the body. Mirror the
     // other paths: set the cell to the constructor (or the Reflect newTarget)
     // around the replay, then restore.
-    //
-    // ponytail: the cell is process-global, so a non-constructor function called
-    // synchronously from the ctor body reads it too and sees the newTarget
-    // instead of `undefined`. This matches the pre-existing plain-function
-    // construct paths (which already set the cell the same way) — the codegen
-    // `new_target_stack` slot avoids this for fully-inlined `new`, but the
-    // replayed ctor is a separate compiled function that can only read the cell.
-    // Fix holistically with the slot mechanism if it ever bites.
+    // Every other body called from the replay binds its own `new.target` at
+    // entry (`js_new_target_own`), so only this constructor reads the cell.
     // #7280: `inst` — and the two DISPLACED cell values the save/restore idiom
     // parks beside it — must survive the constructor replay as ROOTS, not as
     // Rust locals. `replay_registered_class_constructor` runs a user
@@ -860,7 +855,7 @@ fn new_target_prototype_get(new_target: f64) -> Option<f64> {
     ))
 }
 
-fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
+pub(crate) fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
     let Some(proto) = new_target_prototype_get(new_target) else {
         return global_object_prototype_bits();
     };
@@ -1146,6 +1141,7 @@ unsafe fn new_function_construct_with_new_target_impl(
     let prev_current_new_target = CURRENT_NEW_TARGET.with(|value| value.replace(nt.to_bits()));
     let prev_current_new_target_handle = scope.root_nanbox_u64(prev_current_new_target);
     let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+    crate::object::set_construct_callee(func_handle.get_nanbox_f64());
     let result = crate::closure::native_call_value_this(
         func_handle.get_nanbox_f64(),
         crate::closure::JsThis::from_f64(inst_handle.get_nanbox_f64()),

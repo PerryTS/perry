@@ -6,7 +6,11 @@ extern "C" fn resume(_: *const ClosureHeader, _: JsThis, value: f64, _: f64) -> 
 }
 
 fn boxed<T>(p: *const T) -> f64 {
-    f64::from_bits(owner_bits(p))
+    if p.is_null() {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    } else {
+        f64::from_bits(crate::value::JSValue::pointer(p.cast()).bits())
+    }
 }
 
 fn fixture(f: impl FnOnce(ClosurePtr, *mut Promise, *mut Promise) + Send + 'static) {

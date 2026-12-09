@@ -99,11 +99,7 @@ unsafe fn client_overload(module: &str, method: &str, args: Args) -> i64 {
     }
 }
 
-/// Node's overloads are `createServer([options][, requestListener])`, while
-/// `@hono/node-server` calls `createServer(serverOptions, requestListener)`.
-/// Each arg is classified by type rather than position — the function/closure
-/// arg is the handler, the remaining object arg is the options — so both
-/// orders work.
+/// HTTPS and HTTP/2 factories pass the handler pointer separately from options.
 unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
     unsafe {
         let mut handler_ptr: i64 = 0;
@@ -118,12 +114,25 @@ unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
         }
         let handler = handle_value(handler_ptr);
         match module {
-            "http" => super::js_node_http_create_server_with_options(options, handler),
             "https" => super::js_node_https_create_server(options, handler_ptr),
             "http2" if method == "createSecureServer" => {
                 super::js_node_http2_create_secure_server(options, handler_ptr)
             }
             "http2" => super::js_node_http2_create_server(options, handler),
+            _ => 0,
+        }
+    }
+}
+
+/// What `new` of a bound http constructor runs (perry-runtime's class
+/// registry http arm reaches it through the dispatcher below): each arm
+/// calls the constructor's body, whose declared effects are those of `new`.
+unsafe fn http_native_construct(method: &str, args: Args) -> i64 {
+    unsafe {
+        match method.as_bytes() {
+            b"OutgoingMessage" => super::js_node_http_outgoing_message_new(),
+            b"IncomingMessage" => super::js_node_http_incoming_message_standalone_new(args.get(0)),
+            b"ServerResponse" => super::js_node_http_server_response_standalone_new(args.get(0)),
             _ => 0,
         }
     }
@@ -169,12 +178,19 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
         let arg = |n: usize| args.get(n);
         let handle = match (module, method) {
             ("bun", "serve") => super::bun_server::js_bun_serve(arg(0)),
-            ("http", "OutgoingMessage") => super::js_node_http_outgoing_message_new(),
-            ("http", "IncomingMessage") => {
-                super::js_node_http_incoming_message_standalone_new(arg(0))
+            ("http", "createServer") => {
+                return super::js_node_http_create_server_with_options(arg(0), arg(1))
             }
-            ("http", "ServerResponse") => {
-                super::js_node_http_server_response_standalone_new(arg(0))
+            ("http", "Server") => return super::js_node_http_server_new(arg(0), arg(1)),
+            ("http", "#Server.prototype") => {
+                super::server::object::install_prototype(arg(0));
+                return arg(0);
+            }
+            ("http", "#Server.call") => {
+                return super::server::object::call_server(arg(0), arg(1), arg(2))
+            }
+            ("http", "OutgoingMessage" | "IncomingMessage" | "ServerResponse") => {
+                http_native_construct(method, args)
             }
             // `ServerResponse.call(this, req)` / `super(req)` (perry-runtime's
             // native_this_alias): `this` becomes the response.
@@ -186,20 +202,17 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
             ("http", "#OutgoingMessage.call") => {
                 super::response::outgoing_message_construct_this(arg(0))
             }
+            // `IncomingMessage.call(this, socket)` / `super(socket)`: the
+            // message state, then node's constructor on `this`.
             ("http", "#IncomingMessage.call") => {
-                unsafe extern "C" {
-                    fn js_node_http_incoming_message_init(this: f64, socket: f64);
-                }
-                let scope = perry_ffi::TransientRootScope::enter();
-                let receiver = scope.root_nanbox(arg(0));
-                js_node_http_incoming_message_init(receiver.get(), arg(1));
-                (receiver.get().to_bits() & POINTER_MASK) as i64
+                let receiver = super::request_payload::construct_this(arg(0), arg(1));
+                (receiver.to_bits() & POINTER_MASK) as i64
             }
             ("http" | "https", "get" | "request") => client_overload(module, method, args),
             ("http", "Agent") => crate::js_http_agent_new(arg(0)),
             ("https", "Agent") => crate::js_https_agent_new(arg(0)),
             ("http", "ClientRequest") => crate::js_http_client_request_standalone_new(arg(0)),
-            ("http" | "https" | "http2", _) => create_server(module, method, args),
+            ("https" | "http2", _) => create_server(module, method, args),
             _ => 0,
         };
         handle_value(handle)

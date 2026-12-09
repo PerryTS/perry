@@ -43,17 +43,11 @@ pub(crate) fn promise_all_take_all_handlers(promise: *mut Promise) -> Vec<Promis
         }
         let len = (*list).length;
         (0..len / 4)
-            .map(|i| {
-                let ptr = |offset| {
-                    (crate::array::js_array_get(list, i * 4 + offset).bits()
-                        & crate::value::POINTER_MASK) as usize
-                };
-                PromiseAllState {
-                    result_promise: ptr(0) as *mut Promise,
-                    results_arr: ptr(1) as *mut crate::array::ArrayHeader,
-                    state_arr: ptr(2) as *mut crate::array::ArrayHeader,
-                    index: crate::array::js_array_get_f64(list, i * 4 + 3) as u32,
-                }
+            .map(|i| PromiseAllState {
+                result_promise: owned_state::pointer_at(list, i * 4),
+                results_arr: owned_state::pointer_at(list, i * 4 + 1),
+                state_arr: owned_state::pointer_at(list, i * 4 + 2),
+                index: crate::array::js_array_get_f64(list, i * 4 + 3) as u32,
             })
             .collect()
     }
@@ -660,7 +654,12 @@ pub extern "C" fn js_promise_new_with_executor(
     let executor = executor_h
         .as_ref()
         .map_or_else(|| f64::from_bits(executor as u64), |h| h.get_nanbox_f64());
-    execute_promise_executor(promise_h.get_nanbox_f64(), executor, executor_is_closure, false)
+    execute_promise_executor(
+        promise_h.get_nanbox_f64(),
+        executor,
+        executor_is_closure,
+        false,
+    )
 }
 
 /// The Promise constructor's steps 8-11 on a promise that already exists:

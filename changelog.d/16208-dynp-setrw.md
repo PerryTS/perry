@@ -1,0 +1,1 @@
+- perf: `m.has(k)` / `m.delete(k)` on a binding the whole-program facts prove holds only realm-born Maps now calls the kind-typed Map entry directly (map_has 319.95 -> 168.47 Ir/iter, -47.3%). Set.prototype.add/has/delete of a string into an indexed Set probe the index without the generic hash prelude (set_rw 545.5 -> 505.4, -7.3%).

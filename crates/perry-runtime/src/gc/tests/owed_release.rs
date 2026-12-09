@@ -1,0 +1,278 @@
+//! A collection never runs a native drop (GCC1, concurrent old-gen design
+//! slice 1). The collection that finds an owned native handle dead queues its
+//! release on the owning thread's FIFO; the next precise safepoint runs it,
+//! outside every collection, and its external bytes count until then.
+
+use super::super::*;
+use super::support::*;
+use crate::native_payload::{self, NativePayloadFamily};
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+per_test_global! {
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+}
+per_test_global! {
+    static RAN_INSIDE_COLLECTION: AtomicUsize = AtomicUsize::new(0);
+}
+per_test_global! {
+    static NESTED_COLLECTIONS: AtomicUsize = AtomicUsize::new(0);
+}
+
+std::thread_local! {
+    static ORDER: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+fn note_run(resource: *mut c_void) {
+    if allocation_pacing::collector_step_active() {
+        RAN_INSIDE_COLLECTION.fetch_add(1, Ordering::SeqCst);
+    }
+    RAN.fetch_add(1, Ordering::SeqCst);
+    ORDER.with(|order| order.borrow_mut().push(resource as usize));
+}
+
+unsafe extern "C" fn record_finalizer(resource: *mut c_void, _hint: *mut c_void) {
+    note_run(resource);
+}
+
+/// Allocates and runs a whole collection from inside the finalizer.
+unsafe extern "C" fn collecting_finalizer(resource: *mut c_void, _hint: *mut c_void) {
+    note_run(resource);
+    let scratch = gc_malloc(64, GC_TYPE_STRING);
+    assert!(!scratch.is_null());
+    let _ =
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    NESTED_COLLECTIONS.fetch_add(1, Ordering::SeqCst);
+}
+
+fn owned_handle(resource: usize, finalizer: unsafe extern "C" fn(*mut c_void, *mut c_void)) {
+    let name = b"OwedRelease";
+    let _ = crate::native_handle::js_native_handle_new_owned(
+        resource as i64,
+        crate::native_handle::js_native_handle_type_id(name.as_ptr(), name.len()),
+        0,
+        0,
+        finalizer as *mut c_void,
+        name.as_ptr(),
+        name.len() as i64,
+    );
+}
+
+fn full_collection() {
+    let _ =
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+}
+
+fn reset() {
+    RAN.store(0, Ordering::SeqCst);
+    RAN_INSIDE_COLLECTION.store(0, Ordering::SeqCst);
+    NESTED_COLLECTIONS.store(0, Ordering::SeqCst);
+    ORDER.with(|order| order.borrow_mut().clear());
+}
+
+/// Run precise safepoints (the drain point) until the queue is empty.
+fn drain_at_safepoints() -> usize {
+    let mut safepoints = 0;
+    while crate::native_handle::deferred_releases_pending() {
+        assert!(gc_safepoint_moving_minor(), "the safepoint was blocked");
+        safepoints += 1;
+        assert!(safepoints < 1000, "the queue never drained");
+    }
+    safepoints
+}
+
+/// (a) The collection that finds the handles dead runs none of their
+/// finalizers; the precise safepoint after it runs every one, and none of
+/// them sees the collector step active.
+#[test]
+fn native_finalizer_never_runs_inside_a_collection() {
+    let _guard = GcTestIsolationGuard::new();
+    reset();
+    for i in 1..=8 {
+        owned_handle(i, record_finalizer);
+    }
+    let _no_conservative = ConservativeScanDisabledGuard::new();
+    full_collection();
+    assert_eq!(
+        RAN.load(Ordering::SeqCst),
+        0,
+        "a collection ran a native finalizer"
+    );
+    assert_eq!(crate::native_handle::deferred_release_count(), 8);
+    drain_at_safepoints();
+    assert_eq!(RAN.load(Ordering::SeqCst), 8);
+    assert_eq!(RAN_INSIDE_COLLECTION.load(Ordering::SeqCst), 0);
+    full_collection();
+    drain_at_safepoints();
+    assert_eq!(RAN.load(Ordering::SeqCst), 8, "and none twice");
+}
+
+/// (b) Pending releases run oldest first, across collections, in batches: the
+/// first safepoint runs one batch and re-arms the poll for the rest.
+#[test]
+fn pending_releases_drain_in_fifo_order_in_batches() {
+    let _guard = GcTestIsolationGuard::new();
+    reset();
+    let _no_conservative = ConservativeScanDisabledGuard::new();
+    // Two collections: everything the first queued precedes the second's.
+    for i in 1..=40 {
+        owned_handle(i, record_finalizer);
+    }
+    full_collection();
+    let first: Vec<usize> = ORDER.with(|order| order.borrow().clone());
+    assert!(first.is_empty(), "the collection ran finalizers: {first:?}");
+    for i in 41..=100 {
+        owned_handle(i, record_finalizer);
+    }
+    full_collection();
+    assert_eq!(crate::native_handle::deferred_release_count(), 100);
+    assert!(gc_safepoint_moving_minor());
+    assert_eq!(RAN.load(Ordering::SeqCst), 64, "one batch per safepoint");
+    assert!(
+        policy::GC_SAFEPOINT_PENDING.with(std::cell::Cell::get),
+        "the remainder re-arms the poll"
+    );
+    drain_at_safepoints();
+    let order: Vec<usize> = ORDER.with(|order| order.borrow().clone());
+    assert_eq!(order.len(), 100);
+    let (older, newer) = order.split_at(40);
+    let mut older_sorted = older.to_vec();
+    older_sorted.sort_unstable();
+    assert_eq!(
+        older_sorted,
+        (1..=40).collect::<Vec<_>>(),
+        "first collection's releases first"
+    );
+    assert!(newer.iter().all(|&r| r > 40));
+    assert_eq!(RAN_INSIDE_COLLECTION.load(Ordering::SeqCst), 0);
+}
+
+static THREAD_EXIT_RAN: AtomicUsize = AtomicUsize::new(0);
+static THREAD_EXIT_RAN_BEFORE_EXIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+unsafe extern "C" fn thread_exit_finalizer(_resource: *mut c_void, _hint: *mut c_void) {
+    THREAD_EXIT_RAN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// (c) A thread that exits with releases still queued runs them at exit.
+#[test]
+fn thread_exit_drains_pending_releases() {
+    THREAD_EXIT_RAN.store(0, Ordering::SeqCst);
+    std::thread::spawn(|| {
+        let _guard = GcTestIsolationGuard::new();
+        for i in 1..=5 {
+            owned_handle(i, thread_exit_finalizer);
+        }
+        let _no_conservative = ConservativeScanDisabledGuard::new();
+        full_collection();
+        THREAD_EXIT_RAN_BEFORE_EXIT.store(THREAD_EXIT_RAN.load(Ordering::SeqCst), Ordering::SeqCst);
+        assert_eq!(crate::native_handle::deferred_release_count(), 5);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        THREAD_EXIT_RAN_BEFORE_EXIT.load(Ordering::SeqCst),
+        0,
+        "ran inside the collection"
+    );
+    assert_eq!(
+        THREAD_EXIT_RAN.load(Ordering::SeqCst),
+        5,
+        "thread exit ran the queue"
+    );
+}
+
+per_test_global! {
+    static PAYLOAD_DROPS: AtomicUsize = AtomicUsize::new(0);
+}
+
+struct Probe;
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        PAYLOAD_DROPS.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn install(_proto: &mut native_payload::PayloadPrototype) {}
+
+static FAMILY: NativePayloadFamily = NativePayloadFamily {
+    class_id: crate::native_class_ids::CRYPTO_HASH,
+    name: "OwedProbe",
+    constructor_export: None,
+    constructor_length: 0,
+    links_owner: false,
+    install_prototype: install,
+};
+
+struct PrototypeReset;
+impl Drop for PrototypeReset {
+    fn drop(&mut self) {
+        native_payload::reset_payload_prototypes_for_tests();
+    }
+}
+
+/// (d) The collection that finds the payloads dead releases their external
+/// bytes (its verdict: the post-collection pacing baselines read them as gone),
+/// while the drops themselves wait for the safepoint.
+#[test]
+fn collection_releases_bytes_and_queues_the_drops() {
+    let _guard = GcTestIsolationGuard::with_realm_bootstrapped();
+    let _reset = PrototypeReset;
+    gc_register_mutable_root_scanner(native_payload::scan_payload_prototype_roots_mut);
+    PAYLOAD_DROPS.store(0, Ordering::SeqCst);
+    let live_before = policy::external_side_live_bytes();
+    for _ in 0..16 {
+        let _ = native_payload::alloc(&FAMILY, Probe, 1000, &[]);
+    }
+    assert_eq!(policy::external_side_live_bytes(), live_before + 16_000);
+    let _no_conservative = ConservativeScanDisabledGuard::new();
+    full_collection();
+    assert_eq!(
+        PAYLOAD_DROPS.load(Ordering::SeqCst),
+        0,
+        "a collection ran a drop"
+    );
+    assert_eq!(crate::native_handle::deferred_release_count(), 16);
+    assert_eq!(
+        policy::external_side_live_bytes(),
+        live_before,
+        "the collection released the dead payloads' bytes"
+    );
+    drain_at_safepoints();
+    assert_eq!(PAYLOAD_DROPS.load(Ordering::SeqCst), 16);
+    assert_eq!(
+        policy::external_side_live_bytes(),
+        live_before,
+        "and the drops none twice"
+    );
+}
+
+/// (e) A finalizer that allocates and runs a whole collection is safe: it runs
+/// at the safepoint, outside the collection that found it dead, and the
+/// releases its own collection queues join the same FIFO.
+#[test]
+fn finalizer_that_allocates_and_collects_is_safe() {
+    let _guard = GcTestIsolationGuard::new();
+    reset();
+    for i in 1..=3 {
+        owned_handle(i, collecting_finalizer);
+    }
+    let _no_conservative = ConservativeScanDisabledGuard::new();
+    full_collection();
+    assert_eq!(RAN.load(Ordering::SeqCst), 0);
+    // A handle dropped now is found dead by the first finalizer's nested
+    // collection and queued behind the two releases still pending.
+    owned_handle(4, record_finalizer);
+    drain_at_safepoints();
+    assert_eq!(RAN.load(Ordering::SeqCst), 4);
+    assert_eq!(NESTED_COLLECTIONS.load(Ordering::SeqCst), 3);
+    assert_eq!(RAN_INSIDE_COLLECTION.load(Ordering::SeqCst), 0);
+    let order: Vec<usize> = ORDER.with(|order| order.borrow().clone());
+    assert_eq!(
+        *order.last().unwrap(),
+        4,
+        "queued by a nested collection, run last"
+    );
+}

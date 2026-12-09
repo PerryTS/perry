@@ -27,7 +27,8 @@ pub(crate) struct ForIn<'s> {
     pub guard: Option<&'s Expr>,
     /// Which keys the loop visits.
     pub list: KeyList,
-    /// `const k = __keys[i]`.
+    /// `const k = __keys[i]`, or `k = __keys[i]` for a head that assigns
+    /// (`for (k in o)` with `k` declared elsewhere: FORIN-HEADKEY).
     pub bind: &'s Stmt,
     pub body: &'s [Stmt],
 }
@@ -112,29 +113,73 @@ fn for_in_shape<'s>(
         return None;
     };
     let (bind, rest) = then_branch.split_first()?;
-    let Stmt::Let {
-        id,
-        init: Some(Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }),
-        ..
-    } = bind
-    else {
-        return None;
-    };
-    let (Expr::LocalGet(keys), Expr::LocalGet(_)) = (object.as_ref(), index.as_ref()) else {
-        return None;
-    };
-    let (obj, list) = keys_of(*keys)?;
+    let (id, keys) = head_bind(bind, head_assign())?;
+    let (obj, list) = keys_of(keys)?;
     if list != KeyList::ForIn {
         return None;
     }
     Some(ForIn {
         obj,
-        key: *id,
+        key: id,
         guard: Some(condition),
         list,
         bind,
         body: rest,
     })
+}
+
+/// The head binding of a for-in body: (loop variable, keys local) of
+/// `const k = __keys[i]`, or, with `assign`, of `k = __keys[i]`
+/// (FORIN-HEADKEY: a head that assigns an existing binding, ECMA-262
+/// 14.7.5.7 step 6.h.i PutValue(lhsRef, nextValue), lowered by HIR as a
+/// `LocalSet` the loop runs before the body).
+fn head_bind(s: &Stmt, assign: bool) -> Option<(u32, u32)> {
+    let (id, init) = match s {
+        Stmt::Let {
+            id, init: Some(e), ..
+        } => (*id, e),
+        Stmt::Expr(Expr::LocalSet(id, e)) if assign => (*id, e.as_ref()),
+        _ => return None,
+    };
+    let (Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }) = init
+    else {
+        return None;
+    };
+    match (object.as_ref(), index.as_ref()) {
+        (Expr::LocalGet(keys), Expr::LocalGet(_)) => Some((id, *keys)),
+        _ => None,
+    }
+}
+
+/// FORIN-HEADKEY on (`PERRY_FACTS_FORIN_HEADKEY=0`: a head that assigns
+/// keeps its loop a loop, the key every key).
+fn head_assign() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PERRY_FACTS_FORIN_HEADKEY").is_none_or(|v| v != "0"))
+}
+
+/// Does `body` write local `k` (`=`, `++`; a nested loop's head binding of
+/// the same variable too)?
+fn body_writes(body: &[Stmt], k: u32) -> bool {
+    let mut w = false;
+    for_each_stmts_expr(body, &mut |e| {
+        if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = e {
+            w |= *id == k;
+        }
+    });
+    w
+}
+
+/// Is `v`, the value of a `LocalSet`, a for-in head binding's
+/// `__keys[i]` (`keys`: the module's `ForInKeys` locals, compiler
+/// temporaries no program code names)?
+fn is_head_set(v: &Expr, keys: &crate::pts::FxHashSet<u32>) -> bool {
+    match v {
+        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+            matches!((object.as_ref(), index.as_ref()), (Expr::LocalGet(a), Expr::LocalGet(_)) if keys.contains(a))
+        }
+        _ => false,
+    }
 }
 
 /// E1: the body of a counted for-of walk (`Gen::for_of_walks`) over the
@@ -281,8 +326,7 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
                 init: Some(Expr::ForInKeys(of)),
                 ..
             }, Stmt::Let {
-                init: Some(bound),
-                ..
+                init: Some(bound), ..
             }, Stmt::For { body: fb, .. }] = w
             else {
                 continue;
@@ -290,7 +334,8 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
             if !matches!(of.as_ref(), Expr::LocalGet(o) if o == obj) || !bounds_by(bound, *keys) {
                 continue;
             }
-            let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn))) else {
+            let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn)))
+            else {
                 continue;
             };
             let mut defines = false;
@@ -321,22 +366,31 @@ impl<'a> Gen<'a> {
         }
         let keys_of = |k| self.for_in_keys_of.get(&(mi, k)).copied();
         let f = for_in_shape(body, keys_of).or_else(|| {
-            for_of_keys_shape(body, keys_of, |a, i| self.for_of_walks.contains(&(mi, a, i)))
+            for_of_keys_shape(body, keys_of, |a, i| {
+                self.for_of_walks.contains(&(mi, a, i))
+            })
         })?;
-        if self.unstable_locals(mi).contains(&f.key) || !runs_in_place(f.body) {
+        if self.unstable_locals(mi).contains(&f.key)
+            || body_writes(f.body, f.key)
+            || !runs_in_place(f.body)
+        {
             return None;
         }
         Some(f)
     }
 
     /// Locals a run's key could not be: written anywhere this solve walks
-    /// (`=`, `++`) or captured by a closure (which reads the binding later,
-    /// not the run's key). A loop's variable is its function's, so its writes
+    /// (`=`, `++`) other than by a for-in head binding (FORIN-HEADKEY: the
+    /// loop's own `k = __keys[i]`; `for_in_of` checks the body writes no
+    /// `k`), or captured by a closure (which reads the binding later, not
+    /// the run's key). A loop's variable is its function's, so its writes
     /// are in the items that function is part of.
     fn unstable_locals(&mut self, mi: u32) -> &crate::pts::FxHashSet<u32> {
         if !self.unstable.contains_key(&mi) {
+            let keys = self.keys_locals(mi);
             let mut s = crate::pts::FxHashSet::default();
             self.walked(mi as usize).each_expr(&mut |e| match e {
+                Expr::LocalSet(_, v) if is_head_set(v, &keys) => {}
                 Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
                     s.insert(*id);
                 }
@@ -435,8 +489,17 @@ impl<'a> Gen<'a> {
             ..fx.clone()
         };
         self.walked.insert(g);
-        self.for_in_key.push((mi, f.key, key));
+        let subject = (f.list == KeyList::ForIn).then_some(f.obj);
+        self.for_in_key.push((mi, f.key, key, subject));
+        let mut bw = crate::pts::FxHashSet::default();
+        for_each_stmts_expr(f.body, &mut |e| {
+            if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = e {
+                bw.insert(*id);
+            }
+        });
+        self.for_in_body_writes.push(bw);
         self.stmts(&bfx, f.body);
+        self.for_in_body_writes.pop();
         self.for_in_key.pop();
         #[cfg(test)]
         {
@@ -466,16 +529,7 @@ impl<'a> Gen<'a> {
         );
         // A keys Array a namespace pair made: what a replaced member returns
         // (its generic arm) runs the body with every key.
-        let arr = match f.bind {
-            Stmt::Let {
-                init: Some(Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }),
-                ..
-            } => match object.as_ref() {
-                Expr::LocalGet(a) => Some(*a),
-                _ => None,
-            },
-            _ => None,
-        };
+        let arr = head_bind(f.bind, true).map(|(_, a)| a);
         if let Some(&g) = arr.and_then(|a| self.keys_generic.get(&(mi, a))) {
             let w = self.tmp("forin-replaced-keys");
             let r = self.m.reason("keys of a replaced Object member");
@@ -528,8 +582,10 @@ impl<'a> Gen<'a> {
                     return None;
                 }
                 let (key, obj) = (f.key, f.obj);
-                let w = self.written_locals(mi);
-                if w.contains(&key) || w.contains(&obj) {
+                if self.written_locals(mi).contains(&key) {
+                    return None;
+                }
+                if self.written_locals(mi).contains(&obj) && !self.enum_src_held(fx, obj, body) {
                     return None;
                 }
                 return Some((mi, key, EnumSubject::Local(obj)));
@@ -541,13 +597,21 @@ impl<'a> Gen<'a> {
             Some(_) => None,
             None => Some(self.for_in_paths.get(&(mi, obj)).cloned()?),
         };
-        let w = self.written_locals(mi);
-        if w.contains(&key) || w.contains(&obj) {
+        if self.rebound_locals(mi).contains(&key) || body_writes(f.body, key) {
             return None;
         }
+        let w = self.written_locals(mi);
+        if w.contains(&obj) {
+            return None;
+        }
+        let src_written = src.is_some_and(|s| w.contains(&s));
+        let root_ok = path
+            .as_ref()
+            .is_some_and(|p| p.root.is_none_or(|r| !w.contains(&r)));
+        let held = src.is_some_and(|s| !src_written || self.enum_src_held(fx, s, body));
         match (src, path) {
-            (Some(src), _) if !w.contains(&src) => Some((mi, key, EnumSubject::Local(src))),
-            (None, Some(p)) if p.root.is_none_or(|r| !w.contains(&r)) => {
+            (Some(src), _) if held => Some((mi, key, EnumSubject::Local(src))),
+            (None, Some(p)) if root_ok => {
                 let g = self.path_watch(fx, &f, &p);
                 if std::env::var_os("PERRY_FACTS_FORIN_PATH_COUNT").is_some() {
                     eprintln!("forin-path: module {mi} key {key} gate {g:?} path {p:?}");
@@ -762,11 +826,17 @@ impl<'a> Gen<'a> {
             })
     }
 
-    /// ENUM3: the node of the subject local of the innermost ENUM1-scoped
-    /// for-in (`EnumSubject::Local`, exact) whose key `index` reads: a store
-    /// under that key stores under the keys the subject enumerates
-    /// (`Cons::StoreKeyed`'s `subj`); `NO_NODE` otherwise.
+    /// ForIn/OfHeadEvaluation evaluates a for-in subject once. Stores
+    /// follow the keys of that saved object even if the body changes the
+    /// path it came from. A scoped Object.keys walk uses its stable local.
     pub(crate) fn enum_key_subject(&mut self, fx: &Fx, index: &Expr) -> NodeId {
+        if let (Expr::LocalGet(id), Some(&(mi, key, _, Some(subject)))) =
+            (index, self.for_in_key.last())
+        {
+            if mi == fx.module && key == *id {
+                return self.local(mi, subject);
+            }
+        }
         let src = self
             .enum_subjects(fx.module, index)
             .last()
@@ -850,6 +920,7 @@ impl<'a> Gen<'a> {
                     Cons::Load {
                         key: Key::Named(a),
                         dst,
+                        region: self.region(),
                     },
                 );
             }
@@ -858,29 +929,198 @@ impl<'a> Gen<'a> {
         Some(self.load(s, Key::Named(a)))
     }
 
-    /// Locals written anywhere this solve walks (`=`, `++`).
-    pub(crate) fn written_locals(&mut self, mi: u32) -> &crate::pts::FxHashSet<u32> {
-        if !self.written.contains_key(&mi) {
+    /// Rule FORIN-SAMEKEY: `D[k] = S[k]` with `k` the innermost for-in's
+    /// key and `S` the local its subject copies (ENUM1 `EnumSubject::Local`:
+    /// `k`, `S` and the subject never written). Each iteration binds `k`
+    /// to one String key K (ECMA-262 14.7.5.9, 14.7.5.10); ToPropertyKey
+    /// of a String is that String (7.1.19), and 13.15.2 evaluates `D`, `k`,
+    /// then `S[k]` ([[Get]] under K), then PutValue under the same K: the
+    /// store is D.K := S.K, never the value of one key under another. The
+    /// read's key shape and kind go with the store (`Model::forin_copy_store`).
+    /// `PERRY_FACTS_FORIN_SAMEKEY=0` keeps the store of the read's value
+    /// under every key.
+    pub(crate) fn same_key_copy(&mut self, fx: &Fx, key: &Expr, value: &Expr) -> Option<SameKey> {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON
+            .get_or_init(|| std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY").is_none_or(|v| v != "0"))
+        {
+            return None;
+        }
+        let Expr::LocalGet(k) = key else { return None };
+        self.for_in_key_of(fx.module, key)?;
+        let (Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }) = value
+        else {
+            return None;
+        };
+        let (Expr::LocalGet(s), Expr::LocalGet(k2)) = (object.as_ref(), index.as_ref()) else {
+            return None;
+        };
+        if k2 != k || !self.same_key_subject(fx, *k, *s) {
+            return None;
+        }
+        // FORIN-SAMEKEY-ENUM: `same_key_subject` proves `s` holds the object
+        // the head enumerated and `k` this iteration's key (ENUM1 or the
+        // narrowed head copy alike), so `s[k]` is the enumerable read
+        // (14.7.5.9: only enumerable String keys of ToObject(s) and its
+        // chain; a primitive's built-in prototype members are not).
+        // `PERRY_FACTS_FORIN_SAMEKEY_ENUM=0` keeps it for ENUM1 subjects only.
+        static ENUM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let enumerable = *ENUM.get_or_init(|| {
+            std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY_ENUM").is_none_or(|v| v != "0")
+        }) || self.enum_read(fx.module, object, index);
+        Some(SameKey {
+            shape: self.key_shape(fx.module, index),
+            enumerable,
+        })
+    }
+
+    /// FORIN-SAMEKEY: does local `s`, read in the body of the innermost
+    /// for-in (key `k`), hold the object the loop iterates? Yes when `s` is
+    /// the local the subject copies and none of the ENUM1 scope's locals is
+    /// ever written (`EnumSubject::Local`); or when the subject
+    /// `__forin_obj = s` (ForIn/OfHeadEvaluation, 14.7.5.6) and the key are
+    /// never written, the body writes no `s` (closures in it included), and
+    /// no closure writes `s` (a narrowed local, `scope_locals`): between the
+    /// head and the body's read only the body and the enumeration run, and
+    /// the enumeration runs program code only as closures (Proxy traps).
+    fn same_key_subject(&mut self, fx: &Fx, k: u32, s: u32) -> bool {
+        let mi = fx.module;
+        let key = Expr::LocalGet(k);
+        if matches!(self.enum_subjects(mi, &key).last(), Some(EnumSubject::Local(l)) if *l == s) {
+            return true;
+        }
+        let Some(&(m, kk, _, Some(h))) = self.for_in_key.last() else {
+            return false;
+        };
+        if m != mi || kk != k || self.local_copies.get(&(mi, h)) != Some(&s) {
+            return false;
+        }
+        if self.written_locals(mi).contains(&h) || self.rebound_locals(mi).contains(&k) {
+            return false;
+        }
+        if self
+            .for_in_body_writes
+            .last()
+            .is_none_or(|bw| bw.contains(&s) || bw.contains(&k))
+        {
+            return false;
+        }
+        self.narrowed_read(mi, s, None).is_some()
+    }
+
+    /// The module's for-in keys locals (`__keys = ForInKeys(o)`).
+    fn keys_locals(&self, mi: u32) -> crate::pts::FxHashSet<u32> {
+        let mut k = crate::pts::FxHashSet::default();
+        if head_assign() {
+            self.walked(mi as usize).each_stmt(&mut |s| {
+                if let Stmt::Let {
+                    id,
+                    init: Some(Expr::ForInKeys(_)),
+                    ..
+                } = s
+                {
+                    k.insert(*id);
+                }
+            });
+        }
+        k
+    }
+
+    /// FORIN-HEADKEY: locals written anywhere this solve walks other than by
+    /// a for-in head binding `k = __keys[i]`. A loop variable outside this
+    /// set, whose loop body writes it not (`body_writes`), holds the
+    /// iteration's key in the body (14.7.5.7: PutValue before the body).
+    pub(crate) fn rebound_locals(&mut self, mi: u32) -> &crate::pts::FxHashSet<u32> {
+        if !self.rebound.contains_key(&mi) {
+            let keys = self.keys_locals(mi);
             let mut s = crate::pts::FxHashSet::default();
             self.walked(mi as usize).each_expr(&mut |e| match e {
+                Expr::LocalSet(_, v) if is_head_set(v, &keys) => {}
                 Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
                     s.insert(*id);
                 }
                 _ => {}
+            });
+            self.rebound.insert(mi, s);
+        }
+        &self.rebound[&mi]
+    }
+
+    /// Locals written anywhere this solve walks (`=`, `++`).
+    pub(crate) fn written_locals(&mut self, mi: u32) -> &crate::pts::FxHashSet<u32> {
+        if !self.written.contains_key(&mi) {
+            let mut s = crate::pts::FxHashSet::default();
+            self.walked(mi as usize).each_expr(&mut |e| {
+                if let Some(id) = local_written_by(e) {
+                    s.insert(id);
+                }
             });
             self.written.insert(mi, s);
         }
         &self.written[&mi]
     }
 
+    /// ENUM-HEAD (exact): local `src` of the function being walked holds,
+    /// at every read in the loop body `body`, the object the head of its
+    /// for-in (or `Object.keys` walk) evaluated (ECMA-262 14.7.5.6
+    /// ForIn/OfHeadEvaluation evaluates the expression once): no write of
+    /// `src` can run between the head and the read. A local is written only
+    /// by its own frame or by a closure that captures it; `src` is a local
+    /// of this function (not module scope, which another function may
+    /// write), no closure captures it, and no write of it lies in the loop
+    /// body. A write elsewhere in the frame runs before the head or after
+    /// the loop, and entering the loop again evaluates the head again.
+    /// `PERRY_FACTS_ENUMHEAD=0`: off (the iterated local must be written
+    /// nowhere).
+    pub(crate) fn enum_src_held(&mut self, fx: &Fx, src: u32, body: &[Stmt]) -> bool {
+        if std::env::var("PERRY_FACTS_ENUMHEAD").as_deref() == Ok("0") {
+            return false;
+        }
+        let mi = fx.module;
+        let fi = &self.m.funcs[fx.f as usize];
+        if fi.parent == NO_FN && fi.func_id == u32::MAX {
+            return false;
+        }
+        if self
+            .view
+            .is_some_and(|v| v.foreign_locals.contains_key(&src))
+        {
+            return false;
+        }
+        match self.mods[mi as usize].locals.get(&src) {
+            Some(&n) if self.m.node_fn[n as usize] == fx.f => {}
+            _ => return false,
+        }
+        if !self.closure_captured.contains_key(&mi) {
+            let mut s = crate::pts::FxHashSet::default();
+            self.walked(mi as usize).each_expr(&mut |e| {
+                if let Expr::Closure {
+                    captures,
+                    mutable_captures,
+                    ..
+                } = e
+                {
+                    s.extend(captures.iter().chain(mutable_captures).copied());
+                }
+            });
+            self.closure_captured.insert(mi, s);
+        }
+        if self.closure_captured[&mi].contains(&src) {
+            return false;
+        }
+        let mut hit = false;
+        for_each_stmts_expr(body, &mut |e| hit |= local_written_by(e) == Some(src));
+        !hit
+    }
+
     /// The key parameter of the for-in body being walked when `id` is its
     /// loop variable (a nested body's read of an outer key captures it).
     pub(crate) fn for_in_key_param(&mut self, mi: u32, id: u32) -> Option<NodeId> {
-        let &(_, _, n) = self
+        let &(_, _, n, _) = self
             .for_in_key
             .iter()
             .rev()
-            .find(|&&(m, k, _)| m == mi && k == id)?;
+            .find(|&&(m, k, _, _)| m == mi && k == id)?;
         if self.m.node_fn[n as usize] != self.m.cur_fn && self.m.cur_fn != NO_FN {
             let f = self.m.cur_fn;
             self.m.captures.insert((n, f));
@@ -893,7 +1133,7 @@ impl<'a> Gen<'a> {
     /// a local is a node of its own, fed by the local).
     pub(crate) fn for_in_key_of(&self, mi: u32, e: &Expr) -> Option<NodeId> {
         match (e, self.for_in_key.last()) {
-            (Expr::LocalGet(id), Some(&(m, k, n))) if m == mi && *id == k => Some(n),
+            (Expr::LocalGet(id), Some(&(m, k, n, _))) if m == mi && *id == k => Some(n),
             _ => None,
         }
     }
@@ -1158,4 +1398,18 @@ fn path_body_pure(body: &[Stmt], key: u32) -> bool {
         };
     });
     ok
+}
+
+/// The local `e` assigns: `=`, `++`, or the binding a
+/// sloppy `with` assignment falls back to when the object lacks the name.
+fn local_written_by(e: &Expr) -> Option<u32> {
+    match e {
+        Expr::LocalSet(id, _) | Expr::Update { id, .. } => Some(*id),
+        Expr::WithSet {
+            fallback:
+                perry_hir::WithSetFallback::Local(id) | perry_hir::WithSetFallback::SloppyImplicit(id),
+            ..
+        } => Some(*id),
+        _ => None,
+    }
 }

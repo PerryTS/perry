@@ -204,6 +204,7 @@ fn finalized() -> usize {
 fn full() {
     let before = crate::gc::block_persist_force_mark_count();
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
+    run_owed_releases();
     assert_eq!(crate::gc::block_persist_force_mark_count(), before);
 }
 
@@ -339,7 +340,8 @@ fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
     assert_ne!(
-        unsafe { (*header_from_user_ptr(owner_addr as *const u8)).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(owner_addr as *const u8)) }
+            & GC_FLAG_MARKED,
         0,
         "the pinned cell must mark its otherwise unreferenced owner"
     );
@@ -601,8 +603,14 @@ fn n9_a_stale_resolve_leaves_the_new_plan_and_backlog_alone() {
         pump_until(|| count(NET_CONNECT, link) == 1),
         "new resolver must connect despite the old terminal completion"
     );
+    // The flushed write the kernel took whole completes in a nextTick
+    // (`post_whole`, bee93598cd); the poll phase of a real loop runs that
+    // checkpoint after each callback, this test's bare turns do not.
     assert!(
-        pump_until(|| count(crate::turnloop_net::NET_WROTE, link) == 1),
+        pump_until(|| {
+            crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+            count(crate::turnloop_net::NET_WROTE, link) == 1
+        }),
         "pre-connect write must leave the backlog"
     );
     let (mut peer, _) = listener
@@ -668,6 +676,96 @@ fn resolving_socket(scope: &RuntimeHandleScope) -> OwnerLink {
         transport::tcp_connect(core(socket.get_nanbox_f64()), link, "localhost", 1, true).unwrap();
     }
     link
+}
+
+/// A connect whose addresses the caller is still resolving holds its writes and
+/// its `end()` for the attempt those addresses start, in order.
+#[test]
+fn a_pending_connect_holds_writes_and_end_until_its_addresses_arrive() {
+    use std::io::Read;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let scope = RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(fresh());
+    let link = np::owner_link(socket.get_nanbox_f64(), &FAMILY).unwrap();
+    let c = || core(socket.get_nanbox_f64());
+    unsafe {
+        assert!(
+            transport::write(c(), link, b"early".to_vec(), 0).is_err(),
+            "no connect has begun"
+        );
+        transport::tcp_connect_pending(c(), link).unwrap();
+        assert!(
+            transport::tcp_connect_pending(c(), link).is_err(),
+            "one connect at a time"
+        );
+        assert_eq!(transport::write(c(), link, b"one,".to_vec(), 1).unwrap(), 4);
+        assert_eq!(
+            transport::write(c(), link, b"two".to_vec(), 2).unwrap(),
+            7,
+            "both writes wait"
+        );
+        transport::shutdown(c(), link, 3).unwrap();
+        assert!(
+            transport::write(c(), link, b"late".to_vec(), 4).is_err(),
+            "nothing follows end()"
+        );
+    }
+    assert_eq!(refs(link), 0, "the caller's lookup is no driver resource");
+    assert!(!crate::turnloop_net::loop_alive());
+    unsafe { transport::tcp_connect_addrs(c(), link, vec![addr], true, None).unwrap() };
+    assert!(pump_until(|| {
+        crate::promise::js_promise_run_microtasks();
+        count(crate::turnloop_net::NET_SHUTDOWN, link) == 1
+    }));
+    let order: Vec<(i32, u64)> = EVENTS.with(|events| {
+        let events = events.borrow();
+        let ours = events.iter().filter(|e| e.link == link.0);
+        ours.map(|e| (e.kind, e.user)).collect()
+    });
+    use crate::turnloop_net::{NET_SHUTDOWN, NET_WROTE};
+    assert_eq!(
+        order,
+        [
+            (NET_CONNECT, 0),
+            (NET_WROTE, 1),
+            (NET_WROTE, 2),
+            (NET_SHUTDOWN, 3)
+        ]
+    );
+    let (mut peer, _) = listener.accept().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).unwrap();
+    assert_eq!(received, b"one,two");
+    assert!(destroy(link));
+    assert!(pump_until(|| refs(link) == 0));
+}
+
+/// Closing it drops what it held and owes a `Closed`, as a resolving hostname
+/// does.
+#[test]
+fn a_pending_connect_closed_early_owes_its_closed() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(fresh());
+    let link = np::owner_link(socket.get_nanbox_f64(), &FAMILY).unwrap();
+    let c = core(socket.get_nanbox_f64());
+    unsafe {
+        transport::tcp_connect_pending(c, link).unwrap();
+        transport::write(c, link, b"dropped".to_vec(), 1).unwrap();
+    }
+    assert!(destroy(link), "the pending connect's Closed is owed");
+    assert_eq!(count(NET_CLOSED, link), 0);
+    crate::turnloop_net::close_phase();
+    assert_eq!(count(NET_CLOSED, link), 1);
+    assert_eq!(count(crate::turnloop_net::NET_WROTE, link), 0);
+    assert_eq!(refs(link), 0);
 }
 
 fn closed_and_ticks() -> Vec<(i32, usize)> {

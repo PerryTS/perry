@@ -1,5 +1,5 @@
 //! A call from running JS binds an ordinary Perry closure's receiver in the
-//! current realm. Native bindings and bound callables enter the host provider.
+//! current realm. Native bindings, bound functions and authored method handles enter the host provider.
 use crate::closure::{self, ClosureHeader, ReceiverBinding};
 use crate::value::{addr_class::pointer_value_header, POINTER_MASK};
 
@@ -22,7 +22,7 @@ pub(crate) unsafe fn initialize_native_binding(
     crate::object::native_module::set_bound_native_closure_metadata(closure, name, length);
 }
 
-fn call_enters_provider(target: f64) -> bool {
+pub(crate) fn call_enters_provider(target: f64) -> bool {
     let bits = target.to_bits();
     let Some(header) = pointer_value_header(bits) else {
         return true;
@@ -38,7 +38,14 @@ fn call_enters_provider(target: f64) -> bool {
     let Some(info) = (unsafe { (*closure).info.as_ref() }) else {
         return true;
     };
-    info.code == closure::BOUND_FUNCTION_FUNC_PTR || info.code == closure::BOUND_METHOD_FUNC_PTR
+    if info.code == closure::BOUND_FUNCTION_FUNC_PTR {
+        return true;
+    }
+    // A reified method handle enters the provider only when it names an authored
+    // body the host can authenticate. A native namespace member (`console.log`)
+    // has none: the runtime dispatches it itself.
+    info.code == closure::BOUND_METHOD_FUNC_PTR
+        && unsafe { crate::object::bound_method_authored_code_v1(closure) }.is_some()
 }
 
 fn call_direct(target: f64, receiver: f64, arguments: &[f64]) -> f64 {

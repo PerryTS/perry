@@ -72,13 +72,13 @@ pub(crate) fn install_prototype_accessors(proto: *mut ObjectHeader) {
 /// once the global bootstrap creates it.
 fn install_constructor_accessor(proto: *mut ObjectHeader) {
     let get = native_fn(
-        crate::fn_info!(iterator_constructor_getter_thunk, 0; with_name("get constructor"), with_declared(0)),
+        crate::fn_info!(#[realm("%IteratorPrototype%.constructor.<get>")] export crate::object::iterator_ctor::iterator_constructor_getter_thunk, 0; with_name("get constructor"), with_declared(0)),
         "get constructor",
         0,
         Some(f64::from_bits(crate::value::TAG_UNDEFINED)),
     );
     let set = native_fn(
-        crate::fn_info!(iterator_constructor_setter_thunk, 1; with_name("set constructor"), with_declared(1)),
+        crate::fn_info!(#[realm("%IteratorPrototype%.constructor.<set>")] export crate::object::iterator_ctor::iterator_constructor_setter_thunk, 1; with_name("set constructor"), with_declared(1)),
         "set constructor",
         1,
         None,
@@ -215,4 +215,19 @@ fn set_ignoring_prototype(this: JsThis, key: f64, value: f64) -> f64 {
         super::property_ops::create_data_property(receiver, key, value);
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// The four halves of %Iterator.prototype%'s `constructor` and @@toStringTag
+/// accessors (SetterThatIgnoresPrototypeProperties), by code: a native host
+/// admits them as built-ins.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn is_prototype_accessor_code(code: *const u8) -> bool {
+    !code.is_null()
+        && [
+            iterator_constructor_getter_thunk as *const u8,
+            iterator_to_string_tag_getter_thunk as *const u8,
+            iterator_constructor_setter_thunk as *const u8,
+            iterator_to_string_tag_setter_thunk as *const u8,
+        ]
+        .contains(&code)
 }

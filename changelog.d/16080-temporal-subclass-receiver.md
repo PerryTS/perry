@@ -1,0 +1,1 @@
+Inherited getters and methods (`d.year`, `String(d)`, `d.toJSON()`, `d.add(...)`, `Temporal.PlainDate.prototype.toString.call(d)`) work on instances of a `class X extends Temporal.<Type>` subclass instead of throwing `called on an incompatible receiver`: the prototype members brand-check the Temporal cell the instance received at `super()`.

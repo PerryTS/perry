@@ -1,0 +1,1 @@
+- perf(runtime): the slot remembered bitmap is reserved demand-zero and touched only while its block is old, so young blocks no longer pay for it (string_build peak RSS +4.9% to +0.8% vs before the slot set).

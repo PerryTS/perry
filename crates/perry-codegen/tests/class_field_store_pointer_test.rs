@@ -58,6 +58,7 @@ fn empty_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -364,7 +365,8 @@ fn module_with_local_receiver_store(class: Class, stored: Expr) -> Module {
     let class_name = class.name.clone();
     let mut module = module_with_new(class, vec![Expr::Number(1.0)]);
     module.functions[0].body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 5,
             name: "o".to_string(),

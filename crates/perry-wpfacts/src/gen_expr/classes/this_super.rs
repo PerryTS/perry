@@ -10,7 +10,7 @@ impl<'a> Gen<'a> {
         match e {
             Expr::This => {
                 let n = self
-                    .narrowed_read(fx.module, crate::r#gen::narrow::THIS_LOCAL)
+                    .narrowed_read(fx.module, crate::r#gen::narrow::THIS_LOCAL, None)
                     .unwrap_or(fx.this);
                 self.region_read(fx, n)
             }

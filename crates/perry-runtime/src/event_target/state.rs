@@ -125,7 +125,6 @@ fn symbol(index: u32) -> u64 {
     SYMBOLS.with(|symbols| {
         let mut symbols = symbols.borrow_mut();
         symbols[index as usize] = value.to_bits();
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     });
     value.to_bits()
 }

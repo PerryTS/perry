@@ -117,3 +117,39 @@ pub unsafe fn runtime_function_body_code_v1(closure: *const ClosureHeader) -> Op
     }
     None
 }
+
+/// The compiled author body behind a reified method handle, from the handle
+/// alone: the body [`runtime_function_body_code_v1`] names, or, for a canonical
+/// method value (capture 0 a registered class prototype-ref, then the method
+/// name and its length), the body the class holds for that name. `None` for a
+/// handle with no authored body: a native namespace member (`console.log`), a
+/// by-name static reification, a malformed representation. Allocates nothing
+/// and runs no JS.
+///
+/// # Safety
+/// The caller holds a live, validated closure.
+pub unsafe fn bound_method_authored_code_v1(closure: *const ClosureHeader) -> Option<usize> {
+    if let Some(code) = runtime_function_body_code_v1(closure) {
+        return Some(code);
+    }
+    if closure::closure_info(closure)?.code != closure::BOUND_METHOD_FUNC_PTR
+        || closure::real_capture_count((*closure).capture_count) != 3
+    {
+        return None;
+    }
+    let owner = closure::js_closure_get_capture_bits(closure, 0);
+    if owner & 0xffff_ffff_0000_0000 != 0x7ffe_0001_0000_0000 {
+        return None;
+    }
+    let class_id = owner as u32;
+    if class_id == 0 || !crate::object::is_class_id_registered(class_id) {
+        return None;
+    }
+    let name = closure::js_closure_get_capture_ptr(closure, 1) as *const u8;
+    let length = closure::js_closure_get_capture_ptr(closure, 2) as usize;
+    if name.is_null() || length == 0 || length > u32::MAX as usize {
+        return None;
+    }
+    let name = std::str::from_utf8(std::slice::from_raw_parts(name, length)).ok()?;
+    existing_class_method_body_code_v2(class_id, name)
+}

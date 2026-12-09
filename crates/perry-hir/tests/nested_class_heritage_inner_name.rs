@@ -50,7 +50,11 @@ fn outer_of(module: &Module, nested: &[&str]) -> Class {
     let others: Vec<_> = module
         .classes
         .iter()
-        .filter(|c| !nested.iter().any(|n| c.name == *n || c.name.starts_with(&format!("{n}__"))))
+        .filter(|c| {
+            !nested
+                .iter()
+                .any(|n| c.name == *n || c.name.starts_with(&format!("{n}__")))
+        })
         .collect();
     assert_eq!(others.len(), 1, "one outer class expected");
     others[0].clone()
@@ -83,7 +87,10 @@ fn nested_class_body_reads_outer_inner_name() {
     let outer = outer_of(&m, &["Z"]);
     let z = class(&m, "Z");
     let body = format!("{:?}", z.methods);
-    assert!(body.contains(&format!("ClassRef({:?})", outer.name)), "{body}");
+    assert!(
+        body.contains(&format!("ClassRef({:?})", outer.name)),
+        "{body}"
+    );
 }
 
 #[test]
@@ -99,5 +106,8 @@ fn local_inside_method_shadows_outer_inner_name_in_heritage() {
         .find(|c| c.name != "Other" && !std::ptr::eq(*c, x))
         .unwrap();
     assert!(!extends_class(x, outer));
-    assert!(x.extends_expr.is_some(), "the local `_E` is the evaluated parent");
+    assert!(
+        x.extends_expr.is_some(),
+        "the local `_E` is the evaluated parent"
+    );
 }

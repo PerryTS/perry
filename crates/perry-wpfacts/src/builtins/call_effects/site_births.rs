@@ -11,14 +11,33 @@ pub(in crate::builtins) fn site_tmpl(m: &mut Model, call: CallId, what: &'static
 /// `site_tmpl` for the object `call` returns, and nothing else holds
 /// first, whose contents come from the call operands `need`: born in
 /// `Model::birth_ctx_result`'s context (rule SINKBIRTH).
+/// Rule NEWNATIVE: the object `new F(..)` of a constructible native
+/// function `F` allocates before its body runs (ECMA-262 10.2.2
+/// [[Construct]] step 3: OrdinaryCreateFromConstructor, an ordinary
+/// object; perry-runtime's generic construct of a native closure), born at
+/// `call`. Its prototype is given apart (`Get(newTarget, "prototype")`).
+pub(crate) fn native_new_instance(m: &mut Model, call: CallId) -> Tok {
+    site_tmpl(m, call, "hostrecord")
+}
+
 pub(crate) fn site_tmpl_result(m: &mut Model, call: CallId, what: &'static str, need: u32) -> Tok {
     site_tmpl_in(m, call, what, Some(need))
+}
+
+/// `site_tmpl` for an object whose contents come from the call operands
+/// `need` alone, not necessarily its result's only holder: born in
+/// `Model::birth_ctx_image`'s context (rule R-RUN-IMAGE).
+pub(crate) fn site_tmpl_image(m: &mut Model, call: CallId, what: &'static str, need: u32) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, what, false, false, None);
+    let ctx = m.birth_ctx_image(call, need);
+    m.site_tok(tm, ctx)
 }
 
 fn site_tmpl_in(m: &mut Model, call: CallId, what: &'static str, result: Option<u32>) -> Tok {
     let born = |m: &mut Model, what: &'static str| {
         let site = m.calls[call as usize].site;
-        let tm = site_template(m, site, what, false, false);
+        let tm = site_template(m, site, what, false, false, None);
         let ctx = match result {
             Some(need) => m.birth_ctx_result(call, need),
             None => m.birth_ctx(call),
@@ -44,7 +63,7 @@ fn site_tmpl_in(m: &mut Model, call: CallId, what: &'static str, result: Option<
 /// `writable`, `enumerable`, `configurable` (step 2.e; 2.d passes `value`
 /// alone) and no `get` / `set`.
 pub(crate) fn trap_descriptor(m: &mut Model, call: CallId, value: NodeId) -> Tok {
-    let tm = site_template(m, call, "descriptor", false, false);
+    let tm = site_template(m, call, "descriptor", false, false, None);
     let ctx = m.birth_ctx(call);
     let t = m.site_tok(tm, ctx);
     let va = m.atom("value");
@@ -79,7 +98,7 @@ pub(in crate::builtins) fn site_view(m: &mut Model, call: CallId, what: &'static
 /// its birth made or was given, which `.buffer` returns (23.2.3.2,
 /// 25.3.4.1), never the view itself.
 pub(crate) fn viewed_buffer(m: &mut Model, t: Tok) -> NodeId {
-    let a = m.atom(VIEWED_BUFFER);
+    let a = m.internal_atom(VIEWED_BUFFER);
     m.field(t, a)
 }
 
@@ -88,7 +107,7 @@ pub(crate) fn viewed_buffer(m: &mut Model, t: Tok) -> NodeId {
 /// `Buffer.concat` and `fs.readFileSync` may all view the same pool, so
 /// one token stands for it and for the buffer a larger such birth makes.
 pub(crate) fn buffer_pool(m: &mut Model) -> Tok {
-    let tm = site_template(m, CallId::MAX, "ArrayBuffer", false, false);
+    let tm = site_template(m, CallId::MAX, "ArrayBuffer", false, false, None);
     m.tok(TokKind::Obj(tm, NO_CTX))
 }
 
@@ -98,6 +117,18 @@ pub(crate) fn buffer_pool(m: &mut Model) -> Tok {
 /// mark their own holes as on any array.
 pub(in crate::builtins) fn site_dense_arr(m: &mut Model, call: CallId) -> Tok {
     site_tmpl_born(m, call, "DenseArray", true, false)
+}
+
+/// `site_dense_arr` for the object `call` returns, born in
+/// `Model::birth_ctx_result`'s context (rule SINKBIRTH): the default
+/// result of a species declaration that keeps the receiver's indices
+/// (`map`): an element at each index the receiver has, its holes carried
+/// over.
+pub(crate) fn site_dense_arr_result(m: &mut Model, call: CallId, need: u32) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, "DenseArray", true, false, None);
+    let ctx = m.birth_ctx_result(call, need);
+    m.site_tok(tm, ctx)
 }
 
 /// The Array `Array.prototype.slice` bears from an Array receiver, with
@@ -136,7 +167,7 @@ pub(in crate::builtins) fn site_new_array(m: &mut Model, call: CallId) -> Tok {
     let site = m.calls[call as usize].site;
     let birth = m.arr_len_at_site.get(&site).copied().unwrap_or_default();
     let reps = m.array_reps;
-    let hole_free = reps && (birth.hole_free || m.arr_dense_sabotage);
+    let hole_free = reps && (birth.hole_free || birth.one_elem || m.arr_dense_sabotage);
     site_tmpl_born(m, call, "Array", hole_free, reps)
 }
 
@@ -155,7 +186,24 @@ pub(crate) fn site_tmpl_born(
     // Keyed by the SOURCE call site: calls derived while solving (bindings
     // through relays, protocol touches) share their origin's template.
     let site = m.calls[call as usize].site;
-    let tm = site_template(m, site, what, hole_free, plain);
+    let tm = site_template(m, site, what, hole_free, plain, None);
+    let ctx = m.birth_ctx(call);
+    m.site_tok(tm, ctx)
+}
+
+/// Array literal allocated by a realm declaration. Several literal expressions
+/// in one native call have distinct source locations and allocation templates.
+pub(in crate::builtins) fn declared_array(
+    m: &mut Model,
+    call: CallId,
+    entry: &'static str,
+    offset: usize,
+    len: usize,
+) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, "Array", true, false, Some((entry, offset)));
+    m.ordinary_arrays.insert(tm);
+    m.arr_birth_len.insert(tm, len as i64);
     let ctx = m.birth_ctx(call);
     m.site_tok(tm, ctx)
 }
@@ -167,9 +215,14 @@ fn site_template(
     what: &'static str,
     hole_free: bool,
     plain: bool,
+    literal: Option<(&'static str, usize)>,
 ) -> TmplId {
-    let site = if m.finite_fallback { m.fallback_origin(site) } else { site };
-    let key = (site, what, plain);
+    let site = if m.finite_fallback {
+        m.fallback_origin(site)
+    } else {
+        site
+    };
+    let key = (site, what, plain, literal);
     if let Some(&t) = m.site_tmpls.get(&key) {
         return m.tmpl_of(t).expect("site template");
     }
@@ -202,6 +255,7 @@ fn site_template(
         native_parent: None,
         accessor_keys: vec![],
         has_computed_members: false,
+        named_writes: false,
         field_init: None,
         proto_members: vec![],
         parent_value: None,
@@ -215,7 +269,7 @@ fn site_template(
     });
     // The birth length is the `new Array(k)` birth's: with array reps on,
     // only the plain template's (`site_new_array`).
-    if what == "Array" && plain == m.array_reps {
+    if literal.is_none() && what == "Array" && plain == m.array_reps {
         if let Some(k) = m.arr_len_at_site.get(&site).and_then(|b| b.len) {
             m.arr_birth_len.insert(tm, k);
         }
@@ -246,6 +300,37 @@ pub(crate) fn to_object(m: &mut Model, v: NodeId, call: CallId) -> NodeId {
     let to = m.node_l("to-object");
     to_object_into(m, v, ws, to);
     to
+}
+
+/// `Object(value)` / `new Object(value)` with Object itself as NewTarget
+/// (ECMA-262 20.1.1.1): for `undefined` or `null`, or no argument, a new
+/// ordinary object (`OrdinaryObjectCreate(%Object.prototype%)`, the
+/// `Object()` template); for any other value ToObject(value) (7.1.18): the
+/// object itself, or a wrapper of the primitive's kind (`to_object`). With
+/// spread arguments the first argument is not one node: `None`.
+pub(crate) fn object_ctor_result(m: &mut Model, call: CallId) -> Option<()> {
+    let c = m.calls[call as usize].clone();
+    if !c.spread.is_empty() {
+        return None;
+    }
+    let ordinary = site_tmpl(m, call, "Object()");
+    let Some(&v) = c.args.first() else {
+        m.add_tok(c.ret, ordinary);
+        return Some(());
+    };
+    let to = to_object(m, v, call);
+    m.edge(to, c.ret);
+    let o = m.node_l("object-ctor-ordinary");
+    m.add_tok(o, ordinary);
+    m.cons(
+        v,
+        Cons::Guard {
+            test: crate::model::guard::NULLISH,
+            from: o,
+            dst: c.ret,
+        },
+    );
+    Some(())
 }
 
 /// `to` ⊇ ToObject(`v`) (ECMA-262 7.1.18): `v`'s objects as they are
@@ -318,4 +403,29 @@ pub(crate) fn json_value(
         m.add_tok(f, ia);
     }
     (j, ja)
+}
+
+/// RTOBJ33: a message clone site at `call` (`Model::clone_value`): its
+/// ordinary object and Array templates (StructuredDeserialize makes
+/// ordinary objects of %Object.prototype% and Arrays, HTML 2.7.6).
+pub(crate) fn clone_site(m: &mut Model, call: CallId) -> (Tok, Tok) {
+    (site_tmpl(m, call, "json"), site_tmpl(m, call, "Array"))
+}
+
+/// RTOBJ33: the other objects StructuredDeserialize makes at `call` (HTML
+/// 2.7.6: Map, Set, Date, RegExp, Error, ArrayBuffer, a view), as the
+/// worker message tree has them (`Gen::message_clone_tree`).
+pub(crate) fn clone_kinds(m: &mut Model, call: CallId) -> Vec<Tok> {
+    [
+        "Map",
+        "Set",
+        "Date",
+        "RegExp",
+        "Error",
+        "ArrayBuffer",
+        "TypedArray",
+    ]
+    .into_iter()
+    .map(|what| site_tmpl(m, call, what))
+    .collect()
 }

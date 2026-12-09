@@ -177,9 +177,14 @@ impl<'a> Gen<'a> {
                         "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
                     );
                     let (call, ret) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
+                    if let Some(key) = args.first().and_then(|e| self.const_property_key(mi, e)) {
+                        let key = self.m.atom(&key);
+                        self.m.call_lit.insert(call, key);
+                    }
                     if method == "getBuiltinModule" {
                         if let Some(Expr::String(specifier)) = args.first() {
-                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret) {
+                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret)
+                            {
                                 process_ret = Some(ret);
                             }
                         }
@@ -389,6 +394,23 @@ impl<'a> Gen<'a> {
                     let (call, ret) = self.new_call(ThisArg::Undef, vec![], vec![]);
                     self.m.cons(callee, Cons::Call { call });
                     ret
+                } else if let Some((recv, t)) = o.zip(
+                    object
+                        .is_some()
+                        .then(|| self.native_method_callee(module, method))
+                        .flatten(),
+                ) {
+                    // The HIR's fold of the call `recv.k(..)` of a realm body
+                    // method (`res.arrayBuffer()` on a Response): codegen
+                    // calls the method's runtime body on the receiver,
+                    // whatever the program stored under the key (it lowers
+                    // no argument: the arguments' own effects are a
+                    // superset). The call runs the method's declaration with
+                    // the receiver as `this`.
+                    let callee = self.tok_node(t);
+                    let (call, ret) = self.new_call(ThisArg::Node(recv), a, vec![]);
+                    self.m.cons(callee, Cons::Call { call });
+                    ret
                 } else {
                     if module == "vm" || module == "node:vm" {
                         self.interp_site("E14 node:vm");
@@ -541,15 +563,14 @@ impl<'a> Gen<'a> {
             | Expr::RegExpExecGroups
             | Expr::ForInKeys(..)
             | Expr::TaggedTemplateStrings { .. }
-            | Expr::TemplateRaw(..)
-            | Expr::CryptoRandomBytes(..) => {
+            | Expr::TemplateRaw(..) => {
                 // Own keys and enumeration run no lookup; the others read
                 // elements or dispatch through `@@split` / `@@match`.
                 let proto = match e {
                     Expr::ForInKeys(..) => Protocol::OwnKeys,
                     // path.parse(p) ToString's its argument (validated as a
-                    // string); crypto.randomBytes(n) validates a number.
-                    Expr::PathParse(..) | Expr::CryptoRandomBytes(..) => Protocol::ToPrimitive,
+                    // string).
+                    Expr::PathParse(..) => Protocol::ToPrimitive,
                     _ => Protocol::Any,
                 };
                 // The cooked strings of a tagged template are read, not coerced.
@@ -572,12 +593,13 @@ impl<'a> Gen<'a> {
                 let mut ops = Vec::with_capacity(ks.len());
                 for o in &ks {
                     let v = self.expr(fx, o);
+                    let ext = self.sync_region();
                     self.m.cons(
                         v,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::OwnKeys,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                     ops.push(v);
@@ -762,13 +784,7 @@ impl<'a> Gen<'a> {
             // 20.4.2.2: ToString(key), then the registry's Symbol for that
             // String, made if absent), and a well-known symbol is one; the
             // operand is converted as above, and the result is no String.
-            Expr::SymbolFor(..) | Expr::WellKnownSymbol(..) => self.prim_kids(
-                fx,
-                e,
-                prim::SYMBOL,
-                "primitive builtin operand",
-                Protocol::ToPrimitive,
-            ),
+            Expr::SymbolFor(..) | Expr::WellKnownSymbol(..) => self.symbol_kids(fx, e),
             // `Symbol(d)` is a Symbol (ECMA-262 20.4.1.1: ToString of `d`
             // unless undefined).
             // Rule PXINV: [[IsExtensible]] of the operand (20.1.2.16,
@@ -785,13 +801,7 @@ impl<'a> Gen<'a> {
                 crate::builtins::is_extensible_ops(&mut self.m, o, integrity);
                 self.prim_node(prim::BOOL)
             }
-            Expr::SymbolNew(..) => self.prim_kids(
-                fx,
-                e,
-                prim::SYMBOL,
-                "primitive builtin operand",
-                Protocol::ToPrimitive,
-            ),
+            Expr::SymbolNew(..) => self.symbol_kids(fx, e),
             // `atob` / `btoa` (HTML base64 utilities: a DOMString, ToString
             // of the operand), `String.fromCharCode` / `fromCodePoint`
             // (22.1.2.1, 22.1.2.2: ToNumber of each operand): a String.
@@ -865,6 +875,14 @@ impl<'a> Gen<'a> {
                 self.declared_member_call(fx, member, &[path])
                     .expect("an fs path member is declared at its runtime body")
             }
+            // `crypto.randomBytes(size)` the HIR names directly: codegen calls
+            // `js_crypto_random_bytes_buffer`, the body of the member's
+            // one-argument form, whose effects are declared at the runtime
+            // body its dispatch arm calls. The HIR variant is that member's
+            // call.
+            Expr::CryptoRandomBytes(size) => self
+                .declared_member_call(fx, "node:crypto.randomBytes", &[size])
+                .expect("crypto.randomBytes is declared at its runtime body"),
             Expr::MapClear(map) => {
                 let recv = self.expr(fx, map);
                 let name = self.m.atom("clear");
@@ -972,12 +990,13 @@ impl<'a> Gen<'a> {
             Expr::NumberCoerce(x) if self.guard_ranges => {
                 let r = self.m.reason("ToNumber of a Number() operand");
                 let v = self.expr(fx, x);
+                let ext = self.sync_region();
                 self.m.cons(
                     v,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let out = self.tmp("primop");
@@ -998,12 +1017,13 @@ impl<'a> Gen<'a> {
                 let s = self.expr(fx, s);
                 let it = self.iterate(s);
                 let r = self.m.reason("ToNumber of a spread Math operand");
+                let ext = self.sync_region();
                 self.m.cons(
                     it,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 self.prim_node(prim::NUM)
@@ -1027,12 +1047,13 @@ impl<'a> Gen<'a> {
             Expr::TemplateStringCoerce(x) => {
                 let v = self.expr(fx, x);
                 let r = self.m.reason("primitive builtin operand");
+                let ext = self.sync_region();
                 self.m.cons(
                     v,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let empty = self.str_literal("");
@@ -1054,6 +1075,62 @@ impl<'a> Gen<'a> {
                         num: nr,
                         other: empty,
                         right: true,
+                    },
+                );
+                out
+            }
+            // Rule STRING-CALL, ECMA-262 22.1.1.1 `String(value)`: a Symbol
+            // is its SymbolDescriptiveString (20.4.3.3.1, "Symbol(" + its
+            // description + ")"), every other value ToString(value) (7.1.17,
+            // hint string): the text of a template substitution of it
+            // (above; a Number its canonical numeric text, 6.1.6.1.20). So
+            // `o[String(n)]` names only the keys `o[n]` names.
+            // `PERRY_FACTS_STRING_CALL=0` (sabotage): any String.
+            Expr::StringCoerce(x) if string_call_exact() => {
+                let v = self.expr(fx, x);
+                let r = self.m.reason("primitive builtin operand");
+                let ext = self.sync_region();
+                self.m.cons(
+                    v,
+                    Cons::Implicit {
+                        reason: r,
+                        proto: Protocol::ToPrimitive,
+                        region: ext,
+                    },
+                );
+                let empty = self.str_literal("");
+                let out = self.tmp("string-call");
+                let (nl, nr) = (self.tmp("plus-num"), self.tmp("plus-num"));
+                self.m.cons(
+                    empty,
+                    Cons::Plus {
+                        str: out,
+                        num: nl,
+                        other: v,
+                        right: false,
+                    },
+                );
+                self.m.cons(
+                    v,
+                    Cons::Plus {
+                        str: out,
+                        num: nr,
+                        other: empty,
+                        right: true,
+                    },
+                );
+                // A Symbol (or a BigInt, whose text the pair already spells):
+                // a String that begins "Symbol(".
+                let sym = self.tmp("symbol-text");
+                let pa = self.m.prefix_atom("Symbol(");
+                let set = self.m.str_set(&[pa]);
+                self.m.add_s(sym, &[], prim::STR, set);
+                self.m.cons(
+                    v,
+                    Cons::Guard {
+                        test: guard::BOXED_OTHER,
+                        from: sym,
+                        dst: out,
                     },
                 );
                 out
@@ -1101,12 +1178,13 @@ impl<'a> Gen<'a> {
                 let on = self.expr(fx, o);
                 let kn = self.expr(fx, k);
                 for n in [on, kn] {
+                    let ext = self.sync_region();
                     self.m.cons(
                         n,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -1528,4 +1606,10 @@ impl<'a> Gen<'a> {
             | Expr::PutValueSet { .. } => self.expr_rest_reflection(fx, e),
         }
     }
+}
+
+/// Rule STRING-CALL on (`PERRY_FACTS_STRING_CALL=0` turns it off: sabotage).
+fn string_call_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_STRING_CALL").as_deref() != Ok("0"))
 }

@@ -5,7 +5,8 @@
 //! stored in a field and called as a method gives its receiver and
 //! arguments to no one; their `toString` still runs.
 //! With the interpreter linked (the driver's decision for a program with a
-//! `new Function`/`eval` source site) the call is dynamic code, as before.
+//! `new Function`/`eval` source site) the call makes a function of
+//! interpreted code from the arguments text (rule DYN-SRC).
 
 use super::*;
 
@@ -62,12 +63,20 @@ fn without_an_interpreter_the_function_constructor_runs_nothing() {
     assert!(y_proven(&pf), "{:?}\n{}", y_reads(&pf), pf.dump_text());
 }
 
-/// Sabotage: with the interpreter linked the call runs interpreted code,
-/// which receives `d`.
+/// Sabotage: with the interpreter linked the constructor makes a function
+/// of interpreted code; a call of that function gives it `d`, and an
+/// `eval(src)` runs interpreted code that reaches `d` itself. The
+/// constructor keeps only the text of its arguments (rule DYN-SRC,
+/// ECMA-262 20.2.1.1.1 CreateDynamicFunction): where no interpreted code
+/// runs (`new Function(src)` only makes a function), `holder.m(d)` alone
+/// gives `d` to no one.
 #[test]
 fn with_an_interpreter_linked_it_is_dynamic_code() {
+    let made_only = "const src = String(Math.random()); new Function(src);";
+    let pf = facts_with(&program(made_only, "d"), linked_cfg());
+    assert!(y_proven(&pf), "source text only: {:?}", y_reads(&pf));
     for body in [
-        "const src = String(Math.random()); new Function(src);",
+        "const src = String(Math.random()); new Function(src); holder.m(\"return 0\")(d);",
         "const src = String(Math.random()); eval(src);",
     ] {
         let pf = facts_with(&program(body, "d"), linked_cfg());
@@ -98,9 +107,15 @@ fn the_arguments_tostring_still_runs() {
 }
 
 /// Sabotage: six arguments may be the runtime's depd `wrapfunction` shape,
-/// which makes a function: that call stays dynamic code.
+/// which makes a function: a call of the function it made gives `d` to code.
+/// The arguments of the constructor call are source text only (the runtime
+/// converts each to a string first, `function_ctor_arg_strings`; rule
+/// DYN-SRC), so `d` among them reaches no one.
 #[test]
 fn six_arguments_stay_dynamic_code() {
     let pf = facts(&program("", "d, 1, 2, 3, 4, 5"));
+    assert!(y_proven(&pf), "source text only: {:?}", y_reads(&pf));
+    let made = r#"holder.m("fn", "log", "deprecate", "message", "site", "")(d);"#;
+    let pf = facts(&program(made, "1"));
     assert!(!y_proven(&pf), "{:?}", y_reads(&pf));
 }

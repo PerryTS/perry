@@ -76,3 +76,52 @@ fn copied_method_definition_survives_prototype_replacement() {
     };
     assert!(JSValue::from_bits(result.to_bits()).is_undefined());
 }
+
+#[test]
+fn authored_method_handle_enters_the_host_provider() {
+    const CID: u32 = 0x7e36;
+    let key = b"handler";
+    let info = super::tests::image_info();
+    extern "C" fn raw(_: f64) -> f64 {
+        0.0
+    }
+    extern "C" fn provider(_: u64, _: u64, _: *const u64, _: u32) -> object::HostObjectResult {
+        object::HostObjectResult {
+            status: 0,
+            reserved: 0,
+            bits: 42.0f64.to_bits(),
+        }
+    }
+    crate::gc::initialize_runtime_fixture();
+    assert!(object::perry_host_function_invocation_install_v1(Some(
+        provider
+    )));
+    unsafe {
+        object::js_register_class_name(CID, b"AuthoredHolder".as_ptr(), 14);
+        object::js_register_class_method_with_entry(
+            CID.into(),
+            key.as_ptr(),
+            key.len() as i64,
+            raw as *const () as usize as i64,
+            0,
+            0,
+            0,
+            info as *const _ as usize as i64,
+        );
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _proto = scope.root_nanbox_f64(object::class_decl_prototype_value(CID));
+    let instance = object::js_object_alloc(CID, 0);
+    let handle = scope.root_nanbox_f64(object::native_module::js_class_method_snapshot_bind(
+        crate::value::js_nanbox_pointer(instance as i64),
+        key.as_ptr(),
+        key.len(),
+    ));
+    assert!(object::host_global::call_enters_provider(
+        handle.get_nanbox_f64()
+    ));
+    assert_eq!(
+        object::host_global::call_function(handle.get_nanbox_f64(), 0.0, &[]),
+        42.0
+    );
+}

@@ -82,7 +82,12 @@ impl Gen {
     }
     pub(super) fn lease_dropped(self) {
         let g = self.get();
-        g.leases.set(g.leases.get().checked_sub(1).expect("unbalanced engine byte lease"));
+        g.leases.set(
+            g.leases
+                .get()
+                .checked_sub(1)
+                .expect("unbalanced engine byte lease"),
+        );
         if g.retired.get() {
             sweep_retired();
         }
@@ -409,7 +414,11 @@ pub(super) fn install_memory_observer(observer: &'static wasmi::NativeMemoryObse
         return false;
     }
     let generation = current();
-    let installed = unsafe { (*generation.0).store.perry_install_memory_observer(observer) };
+    let installed = unsafe {
+        (*generation.0)
+            .store
+            .perry_install_memory_observer(observer)
+    };
     if installed {
         MEMORY_OBSERVER.with(|slot| slot.set(Some(observer)));
     }
@@ -424,8 +433,9 @@ pub(super) fn ref_epoch() -> u64 {
         GENERATIONS.with(|generations| generations.borrow().iter().map(|g| Gen(g.get())).collect());
     let mut changed = EPOCH_GENERATIONS.with(|seen| *seen.borrow() != generations);
     for &generation in &generations {
-        let Some(epoch) = with_generation(generation, |runtime| runtime.store.as_context().perry_ref_epoch())
-        else {
+        let Some(epoch) = with_generation(generation, |runtime| {
+            runtime.store.as_context().perry_ref_epoch()
+        }) else {
             return 0;
         };
         if generation.get().seen_epoch.replace(epoch) != epoch {

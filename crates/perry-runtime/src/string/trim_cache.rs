@@ -68,9 +68,6 @@ pub(super) fn remember(source: *const StringHeader, result: *mut StringHeader, m
             store(ptr::null_mut(), ptr::null_mut(), 0);
             return;
         }
-        // A cached source must not be changed by a later in-place +=. The
-        // freshly copied result already has the shared refcount hint.
-        js_string_addref(source.cast_mut());
         debug_assert_eq!((*result).refcount, 0);
         store(source.cast_mut(), result, mode);
     }

@@ -18,3 +18,23 @@ pub enum StackMethodResult {
 }
 
 include!(concat!(env!("OUT_DIR"), "/stack_frame_methods.rs"));
+
+/// The value kind of an own property a core-error producer declares
+/// (perry-runtime error.rs `CoreError::with_own_string_array`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreErrorOwnValue {
+    /// A fresh Array whose elements are strings.
+    StringArray,
+}
+
+/// One declared own property of a core error: the producer call's literal
+/// key, its value kind and where the call is.
+#[derive(Clone, Copy, Debug)]
+pub struct CoreErrorOwn {
+    pub key: &'static str,
+    pub value: CoreErrorOwnValue,
+    pub source: &'static str,
+    pub line: u32,
+}
+
+include!(concat!(env!("OUT_DIR"), "/core_error_own.rs"));

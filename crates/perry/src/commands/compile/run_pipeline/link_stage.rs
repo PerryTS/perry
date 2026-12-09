@@ -206,13 +206,16 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &target,
         verbose,
         &wasm_host_lib_resolved,
+        args.native_worker_image,
     )?;
 
     // Keep the native object order unchanged; WASI appended this same seed
     // object before its early return above.
-    obj_cleanup_paths.push(seed_path.clone());
-    obj_paths.push(seed_path);
-    obj_fingerprints.push(None);
+    if let Some(seed_path) = seed_path {
+        obj_cleanup_paths.push(seed_path.clone());
+        obj_paths.push(seed_path);
+        obj_fingerprints.push(None);
+    }
 
     // Generate stubs for missing symbols from unresolved imports (npm packages etc.)
     symbol_stubs::generate(
@@ -349,6 +352,23 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     asset_manifest::write(&ctx, &embedded_assets, format)?;
 
     if args.no_link {
+        // A staticlib module entry references the embedded-assets anchor, so
+        // the object defining it is emitted beside the other program objects
+        // (the linked path emits it below).
+        if args.output_type == "staticlib" {
+            embedded_assets::link_object(
+                &args,
+                &bunfs_text_modules,
+                &ctx,
+                &embedded_assets,
+                format,
+                &mut obj_cleanup_paths,
+                &mut obj_fingerprints,
+                &mut obj_paths,
+                &object_output_dir,
+                &target,
+            )?;
+        }
         if perry_codegen::verify_facts::enabled() {
             perry_codegen::verify_facts::write_manifest(&exe_path)?;
         }

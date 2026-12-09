@@ -100,3 +100,28 @@ fn an_error_born_in_a_dead_closure_slot_does_not_inherit_its_shape() {
         );
     }
 }
+
+/// A `[[Set]]` of an Error's builtin own `message` changes only its value
+/// (ECMA-262 10.1.9.2 step 2.d.iv): it stays non-enumerable, as in Node,
+/// while a key the program creates (`e.code = ..`) is enumerable.
+#[test]
+fn a_set_of_an_error_message_keeps_it_non_enumerable() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    unsafe {
+        let msg = crate::string::js_string_from_bytes(b"boom".as_ptr(), 4);
+        let err = js_error_new_with_message(msg);
+        let addr = err as usize;
+        let kind = crate::object::exotic_expando::ExoticKind::Error;
+        let value = crate::value::js_nanbox_pointer(err as i64);
+        assert!(crate::object::exotic_expando::exotic_set_property(
+            addr, kind, "message", 2.0, value
+        ));
+        assert!(crate::object::exotic_expando::exotic_set_property(
+            addr, kind, "code", 3.0, value
+        ));
+        let keys = crate::object::exotic_expando::exotic_own_keys(kind, addr, true);
+        assert_eq!(keys, vec![String::from("code")]);
+        let attrs = crate::object::get_property_attrs(addr, "message").expect("message attributes");
+        assert!(attrs.writable() && !attrs.enumerable() && attrs.configurable());
+    }
+}

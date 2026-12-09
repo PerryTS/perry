@@ -8,19 +8,8 @@
 //! those entities.
 
 use crate::{
-    instance::InstanceEntity,
-    Engine,
-    Error,
-    Instance,
-    Linker,
-    Memory,
-    MemoryType,
-    Module,
-    Store,
-    Table,
-    TableType,
-    Val,
-    ValType,
+    instance::InstanceEntity, Engine, Error, Instance, Linker, Memory, MemoryType, Module, Store,
+    Table, TableType, Val, ValType,
 };
 
 fn try_instantiate_from_wat(wasm: &str) -> Result<(Store<()>, Instance), Error> {

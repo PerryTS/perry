@@ -228,7 +228,6 @@ unsafe fn build_shared_segment_keys(shape: SegmentRecordShape) {
         // The table this publishes into is scanned by
         // `scan_segment_record_keys_roots_mut`, registered in `gc/mod.rs`.
         SEGMENT_RECORD_KEYS.with(|c| (*c.get())[shape as usize] = keys);
-        crate::gc::runtime_write_barrier_root_raw_ptr(keys);
     });
 }
 
@@ -364,7 +363,7 @@ pub(crate) fn build_segments(granularity: &str, value: f64) -> f64 {
         install_function(
             segments,
             "containing",
-            crate::fn_info!(segmenter_containing_thunk, 1; with_declared(1)),
+            crate::fn_info!(export crate::intl::segmenter::segmenter_containing_thunk, 1; with_declared(1)),
             1,
         )
     });
@@ -380,7 +379,7 @@ fn install_segments_iterator(segments: &crate::gc::RuntimeHandle<'_>) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let symbol = scope.root_raw_mut_ptr(symbol);
     let closure = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-        crate::fn_info!(segments_iterator_thunk, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::segmenter::segments_iterator_thunk, 0; with_declared(0)),
         0,
     ));
     if closure.with_mut_ptr(|closure: *mut ClosureHeader| closure.is_null()) {

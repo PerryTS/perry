@@ -126,19 +126,6 @@ macro_rules! two_operand_value_entry {
 }
 
 two_operand_value_entry!(
-    /// The `path.resolve` fold step over NaN-boxed operands — the issue's
-    /// headline repro, `path.resolve(base, computedShortString)`.
-    js_path_resolve_join_value => super::js_path_resolve_join,
-    *mut StringHeader,
-    KEEP_PATH_RESOLVE_JOIN_VALUE
-);
-two_operand_value_entry!(
-    /// `path.win32.resolve(a, b)` fold step over NaN-boxed operands.
-    js_path_win32_resolve_join_value => super::js_path_win32_resolve_join,
-    *mut StringHeader,
-    KEEP_PATH_WIN32_RESOLVE_JOIN_VALUE
-);
-two_operand_value_entry!(
     /// `path.basename(path, ext)` over NaN-boxed operands.
     js_path_basename_ext_value => super::js_path_basename_ext,
     *mut StringHeader,
@@ -239,21 +226,6 @@ mod tests {
         assert_eq!(
             join(sso_string("/r"), heap_string("segment-longer-than-sso")),
             "/r/segment-longer-than-sso"
-        );
-        assert_eq!(
-            read_native_path(js_path_resolve_join_value(
-                heap_string("/root"),
-                sso_string("s1")
-            )),
-            "/root/s1"
-        );
-        assert_eq!(
-            read_native_path(js_path_resolve_join_value(
-                sso_string("/a"),
-                sso_string("/b")
-            )),
-            "/b",
-            "an absolute later segment still resets the resolve"
         );
         assert_eq!(
             js_path_matches_glob_value(sso_string("a.ts"), heap_string("*.ts")),

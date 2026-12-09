@@ -140,7 +140,7 @@ fn install_generic_string_proto_methods(proto_obj: *mut ObjectHeader) {
                     crate::fn_info!(#[realm(String.prototype.split)] export crate::object::string_proto_thunks::string_proto_split_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN))
                 }
                 _ => {
-                    crate::fn_info!(#[realm(String.prototype.search)] export crate::object::string_proto_thunks::string_proto_search_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+                    crate::fn_info!(#[realm(String.prototype.search, births = [RegExp])] export crate::object::string_proto_thunks::string_proto_search_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
                 }
             };
             super::global_this::install_proto_method(proto_obj, name, fp, spec_length);
@@ -553,9 +553,17 @@ pub(crate) fn native_specs() -> Vec<(&'static str, &'static crate::closure::JsFu
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
     let mut specs = native_generic_specs();
-    macro_rules! add { ($name:literal,$body:ident,$arity:tt,$length:literal) => {
-        specs.push(($name, unsafe { &*crate::fn_info!($body, $arity; with_declared($arity), with_flags(FLAGS)) }, $length));
-    } }
+    macro_rules! add {
+        ($name:literal,$body:ident,$arity:tt,$length:literal) => {
+            specs.push((
+                $name,
+                unsafe {
+                    &*crate::fn_info!($body, $arity; with_declared($arity), with_flags(FLAGS))
+                },
+                $length,
+            ));
+        };
+    }
     add!("at", string_proto_at_thunk, 1, 1);
     add!("charAt", string_proto_char_at_thunk, 1, 1);
     add!("charCodeAt", string_proto_char_code_at_thunk, 1, 1);

@@ -46,9 +46,7 @@ pub(crate) fn enabled() -> bool {
 
 /// The module's quiet-site facts, when they may be read.
 fn facts<'a>(ctx: &'a FnCtx<'_>) -> Option<&'a crate::codegen::ElisionFacts> {
-    (!ctx.wpfacts_off
-        && !crate::expr::typed_feedback_emission_enabled())
-    .then_some(&*ctx.wpfacts)
+    (!ctx.wpfacts_off && !crate::expr::typed_feedback_emission_enabled()).then_some(&*ctx.wpfacts)
 }
 
 /// The value of `e` is a primitive: converting it (ToPrimitive, ToNumber,

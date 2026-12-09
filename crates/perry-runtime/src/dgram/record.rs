@@ -133,8 +133,6 @@ pub(crate) fn write(socket: f64, slot: Slot, value: f64) {
 
 #[inline(never)]
 fn store(record: *mut ArrayHeader, slot: usize, value: f64) {
-    // The array store: string aliasing, layout note and write barrier.
-    crate::string::js_string_addref_if_heap_string(value);
     // SAFETY: record_of proved this runtime-owned array of the fixed span;
     // no safepoint between record_of and the header flag read.
     unsafe {
@@ -180,6 +178,7 @@ pub(crate) fn ensure(socket: f64) -> bool {
     obj.with_mut_ptr::<ObjectHeader, _>(|o| unsafe {
         // The allocation above may have moved the object: re-read its meta.
         let meta = crate::meta_read!(crate::meta_obj_from_type!(o, crate::gc::GC_TYPE_OBJECT));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
         (*meta).native_state = record_word;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

@@ -26,7 +26,10 @@ fn numeric_address_bits_are_not_precise_roots() {
         assert_eq!(slot.pointer_word(bits), None);
         mark_mutable_slot(slot, bits, &valid);
         assert_eq!(
-            unsafe { (*header_from_user_ptr(target as *const u8)).gc_flags & GC_FLAG_MARKED },
+            unsafe {
+                crate::gc::mark_state::flags(header_from_user_ptr(target as *const u8))
+                    & GC_FLAG_MARKED
+            },
             0
         );
         assert!(slot.pointer_word(ptr_bits(target)).is_some());
@@ -34,13 +37,17 @@ fn numeric_address_bits_are_not_precise_roots() {
     let mut visitor = RuntimeRootVisitor::for_mark(&valid);
     visitor.visit_nanbox_u64_slot(&mut (target as u64));
     assert_eq!(
-        unsafe { (*header_from_user_ptr(target as *const u8)).gc_flags & GC_FLAG_MARKED },
+        unsafe {
+            crate::gc::mark_state::flags(header_from_user_ptr(target as *const u8)) & GC_FLAG_MARKED
+        },
         0
     );
     let mut raw = target;
     visitor.visit_usize_slot(&mut raw);
     assert_ne!(
-        unsafe { (*header_from_user_ptr(target as *const u8)).gc_flags & GC_FLAG_MARKED },
+        unsafe {
+            crate::gc::mark_state::flags(header_from_user_ptr(target as *const u8)) & GC_FLAG_MARKED
+        },
         0
     );
     clear_marks();

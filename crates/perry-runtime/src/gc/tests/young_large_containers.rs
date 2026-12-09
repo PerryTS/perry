@@ -100,7 +100,7 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
         let header = header_from_user_ptr(p as *const u8);
         assert_ne!((*header).gc_flags & GC_FLAG_TENURED, 0);
         assert_eq!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "promotion clears its mark"
         );
@@ -113,7 +113,7 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
         if crate::arena::pointer_in_nursery(moved) {
             let slot = crate::array::array_elements_ptr(arr) as usize;
             assert!(
-                old_page_dirty_for(crate::arena::generation_page_for_addr(slot)),
+                old_page_has_recorded_slot(crate::arena::generation_page_for_addr(slot)),
                 "a promoted container must remember its still-young child"
             );
         }
@@ -241,7 +241,7 @@ fn full_collection_promotes_a_young_container_and_remembers_its_young_child() {
         if crate::arena::pointer_in_nursery(after) {
             let slot = crate::array::array_elements_ptr(arr) as usize + 3 * 8;
             assert!(
-                old_page_dirty_for(crate::arena::generation_page_for_addr(slot)),
+                old_page_has_recorded_slot(crate::arena::generation_page_for_addr(slot)),
                 "a sweep-promoted container must remember its still-young child"
             );
         }
@@ -263,17 +263,17 @@ fn weak_ref_to_a_dead_young_large_array_is_cleared_by_the_minor() {
         let mut collector =
             CopyingNurseryCollector::new::<{ cfg!(test) }>(CopyingPointerSet::new());
         assert_eq!(
-            collector.ptrs.classify(p).unwrap().kind,
+            collector.heap.ptrs.classify(p).unwrap().kind,
             CopyingPointerKind::YoungLarge
         );
         assert!(crate::weakref::weak_target_should_clear_copied(
             ptr_bits(p),
-            &collector.ptrs
+            &collector.heap.ptrs
         ));
         assert_eq!(collector.mark_addr::<{ cfg!(test) }>(p), Some(p));
         assert!(!crate::weakref::weak_target_should_clear_copied(
             ptr_bits(p),
-            &collector.ptrs
+            &collector.heap.ptrs
         ));
         collector.drain::<{ cfg!(test) }>();
         collector.clear_marks();

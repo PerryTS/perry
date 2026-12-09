@@ -14,8 +14,7 @@ fn site<'a>(pf: &'a ProgramFacts, key: &str) -> &'a crate::SiteFacts {
 fn classes(s: &crate::SiteFacts) -> Vec<String> {
     // Class receivers only: a builtin function value or primitive
     // stand-in on a read is the model's convention, not a merge.
-    let mut v: Vec<String> = s
-        .receivers
+    let mut v: Vec<String> = objects_of(&s.receivers)
         .iter()
         .filter(|r| r.contains(':'))
         .map(|r| r.rsplit(':').next().unwrap().to_string())
@@ -42,13 +41,34 @@ fn primitive_containers_are_per_site() {
     assert_eq!(classes(site(&pf, "b")), ["B"], "{}", pf.dump_text());
 }
 
+/// `[][k]` is the R-FAM family Array.prototype/38 (BOUND1 12-07): a field
+/// write through it reaches only those 38 members, so `"".slice.tag` is
+/// absent and `t.a` throws, as in node (TESTC1 hub_tokens).
 #[test]
-fn builtin_function_values_share_one_field_per_key() {
-    // A computed member is anonymous: its field write can reach any native.
+fn a_computed_array_member_write_does_not_reach_a_string_function() {
     let pf = facts(
         r#"
         class A { a = 1; }
         const f: any = [][process.argv[2] ?? "map"];
+        f.tag = new A();
+        const g: any = "".slice;
+        const t = g.tag;
+        console.log(t.a);
+        "#,
+    );
+    let s = site(&pf, "a");
+    assert!(classes(s).is_empty(), "{}", pf.dump_text());
+}
+
+/// A computed member is anonymous within its family: `""[k]` is the
+/// String.prototype family, which holds `slice`, so its field write reaches
+/// every native of that family, `"".slice` among them.
+#[test]
+fn builtin_function_values_share_one_field_per_key() {
+    let pf = facts(
+        r#"
+        class A { a = 1; }
+        const f: any = ""[process.argv[2] ?? "slice"];
         f.tag = new A();
         const g: any = "".slice;
         const t = g.tag;

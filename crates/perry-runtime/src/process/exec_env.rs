@@ -27,8 +27,8 @@ pub extern "C" fn js_process_load_env_file(path_value: f64) {
         },
     };
     for (key, value) in crate::util_parse_env::parse_env(&contents) {
-        if std::env::var_os(&key).is_none() {
-            unsafe { std::env::set_var(key, value) };
+        if crate::agent_state::env::std_var_os(&key).is_none() {
+            crate::agent_state::env::std_set_var(key, value);
         }
     }
 }
@@ -117,6 +117,13 @@ unsafe fn throw_load_env_file_open_error(err: &std::io::Error, target: &str) -> 
 // validation logic stays under the 2000-line file gate as the os.rs splits
 // progress.
 
+// `process.chdir` (dispatch ("process", "chdir")): a non-string argument
+// throws ERR_INVALID_ARG_TYPE, whose message inspects it (`describe_received`);
+// a string names the directory the host's working directory is set to (one
+// it cannot enter throws a fresh libuv-shaped Error, `os::chdir`; inside a
+// Worker the call throws ERR_WORKER_UNSUPPORTED_OPERATION). No `this` is
+// read, nothing is kept, nothing else is called; the result is undefined.
+crate::realm_decl! { "process.chdir", effects = { coerce(arg(0), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `process.chdir(value)` entry point that takes the full NaN-boxed
 /// value. Throws `TypeError [ERR_INVALID_ARG_TYPE]` for any non-string
 /// (matching Node), then re-dispatches to `js_process_chdir` with the
@@ -224,7 +231,7 @@ fn execve_parse_args(args: f64) -> Vec<String> {
 fn execve_parse_env(env: f64) -> Vec<(String, String)> {
     let env_value = JSValue::from_bits(env.to_bits());
     if env_value.is_undefined() {
-        return std::env::vars().collect();
+        return crate::agent_state::env::std_vars().collect();
     }
     let Some(obj) = module_object_ptr(env) else {
         execve_throw_invalid_arg_type("env", "of type object", env);

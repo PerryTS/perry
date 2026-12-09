@@ -34,19 +34,19 @@ fn large_leaf_has_dedicated_young_storage_and_no_payload_scan() {
         assert_eq!(crate::arena::moving_from_space_in_use_bytes(), moving);
         let mut collector =
             CopyingNurseryCollector::new::<{ cfg!(test) }>(CopyingPointerSet::new());
-        let classified = collector.ptrs.classify(p).unwrap();
+        let classified = collector.heap.ptrs.classify(p).unwrap();
         assert_eq!(classified.kind, CopyingPointerKind::YoungLarge);
         assert_eq!(collector.mark_addr::<{ cfg!(test) }>(p), Some(p));
         collector.drain::<{ cfg!(test) }>();
         assert!(collector.worklist.is_empty());
         assert_eq!(collector.stats.copied_bytes, 0);
         assert_eq!(
-            (*header_from_user_ptr(small as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(small as *const u8)) & GC_FLAG_MARKED,
             0,
             "a pointer-shaped word in leaf bytes is not an edge"
         );
         assert!(
-            collector.ptrs.classify(p + 8).is_none(),
+            collector.heap.ptrs.classify(p + 8).is_none(),
             "one object owns the entire extent"
         );
         collector.clear_marks();
@@ -104,7 +104,7 @@ fn old_edge_retains_large_leaf_by_identity_and_a_later_full_reclaims_it() {
         let header = header_from_user_ptr(p as *const u8);
         assert_ne!((*header).gc_flags & GC_FLAG_TENURED, 0);
         assert_eq!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "promotion must finish mark cleanup"
         );
@@ -146,7 +146,7 @@ fn nonmoving_minor_retires_dead_large_and_promotes_live_large_by_identity() {
         );
         assert!(crate::arena::is_large_storage(live));
         assert_eq!(
-            (*header_from_user_ptr(live as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(live as *const u8)) & GC_FLAG_MARKED,
             0
         );
     })
@@ -185,7 +185,7 @@ fn large_birth_after_sweep_snapshot_survives_only_that_cycle() {
             HeapGeneration::Nursery
         );
         assert_eq!(
-            (*header_from_user_ptr(late as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(late as *const u8)) & GC_FLAG_MARKED,
             0
         );
         let _ = collect_minor_trace(GcTriggerKind::Direct);
@@ -220,7 +220,10 @@ fn large_leaf_pressure_does_not_pretenure_the_special_json_output() {
 }
 
 #[test]
-fn old_legacy_large_backing_still_classifies_secondary_objects() {
+fn old_large_backing_holds_no_secondary_objects() {
+    // In-band marks sit at the base of each region: a header packed after an
+    // oversized object would start past the extent's first region and find
+    // its marks inside the large payload. The next birth takes another block.
     std::thread::spawn(|| {
         let _guard = CopyingNurseryTestGuard::new(0);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -230,12 +233,8 @@ fn old_legacy_large_backing_still_classifies_secondary_objects() {
         let next = crate::arena::arena_alloc_gc_old(56, 8, GC_TYPE_STRING) as usize;
         let a = crate::arena::classify_heap_storage_in_range(first).unwrap();
         let b = crate::arena::classify_heap_storage_in_range(next).unwrap();
-        assert!(a.3 && b.3);
-        assert_eq!(
-            a.1, b.1,
-            "fixture must exercise the packed legacy old extent"
-        );
-        assert_ne!(next - GC_HEADER_SIZE, b.1);
+        assert!(a.3, "the oversized object owns a large extent");
+        assert_ne!(a.1, b.1, "no object is packed into the large extent");
         assert_eq!(
             CopyingPointerSet::new().classify(next).unwrap().kind,
             CopyingPointerKind::Old

@@ -7,6 +7,7 @@ accessor	%Global%	crypto	crypto.<get>
 accessor	%Global%	localStorage	localStorage.<get>	localStorage.<set>
 accessor	%Global%	navigator	navigator.<get>
 accessor	%Global%	sessionStorage	sessionStorage.<get>	sessionStorage.<set>
+accessor	%IteratorPrototype%	constructor	%IteratorPrototype%.constructor.<get>	%IteratorPrototype%.constructor.<set>
 accessor	%ReadableStatePrototype%	autoDestroy	%ReadableStatePrototype%.autoDestroy.<get>	%ReadableStatePrototype%.autoDestroy.<set>
 accessor	%ReadableStatePrototype%	closeEmitted	%ReadableStatePrototype%.closeEmitted.<get>	%ReadableStatePrototype%.closeEmitted.<set>
 accessor	%ReadableStatePrototype%	closed	%ReadableStatePrototype%.closed.<get>	%ReadableStatePrototype%.closed.<set>
@@ -20,7 +21,7 @@ accessor	%ReadableStatePrototype%	errorEmitted	%ReadableStatePrototype%.errorEmi
 accessor	%ReadableStatePrototype%	errored	%ReadableStatePrototype%.errored.<get>	%ReadableStatePrototype%.errored.<set>
 accessor	%ReadableStatePrototype%	flowing	%ReadableStatePrototype%.flowing.<get>	%ReadableStatePrototype%.flowing.<set>
 accessor	%ReadableStatePrototype%	objectMode	%ReadableStatePrototype%.objectMode.<get>	%ReadableStatePrototype%.objectMode.<set>
-accessor	%ReadableStatePrototype%	pipesCount	%ReadableStatePrototype%.pipesCount.<get>	%ReadableStatePrototype%.pipesCount.<set>
+accessor	%ReadableStatePrototype%	pipesCount	%ReadableStatePrototype%.pipesCount.<get>
 accessor	%ReadableStatePrototype%	readableListening	%ReadableStatePrototype%.readableListening.<get>	%ReadableStatePrototype%.readableListening.<set>
 accessor	%ReadableStatePrototype%	readingMore	%ReadableStatePrototype%.readingMore.<get>	%ReadableStatePrototype%.readingMore.<set>
 accessor	%ReadableStatePrototype%	resumeScheduled	%ReadableStatePrototype%.resumeScheduled.<get>	%ReadableStatePrototype%.resumeScheduled.<set>
@@ -253,6 +254,8 @@ accessor	MessageEvent.prototype	source	MessageEvent.prototype.source.<get>
 accessor	MessagePort	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	MessagePort	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	MessagePort	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	MessagePort.prototype	onmessage	MessagePort.prototype.onmessage.<get>	MessagePort.prototype.onmessage.<set>
+accessor	MessagePort.prototype	onmessageerror	MessagePort.prototype.onmessageerror.<get>	MessagePort.prototype.onmessageerror.<set>
 accessor	Navigator	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Navigator	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	Navigator	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -550,6 +553,12 @@ accessor	TextEncoderStream	caller	Function.prototype.caller.<get>	Function.proto
 accessor	TransformStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	TransformStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	TransformStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	TransformStream.prototype	readable	TransformStream.prototype.readable.<get>
+accessor	TransformStream.prototype	writable	TransformStream.prototype.writable.<get>
+accessor	TransformStreamDefaultController	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	TransformStreamDefaultController	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	TransformStreamDefaultController	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	TransformStreamDefaultController.prototype	desiredSize	TransformStreamDefaultController.prototype.desiredSize.<get>
 accessor	TypeError	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	TypeError	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	TypeError	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -618,6 +627,17 @@ accessor	WebSocket.prototype	url	WebSocket.prototype.url.<get>
 accessor	WritableStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	WritableStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	WritableStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	WritableStream.prototype	locked	WritableStream.prototype.locked.<get>
+accessor	WritableStreamDefaultController	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	WritableStreamDefaultController	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	WritableStreamDefaultController	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	WritableStreamDefaultController.prototype	signal	WritableStreamDefaultController.prototype.signal.<get>
+accessor	WritableStreamDefaultWriter	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	WritableStreamDefaultWriter	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	WritableStreamDefaultWriter	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	WritableStreamDefaultWriter.prototype	closed	WritableStreamDefaultWriter.prototype.closed.<get>
+accessor	WritableStreamDefaultWriter.prototype	desiredSize	WritableStreamDefaultWriter.prototype.desiredSize.<get>
+accessor	WritableStreamDefaultWriter.prototype	ready	WritableStreamDefaultWriter.prototype.ready.<get>
 accessor	console	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	navigator	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	navigator	hardwareConcurrency	Navigator.prototype.hardwareConcurrency.<get>
@@ -1026,6 +1046,7 @@ global	%Global%	TextDecoderStream
 global	%Global%	TextEncoder
 global	%Global%	TextEncoderStream
 global	%Global%	TransformStream
+global	%Global%	TransformStreamDefaultController
 global	%Global%	TypeError
 global	%Global%	URIError
 global	%Global%	URL
@@ -1041,6 +1062,8 @@ global	%Global%	WeakSet
 global	%Global%	WebAssembly
 global	%Global%	WebSocket
 global	%Global%	WritableStream
+global	%Global%	WritableStreamDefaultController
+global	%Global%	WritableStreamDefaultWriter
 global	%Global%	atob
 global	%Global%	btoa
 global	%Global%	clearImmediate
@@ -1236,6 +1259,7 @@ native	%Global%	TextDecoderStream	TextDecoderStream
 native	%Global%	TextEncoder	TextEncoder
 native	%Global%	TextEncoderStream	TextEncoderStream
 native	%Global%	TransformStream	TransformStream
+native	%Global%	TransformStreamDefaultController	TransformStreamDefaultController
 native	%Global%	TypeError	TypeError
 native	%Global%	URIError	URIError
 native	%Global%	URL	URL
@@ -1250,6 +1274,8 @@ native	%Global%	WeakRef	WeakRef
 native	%Global%	WeakSet	WeakSet
 native	%Global%	WebSocket	WebSocket
 native	%Global%	WritableStream	WritableStream
+native	%Global%	WritableStreamDefaultController	WritableStreamDefaultController
+native	%Global%	WritableStreamDefaultWriter	WritableStreamDefaultWriter
 native	%Global%	__defineGetter__	Object.prototype.__defineGetter__
 native	%Global%	__defineSetter__	Object.prototype.__defineSetter__
 native	%Global%	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -1284,8 +1310,34 @@ native	%Global%	toLocaleString	Object.prototype.toLocaleString
 native	%Global%	toString	Object.prototype.toString
 native	%Global%	unescape	unescape
 native	%Global%	valueOf	Object.prototype.valueOf
+native	%IteratorPrototype%	@@dispose	%IteratorPrototype%["@@dispose"]
 native	%IteratorPrototype%	@@iterator	%IteratorPrototype%["@@iterator"]
+native	%IteratorPrototype%	drop	%IteratorPrototype%.drop
+native	%IteratorPrototype%	every	%IteratorPrototype%.every
+native	%IteratorPrototype%	filter	%IteratorPrototype%.filter
+native	%IteratorPrototype%	find	%IteratorPrototype%.find
+native	%IteratorPrototype%	flatMap	%IteratorPrototype%.flatMap
+native	%IteratorPrototype%	forEach	%IteratorPrototype%.forEach
+native	%IteratorPrototype%	includes	%IteratorPrototype%.includes
+native	%IteratorPrototype%	join	%IteratorPrototype%.join
+native	%IteratorPrototype%	map	%IteratorPrototype%.map
+native	%IteratorPrototype%	reduce	%IteratorPrototype%.reduce
+native	%IteratorPrototype%	some	%IteratorPrototype%.some
+native	%IteratorPrototype%	take	%IteratorPrototype%.take
+native	%IteratorPrototype%	toArray	%IteratorPrototype%.toArray
 native	%MapIteratorPrototype%	next	%MapIteratorPrototype%.next
+native	%NodeEventTarget.prototype%	addListener	%NodeEventTarget.prototype%.addListener
+native	%NodeEventTarget.prototype%	emit	%NodeEventTarget.prototype%.emit
+native	%NodeEventTarget.prototype%	eventNames	%NodeEventTarget.prototype%.eventNames
+native	%NodeEventTarget.prototype%	getMaxListeners	%NodeEventTarget.prototype%.getMaxListeners
+native	%NodeEventTarget.prototype%	listenerCount	%NodeEventTarget.prototype%.listenerCount
+native	%NodeEventTarget.prototype%	off	%NodeEventTarget.prototype%.off
+native	%NodeEventTarget.prototype%	on	%NodeEventTarget.prototype%.on
+native	%NodeEventTarget.prototype%	once	%NodeEventTarget.prototype%.once
+native	%NodeEventTarget.prototype%	removeAllListeners	%NodeEventTarget.prototype%.removeAllListeners
+native	%NodeEventTarget.prototype%	removeListener	%NodeEventTarget.prototype%.removeListener
+native	%NodeEventTarget.prototype%	setMaxListeners	%NodeEventTarget.prototype%.setMaxListeners
+native	%RegExpStringIteratorPrototype%	next	%RegExpStringIteratorPrototype%.next
 native	%SetIteratorPrototype%	next	%SetIteratorPrototype%.next
 native	%StringIteratorPrototype%	next	%StringIteratorPrototype%.next
 native	%TypedArray%	@@hasInstance	Function.prototype["@@hasInstance"]
@@ -3075,10 +3127,17 @@ native	Set.prototype	add	Set.prototype.add
 native	Set.prototype	clear	Set.prototype.clear
 native	Set.prototype	constructor	Set
 native	Set.prototype	delete	Set.prototype.delete
+native	Set.prototype	difference	Set.prototype.difference
 native	Set.prototype	entries	Set.prototype.entries
 native	Set.prototype	forEach	Set.prototype.forEach
 native	Set.prototype	has	Set.prototype.has
+native	Set.prototype	intersection	Set.prototype.intersection
+native	Set.prototype	isDisjointFrom	Set.prototype.isDisjointFrom
+native	Set.prototype	isSubsetOf	Set.prototype.isSubsetOf
+native	Set.prototype	isSupersetOf	Set.prototype.isSupersetOf
 native	Set.prototype	keys	Set.prototype.keys
+native	Set.prototype	symmetricDifference	Set.prototype.symmetricDifference
+native	Set.prototype	union	Set.prototype.union
 native	Set.prototype	values	Set.prototype.keys
 native	SharedArrayBuffer	@@hasInstance	Function.prototype["@@hasInstance"]
 native	SharedArrayBuffer	__defineGetter__	Object.prototype.__defineGetter__
@@ -3511,6 +3570,25 @@ native	TransformStream	toLocaleString	Object.prototype.toLocaleString
 native	TransformStream	toString	Function.prototype.toString
 native	TransformStream	valueOf	Object.prototype.valueOf
 native	TransformStream.prototype	constructor	TransformStream
+native	TransformStreamDefaultController	@@hasInstance	Function.prototype["@@hasInstance"]
+native	TransformStreamDefaultController	__defineGetter__	Object.prototype.__defineGetter__
+native	TransformStreamDefaultController	__defineSetter__	Object.prototype.__defineSetter__
+native	TransformStreamDefaultController	__lookupGetter__	Object.prototype.__lookupGetter__
+native	TransformStreamDefaultController	__lookupSetter__	Object.prototype.__lookupSetter__
+native	TransformStreamDefaultController	apply	Function.prototype.apply
+native	TransformStreamDefaultController	bind	Function.prototype.bind
+native	TransformStreamDefaultController	call	Function.prototype.call
+native	TransformStreamDefaultController	constructor	Function
+native	TransformStreamDefaultController	hasOwnProperty	Object.prototype.hasOwnProperty
+native	TransformStreamDefaultController	isPrototypeOf	Object.prototype.isPrototypeOf
+native	TransformStreamDefaultController	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	TransformStreamDefaultController	toLocaleString	Object.prototype.toLocaleString
+native	TransformStreamDefaultController	toString	Function.prototype.toString
+native	TransformStreamDefaultController	valueOf	Object.prototype.valueOf
+native	TransformStreamDefaultController.prototype	constructor	TransformStreamDefaultController
+native	TransformStreamDefaultController.prototype	enqueue	TransformStreamDefaultController.prototype.enqueue
+native	TransformStreamDefaultController.prototype	error	TransformStreamDefaultController.prototype.error
+native	TransformStreamDefaultController.prototype	terminate	TransformStreamDefaultController.prototype.terminate
 native	TypeError	@@hasInstance	Function.prototype["@@hasInstance"]
 native	TypeError	__defineGetter__	Object.prototype.__defineGetter__
 native	TypeError	__defineSetter__	Object.prototype.__defineSetter__
@@ -3837,7 +3915,47 @@ native	WritableStream	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	WritableStream	toLocaleString	Object.prototype.toLocaleString
 native	WritableStream	toString	Function.prototype.toString
 native	WritableStream	valueOf	Object.prototype.valueOf
+native	WritableStream.prototype	abort	WritableStream.prototype.abort
+native	WritableStream.prototype	close	WritableStream.prototype.close
 native	WritableStream.prototype	constructor	WritableStream
+native	WritableStream.prototype	getWriter	WritableStream.prototype.getWriter
+native	WritableStreamDefaultController	@@hasInstance	Function.prototype["@@hasInstance"]
+native	WritableStreamDefaultController	__defineGetter__	Object.prototype.__defineGetter__
+native	WritableStreamDefaultController	__defineSetter__	Object.prototype.__defineSetter__
+native	WritableStreamDefaultController	__lookupGetter__	Object.prototype.__lookupGetter__
+native	WritableStreamDefaultController	__lookupSetter__	Object.prototype.__lookupSetter__
+native	WritableStreamDefaultController	apply	Function.prototype.apply
+native	WritableStreamDefaultController	bind	Function.prototype.bind
+native	WritableStreamDefaultController	call	Function.prototype.call
+native	WritableStreamDefaultController	constructor	Function
+native	WritableStreamDefaultController	hasOwnProperty	Object.prototype.hasOwnProperty
+native	WritableStreamDefaultController	isPrototypeOf	Object.prototype.isPrototypeOf
+native	WritableStreamDefaultController	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	WritableStreamDefaultController	toLocaleString	Object.prototype.toLocaleString
+native	WritableStreamDefaultController	toString	Function.prototype.toString
+native	WritableStreamDefaultController	valueOf	Object.prototype.valueOf
+native	WritableStreamDefaultController.prototype	constructor	WritableStreamDefaultController
+native	WritableStreamDefaultController.prototype	error	WritableStreamDefaultController.prototype.error
+native	WritableStreamDefaultWriter	@@hasInstance	Function.prototype["@@hasInstance"]
+native	WritableStreamDefaultWriter	__defineGetter__	Object.prototype.__defineGetter__
+native	WritableStreamDefaultWriter	__defineSetter__	Object.prototype.__defineSetter__
+native	WritableStreamDefaultWriter	__lookupGetter__	Object.prototype.__lookupGetter__
+native	WritableStreamDefaultWriter	__lookupSetter__	Object.prototype.__lookupSetter__
+native	WritableStreamDefaultWriter	apply	Function.prototype.apply
+native	WritableStreamDefaultWriter	bind	Function.prototype.bind
+native	WritableStreamDefaultWriter	call	Function.prototype.call
+native	WritableStreamDefaultWriter	constructor	Function
+native	WritableStreamDefaultWriter	hasOwnProperty	Object.prototype.hasOwnProperty
+native	WritableStreamDefaultWriter	isPrototypeOf	Object.prototype.isPrototypeOf
+native	WritableStreamDefaultWriter	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	WritableStreamDefaultWriter	toLocaleString	Object.prototype.toLocaleString
+native	WritableStreamDefaultWriter	toString	Function.prototype.toString
+native	WritableStreamDefaultWriter	valueOf	Object.prototype.valueOf
+native	WritableStreamDefaultWriter.prototype	abort	WritableStreamDefaultWriter.prototype.abort
+native	WritableStreamDefaultWriter.prototype	close	WritableStreamDefaultWriter.prototype.close
+native	WritableStreamDefaultWriter.prototype	constructor	WritableStreamDefaultWriter
+native	WritableStreamDefaultWriter.prototype	releaseLock	WritableStreamDefaultWriter.prototype.releaseLock
+native	WritableStreamDefaultWriter.prototype	write	WritableStreamDefaultWriter.prototype.write
 native	console	Console	console.Console
 native	console	__defineGetter__	Object.prototype.__defineGetter__
 native	console	__defineSetter__	Object.prototype.__defineSetter__
@@ -5698,6 +5816,7 @@ native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
 native	node:net.Server.prototype	constructor	node:net.Server
+native	node:net.Server.prototype	listen	node:net.Server.prototype.listen
 native	node:net.Socket.prototype	constructor	node:net.Socket
 native	node:net.default	BlockList	node:net.BlockList
 native	node:net.default	Server	node:net.Server
@@ -6041,15 +6160,22 @@ native	node:process.allowedNodeEnvironmentFlags	add	Set.prototype.add
 native	node:process.allowedNodeEnvironmentFlags	clear	Set.prototype.clear
 native	node:process.allowedNodeEnvironmentFlags	constructor	Set
 native	node:process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
+native	node:process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
 native	node:process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
 native	node:process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
 native	node:process.allowedNodeEnvironmentFlags	has	Set.prototype.has
 native	node:process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
+native	node:process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjointFrom
 native	node:process.allowedNodeEnvironmentFlags	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:process.allowedNodeEnvironmentFlags	isSubsetOf	Set.prototype.isSubsetOf
+native	node:process.allowedNodeEnvironmentFlags	isSupersetOf	Set.prototype.isSupersetOf
 native	node:process.allowedNodeEnvironmentFlags	keys	Set.prototype.keys
 native	node:process.allowedNodeEnvironmentFlags	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:process.allowedNodeEnvironmentFlags	symmetricDifference	Set.prototype.symmetricDifference
 native	node:process.allowedNodeEnvironmentFlags	toLocaleString	Object.prototype.toLocaleString
 native	node:process.allowedNodeEnvironmentFlags	toString	Object.prototype.toString
+native	node:process.allowedNodeEnvironmentFlags	union	Set.prototype.union
 native	node:process.allowedNodeEnvironmentFlags	valueOf	Object.prototype.valueOf
 native	node:process.allowedNodeEnvironmentFlags	values	Set.prototype.keys
 native	node:process.config	__defineGetter__	Object.prototype.__defineGetter__
@@ -9894,15 +10020,22 @@ native	process.allowedNodeEnvironmentFlags	add	Set.prototype.add
 native	process.allowedNodeEnvironmentFlags	clear	Set.prototype.clear
 native	process.allowedNodeEnvironmentFlags	constructor	Set
 native	process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
+native	process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
 native	process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
 native	process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
 native	process.allowedNodeEnvironmentFlags	has	Set.prototype.has
 native	process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
+native	process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
+native	process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjointFrom
 native	process.allowedNodeEnvironmentFlags	isPrototypeOf	Object.prototype.isPrototypeOf
+native	process.allowedNodeEnvironmentFlags	isSubsetOf	Set.prototype.isSubsetOf
+native	process.allowedNodeEnvironmentFlags	isSupersetOf	Set.prototype.isSupersetOf
 native	process.allowedNodeEnvironmentFlags	keys	Set.prototype.keys
 native	process.allowedNodeEnvironmentFlags	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	process.allowedNodeEnvironmentFlags	symmetricDifference	Set.prototype.symmetricDifference
 native	process.allowedNodeEnvironmentFlags	toLocaleString	Object.prototype.toLocaleString
 native	process.allowedNodeEnvironmentFlags	toString	Object.prototype.toString
+native	process.allowedNodeEnvironmentFlags	union	Set.prototype.union
 native	process.allowedNodeEnvironmentFlags	valueOf	Object.prototype.valueOf
 native	process.allowedNodeEnvironmentFlags	values	Set.prototype.keys
 native	process.config	__defineGetter__	Object.prototype.__defineGetter__
@@ -10847,6 +10980,9 @@ ns	TextEncoderStream	prototype
 ns	TransformStream	length
 ns	TransformStream	name
 ns	TransformStream	prototype
+ns	TransformStreamDefaultController	length
+ns	TransformStreamDefaultController	name
+ns	TransformStreamDefaultController	prototype
 ns	TypeError	length
 ns	TypeError	name
 ns	TypeError	prototype
@@ -10919,6 +11055,12 @@ ns	WebSocket	prototype
 ns	WritableStream	length
 ns	WritableStream	name
 ns	WritableStream	prototype
+ns	WritableStreamDefaultController	length
+ns	WritableStreamDefaultController	name
+ns	WritableStreamDefaultController	prototype
+ns	WritableStreamDefaultWriter	length
+ns	WritableStreamDefaultWriter	name
+ns	WritableStreamDefaultWriter	prototype
 ns	console	Console
 ns	console	assert
 ns	console	clear

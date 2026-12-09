@@ -386,10 +386,12 @@ unsafe fn prepare_value_key(recv: f64, key: f64) -> f64 {
     }
     // A Proxy (its trap gets the key's string) or a key the element read did
     // not answer: the string path, as for `recv["1.5"](...)`.
-    let property_key = scope.root_nanbox_f64(crate::object::js_to_property_key(
-        key_h.get_nanbox_f64(),
-    ));
-    prepare(recv_h.get_nanbox_f64(), property_key.get_nanbox_f64().to_bits() as i64)
+    let property_key =
+        scope.root_nanbox_f64(crate::object::js_to_property_key(key_h.get_nanbox_f64()));
+    prepare(
+        recv_h.get_nanbox_f64(),
+        property_key.get_nanbox_f64().to_bits() as i64,
+    )
 }
 
 /// Is `key` the well-known `Symbol.iterator`?

@@ -16,8 +16,15 @@ unsafe extern "C" {
     fn js_node_http_response_state_set(owner: f64, state: f64);
     fn js_array_from_jsvalue(elements: *const u64, count: u32) -> *mut perry_ffi::ArrayHeader;
     fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64;
-    fn js_node_http_response_enter_shape_mode(response: f64);
     fn js_node_http_server_response_init(this: f64, req: f64);
+    fn js_node_http_response_set_status(response: f64, code: f64, message: f64);
+    fn js_node_http_response_store_header(response: f64, head: f64);
+    fn js_node_http_response_set_content_length(response: f64, n: f64);
+    fn js_node_http_response_mark_header_sent(response: f64);
+    fn js_node_http_response_mark_ended(response: f64);
+    fn js_node_http_response_mark_destroyed(response: f64, closed: bool);
+    fn js_node_http_response_clear_send_date(response: f64);
+    fn js_node_http_response_set_max_requests_per_socket(response: f64, n: f64);
 }
 fn value(handle: i64) -> f64 {
     f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
@@ -50,7 +57,6 @@ pub(crate) unsafe fn alloc(state: ResponseState, req: f64) -> i64 {
         if !payload::attach(owner.get(), &FAMILY, state, bytes) {
             return 0;
         }
-        js_node_http_response_enter_shape_mode(owner.get());
         (owner.get().to_bits() & PTR_MASK) as i64
     }
 }
@@ -67,7 +73,6 @@ pub(crate) unsafe fn attach_to(this: f64, state: ResponseState, req: f64) -> boo
             return false;
         }
         js_node_http_server_response_init(this.get(), req.get());
-        js_node_http_response_enter_shape_mode(this.get());
         true
     }
 }
@@ -276,13 +281,48 @@ pub(crate) fn closed_field(handle: i64, name: &'static [u8]) -> Option<f64> {
         None
     }
 }
-/// `value[name] = v` on a heap response; false for a numeric handle.
-pub(crate) fn set_field(handle: i64, name: &'static [u8], v: f64) -> bool {
+/// The program's own `res[name] = v` (a setter the program's store reached:
+/// its value is the program's, modelled by that store) on a heap response;
+/// false for a numeric handle. The runtime's own writes of the response's
+/// keys go through the typed writers below.
+pub(crate) fn program_set(handle: i64, name: &'static [u8], v: f64) -> bool {
     if !is_response(handle) {
         return false;
     }
     unsafe { perry_ffi::runtime_set(value(handle), name, v) };
     true
+}
+// The runtime's writes of the response layout's keys: perry-runtime's typed
+// writers (`js_node_http_response_*`), each value of its key's declared type.
+/// `this._contentLength = n` (node's `end`).
+pub(crate) fn set_content_length(handle: i64, n: f64) {
+    if is_response(handle) {
+        unsafe { js_node_http_response_set_content_length(value(handle), n) };
+    }
+}
+/// `this._headerSent = true` (node's first `_send`).
+pub(crate) fn mark_header_sent(handle: i64) {
+    if is_response(handle) {
+        unsafe { js_node_http_response_mark_header_sent(value(handle)) };
+    }
+}
+/// `this.destroyed = true` (node's `onServerResponseClose`).
+pub(crate) fn mark_destroyed(handle: i64) {
+    if is_response(handle) {
+        unsafe { js_node_http_response_mark_destroyed(value(handle), false) };
+    }
+}
+/// `this.sendDate = false` (node's `removeHeader('date')`).
+pub(crate) fn clear_send_date(handle: i64) {
+    if is_response(handle) {
+        unsafe { js_node_http_response_clear_send_date(value(handle)) };
+    }
+}
+/// `res._maxRequestsPerSocket = server.maxRequestsPerSocket`.
+pub(crate) fn set_max_requests_per_socket(handle: i64, n: f64) {
+    if is_response(handle) {
+        unsafe { js_node_http_response_set_max_requests_per_socket(value(handle), n) };
+    }
 }
 pub(crate) fn truthy(v: f64) -> bool {
     unsafe { js_is_truthy(v) != 0 }
@@ -290,9 +330,6 @@ pub(crate) fn truthy(v: f64) -> bool {
 
 fn string_value(text: &str) -> f64 {
     f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(text).as_raw()).bits())
-}
-fn bool_value(b: bool) -> f64 {
-    f64::from_bits(JsValue::from_bool(b).bits())
 }
 /// `res.on(event, cb)` / `res.once(...)` reached natively on a heap response:
 /// node's emitter method of the object itself.
@@ -314,8 +351,7 @@ pub(crate) fn emit_close(handle: i64) {
     if field(h(), b"_closed").is_some_and(truthy) {
         return;
     }
-    set_field(h(), b"destroyed", bool_value(true));
-    set_field(h(), b"_closed", bool_value(true));
+    unsafe { js_node_http_response_mark_destroyed(owner.get(), true) };
     emit(h(), "close");
 }
 /// `this.emit('finish')`.
@@ -420,8 +456,7 @@ pub(crate) fn write_head_fields(handle: i64, code: u16, reason: Option<String>) 
     };
     let message_value = roots.root_nanbox(string_value(&message));
     let h = (owner.get().to_bits() & PTR_MASK) as i64;
-    set_field(h, b"statusMessage", message_value.get());
-    set_field(h, b"statusCode", code as f64);
+    unsafe { js_node_http_response_set_status(owner.get(), code as f64, message_value.get()) };
     if let Some(s) = unsafe { state(h) } {
         s.status_code = code;
         s.status_message = Some(message);
@@ -435,15 +470,14 @@ pub(crate) fn set_header_text(handle: i64, head: &[u8]) {
     }
     let roots = TransientRootScope::enter();
     let text = roots.root_nanbox(string_value(&String::from_utf8_lossy(head)));
-    set_field(handle, b"_header", text.get());
+    unsafe { js_node_http_response_store_header(value(handle), text.get()) };
 }
 /// The fields node's `end` and first `_send` write.
 pub(crate) fn mark_ended(handle: i64) {
     if !is_response(handle) {
         return;
     }
-    set_field(handle, b"_headerSent", bool_value(true));
-    set_field(handle, b"finished", bool_value(true));
+    unsafe { js_node_http_response_mark_ended(value(handle)) };
 }
 /// node's `OutgoingMessage.destroy`: `destroyed`, then the socket's destroy
 /// (whose `close` the response relays, see [`relay_socket_close`]).
@@ -457,7 +491,7 @@ pub(crate) fn destroy(handle: i64) -> bool {
     if field(h(owner.get()), b"destroyed").is_some_and(truthy) {
         return true;
     }
-    set_field(h(owner.get()), b"destroyed", bool_value(true));
+    unsafe { js_node_http_response_mark_destroyed(owner.get(), false) };
     let socket = roots.root_nanbox(get(h(owner.get()), Key::Socket));
     if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
         unsafe { perry_ffi::runtime_call(socket.get(), b"destroy", &[]) };

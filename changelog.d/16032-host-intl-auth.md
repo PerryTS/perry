@@ -1,0 +1,1 @@
+- runtime(host): Intl functions authenticate as native intrinsics for a native host by exact info identity (constant list, no runtime registry).

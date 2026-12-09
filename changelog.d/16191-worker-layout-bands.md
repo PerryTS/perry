@@ -1,0 +1,1 @@
+- Native host libraries: --native-layout-worker-rows/--native-layout-worker-families reserve a worker row band in the application image and --native-layout-bands passes it (receipt) to --native-dynamic-layouts worker image compiles, so their static layout rows share the application's row space; default header unchanged.

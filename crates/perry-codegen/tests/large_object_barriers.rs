@@ -39,6 +39,7 @@ fn empty_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -130,7 +131,8 @@ fn module_with_large_pointer_array_literal(element_count: usize) -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "child".to_string(),
@@ -211,7 +213,8 @@ fn module_with_large_local_array_push(element_count: usize) -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "child".to_string(),
@@ -219,7 +222,8 @@ fn module_with_large_local_array_push(element_count: usize) -> Module {
                     mutable: false,
                     init: Some(Expr::Object(Vec::new())),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "arr".to_string(),

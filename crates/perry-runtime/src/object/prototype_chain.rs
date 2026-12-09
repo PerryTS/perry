@@ -127,7 +127,6 @@ impl PrototypeResolutionGuard {
                 return None;
             }
             let depth_before = stack.len();
-            crate::gc::runtime_write_barrier_root_nanbox(owner_bits);
             stack.push(mark, owner_bits);
             Some(Self {
                 depth_before,
@@ -566,6 +565,7 @@ fn object_set_static_prototype_link(
                 });
                 obj = moved;
                 let word = proto_handle.get_nanbox_u64();
+                crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
                 (*meta).prototype = word;
                 // GC_STORE_AUDIT(BARRIERED): meta-record prototype slot store —
                 // the record is an arena allocation, so the ordinary
@@ -605,6 +605,7 @@ fn object_set_static_prototype_link(
         let meta = crate::object::descriptor_state::owner_key_target(obj_ptr)
             .meta(crate::object::MetaReason::PrototypeHolder, true);
         if !meta.is_null() {
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
             // GC_STORE_AUDIT(BARRIERED): the bag owns this NaN-boxed prototype
             // edge; the exact metadata-slot barrier follows the store.
             (*meta).prototype = proto_bits;
@@ -753,6 +754,14 @@ pub(crate) fn prototype_chain_ends_in_null_before_object_prototype(obj_ptr: usiz
     chain_ends_in_explicit_null_before::<true>(obj_ptr)
 }
 
+/// Is `addr` the `%Object.prototype%` of the thread's realm or of its own
+/// creation realm (a host realm's prototype is born in that realm)?
+#[inline(always)]
+fn is_a_realm_object_prototype(addr: usize) -> bool {
+    addr == crate::array::object_prototype_addr_if_resolved()
+        || addr == realm_default_prototype_addr(addr)
+}
+
 /// Walk recorded/class links. The canonical intrinsic is itself born null;
 /// distinguish its edge only when a null edge is actually reached. An
 /// ordinary unrecorded miss needs no intrinsic lookup or bootstrap work.
@@ -768,8 +777,7 @@ fn chain_ends_in_explicit_null_before<const STOP_AT_OBJECT_PROTOTYPE: bool>(
             // A cell born with no prototype ends the chain unless a later
             // link recorded one (the born-null header bit is sticky).
             None if unsafe { cell_is_born_null_proto(current) } => {
-                return !STOP_AT_OBJECT_PROTOTYPE
-                    || current != crate::array::object_prototype_addr_if_resolved();
+                return !STOP_AT_OBJECT_PROTOTYPE || !is_a_realm_object_prototype(current);
             }
             // No per-instance record on this hop. The chain does not stop
             // here: it continues through the hop's CLASS, which is where a
@@ -785,8 +793,7 @@ fn chain_ends_in_explicit_null_before<const STOP_AT_OBJECT_PROTOTYPE: bool>(
                 current = next;
             }
             Some(TAG_NULL) => {
-                return !STOP_AT_OBJECT_PROTOTYPE
-                    || current != crate::array::object_prototype_addr_if_resolved();
+                return !STOP_AT_OBJECT_PROTOTYPE || !is_a_realm_object_prototype(current);
             }
             Some(bits) => {
                 let top16 = bits >> 48;
@@ -961,6 +968,24 @@ pub(crate) fn class_default_prototype_superseded(obj_ptr: usize) -> bool {
     !current.is_null() && current as usize != recorded.as_pointer::<u8>() as usize
 }
 
+/// `%Object.prototype%` of `owner`'s creation realm as an address (0: not
+/// resolved yet): the object a shape's `PROTO_ID_DEFAULT` names for `owner`.
+/// Off-host every object is born in the thread's realm, so that is the
+/// thread's cell. Under a host the realm is the allocation's own immutable
+/// metadata, recorded by the host at birth (an object without one is the
+/// thread realm's, as off-host).
+#[inline(always)]
+pub(crate) fn realm_default_prototype_addr(owner: usize) -> usize {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(addr) =
+        super::global_this::host_core_intrinsics::creation_realm_object_prototype(owner)
+    {
+        return addr;
+    }
+    let _ = owner;
+    crate::array::object_prototype_addr_if_resolved()
+}
+
 pub(crate) fn default_object_prototype_bits() -> Option<u64> {
     crate::object::object_prototype_intrinsic_bits()
 }
@@ -983,7 +1008,9 @@ pub(crate) unsafe fn default_object_prototype_for_owner(obj_ptr: usize) -> Optio
         return None;
     }
     #[cfg(feature = "native-host-objects")]
-    if let Some(bits) = super::global_this::host_core_intrinsics::default_prototype_for_owner(obj_ptr, 0) {
+    if let Some(bits) =
+        super::global_this::host_core_intrinsics::default_prototype_for_owner(obj_ptr, 0)
+    {
         return Some(bits);
     }
     let proto_bits = default_object_prototype_bits()?;

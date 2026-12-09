@@ -44,7 +44,7 @@ pub(super) fn define(
     cross_module: &CrossModuleCtx,
     key_globals: &[(String, usize)],
     prefix: &str,
-    output_type: &str,
+    permanent_image: bool,
 ) {
     let name = format!("{prefix}__ns_populate");
     let mut f = ctx.func.sibling(&name, VOID);
@@ -77,7 +77,7 @@ pub(super) fn define(
         &cross_module.namespace_entries,
         key_globals,
         prefix,
-        output_type,
+        permanent_image,
         false,
     );
     if !ctx.block().is_terminated() {

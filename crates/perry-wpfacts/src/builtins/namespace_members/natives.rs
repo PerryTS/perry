@@ -73,12 +73,38 @@ pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
             | BuiltinNs::ObjectProtoMethod
             | BuiltinNs::ObjectProtoOwn(_),
         ) => false,
+        // A constructor's own `prototype` (20.1.2.19 `Object.prototype` and
+        // the like: { [[Writable]]: false, [[Configurable]]: false }): no
+        // store replaces it, no delete removes it, and `tok_load` answers
+        // it with the realm's prototype object (`builtin_proto_value`).
+        TokKind::Builtin(ns) if n == "prototype" => {
+            matches!(members::ns_member(ns, n), Some(Some(Mem::Proto)))
+                && members::ns_own_member(ns, n)
+        }
         TokKind::Builtin(ns) => {
             !n.starts_with("@@")
                 && n != "prototype"
                 && n != "constructor"
                 && namespace_native(m, t, ns, n).is_some()
                 && !namespace_receiver_getter(m, t, n)
+        }
+        // BUFCALL: a realm function's own declared function property (the
+        // declaration `<identity>.<key>`: `Buffer.from`, `URL.canParse`),
+        // which `native_own_load` answers. Its shape also lists what its
+        // chain holds (`Uint8Array.fromBase64` under `Buffer`, `Function`
+        // under `constructor`): not own, and not present here. An own one
+        // ends the lookup (ECMA-262 10.1.8.1 OrdinaryGet): never
+        // `undefined`, never the chain's member of the same name
+        // (`%TypedArray%.from` under `Buffer.from`).
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+            !n.starts_with("@@")
+                && n != "prototype"
+                && n != "constructor"
+                && m.native_property(t, n)
+                    .and_then(|p| p.native)
+                    .is_some_and(|v| {
+                        v.strip_prefix(identity).and_then(|r| r.strip_prefix('.')) == Some(n)
+                    })
         }
         _ => false,
     }
@@ -167,6 +193,23 @@ pub(crate) fn host_native(m: &Model, h: BuiltinNs, a: Atom, call: bool) -> bool 
         _ => false,
     };
     described && !host_written(m, h, a)
+}
+
+/// HASOWN7 PURE-READ (B): key `a` of builtin namespace token `t` is an
+/// own data property the realm gives the object (9.3.2 CreateIntrinsics):
+/// a static function, or a constructor's `prototype`, which no write the
+/// solve sees reached ([`ns_native`]: no getter, no store of the key, no
+/// computed-key store, nothing through ⊤). Its [[Get]] (10.1.8.1) is that
+/// value: no code runs and nothing throws. Members found on the chain are
+/// not admitted.
+pub(crate) fn ns_pure_member(m: &Model, t: Tok, ns: BuiltinNs, a: Atom) -> bool {
+    let name = m.atoms[a as usize].as_str();
+    let data = match members::ns_member(ns, name) {
+        Some(Some(Mem::Fn)) => true,
+        Some(Some(Mem::Proto)) => name == "prototype",
+        _ => false,
+    };
+    data && members::ns_own_member(ns, name) && ns_native(m, t, ns, a, false)
 }
 
 /// BNSRECV: the site verdict's half of `loads::ns_load` on a builtin

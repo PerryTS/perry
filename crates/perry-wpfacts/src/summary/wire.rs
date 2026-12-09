@@ -6,7 +6,22 @@ impl Model {
     pub(crate) fn bind_summarized(&mut self, call: CallId, ft: Tok) {
         if !self.has_this_term(self.tok_fn(ft)) {
             self.bind_layout(call, ft, None, 0);
+        } else if self.fb_bind && !self.unit_mode && self.relays.contains_key(&call) {
+            self.fb_bind_run(call, ft);
         }
+    }
+
+    /// Rule FB-RECV-BIND (`Model::fb_bind`): a method call binds the run
+    /// of summarized `ft` once per (call, function): arguments and result
+    /// as any call's, its `this` term fed by `ft`'s lookup node (the
+    /// receivers every method lookup found `ft` on). In the fallback a run
+    /// is keyed by its call site, never by a receiver (`bind_layout`), so
+    /// the receivers are the run's inputs.
+    fn fb_bind_run(&mut self, call: CallId, ft: Tok) {
+        let src = self.fb_lookup_node(ft);
+        let saved = self.fb_run_this.replace(src);
+        self.bind_layout(call, ft, None, 0);
+        self.fb_run_this = saved;
     }
 
     /// Arguments and result of `call` into instance `inst`.
@@ -133,7 +148,9 @@ impl Model {
         if rest != NO_NODE {
             if shifted {
                 let tail = self.argument_projection(call, first, true);
-                for d in [rest_fa, merged].into_iter().flatten() { self.edge(tail, d); }
+                for d in [rest_fa, merged].into_iter().flatten() {
+                    self.edge(tail, d);
+                }
                 if let Some(front) = merged_front {
                     let a = self.argument_projection(call, first, false);
                     self.edge(a, front);
@@ -166,6 +183,7 @@ impl Model {
                 Cons::Load {
                     key: ek,
                     dst: elems,
+                    region: self.thrown,
                 },
             );
             if let Some(fa) = rest_fa {

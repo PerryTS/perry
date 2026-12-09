@@ -80,9 +80,9 @@ pub(in crate::derive) fn beside_prims(
     call: bool,
 ) -> Result<(Vec<String>, bool), String> {
     use crate::builtins::NativeFamily as F;
-    use crate::model::prim::{BOOL, NULL, NUM, STR, UNDEF};
-    if prim & !(STR | NUM | BOOL | NULL | UNDEF) != 0 {
-        return Err("a primitive of no String/Number/Boolean family".into());
+    use crate::model::prim::{BIGINT, BOOL, NULL, NUM, STR, UNDEF};
+    if prim & !(STR | NUM | BOOL | BIGINT | NULL | UNDEF) != 0 {
+        return Err("a primitive of no String/Number/Boolean/BigInt family".into());
     }
     let mut r = Vec::new();
     if prim & UNDEF != 0 {
@@ -95,6 +95,7 @@ pub(in crate::derive) fn beside_prims(
         (STR, F::Str, "primitive:string"),
         (NUM, F::Num, "primitive:number"),
         (BOOL, F::Bool, "primitive:boolean"),
+        (BIGINT, F::BigInt, "primitive:bigint"),
     ] {
         if prim & bit != 0 {
             if let Err(w) = family_absent_why(m, fam, key, a) {
@@ -107,7 +108,7 @@ pub(in crate::derive) fn beside_prims(
             });
         }
     }
-    let absent = !call && prim & (STR | NUM | BOOL) != 0;
+    let absent = !call && prim & (STR | NUM | BOOL | BIGINT) != 0;
     Ok((r, absent))
 }
 

@@ -139,6 +139,10 @@ fn build_parent(birth: Birth, pin: bool) -> *mut ObjectHeader {
 fn child_survives(birth: Birth, pin: bool, collection: Collection) -> bool {
     let _guard = pinned_guard();
     let parent = build_parent(birth, pin);
+    // The malloc-minor case below resets the remembered set on purpose (the
+    // pin is the subject), so it opts out of the post-collection verifier.
+    let _verify_off = (matches!(birth, Birth::Malloc) && matches!(collection, Collection::Minor))
+        .then(|| crate::gc::verify::PostCollectionVerifyOff::new());
     if matches!(birth, Birth::Malloc) && matches!(collection, Collection::Minor) {
         // Isolate the malloc parent's pin/shadow-root tracing in both positive
         // controls and sabotages. Its stores now correctly remember the child,
@@ -218,8 +222,10 @@ fn full_mark_marks_parent_and_child(parent: *mut ObjectHeader) -> bool {
     let valid_ptrs = build_valid_pointer_set();
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
-    let parent_marked = unsafe { (*header_of(parent as *mut u8)).gc_flags } & GC_FLAG_MARKED != 0;
-    let child_marked = unsafe { (*header_of(child as *mut u8)).gc_flags } & GC_FLAG_MARKED != 0;
+    let parent_marked =
+        unsafe { crate::gc::mark_state::flags(header_of(parent as *mut u8)) } & GC_FLAG_MARKED != 0;
+    let child_marked =
+        unsafe { crate::gc::mark_state::flags(header_of(child as *mut u8)) } & GC_FLAG_MARKED != 0;
     clear_marks();
     clear_mark_seeds();
     unsafe { crate::gc::unpin_object(header_of(parent as *mut u8)) };
@@ -393,6 +399,8 @@ fn aged_bridge_promise_reaction_survives_full_collections() {
 #[test]
 fn sabotage_pinned_counts_as_marked_frees_the_child() {
     let _sabotage = pinned_mark_sabotage::Guard::new(true, false);
+    // The sabotaged trace drops the child on purpose: its loss is the subject.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     for birth in [Birth::Young, Birth::BornTenured, Birth::Old, Birth::Malloc] {
         assert!(!full_mark_reaches_child(birth), "{birth:?}");
     }
@@ -405,6 +413,8 @@ fn sabotage_pinned_counts_as_marked_frees_the_child() {
 #[test]
 fn sabotage_no_pinned_roots_frees_the_child() {
     let _sabotage = pinned_mark_sabotage::Guard::new(false, true);
+    // The sabotaged trace drops the child on purpose: its loss is the subject.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     for birth in [Birth::Young, Birth::BornTenured, Birth::Old, Birth::Malloc] {
         assert!(!full_mark_reaches_child(birth), "{birth:?}");
     }

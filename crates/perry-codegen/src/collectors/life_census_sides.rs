@@ -126,10 +126,11 @@ pub(super) fn resolve(
 
 /// The fate of argument `i` over `bodies`.
 fn fate_over(m: &ModuleCensus, bodies: &[FuncId], i: usize) -> String {
-    if bodies.iter().any(|b| m.fates.of_fn(*b).is_none()) {
+    let keys: Vec<u64> = bodies.iter().map(|b| u64::from(*b)).collect();
+    if keys.iter().any(|b| m.fates.of_fn(*b).is_none()) {
         return "Kept(no-body)".to_string();
     }
-    fate_why(m.fates.call_arg(bodies, i))
+    fate_why(m.fates.call_arg(&keys, i))
 }
 
 /// Column 9 of argument `i` of `callee(...)`.
@@ -161,7 +162,7 @@ pub(super) fn construct_side(m: &ModuleCensus, class: &str, i: usize) -> String 
     if !m.classes.contains_key(class) {
         return "new:Kept(no-body)".to_string();
     }
-    let f = m.fates.construction_arg(class, i);
+    let f = m.fates.construction_arg(0, class, i);
     if f.fate == Fate::KeptByReceiver {
         "new:kept-by-new-object".to_string()
     } else {

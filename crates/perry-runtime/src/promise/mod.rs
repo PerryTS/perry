@@ -33,6 +33,8 @@ pub(crate) mod host_calls;
 mod host_jobs;
 #[cfg(feature = "native-host-rejections")]
 mod host_rejections;
+#[cfg(all(test, feature = "native-host-rejections"))]
+mod host_rejections_creation_tests;
 #[cfg(test)]
 mod iter_result_number_tests;
 pub mod microtasks;
@@ -924,6 +926,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
         // an explicitly captured EMPTY context without allocating a holder.
         (*promise)._shape_word_pad[0] = 1;
         if !snapshot.is_empty() {
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*promise).callback_context) as *const u64);
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
             crate::gc::runtime_write_barrier_resolved_slot(
                 promise as usize,

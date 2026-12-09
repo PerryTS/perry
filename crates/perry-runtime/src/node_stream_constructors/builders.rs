@@ -47,22 +47,18 @@ pub(crate) fn init_readable_in_place(
     how: StreamInit,
     provided: Option<super::birth_memo::Input>,
 ) {
-    init_readable(this, opts, how, provided, None)
+    init_readable(this, opts, how, provided, true)
 }
 
-/// `Readable.call(this, { highWaterMark: hwm })` from a native constructor
-/// (IncomingMessage's) on a receiver born on its layout under its sealed,
-/// unwritten chain: node's options object holds only `hwm`, so the state is
-/// born from the number (validated as node's `getHighWaterMark` does), with
-/// no options object and no birth memo; the layout is the birth's proof.
-/// The chain's own `_read`/`_destroy` are the hooks, as for any subclass.
-pub(crate) fn init_readable_native(this: f64, hwm: f64) {
+/// IncomingMessage calls Readable without options. Its sealed chain supplies
+/// the subclass hooks and its allocation already carries the HTTP layout.
+pub(crate) fn init_readable_native(this: f64) {
     init_readable(
         this,
         f64::from_bits(TAG_UNDEFINED),
         StreamInit::Subclass,
         None,
-        Some(hwm),
+        false,
     )
 }
 
@@ -71,9 +67,8 @@ fn init_readable(
     opts: f64,
     how: StreamInit,
     provided: Option<super::birth_memo::Input>,
-    native_hwm: Option<f64>,
+    memo: bool,
 ) {
-    let memo = native_hwm.is_none();
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let opts = scope.root_nanbox_f64(opts);
@@ -100,15 +95,9 @@ fn init_readable(
     }
     install_stream_state_layout(t.get_nanbox_f64());
     init_lifecycle_state(&this, &opts);
-    init_readable_state_with(&this, &opts, false, native_hwm);
-    if let Some(read) = read_callback_from_options(&opts) {
-        let read = scope.root_nanbox_f64(read);
-        stream_birth_field!(
-            t.get_nanbox_f64(),
-            crate::runtime_state_key!(b"_read"),
-            read.get_nanbox_f64()
-        );
-        set_hidden_value(t.get_nanbox_f64(), hidden_read_key(), read.get_nanbox_f64());
+    init_readable_state(&this, &opts, false);
+    if let Some(read) = read_callback_from_options(&scope, &opts) {
+        read.install(t);
     } else if how == StreamInit::Subclass {
         if let Some(read) = subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_read")) {
             let read = scope.root_nanbox_f64(read);
@@ -184,29 +173,58 @@ pub extern "C" fn js_node_stream_readable_subclass_init(this: f64, opts: f64) ->
 /// has no `_read`/`highWaterMark`/etc.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_subclass_init(this: f64, options: f64) -> f64 {
-    let raw = raw_ptr_from_value(this);
-    if raw == 0 {
-        return this;
-    }
-    if !matches!(
-        unsafe { gc_type_for_ptr(raw) },
-        Some(crate::gc_object_type_pat!())
-    ) {
-        return this;
-    }
-    // node's `EventEmitter.init`: own `_events`/`_eventsCount`/`_maxListeners`
-    // only. The methods are inherited from the shared `EventEmitter.prototype`
-    // (a subclass override on its own prototype shadows them there, and
-    // `super.m()` finds the base through the chain), so nothing is installed
-    // per instance (#10508).
+    super::event_emitter_new::call_emitter_init(this, options);
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// The receiver and options of the public EventEmitter.init function.
+crate::realm_decl! { "node:events.init", effects = {
+    get_once(field(this, _events));
+    choose({
+        when(local(0), undefined, { yield(prim(true)); });
+        when(local(0), defined, {
+            get_once(field(this, _events));
+            get_once(field(proto(this), _events));
+            strict_equal(local(1), local(2));
+            yield(local(3));
+        });
+    });
+    when(local(1), true, {
+        stores(fresh(null) -> field(this, _events));
+        stores(integer(0) -> field(this, _eventsCount));
+        stores(prim(false) -> field(this, symbol(NP_SYMBOL_SHAPE_MODE)));
+    });
+    when(local(1), false, { stores(prim(true) -> field(this, symbol(NP_SYMBOL_SHAPE_MODE))); });
+    get_once(field(this, _maxListeners));
+    when(local(2), falsy, { stores(prim(undefined) -> field(this, _maxListeners)); });
+    bind(arg(0));
+    choose({
+        when(local(3), nullish, { yield(prim(undefined)); });
+        when(local(3), non_nullish, { yield(field(local(3), captureRejections)); });
+    });
+    when(local(4), falsy, {
+        get_once(field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE)));
+        stores(local(5) -> field(this, symbol(NP_SYMBOL_K_CAPTURE)));
+    });
+    when(local(4), truthy, {
+        get_once(field(local(3), captureRejections));
+        choose({
+            when(local(5), true, { yield(field(local(3), captureRejections)); });
+            when(local(5), false, { yield(field(local(3), captureRejections)); });
+        });
+        when(local(6), truthy, { stores(prim(true) -> field(this, symbol(NP_SYMBOL_K_CAPTURE))); });
+        when(local(6), falsy, { stores(prim(false) -> field(this, symbol(NP_SYMBOL_K_CAPTURE))); });
+    });
+    returns(prim(undefined))
+} }
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn event_emitter_init(this: f64, options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let options = scope.root_nanbox_f64(options);
-    let birth = super::birth_memo::begin_emitter(this.get_nanbox_f64(), options.get_nanbox_f64());
-    init_event_emitter_state_with_presence(this.get_nanbox_f64(), birth);
+    init_event_emitter_state(this.get_nanbox_f64());
     init_event_emitter_capture(this.get_nanbox_f64(), options.get_nanbox_f64());
-    super::birth_memo::finish_emitter(this.get_nanbox_f64(), birth);
-    this.get_nanbox_f64()
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 /// #10798: install the legacy `node:stream` `Stream` base surface onto
@@ -486,14 +504,8 @@ pub(crate) fn init_duplex_in_place(
             f64::from_bits(TAG_TRUE),
         )
     };
-    if let Some(read) = read_callback_from_options(&opts) {
-        let read = scope.root_nanbox_f64(read);
-        stream_birth_field!(
-            t.get_nanbox_f64(),
-            crate::runtime_state_key!(b"_read"),
-            read.get_nanbox_f64()
-        );
-        set_hidden_value(t.get_nanbox_f64(), hidden_read_key(), read.get_nanbox_f64());
+    if let Some(read) = read_callback_from_options(&scope, &opts) {
+        read.install(t);
     } else if how == StreamInit::Subclass {
         if let Some(read) = subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_read")) {
             let read = scope.root_nanbox_f64(read);
@@ -696,6 +708,12 @@ fn init_transform_kind(
     let t = &this;
     let o = &opts;
     init_duplex_in_place(t.get_nanbox_f64(), o.get_nanbox_f64(), how, birth);
+    {
+        use crate::object::runtime_layouts::TRANSFORM;
+        use crate::object::slot_value::{LayoutKey, Null, SlotValue};
+        let initial: <TRANSFORM::NP_SYMBOL_TRANSFORM_CALLBACK as LayoutKey>::Value = Null;
+        set_transform_callback(t.get_nanbox_f64(), initial.bits());
+    }
     if crate::node_stream::native_hooks::hooks_of(t.get_nanbox_f64()).is_some() {
         crate::node_stream::native_hooks::init_runner_slots(t.get_nanbox_f64());
     }

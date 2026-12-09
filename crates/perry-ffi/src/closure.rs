@@ -352,4 +352,7 @@ macro_rules! realm_decl {
     (info $info:item realm { $($facts:tt)* }) => {
         $info
     };
+    // A declaration with nothing to emit (an effects-only block above a
+    // body): read by the realm-table build only.
+    ($($facts:tt)*) => {};
 }

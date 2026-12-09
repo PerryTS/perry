@@ -75,15 +75,34 @@ fn wbound_holds_inside_one_fill_and_replay() {
                 max_work: Some(bound),
                 ..Default::default()
             };
-            let act = crate::model::Act { inert: true, ..Default::default() };
+            let act = crate::model::Act {
+                inert: true,
+                ..Default::default()
+            };
             let (mut graph, _, _) = crate::generate(
-                &sorted, &cfg, None, None, Some(act), crate::Hold::Midway, false,
+                &sorted,
+                &cfg,
+                None,
+                None,
+                Some(act),
+                crate::Hold::Midway,
+                false,
                 std::time::Instant::now(),
             );
+            let gen_work = graph.m.work.get();
             graph.m.solve();
             let charged = graph.m.work.get();
-            assert!(graph.m.aborted && graph.m.work_exceeded(), "v={v} b={bound}");
-            assert!(charged <= bound + 100, "v={v} b={bound}: charged {charged}");
+            assert!(
+                graph.m.aborted && graph.m.work_exceeded(),
+                "v={v} b={bound}"
+            );
+            // BOUND1 R-WORK: building the graph is charged too (node
+            // births, edge probes) before the solve's first check; past
+            // what the build charged, the solve stops within one step.
+            assert!(
+                charged <= bound.max(gen_work) + 100,
+                "v={v} b={bound}: charged {charged}, the build {gen_work}"
+            );
             let pf = run(&src, Some(bound));
             assert!(pf.stats.widened && !pf.stats.aborted && pf.body_reach.complete);
         }

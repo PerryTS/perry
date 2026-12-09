@@ -67,22 +67,97 @@ impl Model {
         let n = self.node_named("arr-len", || format!("arr-len({t})"));
         self.nodes[n as usize].ruled = true;
         self.arr_len.insert(t, n);
+        // A literal's or `new Array(k)`'s birth length, or the interval a
+        // copy is born with (rule COPY-LEN, `arr_copy_len`).
         let birth = match self.toks[t as usize] {
-            TokKind::Obj(tm, _) if !self.foreign.contains_key(&tm) && !self.is_escaped(t) => {
-                self.arr_birth_len.get(&tm).copied()
-            }
+            TokKind::Obj(tm, _) if !self.foreign.contains_key(&tm) && !self.is_escaped(t) => self
+                .arr_birth_len
+                .get(&tm)
+                .map(|&k| Iv::int(k, k))
+                .or_else(|| self.arr_copy_birth.get(&t).copied()),
             _ => None,
         };
         // Rule TA-LEN: a typed array's construction length while it holds.
         let birth = birth.or_else(|| {
             let k = self.ta_fixed_len(t)?;
             self.ta_len_watch.push(t);
-            Some(k)
+            Some(Iv::int(k, k))
         });
-        let iv = birth.map_or(Iv::TOP, |k| Iv::int(k, k));
+        let iv = birth.unwrap_or(Iv::TOP);
         self.nodes[n as usize].range = iv;
         self.add_prim(n, prim::NUM);
         n
+    }
+
+    /// Rule COPY-LEN: Array `out` is born at a builtin call as a copy of
+    /// Array `src`'s indices: `slice()` without arguments (ECMA-262
+    /// 23.1.3.28: `count` = `len`, ArraySpeciesCreate(O, count), at last
+    /// `Set(A, "length", count)`), and a species result that keeps the
+    /// receiver's indices (`map`, 23.1.3.21: ArraySpeciesCreate(O, len),
+    /// the manifest's `species(this, indices, ..)`). Its length at birth is
+    /// `src`'s length when the call runs, which lies in `src`'s interval
+    /// `[lo, hi]` (Invariant L: `src` never drops below `lo` while the
+    /// interval is not ⊤). The first source sets the birth interval
+    /// (`arr_copy_birth`, read by `arr_len`); an edge from `src`'s length
+    /// node follows its growth and its ⊤. Another source of the same token
+    /// (another receiver of the call) whose interval is ⊤ or reaches below
+    /// the copy's `lo` makes the copy's length ⊤: its `lo` never drops.
+    /// After the birth the copy's own events move its length as any
+    /// Array's. Negative control `copylen`: the copy is born one longer.
+    pub(crate) fn arr_copy_len(&mut self, out: Tok, src: Tok) {
+        if out == TOP || !self.is_arr(out) {
+            return;
+        }
+        let sn = (src != TOP && self.is_arr(src)).then(|| self.arr_len(src));
+        let mut siv = sn.map_or(Iv::TOP, |n| self.nodes[n as usize].range);
+        if self.copy_len_sabotage && !siv.is_top() {
+            siv = Iv::int(siv.lo + 1, siv.hi.saturating_add(1));
+        }
+        if !self.arr_len.contains_key(&out) {
+            self.arr_copy_birth.insert(out, siv);
+        } else if !self.arr_copy_birth.contains_key(&out) {
+            // A length made before the copy birth was registered: ⊤ or a
+            // birth length of its own, kept.
+            return;
+        }
+        let n = self.arr_len(out);
+        let len = self.nodes[n as usize].range;
+        if siv.is_top() || (!len.is_top() && siv.lo < len.lo) {
+            self.arr_len_grow(n, Iv::TOP);
+            return;
+        }
+        // The source's later growth reaches the copy through a rule on the
+        // source's length node: an edge into a length node carries no
+        // interval (it is `ruled`), so an edge would freeze the copy at the
+        // source's interval of this moment.
+        if let (Some(sn), false) = (sn, self.copy_len_sabotage) {
+            let seen = self.nodes[sn as usize]
+                .cons
+                .iter()
+                .any(|c| matches!(c, Cons::CopyLen { out: x } if *x == out));
+            if !seen {
+                self.cons(sn, Cons::CopyLen { out });
+            } else {
+                self.arr_copy_len_check(sn, out);
+            }
+        }
+    }
+
+    /// `Cons::CopyLen` on a source length node `sn`: copy `out`'s length
+    /// covers the source's interval. A source that may be shorter than the
+    /// copy's lowest length makes it ⊤ (the copy's floor no longer holds).
+    pub(crate) fn arr_copy_len_check(&mut self, sn: NodeId, out: Tok) {
+        let siv = self.nodes[sn as usize].range;
+        if siv.is_empty() {
+            return;
+        }
+        let n = self.arr_len(out);
+        let len = self.nodes[n as usize].range;
+        if siv.is_top() || (!len.is_top() && !len.is_empty() && siv.lo < len.lo) {
+            self.arr_len_grow(n, Iv::TOP);
+        } else {
+            self.arr_len_grow(n, siv);
+        }
     }
 
     /// Something may change Array `t`'s length or move its elements
@@ -358,7 +433,8 @@ impl Model {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return false;
         };
-        if !self.arr_birth_len.contains_key(&tm) || self.foreign.contains_key(&tm) {
+        let born = self.arr_birth_len.contains_key(&tm) || self.arr_copy_birth.contains_key(&t);
+        if !born || self.foreign.contains_key(&tm) {
             return false;
         }
         let n = self.arr_len(t);
@@ -427,7 +503,7 @@ impl Model {
             return None;
         }
         let vb = self
-            .atom_index
+            .internal_atoms
             .get(VIEWED_BUFFER)
             .and_then(|a| self.fields.get(&(t, *a)));
         if let Some(&f) = vb {
