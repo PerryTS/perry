@@ -111,9 +111,7 @@ pub(crate) use shapes_birth_width::{
 #[cfg(test)]
 pub(crate) use shapes_slot_list::shape_descriptor_keys_slot;
 pub(crate) use shapes_slot_list::{
-    object_shape_hole_count, publish_object_shape_delete_transition, publish_object_shape_holes,
-    rekey_stable_tombstone_shape_after_squeeze, retire_owned_shape_history,
-    shape_index_migrate_after_delete, shape_index_shift_in_place,
+    publish_object_shape_delete_transition, rekey_stable_tombstone_shape_after_squeeze,
     try_update_stable_tombstone_shape, try_update_stable_tombstone_shape_cached, SlotIndex,
 };
 pub(crate) use shapes_store::ConstFnSlotInfo;
@@ -6399,6 +6397,7 @@ pub(crate) fn shape_keys_grown(old_keys: usize, new_keys: *const ArrayHeader) {
 /// compacted/retired (delete path). Descriptors are weak and exact-fact gated,
 /// but are not eagerly removed: another live sibling may still name one. The
 /// post-trace dead-key fan-out retires them when the array is actually dead.
+#[cfg(test)]
 pub(crate) fn shape_drop(keys: *const ArrayHeader) {
     let keys = keys as usize;
     let mut inner = crate::state::state().shapes.inner.borrow_mut();
@@ -6452,7 +6451,7 @@ pub(crate) fn prune_uncarried_shape_descriptors_after_full_trace() {
 /// The shape records whose identity names its prototype through a word
 /// (`shapes_prototype::proto_id_carries_word`): the records the dead-prototype
 /// retirement governs (the realm-drop fixture's O1 rows).
-#[cfg(test)]
+#[cfg(all(test, feature = "native-host-objects"))]
 pub(crate) fn shape_records_with_identity_word() -> usize {
     let mut count = 0;
     crate::state::state()

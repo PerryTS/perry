@@ -1658,7 +1658,7 @@ pub(crate) unsafe fn own_lookup(ptr: usize, key_bits: u64, hash: u64) -> Result<
 }
 
 /// The store [`own_lookup`] reads, for the exotic own arm
-/// (`layout_probe::bag_own`) and the exotic read (`layout_probe::exotic_get`),
+/// (`layout_probe::bag_record_own`) and the exotic read (`layout_probe::exotic_get`),
 /// which read it as they read an array's named bag.
 ///
 /// # Safety

@@ -11,7 +11,7 @@ pub(super) use unborn::Past;
 #[path = "class_store_tests.rs"]
 mod class_store_tests;
 
-/// The own-key store [`bag_own`]'s one tail reads, once the
+/// The own-key store [`super::bag_record_own`]'s one tail reads, once the
 /// receiver kind named it: an array's named bag, or a function's store as
 /// `closure::props::own_store_in` hands it over (also to [`exotic_get`]).
 /// Only this module opens it.
@@ -28,7 +28,7 @@ impl OwnStore {
 }
 
 /// The own key `key_bits` (hash `hash`) of function `closure`, read from its
-/// bag by the ordinary own arm ([`bag_own`]), the arm an exotic receiver's
+/// bag by the ordinary own arm ([`super::bag_record_own`]), the arm an exotic receiver's
 /// read takes first. A bag record whose probe word is not derived yet is
 /// derived here, as [`probe_word`] does for any ordinary read.
 ///

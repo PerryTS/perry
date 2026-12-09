@@ -1387,7 +1387,7 @@ unsafe fn bag_first_get_bagged<const ABSENT: bool>(
     }
 }
 
-/// [`array_named_get`] after [`bag_own`] proved the key absent from the
+/// [`array_named_get`] after [`bag_record_own`] proved the key absent from the
 /// receiver's bag (or found no bag): the exotic own keys, then the chain.
 #[cold]
 #[inline(never)]
@@ -1409,30 +1409,8 @@ unsafe fn array_named_get_past_bag<const ABSENT: bool>(
 /// key of its bag.
 const LENGTH_HASH: u64 = crate::object::runtime_layouts::atom_hash(b"length");
 
-/// The own key `key_bits` (hash `hash`) of an exotic receiver whose named
-/// own properties live in an ordinary bag object (a function's `props`, an
-/// array's `named`), read by the ordinary own arm on that bag: `Ok(value)`
-/// for a hit (a hole when the entry is no plain data slot, which the site
-/// treats as a decline, as for any receiver), `Err(true)` when the bag's
-/// record proves the key absent or there is no bag, `Err(false)` when the
-/// bag cannot answer here (no ordinary or derived record, an owned table, a
-/// forwarded cell, another receiver kind, an array's `length`).
-#[inline(always)]
-pub(super) unsafe fn bag_own(
-    dir: *const u8,
-    obj: *const ObjectHeader,
-    key_bits: u64,
-    hash: u64,
-) -> Result<f64, bool> {
-    let bag = bag_of_exotic(obj, hash).map_err(|()| false)?;
-    if bag.is_null() {
-        return Err(true);
-    }
-    bag_record_own(dir, bag, key_bits, hash)
-}
-
 /// The bag of exotic receiver `obj` for a read of a key with hash `hash`
-/// ([`bag_own`]): `Ok(bag)`, null when it has none; `Err(())` when no bag
+/// ([`bag_record_own`] reads it): `Ok(bag)`, null when it has none; `Err(())` when no bag
 /// can answer (a forwarded cell, another receiver kind, an array's
 /// `length`).
 #[inline(always)]
@@ -1453,7 +1431,8 @@ unsafe fn bag_of_exotic(obj: *const ObjectHeader, hash: u64) -> Result<*const Ob
     }
 }
 
-/// [`bag_own`] on bag `bag` (not null): its record's own arm.
+/// The own key `key_bits` (hash `hash`) on bag `bag` (not null), read by
+/// its record's own arm.
 #[inline(always)]
 unsafe fn bag_record_own(
     dir: *const u8,

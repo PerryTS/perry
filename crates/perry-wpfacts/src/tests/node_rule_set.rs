@@ -31,7 +31,10 @@ fn node_rule_set_keeps_attach_order_and_members() {
         assert_eq!(rules.find(&Cons::HandRaise { region: r }), None);
     }
     // A set-aside rule is detached and restored in place; the set is unchanged.
-    let at = order.iter().position(|c| *c == Cons::HandRaise { region: 3 }).unwrap();
+    let at = order
+        .iter()
+        .position(|c| *c == Cons::HandRaise { region: 3 })
+        .unwrap();
     rules[at] = Cons::Detached;
     rules[at] = Cons::HandRaise { region: 3 };
     assert_eq!(rules.iter().copied().collect::<Vec<_>>(), order);
