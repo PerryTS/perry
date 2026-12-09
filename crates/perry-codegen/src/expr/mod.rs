@@ -484,6 +484,8 @@ pub(crate) struct FnCtx<'a> {
     pub rest_counter: Vec<(u32, u32, u32)>,
     pub program_has_worker: bool,
     pub program_has_tla: bool,
+    /// See `CompileOptions::program_may_register_loader_hooks`.
+    pub program_may_register_loader_hooks: bool,
     pub program_has_thread_agents: bool,
     /// Function being built (blocks, params, registers).
     pub func: &'a mut LlFunction,

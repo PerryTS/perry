@@ -73,6 +73,7 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) program_has_thread_agents: bool,
     pub(super) program_has_worker: bool,
     pub(super) program_is_synchronous: bool,
+    pub(super) program_may_register_loader_hooks: bool,
     pub(super) target: &'a Option<String>,
     pub(super) thread_literal_module_prefixes: &'a Vec<String>,
     pub(super) verify_native_regions: bool,

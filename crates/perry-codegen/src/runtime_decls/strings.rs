@@ -1851,6 +1851,10 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE],
     );
+    // R3: the no-match arm of a literal `import()` resolved to a compiled
+    // module, in a program that cannot register loader hooks: rejects with
+    // `ERR_MODULE_NOT_FOUND`, names no builtin.
+    module.declare_function("js_module_dynamic_import_not_found", DOUBLE, &[DOUBLE]);
     // #13488: a resolved `import()` site validates its options first; `0`
     // or the rejected promise the call evaluates to.
     module.declare_function("js_module_dynamic_import_check_options", I64, &[DOUBLE]);

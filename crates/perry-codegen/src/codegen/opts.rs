@@ -521,6 +521,11 @@ pub struct CompileOptions {
     pub module_deferred_readiness: Vec<String>,
     /// Selects async module evaluation only for a program containing TLA.
     pub program_has_tla: bool,
+    /// The program may register module loader hooks (`module.register` /
+    /// `module.registerHooks`): it can reach `node:module`. When false, a
+    /// dynamic `import()` of a string literal that resolved to a compiled
+    /// module has no run-time builtin fallback in its no-match arm.
+    pub program_may_register_loader_hooks: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
 
@@ -1444,6 +1449,11 @@ pub(crate) struct CrossModuleCtx<'a> {
     pub module_deferred_readiness: Vec<String>,
     /// Selects async module evaluation only for a program containing TLA.
     pub program_has_tla: bool,
+    /// The program may register module loader hooks (`module.register` /
+    /// `module.registerHooks`): it can reach `node:module`. When false, a
+    /// dynamic `import()` of a string literal that resolved to a compiled
+    /// module has no run-time builtin fallback in its no-match arm.
+    pub program_may_register_loader_hooks: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
     /// Issue #842: true iff this module is the target of at least one
