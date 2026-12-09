@@ -34,16 +34,16 @@ struct BudgetedGcCycle {
     rebaseline: BudgetedGcRebaseline,
     /// Next automatic slice. Caller-requested budgets do not advance it.
     automatic_work_units: usize,
-    /// R-PACE-OLD: the band's reading (`old_reclaim_reading`) when a full
-    /// opened, right after its opening minor, i.e. at its snapshot. Old growth
-    /// since then is what the full's hard limit measures. 0 for a minor.
+    /// R-ARM-OWNS (TRIGFULL1 v2): the reading `R` (`mature_reading`) when a
+    /// full opened, right after its opening minor, i.e. at its snapshot. 0 for
+    /// a minor.
     opened_old_bytes: usize,
-    /// R-PACE-OLD's pacer (all 0 for a minor): the old size at which the
-    /// synchronous full would have run (baseline + band), the pacer's goal;
-    /// the hard limit, one band past the open (the band's own headroom, the
-    /// valve's slack); the reading the pacer last charged growth from; the
-    /// work units this cycle has run in bounded steps; and the paced work not
-    /// yet run because one step's share is capped at the slice ceiling.
+    /// The pacer (all 0 for a minor): the goal `R_open + H`, `H` the headroom
+    /// of the arm that owes this full (where that arm's synchronous full would
+    /// have run); the hard limit, equal to the goal (R-LIMIT-AT-GOAL); the
+    /// reading the pacer last charged growth from; the work units this cycle
+    /// has run in bounded steps; and the paced work not yet run because one
+    /// step's share is capped at the slice ceiling.
     goal_old_bytes: usize,
     limit_old_bytes: usize,
     paced_old_bytes: usize,
@@ -51,15 +51,49 @@ struct BudgetedGcCycle {
     owed_units: usize,
     /// A step of this cycle ran unbounded (a drain): its work count is short.
     drained: bool,
+    /// A promoted-cohort full (#10182): the cohort, its bound and the reading
+    /// before it, read out at completion (`finish_promoted_cohort_full`).
+    cohort: Option<(usize, usize, usize)>,
+}
+
+/// R-ARM-OWNS (TRIGFULL1 v2): the arm that owes an old full and its headroom
+/// `H = T_a - r_a` (bytes of growth left to the threshold at which the arm's
+/// synchronous full runs; 0 when it opens at its threshold). The arm supplies
+/// only `H`: the full's goal and limit are `R_open + H`.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::gc) struct FullOwed {
+    pub(in crate::gc) arm: &'static str,
+    pub(in crate::gc) headroom: usize,
+}
+
+impl FullOwed {
+    /// The growth band's arm: `T = baseline + band(baseline)`, `r` the band's
+    /// reading (old reclaimable + external old-reclaim bytes).
+    pub(in crate::gc) fn band(arm: &'static str) -> Self {
+        let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+        let threshold =
+            baseline.saturating_add(super::old_reclaim::gc_old_reclaim_growth_band_bytes(baseline));
+        Self { arm, headroom: threshold.saturating_sub(old_reclaim_reading()) }
+    }
+
+    /// Whoever owes the old reclaim now: a byte-pacing arm past its threshold
+    /// (asked as at a boundary when `burst_boundary`), else the band.
+    pub(in crate::gc) fn now(burst_boundary: bool) -> Self {
+        match super::allocation_pacing::owing_arm(burst_boundary) {
+            Some((arm, headroom)) => Self { arm, headroom },
+            None => Self::band("band"),
+        }
+    }
 }
 
 impl BudgetedGcCycle {
-    /// R-PACE-OLD (D2): the share of an old-reclaim full's remaining work that
-    /// the old growth since the last step owes: remaining x growth / headroom
-    /// left to the goal, so the full completes by the goal at a steady
-    /// promotion rate (Go's and G1's pacer shape). Past the goal the whole
-    /// remainder is owed. A share above the slice ceiling stays owed for the
-    /// next step; a step never runs longer than the ceiling for it.
+    /// R-ARM-OWNS one pacer (TRIGFULL1 v2): the share of an old full's
+    /// remaining work that the growth of `R` since the last step owes:
+    /// `U_rem x dR / max(goal - R_paced, dR)`, so the full completes by the
+    /// goal at a steady growth rate (Go's and G1's pacer shape). Past the goal
+    /// the whole remainder is owed. An estimate short of the real work is paid
+    /// by the limit drain, not by every step. A share above the slice ceiling
+    /// stays owed for the next step; a step never runs longer than the ceiling.
     fn paced_share(&mut self) -> usize {
         if self.opened_old_bytes == 0 {
             return 0;
@@ -68,7 +102,7 @@ impl BudgetedGcCycle {
         if budgeted_test::PACE_PROPORTIONAL_SABOTAGED.with(Cell::get) {
             return 0;
         }
-        let reading = old_reclaim_reading();
+        let reading = mature_reading();
         if reading < self.paced_old_bytes {
             self.paced_old_bytes = reading;
         }
@@ -76,15 +110,9 @@ impl BudgetedGcCycle {
         if growth > 0 {
             let bytes_per_unit = FULL_BYTES_PER_WORK_UNIT.with(Cell::get).max(1);
             let estimate = self.opened_old_bytes / bytes_per_unit;
-            let remaining = estimate
-                .saturating_sub(self.work_done)
-                .max(GC_AUTOMATIC_WORK_UNITS_CEILING);
-            let headroom = self.goal_old_bytes.saturating_sub(self.paced_old_bytes);
-            let share = if headroom <= growth {
-                remaining
-            } else {
-                ((remaining as u128 * growth as u128) / headroom as u128) as usize
-            };
+            let remaining = estimate.saturating_sub(self.work_done);
+            let headroom = self.goal_old_bytes.saturating_sub(self.paced_old_bytes).max(growth);
+            let share = ((remaining as u128 * growth as u128) / headroom as u128) as usize;
             self.owed_units = self.owed_units.saturating_add(share);
             self.paced_old_bytes = reading;
         }
@@ -171,6 +199,11 @@ pub(in crate::gc) fn gc_budgeted_full_holds_young_out() -> bool {
         })
 }
 
+/// R-ARM-OWNS (TRIGFULL1 v2): the one reading `R` of an open old full.
+fn mature_reading() -> usize {
+    super::super::allocation_pacing::mature_resident_bytes()
+}
+
 /// The old-reclaim band's reading: reclaimable old-gen bytes plus external
 /// side-buffer bytes (#6010).
 fn old_reclaim_reading() -> usize {
@@ -224,17 +257,18 @@ fn pacer_reading() -> Option<(usize, usize, usize, usize, usize)> {
     GC_BUDGETED_CYCLE.with(|slot| {
         slot.try_borrow().ok().and_then(|slot| {
             slot.as_ref().map(|c| {
-                (c.work_done, c.owed_units, old_reclaim_reading(), c.goal_old_bytes, c.limit_old_bytes)
+                (c.work_done, c.owed_units, mature_reading(), c.goal_old_bytes, c.limit_old_bytes)
             })
         })
     })
 }
 
-/// R-PACE-OLD (D1): an open old-reclaim full whose old growth since its open
-/// passed one band (the band's own headroom: where the alloc-point valve
-/// would have run the synchronous full) is finished now as the reported drain
-/// `by=limit`, the synchronous full it replaced, never worse. Asked after each
-/// in-cycle minor and before each allocation assist. Returns whether it drained.
+/// R-LIMIT-AT-GOAL (TRIGFULL1 v2): an open old full whose reading `R` passed
+/// its limit (= its goal, where the arm that owes it would have run the
+/// synchronous full) is finished now as the reported drain `by=limit`: that
+/// synchronous full, less the work already done. Asked after each in-cycle
+/// minor and at each allocation assist, which is also where the alloc-point
+/// valve asks while a full is open. Returns whether it drained.
 pub(in crate::gc) fn drain_open_full_past_limit() -> bool {
     let limit = GC_BUDGETED_CYCLE.with(|slot| {
         slot.try_borrow().ok().and_then(|slot| {
@@ -250,7 +284,7 @@ pub(in crate::gc) fn drain_open_full_past_limit() -> bool {
     if budgeted_test::LIMIT_SABOTAGED.with(Cell::get) {
         return false;
     }
-    if old_reclaim_reading() <= limit {
+    if mature_reading() <= limit {
         return false;
     }
     #[cfg(test)]
@@ -265,6 +299,22 @@ pub(in crate::gc) fn test_open_full_pacer() -> Option<(usize, usize)> {
     GC_BUDGETED_CYCLE.with(|slot| {
         slot.borrow().as_ref().map(|cycle| (cycle.work_done, cycle.owed_units))
     })
+}
+
+/// Fixture view of the open full's goal: `(R_open, goal, limit)`.
+#[cfg(test)]
+pub(in crate::gc) fn test_open_full_goal() -> Option<(usize, usize, usize)> {
+    GC_BUDGETED_CYCLE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|cycle| (cycle.opened_old_bytes, cycle.goal_old_bytes, cycle.limit_old_bytes))
+    })
+}
+
+/// Fixture: the reading `R` an open old full is paced by.
+#[cfg(test)]
+pub(in crate::gc) fn test_mature_reading() -> usize {
+    mature_reading()
 }
 
 /// Fixture: one allocation assist of `units`.
@@ -297,6 +347,17 @@ pub(in crate::gc) mod budgeted_test {
             const { std::cell::Cell::new(false) };
         /// Sabotage: the pacer owes nothing (one flat slice per step).
         pub(in crate::gc) static PACE_PROPORTIONAL_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: every full takes its goal from the growth band
+        /// (`baseline + band`), whatever arm owes it (v1).
+        pub(in crate::gc) static GOAL_FROM_BAND_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the safepoint runs its synchronous old-reclaim full again.
+        pub(in crate::gc) static TRIG_OPEN_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the assist's arena-debt drain applies to an open old
+        /// full again (two limits).
+        pub(in crate::gc) static ONE_LIMIT_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
         /// Sabotage: no hard limit.
         pub(in crate::gc) static LIMIT_SABOTAGED: std::cell::Cell<bool> =
@@ -350,7 +411,40 @@ fn gc_start_budgeted_full_cycle(
     trigger_kind: GcTriggerKind,
     rebaseline: BudgetedGcRebaseline,
     progress_kind: GcProgressKind,
+    owed: FullOwed,
 ) -> BudgetedGcCycle {
+    gc_start_budgeted_full_cycle_with(
+        trigger_kind,
+        rebaseline,
+        progress_kind,
+        owed,
+        OpeningMinor::Run {
+            copying: super::super::CopyingFastPath::Allowed,
+            moves: super::super::FallbackMoves::LowPause,
+        },
+    )
+    .0
+}
+
+/// Whether a budgeted full runs its own opening minor.
+#[derive(Clone, Copy)]
+enum OpeningMinor {
+    Run {
+        copying: super::super::CopyingFastPath,
+        moves: super::super::FallbackMoves,
+    },
+    /// The minor that just ran at this point is the opening minor.
+    AlreadyRan,
+}
+
+/// [`gc_start_budgeted_full_cycle`], with the opening minor's outcome.
+fn gc_start_budgeted_full_cycle_with(
+    trigger_kind: GcTriggerKind,
+    rebaseline: BudgetedGcRebaseline,
+    progress_kind: GcProgressKind,
+    owed: FullOwed,
+    opening: OpeningMinor,
+) -> (BudgetedGcCycle, Option<GcCollectOutcome>) {
     // #9231: budgeted cycles construct GcCycleState directly instead of
     // entering through gc_collect_{minor,full}_with_trigger, so the lazy
     // stack-map index must be built here while allocation is still legal.
@@ -367,14 +461,15 @@ fn gc_start_budgeted_full_cycle(
     // instructions and a longer pause, agent 11). It is a pause of this
     // low-pause cycle: a fallback (non-copying) minor takes the low-pause
     // veto and moves nothing (no old-page defrag, no heap rewrite).
-    if super::super::gen_gc_enabled() {
+    let mut minor_outcome = None;
+    if let (true, OpeningMinor::Run { copying, moves }) = (super::super::gen_gc_enabled(), opening) {
         let minor_started = std::time::Instant::now();
-        let _ = super::super::gc_collect_minor_with_trigger_inner(
+        minor_outcome = Some(super::super::gc_collect_minor_with_trigger_inner(
             GcTriggerSnapshot::capture(trigger_kind),
             super::super::FullEscalation::Refused,
-            super::super::CopyingFastPath::Allowed,
-            super::super::FallbackMoves::LowPause,
-        );
+            copying,
+            moves,
+        ));
         super::instruments::note_start_minor_duration(
             minor_started
                 .elapsed()
@@ -383,25 +478,40 @@ fn gc_start_budgeted_full_cycle(
         );
     }
     super::diagnostic_hooks::before_collection();
-    let opened_old_bytes = old_reclaim_reading();
-    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
-    let band = super::old_reclaim::gc_old_reclaim_growth_band_bytes(baseline);
+    // R-ARM-OWNS (TRIGFULL1 v2): one reading for the cycle; the arm that owes
+    // the full supplies only its headroom H. goal = R_open + H, limit = goal.
+    let opened_old_bytes = mature_reading().max(1);
+    let mut goal = opened_old_bytes.saturating_add(owed.headroom);
+    #[cfg(test)]
+    if budgeted_test::GOAL_FROM_BAND_SABOTAGED.with(Cell::get) {
+        let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+        goal = baseline
+            .saturating_add(super::old_reclaim::gc_old_reclaim_growth_band_bytes(baseline));
+    }
+    if super::super::telemetry::gc_log_enabled() {
+        eprintln!(
+            "[gc-log] kind=open arm={} trigger={trigger_kind:?} reading={opened_old_bytes} H={} goal={goal}",
+            owed.arm, owed.headroom
+        );
+    }
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(trigger_kind));
     state.set_progress_kind(progress_kind);
-    BudgetedGcCycle {
+    let cycle = BudgetedGcCycle {
         collection_kind: state.collection_kind(),
         state,
         trigger_kind,
         rebaseline,
         automatic_work_units: GC_MUTATOR_ASSIST_WORK_UNITS,
         opened_old_bytes,
-        goal_old_bytes: baseline.saturating_add(band),
-        limit_old_bytes: opened_old_bytes.saturating_add(band).max(1),
+        goal_old_bytes: goal,
+        limit_old_bytes: goal,
         paced_old_bytes: opened_old_bytes,
         work_done: 0,
         owed_units: 0,
         drained: false,
-    }
+        cohort: None,
+    };
+    (cycle, minor_outcome)
 }
 
 fn gc_start_budgeted_minor_fallback_cycle(
@@ -484,6 +594,7 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
         work_done: 0,
         owed_units: 0,
         drained: false,
+        cohort: None,
     }
 }
 
@@ -511,11 +622,13 @@ fn gc_start_budgeted_cycle_for_pressure(progress_kind: GcProgressKind) -> Option
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     Some(match trigger {
         BudgetedGcTrigger::OldReclaim => {
+            let owed = FullOwed::now(super::allocation_pacing::BurstBoundaryGuard::active());
             GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
             gc_start_budgeted_full_cycle(
                 GcTriggerKind::OldGenBytes,
                 BudgetedGcRebaseline::OldReclaim,
                 progress_kind,
+                owed,
             )
         }
         // #7909: identical treatment — a cycle that DOES start for nursery
@@ -535,7 +648,12 @@ fn gc_start_budgeted_cycle_for_pressure(progress_kind: GcProgressKind) -> Option
                     progress_kind,
                 )
             } else {
-                gc_start_budgeted_full_cycle(GcTriggerKind::ArenaBytes, rebaseline, progress_kind)
+                gc_start_budgeted_full_cycle(
+                    GcTriggerKind::ArenaBytes,
+                    rebaseline,
+                    progress_kind,
+                    FullOwed::band("escalation"),
+                )
             }
         }
         BudgetedGcTrigger::MallocCount => {
@@ -551,7 +669,12 @@ fn gc_start_budgeted_cycle_for_pressure(progress_kind: GcProgressKind) -> Option
                     progress_kind,
                 )
             } else {
-                gc_start_budgeted_full_cycle(GcTriggerKind::MallocCount, rebaseline, progress_kind)
+                gc_start_budgeted_full_cycle(
+                    GcTriggerKind::MallocCount,
+                    rebaseline,
+                    progress_kind,
+                    FullOwed::band("escalation"),
+                )
             }
         }
     })
@@ -687,6 +810,9 @@ fn gc_finish_budgeted_cycle(mut cycle: BudgetedGcCycle) -> GcStepReport {
             }
         }
     }
+    if let Some((cohort, bound, before)) = cycle.cohort {
+        super::safepoint::finish_promoted_cohort_full(cohort, bound, before);
+    }
     GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(false));
     super::diagnostic_hooks::site_budgeted_completed(freed_for_diag);
     gc_step_result(
@@ -780,6 +906,7 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
         GcTriggerKind::IdleReclaim,
         BudgetedGcRebaseline::OldReclaim,
         GcProgressKind::NormalIncremental,
+        FullOwed::band("idle"),
     );
     GC_BUDGETED_CYCLE.with(|slot| {
         *slot.borrow_mut() = Some(cycle);
@@ -808,22 +935,115 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
     }
     // Asked at every park: it also records the park as the start of the next
     // activity period.
+    // R-ARM-OWNS (TRIGFULL1 v2): the arm the park opens for supplies the
+    // full's headroom; pending is owed by whichever arm owes now, else the band.
     let arm = super::allocation_pacing::owed_at_park();
-    let why = if GC_OLD_RECLAIM_PENDING.with(TriggerInput::get) {
-        "pending"
-    } else if let Some(arm) = arm {
-        arm
+    let (why, owed) = if GC_OLD_RECLAIM_PENDING.with(TriggerInput::get) {
+        ("pending", FullOwed::now(true))
+    } else if let Some((arm, headroom)) = arm {
+        (arm, FullOwed { arm, headroom })
     } else if old_reclaim_pressure_due(
         old_gen_reclaimable_pressure_bytes()
             .saturating_add(external_side_old_reclaim_pressure_bytes()),
         GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get()),
     ) {
-        "growth_band"
+        ("growth_band", FullOwed::band("band"))
     } else {
         return None;
     };
-    let _guard = BudgetedGcStepGuard::enter()?;
     let _boundary = super::allocation_pacing::BurstBoundaryGuard::enter();
+    open_old_reclaim_full(why, owed).then_some(why)
+}
+
+/// R-TRIG-OPEN (TRIGFULL1, rows 1-3 of v2 §1a): at a precise safepoint where
+/// the band, a pacing arm or the pending flag owes an old reclaim, open the
+/// budgeted full (opening minor included) instead of running a synchronous
+/// one; `owed` is the arm that owes it. Returns false when none may open here
+/// (a cycle is open, a start guard holds, the schedule forces the sync path):
+/// the caller keeps its synchronous full.
+pub(in crate::gc) fn gc_safepoint_try_open_old_reclaim(owed: FullOwed) -> bool {
+    #[cfg(test)]
+    if budgeted_test::TRIG_OPEN_SABOTAGED.with(Cell::get) {
+        return false;
+    }
+    if gc_budgeted_cycle_active()
+        || gc_budgeted_start_blocked()
+        || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
+        || super::schedule::budgeted_old_reclaim_forced()
+    {
+        return false;
+    }
+    open_old_reclaim_full("safepoint", owed)
+}
+
+/// Row 6 of v2 §1a: a minor's escalation (promotion handoff, arena growth)
+/// opens the budgeted full instead of running a synchronous one; this minor
+/// is its opening minor (run here with the caller's copying and move policy).
+/// Returns the opening minor's outcome, or None when no full may open here.
+pub(in crate::gc) fn gc_minor_try_open_escalated_full(
+    trigger_kind: GcTriggerKind,
+    copying: super::super::CopyingFastPath,
+    moves: super::super::FallbackMoves,
+) -> Option<GcCollectOutcome> {
+    if gc_budgeted_cycle_active()
+        || gc_budgeted_start_blocked()
+        || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
+        || super::schedule::budgeted_old_reclaim_forced()
+    {
+        return None;
+    }
+    let _guard = BudgetedGcStepGuard::enter()?;
+    GC_TRIGGER_BUMPED.with(|c| c.set(false));
+    let (cycle, outcome) = gc_start_budgeted_full_cycle_with(
+        trigger_kind,
+        BudgetedGcRebaseline::OldReclaim,
+        GcProgressKind::NormalIncremental,
+        FullOwed::band("escalation"),
+        OpeningMinor::Run { copying, moves },
+    );
+    install_old_full(cycle);
+    outcome
+}
+
+/// Row 5 of v2 §1a: the promoted cohort at its bound opens the budgeted full
+/// (arm cohort, `H = bound - promoted`); the safepoint minor that brought it
+/// there is the opening minor. Its survival probe is armed by the caller and
+/// read out at completion. Returns whether it opened.
+pub(in crate::gc) fn gc_safepoint_try_open_cohort_full(
+    cohort: usize,
+    bound: usize,
+    before: usize,
+) -> bool {
+    // The caller holds the old-reclaim reentry guard (it asked it first).
+    if gc_budgeted_cycle_active()
+        || gc_budgeted_start_blocked()
+        || super::schedule::budgeted_old_reclaim_forced()
+    {
+        return false;
+    }
+    let Some(_guard) = BudgetedGcStepGuard::enter() else {
+        return false;
+    };
+    GC_TRIGGER_BUMPED.with(|c| c.set(false));
+    let (mut cycle, _) = gc_start_budgeted_full_cycle_with(
+        GcTriggerKind::OldGenBytes,
+        BudgetedGcRebaseline::OldReclaim,
+        GcProgressKind::NormalIncremental,
+        FullOwed { arm: "cohort", headroom: bound.saturating_sub(cohort) },
+        OpeningMinor::AlreadyRan,
+    );
+    cycle.cohort = Some((cohort, bound, before));
+    install_old_full(cycle);
+    true
+}
+
+/// Open the budgeted old full now (OldGenBytes, rebaselined as an old
+/// reclaim) for `owed`, consuming the pending flag. The park and the precise
+/// safepoint share it.
+fn open_old_reclaim_full(why: &'static str, owed: FullOwed) -> bool {
+    let Some(_guard) = BudgetedGcStepGuard::enter() else {
+        return false;
+    };
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     super::diagnostic_hooks::note_reclaim_reason(why);
@@ -831,7 +1051,14 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
         GcTriggerKind::OldGenBytes,
         BudgetedGcRebaseline::OldReclaim,
         GcProgressKind::NormalIncremental,
+        owed,
     );
+    install_old_full(cycle);
+    true
+}
+
+/// Publish a just-opened budgeted old full as the active cycle.
+fn install_old_full(cycle: BudgetedGcCycle) {
     super::diagnostic_hooks::site_budgeted_started(
         cycle.trigger_kind,
         cycle.collection_kind,
@@ -842,7 +1069,6 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
     });
     GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(true));
     super::instruments::note_incremental_cycle_start();
-    Some(why)
 }
 
 /// One time slice of the active budgeted cycle for the idle-time reclaim:

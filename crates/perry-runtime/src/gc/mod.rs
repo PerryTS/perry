@@ -562,10 +562,19 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         // it; without the latch the predicate is still true at the next minor
         // and the collector livelocks on fulls that free nothing.
         note_survivor_promotion_handoff_full();
+        // R-ARM-OWNS (TRIGFULL1 v2, row 6): this minor opens the budgeted
+        // full; the synchronous full only when none may open here.
+        restore_minor_in_alloc(prev_in_alloc);
+        if let Some(outcome) = policy::gc_minor_try_open_escalated_full(
+            GcTriggerKind::SurvivorPromotionBytes,
+            copying,
+            moves,
+        ) {
+            return outcome;
+        }
         let outcome = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
             GcTriggerKind::SurvivorPromotionBytes,
         ));
-        restore_minor_in_alloc(prev_in_alloc);
         return outcome;
     }
     // #6893-followup: major-GC pacing. A non-moving minor can't free array-growth
@@ -574,9 +583,14 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // live bytes exceed K× the last full's live set (belt-and-suspenders for
     // callers that reach a minor outside the budgeted pressure path).
     if may_escalate && arena_growth_full_escalation_due() {
+        restore_minor_in_alloc(prev_in_alloc);
+        if let Some(outcome) =
+            policy::gc_minor_try_open_escalated_full(trigger.kind, copying, moves)
+        {
+            return outcome;
+        }
         let outcome =
             gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(trigger.kind));
-        restore_minor_in_alloc(prev_in_alloc);
         return outcome;
     }
     let mut trace = if DIAGNOSTICS {

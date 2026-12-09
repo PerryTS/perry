@@ -45,10 +45,6 @@ pub(crate) fn trigger_path_hot_slot_indices() -> Vec<(&'static str, u32)> {
             GC_LAST_OLD_RECLAIM_IN_USE_BYTES.slot_index(),
         ),
         (
-            "GC_OLD_RECLAIM_LEAD_BYTES",
-            GC_OLD_RECLAIM_LEAD_BYTES.slot_index(),
-        ),
-        (
             "GC_NEXT_MALLOC_TRIGGER",
             GC_NEXT_MALLOC_TRIGGER.slot_index(),
         ),
