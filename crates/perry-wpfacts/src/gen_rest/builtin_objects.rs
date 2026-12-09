@@ -49,6 +49,26 @@ impl<'a> Gen<'a> {
     pub(super) fn expr_rest_builtin_objects(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let mi = fx.module;
         match e {
+            // Rule R-SPAWN: a `child_process` function the HIR lowers to its
+            // own construct is the call of that function's realm value, as
+            // a call through the module object is (`child_process_call`).
+            Expr::ChildProcessExecSync { .. }
+            | Expr::ChildProcessSpawnSync { .. }
+            | Expr::ChildProcessSpawn { .. }
+            | Expr::ChildProcessFork { .. }
+            | Expr::ChildProcessExec { .. }
+            | Expr::ChildProcessExecFile { .. }
+            | Expr::ChildProcessExecFileSync { .. }
+                if !self.m.spawn_off =>
+            {
+                match self.child_process_call(fx, e) {
+                    Some(ret) => ret,
+                    None => {
+                        let name = variant_name(e);
+                        self.fail_closed(fx, e, &name)
+                    }
+                }
+            }
             // ------------------------------------------- builtin objects
             // ECMA-262 26.1.1.1: the WeakRef keeps its target in
             // [[WeakRefTarget]], the slot the realm declarations of the
@@ -1361,5 +1381,91 @@ fn json_rt_operands(text: &Expr) -> Option<(&Expr, Vec<&Expr>)> {
         }
         Expr::JsonStringifyFull(x, r, s) if nullish(r) => Some((x, vec![&**r, &**s])),
         _ => None,
+    }
+}
+
+impl<'a> Gen<'a> {
+    /// Rule R-SPAWN (lane SPAWN1): `spawn(file, args, options)` and its
+    /// siblings, which the HIR lowers to `Expr::ChildProcessSpawn` ... with
+    /// the operands in the call's argument order (codegen passes them to the
+    /// runtime body in that order, perry-codegen expr/child_proc.rs). The
+    /// construct is the call of the module member's realm value with those
+    /// arguments, `this` undefined: what the member's declaration says
+    /// (perry-runtime child_process/exec.rs, node lib/child_process.js) is
+    /// what it does. `None` when the member declares nothing: the
+    /// construct fails closed, its operands untouched so far.
+    fn child_process_call(&mut self, fx: &Fx, e: &Expr) -> Option<NodeId> {
+        let (method, ops): (&str, Vec<Option<&Expr>>) = match e {
+            Expr::ChildProcessExecSync { command, options } => {
+                ("execSync", vec![Some(&**command), options.as_deref()])
+            }
+            Expr::ChildProcessSpawnSync {
+                command,
+                args,
+                options,
+            } => (
+                "spawnSync",
+                vec![Some(&**command), args.as_deref(), options.as_deref()],
+            ),
+            Expr::ChildProcessSpawn {
+                command,
+                args,
+                options,
+            } => (
+                "spawn",
+                vec![Some(&**command), args.as_deref(), options.as_deref()],
+            ),
+            Expr::ChildProcessFork {
+                module,
+                args,
+                options,
+            } => (
+                "fork",
+                vec![Some(&**module), args.as_deref(), options.as_deref()],
+            ),
+            Expr::ChildProcessExec {
+                command,
+                options,
+                callback,
+            } => (
+                "exec",
+                vec![Some(&**command), options.as_deref(), callback.as_deref()],
+            ),
+            Expr::ChildProcessExecFile {
+                file,
+                args,
+                options,
+                callback,
+            } => (
+                "execFile",
+                vec![
+                    Some(&**file),
+                    args.as_deref(),
+                    options.as_deref(),
+                    callback.as_deref(),
+                ],
+            ),
+            Expr::ChildProcessExecFileSync {
+                file,
+                args,
+                options,
+            } => (
+                "execFileSync",
+                vec![Some(&**file), args.as_deref(), options.as_deref()],
+            ),
+            _ => return None,
+        };
+        let t = self.namespace_member_callee("child_process", method)?;
+        // The lowering fills the operands from the call's arguments in
+        // order: the present ones are the arguments.
+        let a: Vec<NodeId> = ops
+            .into_iter()
+            .map_while(|o| o)
+            .map(|o| self.expr(fx, o))
+            .collect();
+        let callee = self.tok_node(t);
+        let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
+        self.m.cons(callee, Cons::Call { call });
+        Some(ret)
     }
 }
