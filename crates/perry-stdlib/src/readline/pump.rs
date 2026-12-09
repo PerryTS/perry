@@ -590,13 +590,19 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                 let flush_scope = perry_runtime::gc::RuntimeHandleScope::new();
                 let flush_handles: Vec<_> = flush_targets
                     .iter()
-                    .map(|cb| flush_scope.root_raw_const_ptr(*cb as *const ClosureHeader))
+                    .map(|l| {
+                        let handle = flush_scope.root_raw_const_ptr(l.cb as *const ClosureHeader);
+                        (handle, l.once)
+                    })
                     .collect();
                 // Root the flushed string too, and re-read it per call: a GC
                 // inside one listener can move it out from under the next.
                 let arg_handle = flush_scope.root_nanbox_f64(flushed);
-                for callback in &flush_handles {
+                for (callback, once) in &flush_handles {
                     let closure = callback.get_raw_const_ptr::<ClosureHeader>();
+                    if *once {
+                        remove_fired_once(&DATA_CALLBACKS, closure as i64);
+                    }
                     js_closure_call1(
                         closure,
                         perry_runtime::closure::plain_call_receiver(),
