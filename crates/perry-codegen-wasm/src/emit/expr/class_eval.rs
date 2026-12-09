@@ -275,11 +275,15 @@ pub(in crate::emit) fn unstaged_computed_keys<'e>(
     steps: &'e [Expr],
     computed_keys: &'e [(String, Expr)],
 ) -> impl Iterator<Item = &'e (String, Expr)> {
-    computed_keys.iter().filter(move |(slot, _)| {
-        !steps.iter().any(|step| {
-            staged_computed_key(template, step, computed_keys).is_some_and(|(s, _)| s == slot)
-        })
-    })
+    // The slots the steps stage, collected once rather than rescanned for every key.
+    let staged: std::collections::HashSet<&str> = steps
+        .iter()
+        .filter_map(|step| staged_computed_key(template, step, computed_keys))
+        .map(|(slot, _)| slot.as_str())
+        .collect();
+    computed_keys
+        .iter()
+        .filter(move |(slot, _)| !staged.contains(slot.as_str()))
 }
 
 /// A computed key slot is written on the class's static side
