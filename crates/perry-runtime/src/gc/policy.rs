@@ -19,7 +19,7 @@ pub(crate) use budgeted::{
 pub(in crate::gc) use budgeted::{
     gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
     gc_idle_reclaim_try_start, gc_minor_try_open_escalated_full, gc_park_try_start_old_reclaim,
-    pace_open_full_after_minor, BudgetedGcTrigger,
+    pace_open_full_after_minor, ask_open_full_limit, BudgetedGcTrigger, LimitAsk,
 };
 #[cfg(test)]
 pub(in crate::gc) use budgeted::{

@@ -1360,3 +1360,169 @@ fn sabotaged_limit_asked_only_after_minors_keeps_the_full_open_past_the_goal() {
         "asked only after minors: the full stays open past its goal: {l:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// R-LIMIT-COUNTS-PROMOTION (TRIGFULL1 M1): the limit ask before a minor beside
+// an open full reads `R + P`, P = what that minor can promote. A young set
+// whose promotion passes the goal drains the full first; the minor then runs
+// with no full open and its promotion is not kept by that full.
+
+#[derive(Debug)]
+struct PromotionAsk {
+    /// H of the full the fixture opened ahead.
+    headroom: usize,
+    /// Old bytes the minor promoted (reading after the minor less before it).
+    promoted: usize,
+    /// `by=limit` drains the safepoint ran.
+    drains: u64,
+    /// Minors that ran inside the open full.
+    in_cycle: u64,
+    /// The full is still open after the safepoint.
+    open_after: bool,
+    /// The reading right after the drained full finished, less the reading
+    /// before the minor: the promoted bytes that full kept (a sync full at
+    /// the safepoint, before the minor, leaves the reading before it).
+    kept_promoted: usize,
+    /// Every object of the young set reads back intact after the minor.
+    young_intact: bool,
+}
+
+/// An old chain (so the full takes slices), a full opened ahead with
+/// `headroom` past its snapshot, then a rooted young set of `young` objects
+/// (16 slots each) and a precise safepoint with nursery pressure.
+fn promotion_ask(headroom: usize, young: usize, uncounted: bool) -> PromotionAsk {
+    std::thread::spawn(move || unsafe {
+        let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
+        let _moving = policy::force_moving_gc_pacing();
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        // The minor promotes every survivor (the burst the rule is about).
+        let _age = crate::gc::tenuring::set_survivals_for_test(1);
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+        use policy::budgeted_test as sw;
+        sw::PROMOTION_UNCOUNTED_SABOTAGED.with(|s| s.set(uncounted));
+        let mut next = NUMBER;
+        for _ in 0..CHAIN {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(root as i64);
+
+        assert!(policy::test_open_old_full_at_safepoint(headroom), "premise: opened ahead");
+        for _ in 0..1000 {
+            if policy::gc_budgeted_full_holds_young_out() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(policy::gc_budgeted_full_holds_young_out(), "premise: past the snapshot");
+
+        // The young set: a rooted chain, each object's slot 1 a number.
+        let mut head = NUMBER;
+        for _ in 0..young {
+            let (y, y_fields) = alloc_nursery_test_object(16);
+            y_fields.write(head);
+            y_fields.add(1).write(NUMBER);
+            head = ptr_bits(y as usize);
+        }
+        let young_root = Box::into_raw(Box::new(head));
+        js_gc_register_global_root(young_root as i64);
+
+        let before = policy::test_mature_reading();
+        let drains = limit_drains();
+        let minors = minors_in_cycle();
+        let handled =
+            policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::ArenaBytes));
+        assert!(handled, "premise: the safepoint was handled");
+        let after = policy::test_mature_reading();
+        let open_after = gc_budgeted_cycle_active();
+        let drains = limit_drains() - drains;
+        let in_cycle = minors_in_cycle() - minors;
+        let kept_promoted = if drains == 0 {
+            0
+        } else {
+            sw::DRAIN_OLD_AFTER.with(std::cell::Cell::get).saturating_sub(before)
+        };
+
+        let mut young_intact = true;
+        let mut cur = *young_root;
+        for _ in 0..young {
+            if cur == NUMBER {
+                young_intact = false;
+                break;
+            }
+            let fields = (cur & crate::value::POINTER_MASK) as usize
+                + std::mem::size_of::<crate::object::ObjectHeader>();
+            let fields = fields as *const u64;
+            if fields.add(1).read() != NUMBER {
+                young_intact = false;
+                break;
+            }
+            cur = fields.read();
+        }
+        young_intact &= cur == NUMBER;
+
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        sw::PROMOTION_UNCOUNTED_SABOTAGED.with(|s| s.set(false));
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        PromotionAsk {
+            headroom,
+            promoted: after.saturating_sub(before),
+            drains,
+            in_cycle,
+            open_after,
+            kept_promoted,
+            young_intact,
+        }
+    })
+    .join()
+    .expect("promotion-ask fixture thread must not panic")
+}
+
+/// Young objects whose promotion passes a 64 KiB headroom several times over.
+const YOUNG_PAST: usize = 4096;
+const SMALL_AHEAD: usize = 64 * 1024;
+
+#[test]
+fn a_minor_whose_promotion_passes_the_goal_drains_the_full_first() {
+    let ask = promotion_ask(SMALL_AHEAD, YOUNG_PAST, false);
+    assert!(ask.promoted >= 2 * ask.headroom, "premise: P passes the goal: {ask:?}");
+    assert!(ask.young_intact, "the young set survives the minor intact: {ask:?}");
+    assert_eq!(ask.drains, 1, "one `by=limit` drain, before the minor: {ask:?}");
+    assert_eq!(ask.in_cycle, 0, "the minor runs with no full open: {ask:?}");
+    assert!(!ask.open_after, "{ask:?}");
+    assert!(
+        ask.kept_promoted < ask.promoted / 4,
+        "the drained full leaves what a sync full there leaves: the promotion is not kept: {ask:?}"
+    );
+}
+
+#[test]
+fn sabotaged_promotion_uncounted_keeps_the_promoted_set_past_the_goal() {
+    let ask = promotion_ask(SMALL_AHEAD, YOUNG_PAST, true);
+    assert!(ask.promoted >= 2 * ask.headroom, "premise: P passes the goal: {ask:?}");
+    assert_eq!(ask.in_cycle, 1, "R alone: the minor runs inside the full: {ask:?}");
+    assert!(
+        ask.kept_promoted >= ask.promoted / 2,
+        "R alone: the drained full keeps the promoted set: the fixture must bite: {ask:?}"
+    );
+}
+
+#[test]
+fn a_minor_whose_promotion_fits_under_the_goal_runs_inside_the_full() {
+    let ask = promotion_ask(64 * 1024 * 1024, 16, false);
+    assert!(ask.young_intact, "{ask:?}");
+    assert_eq!(ask.drains, 0, "P fits under the goal: no drain: {ask:?}");
+    assert_eq!(ask.in_cycle, 1, "the minor runs inside the open full as before: {ask:?}");
+}
