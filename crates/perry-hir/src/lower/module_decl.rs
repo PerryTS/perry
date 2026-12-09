@@ -269,9 +269,7 @@ pub(crate) fn lower_module_decl(
                             // shim's manifest lacks binds nothing either.
                             if !is_node_core
                                 && imported != "default"
-                                && perry_api_manifest::module_has_any_entries(&source)
-                                && perry_api_manifest::module_has_symbol(&source, &imported)
-                                    .is_none()
+                                && perry_api_manifest::module_lacks_member(&source, &imported)
                             {
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),

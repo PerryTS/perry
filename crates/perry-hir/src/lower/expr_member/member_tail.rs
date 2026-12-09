@@ -754,8 +754,7 @@ pub(crate) fn lower_member_tail(
             _ => false,
         };
         if !obj_is_named_import
-            && perry_api_manifest::module_has_any_entries(module)
-            && perry_api_manifest::module_has_symbol(module, prop).is_none()
+            && perry_api_manifest::module_lacks_member(module, prop)
             // #wall4: a method that is unmistakably a `String.prototype` member
             // (`endsWith`, `startsWith`, `slice`, …) called on an identifier that
             // *happens* to share a node-core module name (`url`, `path`) means the
