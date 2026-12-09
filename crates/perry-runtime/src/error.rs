@@ -882,8 +882,6 @@ pub extern "C" fn js_aggregateerror_new(
     }
 }
 
-const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
-
 /// ECMA-262 InstallErrorCause: Get(options, "cause") runs only after
 /// HasProperty says it is present, and a present cause is installed even when
 /// it is `undefined`.
