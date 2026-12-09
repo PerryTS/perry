@@ -18,7 +18,9 @@ fn tree(depth: usize) -> String {
             j = i + 1
         );
     }
-    let path: String = (0..depth).map(|i| if i % 2 == 0 { ".a" } else { ".b" }).collect();
+    let path: String = (0..depth)
+        .map(|i| if i % 2 == 0 { ".a" } else { ".b" })
+        .collect();
     s += &format!("const r = new C0(null);\nexport const leaf = r{path}.v;\n");
     s
 }
@@ -44,7 +46,11 @@ fn widened_births_are_bounded_by_the_sites() {
     let depth = 9;
     let src = tree(depth);
     let full = run(&src, None);
-    assert!(!full.stats.widened && !full.stats.aborted, "{:?}", full.stats);
+    assert!(
+        !full.stats.widened && !full.stats.aborted,
+        "{:?}",
+        full.stats
+    );
     assert!(
         full.stats.tokens > 1 << depth,
         "the full solve births per maker chain: {} tokens",

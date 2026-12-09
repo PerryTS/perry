@@ -572,8 +572,10 @@ fn weakmap_mark_verifier_checks_only_enabled_values() {
         let key = header_from_user_ptr((rooted(1).to_bits() & POINTER_MASK) as *const u8);
         let value = header_from_user_ptr((rooted(2).to_bits() & POINTER_MASK) as *const u8);
         crate::gc::mark_state::set_marked(header);
-        (*key).gc_flags &= !(GC_FLAG_PINNED); crate::gc::mark_state::clear_marked(key as *mut GcHeader);
-        (*value).gc_flags &= !(GC_FLAG_PINNED); crate::gc::mark_state::clear_marked(value as *mut GcHeader);
+        (*key).gc_flags &= !(GC_FLAG_PINNED);
+        crate::gc::mark_state::clear_marked(key as *mut GcHeader);
+        (*value).gc_flags &= !(GC_FLAG_PINNED);
+        crate::gc::mark_state::clear_marked(value as *mut GcHeader);
         let mut stats = MarkInvariantVerifyStats::default();
         verify_marked_object_child_marks(&mut stats, header);
         assert_eq!(

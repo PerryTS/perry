@@ -40,7 +40,11 @@ fn run_cycle_in_single_unit_steps(state: &mut GcCycleState) -> Vec<GcCyclePhase>
 /// first bounded step ends in MarkPropagation.
 fn run_snapshot_step(state: &mut GcCycleState) {
     state.step(GcWorkBudget::bounded(1));
-    assert_eq!(state.phase(), GcCyclePhase::MarkPropagation, "the snapshot is one pause");
+    assert_eq!(
+        state.phase(),
+        GcCyclePhase::MarkPropagation,
+        "the snapshot is one pause"
+    );
 }
 
 fn run_cycle_until_phase(state: &mut GcCycleState, target: GcCyclePhase) {
@@ -177,13 +181,19 @@ fn the_snapshot_pause_scans_many_mutable_roots_under_a_tiny_budget() {
         root_steps += 1;
         assert!(root_steps < 10_000, "root scan did not finish");
     }
-    assert_eq!(root_steps, 0, "the snapshot pause scans every root, whatever the budget");
+    assert_eq!(
+        root_steps, 0,
+        "the snapshot pause scans every root, whatever the budget"
+    );
 
     run_cycle_in_single_unit_steps(&mut state);
     let outcome = state.take_outcome().expect("cycle should complete");
     let trace = outcome.trace.expect("test requested GC trace capture");
     assert!(
-        trace.pause_steps.iter().any(|step| step.phase_before == GcCyclePhase::RootScan),
+        trace
+            .pause_steps
+            .iter()
+            .any(|step| step.phase_before == GcCyclePhase::RootScan),
         "the trace keeps the root scan's slice of the snapshot pause"
     );
     let live_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
@@ -191,10 +201,6 @@ fn the_snapshot_pause_scans_many_mutable_roots_under_a_tiny_budget() {
         assert_string_bytes(live_after, first_live_bytes);
     }
 }
-
-
-
-
 
 #[test]
 fn normal_incremental_root_scan_runs_synchronous_only_scanner_inline() {
@@ -223,9 +229,6 @@ fn normal_incremental_root_scan_runs_synchronous_only_scanner_inline() {
     incremental_mark_barrier_disable();
     clear_mark_seeds();
 }
-
-
-
 
 /// Regression: an object born in a mutator window BETWEEN AtomicFinalize
 /// completion and the first sweep slice ("the finalize->sweep gap"), then
@@ -354,7 +357,6 @@ fn overflow_slots_beyond_legacy_layout_mask_are_traced() {
     run_cycle_in_single_unit_steps(&mut cleanup);
     let _ = cleanup.take_outcome();
 }
-
 
 #[test]
 fn full_atomic_finalize_slices_weak_holders_with_tiny_budget() {
@@ -494,8 +496,11 @@ fn budgeted_minor_fallback_ignores_forced_evacuation_and_stays_non_moving() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _force = ForcedEvacuationTestGuard::on();
 
-    let _old_block_filler =
-        crate::arena::arena_alloc_gc_old(crate::arena::BLOCK_SIZE - GC_HEADER_SIZE, 8, GC_TYPE_STRING);
+    let _old_block_filler = crate::arena::arena_alloc_gc_old(
+        crate::arena::BLOCK_SIZE - GC_HEADER_SIZE,
+        8,
+        GC_TYPE_STRING,
+    );
     let (old_parent, _) = unsafe { alloc_old_test_object(0) };
     let old_parent_header = unsafe { header_from_user_ptr(old_parent as *const u8) };
     let old_parent_total = unsafe { (*old_parent_header).size as usize };
@@ -726,7 +731,6 @@ fn final_remark_preserves_unshaded_generated_global_root() {
         "FinalRootRemark must retain an unshaded compiler-managed global root"
     );
 }
-
 
 #[path = "cycle_state/settled_step.rs"]
 mod settled_step;
@@ -1064,7 +1068,10 @@ fn object_born_after_snapshot_keeps_its_shape(sabotaged: bool) -> bool {
     js_shadow_slot_set(1, ptr_bits(proto as usize));
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
     run_cycle_until_phase(&mut state, GcCyclePhase::BlockPersistence);
-    assert!(incremental_mark_barrier_active(), "the cycle still marks after the snapshot");
+    assert!(
+        incremental_mark_barrier_active(),
+        "the cycle still marks after the snapshot"
+    );
     let proto = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::object::ObjectHeader;
     let created = crate::object::js_object_create(f64::from_bits(ptr_bits(proto as usize)));
     js_shadow_slot_set(0, created.to_bits());

@@ -35,7 +35,11 @@ console.log(holder.hit, holder.keep);
 fn never(head: &str) {
     let pf = facts(&src(head));
     let (top, n) = objs(&pf, "hit");
-    assert!(!top && n == 0, "the arm ran: top {top} objs {n}\n{}", pf.dump_text());
+    assert!(
+        !top && n == 0,
+        "the arm ran: top {top} objs {n}\n{}",
+        pf.dump_text()
+    );
     assert_eq!(objs(&pf, "keep"), (false, 1));
 }
 

@@ -1,8 +1,8 @@
 //! Constraint generation, part 3: calls, closures, `new`, `super`, class
 //! environments and runtime externs (`ExternFuncRef js_*`).
 
-use crate::r#gen::{Fx, Gen, ReadSite};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen, ReadSite};
 use perry_hir::{Expr, Stmt};
 
 mod class_binding;
@@ -233,7 +233,14 @@ impl<'a> Gen<'a> {
                     }
                     Key::Any(_) => {
                         let shape = self.key_shape(fx.module, key);
-                        self.m.cons(o, Cons::IdxMCall { idx: i, call, shape });
+                        self.m.cons(
+                            o,
+                            Cons::IdxMCall {
+                                idx: i,
+                                call,
+                                shape,
+                            },
+                        );
                     }
                 }
                 self.raise_on(o);
@@ -463,7 +470,9 @@ impl<'a> Gen<'a> {
                     _ => false,
                 };
                 let c = if foreign {
-                    let Expr::ExternFuncRef { name, .. } = callee else { unreachable!() };
+                    let Expr::ExternFuncRef { name, .. } = callee else {
+                        unreachable!()
+                    };
                     self.m.top_val(&format!("runtime extern value {name}"))
                 } else {
                     self.expr(fx, callee)
@@ -1191,7 +1200,14 @@ impl<'a> Gen<'a> {
                     if let Some(k) = arg(1) {
                         let k = self.prop_key_of.get(&k).copied().unwrap_or(k);
                         let this = crate::model::NO_NODE;
-                        self.m.cons(o, Cons::OwnComputedKey { key: k, val: v, this });
+                        self.m.cons(
+                            o,
+                            Cons::OwnComputedKey {
+                                key: k,
+                                val: v,
+                                this,
+                            },
+                        );
                     }
                 }
                 // Method closures see the object as `this`.
@@ -1528,7 +1544,8 @@ impl<'a> Gen<'a> {
                 };
                 // Under a rule T5 test (`gen/narrow.rs`): the global object
                 // as the test narrowed it.
-                let narrowed = self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL, None);
+                let narrowed =
+                    self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL, None);
                 let recv = narrowed.unwrap_or_else(|| {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)

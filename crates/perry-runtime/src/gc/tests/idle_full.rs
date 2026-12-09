@@ -85,8 +85,7 @@ fn burst_and_drop() {
 }
 
 fn old_pressure() -> usize {
-    policy::old_gen_reclaimable_pressure_bytes()
-        .saturating_add(policy::external_side_live_bytes())
+    policy::old_gen_reclaimable_pressure_bytes().saturating_add(policy::external_side_live_bytes())
 }
 
 fn drive_to_completion(budget_ms: u64) {
@@ -132,7 +131,11 @@ fn a_dropped_burst_is_paid_at_the_park_and_the_next_burst_owes_no_full() {
         "the dead burst was swept in the sleep: before={old_before} after={}",
         crate::arena::old_gen_in_use_bytes()
     );
-    assert_eq!(test_debt(), (0, 0), "the park's full paid the allocation debt");
+    assert_eq!(
+        test_debt(),
+        (0, 0),
+        "the park's full paid the allocation debt"
+    );
     fx.keep_intact();
 
     // The next burst of the same size: no arm is owed at its boundary, so no
@@ -196,7 +199,10 @@ fn a_burst_boundary_advances_an_open_full_instead_of_draining_it() {
     burst_and_drop();
     burst_and_drop();
     burst_and_drop();
-    assert!(due(old_pressure(), true), "premise: the boundary owes a full");
+    assert!(
+        due(old_pressure(), true),
+        "premise: the boundary owes a full"
+    );
     // Open the park's full and leave it open: one single-call slice.
     set_test_slice_us(Some(0));
     set_test_max_slices(Some(1));
@@ -207,7 +213,10 @@ fn a_burst_boundary_advances_an_open_full_instead_of_draining_it() {
         let _boundary = BurstBoundaryGuard::enter();
         assert!(!burst_boundary(), "the open full is the reclaim being paid");
     }
-    assert!(gc_budgeted_cycle_active(), "the boundary did not drain the open full");
+    assert!(
+        gc_budgeted_cycle_active(),
+        "the boundary did not drain the open full"
+    );
     assert_eq!(gc_total_collection_count(), collections);
     set_test_max_slices(None);
     set_test_slice_us(None);
@@ -239,8 +248,8 @@ fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str
         let _promote = super::super::promote_in_place::InPlacePromotionTestGuard::untraced();
 
         let old_before = crate::arena::old_gen_in_use_bytes();
-        let elements = BURST_CHILDREN
-            .max((crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES / 8) + 64);
+        let elements =
+            BURST_CHILDREN.max((crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES / 8) + 64);
         let container = crate::array::js_array_alloc(elements as u32);
         for i in 0..BURST_CHILDREN {
             let (child, _) = alloc_old_test_object(2);
@@ -265,7 +274,11 @@ fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str
         policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
         let why = policy::gc_park_try_start_old_reclaim();
         super::super::copying::OPEN_JUDGED_SABOTAGED.with(|s| s.set(false));
-        assert_eq!(why, Some("pending"), "premise: the park opens the owed full");
+        assert_eq!(
+            why,
+            Some("pending"),
+            "premise: the park opens the owed full"
+        );
         let reason = super::super::copying::last_untraced_decline_reason();
         for _ in 0..64 {
             if !gc_budgeted_cycle_active() {
@@ -285,7 +298,10 @@ fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str
 #[test]
 fn the_parks_full_frees_a_burst_held_only_by_a_dropped_young_large_container() {
     let (burst, left, reason) = dropped_container_at_the_park(false);
-    assert!(burst >= BURST_CHILDREN * 16, "premise: the burst is old-gen bytes ({burst})");
+    assert!(
+        burst >= BURST_CHILDREN * 16,
+        "premise: the burst is old-gen bytes ({burst})"
+    );
     assert_eq!(
         reason, "opens a budgeted full with young-large containers (R-OPEN-JUDGED)",
         "the opening minor must decline the untraced promotion for this reason"
@@ -299,7 +315,10 @@ fn the_parks_full_frees_a_burst_held_only_by_a_dropped_young_large_container() {
 #[test]
 fn sabotaged_open_judged_lets_the_dropped_container_keep_its_burst() {
     let (burst, left, reason) = dropped_container_at_the_park(true);
-    assert_eq!(reason, "", "premise: sabotaged, the opening minor runs untraced");
+    assert_eq!(
+        reason, "",
+        "premise: sabotaged, the opening minor runs untraced"
+    );
     assert!(
         left >= burst * 3 / 4,
         "without the rule the snapshot shades the dead container's children and \

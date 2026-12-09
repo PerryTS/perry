@@ -178,7 +178,14 @@ impl Model {
             },
         );
         let ek = self.elem_key();
-        self.cons(replacer, Cons::Load { key: ek, dst: item, region: self.thrown });
+        self.cons(
+            replacer,
+            Cons::Load {
+                key: ek,
+                dst: item,
+                region: self.thrown,
+            },
+        );
         for n in [len, item] {
             self.cons(
                 n,
@@ -215,7 +222,14 @@ impl Model {
     ) {
         self.edge(value, n.seen);
         let key = Key::any();
-        self.cons(n.seen, Cons::Load { key, dst: n.read, region: self.thrown });
+        self.cons(
+            n.seen,
+            Cons::Load {
+                key,
+                dst: n.read,
+                region: self.thrown,
+            },
+        );
         self.edge(n.read, n.seen);
         let root = self.field_any(holder);
         self.edge(value, root);
@@ -306,7 +320,14 @@ impl Model {
             if self.json_reviver_own[i].0.iter().any(|t| fresh.contains(t)) {
                 let (_, parsed, own) = self.json_reviver_own.swap_remove(i);
                 let key = Key::any();
-                self.cons(parsed, Cons::Load { key, dst: own, region: self.thrown });
+                self.cons(
+                    parsed,
+                    Cons::Load {
+                        key,
+                        dst: own,
+                        region: self.thrown,
+                    },
+                );
             } else {
                 i += 1;
             }
@@ -328,7 +349,14 @@ impl Model {
         let dst = self.node_l("step-done");
         self.nodes[dst as usize].frame = self.nodes[result as usize].frame;
         let key = Key::Named(done);
-        self.cons(result, Cons::Load { key, dst, region: self.thrown });
+        self.cons(
+            result,
+            Cons::Load {
+                key,
+                dst,
+                region: self.thrown,
+            },
+        );
         Some(dst)
     }
 }
@@ -426,14 +454,27 @@ impl Gen<'_> {
             return None;
         }
         let own = self.tmp("json-reviver-values");
-        self.m.cons(parsed, Cons::OwnValues { dst: own, region: self.thrown });
+        self.m.cons(
+            parsed,
+            Cons::OwnValues {
+                dst: own,
+                region: self.thrown,
+            },
+        );
         let tmpls: Vec<TmplId> = (born..self.m.tmpls.len()).map(|t| t as TmplId).collect();
         let lost = tmpls
             .iter()
             .any(|t| self.m.inst_lose.contains(t) || self.m.inst_escaped.contains(t));
         if lost {
             let key = Key::any();
-            self.m.cons(parsed, Cons::Load { key, dst: own, region: self.thrown });
+            self.m.cons(
+                parsed,
+                Cons::Load {
+                    key,
+                    dst: own,
+                    region: self.thrown,
+                },
+            );
         } else {
             self.m.json_reviver_own.push((tmpls, parsed, own));
         }

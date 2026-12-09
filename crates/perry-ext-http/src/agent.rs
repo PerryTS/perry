@@ -1730,7 +1730,8 @@ pub(crate) fn create_socket_override(handle: Handle) -> i64 {
 /// allocation failure.
 pub(crate) unsafe fn build_connect_options(handle: Option<Handle>, host: &str, port: u16) -> f64 {
     unsafe {
-        let obj: *mut perry_ffi::ObjectHeader = perry_ffi::runtime_layouts::RECORD_F7_0::alloc_record();
+        let obj: *mut perry_ffi::ObjectHeader =
+            perry_ffi::runtime_layouts::RECORD_F7_0::alloc_record();
         if obj.is_null() {
             return f64::from_bits(TAG_UNDEFINED);
         }

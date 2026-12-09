@@ -117,7 +117,12 @@ pub(super) fn call_emitter_init(target: f64, options: f64) {
     let call = crate::runtime_state_key!(b"call").read_value(init.get_nanbox_f64());
     let args = [target.get_nanbox_f64(), options.get_nanbox_f64()];
     unsafe {
-        crate::closure::native_call_value_this(call, crate::closure::JsThis::from_f64(init.get_nanbox_f64()), args.as_ptr(), args.len());
+        crate::closure::native_call_value_this(
+            call,
+            crate::closure::JsThis::from_f64(init.get_nanbox_f64()),
+            args.as_ptr(),
+            args.len(),
+        );
     }
 }
 
@@ -150,7 +155,10 @@ pub(crate) fn new_legacy_stream(proto: f64, options: f64) -> f64 {
         init_key::<layout::NP_ATOM_U_MAX_LISTENERS>(obj, Or::A(Undef));
     });
     let instance = scope.root_nanbox_f64(instance);
-    crate::node_stream::init_event_emitter_capture(instance.get_nanbox_f64(), options.get_nanbox_f64());
+    crate::node_stream::init_event_emitter_capture(
+        instance.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    );
     instance.get_nanbox_f64()
 }
 

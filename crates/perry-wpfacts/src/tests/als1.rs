@@ -31,8 +31,7 @@ fn reads_only(pf: &ProgramFacts, key: &str, classes: &[&str], at: &str) {
         assert!(
             !s.top
                 && s.receivers.iter().any(of)
-                && s
-                    .receivers
+                && s.receivers
                     .iter()
                     .all(|r| of(r) || r.starts_with("primitive:undefined")),
             "{at}: {key}: {:?} top={}\n{}",
@@ -58,8 +57,14 @@ fn stop_blocks(src: &str) -> Vec<String> {
 /// `new <module>.AsyncLocalStorage()` (by class name) and the imported
 /// constructor value.
 const CTORS: [(&str, &str); 2] = [
-    (r#"const h = require("node:async_hooks");"#, "h.AsyncLocalStorage"),
-    (r#"import { AsyncLocalStorage } from "node:async_hooks";"#, "AsyncLocalStorage"),
+    (
+        r#"const h = require("node:async_hooks");"#,
+        "h.AsyncLocalStorage",
+    ),
+    (
+        r#"import { AsyncLocalStorage } from "node:async_hooks";"#,
+        "AsyncLocalStorage",
+    ),
 ];
 
 /// `run` hands the callback the forwarded arguments at their positions and
@@ -166,4 +171,3 @@ fn als1_testmode_context_no_top() {
     );
     assert!(b.is_empty(), "STOP blocks:\n{}", b.join("\n"));
 }
-

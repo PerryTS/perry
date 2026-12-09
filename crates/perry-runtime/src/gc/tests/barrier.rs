@@ -572,7 +572,9 @@ fn test_old_young_edge_verifier_accepts_map_external_slot() {
         (*map).used = 1;
         *entries = ptr_bits(young);
         crate::gc::mark_state::set_marked(map_header);
-        crate::gc::mark_state::set_marked(header_from_user_ptr(crate::map::test_map_store_word(map) as *const u8) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header_from_user_ptr(
+            crate::map::test_map_store_word(map) as *const u8
+        ) as *mut GcHeader);
     }
     write_barrier_slot_inner(
         ptr_bits(unsafe { crate::map::test_map_store_word(map) }),

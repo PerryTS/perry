@@ -102,7 +102,9 @@ fn e20g2_global_to_unknown_call_reads_declared_names() {
     let mut bad = Vec::new();
     for name in ["keep", "appState"] {
         if !v_proven(&src(name)) {
-            bad.push(format!("{name}: n.v not proven although no realm name reads it"));
+            bad.push(format!(
+                "{name}: n.v not proven although no realm name reads it"
+            ));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -232,12 +234,30 @@ fn e20g2_self_key_reads_see_the_store() {
     for (store, read) in [
         ("(globalThis as any).globalThis = n;", "globalThis"),
         ("(globalThis as any).global = n;", "global"),
-        ("(globalThis as any).globalThis = { Math: n };", "globalThis.Math"),
-        ("(globalThis as any).globalThis = { k2: n };", "(globalThis as any).k2"),
-        ("(globalThis as any).globalThis = { k2: n };", "(globalThis as any)[\"k2\"]"),
-        ("(globalThis as any).globalThis = { k2: n };", "(globalThis as any)[process.argv[3]]"),
-        ("(globalThis as any).globalThis = N;", "typeof globalThis === \"function\" ? n : 0"),
-        ("(globalThis as any).global = N;", "typeof global === \"function\" ? n : 0"),
+        (
+            "(globalThis as any).globalThis = { Math: n };",
+            "globalThis.Math",
+        ),
+        (
+            "(globalThis as any).globalThis = { k2: n };",
+            "(globalThis as any).k2",
+        ),
+        (
+            "(globalThis as any).globalThis = { k2: n };",
+            "(globalThis as any)[\"k2\"]",
+        ),
+        (
+            "(globalThis as any).globalThis = { k2: n };",
+            "(globalThis as any)[process.argv[3]]",
+        ),
+        (
+            "(globalThis as any).globalThis = N;",
+            "typeof globalThis === \"function\" ? n : 0",
+        ),
+        (
+            "(globalThis as any).global = N;",
+            "typeof global === \"function\" ? n : 0",
+        ),
         (
             "const g = globalThis as Record<string, unknown>; g[\"globalThis\"] = n;",
             "globalThis",
@@ -248,12 +268,19 @@ fn e20g2_self_key_reads_see_the_store() {
         ),
     ] {
         if v_proven(&self_read_handed(store, read)) {
-            bad.push(format!("{store} / {read}: n.v proven although the read hands n on"));
+            bad.push(format!(
+                "{store} / {read}: n.v proven although the read hands n on"
+            ));
         }
     }
     // Controls: without the store the reads are the global object, and
     // `n`, stored nowhere, stays proven.
-    for read in ["globalThis", "global", "globalThis.Math", "(globalThis as any).k2"] {
+    for read in [
+        "globalThis",
+        "global",
+        "globalThis.Math",
+        "(globalThis as any).k2",
+    ] {
         if !v_proven(&self_read_handed("", read)) {
             bad.push(format!("control {read}: n.v not proven"));
         }

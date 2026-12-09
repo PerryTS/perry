@@ -286,10 +286,20 @@ fn relink_to_json_values_target_may_be_an_array_is_closed() {
     let pf = one(&format!("{C}{RL}console.log(t.x);\nconsole.log(j.c.x);\n"));
     assert!(granted(&pf, "x"));
     assert!(!null_arm(&pf, "x"));
-    let sites: Vec<_> = pf.sites.iter().filter(|s| s.key == "x" && !s.is_call).collect();
+    let sites: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "x" && !s.is_call)
+        .collect();
     assert_eq!(sites.len(), 2);
     for s in sites {
-        assert!(s.receivers.iter().all(|r| !r.contains("chain ends at null")), "{:?}", s.receivers);
+        assert!(
+            s.receivers
+                .iter()
+                .all(|r| !r.contains("chain ends at null")),
+            "{:?}",
+            s.receivers
+        );
         assert_eq!(
             s.receivers,
             [

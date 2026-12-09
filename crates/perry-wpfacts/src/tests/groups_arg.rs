@@ -40,7 +40,11 @@ fn groups_in(pf: &ProgramFacts, c: &str) -> bool {
 fn no_group_name_no_groups_object() {
     for p in [PLAIN, LOOKBEHIND] {
         let pf = facts(&src(p));
-        assert!(!groups_in(&pf, "Box"), "{p}: the callback gets no groups object\n{}", pf.dump_text());
+        assert!(
+            !groups_in(&pf, "Box"),
+            "{p}: the callback gets no groups object\n{}",
+            pf.dump_text()
+        );
         assert!(!groups_in(&pf, "Rec"), "{p}: exec's groups is undefined");
     }
 }
@@ -48,14 +52,20 @@ fn no_group_name_no_groups_object() {
 #[test]
 fn a_group_name_passes_the_groups_object() {
     let pf = facts(&src(NAMED));
-    assert!(groups_in(&pf, "Box"), "named: the callback gets the groups object");
+    assert!(
+        groups_in(&pf, "Box"),
+        "named: the callback gets the groups object"
+    );
     assert!(groups_in(&pf, "Rec"), "named: exec's groups is an object");
 }
 
 #[test]
 fn string_search_passes_no_groups() {
     let pf = facts(&src("\"{1}\""));
-    assert!(!groups_in(&pf, "Box"), "a String search passes no groups object");
+    assert!(
+        !groups_in(&pf, "Box"),
+        "a String search passes no groups object"
+    );
 }
 
 /// Negative control: with rule GROUPS-ARG off the callback gets a groups
@@ -69,5 +79,8 @@ fn sabotage_groupsarg_passes_a_groups_object() {
             ..Default::default()
         },
     );
-    assert!(groups_in(&pf, "Box"), "sabotage: the callback gets a groups object");
+    assert!(
+        groups_in(&pf, "Box"),
+        "sabotage: the callback gets a groups object"
+    );
 }

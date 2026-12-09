@@ -54,7 +54,11 @@ pub(crate) fn record(m: &Model) {
             .values()
             .map(|&n| m.nodes[n as usize].pts.len())
             .sum(),
-        realm_runs: m.labels.iter().filter(|l| **l == "realm-accessor-this").count(),
+        realm_runs: m
+            .labels
+            .iter()
+            .filter(|l| **l == "realm-accessor-this")
+            .count(),
         walks: m.labels.iter().filter(|l| **l == "walk-load").count(),
         empty_walk_edges: m
             .labels

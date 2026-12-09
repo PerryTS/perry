@@ -41,9 +41,9 @@ mod external_side;
 #[cfg(test)]
 pub(in crate::gc) use external_side::external_side_parse_pressure_due_with;
 #[cfg(test)]
-use external_side::GC_EXTERNAL_SIDE_LIVE_BYTES;
-#[cfg(test)]
 pub(in crate::gc) use external_side::test_set_external_side_live_bytes;
+#[cfg(test)]
+use external_side::GC_EXTERNAL_SIDE_LIVE_BYTES;
 pub(in crate::gc) use external_side::{
     external_side_live_bytes, external_side_old_reclaim_pressure_bytes,
     external_side_parse_band_bytes, external_side_parse_pressure_due,
@@ -52,7 +52,6 @@ pub(in crate::gc) use external_side::{
 pub(crate) use external_side::{gc_note_external_side_alloc, gc_note_external_side_free};
 
 mod knobs;
-pub(in crate::gc) use knobs::{gc_trace_enabled, gc_trace_known_off};
 #[cfg(test)]
 pub(crate) use knobs::moving_loop_polls_enabled_from_env;
 #[cfg(test)]
@@ -63,6 +62,7 @@ pub(in crate::gc) use knobs::{
 pub(crate) use knobs::{
     gc_incremental_enabled, gc_moving_loop_polls_enabled, gc_moving_safepoint_enabled,
 };
+pub(in crate::gc) use knobs::{gc_trace_enabled, gc_trace_known_off};
 
 mod leaf_window;
 use leaf_window::leaf_memory_due_at_cap;
@@ -71,6 +71,7 @@ pub(in crate::gc) use leaf_window::leaf_service_precedes_copying_cap;
 pub(in crate::gc) use leaf_window::leaf_window_due;
 
 mod major_pacing;
+pub(in crate::gc) use major_pacing::old_gen_live_after_full_bytes;
 pub(in crate::gc) use major_pacing::{
     arena_growth_full_escalation_due, major_pacing_live_growth_multiplier,
     note_collection_finished_arena_occupancy, old_gen_growth_since_last_full_bytes,
@@ -84,7 +85,6 @@ pub(in crate::gc) use major_pacing::{
 pub(in crate::gc) use major_pacing::{
     major_pacing_retaining, major_pacing_snapshot, pacing_escalation_reading_bytes,
 };
-pub(in crate::gc) use major_pacing::old_gen_live_after_full_bytes;
 use major_pacing::{
     pacing_old_in_use_bytes, update_major_pacing_backoff, MAJOR_PACING_PRODUCTIVE_YIELD_PCT,
     MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER, MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE,
@@ -184,8 +184,8 @@ pub(in crate::gc) use promotion_handoff::{
 pub(in crate::gc) use promotion_handoff::{
     copied_minor_promotion_handoff_due, credit_promoted_bytes_to_old_baseline,
     note_copying_minor_completed, note_copying_minor_young_survival,
-    note_sweep_measured_young_survival_for_pacing,
-    note_survivor_promotion_handoff_full, GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
+    note_survivor_promotion_handoff_full, note_sweep_measured_young_survival_for_pacing,
+    GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
 };
 
 mod rebaseline;
@@ -196,12 +196,12 @@ use rebaseline::{gc_finish_arena_trigger_collection, gc_finish_malloc_trigger_co
 
 mod safepoint;
 pub use safepoint::js_gc_loop_safepoint;
-pub(in crate::gc) use safepoint::{
-    contract_scan_heal_guard, moving_defer_within_slack, GC_MOVING_DEFER_SLACK_BYTES,
-};
 pub(crate) use safepoint::{
     arm_precise_safepoint, gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due,
     set_safepoint_pending,
+};
+pub(in crate::gc) use safepoint::{
+    contract_scan_heal_guard, moving_defer_within_slack, GC_MOVING_DEFER_SLACK_BYTES,
 };
 #[cfg(test)]
 pub(in crate::gc) use safepoint::{

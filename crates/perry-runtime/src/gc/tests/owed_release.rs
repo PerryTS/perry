@@ -94,7 +94,11 @@ fn native_finalizer_never_runs_inside_a_collection() {
     }
     let _no_conservative = ConservativeScanDisabledGuard::new();
     full_collection();
-    assert_eq!(RAN.load(Ordering::SeqCst), 0, "a collection ran a native finalizer");
+    assert_eq!(
+        RAN.load(Ordering::SeqCst),
+        0,
+        "a collection ran a native finalizer"
+    );
     assert_eq!(crate::native_handle::deferred_release_count(), 8);
     drain_at_safepoints();
     assert_eq!(RAN.load(Ordering::SeqCst), 8);
@@ -125,14 +129,21 @@ fn pending_releases_drain_in_fifo_order_in_batches() {
     assert_eq!(crate::native_handle::deferred_release_count(), 100);
     assert!(gc_safepoint_moving_minor());
     assert_eq!(RAN.load(Ordering::SeqCst), 64, "one batch per safepoint");
-    assert!(policy::GC_SAFEPOINT_PENDING.with(std::cell::Cell::get), "the remainder re-arms the poll");
+    assert!(
+        policy::GC_SAFEPOINT_PENDING.with(std::cell::Cell::get),
+        "the remainder re-arms the poll"
+    );
     drain_at_safepoints();
     let order: Vec<usize> = ORDER.with(|order| order.borrow().clone());
     assert_eq!(order.len(), 100);
     let (older, newer) = order.split_at(40);
     let mut older_sorted = older.to_vec();
     older_sorted.sort_unstable();
-    assert_eq!(older_sorted, (1..=40).collect::<Vec<_>>(), "first collection's releases first");
+    assert_eq!(
+        older_sorted,
+        (1..=40).collect::<Vec<_>>(),
+        "first collection's releases first"
+    );
     assert!(newer.iter().all(|&r| r > 40));
     assert_eq!(RAN_INSIDE_COLLECTION.load(Ordering::SeqCst), 0);
 }
@@ -160,8 +171,16 @@ fn thread_exit_drains_pending_releases() {
     })
     .join()
     .unwrap();
-    assert_eq!(THREAD_EXIT_RAN_BEFORE_EXIT.load(Ordering::SeqCst), 0, "ran inside the collection");
-    assert_eq!(THREAD_EXIT_RAN.load(Ordering::SeqCst), 5, "thread exit ran the queue");
+    assert_eq!(
+        THREAD_EXIT_RAN_BEFORE_EXIT.load(Ordering::SeqCst),
+        0,
+        "ran inside the collection"
+    );
+    assert_eq!(
+        THREAD_EXIT_RAN.load(Ordering::SeqCst),
+        5,
+        "thread exit ran the queue"
+    );
 }
 
 per_test_global! {
@@ -210,7 +229,11 @@ fn collection_releases_bytes_and_queues_the_drops() {
     assert_eq!(policy::external_side_live_bytes(), live_before + 16_000);
     let _no_conservative = ConservativeScanDisabledGuard::new();
     full_collection();
-    assert_eq!(PAYLOAD_DROPS.load(Ordering::SeqCst), 0, "a collection ran a drop");
+    assert_eq!(
+        PAYLOAD_DROPS.load(Ordering::SeqCst),
+        0,
+        "a collection ran a drop"
+    );
     assert_eq!(crate::native_handle::deferred_release_count(), 16);
     assert_eq!(
         policy::external_side_live_bytes(),
@@ -219,7 +242,11 @@ fn collection_releases_bytes_and_queues_the_drops() {
     );
     drain_at_safepoints();
     assert_eq!(PAYLOAD_DROPS.load(Ordering::SeqCst), 16);
-    assert_eq!(policy::external_side_live_bytes(), live_before, "and the drops none twice");
+    assert_eq!(
+        policy::external_side_live_bytes(),
+        live_before,
+        "and the drops none twice"
+    );
 }
 
 /// (e) A finalizer that allocates and runs a whole collection is safe: it runs
@@ -243,5 +270,9 @@ fn finalizer_that_allocates_and_collects_is_safe() {
     assert_eq!(NESTED_COLLECTIONS.load(Ordering::SeqCst), 3);
     assert_eq!(RAN_INSIDE_COLLECTION.load(Ordering::SeqCst), 0);
     let order: Vec<usize> = ORDER.with(|order| order.borrow().clone());
-    assert_eq!(*order.last().unwrap(), 4, "queued by a nested collection, run last");
+    assert_eq!(
+        *order.last().unwrap(),
+        4,
+        "queued by a nested collection, run last"
+    );
 }

@@ -113,46 +113,54 @@ fn check_setter_key(program_for: impl Fn(&str) -> String) {
 
     let relink = facts(&program_for("Math.random() < 0.5 ? '__proto__' : 'field'"));
     let call = call_of(&relink, "len");
-    assert!(matches!(&call.verdict, Verdict::No(reason) if reason.starts_with("escape:")),
-        "{:?}", call.verdict);
+    assert!(
+        matches!(&call.verdict, Verdict::No(reason) if reason.starts_with("escape:")),
+        "{:?}",
+        call.verdict
+    );
 }
 
 /// An unknown string passed through another parameter and a known setter alternative.
 #[test]
 fn a_call_passing_an_unknown_string_gives_the_prototype() {
-    check_setter_key(|key| program(
-        "",
-        &format!("setCached(got, 'iterB', cached); viaParam(got, {key}, cached);"),
-    ));
+    check_setter_key(|key| {
+        program(
+            "",
+            &format!("setCached(got, 'iterB', cached); viaParam(got, {key}, cached);"),
+        )
+    });
 }
 
 /// Control: the function escapes; unknown code may call it with any key.
 #[test]
 fn an_escaped_function_has_no_parameter_shape() {
-    let p = program(
-        "external(setCached);",
-        "setCached(got, \"iterB\", cached);",
-    );
+    let p = program("external(setCached);", "setCached(got, \"iterB\", cached);");
     assert!(!len_proven(&unseen(&p)));
 }
 
 /// Control: passed as an argument, the function is called by its callee.
 #[test]
 fn a_function_passed_as_an_argument_has_no_parameter_shape() {
-    check_setter_key(|key| program(
-        &format!("function apply(g: any) {{ g(got, {key}, cached); }}"),
-        "apply(setCached); setCached(got, 'iterB', cached);",
-    ));
+    check_setter_key(|key| {
+        program(
+            &format!("function apply(g: any) {{ g(got, {key}, cached); }}"),
+            "apply(setCached); setCached(got, 'iterB', cached);",
+        )
+    });
 }
 
 /// Control: a value the body assigns to the parameter is one of its keys.
 #[test]
 fn an_assigned_unknown_string_has_no_shape() {
-    check_setter_key(|key| program(
-        &format!("function setW(type: any, key: string, v: any) {{ \
-                 if (Math.random() > 0.5) key = {key}; type[key] = v; }}"),
-        "setW(got, 'iterB', cached);",
-    ));
+    check_setter_key(|key| {
+        program(
+            &format!(
+                "function setW(type: any, key: string, v: any) {{ \
+                 if (Math.random() > 0.5) key = {key}; type[key] = v; }}"
+            ),
+            "setW(got, 'iterB', cached);",
+        )
+    });
 }
 
 /// Control: a shaped key that admits `__proto__`.

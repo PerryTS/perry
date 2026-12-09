@@ -279,7 +279,9 @@ pub(in crate::gc) fn gc_trace_enabled() -> bool {
         return true;
     }
 
-    *crate::once_init::get_or_init(&GC_TRACE_CACHED, || super::env_flag_enabled("PERRY_GC_TRACE"))
+    *crate::once_init::get_or_init(&GC_TRACE_CACHED, || {
+        super::env_flag_enabled("PERRY_GC_TRACE")
+    })
 }
 
 static GC_TRACE_CACHED: OnceLock<bool> = OnceLock::new();

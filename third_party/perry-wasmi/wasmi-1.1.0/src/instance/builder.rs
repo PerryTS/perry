@@ -1,17 +1,7 @@
 use super::InstanceEntity;
 use crate::{
-    collections::Map,
-    engine::DedupFuncType,
-    memory::DataSegment,
-    module::FuncIdx,
-    ElementSegment,
-    Extern,
-    ExternType,
-    Func,
-    Global,
-    Memory,
-    Module,
-    Table,
+    collections::Map, engine::DedupFuncType, memory::DataSegment, module::FuncIdx, ElementSegment,
+    Extern, ExternType, Func, Global, Memory, Module, Table,
 };
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
@@ -24,7 +14,7 @@ pub struct InstanceEntityBuilder {
     memories: Vec<Memory>,
     globals: Vec<Global>,
     start_fn: Option<FuncIdx>,
-    #[cfg(feature="perry-native-trace")]
+    #[cfg(feature = "perry-native-trace")]
     perry_owner_context: Option<u64>,
     exports: Map<Box<str>, Extern>,
     data_segments: Vec<DataSegment>,
@@ -66,7 +56,7 @@ impl InstanceEntityBuilder {
             memories: vec_with_capacity_exact(len_memories),
             globals: vec_with_capacity_exact(len_globals),
             start_fn: None,
-            #[cfg(feature="perry-native-trace")]
+            #[cfg(feature = "perry-native-trace")]
             perry_owner_context: None,
             exports: Map::default(),
             data_segments: Vec::new(),
@@ -74,8 +64,8 @@ impl InstanceEntityBuilder {
         }
     }
 
-    #[cfg(feature="perry-native-trace")]
-    pub(crate) fn set_perry_owner_context(&mut self,context:u64){
+    #[cfg(feature = "perry-native-trace")]
+    pub(crate) fn set_perry_owner_context(&mut self, context: u64) {
         assert!(self.perry_owner_context.replace(context).is_none());
     }
 
@@ -195,7 +185,7 @@ impl InstanceEntityBuilder {
     pub fn finish(self) -> InstanceEntity {
         InstanceEntity {
             initialized: true,
-            #[cfg(feature="perry-native-trace")]
+            #[cfg(feature = "perry-native-trace")]
             perry_owner_context: self.perry_owner_context,
             func_types: self.func_types,
             tables: self.tables.into(),

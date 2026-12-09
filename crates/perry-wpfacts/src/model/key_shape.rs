@@ -219,11 +219,14 @@ impl KeyShape {
     }
 
     fn excludes(&self, name: &str) -> bool {
-        self.except.binary_search_by(|s| s.as_str().cmp(name)).is_ok()
+        self.except
+            .binary_search_by(|s| s.as_str().cmp(name))
+            .is_ok()
     }
 
     fn finite(&self) -> bool {
-        !self.numeric && self.free.is_empty()
+        !self.numeric
+            && self.free.is_empty()
             && self.globs.iter().all(|g| g.len() == 1 && g[0] != SYM_ANY)
     }
 
@@ -232,9 +235,11 @@ impl KeyShape {
     }
 
     fn any_symbol_meets(&self, other: &Self) -> bool {
-        self.has_any_symbol() && other.globs.iter().any(|g| {
-            symbol_glob(g) && (g[0] == SYM_ANY || !self.excludes(&g[0]))
-        })
+        self.has_any_symbol()
+            && other
+                .globs
+                .iter()
+                .any(|g| symbol_glob(g) && (g[0] == SYM_ANY || !self.excludes(&g[0])))
     }
 
     /// May one string match both shapes? False only when every pair of
@@ -433,10 +438,12 @@ impl Model {
         } else {
             self.key_shapes[shape as usize].clone()
         };
-        s.except.extend(stops.iter().map(|&a| self.atoms[a as usize].clone()));
+        s.except
+            .extend(stops.iter().map(|&a| self.atoms[a as usize].clone()));
         s.except.sort();
         s.except.dedup();
-        s.globs.retain(|g| g.len() != 1 || g[0] == SYM_ANY || !s.except.contains(&g[0]));
+        s.globs
+            .retain(|g| g.len() != 1 || g[0] == SYM_ANY || !s.except.contains(&g[0]));
         if s.globs.is_empty() && s.free.is_empty() && !s.numeric {
             return None;
         }
@@ -451,7 +458,8 @@ impl Model {
             return None;
         }
         let s = &self.key_shapes[id as usize];
-        s.finite().then(|| s.globs.iter().map(|g| g[0].clone()).collect())
+        s.finite()
+            .then(|| s.globs.iter().map(|g| g[0].clone()).collect())
     }
 
     /// The shape of glob `glob`, interned as `infix_shape` is: also when it
@@ -665,10 +673,13 @@ impl Model {
                 n if n.starts_with('#') || n.starts_with('\u{1}') => true,
                 n if n.starts_with(crate::builtins::WK_PREFIX)
                     || n.starts_with(SF_PREFIX)
-                    || n.starts_with(SY_PREFIX) => self.key_shapes[s as usize]
-                    .globs
-                    .iter()
-                    .any(|g| g.len() == 1 && (g[0] == n || g[0] == SYM_ANY)),
+                    || n.starts_with(SY_PREFIX) =>
+                {
+                    self.key_shapes[s as usize]
+                        .globs
+                        .iter()
+                        .any(|g| g.len() == 1 && (g[0] == n || g[0] == SYM_ANY))
+                }
                 // The `[util.inspect.custom]` hook is a Symbol-keyed entry
                 // or a class method HIR names `INSPECT_CUSTOM_METHOD` (the
                 // class vtable slot perry-runtime formatting.rs reads); a
@@ -720,9 +731,15 @@ impl Model {
         match key {
             Key::Named(b) => a == b,
             Key::Any(s) if self.runtime_symbol_ids.contains_key(&a) => {
-                s == 0 || self.key_shapes[s as usize].globs.iter().any(|g| g.len() == 1 && g[0] == SYM_ANY)
+                s == 0
+                    || self.key_shapes[s as usize]
+                        .globs
+                        .iter()
+                        .any(|g| g.len() == 1 && g[0] == SYM_ANY)
             }
-            Key::Any(_) => !self.is_internal_atom(a) && self.key_may_name_str(key, &self.atoms[a as usize]),
+            Key::Any(_) => {
+                !self.is_internal_atom(a) && self.key_may_name_str(key, &self.atoms[a as usize])
+            }
         }
     }
 

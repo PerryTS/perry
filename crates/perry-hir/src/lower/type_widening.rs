@@ -384,7 +384,8 @@ mod tests {
     fn widens_numeric_local_assigned_string_typed_local() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "n".to_string(),
@@ -392,7 +393,8 @@ mod tests {
                 mutable: true,
                 init: Some(Expr::Number(1.0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "s".to_string(),
@@ -415,7 +417,8 @@ mod tests {
     fn preserves_numeric_local_assigned_number_typed_local() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "target".to_string(),
@@ -423,7 +426,8 @@ mod tests {
                 mutable: true,
                 init: Some(Expr::Number(1.0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "source".to_string(),
@@ -446,7 +450,8 @@ mod tests {
     fn widens_numeric_local_assigned_named_object_typed_local() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "n".to_string(),
@@ -454,7 +459,8 @@ mod tests {
                 mutable: true,
                 init: Some(Expr::Number(1.0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "d".to_string(),
@@ -476,7 +482,8 @@ mod tests {
     fn widens_numeric_local_assigned_bigint_typed_local() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "n".to_string(),
@@ -484,7 +491,8 @@ mod tests {
                 mutable: true,
                 init: Some(Expr::Number(1.0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "b".to_string(),
@@ -506,7 +514,8 @@ mod tests {
     fn widens_numeric_local_assigned_bigint_expression() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "n".to_string(),
@@ -528,7 +537,8 @@ mod tests {
     fn widens_numeric_local_assigned_optional_string_array_element() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "n".to_string(),
@@ -536,7 +546,8 @@ mod tests {
                 mutable: true,
                 init: Some(Expr::Number(1.0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "items".to_string(),
@@ -558,7 +569,8 @@ mod tests {
     fn widens_array_local_assigned_plain_object() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "value".to_string(),
@@ -590,7 +602,8 @@ mod tests {
     fn widens_primitive_local_assigned_object_null_union() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -619,7 +632,8 @@ mod tests {
     fn widens_null_declared_local_assigned_object() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "head".to_string(),
@@ -653,7 +667,8 @@ mod tests {
     fn widens_null_declared_local_assigned_string() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "tag".to_string(),
@@ -680,7 +695,8 @@ mod tests {
     fn preserves_null_declared_local_assigned_only_nullish() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "head".to_string(),
@@ -703,7 +719,8 @@ mod tests {
     fn preserves_numeric_local_assigned_never_expression() {
         let mut module = Module::new("type-widening-test");
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "n".to_string(),

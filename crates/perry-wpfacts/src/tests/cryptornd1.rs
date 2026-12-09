@@ -76,7 +76,11 @@ fn random_bytes_callback_gets_null_and_a_buffer() {
     assert!(!v.top, "{}", v.desc());
     assert!(v.prims & prim::NULL != 0, "callback err: {}", v.desc());
     assert!(v.prims & prim::UNDEF != 0, "async result: {}", v.desc());
-    assert!(!v.objs.is_empty() || v.builtin_objs > 0, "callback buffer: {}", v.desc());
+    assert!(
+        !v.objs.is_empty() || v.builtin_objs > 0,
+        "callback buffer: {}",
+        v.desc()
+    );
 }
 
 /// A program object given as the size is described (ShallowInspect: its

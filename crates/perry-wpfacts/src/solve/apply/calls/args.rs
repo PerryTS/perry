@@ -179,9 +179,14 @@ impl Model {
             for c in own {
                 match c {
                     OwnCopy::Into(d) => work.push((d, pn)),
-                    OwnCopy::Define { o, got, this } => {
-                        self.cons(o, Cons::OwnComputedKey { key: NO_NODE, val: got, this })
-                    }
+                    OwnCopy::Define { o, got, this } => self.cons(
+                        o,
+                        Cons::OwnComputedKey {
+                            key: NO_NODE,
+                            val: got,
+                            this,
+                        },
+                    ),
                 }
             }
         }
@@ -218,7 +223,14 @@ impl Model {
         };
         match c {
             OwnCopy::Into(d) => self.own_proto_value(d, pn),
-            OwnCopy::Define { o, got, this } => self.cons(o, Cons::OwnComputedKey { key: NO_NODE, val: got, this }),
+            OwnCopy::Define { o, got, this } => self.cons(
+                o,
+                Cons::OwnComputedKey {
+                    key: NO_NODE,
+                    val: got,
+                    this,
+                },
+            ),
         }
     }
 }

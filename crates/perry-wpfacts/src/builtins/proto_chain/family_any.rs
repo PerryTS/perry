@@ -177,7 +177,10 @@ fn summarized_native(
     }
     if fam == Family::Collection
         && loads::realm_chain_start(what).is_some_and(|start| {
-            matches!(members::realm_chain_find(start, name), members::RealmFind::Absent)
+            matches!(
+                members::realm_chain_find(start, name),
+                members::RealmFind::Absent
+            )
         })
     {
         return None;

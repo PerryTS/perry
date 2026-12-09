@@ -31,7 +31,8 @@ fn manifest() -> String {
 
 fn facts(src: &str) -> ProgramFacts {
     let text = manifest();
-    let host = crate::host::load(&[("t-dom.json", &text)], "macos").expect("the test provider loads");
+    let host =
+        crate::host::load(&[("t-dom.json", &text)], "macos").expect("the test provider loads");
     let mut cfg = FactsConfig {
         host: Some(host),
         ..FactsConfig::default()
@@ -84,7 +85,12 @@ fn an_absent_index_reads_the_prototype_chain() {
     ));
     let s = site(&pf, "probe");
     assert!(has(&s.receivers, "Element"), "{:?}", s.receivers);
-    assert!(has(&s.receivers, "__AnonShape_"), "{:?}\n{}", s.receivers, pf.dump_text());
+    assert!(
+        has(&s.receivers, "__AnonShape_"),
+        "{:?}\n{}",
+        s.receivers,
+        pf.dump_text()
+    );
 }
 
 /// [[OwnPropertyKeys]] lists the indices: `Object.values`, a for-in's
@@ -99,7 +105,12 @@ fn own_values_of_a_collection_are_its_elements() {
     ));
     for key in ["probe", "probe2", "probe3"] {
         let s = site(&pf, key);
-        assert!(has(&s.receivers, "Element"), "{key}: {:?}\n{}", s.receivers, pf.dump_text());
+        assert!(
+            has(&s.receivers, "Element"),
+            "{key}: {:?}\n{}",
+            s.receivers,
+            pf.dump_text()
+        );
     }
 }
 
@@ -112,7 +123,12 @@ fn a_named_read_of_storage_is_a_string() {
         "{DOC}const s: any = doc.storage();\nconst v: any = s.anything;\nconsole.log(v.length);\nconsole.log(s.getItem('k'));\n"
     ));
     let v = site(&pf, "length");
-    assert_ne!(v.receiver_prims & crate::model::prim::STR, 0, "{:?}", v.receivers);
+    assert_ne!(
+        v.receiver_prims & crate::model::prim::STR,
+        0,
+        "{:?}",
+        v.receivers
+    );
     let call = pf
         .sites
         .iter()
@@ -135,7 +151,12 @@ fn a_named_store_and_delete_run_the_setter_and_deleter() {
          const back: any = doc.kept();\nconsole.log(back.probe);\nconsole.log(s.k.probe2);\n"
     ));
     let kept = site(&pf, "probe");
-    assert!(has(&kept.receivers, "__AnonShape_"), "{:?}\n{}", kept.receivers, pf.dump_text());
+    assert!(
+        has(&kept.receivers, "__AnonShape_"),
+        "{:?}\n{}",
+        kept.receivers,
+        pf.dump_text()
+    );
     assert!(has(&kept.receivers, "Storage"), "{:?}", kept.receivers);
     let own = site(&pf, "probe2");
     assert!(!has(&own.receivers, "__AnonShape_"), "{:?}", own.receivers);
@@ -148,6 +169,16 @@ fn an_index_store_without_a_setter_writes_nothing() {
         "{DOC}const t: any = doc.tokens();\nt[0] = {{ mark: 1 }};\nconsole.log(t[0].probe);\n"
     ));
     let s = site(&pf, "probe");
-    assert!(!has(&s.receivers, "__AnonShape_"), "{:?}\n{}", s.receivers, pf.dump_text());
-    assert_ne!(s.receiver_prims & crate::model::prim::STR, 0, "{:?}", s.receivers);
+    assert!(
+        !has(&s.receivers, "__AnonShape_"),
+        "{:?}\n{}",
+        s.receivers,
+        pf.dump_text()
+    );
+    assert_ne!(
+        s.receiver_prims & crate::model::prim::STR,
+        0,
+        "{:?}",
+        s.receivers
+    );
 }

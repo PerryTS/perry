@@ -127,4 +127,3 @@ fn split_into_young_result_keeps_young_parts() {
         }
     }
 }
-

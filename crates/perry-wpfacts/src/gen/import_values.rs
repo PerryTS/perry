@@ -322,9 +322,7 @@ impl<'a> Gen<'a> {
         if let Some((imp, export)) = self.unnamed_imports.remove(&(mi, name.to_string())) {
             let p = imp.resolved_path.as_deref();
             let n = self.at_module_scope(|g| match &export {
-                Some(_) if g.unresolved_import(imp) => {
-                    g.unresolved_import_value(name)
-                }
+                Some(_) if g.unresolved_import(imp) => g.unresolved_import_value(name),
                 Some(e) => g.imported_value(mi, p, &imp.source, e, name),
                 None => g.stand_in_ns(
                     mi,
@@ -417,8 +415,20 @@ impl<'a> Gen<'a> {
                             .m
                             .node_named("reach", || format!("reach-from{j}({})", c.name));
                         self.m.own(q);
-                        self.m.cons(a, Cons::OwnValues { dst: q, region: self.thrown });
-                        self.m.cons(q, Cons::OwnValues { dst: q, region: self.thrown });
+                        self.m.cons(
+                            a,
+                            Cons::OwnValues {
+                                dst: q,
+                                region: self.thrown,
+                            },
+                        );
+                        self.m.cons(
+                            q,
+                            Cons::OwnValues {
+                                dst: q,
+                                region: self.thrown,
+                            },
+                        );
                         self.m.edge(q, n);
                     }
                 }
@@ -608,7 +618,14 @@ impl<'a> Gen<'a> {
                             Some(s) => crate::model::Key::Named(self.m.atom(s)),
                             None => crate::model::Key::any(),
                         };
-                        self.m.cons(cur, Cons::Load { key, dst: n, region: self.thrown });
+                        self.m.cons(
+                            cur,
+                            Cons::Load {
+                                key,
+                                dst: n,
+                                region: self.thrown,
+                            },
+                        );
                         n
                     }
                 };
@@ -620,7 +637,14 @@ impl<'a> Gen<'a> {
                         .collect(),
                 };
                 for key in keys {
-                    self.m.cons(n, Cons::Load { key, dst: n, region: self.thrown });
+                    self.m.cons(
+                        n,
+                        Cons::Load {
+                            key,
+                            dst: n,
+                            region: self.thrown,
+                        },
+                    );
                 }
                 cur = n;
             }
@@ -640,8 +664,22 @@ impl<'a> Gen<'a> {
         self.m.own(r);
         self.m.nodes[r as usize].frame = run;
         for key in keys {
-            self.m.cons(q, Cons::Load { key, dst: r, region: self.thrown });
-            self.m.cons(r, Cons::Load { key, dst: r, region: self.thrown });
+            self.m.cons(
+                q,
+                Cons::Load {
+                    key,
+                    dst: r,
+                    region: self.thrown,
+                },
+            );
+            self.m.cons(
+                r,
+                Cons::Load {
+                    key,
+                    dst: r,
+                    region: self.thrown,
+                },
+            );
         }
         self.m.edge(r, ret);
     }
@@ -1079,7 +1117,14 @@ impl<'a> Gen<'a> {
                             q
                         }
                     };
-                    self.m.cons(p, Cons::Load { key, dst: q, region: self.thrown });
+                    self.m.cons(
+                        p,
+                        Cons::Load {
+                            key,
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
                 } else if ru & MARK_TOUCHES != 0 {
                     let touches = ru & MARK_TOUCHES;
                     let q = match self.reach_touch.iter().find(|&&(b, _)| b == touches) {
@@ -1112,7 +1157,14 @@ impl<'a> Gen<'a> {
                             q
                         }
                     };
-                    self.m.cons(p, Cons::Load { key, dst: q, region: self.thrown });
+                    self.m.cons(
+                        p,
+                        Cons::Load {
+                            key,
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
                 }
             }
         }
@@ -1140,11 +1192,30 @@ impl<'a> Gen<'a> {
             match &fl.via {
                 Some(v) => {
                     let key = crate::model::Key::Named(self.m.atom(v));
-                    self.m.cons(p, Cons::Load { key, dst: q, region: self.thrown });
+                    self.m.cons(
+                        p,
+                        Cons::Load {
+                            key,
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
                 }
                 None => {
-                    self.m.cons(p, Cons::OwnValues { dst: q, region: self.thrown });
-                    self.m.cons(q, Cons::OwnValues { dst: q, region: self.thrown });
+                    self.m.cons(
+                        p,
+                        Cons::OwnValues {
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
+                    self.m.cons(
+                        q,
+                        Cons::OwnValues {
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
                 }
             }
             let src = self.stored_value(

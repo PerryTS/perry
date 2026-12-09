@@ -66,7 +66,8 @@ pub fn native_frontend_host_constructor_name(name: &str) -> bool {
 }
 
 pub(crate) use expr_member::{
-    is_fetch_response_getter_name, private_storage_property, wrap_private_guard, PRIV_OP_READ, PRIV_OP_WRITE,
+    is_fetch_response_getter_name, private_storage_property, wrap_private_guard, PRIV_OP_READ,
+    PRIV_OP_WRITE,
 };
 mod expr_misc;
 mod expr_new;
@@ -176,11 +177,11 @@ mod collection_view_tests;
 #[cfg(test)]
 mod compound_assign_temp_type_tests;
 #[cfg(test)]
-mod late_assigned_client_request_tests;
-#[cfg(test)]
 mod for_multi_decl_tests;
 #[cfg(test)]
 mod for_of_counter_tests;
+#[cfg(test)]
+mod late_assigned_client_request_tests;
 #[cfg(test)]
 mod proxy_binding_tests;
 #[cfg(test)]

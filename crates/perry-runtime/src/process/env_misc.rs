@@ -1657,14 +1657,8 @@ pub extern "C" fn js_process_memory_usage() -> f64 {
     obj.set(0, JSValue::from_bits((rss as f64).to_bits()));
     obj.set(1, JSValue::from_bits((heap_total as f64).to_bits()));
     obj.set(2, JSValue::from_bits((heap_used as f64).to_bits()));
-    obj.set(
-        3,
-        JSValue::from_bits((external as f64).to_bits()),
-    );
-    obj.set(
-        4,
-        JSValue::from_bits((array_buffers as f64).to_bits()),
-    );
+    obj.set(3, JSValue::from_bits((external as f64).to_bits()));
+    obj.set(4, JSValue::from_bits((array_buffers as f64).to_bits()));
 
     // Return as NaN-boxed pointer (convert bits to f64)
     f64::from_bits(JSValue::pointer(obj.finish() as *const u8).bits())

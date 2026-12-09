@@ -43,7 +43,10 @@ fn the_callback_gets_the_trailing_arguments() {
         for (key, class) in [("v", "Other"), ("w", "Inner")] {
             for s in reads(&pf, key) {
                 assert!(
-                    !s.top && s.receivers.iter().all(|r| r.ends_with(&format!(":{class}"))),
+                    !s.top
+                        && s.receivers
+                            .iter()
+                            .all(|r| r.ends_with(&format!(":{class}"))),
                     "{call} {key}: {:?} top={}\n{}",
                     s.receivers,
                     s.top,

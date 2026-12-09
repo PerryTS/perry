@@ -148,7 +148,11 @@ mod icu {
     fn icu_locale_tag(o: &CollatorCompareOptions) -> String {
         let base = o.locale.split("-u-").next().unwrap_or("en-US");
         let mut tag = format!("{base}-u");
-        let collation = if o.usage == "search" { SEARCH } else { o.collation.as_str() };
+        let collation = if o.usage == "search" {
+            SEARCH
+        } else {
+            o.collation.as_str()
+        };
         if collation != "default" && !collation.is_empty() {
             tag.push_str("-co-");
             tag.push_str(collation);
@@ -186,7 +190,9 @@ mod icu {
         if o.usage == "search" {
             // ICU's search collation of the nearest locale that has one, else
             // the root search collation (never the standard tailoring).
-            if let Ok(collator) = Collator::try_new_unstable(&SearchCollationProvider, prefs, options) {
+            if let Ok(collator) =
+                Collator::try_new_unstable(&SearchCollationProvider, prefs, options)
+            {
                 return PreparedCollator::Search(collator);
             }
         }
@@ -222,7 +228,10 @@ mod icu {
             CollationCaseFirst::Lower => "lower",
             _ => "false",
         };
-        (case_first, matches!(resolved.alternate_handling, AlternateHandling::Shifted))
+        (
+            case_first,
+            matches!(resolved.alternate_handling, AlternateHandling::Shifted),
+        )
     }
 
     /// Compare two WTF-8 payloads the way V8's ICU4C collator compares the
@@ -394,32 +403,92 @@ mod icu_order_tests {
 
     #[test]
     fn root_order_matches_icu() {
-        let items = ["file10.ts", "file2.ts", "File1.ts", "file1.ts", "äbc", "abc", "Äbc", "a-b", "a_b", "ab", "é", "e", "ß", "ss", "_x", "-x", "1x"];
+        let items = [
+            "file10.ts",
+            "file2.ts",
+            "File1.ts",
+            "file1.ts",
+            "äbc",
+            "abc",
+            "Äbc",
+            "a-b",
+            "a_b",
+            "ab",
+            "é",
+            "e",
+            "ß",
+            "ss",
+            "_x",
+            "-x",
+            "1x",
+        ];
         assert_eq!(
             sorted(&options("en-US", "variant", false), &items),
-            ["_x", "-x", "1x", "a_b", "a-b", "ab", "abc", "äbc", "Äbc", "e", "é", "file1.ts", "File1.ts", "file10.ts", "file2.ts", "ss", "ß"]
+            [
+                "_x",
+                "-x",
+                "1x",
+                "a_b",
+                "a-b",
+                "ab",
+                "abc",
+                "äbc",
+                "Äbc",
+                "e",
+                "é",
+                "file1.ts",
+                "File1.ts",
+                "file10.ts",
+                "file2.ts",
+                "ss",
+                "ß"
+            ]
         );
         assert_eq!(
             // (V8 also orders "x9" before "x09"; icu_collator 2.2 agrees, 2.3
             // compares them equal, so the pair is left to the fixture, which
             // links the renderer's pinned 2.2.)
-            sorted(&options("en-US", "variant", true), &["file10.ts", "file2.ts", "file1.ts", "x9", "x10"]),
+            sorted(
+                &options("en-US", "variant", true),
+                &["file10.ts", "file2.ts", "file1.ts", "x9", "x10"]
+            ),
             ["file1.ts", "file2.ts", "file10.ts", "x9", "x10"]
         );
     }
 
     #[test]
     fn tailorings_and_strengths_match_icu() {
-        assert_eq!(sorted(&options("sv", "variant", false), &["ä", "a", "z", "ö", "o", "å", "aa"]), ["a", "aa", "o", "z", "å", "ä", "ö"]);
-        assert_eq!(sorted(&options("es", "variant", false), &["ñ", "n", "o"]), ["n", "ñ", "o"]);
+        assert_eq!(
+            sorted(
+                &options("sv", "variant", false),
+                &["ä", "a", "z", "ö", "o", "å", "aa"]
+            ),
+            ["a", "aa", "o", "z", "å", "ä", "ö"]
+        );
+        assert_eq!(
+            sorted(&options("es", "variant", false), &["ñ", "n", "o"]),
+            ["n", "ñ", "o"]
+        );
         let base = options("en", "base", false);
-        assert_eq!(collator_compare_order(&base, "a", "A"), std::cmp::Ordering::Equal);
-        assert_eq!(collator_compare_order(&base, "a", "á"), std::cmp::Ordering::Equal);
+        assert_eq!(
+            collator_compare_order(&base, "a", "A"),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            collator_compare_order(&base, "a", "á"),
+            std::cmp::Ordering::Equal
+        );
         let accent = options("en", "accent", false);
-        assert_eq!(collator_compare_order(&accent, "a", "á"), std::cmp::Ordering::Less);
+        assert_eq!(
+            collator_compare_order(&accent, "a", "á"),
+            std::cmp::Ordering::Less
+        );
         let mut phonebook = options("de", "variant", false);
         phonebook.collation = "phonebk".to_string();
-        assert_eq!(sorted(&phonebook, &["Äpfel", "Affe", "Aepfel"]), ["Aepfel", "Äpfel", "Affe"]);
+        assert_eq!(
+            sorted(&phonebook, &["Äpfel", "Affe", "Aepfel"]),
+            ["Aepfel", "Äpfel", "Affe"]
+        );
     }
 
     fn search(locale: &str, sensitivity: &str) -> CollatorCompareOptions {
@@ -437,26 +506,50 @@ mod icu_order_tests {
         // de search: ä/ö/ü are secondary variants of ae/oe/ue.
         let de = search("de-DE", "variant");
         assert_eq!(collator_compare_order(&de, "ä", "ae"), Greater);
-        assert_eq!(collator_compare_order(&search("de-DE", "base"), "ä", "ae"), Equal);
-        assert_eq!(sorted(&de, &["äbc", "æ", "ä", "abc", "ab", "aa"]), ["aa", "ab", "abc", "ä", "æ", "äbc"]);
+        assert_eq!(
+            collator_compare_order(&search("de-DE", "base"), "ä", "ae"),
+            Equal
+        );
+        assert_eq!(
+            sorted(&de, &["äbc", "æ", "ä", "abc", "ab", "aa"]),
+            ["aa", "ab", "abc", "ä", "æ", "äbc"]
+        );
         assert_eq!(sorted(&de, &["ö", "ø", "o"]), ["o", "ø", "ö"]);
         // usage search replaces a requested collation (V8 sets co=search).
         let mut phonebook = search("de", "variant");
         phonebook.collation = "phonebk".to_string();
         assert_eq!(collator_compare_order(&phonebook, "ä", "ae"), Greater);
         // The standard German collation is unchanged.
-        assert_eq!(collator_compare_order(&options("de-DE", "variant", false), "ä", "ae"), Less);
+        assert_eq!(
+            collator_compare_order(&options("de-DE", "variant", false), "ä", "ae"),
+            Less
+        );
 
         // da search: Danish letters after z, but no caseFirst=upper.
         let da = search("da-DK", "variant");
         assert_eq!(collator_compare_order(&da, "a", "A"), Less);
-        assert_eq!(sorted(&da, &["File1.ts", "file1.ts", "ZETA", "zeta"]), ["file1.ts", "File1.ts", "zeta", "ZETA"]);
-        assert_eq!(sorted(&da, &["aa", "å", "ø", "æ", "z"]), ["z", "æ", "ø", "å", "aa"]);
+        assert_eq!(
+            sorted(&da, &["File1.ts", "file1.ts", "ZETA", "zeta"]),
+            ["file1.ts", "File1.ts", "zeta", "ZETA"]
+        );
+        assert_eq!(
+            sorted(&da, &["aa", "å", "ø", "æ", "z"]),
+            ["z", "æ", "ø", "å", "aa"]
+        );
 
         // No search tailoring: the root search collation.
-        assert_eq!(sorted(&search("cs-CZ", "variant"), &["i", "h", "cz", "ch"]), ["ch", "cz", "h", "i"]);
-        assert_eq!(sorted(&search("lt-LT", "base"), &["y", "j", "i"]), ["i", "j", "y"]);
-        assert_eq!(sorted(&search("hu-HU", "variant"), &["œuf", "ö", "o"]), ["o", "ö", "œuf"]);
+        assert_eq!(
+            sorted(&search("cs-CZ", "variant"), &["i", "h", "cz", "ch"]),
+            ["ch", "cz", "h", "i"]
+        );
+        assert_eq!(
+            sorted(&search("lt-LT", "base"), &["y", "j", "i"]),
+            ["i", "j", "y"]
+        );
+        assert_eq!(
+            sorted(&search("hu-HU", "variant"), &["œuf", "ö", "o"]),
+            ["o", "ö", "œuf"]
+        );
         let et = search("et-EE", "variant");
         assert_eq!(sorted(&et, &["z", "v", "ä", "b"]), ["ä", "b", "v", "z"]);
         assert_eq!(collator_compare_order(&et, "ä", "ae"), Less);
@@ -486,6 +579,9 @@ mod icu_order_tests {
         }
         assert!(super::super::default_ignore_punctuation("th-TH", "sort"));
         assert!(!super::super::default_ignore_punctuation("th-TH", "search"));
-        assert_eq!(crate::intl::collator_locale::default_case_first("da"), "upper");
+        assert_eq!(
+            crate::intl::collator_locale::default_case_first("da"),
+            "upper"
+        );
     }
 }

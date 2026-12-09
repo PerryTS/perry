@@ -906,10 +906,7 @@ impl GcCycleState {
         }
     }
 
-    fn step_slice<const DIAGNOSTICS: bool>(
-        &mut self,
-        budget: GcWorkBudget,
-    ) -> GcCycleStepResult {
+    fn step_slice<const DIAGNOSTICS: bool>(&mut self, budget: GcWorkBudget) -> GcCycleStepResult {
         crate::snap_funnel!(Gc);
         let _allocation_guard = super::allocation_pacing::CollectorStepGuard::enter();
         let phase_before = self.phase;
@@ -1732,8 +1729,10 @@ impl GcCycleState {
         // must publish the LIVE from-space share alongside the total; a
         // following copied minor subtracts that instead of the high-water.
         // Births since the sweep's snapshot are live at completion too.
-        let (born_live, born_large) =
-            self.sweep_birth_window.take().map_or((0, 0), |window| window.walk_births());
+        let (born_live, born_large) = self
+            .sweep_birth_window
+            .take()
+            .map_or((0, 0), |window| window.walk_births());
         let (arena_live_bytes, from_space_live, arena_large_live) = match self.sweep {
             Some(sweep) => (
                 sweep.arena_live_bytes.saturating_add(born_live) as usize,

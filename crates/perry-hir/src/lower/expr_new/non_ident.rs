@@ -46,9 +46,18 @@ pub(crate) fn lower_new_non_ident(
             matches!(
                 member,
                 ast::ClassMember::StaticBlock(_)
-                    | ast::ClassMember::ClassProp(ast::ClassProp { is_static: true, .. })
-                    | ast::ClassMember::PrivateProp(ast::PrivateProp { is_static: true, .. })
-                    | ast::ClassMember::AutoAccessor(ast::AutoAccessor { is_static: true, .. })
+                    | ast::ClassMember::ClassProp(ast::ClassProp {
+                        is_static: true,
+                        ..
+                    })
+                    | ast::ClassMember::PrivateProp(ast::PrivateProp {
+                        is_static: true,
+                        ..
+                    })
+                    | ast::ClassMember::AutoAccessor(ast::AutoAccessor {
+                        is_static: true,
+                        ..
+                    })
             )
         });
         if has_static_initializers {

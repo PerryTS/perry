@@ -250,7 +250,10 @@ fn a_chain_desc_string_key_follows_its_atom_through_a_minor() {
     let after = proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_fresh_own_keys(p) });
     assert_eq!((after.0, after.1.len()), (0, 1), "the node is still listed");
     let (new_key, _) = after.1[0];
-    assert_eq!(new_key, old_key, "a minor does not move an atom (minted old)");
+    assert_eq!(
+        new_key, old_key,
+        "a minor does not move an atom (minted old)"
+    );
     assert!(
         proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_desc_holds(p, new_key, hash) }),
         "the desc names the atom's old address"

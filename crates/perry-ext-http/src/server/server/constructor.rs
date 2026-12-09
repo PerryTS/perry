@@ -27,7 +27,13 @@ unsafe extern "C" {
     fn js_rel_gt(left: f64, right: f64) -> f64;
     fn js_rel_lt(left: f64, right: f64) -> f64;
     fn js_runtime_validate_integer_arg(value: f64, name: *const u8, len: u32, min: f64, max: f64);
-    fn js_http_invalid_arg_type(value: f64, name: *const u8, len: usize, expected: *const u8, expected_len: usize) -> !;
+    fn js_http_invalid_arg_type(
+        value: f64,
+        name: *const u8,
+        len: usize,
+        expected: *const u8,
+        expected_len: usize,
+    ) -> !;
     fn js_http_check_validation_mode(value: f64, parser_was_set: bool);
     fn js_http_headers_timeout_range(value: f64) -> !;
 }
@@ -48,7 +54,15 @@ fn callable(value: f64) -> bool {
 
 fn invalid_type(value: f64, name: &'static str, expected: &'static str) -> ! {
     // SAFETY: both UTF-8 literals remain live for the complete call.
-    unsafe { js_http_invalid_arg_type(value, name.as_ptr(), name.len(), expected.as_ptr(), expected.len()) }
+    unsafe {
+        js_http_invalid_arg_type(
+            value,
+            name.as_ptr(),
+            name.len(),
+            expected.as_ptr(),
+            expected.len(),
+        )
+    }
 }
 
 fn word(value: JsValue) -> f64 {
@@ -124,12 +138,10 @@ impl Options {
         let mut index = 0.0;
         while truthy(unsafe { js_rel_lt(index, length.get()) }) {
             let item_scope = TransientRootScope::enter();
-            let item = item_scope.root_nanbox(unsafe {
-                js_reflect_get(headers.get(), index, headers.get())
-            });
-            let folded = item_scope.root_nanbox(unsafe {
-                perry_ffi::runtime_call(item.get(), b"toLowerCase", &[])
-            });
+            let item = item_scope
+                .root_nanbox(unsafe { js_reflect_get(headers.get(), index, headers.get()) });
+            let folded = item_scope
+                .root_nanbox(unsafe { perry_ffi::runtime_call(item.get(), b"toLowerCase", &[]) });
             perry_ffi::set_add(boxed(unique.get()), boxed(folded.get()));
             index += 1.0;
         }
@@ -142,7 +154,15 @@ impl Options {
             return None;
         }
         // SAFETY: key lives across the call and the runtime consumes a tagged value.
-        unsafe { js_runtime_validate_integer_arg(value, key.as_ptr(), key.len() as u32, 0.0, MAX_REQUEST_TIMEOUT_MS) };
+        unsafe {
+            js_runtime_validate_integer_arg(
+                value,
+                key.as_ptr(),
+                key.len() as u32,
+                0.0,
+                MAX_REQUEST_TIMEOUT_MS,
+            )
+        };
         Some(value)
     }
 
@@ -198,22 +218,37 @@ pub(super) fn with_options<R>(
     };
     let options = Options(scope.root_nanbox(options));
     let incoming = scope.root_nanbox(unsafe { js_http_option_incoming_message(options.0.get()) });
-    receiver.symbol(js_http_server_incoming_key, if truthy(incoming.get()) {
-        incoming.get()
-    } else {
-        unsafe { js_http_default_incoming_message() }
-    });
+    receiver.symbol(
+        js_http_server_incoming_key,
+        if truthy(incoming.get()) {
+            incoming.get()
+        } else {
+            unsafe { js_http_default_incoming_message() }
+        },
+    );
     let response = scope.root_nanbox(unsafe { js_http_option_server_response(options.0.get()) });
-    receiver.symbol(js_http_server_response_key, if truthy(response.get()) {
-        response.get()
-    } else {
-        unsafe { js_http_default_server_response() }
-    });
-    receiver.set("maxHeaderSize", options.integer("maxHeaderSize").unwrap_or(undefined));
+    receiver.symbol(
+        js_http_server_response_key,
+        if truthy(response.get()) {
+            response.get()
+        } else {
+            unsafe { js_http_default_server_response() }
+        },
+    );
+    receiver.set(
+        "maxHeaderSize",
+        options.integer("maxHeaderSize").unwrap_or(undefined),
+    );
     let optimize = options.boolean("optimizeEmptyRequests", "options.optimizeEmptyRequests");
-    receiver.symbol(js_http_server_optimize_key, word(JsValue::from_bool(optimize.unwrap_or(false))));
+    receiver.symbol(
+        js_http_server_optimize_key,
+        word(JsValue::from_bool(optimize.unwrap_or(false))),
+    );
     let insecure = options.boolean("insecureHTTPParser", "options.insecureHTTPParser");
-    receiver.set("insecureHTTPParser", insecure.map_or(undefined, |v| word(JsValue::from_bool(v))));
+    receiver.set(
+        "insecureHTTPParser",
+        insecure.map_or(undefined, |v| word(JsValue::from_bool(v))),
+    );
     let validation = scope.root_nanbox(options.get("httpValidation"));
     if !boxed(validation.get()).is_undefined() {
         unsafe { js_http_check_validation_mode(validation.get(), insecure.is_some()) };
@@ -225,7 +260,11 @@ pub(super) fn with_options<R>(
     let supplied_headers = options.integer("headersTimeout");
     let headers_timeout = supplied_headers.unwrap_or_else(|| {
         let n = unsafe { js_number_from_value(receiver.get(b"requestTimeout")) };
-        if n.is_nan() { n } else { n.min(60_000.0) }
+        if n.is_nan() {
+            n
+        } else {
+            n.min(60_000.0)
+        }
     });
     receiver.set("headersTimeout", headers_timeout);
     if truthy(unsafe { js_rel_gt(receiver.get(b"requestTimeout"), 0.0) })
@@ -242,13 +281,31 @@ pub(super) fn with_options<R>(
     receiver.set("keepAliveTimeout", keep_alive_timeout);
     let keep_alive_timeout_buffer = options.integer("keepAliveTimeoutBuffer").unwrap_or(1_000.0);
     receiver.set("keepAliveTimeoutBuffer", keep_alive_timeout_buffer);
-    receiver.set("connectionsCheckingInterval", options.integer("connectionsCheckingInterval").unwrap_or(30_000.0));
-    let require_host = options.boolean("requireHostHeader", "options.requireHostHeader").unwrap_or(true);
+    receiver.set(
+        "connectionsCheckingInterval",
+        options
+            .integer("connectionsCheckingInterval")
+            .unwrap_or(30_000.0),
+    );
+    let require_host = options
+        .boolean("requireHostHeader", "options.requireHostHeader")
+        .unwrap_or(true);
     receiver.set("requireHostHeader", word(JsValue::from_bool(require_host)));
     let join = options.boolean("joinDuplicateHeaders", "options.joinDuplicateHeaders");
-    receiver.set("joinDuplicateHeaders", join.map_or(undefined, |v| word(JsValue::from_bool(v))));
-    let reject_body = options.boolean("rejectNonStandardBodyWrites", "options.rejectNonStandardBodyWrites").unwrap_or(false);
-    receiver.set("rejectNonStandardBodyWrites", word(JsValue::from_bool(reject_body)));
+    receiver.set(
+        "joinDuplicateHeaders",
+        join.map_or(undefined, |v| word(JsValue::from_bool(v))),
+    );
+    let reject_body = options
+        .boolean(
+            "rejectNonStandardBodyWrites",
+            "options.rejectNonStandardBodyWrites",
+        )
+        .unwrap_or(false);
+    receiver.set(
+        "rejectNonStandardBodyWrites",
+        word(JsValue::from_bool(reject_body)),
+    );
     let upgrade = unsafe { js_http_option_should_upgrade(options.0.get()) };
     let upgrade = if boxed(upgrade).is_undefined() {
         unsafe { js_http_default_should_upgrade() }
@@ -268,14 +325,20 @@ pub(super) fn with_options<R>(
     unsafe { js_event_emitter_subclass_init(receiver.value(), undefined) };
     let delay = optional_number(delay.get(), "options.keepAliveInitialDelay").unwrap_or(0.0);
     let high_water = optional_number(high_water.get(), "options.highWaterMark");
-    let high_water = high_water.filter(|n| !(*n < 0.0))
+    let high_water = high_water
+        .filter(|n| !(*n < 0.0))
         .unwrap_or_else(|| unsafe { js_node_stream_get_default_hwm(undefined) });
     let delay = ((delay.max(0.0) / 1000.0).trunc() % 4294967296.0) as u32 as i32 as f64;
     receiver.set("_connections", 0.0);
     receiver.symbol(js_http_server_async_id_key, -1.0);
     receiver.set("_handle", word(JsValue::NULL));
     receiver.set("_usingWorkers", word(JsValue::FALSE));
-    receiver.set("_workers", word(JsValue::from_object_ptr(unsafe { perry_ffi::js_array_alloc(0) })));
+    receiver.set(
+        "_workers",
+        word(JsValue::from_object_ptr(unsafe {
+            perry_ffi::js_array_alloc(0)
+        })),
+    );
     receiver.set("_unref", word(JsValue::FALSE));
     receiver.set("_listeningId", 1.0);
     receiver.set("allowHalfOpen", word(JsValue::TRUE));
@@ -306,11 +369,16 @@ fn reject_body_option_defaults_and_explicit_values() {
     let read = |options| {
         let options = roots.root_nanbox(options);
         let owner = word(perry_ffi::alloc_object());
-        with_options(owner, options.get(), undefined, |_, server, listener, options| {
-            assert!(boxed(options.unique_headers()).is_null());
-            assert!(boxed(listener.get()).is_undefined());
-            server.reject_non_standard_body_writes
-        })
+        with_options(
+            owner,
+            options.get(),
+            undefined,
+            |_, server, listener, options| {
+                assert!(boxed(options.unique_headers()).is_null());
+                assert!(boxed(listener.get()).is_undefined());
+                server.reject_non_standard_body_writes
+            },
+        )
     };
     assert!(!read(undefined));
     let empty = roots.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));

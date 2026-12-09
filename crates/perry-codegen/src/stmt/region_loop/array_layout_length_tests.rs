@@ -11,7 +11,8 @@ fn bin(op: BinaryOp, left: Expr, right: Expr) -> Expr {
     }
 }
 fn local(id: u32, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

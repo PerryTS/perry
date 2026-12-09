@@ -88,11 +88,7 @@ pub(crate) fn emit_map_kind_entry(
             blk.call_void("js_map_clear", &[(I64, map)]);
             double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
         }
-        "get" => blk.call(
-            DOUBLE,
-            "js_map_get__Map",
-            &[(I64, map), (DOUBLE, &args[0])],
-        ),
+        "get" => blk.call(DOUBLE, "js_map_get__Map", &[(I64, map), (DOUBLE, &args[0])]),
         "set" => {
             let receiver = blk.call(
                 I64,

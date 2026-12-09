@@ -90,7 +90,11 @@ fn delete_between_keeps_chain() {
 
 #[test]
 fn method_call_on_object_keeps_chain() {
-    let pf = with_constructor("", &format!("{STORE} if (u === \"z\") dst[u](); {INNER}"), true);
+    let pf = with_constructor(
+        "",
+        &format!("{STORE} if (u === \"z\") dst[u](); {INNER}"),
+        true,
+    );
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
@@ -128,7 +132,11 @@ fn object_passed_keeps_chain() {
 
 #[test]
 fn closure_capture_keeps_chain() {
-    let pf = with_constructor("", &format!("{STORE} const g = () => dst; g(); {INNER}"), true);
+    let pf = with_constructor(
+        "",
+        &format!("{STORE} const g = () => dst; g(); {INNER}"),
+        true,
+    );
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 

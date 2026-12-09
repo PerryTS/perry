@@ -37,7 +37,9 @@ fn json_construction_during_incremental_marking_preserves_black_births() {
         let value = text.with_mut_ptr(|text| crate::json::test_json_parse_direct(text));
         let root = scope.root_nanbox_u64(value.bits());
         assert_ne!(
-            u8::from(crate::gc::mark_state::is_marked(header_from_user_ptr(value.as_pointer::<u8>()))),
+            u8::from(crate::gc::mark_state::is_marked(header_from_user_ptr(
+                value.as_pointer::<u8>()
+            ))),
             0
         );
         for _ in 0..100_000 {

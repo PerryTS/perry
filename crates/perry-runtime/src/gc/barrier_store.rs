@@ -5,9 +5,8 @@
 //! `use` lines.
 
 use super::barrier::{
-    bump_write_barrier_trace_counter, decode_heap_addr,
-    malloc_gc_parent_addr, write_barrier_decoded_parent, write_barrier_slot_decoded,
-    write_barriers_enabled,
+    bump_write_barrier_trace_counter, decode_heap_addr, malloc_gc_parent_addr,
+    write_barrier_decoded_parent, write_barrier_slot_decoded, write_barriers_enabled,
 };
 use super::barrier_arming::barrier_remembering_armed;
 use super::telemetry::BarrierTraceCounter;
@@ -266,9 +265,14 @@ macro_rules! validated_parent_hit_test {
             // address and the inline tags (short string, internal word,
             // primitive) owe nothing; a handle, an address-shaped word or a
             // traced store take the general path.
-            let address_shaped =
-                tag < 0x7FF8_0000_0000_0000 && (child >> 48) == 0 && child >= 0x10000 && child & 0x7 == 0;
-            if address_shaped || tag == crate::value::HANDLE_TAG || !super::policy::gc_trace_known_off() {
+            let address_shaped = tag < 0x7FF8_0000_0000_0000
+                && (child >> 48) == 0
+                && child >= 0x10000
+                && child & 0x7 == 0;
+            if address_shaped
+                || tag == crate::value::HANDLE_TAG
+                || !super::policy::gc_trace_known_off()
+            {
                 become validated_parent_store_general(parent_user, slot_addr, child);
             }
             return;
@@ -327,7 +331,12 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
     slot_addr: u64,
     child: u64,
 ) {
-    validated_parent_hit_test!(parent_user, slot_addr, child, super::barrier::old_arena_slot_unrecorded)
+    validated_parent_hit_test!(
+        parent_user,
+        slot_addr,
+        child,
+        super::barrier::old_arena_slot_unrecorded
+    )
 }
 
 /// [`js_write_barrier_slot_validated_parent`] for an array ELEMENT store the
@@ -341,8 +350,17 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
 /// ([`old_arena_array_slot_unrecorded`](super::barrier::old_arena_array_slot_unrecorded)).
 /// The hit test and every other path are those of the validated-parent entry.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_write_barrier_slot_array_element(parent_user: u64, slot_addr: u64, child: u64) {
-    validated_parent_hit_test!(parent_user, slot_addr, child, super::barrier::old_arena_array_slot_unrecorded)
+pub extern "C" fn js_write_barrier_slot_array_element(
+    parent_user: u64,
+    slot_addr: u64,
+    child: u64,
+) {
+    validated_parent_hit_test!(
+        parent_user,
+        slot_addr,
+        child,
+        super::barrier::old_arena_array_slot_unrecorded
+    )
 }
 
 /// [`js_write_barrier_slot_validated_parent`] outside its hit test: the
@@ -364,7 +382,12 @@ extern "C" fn validated_parent_store_general(parent_user: u64, slot_addr: u64, c
     // An owned old arena parent: its block descriptor gives the bitmap, and a
     // repeated store into one old slot answers from the slot's own bit.
     if let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) {
-        super::barrier::old_arena_parent_store(bits, parent_user as usize, slot_addr as usize, child_addr);
+        super::barrier::old_arena_parent_store(
+            bits,
+            parent_user as usize,
+            slot_addr as usize,
+            child_addr,
+        );
         return;
     }
     write_barrier_decoded_parent(parent_user as usize, slot_addr as usize, child_addr, false);

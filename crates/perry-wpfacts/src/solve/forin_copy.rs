@@ -96,7 +96,14 @@ impl Model {
     /// FORIN-SAMEKEY: enumerable key `a` of link `t` of subject `c.origin`:
     /// `o.a` gets the subject's [[Get]] of `a` (accessors run with the
     /// subject as receiver).
-    pub(super) fn forin_copy_named(&mut self, t: Tok, o: NodeId, site: SiteId, c: SameCopy, a: Atom) {
+    pub(super) fn forin_copy_named(
+        &mut self,
+        t: Tok,
+        o: NodeId,
+        site: SiteId,
+        c: SameCopy,
+        a: Atom,
+    ) {
         if !self.enum_string_key(a) {
             return;
         }

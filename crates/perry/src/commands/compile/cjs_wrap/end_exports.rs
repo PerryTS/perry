@@ -73,9 +73,9 @@ fn string_arg(args: &[ast::ExprOrSpread]) -> bool {
 fn inert(e: &ast::Expr, bound: &Bound) -> Option<bool> {
     match e {
         ast::Expr::Paren(p) => inert(&p.expr, bound),
-        ast::Expr::Lit(ast::Lit::Str(_) | ast::Lit::Num(_) | ast::Lit::Bool(_) | ast::Lit::Null(_)) => {
-            Some(true)
-        }
+        ast::Expr::Lit(
+            ast::Lit::Str(_) | ast::Lit::Num(_) | ast::Lit::Bool(_) | ast::Lit::Null(_),
+        ) => Some(true),
         ast::Expr::Tpl(t) if t.exprs.is_empty() => Some(true),
         ast::Expr::Ident(id) => bound.get(id.sym.as_ref()).copied(),
         ast::Expr::Call(c) => {
@@ -142,8 +142,10 @@ fn inert(e: &ast::Expr, bound: &Bound) -> Option<bool> {
 }
 
 fn reserved(name: &str) -> bool {
-    matches!(name, "module" | "exports" | "require" | "Symbol" | "arguments")
-        || name.starts_with("__perry")
+    matches!(
+        name,
+        "module" | "exports" | "require" | "Symbol" | "arguments"
+    ) || name.starts_with("__perry")
         || name.starts_with("__cjs")
         || name.starts_with("_req_")
         || name.starts_with("_lazyreq_")
@@ -363,9 +365,15 @@ mod tests {
         assert!(w.contains("exports: {},"), "{w}");
         assert!(!w.contains("__perry_cjs_end"), "{w}");
         let alias = wrapped("exports.c = 1\nmodule.exports = { c: 2, d: 3 }\n");
-        assert!(alias.contains("exports: __perry_declared_keys_object(\"c\"),"), "{alias}");
+        assert!(
+            alias.contains("exports: __perry_declared_keys_object(\"c\"),"),
+            "{alias}"
+        );
         let plain = wrapped("exports.c = 1\nexports.d = require('./x.cjs')\n");
-        assert!(plain.contains("__perry_declared_keys_object(\"c\", \"d\")"), "{plain}");
+        assert!(
+            plain.contains("__perry_declared_keys_object(\"c\", \"d\")"),
+            "{plain}"
+        );
     }
 
     #[test]

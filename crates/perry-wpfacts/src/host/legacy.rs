@@ -63,31 +63,44 @@ impl Legacy {
         if o.indexed.is_none() && o.named.is_none() {
             return None;
         }
-        let entry = |what: &str, kind: RealmKind, effects: Vec<RealmEffect>, out: &mut Vec<RealmEntry>| {
-            let name = super::table::leak(format!("{}.{what}", o.name));
-            out.push(RealmEntry {
-                name,
-                kind,
-                births: &[],
-                module: None,
-                facts: "",
-                effects: Box::leak(effects.into_boxed_slice()),
-                own: &[],
-                proto: Some("Function.prototype"),
-                value: None,
-            });
-            name
-        };
-        let op = |what: &str, f: &Option<HostExoticOp>, kind: RealmKind, out: &mut Vec<RealmEntry>| {
-            f.as_ref().map(|f| entry(what, kind, f.effects.clone(), out))
-        };
+        let entry =
+            |what: &str, kind: RealmKind, effects: Vec<RealmEffect>, out: &mut Vec<RealmEntry>| {
+                let name = super::table::leak(format!("{}.{what}", o.name));
+                out.push(RealmEntry {
+                    name,
+                    kind,
+                    births: &[],
+                    module: None,
+                    facts: "",
+                    effects: Box::leak(effects.into_boxed_slice()),
+                    own: &[],
+                    proto: Some("Function.prototype"),
+                    value: None,
+                });
+                name
+            };
+        let op =
+            |what: &str, f: &Option<HostExoticOp>, kind: RealmKind, out: &mut Vec<RealmEntry>| {
+                f.as_ref()
+                    .map(|f| entry(what, kind, f.effects.clone(), out))
+            };
         let indexed = o.indexed.as_ref().map(|ix| Exotic {
-            get: entry("<indexed>.<get>", RealmKind::Getter, vec![RealmEffect::Returns(ix.get.clone())], out),
+            get: entry(
+                "<indexed>.<get>",
+                RealmKind::Getter,
+                vec![RealmEffect::Returns(ix.get.clone())],
+                out,
+            ),
             set: op("<indexed>.<set>", &ix.set, RealmKind::Setter, out),
         });
         let named = o.named.as_ref().map(|n| Named {
             props: Exotic {
-                get: entry("<named>.<get>", RealmKind::Getter, vec![RealmEffect::Returns(n.get.clone())], out),
+                get: entry(
+                    "<named>.<get>",
+                    RealmKind::Getter,
+                    vec![RealmEffect::Returns(n.get.clone())],
+                    out,
+                ),
                 set: op("<named>.<set>", &n.set, RealmKind::Setter, out),
             },
             delete: op("<named>.<delete>", &n.delete, RealmKind::Method, out),
@@ -153,7 +166,10 @@ fn kind(m: &Model, key: Key) -> Option<K> {
         Key::Named(a) => {
             // A constant index store names its index slot (`Cons::StoreIndexed`).
             if m.is_internal_atom(a) {
-                return m.index_slot_atom(a).filter(|&i| i < u32::MAX).map(|_| K::Index);
+                return m
+                    .index_slot_atom(a)
+                    .filter(|&i| i < u32::MAX)
+                    .map(|_| K::Index);
             }
             let s = m.atoms[a as usize].as_str();
             // A Symbol is neither (§3.9.1 step 1 and 2 take Strings only).
@@ -168,7 +184,8 @@ fn kind(m: &Model, key: Key) -> Option<K> {
 /// ECMA-262 6.1.7: an array index is a canonical numeric String of an
 /// integer in [0, 2^32 - 2].
 fn array_index(s: &str) -> bool {
-    let canonical = s == "0" || (!s.starts_with('0') && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+    let canonical =
+        s == "0" || (!s.starts_with('0') && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
     canonical && s.len() <= 10 && s.parse::<u64>().is_ok_and(|n| n < u32::MAX as u64)
 }
 
@@ -382,9 +399,9 @@ pub(crate) fn verdict_blocked(m: &Model, t: Tok, a: Atom, store: bool) -> bool {
     let Some(p) = props(m, t) else { return false };
     match kind(m, Key::Named(a)) {
         Some(K::Index | K::Unknown) => true,
-        Some(K::Name(_)) => p.named.is_some_and(|n| {
-            n.override_builtins || (store && n.props.set.is_some())
-        }),
+        Some(K::Name(_)) => p
+            .named
+            .is_some_and(|n| n.override_builtins || (store && n.props.set.is_some())),
         None => false,
     }
 }

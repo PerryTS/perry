@@ -68,7 +68,10 @@ fn rin_own_key_keeps_the_arm() {
 /// Control: a key stored later (the answer re-asked as fields grow).
 #[test]
 fn rin_key_stored_later_keeps_the_arm() {
-    assert!(direct_live("setTimeout(() => { g.zz = 2; }, 0);", "'zz' in g"));
+    assert!(direct_live(
+        "setTimeout(() => { g.zz = 2; }, 0);",
+        "'zz' in g"
+    ));
 }
 
 /// Control: a store of `undefined` still makes the key.
@@ -117,7 +120,10 @@ fn rin_proxy_has_trap_keeps_the_arm() {
 /// Control: a computed key of no known name.
 #[test]
 fn rin_unknown_key_keeps_the_arm() {
-    assert!(direct_live("const q = process.argv[2] as string;", "q in g"));
+    assert!(direct_live(
+        "const q = process.argv[2] as string;",
+        "q in g"
+    ));
 }
 
 /// Control: the negation keeps its arm (`false` for a lacking key).

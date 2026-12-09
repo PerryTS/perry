@@ -53,7 +53,9 @@ const HEAD: &str = "const unknown: any = new Function(process.argv[2])();
 
 fn solved(src: &str) -> crate::model::Model {
     let src = &format!("export {{}};\n{src}");
-    let ast = Box::leak(Box::new(perry_parser::parse_typescript(src, "t.ts").unwrap()));
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(src, "t.ts").unwrap(),
+    ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
     let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 5_000_000;
@@ -72,7 +74,12 @@ fn solved(src: &str) -> crate::model::Model {
 /// The user classes (`A`, `B`) any element or index of token `t` holds.
 fn held(m: &crate::model::Model, t: u32) -> std::collections::BTreeSet<String> {
     use crate::model::TokKind;
-    let mut ns: Vec<u32> = m.fields.iter().filter(|((o, _), _)| *o == t).map(|(_, &f)| f).collect();
+    let mut ns: Vec<u32> = m
+        .fields
+        .iter()
+        .filter(|((o, _), _)| *o == t)
+        .map(|(_, &f)| f)
+        .collect();
     ns.extend(m.field_any.get(&t).copied());
     let mut out = std::collections::BTreeSet::new();
     for n in ns {
@@ -102,7 +109,11 @@ fn per_run(w: &str) {
     let args: Vec<u32> = (0..m.toks.len() as u32)
         .filter(|&t| match m.toks[t as usize] {
             TokKind::Obj(tm, c) => {
-                c != NO_CTX && matches!(m.tmpls[tm as usize].kind, crate::model::TmplKind::Args { .. })
+                c != NO_CTX
+                    && matches!(
+                        m.tmpls[tm as usize].kind,
+                        crate::model::TmplKind::Args { .. }
+                    )
             }
             _ => false,
         })
@@ -111,7 +122,10 @@ fn per_run(w: &str) {
     assert!(args.len() >= 2, "an arguments object per run: {args:?}");
     for t in args {
         let h = held(&m, t);
-        assert!(h.len() <= 1, "arguments object {t} holds one call's argument: {h:?}");
+        assert!(
+            h.len() <= 1,
+            "arguments object {t} holds one call's argument: {h:?}"
+        );
     }
 }
 
@@ -133,7 +147,9 @@ fn a_spread_of_arguments_reaches_the_callee() {
 
 #[test]
 fn arguments_passed_to_a_user_function_see_only_their_own_call() {
-    per_run("function pick(a: any): any { return a[0]; } function w(): any { return pick(arguments); }");
+    per_run(
+        "function pick(a: any): any { return a[0]; } function w(): any { return pick(arguments); }",
+    );
 }
 
 #[test]

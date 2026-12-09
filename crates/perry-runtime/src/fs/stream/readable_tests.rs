@@ -592,7 +592,9 @@ fn pipe_read_stream_waits_for_its_writer_on_the_pool() {
     let _ = turns_returned.send(());
     writer_thread.join().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while EVENTS.with(|events| !events.borrow().contains(&1)) && std::time::Instant::now() < deadline {
+    while EVENTS.with(|events| !events.borrow().contains(&1))
+        && std::time::Instant::now() < deadline
+    {
         crate::event_pump::pump_net_for_test(std::time::Duration::from_millis(5));
         drain_turns();
     }
@@ -606,5 +608,9 @@ fn pipe_read_stream_waits_for_its_writer_on_the_pool() {
         Vec::<u8>::new(),
         "the read of a silent pipe held the JS thread until its writer wrote"
     );
-    assert_eq!(events, vec![3, 1], "the chunk, then the end, arrive as loop completions");
+    assert_eq!(
+        events,
+        vec![3, 1],
+        "the chunk, then the end, arrive as loop completions"
+    );
 }

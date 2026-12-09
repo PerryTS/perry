@@ -1,6 +1,10 @@
 use super::*;
 
-pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Item = &'static RealmEffect>) {
+pub(super) fn run_block(
+    m: &mut Model,
+    run: &mut Run,
+    effects: impl Iterator<Item = &'static RealmEffect>,
+) {
     let call = run.call;
     for e in effects {
         // Birth order: past the declaration's own store of `this.k` on this
@@ -33,12 +37,27 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                 m.identity(a, IdentityRoute::StrictEq);
                 m.identity(b, IdentityRoute::StrictEq);
                 let dst = m.node_l("native-same-object");
-                let same_binding = left == right && left.steps.is_empty()
-                    && matches!(left.root, RealmSlotRoot::Local(_) | RealmSlotRoot::Arg(_) | RealmSlotRoot::This | RealmSlotRoot::Callee);
+                let same_binding = left == right
+                    && left.steps.is_empty()
+                    && matches!(
+                        left.root,
+                        RealmSlotRoot::Local(_)
+                            | RealmSlotRoot::Arg(_)
+                            | RealmSlotRoot::This
+                            | RealmSlotRoot::Callee
+                    );
                 let primitives = matches!(e, RealmEffect::StrictEqual { .. });
-                let rule = Cons::SameObject { left: a, right: b, dst, same_binding, primitives };
+                let rule = Cons::SameObject {
+                    left: a,
+                    right: b,
+                    dst,
+                    same_binding,
+                    primitives,
+                };
                 m.cons(a, rule);
-                if a != b { m.cons(b, rule); }
+                if a != b {
+                    m.cons(b, rule);
+                }
                 run.locals.push(dst);
             }
             RealmEffect::GreaterThan { left, right } => {
@@ -48,7 +67,14 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                 let reason = m.reason("ToPrimitive compare");
                 let rule = Cons::GreaterThan { left, right, dst };
                 for operand in [left, right] {
-                    m.cons(operand, Cons::Implicit { reason, proto: Protocol::ToPrimitive, region: m.thrown });
+                    m.cons(
+                        operand,
+                        Cons::Implicit {
+                            reason,
+                            proto: Protocol::ToPrimitive,
+                            region: m.thrown,
+                        },
+                    );
                     m.cons(operand, rule);
                 }
                 run.locals.push(dst);
@@ -62,22 +88,56 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
             RealmEffect::NumericStep { slot, increment } => {
                 let value = run.operand(m, &RealmOperand::Slot(slot.clone()));
                 let reason = m.reason("ToNumeric");
-                m.cons(value, Cons::Implicit { reason, proto: Protocol::ToPrimitive, region: m.thrown });
+                m.cons(
+                    value,
+                    Cons::Implicit {
+                        reason,
+                        proto: Protocol::ToPrimitive,
+                        region: m.thrown,
+                    },
+                );
                 let dst = m.node_l("native-numeric-step");
-                m.cons(value, Cons::Arith { dst, other: NO_NODE });
-                m.cons(value, Cons::Range {
-                    op: RangeOp::Step(if *increment { 1 } else { -1 }),
-                    other: NO_NODE, dst, right: false,
-                });
+                m.cons(
+                    value,
+                    Cons::Arith {
+                        dst,
+                        other: NO_NODE,
+                    },
+                );
+                m.cons(
+                    value,
+                    Cons::Range {
+                        op: RangeOp::Step(if *increment { 1 } else { -1 }),
+                        other: NO_NODE,
+                        dst,
+                        right: false,
+                    },
+                );
                 run.locals.push(dst);
             }
-            RealmEffect::When { local, kind, effects } => {
+            RealmEffect::When {
+                local,
+                kind,
+                effects,
+            } => {
                 let bound = run.locals[usize::from(*local)];
                 let narrowed = m.node_l("native-arm-value");
                 let mut frame = run.clone();
                 frame.locals[usize::from(*local)] = narrowed;
-                let native = m.native_callees.last().and_then(|&(c, function, _)| (c == call).then_some(function));
-                m.declared_arm(bound, *kind, narrowed, DeclaredArm { run: frame, native, effects });
+                let native = m
+                    .native_callees
+                    .last()
+                    .and_then(|&(c, function, _)| (c == call).then_some(function));
+                m.declared_arm(
+                    bound,
+                    *kind,
+                    narrowed,
+                    DeclaredArm {
+                        run: frame,
+                        native,
+                        effects,
+                    },
+                );
             }
             RealmEffect::GetOnce(s) => {
                 let value = run.node(m, s).unwrap_or_else(|| m.node_l("native-get"));
@@ -105,7 +165,14 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                             let ek = m.elem_key();
                             let dst = m.node_l("native-elems-read");
                             for n in v.spread {
-                                m.cons(n, Cons::Load { key: ek, dst, region: m.thrown });
+                                m.cons(
+                                    n,
+                                    Cons::Load {
+                                        key: ek,
+                                        dst,
+                                        region: m.thrown,
+                                    },
+                                );
                             }
                         }
                         // A bare slot or its elements: the ordinary chain
@@ -208,15 +275,21 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
             // (`new server[kIncomingMessage](socket)`); the object is
             // `returned(N)`, one per run, so a later operand naming it
             // names the same object.
-            RealmEffect::Calls { callee, args, host, construct: true, .. } => {
+            RealmEffect::Calls {
+                callee,
+                args,
+                host,
+                construct: true,
+                ..
+            } => {
                 let ret = match run.node(m, callee) {
                     Some(ctor) => {
                         let args: Vec<NodeId> = args
                             .iter()
                             .map(|a| match a {
-                                RealmOperand::Slot(s) => run
-                                    .channel(m, s)
-                                    .unwrap_or_else(|| run.operand(m, a)),
+                                RealmOperand::Slot(s) => {
+                                    run.channel(m, s).unwrap_or_else(|| run.operand(m, a))
+                                }
                                 _ => run.operand(m, a),
                             })
                             .collect();
@@ -230,7 +303,14 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                 };
                 run.returned.push(ret);
             }
-            RealmEffect::Calls { callee, this, args, host, if_callable, construct: false } => {
+            RealmEffect::Calls {
+                callee,
+                this,
+                args,
+                host,
+                if_callable,
+                construct: false,
+            } => {
                 let checked = if_callable.map(|i| {
                     let n = run.operand(m, &args[usize::from(i)]);
                     let dst = m.node_l("native-callable");
@@ -251,10 +331,24 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                         }
                     };
                     let dst = m.node_l("native-registration-receiver");
-                    m.cons(callback, Cons::Guard { test: crate::model::guard::TRUTHY, from, dst });
+                    m.cons(
+                        callback,
+                        Cons::Guard {
+                            test: crate::model::guard::TRUTHY,
+                            from,
+                            dst,
+                        },
+                    );
                     let key = step_key(m, &callee.steps[0]);
                     let method = m.node_l("native-registration-method");
-                    m.cons(dst, Cons::Load { key, dst: method, region: m.thrown });
+                    m.cons(
+                        dst,
+                        Cons::Load {
+                            key,
+                            dst: method,
+                            region: m.thrown,
+                        },
+                    );
                     Some(method)
                 } else {
                     run.node(m, callee)
@@ -268,7 +362,8 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                         // arguments from N on, or the slot's elements.
                         let (args, last) = match args.split_last() {
                             Some((RealmOperand::Slot(s), init))
-                                if s.steps.is_empty() && matches!(s.root, RealmSlotRoot::Rest(_)) =>
+                                if s.steps.is_empty()
+                                    && matches!(s.root, RealmSlotRoot::Rest(_)) =>
                             {
                                 (init, Some(s))
                             }
@@ -284,9 +379,9 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                             .enumerate()
                             .map(|(i, a)| match a {
                                 _ if checked.is_some_and(|(pos, _)| pos == i) => checked.unwrap().1,
-                                RealmOperand::Slot(s) => run
-                                    .channel(m, s)
-                                    .unwrap_or_else(|| run.operand(m, a)),
+                                RealmOperand::Slot(s) => {
+                                    run.channel(m, s).unwrap_or_else(|| run.operand(m, a))
+                                }
                                 _ => run.operand(m, a),
                             })
                             .collect();
@@ -303,7 +398,16 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                                 true => m.host_report,
                                 false => m.extent_region(m.calls[call as usize].region),
                             };
-                            cb_call_spread_in(m, call, cb, this, args, spread, thrown, first_literal)
+                            cb_call_spread_in(
+                                m,
+                                call,
+                                cb,
+                                this,
+                                args,
+                                spread,
+                                thrown,
+                                first_literal,
+                            )
                         }
                     }
                     None => run.unpassed_returned(m),
@@ -313,16 +417,20 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
             // A store under a key: into the objects of the slot the last
             // step is taken in (`islot(islot(this, signal), reason)`: the
             // receiver's signal).
-            RealmEffect::Stores { src, dst, interface }
-                if matches!(
-                    dst.steps.last(),
-                    Some(
-                        RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_)
-                            | RealmSlotStep::FieldArg(_)
-                            | RealmSlotStep::Internal(_)
-                            | RealmSlotStep::StrKey
-                    )
-                ) =>
+            RealmEffect::Stores {
+                src,
+                dst,
+                interface,
+            } if matches!(
+                dst.steps.last(),
+                Some(
+                    RealmSlotStep::Field(_)
+                        | RealmSlotStep::FieldSymbol(_)
+                        | RealmSlotStep::FieldArg(_)
+                        | RealmSlotStep::Internal(_)
+                        | RealmSlotStep::StrKey
+                )
+            ) =>
             {
                 let [inner @ .., st] = &*dst.steps else {
                     unreachable!("the guard matched a key step")
@@ -386,7 +494,16 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                     for o in base {
                         let site = m.anon_post_site("declared computed store");
                         m.stores[site as usize].key_value = Some(idx);
-                        m.cons(idx, Cons::StoreIndexed { o, src: value, site, shape: 0, region: m.thrown });
+                        m.cons(
+                            idx,
+                            Cons::StoreIndexed {
+                                o,
+                                src: value,
+                                site,
+                                shape: 0,
+                                region: m.thrown,
+                            },
+                        );
                     }
                     continue;
                 }
@@ -430,7 +547,11 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                     );
                 }
             }
-            RealmEffect::Stores { src, dst, interface } => {
+            RealmEffect::Stores {
+                src,
+                dst,
+                interface,
+            } => {
                 // A store into the receiver's elements writes the Array.
                 if let (RealmSlotRoot::This, Some(t)) = (dst.root, run.t) {
                     m.arr_written(t);
@@ -445,7 +566,10 @@ pub(super) fn run_block(m: &mut Model, run: &mut Run, effects: impl Iterator<Ite
                             Some(i) => crate::host::effects::is(m, value, i),
                             None => value,
                         };
-                        Vals { nodes: vec![kept], spread: Vec::new() }
+                        Vals {
+                            nodes: vec![kept],
+                            spread: Vec::new(),
+                        }
                     }
                 };
                 // Rule W10-IDX: a store into the receiver's elements is a
@@ -516,7 +640,12 @@ pub(super) fn native_exact_result<'o>(
     let string = match c.args.get(1) {
         None => false,
         Some(&n) if m.labels[n as usize] == "STRLIT" => {
-            let Some(a) = m.str_literals.iter().find(|(_, v)| **v == n).map(|(a, _)| *a) else {
+            let Some(a) = m
+                .str_literals
+                .iter()
+                .find(|(_, v)| **v == n)
+                .map(|(a, _)| *a)
+            else {
                 return o;
             };
             m.atoms[a as usize] != "buffer"
@@ -557,9 +686,12 @@ pub(crate) fn strkey_set(
         let (owner, name) = r.rsplit_once('.')?;
         let e = declared_at(owner, name)?;
         e.effects.iter().find_map(|f| match f {
-            RealmEffect::Stores { src: RealmOperand::Slot(src), dst, .. }
-                if dst.root == RealmSlotRoot::This
-                    && matches!(&*dst.steps, [RealmSlotStep::StrKey]) =>
+            RealmEffect::Stores {
+                src: RealmOperand::Slot(src),
+                dst,
+                ..
+            } if dst.root == RealmSlotRoot::This
+                && matches!(&*dst.steps, [RealmSlotStep::StrKey]) =>
             {
                 Some((e, src.root))
             }

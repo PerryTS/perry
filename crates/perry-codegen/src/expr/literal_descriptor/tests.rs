@@ -85,7 +85,8 @@ fn fixture(records: usize, fields: usize) -> Module {
     };
     let mut module = Module::new("literal_descriptor_test");
     module.classes.push(class);
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: fields as u32 + 100,
         name: "records".into(),
@@ -196,7 +197,8 @@ fn literal_new() -> Expr {
 }
 
 fn literal_binding(init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1001,
         name: "record".into(),
@@ -514,7 +516,8 @@ fn born_wide_closure_factory_uses_the_same_return_facts() {
         *return_type = Type::Any;
     }
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 2003,
             name: "make".into(),
@@ -594,7 +597,8 @@ fn born_wide_reassigned_parameter_fails_closed() {
 fn born_wide_array_element_evidence() {
     let mut module = fixture(1, 2);
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1002,
             name: "objs".into(),
@@ -620,7 +624,8 @@ fn born_wide_array_element_evidence() {
 
     let mut module = fixture(1, 2);
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1002,
             name: "objs".into(),

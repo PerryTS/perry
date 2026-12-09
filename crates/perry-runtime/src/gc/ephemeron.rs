@@ -263,7 +263,10 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
                     (*entry).key = bits;
                 }
                 if (*entry).key != crate::value::TAG_UNDEFINED
-                    && !crate::weakref::weak_target_should_clear_copied((*entry).key, &self.heap.ptrs)
+                    && !crate::weakref::weak_target_should_clear_copied(
+                        (*entry).key,
+                        &self.heap.ptrs,
+                    )
                 {
                     // Bypass the weak-slot skip for this proven conditional edge.
                     self.visit_slot_with_weak_fact::<DIAGNOSTICS>(

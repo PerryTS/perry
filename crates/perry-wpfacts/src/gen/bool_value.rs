@@ -82,7 +82,8 @@ impl<'a> Gen<'a> {
 /// "undefined": `undefined` only; "symbol": a Symbol only.
 pub(crate) fn typeof_decided(left: &Expr, right: &Expr) -> Option<(u8, u8)> {
     use crate::model::guard::{IS_SYMBOL, NOT_SYMBOL, NOT_UNDEF, UNDEF};
-    let ((Expr::TypeOf(_), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(_))) = (left, right) else {
+    let ((Expr::TypeOf(_), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(_))) = (left, right)
+    else {
         return None;
     };
     match s.as_str() {

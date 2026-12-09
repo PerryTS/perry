@@ -27,8 +27,10 @@ fn modules(mods: &[(&str, &str)]) -> ProgramFacts {
         .iter()
         .map(|(name, src)| {
             let path = format!("{name}.ts");
-            let module = perry_parser::parse_typescript(src, &fixture_source_path(&path)).expect("parses");
-            let mut hir = perry_hir::lower_module(&module, name, &fixture_source_path(&path)).expect("lowers");
+            let module =
+                perry_parser::parse_typescript(src, &fixture_source_path(&path)).expect("parses");
+            let mut hir = perry_hir::lower_module(&module, name, &fixture_source_path(&path))
+                .expect("lowers");
             for imp in &mut hir.imports {
                 if let Some(n) = imp.source.strip_prefix("./") {
                     imp.resolved_path = Some(format!("{n}.ts"));

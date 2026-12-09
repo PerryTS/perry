@@ -78,44 +78,30 @@ mod wasm {
     }
     pub unsafe fn deflate(stream: *mut z_stream, flush: c_int) -> c_int {
         // SAFETY: the caller upholds the zlib stream contract of this unsafe fn.
-        unsafe {
-            rs::deflate(raw(stream), flush)
-        }
+        unsafe { rs::deflate(raw(stream), flush) }
     }
     pub unsafe fn deflateParams(stream: *mut z_stream, level: c_int, strategy: c_int) -> c_int {
         // SAFETY: the caller upholds the zlib stream contract of this unsafe fn.
-        unsafe {
-            rs::deflateParams(raw(stream), level, strategy)
-        }
+        unsafe { rs::deflateParams(raw(stream), level, strategy) }
     }
     pub unsafe fn deflateSetDictionary(stream: *mut z_stream, dict: *const u8, len: u32) -> c_int {
         // SAFETY: the caller upholds the zlib stream contract of this unsafe fn.
-        unsafe {
-            rs::deflateSetDictionary(raw(stream), dict, len)
-        }
+        unsafe { rs::deflateSetDictionary(raw(stream), dict, len) }
     }
     pub unsafe fn deflateEnd(stream: *mut z_stream) -> c_int {
         // SAFETY: the caller upholds the zlib stream contract of this unsafe fn.
-        unsafe {
-            rs::deflateEnd(raw(stream))
-        }
+        unsafe { rs::deflateEnd(raw(stream)) }
     }
     pub unsafe fn inflate(stream: *mut z_stream, flush: c_int) -> c_int {
         // SAFETY: the caller upholds the zlib stream contract of this unsafe fn.
-        unsafe {
-            rs::inflate(raw(stream), flush)
-        }
+        unsafe { rs::inflate(raw(stream), flush) }
     }
     pub unsafe fn inflateSetDictionary(stream: *mut z_stream, dict: *const u8, len: u32) -> c_int {
         // SAFETY: the caller upholds the zlib stream contract of this unsafe fn.
-        unsafe {
-            rs::inflateSetDictionary(raw(stream), dict, len)
-        }
+        unsafe { rs::inflateSetDictionary(raw(stream), dict, len) }
     }
     pub unsafe fn inflateEnd(stream: *mut z_stream) -> c_int {
         // SAFETY: the caller upholds the zlib stream contract of this unsafe fn.
-        unsafe {
-            rs::inflateEnd(raw(stream))
-        }
+        unsafe { rs::inflateEnd(raw(stream)) }
     }
 }

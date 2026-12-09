@@ -22,11 +22,7 @@ use crate::builtins::*;
 /// (owner rule 2026-11-29, `PROGRAM_GLOBAL_KEY`). Whole-program solves only.
 pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
     use perry_hir::realm_manifest::RealmOwnValue;
-    if m.unit_mode
-        || m.unseen_module_runs
-        || m.is_private_atom(a)
-        || !global_object(m, t)
-    {
+    if m.unit_mode || m.unseen_module_runs || m.is_private_atom(a) || !global_object(m, t) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();

@@ -471,7 +471,10 @@ fn runtime_node_operation(
     type_value: f64,
     _value: f64,
 ) -> f64 {
-    if matches!(operation, port_operations::MessagePortOperation::ListenersChanged) {
+    if matches!(
+        operation,
+        port_operations::MessagePortOperation::ListenersChanged
+    ) {
         with_port_states(|map| {
             if let Some(state) = map.get_mut(&port) {
                 update_listener_refs(state, type_value as usize);

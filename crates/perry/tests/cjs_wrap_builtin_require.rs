@@ -449,11 +449,15 @@ fn cjs_wrap_computed_require_and_cache_writer_keep_create_require() {
 fn tracing_channel_require_creates_no_top() {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.cjs");
-    std::fs::write(&entry, r#"
+    std::fs::write(
+        &entry,
+        r#"
         const dc = require("node:diagnostics_channel");
         const channel = dc.tracingChannel("pino_asJson");
         module.exports = channel.hasSubscribers;
-    "#).expect("write fixture");
+    "#,
+    )
+    .expect("write fixture");
 
     let out = Command::new(perry_bin())
         .current_dir(dir.path())
@@ -470,5 +474,8 @@ fn tracing_channel_require_creates_no_top() {
         .expect("compile CommonJS fixture");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "compile failed\n{stderr}");
-    assert!(stderr.contains("read/call sites proven"), "missing facts report\n{stderr}");
+    assert!(
+        stderr.contains("read/call sites proven"),
+        "missing facts report\n{stderr}"
+    );
 }

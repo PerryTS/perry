@@ -114,7 +114,10 @@ impl MarkBits {
         debug_assert!(header >= self.base() && header < self.end());
         debug_assert_eq!(header & ((1 << OBJECT_START_SHIFT) - 1), 0);
         let word = self.extent + (((header & (ALIGN - 1)) >> 9) << 3);
-        (word as *mut u64, 1u64 << ((header >> OBJECT_START_SHIFT) & 63))
+        (
+            word as *mut u64,
+            1u64 << ((header >> OBJECT_START_SHIFT) & 63),
+        )
     }
 
     /// Is the object whose header is at `header` marked?
@@ -313,7 +316,10 @@ mod tests {
             let word = *((base - META) as *const u64).add(META_WORDS + 1);
             assert_eq!(word, 1 << 8);
             bits.note_per_object_sweep();
-            assert_eq!(*((base - META) as *const u64).add(FACTS_WORD), FACT_PER_OBJECT_SWEEP);
+            assert_eq!(
+                *((base - META) as *const u64).add(FACTS_WORD),
+                FACT_PER_OBJECT_SWEEP
+            );
             bits.clear_block();
             assert!(!bits.sweeps_per_object());
             crate::arena::region::unmap(data, size);

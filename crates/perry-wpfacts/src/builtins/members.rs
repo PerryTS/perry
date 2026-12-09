@@ -717,9 +717,13 @@ pub(super) fn bobj_family(what: &str) -> Family {
         | ASYNC_FROM_SYNC_ITERATOR => Family::Iterator,
         "Promise" => Family::Promise,
         "Error" => Family::Error,
-        "IterResult" | "settledRecord" | "unresolved namespace" | "CjsParent" | "CjsRecord" | "require.cache" | "require.extensions" => {
-            Family::Object
-        }
+        "IterResult"
+        | "settledRecord"
+        | "unresolved namespace"
+        | "CjsParent"
+        | "CjsRecord"
+        | "require.cache"
+        | "require.extensions" => Family::Object,
         "primbox" | "arraybox" | "keys" | "json" | "descriptor" | "descriptors" | "groups"
         | "fromEntries" | "mapGroups" | "hostrecord" | "stringrecord" | "nullrecord" => Family::Box,
         "Object()" | "Object(prim)" | "BoxedNumber" | "BoxedString" | "BoxedBoolean"
@@ -1062,7 +1066,11 @@ pub(super) fn realm_fn_own_accessor(name: Option<&str>) -> bool {
 /// (`realm_fn_own_accessor` is the union of these).
 pub(super) fn realm_entry_own_accessor(identity: &str) -> Option<bool> {
     let e = realm_entry(identity)?;
-    Some(e.own.iter().any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })))
+    Some(
+        e.own
+            .iter()
+            .any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })),
+    )
 }
 
 /// The own accessors of host object `ns` the realm declares with every own
@@ -1072,7 +1080,10 @@ pub(super) fn realm_entry_own_accessor(identity: &str) -> Option<bool> {
 /// a declared builtin function (`realm_entry_own_accessor`).
 pub(super) fn realm_declared_own_accessor(ns: BuiltinNs) -> Option<bool> {
     let own = realm_declared_own(ns)?;
-    Some(own.iter().any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })))
+    Some(
+        own.iter()
+            .any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })),
+    )
 }
 
 fn returns_receiver(e: &RealmEntry) -> bool {
@@ -1494,10 +1505,12 @@ pub(crate) fn host_runtime_reads(ns: BuiltinNs, key: Option<&str>) -> bool {
     let Some(entry) = host_entry(ns) else {
         return true;
     };
-    perry_realm_table::RUNTIME_NAMESPACE_READS.iter().any(|&(m, k)| {
-        let m = m.strip_prefix("node:").unwrap_or(m);
-        m.split('.').next() == Some(entry) && (k == "*" || key.is_none_or(|key| key == k))
-    })
+    perry_realm_table::RUNTIME_NAMESPACE_READS
+        .iter()
+        .any(|&(m, k)| {
+            let m = m.strip_prefix("node:").unwrap_or(m);
+            m.split('.').next() == Some(entry) && (k == "*" || key.is_none_or(|key| key == k))
+        })
 }
 
 /// The members of node module `module`'s namespace object perry-runtime
@@ -1648,7 +1661,9 @@ fn stdio_member(ns: BuiltinNs, name: &str) -> Option<Option<Option<Mem>>> {
         {
             Some(Some(mem))
         }
-        (StdioHas::Realm(p, _), StdioHas::Realm(q, _)) if std::ptr::eq(p, q) => realm_mem(p).map(Some),
+        (StdioHas::Realm(p, _), StdioHas::Realm(q, _)) if std::ptr::eq(p, q) => {
+            realm_mem(p).map(Some)
+        }
         _ => None,
     })
 }
@@ -2086,7 +2101,10 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
 /// (`realm_read_statics` of a namespace `X`; no static of a native function
 /// that is not one, the store rule of `Model::store` for builtin functions).
 pub(crate) fn runtime_unread_birth(name: &str) -> bool {
-    let Some(&(_, containers)) = perry_realm_table::RUNTIME_UNREAD_BIRTHS.iter().find(|(n, _)| *n == name) else {
+    let Some(&(_, containers)) = perry_realm_table::RUNTIME_UNREAD_BIRTHS
+        .iter()
+        .find(|(n, _)| *n == name)
+    else {
         return false;
     };
     containers.iter().all(|c| {
@@ -2094,7 +2112,9 @@ pub(crate) fn runtime_unread_birth(name: &str) -> bool {
             return false;
         };
         match super::ns_by_name(x) {
-            Some(ns) => ns_statics(ns).members.is_some() && !realm_read_statics(ns).contains(&"prototype"),
+            Some(ns) => {
+                ns_statics(ns).members.is_some() && !realm_read_statics(ns).contains(&"prototype")
+            }
             None => true,
         }
     })

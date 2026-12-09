@@ -48,7 +48,8 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     crate::family_reach::tok(m, t, _key);
     // This exact slot is read by the two runtime stack getters. Other
     // units or unseen modules may call them outside the current solve.
-    if !m.foreign_code() && matches!(m.toks[t as usize], TokKind::Builtin(BuiltinNs::Error))
+    if !m.foreign_code()
+        && matches!(m.toks[t as usize], TokKind::Builtin(BuiltinNs::Error))
         && matches!(_key, Key::Named(a) if m.atoms[a as usize] == "prepareStackTrace")
     {
         return;
@@ -579,7 +580,8 @@ pub(crate) fn ee_born_call(
     call: CallId,
 ) {
     let may_be_error = native_protocol::emit_event_may_be_error(m, call);
-    if !native_protocol::event_emitter_method(m, r, ThisArg::Tok(r), may_be_error, true, name, call) {
+    if !native_protocol::event_emitter_method(m, r, ThisArg::Tok(r), may_be_error, true, name, call)
+    {
         effects::run_native(m, e, r, call);
     }
 }
@@ -1022,7 +1024,14 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
                     let key = Key::Named(m.atom(&format!("{WK_PREFIX}toStringTag")));
                     let dst = m.node_l("tostringtag-read");
                     m.nodes[dst as usize].sink = true;
-                    m.cons(recv, Cons::Load { key, dst, region: m.thrown });
+                    m.cons(
+                        recv,
+                        Cons::Load {
+                            key,
+                            dst,
+                            region: m.thrown,
+                        },
+                    );
                     ret_prim(m, call, prim::STR);
                 }
                 m.add_tok(recv, origin);

@@ -329,7 +329,11 @@ unsafe fn born_final(
     }
     stamp(obj, LayoutWord(instance_id));
     // The cell is a malloc cell that never moves; its word is current.
-    init_slot(obj, 0, crate::object::slot_value::SlotValue::bits(cell).to_bits());
+    init_slot(
+        obj,
+        0,
+        crate::object::slot_value::SlotValue::bits(cell).to_bits(),
+    );
     for (i, value) in own.iter().enumerate() {
         init_slot(obj, 1 + i, value.get_nanbox_u64());
     }

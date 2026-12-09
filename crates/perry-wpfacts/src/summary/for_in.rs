@@ -876,7 +876,11 @@ impl Model {
             let names = |v: &mut dyn Iterator<Item = Atom>| -> Vec<String> {
                 v.map(|a| {
                     let late = self.spelled_atoms.is_some_and(|n| a as usize >= n);
-                    format!("{}{}", self.atoms[a as usize], if late { "(late)" } else { "" })
+                    format!(
+                        "{}{}",
+                        self.atoms[a as usize],
+                        if late { "(late)" } else { "" }
+                    )
                 })
                 .collect()
             };

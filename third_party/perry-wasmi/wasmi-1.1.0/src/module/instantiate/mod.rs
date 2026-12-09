@@ -6,28 +6,10 @@ mod tests;
 pub use self::error::InstantiationError;
 use super::{element::ElementSegmentKind, export, ConstExpr, InitDataSegment, Module};
 use crate::{
-    core::UntypedVal,
-    error::ErrorKind,
-    errors::MemoryError,
-    func::WasmFuncEntity,
-    memory::DataSegment,
-    module::FuncIdx,
-    value::WithType,
-    AsContext,
-    AsContextMut,
-    ElementSegment,
-    Error,
-    Extern,
-    ExternType,
-    Func,
-    Global,
-    Instance,
-    InstanceEntity,
-    InstanceEntityBuilder,
-    Memory,
-    Ref,
-    Table,
-    Val,
+    core::UntypedVal, error::ErrorKind, errors::MemoryError, func::WasmFuncEntity,
+    memory::DataSegment, module::FuncIdx, value::WithType, AsContext, AsContextMut, ElementSegment,
+    Error, Extern, ExternType, Func, Global, Instance, InstanceEntity, InstanceEntityBuilder,
+    Memory, Ref, Table, Val,
 };
 
 impl Module {
@@ -48,12 +30,29 @@ impl Module {
     ///
     /// [`Linker`]: struct.Linker.html
     /// [`Func`]: [`crate::Func`]
-    pub(crate) fn instantiate<I>(&self,context:impl AsContextMut,externals:I)->Result<Instance,Error>
-    where I:IntoIterator<Item=Extern,IntoIter:ExactSizeIterator>{self.instantiate_impl(context,externals,None)}
+    pub(crate) fn instantiate<I>(
+        &self,
+        context: impl AsContextMut,
+        externals: I,
+    ) -> Result<Instance, Error>
+    where
+        I: IntoIterator<Item = Extern, IntoIter: ExactSizeIterator>,
+    {
+        self.instantiate_impl(context, externals, None)
+    }
 
-    #[cfg(feature="perry-native-trace")]
-    pub(crate) fn instantiate_with_perry_context<I>(&self,context:impl AsContextMut,externals:I,owner:u64)->Result<Instance,Error>
-    where I:IntoIterator<Item=Extern,IntoIter:ExactSizeIterator>{self.instantiate_impl(context,externals,Some(owner))}
+    #[cfg(feature = "perry-native-trace")]
+    pub(crate) fn instantiate_with_perry_context<I>(
+        &self,
+        context: impl AsContextMut,
+        externals: I,
+        owner: u64,
+    ) -> Result<Instance, Error>
+    where
+        I: IntoIterator<Item = Extern, IntoIter: ExactSizeIterator>,
+    {
+        self.instantiate_impl(context, externals, Some(owner))
+    }
 
     fn instantiate_impl<I>(
         &self,
@@ -70,11 +69,12 @@ impl Module {
         }
         let handle = context.as_context_mut().store.inner.alloc_instance();
         let mut builder = InstanceEntity::build(self);
-        #[cfg(feature="perry-native-trace")]
-        if let Some(context)=native_context{builder.set_perry_owner_context(context);}
-        #[cfg(not(feature="perry-native-trace"))]
-        let _=native_context;
-
+        #[cfg(feature = "perry-native-trace")]
+        if let Some(context) = native_context {
+            builder.set_perry_owner_context(context);
+        }
+        #[cfg(not(feature = "perry-native-trace"))]
+        let _ = native_context;
 
         self.extract_imports(&context, &mut builder, externals)?;
         self.extract_functions(&mut context, &mut builder, handle);

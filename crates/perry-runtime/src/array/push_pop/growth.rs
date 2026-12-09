@@ -100,7 +100,9 @@ pub(super) unsafe fn try_extend_in_place(
     }
     let old_capacity = (*arr).capacity;
     debug_assert!(new_capacity > old_capacity);
-    if crate::gc::mark_state::flags(header) & (gc::GC_FLAG_TENURED | gc::GC_FLAG_FORWARDED | gc::GC_FLAG_MARKED) != 0
+    if crate::gc::mark_state::flags(header)
+        & (gc::GC_FLAG_TENURED | gc::GC_FLAG_FORWARDED | gc::GC_FLAG_MARKED)
+        != 0
         || (*header).gc_flags & gc::GC_FLAG_ARENA == 0
     {
         return false;

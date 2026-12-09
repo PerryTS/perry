@@ -129,8 +129,8 @@ impl<'a> Gen<'a> {
         }
         // `if (IterResultGetDone)`: the plain-async step's resolve
         // arm, entered only after a `return` wrote the slot.
-        let done_arm = matches!(condition, Expr::IterResultGetDone)
-            .then(|| self.iter_done_arm.replace(fx.f));
+        let done_arm =
+            matches!(condition, Expr::IterResultGetDone).then(|| self.iter_done_arm.replace(fx.f));
         self.stmts(&then_fx, then_branch);
         if let Some(p) = done_arm {
             self.iter_done_arm = p;
@@ -301,7 +301,9 @@ impl<'a> Gen<'a> {
                         // generic arm of a `Symbol.for` pair returns is the
                         // local's generic node (the whole value when the
                         // pair was not walked as one call).
-                        if self.m.ns_pairs && crate::r#gen::define_keys::symbol_pair_key(e).is_some() {
+                        if self.m.ns_pairs
+                            && crate::r#gen::define_keys::symbol_pair_key(e).is_some()
+                        {
                             let g = self.last_ns_generic.unwrap_or(v);
                             let s = self.sf_pair_node(fx.module, *id);
                             self.m.edge(g, s);
@@ -388,7 +390,9 @@ impl<'a> Gen<'a> {
                 // `__forin_obj = (e1, …, s)` copies `s` too: a comma
                 // expression's value is its last operand's (ECMA-262 13.16.1).
                 let copied = match init {
-                    Some(perry_hir::Expr::Sequence(es)) if name.starts_with("__forin_obj_") => es.last(),
+                    Some(perry_hir::Expr::Sequence(es)) if name.starts_with("__forin_obj_") => {
+                        es.last()
+                    }
                     i => i.as_ref(),
                 };
                 if let Some(perry_hir::Expr::LocalGet(src)) = copied {

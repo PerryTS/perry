@@ -246,21 +246,36 @@ pub fn init_http_server(owner: f64) -> bool {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     perry_ffi::native_payload::prototype(&p::SERVER, "net");
-    let fields = p::ServerFields { allow_half_open: true, ..Default::default() };
+    let fields = p::ServerFields {
+        allow_half_open: true,
+        ..Default::default()
+    };
     // SAFETY: SERVER describes exactly ServerPayload. Its JS edges live on
     // the receiver's traced record, including for a foreign primary family.
-    if server_link(owner.get()).is_err() && !unsafe {
-        perry_ffi::native_payload::attach_http_transport(
-            owner.get(), &p::SERVER, p::ServerPayload::new(ROUTE, fields),
-            std::mem::size_of::<p::ServerPayload>(),
-        )
-    } {
+    if server_link(owner.get()).is_err()
+        && !unsafe {
+            perry_ffi::native_payload::attach_http_transport(
+                owner.get(),
+                &p::SERVER,
+                p::ServerPayload::new(ROUTE, fields),
+                std::mem::size_of::<p::ServerPayload>(),
+            )
+        }
+    {
         return false;
     }
     let state = scope.root_nanbox(server_state(owner.get()));
     p::record_set(state.get(), "refed", f64::from_bits(JsValue::TRUE.bits()));
-    p::record_set(state.get(), "allowHalfOpen", f64::from_bits(JsValue::TRUE.bits()));
-    p::record_set(state.get(), "pauseOnConnect", f64::from_bits(JsValue::FALSE.bits()));
+    p::record_set(
+        state.get(),
+        "allowHalfOpen",
+        f64::from_bits(JsValue::TRUE.bits()),
+    );
+    p::record_set(
+        state.get(),
+        "pauseOnConnect",
+        f64::from_bits(JsValue::FALSE.bits()),
+    );
     true
 }
 

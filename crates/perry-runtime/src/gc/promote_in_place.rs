@@ -469,7 +469,13 @@ pub(super) fn untraced_promotion_budget_bytes() -> usize {
 
 /// Pure form of [`untraced_promotion_budget_bytes`].
 pub(super) fn untraced_promotion_budget_with(heap_budget: Option<usize>) -> usize {
-    super::budget_scaled_with(heap_budget, UNTRACED_PROMOTION_BUDGET_BYTES, 1, 4, 4 * 1024 * 1024)
+    super::budget_scaled_with(
+        heap_budget,
+        UNTRACED_PROMOTION_BUDGET_BYTES,
+        1,
+        4,
+        4 * 1024 * 1024,
+    )
 }
 
 /// Charge an untraced promotion against the budgets and count the subject.

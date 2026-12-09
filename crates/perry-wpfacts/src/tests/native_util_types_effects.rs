@@ -58,7 +58,11 @@ fn every_declared_brand_predicate_returns_a_boolean() {
     ] {
         let pf = passed("import * as t from \"util/types\";", &format!("t.{p}"));
         let q = site(&pf, "q");
-        assert!(!q.top && q.receiver_values.is_empty(), "{p}\n{}", pf.dump_text());
+        assert!(
+            !q.top && q.receiver_values.is_empty(),
+            "{p}\n{}",
+            pf.dump_text()
+        );
     }
 }
 

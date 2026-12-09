@@ -62,7 +62,10 @@ fn test_pin_currently_marked_skips_unmarked() {
     let header = unsafe { header_from_user_ptr(user) as *const GcHeader };
     // Ensure unmarked.
     unsafe {
-        assert_eq!(crate::gc::mark_state::flags((header as *mut GcHeader)) & GC_FLAG_MARKED, 0);
+        assert_eq!(
+            crate::gc::mark_state::flags((header as *mut GcHeader)) & GC_FLAG_MARKED,
+            0
+        );
     }
     let stats = pin_currently_marked_as_conservative();
     assert_eq!(stats.pinned_roots, 0);
@@ -543,7 +546,8 @@ fn test_evacuation_policy_snapshot_excludes_retained_forwarded_stub_blocks() {
     let stub_header = unsafe { header_from_user_ptr(stub as *const u8) };
     let stub_target = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
     unsafe {
-        (*candidate_header).gc_flags |= GC_FLAG_TENURED; crate::gc::mark_state::set_marked(candidate_header as *mut GcHeader);
+        (*candidate_header).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(candidate_header as *mut GcHeader);
         set_forwarding_address(stub_header, stub_target);
     }
 
@@ -570,7 +574,8 @@ fn test_evacuation_policy_snapshot_excludes_retained_forwarded_stub_blocks() {
     );
 
     unsafe {
-        (*candidate_header).gc_flags &= !(GC_FLAG_TENURED); crate::gc::mark_state::clear_marked(candidate_header as *mut GcHeader);
+        (*candidate_header).gc_flags &= !(GC_FLAG_TENURED);
+        crate::gc::mark_state::clear_marked(candidate_header as *mut GcHeader);
         (*stub_header).gc_flags &= !GC_FLAG_FORWARDED;
     }
     CONS_PINNED.with(|s| s.borrow_mut().clear());
@@ -584,7 +589,8 @@ fn test_evacuate_tenured_skips_pinned() {
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
     unsafe {
-        (*header).gc_flags |= GC_FLAG_TENURED; crate::gc::mark_state::set_marked(header as *mut GcHeader);
+        (*header).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(header as *mut GcHeader);
     }
     // Pin it.
     CONS_PINNED.with(|s| s.borrow_mut().insert(header as usize));
@@ -599,7 +605,8 @@ fn test_evacuate_tenured_skips_pinned() {
     }
     // Cleanup
     unsafe {
-        (*header).gc_flags &= !(GC_FLAG_TENURED); crate::gc::mark_state::clear_marked(header as *mut GcHeader);
+        (*header).gc_flags &= !(GC_FLAG_TENURED);
+        crate::gc::mark_state::clear_marked(header as *mut GcHeader);
     }
     CONS_PINNED.with(|s| s.borrow_mut().clear());
 }
@@ -642,7 +649,8 @@ fn test_evacuate_tenured_marks_forwarded_and_copies_payload() {
         let p = user as *mut u64;
         *p = 0xCAFE_BABE_DEAD_BEEF;
         *p.add(1) = 0x1234_5678_9ABC_DEF0;
-        (*header).gc_flags |= GC_FLAG_TENURED; crate::gc::mark_state::set_marked(header as *mut GcHeader);
+        (*header).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(header as *mut GcHeader);
     }
     let n = evacuate_tenured_nursery_objects();
     assert_eq!(
@@ -672,7 +680,8 @@ fn test_evacuate_tenured_marks_forwarded_and_copies_payload() {
         assert_eq!(*new_p.add(1), 0x1234_5678_9ABC_DEF0);
     }
     unsafe {
-        (*header).gc_flags &= !(GC_FLAG_TENURED); crate::gc::mark_state::clear_marked(header as *mut GcHeader);
+        (*header).gc_flags &= !(GC_FLAG_TENURED);
+        crate::gc::mark_state::clear_marked(header as *mut GcHeader);
     }
 }
 
@@ -686,7 +695,8 @@ fn test_release_evacuated_original_forwarding_stub_before_sweep() {
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
     unsafe {
-        (*header).gc_flags |= GC_FLAG_TENURED; crate::gc::mark_state::set_marked(header as *mut GcHeader);
+        (*header).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(header as *mut GcHeader);
     }
     let total = unsafe { (*header).size as usize };
     let mut evacuated_new_headers = Vec::new();

@@ -152,7 +152,10 @@ fn other_reads_keep_the_full_lookup() {
         let prog = format!("{R}function f() {{ return 1; }}\nfunction g() {{ return 2; }}\nfunction copy(): any {{ const t: any = {{}}; const s: any = Object.create({{ inh: f }}); s.own = g; for (const p in s) {{ t[p] = s[p]; }} return t; }}\nconst r = new R(copy().{key});\nconsole.log(r.v);\n");
         let k = v(&prog);
         eprintln!("d prog {key} {k:?}");
-        assert!(k.funcs >= want && k.builtin_objs == 0 && !k.top, "prog {key} {k:?}");
+        assert!(
+            k.funcs >= want && k.builtin_objs == 0 && !k.top,
+            "prog {key} {k:?}"
+        );
     }
 }
 
@@ -319,6 +322,9 @@ fn given_op_object_create_object_prototype_reads_no_builtin_member() {
         let src = format!("{R}function f() {{ return 1; }}\nfunction mappings(c: any): any {{ return Object.assign(Object.create(Object.prototype, {{ silent: {{ value: Infinity }} }}), {{ info: f }}, c); }}\nfunction copy(): any {{ const t: any = {{}}; const values: any = mappings(null); for (const p in values) {{ t[p] = values[p]; }} return t; }}\nconst r = new R(copy().{key});\nconsole.log(r.v);\n");
         let k = v(&src);
         eprintln!("given-op {key} {k:?}");
-        assert!(k.funcs >= want && k.builtin_objs == 0 && !k.top, "{key} {k:?}");
+        assert!(
+            k.funcs >= want && k.builtin_objs == 0 && !k.top,
+            "{key} {k:?}"
+        );
     }
 }

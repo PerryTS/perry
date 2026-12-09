@@ -136,7 +136,15 @@ impl<'a> Gen<'a> {
             if hidden {
                 self.m.hidden_data_defines.insert(site);
             }
-            self.m.cons(o, Cons::Store { key: k, src: v, site, region: self.region() });
+            self.m.cons(
+                o,
+                Cons::Store {
+                    key: k,
+                    src: v,
+                    site,
+                    region: self.region(),
+                },
+            );
         }
         let ka = match &key {
             Some(s) => self.m.atom(s),

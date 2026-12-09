@@ -35,8 +35,12 @@ pub(super) fn finish(
     // A link that PERRY_EXTRA_LINK_ARGS makes a shared library (the agent framework's
     // image) is embedded by a host app; it is left as the linked file, with no bundle.
     let library = super::super::super::link::extra_link_args_link_a_library();
-    let (is_ios, is_visionos, is_watchos, is_tvos) =
-        (is_ios && !library, is_visionos && !library, is_watchos && !library, is_tvos && !library);
+    let (is_ios, is_visionos, is_watchos, is_tvos) = (
+        is_ios && !library,
+        is_visionos && !library,
+        is_watchos && !library,
+        is_tvos && !library,
+    );
     let macos_bundle_layout = if library { &None } else { macos_bundle_layout };
 
     // For iOS targets, create a .app bundle

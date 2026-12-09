@@ -109,7 +109,10 @@ fn native_host_console_read_installs_the_runtime_console_bucket() {
         assert!(installs(&ir(source)), "{label}: no console bucket install");
     }
     for (label, source) in [PROGRAMS[1], PROGRAMS[2]] {
-        assert!(!installs(&ir(source)), "{label}: timers install the console bucket");
+        assert!(
+            !installs(&ir(source)),
+            "{label}: timers install the console bucket"
+        );
     }
 }
 
@@ -119,13 +122,18 @@ fn native_host_console_read_installs_the_runtime_console_bucket() {
 /// realm, not the host's, so the load would hand the program the runtime's
 /// console / intrinsic where the host global has its own.
 const DATA_GLOBAL_PROGRAMS: [(&str, &str); 3] = [
-    ("console", "export function go(x: any) { console.log(x); return console; }"),
+    (
+        "console",
+        "export function go(x: any) { console.log(x); return console; }",
+    ),
     ("Symbol", "export function go() { return Symbol; }"),
     ("Array", "export function go() { return Array; }"),
 ];
 
 fn agent_realm_loads(ir: &str) -> usize {
-    ir.lines().filter(|l| l.trim_start().starts_with("l2g.")).count()
+    ir.lines()
+        .filter(|l| l.trim_start().starts_with("l2g."))
+        .count()
 }
 
 #[cfg(feature = "native-frontend-host")]
@@ -133,7 +141,11 @@ fn agent_realm_loads(ir: &str) -> usize {
 fn native_host_data_global_reads_are_the_host_globals() {
     for (label, source) in DATA_GLOBAL_PROGRAMS {
         let text = ir(source);
-        assert_eq!(agent_realm_loads(&text), 0, "{label}: reads the agent realm global");
+        assert_eq!(
+            agent_realm_loads(&text),
+            0,
+            "{label}: reads the agent realm global"
+        );
         assert!(reads_global_object(&text), "{label}: no global read");
     }
 }
@@ -142,7 +154,10 @@ fn native_host_data_global_reads_are_the_host_globals() {
 #[test]
 fn default_target_data_global_reads_load_the_realm_slot() {
     for (label, source) in DATA_GLOBAL_PROGRAMS {
-        assert!(agent_realm_loads(&ir(source)) > 0, "{label}: no realm slot load");
+        assert!(
+            agent_realm_loads(&ir(source)) > 0,
+            "{label}: no realm slot load"
+        );
     }
 }
 
@@ -158,7 +173,10 @@ fn default_target_keeps_console_and_timer_intrinsics() {
             .any(|l| l.contains("call ") && l.contains("@js_nm_install_console")),
         "console.log lost its intrinsic: {console}"
     );
-    assert!(!reads_global_object(&console), "console.log reads the global: {console}");
+    assert!(
+        !reads_global_object(&console),
+        "console.log reads the global: {console}"
+    );
     let timer = ir(PROGRAMS[1].1);
     assert!(
         timer
@@ -215,15 +233,38 @@ fn binding_probes(ir: &str) -> usize {
 #[test]
 fn native_host_global_reads_probe_the_binding_object_first() {
     for (label, source, reads) in [
-        ("Math", "export function go(x: any) { return Math.round(Math.min(x, 1)); }", 2),
-        ("Array", "export function go(x: any) { return Array.isArray(x); }", 1),
-        ("console", "export function go(x: any) { console.log(x); }", 1),
-        ("typeof", "export function go() { return typeof setTimeout; }", 1),
+        (
+            "Math",
+            "export function go(x: any) { return Math.round(Math.min(x, 1)); }",
+            2,
+        ),
+        (
+            "Array",
+            "export function go(x: any) { return Array.isArray(x); }",
+            1,
+        ),
+        (
+            "console",
+            "export function go(x: any) { console.log(x); }",
+            1,
+        ),
+        (
+            "typeof",
+            "export function go() { return typeof setTimeout; }",
+            1,
+        ),
     ] {
         let text = ir(source);
         assert_eq!(binding_probes(&text), reads, "{label}: {text}");
-        assert!(reads_global_object(&text), "{label}: no global object read on the miss");
-        assert_eq!(agent_realm_loads(&text), 0, "{label}: reads the agent realm global");
+        assert!(
+            reads_global_object(&text),
+            "{label}: no global object read on the miss"
+        );
+        assert_eq!(
+            agent_realm_loads(&text),
+            0,
+            "{label}: reads the agent realm global"
+        );
     }
 }
 

@@ -567,8 +567,8 @@ mod static_block_scheduling_tests {
               }
             });
         "#;
-        let parsed = perry_parser::parse_typescript(source, "lazy-chunk.ts")
-            .expect("lazy chunk parses");
+        let parsed =
+            perry_parser::parse_typescript(source, "lazy-chunk.ts").expect("lazy chunk parses");
         let hir = perry_hir::lower_module(&parsed, "lazy-chunk", "lazy-chunk.ts")
             .expect("lazy chunk lowers");
         let class = hir
@@ -608,8 +608,8 @@ mod static_block_scheduling_tests {
               }
             });
         "#;
-        let parsed = perry_parser::parse_typescript(source, "lazy-new-class.ts")
-            .expect("lazy class parses");
+        let parsed =
+            perry_parser::parse_typescript(source, "lazy-new-class.ts").expect("lazy class parses");
         let hir = perry_hir::lower_module(&parsed, "lazy-new-class", "lazy-new-class.ts")
             .expect("lazy class lowers");
         let class = hir
@@ -648,8 +648,8 @@ mod static_block_scheduling_tests {
               }
             });
         "#;
-        let parsed = perry_parser::parse_typescript(source, "lazy-new-base.ts")
-            .expect("lazy class parses");
+        let parsed =
+            perry_parser::parse_typescript(source, "lazy-new-base.ts").expect("lazy class parses");
         let hir = perry_hir::lower_module(&parsed, "lazy-new-base", "lazy-new-base.ts")
             .expect("lazy class lowers");
         let class = hir

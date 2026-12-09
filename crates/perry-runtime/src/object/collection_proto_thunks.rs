@@ -254,11 +254,16 @@ pub(super) fn install_collection_proto_methods(
             install_collection_iterator_symbol(proto_obj, values_value);
             for (name, info, captures_proto) in set_methods::methods() {
                 let method = super::global_this::install_proto_method_rest_with_captures(
-                    proto_obj, name, info, 1, u32::from(captures_proto),
+                    proto_obj,
+                    name,
+                    info,
+                    1,
+                    u32::from(captures_proto),
                 );
                 if captures_proto {
                     crate::closure::js_closure_set_capture_f64(
-                        crate::value::js_nanbox_get_pointer(method) as *mut _, 0,
+                        crate::value::js_nanbox_get_pointer(method) as *mut _,
+                        0,
                         crate::value::js_nanbox_pointer(proto_obj as i64),
                     );
                 }

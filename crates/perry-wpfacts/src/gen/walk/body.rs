@@ -179,7 +179,11 @@ impl<'a> Gen<'a> {
                 .cloned()
                 .collect()
         });
-        self.webs_enter(fx.module, &f.params, fwd_body.as_deref().unwrap_or(&f.body[..]));
+        self.webs_enter(
+            fx.module,
+            &f.params,
+            fwd_body.as_deref().unwrap_or(&f.body[..]),
+        );
         self.params(&fx, &f.params);
         if f.is_generator {
             // Not transformed (rare at this point): results are runtime
