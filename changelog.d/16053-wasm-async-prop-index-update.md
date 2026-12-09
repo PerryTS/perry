@@ -1,1 +1,0 @@
-WebAssembly/web: property and indexed `++`/`--` updates (`obj.x++`, `o[k]++`, `a[0]--`) inside async function bodies now update the target and return the JS prefix/postfix result instead of evaluating to `undefined`.
