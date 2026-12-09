@@ -1,1 +1,0 @@
-`--target web`: inside an `async` function body, well-known symbols (`Symbol.iterator`, `Symbol.asyncIterator`, ...), `Symbol()`, `Symbol.for` and `Symbol.keyFor` evaluate to symbols instead of `undefined` (#15956).
