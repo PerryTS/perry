@@ -128,8 +128,13 @@ impl Visit for Gate {
             self.poisoned = true;
         }
     }
+    // The cooked value: `` `\u0063onstructor` `` is the key `"constructor"`.
     fn visit_tpl_element(&mut self, t: &ast::TplElement) {
-        if &*t.raw == "constructor" || &*t.raw == "callee" {
+        let cooked = t.cooked.as_ref().and_then(|c| c.as_str());
+        if cooked.is_some_and(|c| c == "constructor" || c == "callee")
+            || &*t.raw == "constructor"
+            || &*t.raw == "callee"
+        {
             self.poisoned = true;
         }
     }
@@ -230,6 +235,52 @@ mod tests {
         ] {
             assert_eq!(spans_for(&format!("{E} {tail}")), 0, "{tail}");
         }
+    }
+
+    /// Spellings and flows by which a run-time key reaches an instance.
+    #[test]
+    fn indirect_reach_of_an_instance_poisons_construct_only() {
+        let tails = [
+            // An escaped template is the same compile-time key.
+            r#"const f = (new E())[`\u0063onstructor`]; console.log(f());"#,
+            // A parenthesized `"__proto__"` still reads the prototype.
+            r#"const p = (new E())[("__proto__")]; const f = p["constr" + "uctor"]; console.log(f());"#,
+            // `Reflect["get"]` is `Reflect.get`.
+            r#"const f = Reflect["get"](new E(), "constr" + "uctor"); console.log(f());"#,
+            // `valueOf` hands its receiver back.
+            r#"const f = (new E()).valueOf()["constr" + "uctor"]; console.log(f());"#,
+            r#"const f = (new E())?.valueOf()["constr" + "uctor"]; console.log(f());"#,
+            // An object literal's prototype initializer.
+            r#"const o = { __proto__: new E() }; const f = o["constr" + "uctor"]; console.log(f());"#,
+            r#"const o = { "__proto__": new E() }; const f = o["constr" + "uctor"]; console.log(f());"#,
+            // A logical assignment may yield the target's old value.
+            r#"let e = new E(); const f = (e ||= {})["constr" + "uctor"]; console.log(f());"#,
+            r#"let e = new E(); const f = (e &&= {})["constr" + "uctor"]; console.log(f());"#,
+            r#"let e = new E(); const f = (e ??= {})["constr" + "uctor"]; console.log(f());"#,
+        ];
+        let kept: Vec<&str> = tails
+            .into_iter()
+            .filter(|tail| spans_for(&format!("{E} {tail}")) != 0)
+            .collect();
+        assert!(kept.is_empty(), "construct_only kept for: {kept:#?}");
+    }
+
+    /// Each `Reflect.get` target is evaluated once, so nesting is linear
+    /// work, not 2^depth evaluations of the innermost target.
+    #[test]
+    fn nested_reflect_get_is_linear() {
+        let depth = 40;
+        let mut target = "new E()".to_string();
+        for _ in 0..depth {
+            target = format!("Reflect.get({target}, k)");
+        }
+        let src = format!("{E} const k = process.argv[2]; console.log({target});");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(spans_for(&src)));
+        let spans = rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("nested Reflect.get scan finishes");
+        assert_eq!(spans, 0);
     }
 
     /// Only the candidates a non-literal key can reach lose the fact.

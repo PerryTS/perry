@@ -277,8 +277,7 @@ impl Flow<'_> {
                 self.eval(&c.expr);
                 if !is_literal_key(&c.expr) {
                     self.sink(&obj);
-                } else if !matches!(&*c.expr, ast::Expr::Lit(ast::Lit::Str(s)) if &*s.value == "__proto__")
-                {
+                } else if !literal_key_is(&c.expr, "__proto__") {
                     return part_of(&Vals {
                         cands: HashSet::new(),
                         ..obj
@@ -335,24 +334,17 @@ impl Flow<'_> {
                 }
             }
             ast::Expr::Call(c) => {
-                if let ast::Callee::Expr(callee) = &c.callee
-                    && let ast::Expr::Member(m) = &**callee
-                    && matches!(&*m.obj, ast::Expr::Ident(i) if &*i.sym == "Reflect" && i.ctxt == self.unresolved)
-                    && matches!(&m.prop, ast::MemberProp::Ident(p) if &*p.sym == "get")
-                    && let Some(target) = c.args.first()
-                    && c.args.get(1).is_some_and(|k| !is_literal_key(&k.expr))
-                {
-                    let v = self.eval(&target.expr);
-                    self.sink(&v);
+                match &c.callee {
+                    ast::Callee::Expr(callee) => self.eval_call(callee, &c.args),
+                    _ => c.visit_children_with(self),
                 }
-                c.visit_children_with(self);
                 Vals::top()
             }
             ast::Expr::Member(m) => self.read_member(m),
             ast::Expr::OptChain(o) => match &*o.base {
                 ast::OptChainBase::Member(m) => self.read_member(m),
-                ast::OptChainBase::Call(_) => {
-                    o.visit_children_with(self);
+                ast::OptChainBase::Call(c) => {
+                    self.eval_call(&c.callee, &c.args);
                     Vals::top()
                 }
             },
@@ -426,6 +418,16 @@ impl Flow<'_> {
                             ast::Prop::KeyValue(kv) => {
                                 kv.key.visit_with(self);
                                 let e = self.eval(&kv.value);
+                                // `{ __proto__: p }` (not `["__proto__"]`) makes
+                                // `p` the prototype: a read may reach what `p` is.
+                                let proto = match &kv.key {
+                                    ast::PropName::Ident(i) => &*i.sym == "__proto__",
+                                    ast::PropName::Str(s) => s.value.as_str() == Some("__proto__"),
+                                    _ => false,
+                                };
+                                if proto {
+                                    v.join(e.clone());
+                                }
                                 v.join(holding(e));
                             }
                             other => other.visit_with(self),
@@ -447,19 +449,73 @@ impl Flow<'_> {
         }
     }
 
+    /// A call: every argument is evaluated once and escapes. A method's
+    /// receiver escapes too, since the method runs on it and may hand it
+    /// back (`valueOf` returns it). `Reflect.get(o, k)` with a non-literal
+    /// `k` is a sink on `o`.
+    fn eval_call(&mut self, callee: &ast::Expr, args: &[ast::ExprOrSpread]) {
+        let Some(m) = method_of(callee) else {
+            self.escape_expr(callee);
+            for a in args {
+                self.escape_expr(&a.expr);
+            }
+            return;
+        };
+        let recv = self.eval(&m.obj);
+        let mut args = args.iter();
+        let is_get = match &m.prop {
+            ast::MemberProp::Ident(p) => &*p.sym == "get",
+            ast::MemberProp::Computed(c) => {
+                self.eval(&c.expr);
+                if !is_literal_key(&c.expr) {
+                    self.sink(&recv);
+                }
+                literal_key_is(&c.expr, "get")
+            }
+            ast::MemberProp::PrivateName(_) => false,
+        };
+        if is_get
+            && matches!(&*m.obj, ast::Expr::Ident(i) if &*i.sym == "Reflect" && i.ctxt == self.unresolved)
+            && let Some(target) = args.next()
+        {
+            let mut v = self.eval(&target.expr);
+            // `Reflect.get(...xs)`: the key may come from the spread too.
+            if target.spread.is_some() {
+                v = part_of(&v);
+                self.sink(&v);
+            } else if args
+                .as_slice()
+                .first()
+                .is_some_and(|k| !is_literal_key(&k.expr))
+            {
+                self.sink(&v);
+            }
+            self.escape(v);
+        }
+        self.escape(recv);
+        for a in args {
+            self.escape_expr(&a.expr);
+        }
+    }
+
     fn eval_assign(&mut self, a: &ast::AssignExpr) -> Vals {
         use ast::AssignOp::*;
         let v = self.eval(&a.right);
         let reads = a.op != Assign;
         let flows = matches!(a.op, Assign | AndAssign | OrAssign | NullishAssign);
         let stored = if flows { v.clone() } else { Vals::default() };
+        // The target's value before the assignment.
+        let mut old = Vals::default();
         match &a.left {
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(b)) => {
+                if reads {
+                    old = self.lookup(&b.id.to_id());
+                }
                 self.bind(b.id.to_id(), stored);
             }
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)) => {
                 if reads {
-                    self.read_member(m);
+                    old = self.read_member(m);
                 } else {
                     self.store_member(m);
                 }
@@ -482,6 +538,7 @@ impl Flow<'_> {
             // `x ||= v` yields either the old value or `v`.
             AndAssign | OrAssign | NullishAssign => {
                 let mut v = v;
+                v.join(old);
                 v.top = true;
                 v
             }
@@ -578,6 +635,50 @@ fn part_of(v: &Vals) -> Vals {
         held: v.held.clone(),
         top: true,
         any: v.any,
+    }
+}
+
+/// The member a call's callee names, so the call runs on its receiver:
+/// `o.m()`, `(o.m)()`, `o?.m()`.
+fn method_of(mut e: &ast::Expr) -> Option<&ast::MemberExpr> {
+    loop {
+        match e {
+            ast::Expr::Paren(p) => e = &p.expr,
+            ast::Expr::TsAs(t) => e = &t.expr,
+            ast::Expr::TsNonNull(t) => e = &t.expr,
+            ast::Expr::TsTypeAssertion(t) => e = &t.expr,
+            ast::Expr::TsSatisfies(t) => e = &t.expr,
+            ast::Expr::TsConstAssertion(t) => e = &t.expr,
+            ast::Expr::Member(m) => return Some(m),
+            ast::Expr::OptChain(o) => match &*o.base {
+                ast::OptChainBase::Member(m) => return Some(m),
+                ast::OptChainBase::Call(_) => return None,
+            },
+            _ => return None,
+        }
+    }
+}
+
+/// `e` is a literal key spelling `name`, through the wrappers
+/// [`is_literal_key`] looks through.
+fn literal_key_is(mut e: &ast::Expr, name: &str) -> bool {
+    loop {
+        match e {
+            ast::Expr::Paren(p) => e = &p.expr,
+            ast::Expr::TsAs(t) => e = &t.expr,
+            ast::Expr::TsNonNull(t) => e = &t.expr,
+            ast::Expr::TsTypeAssertion(t) => e = &t.expr,
+            ast::Expr::TsSatisfies(t) => e = &t.expr,
+            ast::Expr::TsConstAssertion(t) => e = &t.expr,
+            ast::Expr::Lit(ast::Lit::Str(s)) => return s.value.as_str() == Some(name),
+            ast::Expr::Tpl(t) => {
+                return t.exprs.is_empty()
+                    && t.quasis
+                        .iter()
+                        .all(|q| q.cooked.as_ref().and_then(|c| c.as_str()) == Some(name))
+            }
+            _ => return false,
+        }
     }
 }
 
