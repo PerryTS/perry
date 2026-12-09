@@ -428,7 +428,6 @@ pub(crate) fn forget_image_run_values() -> usize {
         &MODULE_CJS_EXTENSIONS_VALUE,
         &MODULE_CJS_PATH_CACHE_VALUE,
         &MODULE_CJS_GLOBAL_PATHS_VALUE,
-        &MODULE_CJS_PROTOTYPE_VALUE,
         &MODULE_BUILTIN_MODULES_VALUE,
         &MODULE_CONSTANTS_VALUE,
     ] {
@@ -438,6 +437,14 @@ pub(crate) fn forget_image_run_values() -> usize {
             }
         });
     }
+    // `Module.prototype`'s slot is cleared through its own `with` so the realm
+    // birth-hold scan sees a write, not the slot escaping into a list.
+    MODULE_CJS_PROTOTYPE_VALUE.with(|c| {
+        if c.get() != 0 {
+            c.set(0);
+            forgotten += 1;
+        }
+    });
     BUFFER_POOL_SIZE_BITS.with(|c| c.set(65536f64.to_bits()));
     WORKER_THREADS_WEB_LOCKS.with(|locks| *locks.borrow_mut() = WebLocksState::default());
     forgotten
