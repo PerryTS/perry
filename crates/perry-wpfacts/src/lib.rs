@@ -646,6 +646,8 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_CONSTSRC").is_ok_and(|v| v == "0");
     g.m.lazydst_off = cfg.sabotage.as_deref() == Some("lazydst")
         || std::env::var("PERRY_FACTS_LAZYDST").is_ok_and(|v| v == "0");
+    g.m.topcallee_off = cfg.sabotage.as_deref() == Some("topcallee")
+        || std::env::var("PERRY_FACTS_TOPCALLEE").is_ok_and(|v| v == "0");
     g.m.litpos_off = cfg.sabotage.as_deref() == Some("litpos")
         || std::env::var("PERRY_FACTS_LITPOS").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");

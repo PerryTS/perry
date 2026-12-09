@@ -34,6 +34,11 @@ impl Model {
                         self.builtin_callee.insert(n);
                         let sites = self.callee_sites.get(&n).cloned().unwrap_or_default();
                         for (call, origin) in sites {
+                            // R-TOP-ARM: no native model at a call whose
+                            // callee holds ⊤.
+                            if self.top_arm_skips(n, t, call) {
+                                continue;
+                            }
                             self.call_tok(call, t, Some(origin));
                         }
                     }

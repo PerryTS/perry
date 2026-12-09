@@ -2077,6 +2077,7 @@ mod symkey1;
 mod synth1;
 mod thisbind1;
 mod throw_extent;
+mod top_arm;
 mod topc;
 mod typeof_call;
 mod typeof_object;
