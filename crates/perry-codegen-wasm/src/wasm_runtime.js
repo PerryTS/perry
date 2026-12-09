@@ -1832,7 +1832,10 @@ function __proxyDefaults(target) {
       const own = proto !== __programPrototype(target, proto) && !Object.hasOwn(target, key)
         && (Object.hasOwn(__PerryClosure.prototype, key) || !(key in Function.prototype));
       const value = __memDispatch.reflect_get(target, key, own ? target : receiver);
-      return typeof value === 'function' && value === __PerryClosure.prototype[key] ? Function.prototype[key] : value;
+      // Compared with the runtime's own method by its descriptor, so a getter the program
+      // put on Function.prototype runs once, as for any proxy read.
+      const mine = Object.getOwnPropertyDescriptor(__PerryClosure.prototype, key)?.value;
+      return typeof value === 'function' && value === mine ? Function.prototype[key] : value;
     },
     set: (_, key, value, receiver) => Reflect.set(target, key, value, receiver),
     has: (_, key) => __memDispatch.reflect_has(target, key),

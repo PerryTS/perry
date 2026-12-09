@@ -408,3 +408,25 @@ console.log(show(() => Reflect.ownKeys(pg)));
 TypeError: 'ownKeys' on proxy: trap result did not include 'k'"
     );
 }
+
+// Reading a key through a function proxy runs a getter the program put on
+// `Function.prototype` once, and `instanceof` asks a proxy's `getPrototypeOf` trap once
+// even when the answer is a host prototype. Expected output is Node's.
+#[test]
+fn a_proxy_read_and_instanceof_ask_once() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function f() {}
+let n = 0;
+Object.defineProperty(Function.prototype, "pick", { get() { n++; return Math.max; }, configurable: true });
+const v = (new Proxy(f, {}) as any).pick;
+console.log(n, v === Math.max, (new Proxy(f, {}) as any).call === Function.prototype.call);
+let calls = 0;
+const p: any = new Proxy([], { getPrototypeOf() { calls++; return calls === 1 ? Array.prototype : Object.prototype; } });
+console.log(p instanceof Array, calls);
+"#
+        ),
+        "1 true true\ntrue 1"
+    );
+}
