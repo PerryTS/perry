@@ -3432,7 +3432,13 @@ const __memDispatch = {
     }
     // A host object (Error, Array, Map, ...): ask the host constructor of that name.
     const ctor = globalThis[target];
-    return typeof ctor === 'function' && obj instanceof ctor ? 1 : 0;
+    if (typeof ctor !== 'function') return 0;
+    if (holder === obj) return obj instanceof ctor ? 1 : 0;
+    // A proxy's prototype was read through its trap once, to find `holder`; the walk
+    // goes on from there, so the trap is not asked again.
+    const proto = ctor.prototype;
+    return holder !== null && __holdsProperties(proto)
+      && (holder === proto || Object.prototype.isPrototypeOf.call(proto, holder)) ? 1 : 0;
   },
   class_set_parent: (childId, parentId, parentCtorIdx) => {
     classParentTable[String(childId)] = String(parentId);
