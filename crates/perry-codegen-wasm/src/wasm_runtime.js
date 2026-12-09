@@ -6960,25 +6960,45 @@ function __hostDescriptors(props) {
   return descs;
 }
 
-// An array's join where an element's conversion methods may be Perry closures, which the
-// host cannot call: such an element goes to the host as its `__hostKey` view, a nested array
-// is joined the same way, and an array already being joined is "", the host's cycle rule.
+// An array's join, read as Array.prototype.join reads it: the separator is converted
+// first, then each index once, in order, as it is reached, so a getter runs once and a
+// conversion sees what an earlier one changed. An element's conversion methods may be
+// Perry closures, which the host cannot call: an object element is converted through
+// its `__hostKey` view, a nested array with the default conversion is joined the same
+// way, and an array already being joined is "", the host's cycle rule.
 const __joinStack = new Set();
 function __joinArray(arr, separator) {
-  if (!Array.isArray(arr) || !arr.some(__holdsProperties)) return arr.join(separator);
+  if (!Array.isArray(arr)) return arr.join(separator);
+const __arrayToString = Array.prototype.toString;
+const __arrayJoin = Array.prototype.join;
   if (__joinStack.has(arr)) return '';
   __joinStack.add(arr);
   try {
-    const view = Array.from(arr, (v) => Array.isArray(v)
-      ? { __proto__: null, toString: () => __joinArray(v) }
-      : __hostKey(v));
-    return __reflectApply(Array.prototype.join, view, [separator]);
+  const len = arr.length;
+  const sep = separator === undefined ? ',' : `${__hostKey(separator)}`;
+    let out = '';
+    for (let k = 0; k < len; k++) {
+      if (k > 0) out += sep;
+      const v = arr[k];
+      if (v !== undefined && v !== null) out += __joinElement(v);
+    }
+    return out;
   } finally {
     __joinStack.delete(arr);
   }
 }
 
 // A value the host converts itself: a property key, or an operand of `String()`, a template
+// ToString of a join element. A nested array whose conversion is still the intrinsic
+// Array.prototype.toString (and so its join) is joined by __joinArray; any override, a
+// subclass's `toString` included, runs as the host would run it.
+function __joinElement(v) {
+  if (Array.isArray(v) && v[Symbol.toPrimitive] === undefined
+    && v.toString === __arrayToString && v.join === __arrayJoin) {
+    return __joinArray(v);
+  }
+  return `${__hostKey(v)}`;
+}
 // or `+`. Perry closures are not callable by the host, so an object is handed over as a
 // view whose conversion methods run them.
 function __hostKey(key) {
